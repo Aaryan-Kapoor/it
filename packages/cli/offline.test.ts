@@ -1224,6 +1224,20 @@ describe('the files of a page', () => {
   })
 })
 
+/** A page of one colour once what it waits for has come, and white until then, with words of a size to be seen either way. */
+const coming = (script: string) => ({
+  read: filesOf({
+    'index.html': `<!doctype html><style>body { margin: 0; font: 60px sans-serif }</style><body><p id="said">Loading…</p><script>
+      const come = () => { document.body.style.background = 'rgb(0, 200, 255)'; document.getElementById('said').textContent = 'Here it is' }
+      ${script}
+    </script></body>`,
+    'data.json': '{}',
+  }),
+  version: 1,
+  revision: 0,
+  state: {},
+})
+
 describe.skipIf(!using)('a page drawn on this machine', () => {
   let browser: Awaited<ReturnType<typeof launch>>
   beforeAll(async () => {
@@ -1300,6 +1314,68 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
     expect('picture' in came).toBe(true)
     const [, top] = await colours((came as { picture: Buffer }).picture, [[320, 100]], browser)
     expect(near(top, [250, 120, 0])).toBe(true)
+  }, 60_000)
+
+  test.each([
+    ['set to come after 2.5 seconds', 'setTimeout(come, 2500)'],
+    ['that comes a step at a time', 'const wait = () => new Promise((done) => setTimeout(done, 700)); wait().then(wait).then(wait).then(come)'],
+    ['of a file it asks for late', "setTimeout(() => fetch('data.json').then((r) => r.json()).then(come), 1800)"],
+  ])(
+    'is drawn with what it holds %s, where it says "Loading…" until then',
+    async (_, script) => {
+      const came = await draw(browser, coming(script))
+      const [, below] = await colours((came as { picture: Buffer }).picture, [[700, 400]], browser)
+      expect(near(below, [0, 200, 255])).toBe(true)
+    },
+    60_000,
+  )
+
+  test('is drawn with what fades or slides in where it comes to rest, however long it takes to', async () => {
+    const came = await draw(browser, {
+      read: filesOf({
+        'index.html': `<!doctype html><style>@keyframes up { from { opacity: 0; transform: translateY(900px) } to { opacity: 1; transform: none } }
+          body { margin: 0; font: 60px sans-serif } div { height: 700px; background: rgb(0, 200, 255); opacity: 0; animation: up 20s 5s forwards }</style><body><div>Words</div>`,
+      }),
+      version: 1,
+      revision: 0,
+      state: {},
+    })
+    const [, below] = await colours((came as { picture: Buffer }).picture, [[700, 400]], browser)
+    expect(near(below, [0, 200, 255])).toBe(true)
+  }, 60_000)
+
+  test('is drawn at once where it is ready, whatever in it never ends, and where it never is, a few seconds later', async () => {
+    const lower = browser.lower.bind(browser)
+    let waits = 0
+    // Each time a page is given ends with this
+    browser.lower = () => {
+      waits += 1
+      return lower()
+    }
+    try {
+      const waited = async (html: string) => {
+        waits = 0
+        const page = { read: filesOf({ 'index.html': `<!doctype html><body style="font:60px sans-serif">${html}</body>` }), version: 1, revision: 0, state: {} }
+        expect('picture' in (await draw(browser, page))).toBe(true)
+        return waits
+      }
+      // Once as it settles, and once as it is shown in light; one more where the computer is slow
+      expect(await waited('<h1>Ready</h1><p>And words</p>')).toBeLessThan(4)
+      const spin = '<style>@keyframes spin { to { transform: rotate(1turn) } } p { width: 4em; animation: spin 1s infinite }</style>'
+      // A timer that repeats, an animation and a drawing, which go on for ever
+      expect(
+        await waited(
+          `${spin}<h1>Ready</h1><p>Words</p><canvas></canvas><script>(function on() { requestAnimationFrame(on) })(); setInterval(() => {}, 100)</script>`,
+        ),
+      ).toBeLessThan(4)
+      const began = Date.now()
+      expect(
+        await waited("<h1 id=n>0</h1><p>And words</p><script>setInterval(() => { document.getElementById('n').textContent = Date.now() }, 50)</script>"),
+      ).toBeGreaterThan(5)
+      expect(Date.now() - began).toBeLessThan(15_000)
+    } finally {
+      browser.lower = lower
+    }
   }, 60_000)
 
   test('drawn in dark, says whether it looks other in light, and is drawn in light as a screen set to light shows it', async () => {
@@ -1822,6 +1898,12 @@ describe.skipIf(process.platform !== 'darwin')('a page drawn in a Mac’s own We
     const light = (await draw(webkit, page, undefined, 'light')) as { picture: Buffer }
     const [, inLight, white] = await colours(light.picture, points, chrome)
     expect([near(inLight, [84, 228, 186]), near(white, [255, 255, 255])]).toEqual([true, true])
+  }, 60_000)
+
+  test('is drawn with what comes after 2.5 seconds, where it says "Loading…" until then', async () => {
+    const came = (await draw(webkit, coming('setTimeout(come, 2500)'))) as { picture: Buffer }
+    const [, below] = await colours(came.picture, [[700, 400]], chrome)
+    expect(near(below, [0, 200, 255])).toBe(true)
   }, 60_000)
 
   test('reaches nothing on this machine, and looks up no name', async () => {

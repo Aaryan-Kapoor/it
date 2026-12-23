@@ -55,6 +55,15 @@ export const DOWN = 800
 export const LOAD_MS = 8000
 const SETTLE_MS = 900
 const AGAIN_MS = 1800
+/**
+ * How much longer a page has, once settled, that says it is still at work (`WATCH`) or is given a
+ * file still, looked at every so often; and how long after it was begun none is waited for any more,
+ * so that one drawn slowly on a busy computer is drawn all the same. A page that is ready waits for
+ * none of this.
+ */
+const MORE_MS = 5000
+const STEP_MS = 250
+const ENOUGH_MS = 12_000
 /** How long a page drawn in dark is shown in light, to see whether it looks other there. */
 const LIGHT_MS = 300
 /** The longest a page is given in all, past which the browser is ended. */
@@ -760,6 +769,8 @@ export interface PageToDraw {
   version: number
   revision: number
   state: unknown
+  /** Told whether the page is still at work, each time it says other than it did (`WATCH`). */
+  heard?(atWork: boolean): void
 }
 
 /**
@@ -775,6 +786,55 @@ const pagePolicy = (origin: string) =>
 const holderPolicy = (origin: string) => `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src ${origin}`
 /** Where that document is. A page's own file of that name is never given in its place. */
 export const HOLDER = '__it/page'
+
+/** What the page asks for to say that it is still at work, and that it is no longer. */
+const AT_WORK = '__it/at-work'
+const DONE = '__it/done'
+/**
+ * Put first in a page being drawn, before anything of its own: says when the page is still at work a
+ * moment after it loaded, and when it no longer is. It is at work while its text or elements change,
+ * and while it has set a timer that is to go off, once, within the time it could be given, as one that
+ * shows "Loading…" until then has. What never ends is not waited for: a timer that sets itself again
+ * counts once, and one that repeats does not. What fades or slides in is not waited for either, and is
+ * put where it comes to rest, as a still copy puts it (packages/runtime/src/still.ts). A page that
+ * keeps this from being said is drawn as it was a moment after it loaded.
+ */
+const WATCH = `(() => {
+  if (parent !== top) return
+  const set = window.setTimeout, clear = window.clearTimeout, ask = window.fetch, now = () => performance.now()
+  const due = new Map(), ran = new WeakSet()
+  let changed = 0, said = false, end = Infinity
+  window.setTimeout = function setTimeout(run, ms, ...rest) {
+    if (typeof run !== 'function' || ran.has(run)) return set(run, ms, ...rest)
+    const id = set(function (...given) {
+      due.delete(id)
+      ran.add(run)
+      return run.apply(this, given)
+    }, ms, ...rest)
+    due.set(id, now() + (Number(ms) || 0))
+    return id
+  }
+  window.clearTimeout = function clearTimeout(id) {
+    due.delete(id)
+    clear(id)
+  }
+  new MutationObserver(() => { changed = now() }).observe(document, { childList: true, characterData: true, subtree: true })
+  const comes = (at) => at < end && at > now() - 500
+  const settle = () => {
+    for (const one of document.getAnimations()) if (one.timeline === document.timeline) try { one.finish() } catch {}
+  }
+  const atWork = () => now() - changed < ${STEP_MS} || [...due.values()].some(comes)
+  const look = () => {
+    settle()
+    const still = now() < end && atWork()
+    if (still !== said) ask((said = still) ? '/${AT_WORK}' : '/${DONE}').catch(() => {})
+    if (now() < end) set(look, 100)
+  }
+  addEventListener('load', () => {
+    end = now() + ${SETTLE_MS + MORE_MS - STEP_MS}
+    set(look, ${SETTLE_MS / 2})
+  })
+})()`
 
 /** What a page being drawn asked for: an address, how, and whether as a document to show. */
 export interface Asked {
@@ -825,6 +885,10 @@ export function answers(page: PageToDraw, origin: string): (asked: Asked) => Pro
     }
     if (file === '__it/runtime.js') return give(RUNTIME, 'text/javascript; charset=utf-8')
     if (file === '__it/keep') return give('', 'text/plain', 204)
+    if (file === AT_WORK || file === DONE) {
+      page.heard?.(file === AT_WORK)
+      return give('', 'text/plain', 204)
+    }
     if (!isSafePath(file) || file.startsWith('__it/')) return give('', 'text/plain', 404)
     const bytes = await next(file)
     if (!bytes) return give('', 'text/plain', 404)
@@ -857,9 +921,31 @@ export async function draw(
   most: number = PICTURE.bytes,
   scheme: 'light' | 'dark' = 'dark',
 ): Promise<{ picture: Buffer; light?: boolean } | { why: string }> {
-  const open = browser instanceof WebKit ? await browser.open(page, scheme) : await openIn(browser, page, scheme)
+  // By a clock that is never set back, as nothing else ends the wait
+  const began = performance.now()
+  let working = false
+  let reading = 0
+  let read = 0
+  const heard: PageToDraw = {
+    ...page,
+    heard: (atWork) => {
+      working = atWork
+    },
+    read: async (file, most) => {
+      reading += 1
+      try {
+        return await page.read(file, most)
+      } finally {
+        reading -= 1
+        read = performance.now()
+      }
+    },
+  }
+  const atWork = () => working || reading > 0 || performance.now() - read < STEP_MS
+  const open = browser instanceof WebKit ? await browser.open(heard, scheme) : await openIn(browser, heard, scheme)
   try {
     await open.wait(SETTLE_MS)
+    for (const until = Math.min(performance.now() + MORE_MS, began + ENOUGH_MS); atWork() && performance.now() < until; ) await open.wait(STEP_MS)
     /** Whether the page shows anything yet: more than a few points of it differ from the first, at a quarter of its size. */
     const shows = async () => differing(await open.glance()) >= SHOWN_POINTS
     // A page still drawing itself is given a moment more
@@ -1044,7 +1130,7 @@ function pointsOf(png: Buffer): { rows: Buffer; each: number } | null {
 async function withIt(bytes: Uint8Array, version: number, origin: string): Promise<Uint8Array> {
   const config = JSON.stringify({ app: origin, id: 'page', version, keep: '/__it/keep' }).replace(/</g, '\\u003c')
   const bars = origin === ORIGIN ? '' : '<style>::-webkit-scrollbar{display:none}</style>'
-  const tags = new TextEncoder().encode(`${bars}<script>window.__IT__=${config}</script><script src="/__it/runtime.js"></script>`)
+  const tags = new TextEncoder().encode(`${bars}<script>${WATCH}</script><script>window.__IT__=${config}</script><script src="/__it/runtime.js"></script>`)
   const stream = withTags(new Blob([new Uint8Array(bytes)]).stream(), tags)
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
