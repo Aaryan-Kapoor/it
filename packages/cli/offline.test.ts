@@ -1419,11 +1419,11 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
     60_000,
   )
 
-  test('is drawn with what fades or slides in where it comes to rest, however long it takes to', async () => {
+  test('is drawn with what fades or slides in as it opens where it comes to rest', async () => {
     const came = await draw(browser, {
       read: filesOf({
         'index.html': `<!doctype html><style>@keyframes up { from { opacity: 0; transform: translateY(900px) } to { opacity: 1; transform: none } }
-          body { margin: 0; font: 60px sans-serif } div { height: 700px; background: rgb(0, 200, 255); opacity: 0; animation: up 20s 5s forwards }</style><body><div>Words</div>`,
+          body { margin: 0; font: 60px sans-serif } div { height: 700px; background: rgb(0, 200, 255); opacity: 0; animation: up 2s 0.8s forwards }</style><body><div>Words</div>`,
       }),
       version: 1,
       revision: 0,
@@ -1432,6 +1432,39 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
     const [, below] = await colours((came as { picture: Buffer }).picture, [[700, 400]], browser)
     expect(near(below, [0, 200, 255])).toBe(true)
   }, 60_000)
+
+  // Red as each stands, and blue at its end: a card that is turned with a tap, which is paused until then; a quiz with half a
+  // minute to answer in, whose bar says so as it ends; and a show whose next slide comes as the one before it ends
+  test.each([
+    ['a card to be turned', '#it { animation: turn 0.6s forwards paused }', ''],
+    [
+      'a quiz with a timer',
+      '#bar { animation: turn 30s linear forwards }',
+      "document.getElementById('bar').onanimationend = () => { it.className = 'over'; it.textContent = 'Time is up' }",
+    ],
+    [
+      'a show of slides',
+      '#it { animation: shown 4s }',
+      "let n = 0; it.onanimationend = () => { if (++n === 3) it.className = 'over'; else { it.style.animation = 'none'; it.offsetWidth; it.style.animation = 'shown 4s' } }",
+    ],
+  ])(
+    'is drawn as it stands and not as it would end, with %s in it',
+    async (_, style, script) => {
+      const came = await draw(browser, {
+        read: filesOf({
+          'index.html': `<!doctype html><style>@keyframes turn { to { background: rgb(0, 0, 255) } } @keyframes shown { from { opacity: 0.99 } to { opacity: 1 } }
+            body { margin: 0; font: 60px sans-serif } #it { height: 700px; background: rgb(255, 0, 0) } #bar { height: 20px } #it.over { background: rgb(0, 0, 255); animation: none } ${style}</style>
+            <body><div id="bar"></div><div id="it">Words</div><script>const it = document.getElementById('it'); ${script}</script>`,
+        }),
+        version: 1,
+        revision: 0,
+        state: {},
+      })
+      const [, below] = await colours((came as { picture: Buffer }).picture, [[700, 400]], browser)
+      expect(near(below, [255, 0, 0])).toBe(true)
+    },
+    60_000,
+  )
 
   test('is drawn at once where it is ready, whatever in it never ends, and where it never is, a few seconds later', async () => {
     const lower = browser.lower.bind(browser)

@@ -115,9 +115,21 @@ const PAGES = (away: string): Record<string, { files: Record<string, string | Bu
         body { margin: 0; background: rgb(255, 255, 255) } div { position: absolute; top: 0; width: 320px; height: 400px; background: rgb(255, 0, 0) }
         @keyframes up { from { opacity: 0; transform: translateY(900px) } to { opacity: 1; transform: none } }
         @keyframes pulse { from { background: rgb(0, 0, 255) } to { background: rgb(0, 0, 250) } }
-        #a { left: 0; opacity: 0; animation: up 20s ease 5s forwards } #b { left: 320px; animation: up 20s both } #c { left: 640px; animation: up 20s backwards }
+        #a { left: 0; opacity: 0; animation: up 2s ease 1s forwards } #b { left: 320px; animation: up 3s both } #c { left: 640px; animation: up 3s backwards }
         #d { left: 960px; animation: pulse 1s infinite alternate }
       </style><body><div id="a"></div><div id="b"></div><div id="c"></div><div id="d"></div></body>`,
+    },
+    state: {},
+  },
+  // What does not come in as the page opens, each red until it moves and blue at its end: a card that is turned with a tap, which
+  // is paused until then; the bar of a timer; and a slide that gives way to the next
+  waiting: {
+    files: {
+      'index.html': `<!doctype html><style>
+        body { margin: 0; background: rgb(255, 255, 255) } div { position: absolute; top: 0; width: 400px; height: 400px; background: rgb(255, 0, 0) }
+        @keyframes turn { to { background: rgb(0, 0, 255) } } @keyframes late { 80% { background: rgb(255, 0, 0) } to { background: rgb(0, 0, 255) } }
+        #a { left: 0; animation: turn 0.6s forwards paused } #b { left: 400px; animation: late 30s forwards } #c { left: 800px; animation: late 4s forwards }
+      </style><body><div id="a"></div><div id="b"></div><div id="c"></div></body>`,
     },
     state: {},
   },
@@ -301,6 +313,19 @@ describe.each(BROWSERS)('a still copy of a page, as %s draws it', (_name, type) 
         [700, 100],
       ])
       expect(said.colours?.map((c, i) => near(c, i < 3 ? [255, 0, 0] : [0, 0, 255]))).toEqual([true, true, true, true])
+    },
+    60_000,
+  )
+
+  test.skipIf(!here(type))(
+    'draws a card to be turned, the bar of a timer and the first slide of a show as they stand, and not at their end',
+    async () => {
+      const { said } = await draw('waiting', [
+        [125, 100],
+        [375, 100],
+        [625, 100],
+      ])
+      expect(said.colours?.map((c) => near(c, [255, 0, 0]))).toEqual([true, true, true])
     },
     60_000,
   )

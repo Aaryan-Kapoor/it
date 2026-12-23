@@ -14,6 +14,7 @@
 // A page whose look is made by its scripts, or may be changed by them, cannot be drawn so: a page
 // with a script that runs, a canvas, a video, a frame, an embedded object, or an element that only
 // a script defines, and one with nothing left in it to see. Of such a page no picture is drawn here.
+import { PICTURE } from '@it/protocol'
 import { snapdom } from '@zumer/snapdom'
 import { build, type StillNode } from './inert'
 
@@ -31,12 +32,14 @@ const LOADS_MS = 3000
 const within = <T>(p: Promise<T>, ms: number): Promise<T | undefined> => Promise.race([p, new Promise<undefined>((done) => setTimeout(done, ms))])
 
 /**
- * Puts everything that moves in as the page opens where it comes to rest, as a page that fades in is
- * nearly empty at first. What never ends, or moves as the page is scrolled, is left as it is.
+ * Puts what fades or slides in as the page opens where it comes to rest, as such a page is nearly
+ * empty at first. What is paused, takes longer than that, never ends, or moves as the page is
+ * scrolled is left as it is.
  */
 function settle(): void {
   for (const moving of document.getAnimations()) {
-    if (moving.timeline !== document.timeline) continue
+    const takes = Number(moving.effect?.getComputedTiming().endTime) / moving.playbackRate
+    if (moving.playState !== 'running' || moving.timeline !== document.timeline || !(takes > 0 && takes <= PICTURE.comesInMs)) continue
     try {
       moving.finish()
     } catch {}

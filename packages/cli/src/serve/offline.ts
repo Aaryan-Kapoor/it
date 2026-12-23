@@ -65,6 +65,8 @@ const AGAIN_MS = 1800
 const MORE_MS = 5000
 const STEP_MS = 250
 const ENOUGH_MS = 12_000
+/** How long something that moves in later than the page opened may take in all to be waited for: what comes in, and no slide of a show. */
+const COMES_LATER_MS = 1500
 /** How long a page drawn in dark is shown in light, to see whether it looks other there. */
 const LIGHT_MS = 300
 /** The longest a page is given in all, past which the browser is ended. */
@@ -804,9 +806,11 @@ const DONE = '__it/done'
  * moment after it loaded, and when it no longer is. It is at work while its text or elements change,
  * and while it has set a timer that is to go off, once, within the time it could be given, as one that
  * shows "Loading…" until then has. What never ends is not waited for: a timer that sets itself again
- * counts once, and one that repeats does not. What fades or slides in is not waited for either, and is
- * put where it comes to rest, as a still copy puts it (packages/runtime/src/still.ts). A page that
- * keeps this from being said is drawn as it was a moment after it loaded.
+ * counts once, and one that repeats does not. What fades or slides in as the page opens is not waited
+ * for either, and is put where it comes to rest, once, as a still copy puts it
+ * (packages/runtime/src/still.ts); what comes in after that is waited for where it is short. What is
+ * paused, or goes on for longer, is left as it stands, as nobody would see it at its end so soon. A
+ * page that keeps this from being said is drawn as it was a moment after it loaded.
  */
 const WATCH = `(() => {
   if (parent !== top) return
@@ -829,19 +833,22 @@ const WATCH = `(() => {
   }
   new MutationObserver(() => { changed = now() }).observe(document, { childList: true, characterData: true, subtree: true })
   const comes = (at) => at < end && at > now() - 500
-  const settle = () => {
-    for (const one of document.getAnimations()) if (one.timeline === document.timeline) try { one.finish() } catch {}
-  }
-  const atWork = () => now() - changed < ${STEP_MS} || [...due.values()].some(comes)
+  const moving = () => document.getAnimations().filter((one) => one.playState === 'running' && one.timeline === document.timeline)
+  const left = (one) => (one.effect.getComputedTiming().endTime - one.currentTime) / one.playbackRate
+  const short = (one) => one.effect.getComputedTiming().endTime / one.playbackRate <= ${COMES_LATER_MS}
+  const atWork = () => now() - changed < ${STEP_MS} || [...due.values()].some(comes) || moving().some((one) => short(one) && comes(now() + left(one)))
   const look = () => {
-    settle()
     const still = now() < end && atWork()
     if (still !== said) ask((said = still) ? '/${AT_WORK}' : '/${DONE}').catch(() => {})
     if (now() < end) set(look, 100)
   }
   addEventListener('load', () => {
     end = now() + ${SETTLE_MS + MORE_MS - STEP_MS}
-    set(look, ${SETTLE_MS / 2})
+    const loaded = now()
+    set(() => {
+      for (const one of moving()) if (now() + left(one) <= loaded + ${PICTURE.comesInMs}) one.finish()
+      look()
+    }, ${SETTLE_MS / 2})
   })
 })()`
 
