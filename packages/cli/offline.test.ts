@@ -667,12 +667,26 @@ describe('the walls of a browser, tried each time it starts', () => {
     30_000,
   )
 
-  test.runIf(scripts && using)(
-    'stand by its settings alone, before it has taken up what it was started with',
+  test.runIf(using)(
+    'are waited for in each page before it is given anything, as one may stand only a moment after a page is opened',
     async () => {
-      // The same browser, told nothing of WebRTC as it starts
-      const untold = program(`for said in "$@"; do shift; case "$said" in --webrtc-*) ;; *) set -- "$@" "$said" ;; esac; done\nexec '${using!.browser}' "$@"`)
-      await (await launch({ browser: untold })).end()
+      const browser = await launch({ browser: using!.browser })
+      const sent: string[] = []
+      const send = browser.send.bind(browser)
+      // As Edge on Windows and macOS: the first two times it is asked in a page, WebRTC offers an address
+      browser.send = async (method, params, session) => {
+        const asked = method === 'Runtime.evaluate' && String(params?.expression).includes('RTCPeerConnection')
+        sent.push(asked ? 'WebRTC' : method)
+        const said = await send(method, params, session)
+        return asked && sent.filter((s) => s === 'WebRTC').length < 3 ? { result: { value: 'some' } } : said
+      }
+      try {
+        const came = await draw(browser, { read: filesOf({ 'index.html': '<h1>Words</h1><p>And more</p>' }), version: 1, revision: 0, state: {} })
+        expect('picture' in came).toBe(true)
+        expect(sent.filter((s) => s === 'WebRTC' || s === 'Page.navigate')).toEqual(['WebRTC', 'WebRTC', 'WebRTC', 'Page.navigate'])
+      } finally {
+        await browser.end()
+      }
     },
     30_000,
   )
@@ -682,7 +696,7 @@ describe('the walls of a browser, tried each time it starts', () => {
     async () => {
       // It answers the first thing it is asked, and nothing after
       const mute = program(`head -c 1 <&3 >/dev/null\nprintf '{"id":1,"result":{}}\\0' >&4\nexec cat <&3 >/dev/null`)
-      await expect(launch({ browser: mute })).rejects.toThrow(/they could not be tried in time/)
+      await expect(launch({ browser: mute })).rejects.toThrow(/its walls could not be tried in time/)
     },
     30_000,
   )

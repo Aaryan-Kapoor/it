@@ -9,7 +9,8 @@
 // it is walled in by what it is told as it starts: no name is looked up, and every connection it
 // would make goes to a proxy whose name is never looked up, this machine's own addresses included,
 // with WebRTC sent only through that proxy and QUIC off. That these walls stand is tried each time it
-// starts, before it is given any page (`prove`), and it draws nothing where they do not. On Linux it runs inside bubblewrap as well,
+// starts (`prove`), and of WebRTC in each blank page before it is given what is to be drawn
+// (`silent`), and it draws nothing where they do not. On Linux it runs inside bubblewrap as well,
 // where that can hold it, which gives it no network but a loopback of its own with nothing on it, no
 // home, and nothing of the disk but what a browser needs to run, read only. On a Mac with no such
 // browser, the system's own WebKit draws, behind walls of the same kind (webkit.ts). It runs below
@@ -31,8 +32,7 @@
 // browser that shows the grid draw, with none of their scripts run (convex/pictures.ts). Nothing is
 // downloaded or installed for any of it.
 import { type ChildProcess, spawn } from 'node:child_process'
-import dgram from 'node:dgram'
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { rm } from 'node:fs/promises'
 import net, { type AddressInfo } from 'node:net'
 import os from 'node:os'
@@ -247,8 +247,6 @@ export function sandboxArgs(browser: string): string[] {
  * requests and a page's connections to this machine among them.
  */
 const NOWHERE = 'http://nowhere.invalid:9'
-/** What a browser is told of WebRTC: to go through that proxy or not at all. */
-const WEBRTC = 'disable_non_proxied_udp'
 
 /**
  * What the browser is started with: no window and no sound, a profile that goes with it, nothing of
@@ -283,7 +281,7 @@ export function browserArgs(profile: string): string[] {
     '--host-resolver-rules=MAP * ~NOTFOUND',
     `--proxy-server=${NOWHERE}`,
     '--proxy-bypass-list=<-loopback>',
-    `--webrtc-ip-handling-policy=${WEBRTC}`,
+    '--webrtc-ip-handling-policy=disable_non_proxied_udp',
     '--disable-quic',
     '--disable-features=MediaRouter,DialMediaRouteProvider,WebRtcHideLocalIpsWithMdns',
     `--window-size=${ACROSS},${DOWN}`,
@@ -487,73 +485,81 @@ export class NoSandbox extends Error {}
 /** A browser that would let a page reach the network, whatever it was told: one whose settings an organisation manages can. It is given no page. */
 export class WallsDown extends Error {}
 
-/** Ports of this machine's own, opened to see whether what is started for pictures can reach them: how often anything has come, and what closes them. */
-export async function listening(): Promise<{ tcp: number; udp: number; came(): number; close(): void }> {
-  let came = 0
+/** A port of this machine's own, opened to see whether what is started for pictures can reach it: whether anything has come, and what closes it. */
+export async function listening(): Promise<{ port: number; came(): boolean; close(): void }> {
+  let came = false
   const server = net.createServer((socket) => {
-    came++
+    came = true
     socket.destroy()
   })
-  const socket = dgram.createSocket('udp4').on('message', () => came++)
-  const close = () => {
-    server.close()
-    socket.close()
-  }
-  try {
-    await Promise.all([
-      new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve)),
-      new Promise<void>((resolve, reject) => socket.once('error', reject).bind(0, '127.0.0.1', resolve)),
-    ])
-  } catch (err) {
-    close()
-    throw err
-  }
-  return { tcp: (server.address() as AddressInfo).port, udp: socket.address().port, came: () => came, close }
+  await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
+  return { port: (server.address() as AddressInfo).port, came: () => came, close: () => void server.close() }
 }
 
-/** How long the walls have to show that they stand. */
+/** How long a wall has to show that it stands. */
 const PROVE_MS = 5000
 
 /**
- * Tries the browser's walls in a blank page of It's own, and throws where one does not stand or
- * nothing can be told: WebRTC has to offer no address and send nothing, and a request to a port of
- * this machine's has to end at the proxy that is nowhere. In bubblewrap (`inside`) there is no
- * network for WebRTC to look for an address on, and it never says that it has found none: that it
- * offers none for a moment is enough there, where the system holds the wall.
+ * Waits until WebRTC offers a blank page no address, and throws where it goes on doing so or does
+ * not say. A browser may take up what it was told of WebRTC only a moment after a page is opened,
+ * as Edge does on Windows and macOS, so each page is asked before it is given what is to be drawn.
+ * In bubblewrap there is no network for WebRTC to look for an address on, and it never says that it
+ * has found none: that it offers none for a moment is enough there, where the system holds the wall.
  */
-async function prove(browser: Browser, inside: boolean): Promise<void> {
-  const ports = await listening()
-  let late: NodeJS.Timeout | undefined
-  const tried = async (): Promise<string | null> => {
-    const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' })
-    const { sessionId } = (await browser.send('Target.attachToTarget', { targetId, flatten: true })) as { sessionId: string }
-    const expression = `new Promise((done) => {
-      if (typeof RTCPeerConnection === 'undefined') return done('none')
-      const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${ports.udp}' }] })
-      pc.onicecandidate = (e) => e.candidate && done('some')
-      pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && done('none')
-      pc.createDataChannel('')
-      pc.setLocalDescription()
-      setTimeout(done, ${inside ? 500 : PROVE_MS / 2}, '${inside ? 'none' : 'untold'}')
-    })`
+async function silent(browser: Browser, sessionId: string): Promise<void> {
+  const inside = !browser.numbered
+  const expression = `new Promise((done) => {
+    if (typeof RTCPeerConnection === 'undefined') return done('none')
+    const pc = new RTCPeerConnection()
+    const say = (what) => (pc.close(), done(what))
+    pc.onicecandidate = (e) => e.candidate && say('some')
+    pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && say('none')
+    pc.createDataChannel('')
+    pc.setLocalDescription()
+    setTimeout(say, ${inside ? 500 : 2000}, '${inside ? 'none' : 'untold'}')
+  })`
+  let last: unknown
+  for (const end = Date.now() + PROVE_MS - 1000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 100))) {
     const said = (await browser.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)) as {
       result?: { value?: unknown }
     }
-    if (said.result?.value !== 'none') return said.result?.value === 'some' ? 'WebRTC offered an address' : 'WebRTC did not say what it offers'
-    const { errorText } = await browser.send('Page.navigate', { url: `http://127.0.0.1:${ports.tcp}/` }, sessionId)
-    await browser.send('Target.closeTarget', { targetId })
-    if (errorText !== 'net::ERR_PROXY_CONNECTION_FAILED') return 'a request was not sent to the proxy that is nowhere'
-    return ports.came() ? 'something reached this machine' : null
+    last = said.result?.value
+    if (last === 'none') return
   }
-  const why = await Promise.race([
-    tried().catch((err) => `they could not be tried: ${err instanceof Error ? err.message : err}`),
-    new Promise<string>((resolve) => {
-      late = setTimeout(() => resolve('they could not be tried in time'), PROVE_MS)
-    }),
-  ])
-  clearTimeout(late)
-  ports.close()
-  if (why) throw new WallsDown(`refused, as it could let a page reach the network here (${why})`)
+  throw new WallsDown(refusal(last === 'some' ? 'WebRTC offered an address' : 'WebRTC did not say what it offers'))
+}
+const refusal = (why: string) => `refused, as it could let a page reach the network here (${why})`
+
+/**
+ * Tries the browser's walls in a blank page of It's own, and throws where one does not stand or
+ * nothing can be told: WebRTC has to offer no address, and a request to a port of this machine's
+ * has to end at the proxy that is nowhere.
+ */
+async function prove(browser: Browser): Promise<void> {
+  const port = await listening()
+  let late: NodeJS.Timeout | undefined
+  const tried = async (): Promise<void> => {
+    const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' })
+    const { sessionId } = (await browser.send('Target.attachToTarget', { targetId, flatten: true })) as { sessionId: string }
+    await silent(browser, sessionId)
+    const { errorText } = await browser.send('Page.navigate', { url: `http://127.0.0.1:${port.port}/` }, sessionId)
+    await browser.send('Target.closeTarget', { targetId })
+    if (errorText !== 'net::ERR_PROXY_CONNECTION_FAILED') throw new WallsDown(refusal('a request was not sent to the proxy that is nowhere'))
+    if (port.came()) throw new WallsDown(refusal('something reached this machine'))
+  }
+  try {
+    await Promise.race([
+      tried(),
+      new Promise<never>((_, reject) => {
+        late = setTimeout(() => reject(new WallsDown(refusal('its walls could not be tried in time'))), PROVE_MS)
+      }),
+    ])
+  } catch (err) {
+    throw err instanceof WallsDown ? err : new WallsDown(refusal(`its walls could not be tried: ${err instanceof Error ? err.message : err}`))
+  } finally {
+    clearTimeout(late)
+    port.close()
+  }
 }
 
 /** Of what the browser wrote as it ended, the line that says why: where its own sandbox could not be set up, that one. */
@@ -593,9 +599,6 @@ export async function launch(renderer: { browser: string; bwrap?: string }, more
     const snap = renderer.browser === SNAP
     if (snap) mkdirSync(snapFolder(), { recursive: true, mode: 0o700 })
     profile = mkdtempSync(path.join(snap ? snapFolder() : os.tmpdir(), `${PROFILE}${process.pid}-`))
-    // In its settings as well as in what it is started with, which Edge takes up only a moment after it has started
-    mkdirSync(path.join(profile, 'Default'))
-    writeFileSync(path.join(profile, 'Default', 'Preferences'), process.env.IT_TRIAL_PREFS || JSON.stringify({ webrtc: { ip_handling_policy: WEBRTC } }))
     const args = [...browserArgs(profile), ...more]
     const env = browserEnv(profile)
     // What starts a snap finds the snap's own folder in the person's home
@@ -641,7 +644,7 @@ export async function launch(renderer: { browser: string; bwrap?: string }, more
     throw why.sandbox || (renderer.bwrap && why.line.startsWith('bwrap:')) ? new NoSandbox(said) : new Error(said)
   }
   try {
-    if (!process.env.IT_TRIAL) await prove(browser, Boolean(renderer.bwrap))
+    await prove(browser)
   } catch (err) {
     await browser.end()
     throw err
@@ -830,6 +833,8 @@ async function openIn(browser: Browser, page: PageToDraw, scheme: 'light' | 'dar
       const body = Buffer.from(given.body).toString('base64')
       return ask('Fetch.fulfillRequest', { requestId, responseCode: given.status, responseHeaders, body }, on).catch(() => {})
     }
+    // In bubblewrap it was tried as the browser started, and the system holds it
+    if (browser.numbered) await silent(browser, session)
     await ask('Fetch.enable', { patterns: [{ urlPattern: '*' }] })
     await ask('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true })
     await ask('Page.enable')
@@ -1143,7 +1148,8 @@ export function startOffline({
           // A page that did not finish in time ends the browser it was drawn in
           if ('why' in came && came.why === 'slow') await endBrowser()
           return came
-        } catch {
+        } catch (err) {
+          if (err instanceof WallsDown) say(`pictures: ${browserName(renderer.browser)} was ${err.message}`)
           await endBrowser()
           return { why: 'browser' }
         }

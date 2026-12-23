@@ -268,22 +268,22 @@ export class WebKit {
   }
 
   private async prove(): Promise<void> {
-    const ports = await listening()
+    const port = await listening()
     let said: string | null = null
     const headers = { 'content-type': 'text/html', 'access-control-allow-origin': '*' }
     try {
       const up = await this.up(async ({ url }) => {
         const holder = url === `${ORIGIN}/${HOLDER}`
         if (!holder) said = decodeURIComponent(url.slice(`${ORIGIN}/said/`.length))
-        return { status: 200, headers, body: holder ? walls(ports.tcp) : '' }
+        return { status: 200, headers, body: holder ? walls(port.port) : '' }
       })
       await up.ask({ open: `${ORIGIN}/${HOLDER}`, show: 'dark' })
       for (let waited = 0; waited < 3000 && said === null; waited += 100) await up.ask({ wait: 100 })
     } finally {
-      ports.close()
+      port.close()
       await this.end()
     }
-    const why = said === null ? 'its walls could not be tried' : said ? `a page was given ${said}` : ports.came() ? 'something reached this machine' : null
+    const why = said === null ? 'its walls could not be tried' : said ? `a page was given ${said}` : port.came() ? 'something reached this machine' : null
     if (why) throw new WallsDown(`refused, as it could let a page reach the network here (${why})`)
   }
 
