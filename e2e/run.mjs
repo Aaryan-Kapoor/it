@@ -4031,9 +4031,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     const atFirst = await shows(frame)
     await frame.locator('#note').fill(words('half a thought'))
     await frame.locator('#ok').check()
-    // With the keys, as a person comes to a list before choosing from it
+    // Come to first, as a person comes to a list, and chosen from by name: an arrow key only opens a list on a Mac
     await frame.locator('#item').focus()
-    await page.keyboard.press('ArrowDown')
+    await frame.locator('#item').selectOption('Milk')
     const changed = await shows(frame)
     await new Promise((done) => setTimeout(done, 400))
     await goTo(slug)
