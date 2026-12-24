@@ -67,6 +67,7 @@ import {
 } from './lib.mjs'
 import { inviteMachine, join } from './login.mjs'
 import { leaks, PRIVATE_MARK, printCleanly, redact, stackLogs, verdict } from './logs.mjs'
+import { eachKind, taken } from './photo.mjs'
 import {
   APP,
   againstPolicy,
@@ -2881,36 +2882,38 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     }
     return 'not a JPEG'
   }
-  // A photo as a away's camera makes one, 4032 by 3024 pixels and several megabytes, made by the browser itself
+  // A photo as a phone's camera makes one, 4032 by 3024 pixels and several megabytes, made by the browser itself, with where it was taken written into it
   const photoAt = path.join(scratch, `${PRIVATE_MARK}receipt.jpg`)
   writeFileSync(
     photoAt,
-    Buffer.from(
-      await page.evaluate(async () => {
-        const c = document.createElement('canvas')
-        c.width = 4032
-        c.height = 3024
-        const g = c.getContext('2d')
-        const light = g.createLinearGradient(0, 0, c.width, c.height)
-        light.addColorStop(0, '#d8c9a8')
-        light.addColorStop(1, '#5a6b7c')
-        g.fillStyle = light
-        g.fillRect(0, 0, c.width, c.height)
-        const grain = g.getImageData(0, 0, c.width, c.height)
-        for (let i = 0; i < grain.data.length; i += 4) {
-          const n = (Math.random() - 0.5) * 60
-          for (let k = 0; k < 3; k++) grain.data[i + k] += n
-        }
-        g.putImageData(grain, 0, 0)
-        g.fillStyle = '#111'
-        g.font = '120px sans-serif'
-        for (let y = 300; y < c.height; y += 220) g.fillText(`Soup 4.50  Bread 2.10  Tea 3.00  ${y}`, 200, y)
-        const made = new Uint8Array(await (await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.95))).arrayBuffer())
-        let text = ''
-        for (let i = 0; i < made.length; i += 0x8000) text += String.fromCharCode(...made.subarray(i, i + 0x8000))
-        return btoa(text)
-      }),
-      'base64',
+    taken(
+      Buffer.from(
+        await page.evaluate(async () => {
+          const c = document.createElement('canvas')
+          c.width = 4032
+          c.height = 3024
+          const g = c.getContext('2d')
+          const light = g.createLinearGradient(0, 0, c.width, c.height)
+          light.addColorStop(0, '#d8c9a8')
+          light.addColorStop(1, '#5a6b7c')
+          g.fillStyle = light
+          g.fillRect(0, 0, c.width, c.height)
+          const grain = g.getImageData(0, 0, c.width, c.height)
+          for (let i = 0; i < grain.data.length; i += 4) {
+            const n = (Math.random() - 0.5) * 60
+            for (let k = 0; k < 3; k++) grain.data[i + k] += n
+          }
+          g.putImageData(grain, 0, 0)
+          g.fillStyle = '#111'
+          g.font = '120px sans-serif'
+          for (let y = 300; y < c.height; y += 220) g.fillText(`Soup 4.50  Bread 2.10  Tea 3.00  ${y}`, 200, y)
+          const made = new Uint8Array(await (await new Promise((r) => c.toBlob(r, 'image/jpeg', 0.95))).arrayBuffer())
+          let text = ''
+          for (let i = 0; i < made.length; i += 0x8000) text += String.fromCharCode(...made.subarray(i, i + 0x8000))
+          return btoa(text)
+        }),
+        'base64',
+      ),
     ),
   )
   const photo = readFileSync(photoAt)
@@ -2939,29 +2942,83 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     photo.length > 3 * 1024 * 1024 && jpegSize(photo) === '4032x3024',
     `${photo.length}, ${jpegSize(photo)}`,
   )
-  const shrunkSaid = await sentFrom(page, '#send', [photoAt])
-  const shrunk = await newestFiles()
-  const shrunkText = shrunk ? (await it(A, ['action', shrunk.id])).text : ''
-  const shrunkAt = savedTo('receipt.jpg')
-  const shrunkSaved = shrunk ? (await it(A, ['save', shrunk.id, shrunkAt])).saved : null
+  const photoSaid = await sentFrom(page, '#send', [photoAt])
+  const sentPhoto = await newestFiles()
+  const photoText = sentPhoto ? (await it(A, ['action', sentPhoto.id])).text : ''
+  const sentPhotoAt = savedTo('receipt.jpg')
+  const sentPhotoSaved = sentPhoto ? (await it(A, ['save', sentPhoto.id, sentPhotoAt])).saved : null
   check(
-    'a photo put in an action goes with it in one action, made smaller in the page to what a model reads, and the agent is told it is there, by name, kind and size',
-    /^accepted /.test(shrunkSaid) &&
-      shrunk?.data?.photo?.file === 1 &&
-      shrunk?.data?.note === `${PRIVATE_MARK}table four` &&
-      shrunk?.files?.length === 1 &&
-      shrunk.files[0].name === `${PRIVATE_MARK}receipt.jpg` &&
-      shrunk.files[0].type === 'image/jpeg' &&
-      shrunk.files[0].bytes < 1024 * 1024 &&
-      shrunkText.includes(`It carries a file beside that: "${PRIVATE_MARK}receipt.jpg" (image/jpeg,`) &&
-      shrunkText.includes(`\`it save ${shrunk.id} <file>\``),
-    JSON.stringify({ said: shrunkSaid, listed: shrunk, text: shrunkText }),
+    'a photo put in an action goes with it in one action, and the agent is told it is there, by name, kind and size',
+    /^accepted /.test(photoSaid) &&
+      sentPhoto?.data?.photo?.file === 1 &&
+      sentPhoto?.data?.note === `${PRIVATE_MARK}table four` &&
+      sentPhoto?.files?.length === 1 &&
+      sentPhoto.files[0].name === `${PRIVATE_MARK}receipt.jpg` &&
+      sentPhoto.files[0].type === 'image/jpeg' &&
+      sentPhoto.files[0].bytes === photo.length &&
+      photoText.includes(`It carries a file beside that: "${PRIVATE_MARK}receipt.jpg" (image/jpeg,`) &&
+      photoText.includes(`\`it save ${sentPhoto.id} <file>\``),
+    JSON.stringify({ said: photoSaid, listed: sentPhoto, text: photoText }),
   )
   check(
-    'and `it save` writes it as a picture of 1600 pixels on its longer side',
-    shrunkSaved?.bytes === shrunk?.files?.[0]?.bytes && existsSync(shrunkAt) && jpegSize(readFileSync(shrunkAt)) === '1600x1200',
-    JSON.stringify({ saved: shrunkSaved, size: existsSync(shrunkAt) ? jpegSize(readFileSync(shrunkAt)) : 'no file' }),
+    'and `it save` writes the very photo the camera made, as large as it was, with where it was taken still in it',
+    sentPhotoSaved?.bytes === photo.length && existsSync(sentPhotoAt) && sha(readFileSync(sentPhotoAt)) === sha(photo) && photo.includes('Exif'),
+    JSON.stringify({ saved: sentPhotoSaved, size: existsSync(sentPhotoAt) ? jpegSize(readFileSync(sentPhotoAt)) : 'no file' }),
   )
+  // Every other kind of file people send, all at once, on a page that says nothing of how
+  const kinds = Object.entries(eachKind(PRIVATE_MARK)).map(([name, bytes]) => ({ name, bytes, at: path.join(scratch, name) }))
+  for (const k of kinds) writeFileSync(k.at, k.bytes)
+  const kindsSaid = await sentFrom(
+    page,
+    '#send',
+    kinds.map((k) => k.at),
+  )
+  const ofBrowser = await page
+    .frameLocator('.mount iframe')
+    .locator('#pick')
+    .evaluate((pick) => [...pick.files].map((f) => [f.name, f.type || 'application/octet-stream', f.size]))
+  const sentKinds = await newestFiles()
+  const changedKinds = []
+  for (const [i, k] of kinds.entries()) {
+    const back = path.join(scratch, `kind-${i}`)
+    const saved = sentKinds ? await it(A, ['save', sentKinds.id, back, '--number', String(i + 1)]).catch((e) => ({ refused: e.code })) : {}
+    if (saved.saved?.name !== k.name || !existsSync(back) || sha(readFileSync(back)) !== sha(k.bytes)) changedKinds.push({ i, saved })
+  }
+  check(
+    'a small photo with a place in it, a HEIC, a PNG, a GIF, an SVG, a PDF and an empty file each arrive byte for byte, under their own names and of the kinds the browser says they are',
+    /^accepted /.test(kindsSaid) &&
+      changedKinds.length === 0 &&
+      JSON.stringify(sentKinds?.files?.map((f) => [f.name, f.type, f.bytes])) === JSON.stringify(ofBrowser) &&
+      JSON.stringify(ofBrowser.map(([name, , size]) => [name, size])) === JSON.stringify(kinds.map((k) => [k.name, k.bytes.length])),
+    JSON.stringify({ said: kindsSaid, changedKinds, files: sentKinds?.files, ofBrowser }),
+  )
+  // The other ways a file comes to a page: read out of a form, and dropped on it
+  const onPage = page.frameLocator('.mount iframe')
+  const roads = []
+  for (const road of ['form', 'drop']) {
+    const file = kinds[road === 'form' ? 0 : 1]
+    await onPage.locator('#out').evaluate((out) => {
+      out.textContent = ''
+    })
+    if (road === 'form') {
+      await onPage.locator('#in-form').setInputFiles(file.at)
+      await onPage.locator('#form-send').click()
+    } else
+      await onPage.locator('#drop').evaluate(
+        (at, { name, bytes }) => {
+          const dropped = new DataTransfer()
+          dropped.items.add(new File([Uint8Array.from(atob(bytes), (c) => c.charCodeAt(0))], name, { type: 'image/heic' }))
+          at.dispatchEvent(new DragEvent('drop', { dataTransfer: dropped, bubbles: true, cancelable: true }))
+        },
+        { name: file.name, bytes: file.bytes.toString('base64') },
+      )
+    await onPage.locator('#out', { hasText: /^(accepted|refused)/ }).waitFor({ timeout: 60_000 })
+    const got = await newestFiles()
+    const back = path.join(scratch, `road-${road}`)
+    if (got) await it(A, ['save', got.id, back])
+    if (got?.files?.[0]?.name !== file.name || !existsSync(back) || sha(readFileSync(back)) !== sha(file.bytes)) roads.push({ road, files: got?.files })
+  }
+  check('and so do one read out of a form and one dropped on the page', roads.length === 0, JSON.stringify(roads))
   const asItWasSaid = await sentFrom(page, '#original', [photoAt, sheetAt])
   const asItWas = await newestFiles()
   const photoBack = savedTo('receipt.jpg')
@@ -2971,7 +3028,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     await it(A, ['save', asItWas.id, sheetBack, '--number', '2'])
   }
   check(
-    'a page that asks for its files as they are has them arrive byte for byte, several in one action, each by its number',
+    'a page from before, which asks for its files as they are, has them arrive byte for byte in the same way, several in one action, each by its number',
     /^accepted /.test(asItWasSaid) &&
       JSON.stringify(asItWas?.files?.map((f) => [f.number, f.name, f.bytes])) ===
         JSON.stringify([
@@ -8030,8 +8087,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       await until(() => /\/w\/w[a-z0-9]+$/.test(onPages.url()), 20_000, 200)
       return /\/w\/(w[a-z0-9]+)$/.exec(onPages.url())?.[1]
     }
-    const fromTheBox = path.join(W, 'itinerary.txt')
-    writeFileSync(fromTheBox, `Friday to Sunday ${PRIVATE_MARK}`)
+    // A photo with a place in it, which goes as it is from here as from a page
+    const fromTheBox = path.join(W, 'IMG_0500.jpg')
+    writeFileSync(fromTheBox, taken())
     const siteKey = await startFromSite(marked('Plan a weekend in Porto'), fromTheBox)
     const intoPage = siteKey
       ? await until(
@@ -8117,8 +8175,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       .catch(() => {})
     const typeHere = onPages.locator('.ws-seat').getByLabel('Tell Codex something').first()
     const canType = await until(() => typeHere.isVisible(), 20_000, 250)
-    const fromTheSeat = path.join(W, 'notes.txt')
-    writeFileSync(fromTheSeat, `no museums ${PRIVATE_MARK}`)
+    const fromTheSeat = path.join(W, 'IMG_0501.HEIC')
+    writeFileSync(fromTheSeat, eachKind('')['IMG_0413.HEIC'])
     if (canType) {
       // With a file, attached in the seat's own box
       await attach(onPages.locator('.ws-seat .ws-tool[aria-label="Attach files or pictures"]').first(), fromTheSeat).catch(() => {})

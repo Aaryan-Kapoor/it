@@ -4,7 +4,7 @@
 
 import { CHANNEL_VERSION, STORE_EVERY_MS } from '@it/protocol'
 import { JSDOM } from 'jsdom'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import { RUNTIME } from '../content/src/runtime.generated'
 
 interface Port {
@@ -182,7 +182,6 @@ describe('the script inside a page', () => {
       const sent = p.It.action('receipt', { photo, more: [{ notes }], table: 4 })
       await settle()
       const payload = port.sent[0].envelope.payload
-      // A browser that cannot read the picture here sends it as it is, which this stand-in for one is
       expect(payload.table).toBe(4)
       expect(payload.photo).toBe(photo)
       expect(payload.more[0].notes).toBe(notes)
@@ -190,75 +189,31 @@ describe('the script inside a page', () => {
       await expect(sent).resolves.toEqual({ ok: true, id: 'a1' })
     })
 
-    test('is waited for by the actions made after it, which reach the site in the order they were made, and a click with none made while none is waits for nothing', async () => {
-      const p = load()
-      const port = raw(p)
-      // With no file anywhere, sent before the call has even returned, as it always was
-      void p.It.action('first', { n: 1 })
-      expect(port.sent.map((m) => m.envelope.name)).toEqual(['first'])
-      void p.It.action('photo', { photo: new p.w.File([new Uint8Array(10)], 'a.png', { type: 'image/png' }) })
-      void p.It.action('after', { n: 2 })
-      // The click made after the picture does not overtake it
-      expect(port.sent.map((m) => m.envelope.name)).toEqual(['first'])
-      await settle()
-      expect(port.sent.map((m) => m.envelope.name)).toEqual(['first', 'photo', 'after'])
-      // And with nothing being made smaller any more, a click is sent at once again
-      void p.It.action('later', {})
-      expect(port.sent.map((m) => m.envelope.name)).toEqual(['first', 'photo', 'after', 'later'])
-    })
-
-    test('is sent as it is, at once, where the page asks for the original, and a commit takes the same', async () => {
-      const p = load()
-      const port = raw(p)
-      const scan = new p.w.File([new Uint8Array(10)], 'scan.png', { type: 'image/png' })
-      void p.It.action('scan', { scan }, { original: true })
-      expect(port.sent[0].envelope.payload.scan).toBe(scan)
-      p.It.stage('page', scan)
-      void p.It.commit('pages', { count: 1 }, { original: true })
-      expect(port.sent[1].envelope.payload).toEqual({ page: scan, count: 1 })
-    })
-
-    test('sends what it carries as it was when the page sent it, and so does an action that waits behind it, whatever the page changes meanwhile', async () => {
-      const p = load()
-      const port = raw(p)
-      const answer = { choice: 'A', more: ['x'] }
-      const counter = { n: 1 }
-      void p.It.action('photo', { photo: new p.w.File([new Uint8Array(1)], 'a.jpg', { type: 'image/jpeg' }), answer })
-      void p.It.action('count', { counter })
-      p.It.stage('pick', answer)
-      void p.It.commit('picked')
-      // The page goes on, and changes what it sent
-      answer.choice = 'B'
-      answer.more.push('y')
-      counter.n = 2
-      await settle()
-      expect(port.sent.map((m) => m.envelope.payload.answer ?? m.envelope.payload.counter ?? m.envelope.payload.pick)).toEqual([
-        { choice: 'A', more: ['x'] },
-        { n: 1 },
-        { choice: 'A', more: ['x'] },
-      ])
-    })
-
-    test('is drawn one at a time, across actions sent at once as within one, so that a phone holds one photo drawn whole at a time', async () => {
-      let drawing = 0
-      let most = 0
-      const p = load('', (w) => {
-        // A browser that takes its time drawing a picture, and is watched for how many it draws at once
-        w.createImageBitmap = async () => {
-          most = Math.max(most, ++drawing)
-          await new Promise((r) => setImmediate(r))
-          drawing--
-          return { width: 100, height: 100, close() {} }
-        }
-      })
-      const port = raw(p)
-      const photo = (name: string) => new p.w.File([new Uint8Array(10)], name, { type: 'image/jpeg' })
-      void p.It.action('first', { a: photo('a.jpg'), b: photo('b.jpg') })
-      void p.It.action('second', { c: photo('c.jpg') })
-      for (let i = 0; i < 20; i++) await settle()
-      expect(port.sent.map((m) => m.envelope.name)).toEqual(['first', 'second'])
-      expect(most).toBe(1)
-    })
+    test.each(['image/jpeg', 'image/heic', 'image/png', 'image/gif', 'image/svg+xml', 'application/pdf', ''])(
+      'goes at once as the very file the person chose, of the kind “%s”, however large it is, and the page may say `original` or not',
+      async (type) => {
+        const p = load()
+        const port = raw(p)
+        // A browser that could draw a picture again, and is watched for being asked to
+        const drawn = vi.fn()
+        p.w.createImageBitmap = drawn
+        const file = new p.w.File([new Uint8Array(3 * 1024 * 1024)], 'IMG 0412 .JPG', { type })
+        void p.It.action('first', { file })
+        void p.It.action('second', { file }, { original: true })
+        p.It.stage('page', file)
+        void p.It.commit('third', { n: 1 })
+        void p.It.action('after', {})
+        // Before the calls have even returned, and so in the order they were made
+        expect(port.sent.map((m) => m.envelope.name)).toEqual(['first', 'second', 'third', 'after'])
+        expect([port.sent[0].envelope.payload.file, port.sent[1].envelope.payload.file, port.sent[2].envelope.payload.page].map((f) => f === file)).toEqual([
+          true,
+          true,
+          true,
+        ])
+        await settle()
+        expect([port.sent.length, drawn.mock.calls.length, file.name, file.type, file.size]).toEqual([4, 0, 'IMG 0412 .JPG', type, 3 * 1024 * 1024])
+      },
+    )
 
     test('keeps what the person was looking at as it was when they acted, not when the file was ready', async () => {
       const p = load()

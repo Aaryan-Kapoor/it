@@ -17,7 +17,6 @@ import {
   MESSAGE,
   QUOTA,
   SEAT,
-  SHRINK,
   STORAGE,
   STORE_EVERY_MS,
   STORE_KEY,
@@ -381,9 +380,11 @@ describe('the agent skill', () => {
     expect(short).toContain(
       "- **Files go in the data as they are**: `It.action('receipt', { photo: input.files[0] })` sends a `File` or `Blob` (input, drop, `canvas.toBlob`) whole. Never slice one or write it as text.",
     )
-    // In the numbers and the words the in-page script keeps: how far a photo is made smaller, and how a page keeps it as it is
-    expect(short).toContain(`A photo is shrunk to ${SHRINK.side} px unless a third argument says \`{ original: true }\`.`)
+    // Nor changed in any other way, a photo no more than another file, and what an older page says to have that changes nothing
+    expect(short).toContain('It changes no file: a photo comes at full size, with whatever the camera wrote in it.')
+    expect(more.page).toContain('- **Every file arrives exactly as the user chose it**, a photo like any other: byte for byte, with its own name and kind.')
     expect(source('../../packages/runtime/src/it.ts')).toMatch(/original\?: boolean/)
+    expect(source('../../packages/runtime/src/it.ts')).not.toMatch(/createImageBitmap|toBlob|convertToBlob/)
     // And what the agent then reads it with
     expect(more.actions).toContain('`it save <id> receipt.jpg` writes it to that file')
     expect(more.actions).toContain('`--number 2` says which to write')

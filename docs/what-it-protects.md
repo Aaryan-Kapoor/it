@@ -355,6 +355,10 @@ The browser's own permission is for It's site as a whole. The first time, the br
 
 A browser gives the microphone and the camera only to a site it reaches securely: at `localhost` or another loopback address on the machine It runs on, or at an `https` address. So on a screen that reaches It over plain `http` at any other address, no page is given either at all, and the page and Settings say why.
 
+### A file you send keeps what is written in it
+
+A photo or any other file that you send from a page, or attach to what you type, reaches your agent exactly as it is on your device, and It takes nothing out of it. A camera can write into a photo when it was taken, with which phone, and where. Your agent can read that, and so can the model it runs on. To leave the place out, turn it off for the camera in your phone's own settings.
+
 ### Over https, Tailscale is trusted, and the machine's name is public
 
 With `it https on`, Tailscale on the machine It runs on reads everything that passes before It does, and decides which devices reach It: those its rules let reach the machine on those ports. It answers whichever of them Tailscale hands on, whatever `it network` says, and `it network off` does not close that. `it https off` does.
