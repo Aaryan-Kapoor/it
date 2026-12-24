@@ -1,13 +1,13 @@
 // The files a page sends with a click, as the site's outbox keeps and sends them: taken by It,
 // uploaded and found whole before the click is sent; kept in this browser, apart from the click,
 // while they are not; and let go of with it.
-import { LIMITS, UPLOAD } from '@it/protocol'
+import { fileName, fileType, LIMITS, UPLOAD } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { inMemory, keepBytesIn } from './kept'
 import { backendNow, forgetAll, keepFor, learnClock, learnTakes } from './lib'
-import { drain, outboxBelongsTo, type Sent, submit, tidyBytes, unsaved, unsent } from './outbox'
+import { drain, FILE_IN_FRONT_MS, filesGoing, IN_FRONT_MS, outboxBelongsTo, type Sent, submit, tidyBytes, unsaved, unsent } from './outbox'
 
 const envelope = (id: string, payload = '{"photo":{"file":1}}'): Sent => ({ v: 1, clientActionId: id, name: 'receipt', payload, contentVersion: 1 })
 const photo = (size = 5000, name = 'receipt.jpg') => new File([new Uint8Array(size).fill(7)], name, { type: 'image/jpeg' })
@@ -50,6 +50,8 @@ function it() {
     state.submitted.push(args)
     return { actionId: 'a1' }
   })
+  // With no way of hearing how far it has got, an upload goes by `fetch`
+  vi.stubGlobal('XMLHttpRequest', undefined)
   vi.stubGlobal(
     'fetch',
     vi.fn(async (url: string, init: RequestInit) => {
@@ -82,6 +84,89 @@ beforeEach(() => {
   outboxBelongsTo('alice')
 })
 afterEach(() => vi.unstubAllGlobals())
+
+describe('what a file is said to be', () => {
+  test('is what the person’s file is called and what kind the browser says it is, unchanged', () => {
+    for (const name of ['IMG_0412.HEIC', 'Beleg März (2).jpg', ' spaced  out .png', 'фото.jpeg', '写真.png', `${'a'.repeat(251)}.jpg`])
+      expect(fileName(name)).toBe(name)
+    for (const type of ['image/heic', 'image/svg+xml', 'audio/webm;codecs=opus', 'video/webm; codecs="vp8, opus"', 'video/mp4;codecs=avc1.42e01e,mp4a.40.2'])
+      expect(fileType(type)).toBe(type)
+    // A page may give any text for either: what is no file's name, or no kind, is not taken for one
+    expect([fileName('/home/me/a.jpg'), fileName('a\nb.jpg'), fileName('  '), fileName(undefined)]).toEqual(['a.jpg', 'ab.jpg', 'file', 'file'])
+    expect([fileType(''), fileType('a photo'), fileType('image/png; x'), fileType(undefined)]).toEqual(Array(4).fill('application/octet-stream'))
+  })
+})
+
+describe('a large file on its way', () => {
+  /** Uploads that go as far as the test says, and end when it says so. */
+  function uploads() {
+    const going: { sent: (bytes: number) => void; done: () => void }[] = []
+    class Xhr {
+      upload = {} as { onprogress?: (e: { loaded: number }) => void }
+      status = 0
+      responseText = ''
+      onload?: () => void
+      open() {}
+      setRequestHeader() {}
+      send() {
+        going.push({
+          sent: (loaded) => this.upload.onprogress?.({ loaded }),
+          done: () => {
+            this.status = 200
+            this.onload?.()
+          },
+        })
+      }
+    }
+    vi.stubGlobal('XMLHttpRequest', Xhr)
+    return going
+  }
+
+  test('says how far it has got for as long as it gets further, and nothing once it stands still or has gone', async () => {
+    const b = it()
+    const going = uploads()
+    const done = submit(b.client, 'alice', 'page1', envelope('click-large-1'), () => true, undefined, [photo(8000)])
+    await vi.waitFor(() => expect(going).toHaveLength(1))
+    expect(filesGoing('alice', 'page1')).toBeNull()
+    going[0]!.sent(2000)
+    expect([filesGoing('alice', 'page1'), filesGoing('alice', 'page2'), filesGoing('bob', 'page1')]).toEqual([0.25, null, null])
+    const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 6000)
+    try {
+      expect(filesGoing('alice', 'page1')).toBeNull()
+      going[0]!.sent(6000)
+      expect(filesGoing('alice', 'page1')).toBe(0.75)
+    } finally {
+      now.mockRestore()
+    }
+    b.state.holds = 1
+    going[0]!.done()
+    await done
+    expect(filesGoing('alice', 'page1')).toBeNull()
+  })
+
+  test.each([
+    ['is waited for by what was done after it, for longer than anything that stands still', true, IN_FRONT_MS * 4, []],
+    ['and not for ever', true, FILE_IN_FRONT_MS + 2000, ['click-after-1']],
+    ['and no longer than anything else once it stands still', false, IN_FRONT_MS + 2000, ['click-after-1']],
+  ])('%s', async (_, moves, ms, went) => {
+    const b = it()
+    const going = uploads()
+    void submit(b.client, 'alice', 'page1', envelope('click-large-1'), () => true, undefined, [photo(8000)]).catch(() => {})
+    await vi.waitFor(() => expect(going).toHaveLength(1))
+    vi.useFakeTimers()
+    try {
+      void submit(b.client, 'alice', 'page1', envelope('click-after-1')).catch(() => {})
+      for (let at = 0; at < ms; at += 100) {
+        if (moves) going[0]!.sent(1 + (at / ms) * 7000)
+        await vi.advanceTimersByTimeAsync(100)
+      }
+      expect(b.state.submitted.map((s) => (s.envelope as Sent).clientActionId)).toEqual(went)
+    } finally {
+      vi.useRealTimers()
+      outboxBelongsTo(null)
+    }
+  })
+})
 
 describe('a click with files', () => {
   test('is dated when the person made it, however long its files take to be read', async () => {

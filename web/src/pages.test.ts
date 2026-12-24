@@ -584,6 +584,48 @@ describe('what the page’s bar says of the last thing the person did', () => {
     expect(said()).toBe('Saved on this browser, not sent yet')
   })
 
+  test('a photo is said to be on its way, with how far it has got, for as long as it gets further, and to be saved in this browser once it stands still', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    Object.assign(PAGE, { machineSeenAt: NOW + 180_000 })
+    // The upload, as far as the test lets it get
+    let sent: (loaded: number) => void = () => {}
+    vi.stubGlobal(
+      'XMLHttpRequest',
+      class {
+        upload = {} as { onprogress?: (e: { loaded: number }) => void }
+        open() {}
+        setRequestHeader() {}
+        send() {
+          sent = (loaded) => this.upload.onprogress?.({ loaded })
+        }
+      },
+    )
+    const uploading = { ...client, action: async () => ({ id: 'att1', stored: false, missing: [1], grant: 'grant' }) }
+    try {
+      const outbox = await shown()
+      const { inMemory, keepBytesIn } = await import('./kept')
+      keepBytesIn(inMemory())
+      await act(async () => {
+        void outbox.submit(uploading as never, 'user-1', 'page-1', envelope('click-photo-1'), () => true, undefined, [
+          new File(['x'.repeat(1000)], 'IMG_0412.jpg'),
+        ])
+      })
+      await pass(100)
+      expect(said()).toMatch(/^Sending/)
+      // Long past the few seconds a click takes
+      for (const [at, loaded] of [0.1, 0.25, 0.4, 0.62].entries()) {
+        await act(async () => sent(loaded * 1000))
+        await pass(4000)
+        expect([at, said()]).toEqual([at, `Sending, ${Math.round(loaded * 100)}%`])
+      }
+      await pass(6000)
+      expect(said()).not.toMatch(/^Sending/)
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   test('a click that has not been taken a few seconds after it was made is said to be saved in this browser and not sent, whatever the connection claims, until it is taken', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(NOW)

@@ -387,6 +387,8 @@ describe('the whole site, paired, on plain http', () => {
       'network:service': { port: 4700, background: true, usage: false },
     }
     sessionStorage.clear()
+    // With no way of hearing how far it has got, an upload goes by `fetch`, which the door here answers
+    vi.stubGlobal('XMLHttpRequest', undefined)
     vi.stubGlobal('fetch', vi.fn(door))
     // A browser's channel carries a file as the file it is, which the stand-in browser's does
     // not. What comes before anything listens at a port waits there, as it does in a browser
