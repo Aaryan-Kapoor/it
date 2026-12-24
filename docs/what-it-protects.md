@@ -357,7 +357,7 @@ A browser gives the microphone and the camera only to a site it reaches securely
 
 ### A file you send keeps what is written in it
 
-A photo or any other file that you send from a page, or attach to what you type, reaches your agent exactly as it is on your device, and It takes nothing out of it. A camera can write into a photo when it was taken, with which phone, and where. Your agent can read that, and so can the model it runs on. To leave the place out, turn it off for the camera in your phone's own settings.
+A photo or any other file that you send from a page, or attach to what you type, reaches your agent exactly as your browser hands it over, and It takes nothing out of it. The browser itself may change a photo before that: an iPhone's may turn a HEIC into a JPEG, or leave out what the camera wrote. A camera can write into a photo when it was taken, with which phone, and where. Your agent can read that, and so can the model it runs on. To leave the place out, turn it off for the camera in your phone's own settings.
 
 ### Over https, Tailscale is trusted, and the machine's name is public
 
