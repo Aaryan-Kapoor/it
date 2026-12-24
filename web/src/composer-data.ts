@@ -7,6 +7,7 @@
 import { startModes } from '@it/protocol'
 import { appChoiceName, appName } from './appmark'
 import { type AppChoice, appChoices, effortsFor, type MachineRow, machineOnline, modelShort, modelsOffered, type ScreenRow, shortPath } from './start-data'
+import { keptInTab, tabChanged } from './tab'
 
 // ---------- how it asks ----------
 
@@ -327,7 +328,18 @@ export function keepStay(stay: boolean, store: Pick<Storage, 'setItem'> | null =
 /** The pages started in this tab on which the person stayed on Pages, each by its workspace's id. */
 const stayed = new Set<string>()
 /** Notes that the person started this page and stayed on Pages. */
-export const noteStayed = (key: string): void => void stayed.add(key)
+export const noteStayed = (key: string): void => {
+  stayed.add(key)
+  tabChanged()
+}
+// As long as the tab is open, and so through a reload of it
+keptInTab('stayed', {
+  now: () => [...stayed].slice(-100),
+  drop: () => stayed.clear(),
+  take: (was) => {
+    if (Array.isArray(was)) for (const key of was) if (typeof key === 'string') stayed.add(key)
+  },
+})
 /**
  * Whether the person stayed on Pages when they started this page here. Its agent bringing its page
  * up is then no reason to take them from where they are: its card shows the page.

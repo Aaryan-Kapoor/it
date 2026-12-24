@@ -120,6 +120,47 @@ describe('the box a person types to a page’s agent in', () => {
     expect(box()!.value).toBe('')
   })
 
+  test('a second message sent with Enter while the first is on its way is said to wait above the box, and goes once the first has been taken', async () => {
+    await shown()
+    const enter = () => act(async () => void box()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+    const waiting = () => [...host.querySelectorAll('.page-talk-mine--held .page-talk-text')].map((p) => p.textContent)
+    const said = () => messageMutation.mock.calls.map((c) => c[1].text)
+    await act(async () => opener().click())
+    await type('Add a soup')
+    await enter()
+    await type('And something sweet')
+    await enter()
+    expect(box()!.value).toBe('')
+    expect(waiting()).toEqual(['Add a soup', 'And something sweet'])
+    expect(said()).toEqual(['Add a soup'])
+    await act(async () => answer!.accept({ actionId: 'a1' }))
+    await tick()
+    expect(waiting()).toEqual(['And something sweet'])
+    expect(said()).toEqual(['Add a soup', 'And something sweet'])
+    await act(async () => answer!.accept({ actionId: 'a2' }))
+    await tick()
+    expect(waiting()).toEqual([])
+    // Both are the person's own, sent, until the agent answers
+    expect([...host.querySelectorAll('.page-talk-mine .page-talk-text')].map((p) => p.textContent)).toEqual(['Add a soup', 'And something sweet'])
+  })
+
+  test('one It is not there to take is not put back in the box, and is said to wait until it goes by itself', async () => {
+    await shown()
+    await act(async () => opener().click())
+    await type('Add a soup')
+    await act(async () => send().click())
+    await act(async () => answer!.refuse(new ConvexError({ code: 'unavailable', message: 'Not now.' })))
+    expect(box()!.value).toBe('')
+    expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('Add a soupSaved here, not sent yet')
+    expect(host.querySelector('.page-talk .error')).toBeNull()
+    const id = messageMutation.mock.calls[0]![1].clientActionId
+    await tick()
+    await act(async () => answer!.accept({ actionId: 'a1' }))
+    await tick()
+    expect(messageMutation.mock.calls.map((c) => c[1].clientActionId)).toEqual([id, id])
+    expect(host.querySelector('.page-talk-mine--held')).toBeNull()
+  })
+
   test('a draft edited away and back to the words on their way stays in the box and is sent as a message of its own', async () => {
     await shown()
     await act(async () => opener().click())
@@ -309,8 +350,26 @@ describe('the box a person types to a page’s agent in', () => {
     expect(said.querySelector('.toast-text')?.textContent).toBe('“Plan” was deleted.')
     await act(async () => said.querySelector<HTMLButtonElement>('.toast-own-act')!.click())
     expect(written).toEqual(['Please split the rent line'])
+    // And is kept in the tab no longer
+    const { draftOf } = await import('./attach')
+    expect(draftOf('page user-1 page-1').text).toBe('')
     await act(async () => toasts.unmount())
     said.remove()
+  })
+
+  test('what was typed to the agent of a page that is there no more is kept in the tab no longer, but for the page on the screen, which offers it to be copied', async () => {
+    const { changeDraft, draftOf } = await import('./attach')
+    const { dropGoneDrafts, wasShown } = await import('./pages')
+    const keys = ['page user-1 gone', 'page user-1 there', 'page user-1 on-screen', 'it:new', 'page user-2 theirs']
+    for (const key of keys) changeDraft(key, (d) => ({ ...d, text: 'Words' }))
+    wasShown.set('on-screen', { id: 'on-screen', title: 'On the screen', user: 'user-1' })
+    history.replaceState(null, '', '/p/on-screen')
+    try {
+      dropGoneDrafts('user-1', [{ id: 'there' }])
+      expect(keys.filter((key) => draftOf(key).text)).toEqual(keys.slice(1))
+    } finally {
+      history.replaceState(null, '', '/')
+    }
   })
 
   test('more than a message takes is kept whole, said to be too long, and not sent until it is shortened', async () => {
@@ -435,6 +494,18 @@ describe('what a page’s agent said above the page', () => {
       // Not put away for good: the box has it
       await act(async () => waiting.click())
       expect(line()).toBe('Bigger now.')
+      // Read there, it does not wait any more once the box is closed, nor come out over the page
+      const named = () => [...host.querySelectorAll('button')].filter((b) => b.getAttribute('aria-label')?.includes('a new line waits')).length
+      expect(named()).toBe(0)
+      await act(async () => opener().click())
+      expect([box(), line(), named(), host.querySelectorAll('[data-waiting]').length]).toEqual([null, null, 0, 0])
+      // The next line is another: it comes out, and waits in its turn
+      page = { ...page, said: { text: 'And blue.', at: NOW - 30_000 } }
+      await drawnAgain()
+      expect(line()).toBe('And blue.')
+      frame.focus()
+      await act(async () => void window.dispatchEvent(new Event('blur')))
+      expect([line(), named()]).toEqual([null, 1])
     } finally {
       frame.remove()
     }

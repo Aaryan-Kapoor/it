@@ -5,6 +5,7 @@ import { useMutation, useQuery } from 'convex/react'
 import { useState } from 'react'
 import { useAsk } from './dialog'
 import { ago, api, type Id, refusal, useNow } from './lib'
+import { orWaits } from './notifications'
 
 export interface Paired {
   id: string
@@ -81,7 +82,7 @@ export function PairedBrowsers() {
   const [error, setError] = useState('')
   const [ask, asking] = useAsk()
   const act = (p: Promise<unknown>) =>
-    p.then(
+    orWaits(p).then(
       () => setError(''),
       (err) => setError(refusal(err).message),
     )

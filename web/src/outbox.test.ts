@@ -3,11 +3,13 @@ import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { afterEach, beforeEach, describe, expect, type Mock, test, vi } from 'vitest'
 import { type ByteStore, kept as bytesKept, inMemory, keepBytesIn } from './kept'
-import { api, forgetAll, keepFor, learnClock, letGoElsewhere, readClocks } from './lib'
+import { api, forgetAll, keepFor, learnClock, learnTakes, letGoElsewhere, readClocks } from './lib'
 import {
   drain,
   dropOld,
   givenUpFor,
+  IN_FRONT_MS,
+  message,
   onItsWay,
   outboxBelongsTo,
   outcomeOf,
@@ -53,14 +55,14 @@ function byId(answers: Record<string, unknown | Error>) {
  * kept here, as that sending, to be sent later. It is refused for now while the outbox at once
  * tries again what it keeps, and that try is let finish, so that the test's own sending is the next.
  */
-async function leftBehind(id: string) {
+async function leftBehind(id: string, page = 'page1') {
   const busy = {
     mutation: vi.fn((fn: unknown) =>
       getFunctionName(fn as never) === 'actions:replayGrant' ? Promise.resolve({ until: Date.now() + 6 * 86400_000 }) : Promise.reject(refuse('unavailable')),
     ),
     connectionState: () => ({ isWebSocketConnected: true }),
   } as never
-  await expect(submit(busy, 'alice', 'page1', envelope(id), () => false)).rejects.toBeInstanceOf(ConvexError)
+  await expect(submit(busy, 'alice', page, envelope(id), () => false)).rejects.toBeInstanceOf(ConvexError)
   await new Promise((resolve) => setTimeout(resolve, 50))
 }
 let connected = true
@@ -134,11 +136,11 @@ describe('the outbox', () => {
 
   test('a click a page of this tab sent, kept here and sent later, is remembered by how it ended: accepted, as the action It made of it, or refused for good, with why', async () => {
     await leftBehind('click-0095')
-    await leftBehind('click-0096')
+    await leftBehind('click-0096', 'page3')
     expect(outcomeOf('alice', 'page1', 'click-0095')).toBeUndefined()
     await drain(byId({ 'click-0095': { actionId: 'a95' }, 'click-0096': refuse('invalid') }), 'alice')
     expect(outcomeOf('alice', 'page1', 'click-0095')).toEqual({ actionId: 'a95' })
-    expect(outcomeOf('alice', 'page1', 'click-0096')).toEqual({ refused: 'invalid' })
+    expect(outcomeOf('alice', 'page3', 'click-0096')).toEqual({ refused: 'invalid' })
     expect(outcomeOf('alice', 'page2', 'click-0095')).toBeUndefined()
     // And nothing is said of a click kept here that no page of this tab sent, such as one from before the site was opened
     keep('alice', 'click-0094')
@@ -332,8 +334,10 @@ describe('the outbox', () => {
     expect(b.calls.length).toBe(1)
     outboxBelongsTo('alice')
     expect(refusedLately('alice', 'page-lane')).toBeNull()
-    // And Alice's clicks on that page, under her pairing anew, wait behind nothing
-    expect(await submit(backend([{ actionId: 'fresh' }]).client, 'alice', 'page-lane', envelope('click-0072'))).toEqual({ actionId: 'fresh' })
+    // Hers from before, made under a pairing with no session, are sent now that she is back, before what she does next
+    const again = backend([{ actionId: 'first' }, { actionId: 'second' }, { actionId: 'fresh' }])
+    expect(await submit(again.client, 'alice', 'page-lane', envelope('click-0072'))).toEqual({ actionId: 'fresh' })
+    expect(again.calls.map((c) => c.envelope.clientActionId)).toEqual(['click-0070', 'click-0071', 'click-0072'])
   })
 
   test('a click that is refused and not kept is said in its page’s bar, and one kept for later is not', async () => {
@@ -422,7 +426,7 @@ describe('the outbox', () => {
       expect(back.calls[0]).toMatchObject({ envelope: { clientActionId: 'click-made-0002' }, madeAt: made, madeWithin })
       // A message typed above a page, and a notification's button, say when they were done too
       const said = backend([{ actionId: 'a3' }, { actionId: 'a4' }])
-      await site.message(said.client, 'alice', 'page1', 'typed-made-0001', 'Go ahead')
+      await site.message(said.client, 'alice', 'page2', 'typed-made-0001', 'Go ahead')
       await site.answerNotification(said.client, 'note-1', 'yes')
       for (const call of said.calls) {
         expect(Math.abs((call as unknown as { madeAt: number }).madeAt - (Date.now() - HOUR))).toBeLessThan(1000)
@@ -768,8 +772,17 @@ describe('the outbox', () => {
 
   test('one page can hold only part of what the browser keeps, so it cannot crowd out the others', async () => {
     for (let i = 0; i < 99; i++) keep('alice', `old-${String(i).padStart(5, '0')}`, Date.now() - 60_000, 'page1')
-    // A page has room for a hundred, more than It takes from a page at once
-    expect(await submit(backend([{ actionId: 'p1' }]).client, 'alice', 'page1', envelope('click-0029'))).toEqual({ actionId: 'p1' })
+    // A page has room for a hundred, more than It takes from a page at once. It is in trouble with those left from before,
+    // which are waited for as long as anything is
+    const old = Object.fromEntries(Array.from({ length: 99 }, (_, i) => [`old-${String(i).padStart(5, '0')}`, new Error('Server Error')]))
+    vi.useFakeTimers()
+    try {
+      const last = submit(byId({ ...old, 'click-0029': { actionId: 'p1' } }), 'alice', 'page1', envelope('click-0029'))
+      await vi.advanceTimersByTimeAsync(IN_FRONT_MS + 1000)
+      expect(await last).toEqual({ actionId: 'p1' })
+    } finally {
+      vi.useRealTimers()
+    }
     keep('alice', 'old-00099', Date.now() - 60_000, 'page1')
     // With It there, the page is told it sends faster than It takes clicks, and its bar counts the click as one that came too fast
     await expect(submit(backend([]).client, 'alice', 'page1', envelope('click-0030'))).rejects.toThrow(/sends faster than It takes clicks/)
@@ -816,21 +829,29 @@ describe('the outbox', () => {
     expect(stored()).toEqual([])
   })
 
-  test('a click that cannot be sent just now does not hold up the ones behind it, and is tried again by itself', async () => {
+  test('a click that cannot be sent just now is tried again by itself, and what was done after it on its page waits for it, for half a minute at most', async () => {
     vi.useFakeTimers()
     try {
       keep('alice', 'click-0060', Date.now() - 63_000)
       keep('alice', 'click-0061', Date.now() - 62_000)
-      const b = backend([new Error('Server Error'), { actionId: 'a61' }, { actionId: 'a60' }])
-      await drain(b.client, 'alice')
-      expect(b.calls.map((c) => c.envelope.clientActionId)).toEqual(['click-0060', 'click-0061'])
-      expect(stored()).toEqual(['it.outbox.alice.page1.click-0060'])
-      // Nobody reloads the site or reconnects: it is tried again all the same
-      await vi.advanceTimersByTimeAsync(6000)
-      expect(b.calls.map((c) => c.envelope.clientActionId)).toEqual(['click-0060', 'click-0061', 'click-0060'])
+      const b = backend([new Error('Server Error'), { actionId: 'a60' }, { actionId: 'a61' }])
+      void drain(b.client, 'alice')
+      // Nobody reloads the site or reconnects: it is tried again all the same, a moment later, and its order is kept
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(b.calls.map((c) => c.envelope.clientActionId)).toEqual(['click-0060', 'click-0060', 'click-0061'])
       expect(stored()).toEqual([])
+      // One that goes on failing holds up nothing for good
+      keep('alice', 'click-0062', Date.now() - 63_000)
+      keep('alice', 'click-0063', Date.now() - 62_000)
+      const bad = byId({ 'click-0062': new Error('Server Error') })
+      void drain(bad, 'alice')
+      await vi.advanceTimersByTimeAsync(IN_FRONT_MS - 2000)
+      expect(stored()).toHaveLength(2)
+      await vi.advanceTimersByTimeAsync(4000)
+      expect(stored()).toEqual(['it.outbox.alice.page1.click-0062'])
     } finally {
       vi.useRealTimers()
+      outboxBelongsTo(null)
     }
   })
 
@@ -1607,6 +1628,252 @@ describe('a click or typed message given up with nobody there to be told', () =>
   })
 })
 
+describe('what is done on one page reaches It in the order it was done', () => {
+  const pause = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  /** A backend that takes every click after `ms(id)`, and what it was given, in the order it was given. */
+  function taking(ms: (id: string) => number | 'never' | Error = () => 0) {
+    const got: string[] = []
+    const mutation = vi.fn((fn: unknown, args: { envelope?: Sent; clientActionId?: string }) => {
+      if (getFunctionName(fn as never) === 'actions:replayGrant') return Promise.resolve({ until: Date.now() + 6 * 86400_000 })
+      const id = args.envelope?.clientActionId ?? args.clientActionId!
+      got.push(id)
+      const wait = ms(id)
+      if (wait === 'never') return new Promise(() => {})
+      if (wait instanceof Error) return Promise.reject(wait)
+      return new Promise((r) => setTimeout(() => r({ actionId: `of-${id}` }), wait))
+    })
+    return { client: { mutation, connectionState: () => ({ isWebSocketConnected: connected }) } as never, got }
+  }
+  const send = (client: never, id: string, judge?: () => Promise<boolean>) => submit(client, 'alice', 'page1', envelope(id), () => true, judge)
+
+  test('when all were held to be judged and come free at once, the last first, and one behind them was not held', async () => {
+    const b = taking()
+    // Each wait ends a little before the one of the click made before it
+    const sent = [1, 2, 3, 4, 5].map((n) => send(b.client, `click-held-${n}`, () => pause(60 - 10 * n).then(() => true)))
+    sent.push(send(b.client, 'click-held-6'))
+    expect((await Promise.all(sent)).map((r) => r.actionId)).toEqual([1, 2, 3, 4, 5, 6].map((n) => `of-click-held-${n}`))
+    expect(b.got).toEqual([1, 2, 3, 4, 5, 6].map((n) => `click-held-${n}`))
+    expect(stored()).toEqual([])
+  })
+
+  test('and what is typed to its agent goes in the same order, while another page waits for none of it', async () => {
+    const b = taking((id) => (id === 'click-slow-1' ? 60 : 0))
+    const sent = [send(b.client, 'click-slow-1'), message(b.client, 'alice', 'page1', 'typed-after-1', 'And this')]
+    await submit(b.client, 'alice', 'page2', envelope('click-other-1'))
+    expect(b.got).toEqual(['click-slow-1', 'click-other-1'])
+    await Promise.all(sent)
+    expect(b.got).toEqual(['click-slow-1', 'click-other-1', 'typed-after-1'])
+  })
+
+  test('one that is refused holds up nothing', async () => {
+    const b = taking((id) => (id === 'click-bad-1' ? refuse('invalid') : 0))
+    const bad = send(b.client, 'click-bad-1').catch(() => 'refused')
+    expect(await send(b.client, 'click-good-2')).toEqual({ actionId: 'of-click-good-2' })
+    expect(await bad).toBe('refused')
+  })
+
+  test('one that gets no answer holds up the rest for half a minute of being connected, and not for good', async () => {
+    vi.useFakeTimers()
+    try {
+      const b = taking((id) => (id === 'click-stuck-1' ? 'never' : 0))
+      void send(b.client, 'click-stuck-1').catch(() => {})
+      void send(b.client, 'click-stuck-2').catch(() => {})
+      void send(b.client, 'click-stuck-3').catch(() => {})
+      connected = false
+      await vi.advanceTimersByTimeAsync(120_000)
+      expect(b.got).toEqual(['click-stuck-1'])
+      connected = true
+      await vi.advanceTimersByTimeAsync(IN_FRONT_MS - 2000)
+      expect(b.got).toEqual(['click-stuck-1'])
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(b.got).toEqual(['click-stuck-1', 'click-stuck-2', 'click-stuck-3'])
+    } finally {
+      vi.useRealTimers()
+      outboxBelongsTo(null)
+    }
+  })
+
+  test('each goes without waiting for the answer to the one before, which it names, to a backend that takes them so', async () => {
+    learnTakes(['actions.inOrder'])
+    try {
+      const b = taking(() => 100)
+      const sent = [1, 2, 3].map((n) => send(b.client, `click-quick-${n}`))
+      await pause(50)
+      expect(b.got).toEqual(['click-quick-1', 'click-quick-2', 'click-quick-3'])
+      const args = vi.mocked((b.client as { mutation: Mock }).mutation).mock.calls.flatMap(([, a]) => (a.envelope ? [a.behind] : []))
+      expect(args).toEqual([undefined, 'click-quick-1', 'click-quick-2'])
+      await Promise.all(sent)
+      // Nothing is on its way any more: the next names nothing
+      await send(b.client, 'click-quick-4')
+      expect(vi.mocked((b.client as { mutation: Mock }).mutation).mock.calls.at(-1)![1].behind).toBeUndefined()
+    } finally {
+      learnTakes([])
+    }
+  })
+
+  test('a deadline this tab was given a short while ago is every click’s, and is not asked for again by each', async () => {
+    outboxBelongsTo('alice', 'session-quick')
+    const b = taking()
+    for (const n of [1, 2, 3]) await send(b.client, `click-granted-${n}`)
+    const { calls } = vi.mocked((b.client as { mutation: Mock }).mutation).mock
+    expect(calls.filter(([fn]) => getFunctionName(fn as never) === 'actions:replayGrant')).toHaveLength(1)
+    expect(new Set(calls.flatMap(([, a]) => (a.envelope ? [a.replayUntil] : []))).size).toBe(1)
+  })
+
+  test('where one is refused for now with others on their way behind it, they go again after it, one at a time', async () => {
+    learnTakes(['actions.inOrder'])
+    try {
+      // It takes the second at the third asking, and nothing that names what it does not have
+      const has: string[] = []
+      let refused = 0
+      const mutation = vi.fn(async (fn: unknown, { envelope: e, behind }: { envelope: Sent; behind?: string }) => {
+        if (getFunctionName(fn as never) === 'actions:replayGrant') return { until: Date.now() + 6 * 86400_000 }
+        await pause(20)
+        if (behind !== undefined && !has.includes(behind)) throw refuse('behind')
+        if (e.clientActionId === 'click-again-2' && refused++ < 2) throw refuse('rate_limited', { retryAfterMs: 250 })
+        has.push(e.clientActionId)
+        return { actionId: `of-${e.clientActionId}` }
+      })
+      const client = { mutation, connectionState: () => ({ isWebSocketConnected: true }) } as never
+      const ids = [1, 2, 3, 4, 5].map((n) => `click-again-${n}`)
+      expect((await Promise.all(ids.map((id) => send(client, id)))).map((r) => r.actionId)).toEqual(ids.map((id) => `of-${id}`))
+      expect(has).toEqual(ids)
+      // Each of those behind it was refused once for it, and waited after that
+      const submits = mutation.mock.calls.filter(([fn]) => getFunctionName(fn as never) !== 'actions:replayGrant').length
+      expect(submits).toBeLessThanOrEqual(5 + 2 + 3)
+      expect(stored()).toEqual([])
+    } finally {
+      learnTakes([])
+    }
+  })
+
+  test('however many before it are stuck, one waits for half a minute in all, and those after it no longer than it did', async () => {
+    vi.useFakeTimers()
+    try {
+      // Three left by an earlier tab, each held by another tab that never lets go, and two stuck in this one
+      for (const n of [1, 2, 3])
+        localStorage.setItem(
+          `it.outbox.alice.page1.click-stuck-${n}`,
+          JSON.stringify({
+            user: 'alice',
+            artifactId: 'page1',
+            envelope: envelope(`click-stuck-${n}`),
+            at: Date.now() - 100 + 10 * n,
+            held: Date.now() + 500_000,
+          }),
+        )
+      const b = taking()
+      const never = () => new Promise<boolean>(() => {})
+      void send(b.client, 'click-stuck-4', never).catch(() => {})
+      void send(b.client, 'click-stuck-5', never).catch(() => {})
+      void send(b.client, 'click-goes-6').catch(() => {})
+      await vi.advanceTimersByTimeAsync(20_000)
+      void send(b.client, 'click-goes-7').catch(() => {})
+      expect(b.got).toEqual([])
+      await vi.advanceTimersByTimeAsync(IN_FRONT_MS - 20_000 + 1500)
+      expect(b.got).toEqual(['click-goes-6', 'click-goes-7'])
+    } finally {
+      vi.useRealTimers()
+      outboxBelongsTo(null)
+    }
+  })
+
+  test('while It takes what was left on a page as slowly as it says, what is done now waits for all of it, however long that is', async () => {
+    vi.useFakeTimers()
+    try {
+      // It takes one each two seconds, twenty-five of them
+      const got: string[] = []
+      let next = 0
+      const mutation = vi.fn(async (fn: unknown, { envelope: e }: { envelope: Sent }) => {
+        if (getFunctionName(fn as never) === 'actions:replayGrant') return { until: Date.now() + 6 * 86400_000 }
+        if (Date.now() < next) throw refuse('rate_limited', { retryAfterMs: next - Date.now() })
+        next = Date.now() + 2000
+        got.push(e.clientActionId)
+        return { actionId: 'a' }
+      })
+      const client = { mutation, connectionState: () => ({ isWebSocketConnected: true }) } as never
+      const left = Array.from({ length: 25 }, (_, i) => `click-left-${String(i).padStart(2, '0')}`)
+      for (const [i, id] of left.entries()) keep('alice', id, Date.now() - 60_000 + i)
+      void send(client, 'click-now-1').catch(() => {})
+      void send(client, 'click-now-2').catch(() => {})
+      await vi.advanceTimersByTimeAsync(70_000)
+      expect(got).toEqual([...left, 'click-now-1', 'click-now-2'])
+    } finally {
+      vi.useRealTimers()
+      outboxBelongsTo(null)
+    }
+  })
+
+  test('what goes slowly but goes is waited for, and those that wait for something stuck go in their own order in the end', async () => {
+    vi.useFakeTimers()
+    try {
+      // Ten left on the page, each taken after five seconds, and then one with nothing to say for itself
+      const b = taking((id) => (id.startsWith('click-slow') ? 5000 : 0))
+      const left = Array.from({ length: 10 }, (_, i) => `click-slow-${i}`)
+      for (const [i, id] of left.entries()) keep('alice', id, Date.now() - 60_000 + i)
+      void drain(b.client, 'alice')
+      void send(b.client, 'click-stuck-1', () => new Promise(() => {})).catch(() => {})
+      const after = [1, 2, 3, 4].map((n) => `click-after-${n}`)
+      for (const id of after) void send(b.client, id).catch(() => {})
+      await vi.advanceTimersByTimeAsync(50_000 + IN_FRONT_MS - 2000)
+      expect(b.got).toEqual(left)
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(b.got).toEqual([...left, ...after])
+    } finally {
+      vi.useRealTimers()
+      outboxBelongsTo(null)
+    }
+  })
+
+  test('what was left on one page waits for nothing that was left on another, though that never ends', async () => {
+    const b = taking((id) => (id === 'click-one-1' ? 'never' : 0))
+    keep('alice', 'click-one-1', Date.now() - 63_000, 'page-one')
+    keep('alice', 'click-two-1', Date.now() - 62_000, 'page-two')
+    keep('alice', 'click-two-2', Date.now() - 61_000, 'page-two')
+    try {
+      void drain(b.client, 'alice')
+      await submit(b.client, 'alice', 'page-two', envelope('click-two-3'))
+      expect(b.got).toEqual(['click-one-1', 'click-two-1', 'click-two-2', 'click-two-3'])
+    } finally {
+      outboxBelongsTo(null)
+    }
+  })
+
+  test('after a reload, what the tab before left unsent goes before what is done now, in its own order', async () => {
+    const b = taking((id) => (id === 'click-left-1' ? 40 : 0))
+    const before = Date.now() - 1000
+    for (const n of [2, 1, 3]) {
+      const id = `click-left-${n}`
+      localStorage.setItem(
+        `it.outbox.alice.page1.${id}`,
+        JSON.stringify({ user: 'alice', artifactId: 'page1', envelope: envelope(id), at: before + n, left: true }),
+      )
+    }
+    await Promise.all([send(b.client, 'click-now-4'), send(b.client, 'click-now-5')])
+    expect(b.got).toEqual(['click-left-1', 'click-left-2', 'click-left-3', 'click-now-4', 'click-now-5'])
+    expect(stored()).toEqual([])
+  })
+
+  test('and what another tab still holds goes before it too, for half a minute at most', async () => {
+    vi.useFakeTimers()
+    try {
+      const k = 'it.outbox.alice.page1.click-theirs-1'
+      const theirs = (over: object) =>
+        localStorage.setItem(k, JSON.stringify({ user: 'alice', artifactId: 'page1', envelope: envelope('click-theirs-1'), at: Date.now() - 100, ...over }))
+      theirs({ held: Date.now() + 500_000 })
+      const b = taking()
+      void send(b.client, 'click-mine-2').catch(() => {})
+      await vi.advanceTimersByTimeAsync(IN_FRONT_MS - 3000)
+      expect(b.got).toEqual([])
+      await vi.advanceTimersByTimeAsync(5000)
+      expect(b.got).toEqual(['click-mine-2'])
+    } finally {
+      vi.useRealTimers()
+      outboxBelongsTo(null)
+    }
+  })
+})
+
 describe('a click its tab is hidden or closed on while it is being judged', () => {
   const sent: { url: unknown; init: RequestInit }[] = []
   const lastWords = () =>
@@ -1617,12 +1884,12 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
     document.dispatchEvent(new Event('visibilitychange'))
   }
   /** A judge that has not made up its mind, and the click it is judging, sent by a page that is still there. */
-  function judged(client: never, id: string, over: Partial<Sent> = {}, files: Blob[] = []) {
+  function judged(client: never, id: string, over: Partial<Sent> = {}, files: Blob[] = [], page = 'page1') {
     let decide: (attended: boolean) => void = () => {}
     const sending = submit(
       client,
       'alice',
-      'page1',
+      page,
       envelope(id, { attended: false, ...over }),
       () => true,
       () => new Promise((r) => (decide = r)),
@@ -1630,8 +1897,11 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
     ).catch((e: unknown) => e)
     return { sending, decide: (attended: boolean) => decide(attended) }
   }
-  const settle = () => new Promise((r) => setTimeout(r, 10))
-  const kept = (id: string) => JSON.parse(localStorage.getItem(`it.outbox.alice.page1.${id}`) ?? 'null') as { replayUntil?: number; envelope: Sent } | null
+  const pauseFor = (ms: number) => new Promise((r) => setTimeout(r, ms))
+  const settle = () => pauseFor(10)
+  const keptOn = (page: string, id: string) =>
+    JSON.parse(localStorage.getItem(`it.outbox.alice.${page}.${id}`) ?? 'null') as { replayUntil?: number; envelope: Sent } | null
+  const kept = (id: string) => keptOn('page1', id)
   /** The deadlines a stand-in for the backend has given, in the order it gave them. */
   const granted = (client: never) => {
     const { mock } = (client as { mutation: ReturnType<typeof vi.fn> }).mutation
@@ -1759,6 +2029,69 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
     expect(lastWords().map((w) => (w.body.args.envelope as Sent).clientActionId)).toEqual(['click-several-01', 'click-several-02'])
   })
 
+  test('to a backend that takes several at once, those of one page go in one request, in their order, with what waits behind them', async () => {
+    learnTakes(['actions.inOrder'])
+    try {
+      vi.mocked(fetch).mockImplementationOnce((url, init) => {
+        sent.push({ url, init: init as RequestInit })
+        return Promise.resolve(new Response(JSON.stringify({ status: 'success', value: [{ actionId: 'a1' }, { actionId: 'a2' }, null] })))
+      })
+      const b = backend([{ actionId: 'a3' }])
+      const one = judged(b.client, 'click-together-1')
+      // Known at once to be the person's, and typed: each behind the one still being judged
+      const two = submit(b.client, 'alice', 'page1', envelope('click-together-2', { attended: true }))
+      const three = message(b.client, 'alice', 'page1', 'typed-together-3', 'And this')
+      await settle()
+      closing()
+      expect(lastWords().map((w) => w.body.path)).toEqual(['actions:together'])
+      const { calls } = lastWords()[0]!.body.args as { calls: { kind: string; args: { envelope?: Sent; clientActionId?: string } }[] }
+      expect(calls.map((c) => [c.kind, c.args.envelope?.clientActionId ?? c.args.clientActionId, c.args.envelope?.attended])).toEqual([
+        ['submit', 'click-together-1', false],
+        ['submit', 'click-together-2', true],
+        ['message', 'typed-together-3', undefined],
+      ])
+      expect(await one.sending).toEqual({ actionId: 'a1' })
+      expect(await two).toEqual({ actionId: 'a2' })
+      // What It did not take then is sent by the tab, where it is still there
+      expect(await three).toEqual({ actionId: 'a3' })
+      expect(b.calls).toHaveLength(1)
+      expect(stored()).toEqual([])
+    } finally {
+      learnTakes([])
+    }
+  })
+
+  test('one that the connection already has, and It has not answered, is sent again with those behind it, in its place', async () => {
+    learnTakes(['actions.inOrder'])
+    try {
+      const b = backend(['never', 'never'])
+      void submit(b.client, 'alice', 'page1', envelope('click-on-way-1')).catch(() => {})
+      void submit(b.client, 'alice', 'page1', envelope('click-on-way-2')).catch(() => {})
+      judged(b.client, 'click-on-way-3')
+      await settle()
+      expect(b.calls.map((c) => c.envelope.clientActionId)).toEqual(['click-on-way-1', 'click-on-way-2'])
+      closing()
+      expect(lastWords().map((w) => w.body.path)).toEqual(['actions:together'])
+      const { calls } = lastWords()[0]!.body.args as { calls: { args: { envelope: Sent; replayUntil: number; behind?: string } }[] }
+      expect(calls.map((c) => c.args.envelope.clientActionId)).toEqual(['click-on-way-1', 'click-on-way-2', 'click-on-way-3'])
+      // As it was sent before, under its own deadline
+      const { behind, ...first } = b.calls[0] as unknown as Record<string, unknown>
+      expect([behind, calls[0]!.args]).toEqual([undefined, first])
+    } finally {
+      learnTakes([])
+    }
+  })
+
+  test('none goes as the tab closes before one made earlier on its page that cannot go then', async () => {
+    const b = backend(['never', 'never'])
+    judged(b.client, 'click-photo-01', {}, [new File(['a photo'], 'photo.txt')])
+    judged(b.client, 'click-photo-02')
+    judged(b.client, 'click-elsewhere', {}, [], 'page2')
+    await pauseFor(50)
+    closing()
+    expect(lastWords().map((w) => (w.body.args.envelope as Sent).clientActionId)).toEqual(['click-elsewhere'])
+  })
+
   test('nothing is sent as the tab closes for a click whose judging is over, which has gone its own way', async () => {
     const b = backend([{ actionId: 'a1' }])
     const one = judged(b.client, 'click-judged-002')
@@ -1787,11 +2120,11 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
 
   test('a click is left as it was, to be judged and sent by the tab or when the site is next opened, where it cannot go as the tab closes', async () => {
     // No deadline yet, and none given to this tab before: it is not sent with none, and never with one of its own making
-    const waits = judged(noDeadline(), 'click-nogrant-01')
+    const waits = judged(noDeadline(), 'click-nogrant-01', {}, [], 'page2')
     await settle()
     closing()
     expect(sent).toEqual([])
-    expect(kept('click-nogrant-01')?.replayUntil).toBeUndefined()
+    expect(keptOn('page2', 'click-nogrant-01')?.replayUntil).toBeUndefined()
     // The tab, still there, judges it, and it waits for its deadline as before
     waits.decide(true)
     await settle()
@@ -1922,9 +2255,9 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
       judged(b.client, 'click-files-0002', { payload: '{"photo":{"file":1}}' }, [new Blob(['a photo'], { type: 'image/jpeg' })])
       judged(b.client, 'click-large-0002', { payload: '"'.repeat(31 * 1024) })
       await settle()
-      // Both are kept, and their deadlines came back while they were judged, and neither went as the tab closed
+      // Both are kept, and the deadline for both came back while they were judged, and neither went as the tab closed
       expect(stored().sort()).toEqual(['it.outbox.alice.page1.click-files-0002', 'it.outbox.alice.page1.click-large-0002'])
-      expect(await granted(b.client)).toHaveLength(2)
+      expect(await granted(b.client)).toHaveLength(1)
       closing()
       expect(sent).toEqual([])
       expect(kept('click-files-0002')?.replayUntil).toBeUndefined()
@@ -1995,7 +2328,7 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
       const large = judged(b.client, 'click-large-0003', { payload: '"'.repeat(31 * 1024) })
       await settle()
       const asked = [...b.given]
-      expect(asked).toHaveLength(2)
+      expect(asked).toHaveLength(1)
       hidden()
       expect(sent).toEqual([])
       // The browser freezes the hidden tab before the judging is done, and wakes it six and a half days later, within the week a click is kept for
@@ -2239,7 +2572,7 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
       closing()
       expect(sent).toEqual([])
       // Asked for a few minutes ago by both, it is used, for the click still being judged from before as well
-      expect(await submit(c.client, 'alice', 'page1', envelope('click-earlier-06'))).toEqual({ actionId: expect.any(String) })
+      expect(await submit(c.client, 'alice', 'page2', envelope('click-earlier-06'))).toEqual({ actionId: expect.any(String) })
       c.pass(5 * 60_000)
       judged(noDeadline(), 'click-nogrant-06')
       await settle()

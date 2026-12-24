@@ -1,0 +1,75 @@
+// What a tab keeps through a reload of it: the words typed and not sent, and the starts the
+// person stayed on Pages after. A reload is the site's modules made anew over the same store.
+import { beforeEach, expect, test, vi } from 'vitest'
+
+beforeEach(() => {
+  vi.resetModules()
+  sessionStorage.clear()
+  localStorage.clear()
+})
+const site = async (user: string | null = 'user-1', session: string | null = 'session-1') => {
+  vi.resetModules()
+  const lib = await import('./lib')
+  const tab = await import('./tab')
+  const { draftOf, changeDraft } = await import('./attach')
+  const { stayedOn, noteStayed } = await import('./composer-data')
+  if (user) lib.keepFor(user)
+  tab.tabBelongsTo(user, session)
+  const type = (key: string, text: string, files: { id: string; file: File }[] = []) => changeDraft(key, () => ({ text, files, failed: null }))
+  return { ...lib, ...tab, words: (key: string) => draftOf(key).text, files: (key: string) => draftOf(key).files.length, type, stayedOn, noteStayed }
+}
+const reload = () => window.dispatchEvent(new Event('pagehide'))
+
+test('words not sent, and that the person stayed on Pages, are there again after a reload, and a file is not', async () => {
+  const before = await site()
+  before.type('page user-1 page-1', 'Make it b', [{ id: 'f1', file: new File(['x'], 'x.txt') }])
+  before.noteStayed('w1')
+  reload()
+  const after = await site()
+  expect([after.words('page user-1 page-1'), after.files('page user-1 page-1'), after.stayedOn('w1'), after.stayedOn('w2')]).toEqual([
+    'Make it b',
+    0,
+    true,
+    false,
+  ])
+  // What was sent since is not brought back by the next reload
+  after.type('page user-1 page-1', '')
+  reload()
+  expect((await site()).words('page user-1 page-1')).toBe('')
+})
+
+test.each([
+  ['another pairing', 'user-1', 'session-2'],
+  ['another person', 'user-2', 'session-3'],
+  ['nobody', null, null],
+])('nothing of it is there for %s, nor left in the browser', async (_, user, session) => {
+  const before = await site()
+  before.type('it:new', 'My own words')
+  before.noteStayed('w1')
+  reload()
+  expect(JSON.stringify({ ...sessionStorage })).toContain('My own words')
+  const after = await site(user, session)
+  expect([after.words('it:new'), after.stayedOn('w1')]).toEqual(['', false])
+  expect(JSON.stringify({ ...sessionStorage })).not.toContain('My own words')
+})
+
+test('signing out in the tab lets go of it, in the tab’s memory too', async () => {
+  const tab = await site()
+  tab.type('it:new', 'My own words')
+  tab.noteStayed('w1')
+  tab.tabBelongsTo(null, null)
+  reload()
+  expect([tab.words('it:new'), tab.stayedOn('w1'), Object.keys(sessionStorage)]).toEqual(['', false, []])
+})
+
+test('erasing everything lets go of it, and nothing typed after is kept', async () => {
+  const tab = await site()
+  tab.type('it:new', 'My own words')
+  tab.noteStayed('w1')
+  reload()
+  tab.forgetAll('user-1')
+  expect([tab.words('it:new'), tab.stayedOn('w1'), Object.keys(sessionStorage)]).toEqual(['', false, []])
+  tab.type('it:new', 'Late words')
+  reload()
+  expect(Object.keys(sessionStorage)).toEqual([])
+})

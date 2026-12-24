@@ -958,6 +958,68 @@ describe('what a paired screen may do, and what it may not', () => {
   })
 })
 
+describe('several clicks sent in one call, as a tab closes', () => {
+  test('are taken in the order they are given, each as its own function takes it, and one refused for good leaves nothing and stops none', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const bob = await person(t, 'bob')
+    const am = await machineOf(t, 'alice')
+    const p = await publish(am, 'plan', { session: SESSION })
+    const { until: replayUntil } = await alice.browser.mutation(api.actions.replayGrant, {})
+    const all = { displayKey: displayKey('alice'), replayUntil, artifactId: p.artifactId }
+    const calls = [
+      { kind: 'submit' as const, args: { ...all, envelope: envelope('click-0001') } },
+      { kind: 'submit' as const, args: { ...all, envelope: { ...envelope('click-0002'), name: 'message', payload: '{' } } },
+      { kind: 'message' as const, args: { ...all, clientActionId: 'typed-0003', text: 'And this' } },
+      { kind: 'submit' as const, args: { ...all, envelope: envelope('click-0004') } },
+    ]
+    const said = await alice.browser.mutation(api.actions.together, { calls })
+    expect(said.map((x) => x !== null)).toEqual([true, false, true, true])
+    const has = () => t.run(async (ctx) => (await ctx.db.query('actions').collect()).sort((x, y) => x.seq! - y.seq!).map((x) => x.clientActionId))
+    expect(await has()).toEqual(['click-0001', 'typed-0003', 'click-0004'])
+    // Sent again, they are the same clicks, and nobody else's page takes them
+    expect(await alice.browser.mutation(api.actions.together, { calls })).toEqual(said)
+    expect(await bob.browser.mutation(api.actions.together, { calls })).not.toContainEqual({ actionId: expect.anything() })
+    expect(await has()).toHaveLength(3)
+  })
+
+  test('one that names what was done before it is taken only once that is here, and refused for now until then', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const p = await publish(await machineOf(t, 'alice'), 'plan', { session: SESSION })
+    const all = { displayKey: displayKey('alice'), artifactId: p.artifactId }
+    const first = { ...all, envelope: envelope('click-0001') }
+    const second = { ...all, envelope: envelope('click-0002'), behind: 'click-0001' }
+    const typed = { ...all, clientActionId: 'typed-0003', text: 'And this', behind: 'click-0002' }
+    await expect(alice.browser.mutation(api.actions.submit, second)).rejects.toThrow(/behind/)
+    await expect(alice.browser.mutation(api.actions.message, typed)).rejects.toThrow(/behind/)
+    await alice.browser.mutation(api.actions.submit, first)
+    const { actionId } = await alice.browser.mutation(api.actions.submit, second)
+    await alice.browser.mutation(api.actions.message, typed)
+    // Sent again, it is the same click, whatever it names
+    expect(await alice.browser.mutation(api.actions.submit, { ...second, behind: 'click-gone' })).toEqual({ actionId })
+    expect(await t.run(async (ctx) => (await ctx.db.query('actions').collect()).map((x) => x.clientActionId))).toEqual([
+      'click-0001',
+      'click-0002',
+      'typed-0003',
+    ])
+  })
+
+  test('one refused for now stops those after it, which were made after it', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const p = await publish(await machineOf(t, 'alice'), 'plan', { session: SESSION })
+    const { until: replayUntil } = await alice.browser.mutation(api.actions.replayGrant, {})
+    const of = (id: string, note: string) => ({
+      kind: 'submit' as const,
+      args: { displayKey: displayKey('alice'), replayUntil, artifactId: p.artifactId, envelope: { ...envelope(id), payload: JSON.stringify({ note }) } },
+    })
+    // Too large to be taken, which is refused as a limit is
+    const calls = [of('click-0001', 'a'), of('click-0002', 'a'.repeat(40 * 1024)), of('click-0003', 'a')]
+    expect(await alice.browser.mutation(api.actions.together, { calls })).toEqual([{ actionId: expect.any(String) }, null])
+  })
+})
+
 describe("two people cannot see or touch each other's things", () => {
   test('every way in is closed', async () => {
     const t = backend()
@@ -5230,6 +5292,7 @@ describe('displays and machines', () => {
       takes: [
         'delivery.allWaiting.for',
         'actions.madeAt',
+        'actions.inOrder',
         'delivery.inboxPage.held',
         'mounts.picture',
         'mounts.openPage',

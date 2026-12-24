@@ -19,6 +19,13 @@ export const TAKES = {
    * that does not take it refuses the whole call.
    */
   madeAt: 'actions.madeAt',
+  /**
+   * Clicks and typed messages taken in the order they were made on a page: several in one call
+   * (`actions.together`), which the site sends as a tab closes, and one that names the one it was
+   * made after (`behind`), and is refused for now where that one has not arrived. So the site
+   * sends each without waiting for the answer to the one before.
+   */
+  actionsInOrder: 'actions.inOrder',
   /** The inbox asked for the conversations held in threads of T3 Code, each with since when, and nothing made before that read for them. */
   inboxHeld: 'delivery.inboxPage.held',
   /**
@@ -446,6 +453,8 @@ export const LIMITS = {
   /** How many of them one write of the page's may change: the script in a page sends more as several. */
   storeKeysAtOnce: 500,
   actionPayloadBytes: 32 * 1024,
+  /** How many actions one call may carry as a tab closes: as many as a browser keeps unsent for one page. */
+  actionsTogether: 100,
   /**
    * One file sent with an action, beside what it carries. Less than a page's file may be: a
    * browser reads the whole of it to make its checksum, and keeps a copy of it until It has it.

@@ -4120,6 +4120,108 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     for (const id of calling) await it(A, ['delete', id])
   }
 
+  // Pressed straight after it is opened from its card, a page's presses are held until the browser
+  // can say which of them the person made in the page, and all come free at the same moment
+  {
+    const size = page.viewportSize()
+    const quick = `quick-${randomBytes(3).toString('hex')}`
+    // Within the site, as a link in it goes, and not by loading it again, which would cut its connection
+    const goTo = (to) =>
+      page.evaluate((path) => {
+        history.pushState(null, '', path)
+        dispatchEvent(new PopStateEvent('popstate'))
+      }, to)
+    const press = (n) => `${PRIVATE_MARK}press ${n}`
+    await it(A, [
+      'create',
+      marked('e2e quick presses'),
+      '--id',
+      quick,
+      '--html',
+      `<button id="go" style="margin:40px;padding:20px">Next</button><script>let n = 0; document.querySelector('#go').onclick = () => It.action('step', { of: ${JSON.stringify(PRIVATE_MARK)} + 'press ' + ++n })</script>`,
+    ])
+    await goTo('/')
+    await page
+      .locator('.page-card', { hasText: marked('e2e quick presses') })
+      .locator('.card-preview')
+      .first()
+      .click()
+    const opened = await pageIn(page, { id: quick })
+    for (let n = 0; n < 6; n++) {
+      await opened.locator('#go').click()
+      await new Promise((done) => setTimeout(done, 300))
+    }
+    // The newest first, or the oldest, as the command lists them: by when each came
+    const arrived = async () => (await it(A, ['actions', '--id', quick])).filter((x) => x.action === 'step').map((x) => x.data?.of)
+    await until(async () => (await arrived()).length === 6, 20_000)
+    const inOrder = await arrived()
+    check(
+      'presses made straight after a page is opened from its card reach its agent in the order they were made',
+      inOrder.join() === [1, 2, 3, 4, 5, 6].map(press).join(),
+      JSON.stringify(inOrder),
+    )
+
+    // On a narrow screen, what the bar says of a press leaves the page where it is, whatever it says after.
+    // Each on a page nothing was done on yet, whose bar says nothing before
+    const moved = []
+    for (const width of [320, 390]) {
+      const still = `${quick}-${width}`
+      await it(A, ['create', marked('e2e stays put'), '--id', still, '--html', `<button id="go" onclick="It.action('step', {})">Next</button>`])
+      await page.setViewportSize({ width, height: 640 })
+      await goTo(`/p/${still}`)
+      const opened = await pageIn(page, { id: still })
+      const top = () =>
+        page.evaluate(() => [document.querySelector('.mount iframe').getBoundingClientRect().top, document.querySelector('.page-nav-said').textContent])
+      const [before, saidBefore] = await top()
+      if (saidBefore) moved.push({ width, saidBefore })
+      await opened.locator('#go').click()
+      const at = Date.now()
+      const saw = new Set()
+      while (Date.now() - at < 3000) {
+        const [now, said] = await top()
+        saw.add(said)
+        if (now !== before) moved.push({ width, by: now - before, said })
+        await new Promise((done) => setTimeout(done, 50))
+      }
+      if (![...saw].some(Boolean)) moved.push({ width, said: 'nothing' })
+      // The press is held for a few seconds after the page was opened. Deleted before it went, the
+      // page would leave a press given up, and the word of that over the site pushes the next page down
+      await awaited('a press on a narrow screen did not arrive', async () => (await it(A, ['actions', '--id', still])).length === 1, 20_000)
+      await it(A, ['delete', still])
+    }
+    check('what the bar says of a press on a narrow screen does not move the page', moved.length === 0, JSON.stringify(moved.slice(0, 4)))
+
+    // The first note over the pill, with its button whole on one line
+    const cut = []
+    for (const width of [320, 360]) {
+      await goTo(`/p/${quick}`)
+      await page.setViewportSize({ width, height: 640 })
+      await page.evaluate(() => localStorage.removeItem('it.pillHint'))
+      await goTo('/')
+      const tryIt = page.locator('.pl-hint-try')
+      const seen = await tryIt.waitFor({ timeout: 10_000 }).then(
+        () =>
+          tryIt.evaluate((b) => {
+            const words = document.createRange()
+            words.selectNodeContents(b)
+            const [text, all] = [words.getBoundingClientRect(), b.getBoundingClientRect()]
+            return {
+              lines: words.getClientRects().length,
+              whole: text.top >= all.top && text.bottom <= all.bottom && text.left >= all.left && text.right <= all.right,
+            }
+          }),
+        () => 'no note',
+      )
+      if (seen.lines !== 1 || !seen.whole) cut.push({ width, seen })
+    }
+    check('Try it in the first note on Pages is whole on a narrow phone', cut.length === 0, JSON.stringify(cut))
+    await page.evaluate(() => localStorage.setItem('it.pillHint', 'seen'))
+    await page.setViewportSize(size)
+    await goTo(`/p/${slug}`)
+    await pageIn(page, { id: slug })
+    await it(A, ['delete', quick])
+  }
+
   // ------------------------------------------------------------------
   section('Displays and notifications')
   const displays = await it(A, ['displays'])

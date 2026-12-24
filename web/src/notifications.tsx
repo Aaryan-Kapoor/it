@@ -68,6 +68,30 @@ export function say(text: string, tone: Said['tone'] = 'info', action?: SaidActi
   said = [...said, { id, text, tone, ...(action ? { action } : {}), ms: action ? 7000 : tone === 'error' ? 6000 : 2600 }]
   tell()
 }
+/** What a press that It is not there to take is said to do. The connection sends it, from this tab's memory alone, once It is back. */
+export const WAITS = 'Can’t reach It. This waits, and is done when It is back. Keep this tab open.'
+/** How long something asked of It may go unanswered with no connection before it is said to wait: a connection that drops for a moment comes back sooner. */
+const WAITS_AFTER_MS = 800
+let connected = (): boolean => true
+/** Tells what is said here how the connection to It stands. */
+export const connectionBy = (is: () => boolean): void => {
+  connected = is
+}
+/**
+ * Says that something pressed waits, where It cannot be reached to do it: nothing else would say
+ * so, and it is done later. Passes on what was asked.
+ */
+export function orWaits<T>(asked: Promise<T>): Promise<T> {
+  let done = false
+  const over = () => {
+    done = true
+  }
+  asked.then(over, over)
+  setTimeout(() => {
+    if (!done && !connected()) say(WAITS, 'error')
+  }, WAITS_AFTER_MS)
+  return asked
+}
 const watchSaid = (fn: () => void) => {
   hearers.add(fn)
   return () => void hearers.delete(fn)

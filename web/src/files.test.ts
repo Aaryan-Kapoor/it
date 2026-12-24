@@ -264,9 +264,25 @@ describe('a click with files', () => {
     // The connection comes back: what was left is sent, its file read from where it was kept
     b.state.door = () => 200
     await drain(b.client, 'alice')
-    expect(b.state.submitted).toEqual([expect.objectContaining({ attachment: 'att1' })])
-    expect(stored()).toEqual([])
+    await vi.waitFor(() => expect(b.state.submitted).toEqual([expect.objectContaining({ attachment: 'att1' })]))
+    await vi.waitFor(() => expect(stored()).toEqual([]))
     expect(bytes.held.size).toBe(0)
+  })
+
+  test('left by a tab that has gone, and not sent for want of a connection for its files, it still goes before what is done after it', async () => {
+    const b = it()
+    let there = true
+    b.state.door = () => 'offline'
+    const done = submit(b.client, 'alice', 'page1', envelope('click-files-06'), () => there, undefined, [photo(300)])
+    await vi.waitFor(() => expect(b.state.prepared.length).toBeGreaterThan(0))
+    there = false
+    await expect(done).rejects.toBeInstanceOf(ConvexError)
+    const next = submit(b.client, 'alice', 'page1', envelope('click-after-07'))
+    await new Promise((r) => setTimeout(r, 300))
+    expect(b.state.submitted).toEqual([])
+    b.state.door = () => 200
+    await next
+    expect(b.state.submitted.map((c) => (c.envelope as Sent).clientActionId)).toEqual(['click-files-06', 'click-after-07'])
   })
 
   test('is not sent and not kept where its files are no longer kept in this browser', async () => {
@@ -427,8 +443,8 @@ describe('a click with files', () => {
       'Too many files are still waiting to be sent from this tab.',
     )
     expect(unsaved('alice', 'page1')).toBe(1)
-    // A click with no files is not held back by them
-    expect(await submit(b.client, 'alice', 'page1', envelope('click-memory-3'))).toEqual({ actionId: 'a1' })
+    // A click on another page is not held back by them, as one on this page is for a while, to come after them (outbox.test.ts)
+    expect(await submit(b.client, 'alice', 'page2', envelope('click-memory-3'))).toEqual({ actionId: 'a1' })
   })
 
   test('clicks with files sent at once each take their place before their files are kept, so that together they cannot go past what a page may have waiting', async () => {

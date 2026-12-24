@@ -1393,7 +1393,7 @@ describe('players and maps the site hosts over a page', () => {
       answer = resolve
     })
     try {
-      // Twenty-five actions, sent no faster than a page may send them, all of them with It and none answered yet
+      // Twenty-five actions, sent no faster than a page may send them, the first of them with It and not answered yet, and the rest behind it, in the order they were made
       const ids = Array.from({ length: 25 }, (_, n) => `many-${String(n).padStart(4, '0')}`)
       // The hello took one of the twenty a page may send at once
       for (const id of ids.slice(0, 19)) page.ports()[0]!.postMessage(action(id))
@@ -1401,7 +1401,7 @@ describe('players and maps the site hosts over a page', () => {
       vi.advanceTimersByTime(2000)
       for (const id of ids.slice(19)) page.ports()[0]!.postMessage(action(id))
       await act(() => pause(200))
-      expect(submitted().length).toBe(25)
+      expect(submitted().length).toBe(1)
       await page.loads(false)
       await act(async () => {
         vi.advanceTimersByTime(WHO_MS)

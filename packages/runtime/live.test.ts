@@ -603,6 +603,42 @@ describe('what a document carries to the one that takes its place', () => {
     expect(clicked.activeElement).toBe($(clicked, '#b'))
   })
 
+  test('where the browser gives no field the keyboard until the person has done something in the document, as Safari does, their next key takes it there and lands there', () => {
+    const refusing = () => {
+      const doc = used(page('<input id="a"><input id="b">'))
+      doc.hasFocus = () => true
+      let acted = false
+      for (const id of ['#a', '#b']) {
+        const el = $<HTMLInputElement>(doc, id)
+        const really = el.focus.bind(el)
+        el.focus = (o) => (acted ? really(o) : undefined)
+      }
+      const Event = (doc.defaultView as Window & typeof globalThis).Event
+      const key = () => {
+        acted = true
+        ;(doc.activeElement ?? doc.body).dispatchEvent(new Event('keydown', { bubbles: true }))
+      }
+      putBack(doc, { v: 3, counts: {}, fields: [['#a', 'value', 'Hello']], focus: ['#a', 'input', 3, 3] }, true)
+      doc.defaultView!.dispatchEvent(new Event('focus'))
+      expect(doc.activeElement).toBe(doc.body)
+      return { doc, key, allow: () => (acted = true) }
+    }
+    const typed = refusing()
+    typed.key()
+    const a = $<HTMLInputElement>(typed.doc, '#a')
+    expect([typed.doc.activeElement === a, a.selectionStart]).toEqual([true, 3])
+    // Once: a key pressed later with the keyboard in no field is that key's own
+    a.blur()
+    typed.key()
+    expect(typed.doc.activeElement).toBe(typed.doc.body)
+    // Nor is it taken from where the person has put it since
+    const elsewhere = refusing()
+    elsewhere.allow()
+    $(elsewhere.doc, '#b').focus()
+    elsewhere.key()
+    expect(elsewhere.doc.activeElement).toBe($(elsewhere.doc, '#b'))
+  })
+
   test('a document made ready behind another takes no keyboard from it, a dialog it opens again included, until its window is given it', () => {
     const doc = used(page('<input id="a"><dialog id="d"><input id="x"><input id="who"></dialog>'))
     const Event = (doc.defaultView as Window & typeof globalThis).Event

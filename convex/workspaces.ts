@@ -51,7 +51,7 @@ import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
 import { internalMutation, type MutationCtx, mutation, type QueryCtx, query } from './_generated/server'
-import { dropStopped, madeAt, madeOf, noLongerWaiting, record, replayAllowed, stoppedSince } from './actions'
+import { behindArg, dropStopped, madeAt, madeOf, noLongerWaiting, record, replayAllowed, stoppedSince } from './actions'
 import { prefixOf, STOPS_KEPT, stopConversation } from './artifacts'
 import { removeLater } from './content'
 import { asked, takeFiles } from './files'
@@ -869,6 +869,7 @@ export const message = mutation({
     expectedSession: v.optional(v.string()),
     madeAt: v.optional(v.number()),
     madeWithin: v.optional(v.number()),
+    behind: behindArg,
     /** The files sent with it, taken for it beforehand under its id (`files.prepare` with `workspace`). */
     attachment: v.optional(v.id('attachments')),
   },
@@ -879,7 +880,7 @@ export const message = mutation({
     if (!typed && args.attachment === undefined) fail('invalid', 'There is nothing to send.')
     if (typed.length > LIMITS.messageText) fail('limit', `A message is at most ${LIMITS.messageText} characters.`)
     const page = (await ctx.db.get(ws.page)) ?? fail('not_found', 'No such workspace.')
-    await replayAllowed(ctx, c, page._id, args.clientActionId, args.replayUntil)
+    await replayAllowed(ctx, c, page._id, args.clientActionId, args.replayUntil, args.behind)
     const display = await findDisplay(ctx, c, args.displayKey)
     const { actionId, duplicate } = await record(ctx, page, {
       ...(display ? { displayId: display._id } : {}),

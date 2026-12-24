@@ -38,7 +38,7 @@ import {
 import { ago, api, displayKey, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { Menu, type MenuAt, type MenuRow } from './menu'
 import { flightFor } from './morph'
-import { say } from './notifications'
+import { orWaits, say } from './notifications'
 import { agentName, DeletionStatus, PageCover } from './pages'
 import { openPill, Pill } from './pill'
 import type { MachineRow, ScreenRow } from './start-data'
@@ -259,20 +259,21 @@ export function PagesGrid({
   }
 
   const togglePin = (c: GridCard) =>
-    (c.workspace
-      ? c.pinned
-        ? unpin({ key: c.workspace.key })
-        : pin({ key: c.workspace.key })
-      : organize({ artifactId: c.page!.id as Id<'artifacts'>, pinned: !c.pinned })
+    orWaits<unknown>(
+      c.workspace
+        ? c.pinned
+          ? unpin({ key: c.workspace.key })
+          : pin({ key: c.workspace.key })
+        : organize({ artifactId: c.page!.id as Id<'artifacts'>, pinned: !c.pinned }),
     ).catch(failed)
   const copyLink = async (c: GridCard) => say((await copy(`${location.origin}${c.href}`)) ? 'Link copied' : 'Copy failed')
   const archiveIt = (c: GridCard) => {
     const { key, title } = c.workspace!
-    archive({ key }).then(() => sayArchived(title, () => unarchive({ key })), failed)
+    orWaits(archive({ key })).then(() => sayArchived(title, () => unarchive({ key })), failed)
   }
   const deleteIt = async (c: GridCard): Promise<boolean> => {
     if (!(await ask({ title: `Delete “${c.title}”?`, said: 'It will leave every display.', act: 'Delete', danger: true }))) return false
-    void remove({ artifactId: c.page!.id as Id<'artifacts'> }).catch(failed)
+    void orWaits(remove({ artifactId: c.page!.id as Id<'artifacts'> })).catch(failed)
     return true
   }
   /** A card leaves the grid with the keys on it: they go to the card that comes into its place, or else the one before it. */
@@ -855,7 +856,7 @@ function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: () =
     if (over.current) return
     over.current = true
     const clean = name.trim()
-    if (keeps && clean && clean !== w.title) rename({ key: w.key, title: clean }).catch((err) => say(refusal(err).message, 'error'))
+    if (keeps && clean && clean !== w.title) orWaits(rename({ key: w.key, title: clean })).catch((err) => say(refusal(err).message, 'error'))
     onDone()
   }
   return (
@@ -932,7 +933,7 @@ function ArchivedPage({
         const face = w.face ? (pages.find((p) => p.slug === w.face?.slug) ?? null) : null
         // An archived page says nothing of its state: it is drawn at rest, by when it was archived
         const c = { ...cardOfWorkspace(w, face, screens, now, seen), unseen: false, at: w.archivedAt ?? w.updatedAt }
-        return <Card key={c.key} c={c} now={now} bringBack={() => void unarchive({ key: w.key }).catch((err) => say(refusal(err).message, 'error'))} />
+        return <Card key={c.key} c={c} now={now} bringBack={() => void orWaits(unarchive({ key: w.key })).catch((err) => say(refusal(err).message, 'error'))} />
       })}
       {last && got.next && (
         <li className="grid-more">

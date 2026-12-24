@@ -61,7 +61,7 @@ import {
 import { Machines } from './machines'
 import { forgetGrants } from './media'
 import { type Opening, openFromCard } from './mount'
-import { Bell, Toasts } from './notifications'
+import { Bell, connectionBy, Toasts } from './notifications'
 import {
   abandonOutbox,
   anyUnsaved,
@@ -76,7 +76,7 @@ import {
   thisPairing,
   watchOutbox,
 } from './outbox'
-import { type Card, Grid, PagesKept, PageView, sayDeleted, wasShown } from './pages'
+import { type Card, dropGoneDrafts, Grid, PagesKept, PageView, sayDeleted, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
@@ -86,6 +86,7 @@ import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen
 import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
 import { StillsProvider } from './stills'
+import { tabBelongsTo } from './tab'
 import { UpdateBar, UpdateTop } from './update'
 import { pageTiming, useUsedSender } from './used'
 import { TourDialog, useTourOpens } from './welcome'
@@ -98,6 +99,8 @@ export function App() {
   // Whose clicks may be sent from this browser right now: the person it is paired for, and
   // nobody else's. Which session of theirs it is goes with it, for whatever is begun under one
   outboxBelongsTo(paired ? user : null, paired ? session : null, loaded)
+  // And whose is what the tab keeps through a reload
+  if (loaded) tabBelongsTo(paired ? user : null, paired ? session : null)
   // A tab that was paired and did not sign itself out was signed out from elsewhere: said on the
   // pairing screen it comes to, so that whoever is at it knows why the page went. Judged before
   // anything below lets go of this tab's own leaving
@@ -308,7 +311,8 @@ function NotPaired() {
             This browser is signed out. A page that was open on this display may go on working for a moment yet; close its tab to be sure.
           </p>
         )}
-        {note !== '1' && endedHere === 'elsewhere' && (
+        {/* Not where everything was erased, which is why it was signed out and is said below */}
+        {note !== '1' && !erased && endedHere === 'elsewhere' && (
           <p className="door-note" role="status">
             This browser was signed out from another tab or another of your browsers, as when this display is forgotten there. Pair it again to use it.
           </p>
@@ -557,6 +561,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // The site's own controls say they were used under what this display was told of the counts (used.ts)
   useUsedSender(convex, display?.counting)
   const pages = useQuery(api.artifacts.list, {})
+  useEffect(() => {
+    if (pages) dropGoneDrafts(user, pages)
+  }, [pages, user])
   // Keep a grid the person has visited for Back. A direct link to a page needs no grid.
   const fromGrid = useRef(false)
   useEffect(() => {
@@ -722,6 +729,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       },
     )
   }, [convex, key, epoch, session])
+
+  // What is pressed while It cannot be reached is said to wait
+  useEffect(() => connectionBy(() => convex.connectionState().isWebSocketConnected), [convex])
 
   // Clicks that were waiting to be sent go when the connection comes back: when the browser
   // says it is online again, and when the connection to the backend itself is made again,

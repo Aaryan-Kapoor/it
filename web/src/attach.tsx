@@ -8,6 +8,7 @@ import { LIMITS, sizeSaid } from '@it/protocol'
 import { type ClipboardEvent, type DragEvent, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Glyph } from './glyphs'
 import { whenLetGo } from './lib'
+import { keptInTab, tabChanged } from './tab'
 
 /** A file the person has added. */
 export interface Picked {
@@ -160,13 +161,30 @@ whenLetGo(() => {
   drafts.clear()
   for (const fn of draftHearers) fn()
 })
+// Through a reload of the tab, the words are kept, and a file is not: it would have to be added again
+keptInTab('drafts', {
+  now: () => [...drafts].flatMap(([key, d]) => (d.text.trim() ? [[key, d.text]] : [])),
+  drop: () => drafts.clear(),
+  take: (was) => {
+    if (!Array.isArray(was)) return
+    for (const [key, text] of was as [unknown, unknown][])
+      if (typeof key === 'string' && typeof text === 'string' && !drafts.has(key)) drafts.set(key, { ...EMPTY_DRAFT, text })
+    for (const fn of draftHearers) fn()
+  },
+})
 /** The draft under a name, as it stands. */
 export const draftOf = (key: string): Draft => drafts.get(key) ?? EMPTY_DRAFT
+/** Lets go of the drafts whose names `gone` picks. */
+export function dropDrafts(gone: (key: string) => boolean): void {
+  const keys = [...drafts.keys()].filter(gone)
+  for (const key of keys) changeDraft(key, () => EMPTY_DRAFT)
+}
 /** Changes the draft under a name. */
 export function changeDraft(key: string, change: (d: Draft) => Draft): void {
   const next = change(draftOf(key))
   if (!next.text && !next.files.length && !next.failed) drafts.delete(key)
   else drafts.set(key, next)
+  tabChanged()
   for (const fn of draftHearers) fn()
 }
 /** The draft under a name, and how it is changed, as a box draws it. */
