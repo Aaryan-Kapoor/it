@@ -383,7 +383,9 @@ export const STILL_POLICY = [
  * of at most `bytes`: where that size does not fit, it is drawn at `smaller` instead. The copy is given `loadMs` to load and `drawMs` to draw
  * itself, and a page is drawn again no sooner than `quietMs` after its state last changed and
  * no more often than every `everyMs` from one display. A screen asks for at most
- * `filesAtOnce` pictures' files in one asking.
+ * `filesAtOnce` pictures' files in one asking. What moves on a page as it opens and would come to
+ * its end by itself within `comesInMs` is how the page comes in, and is drawn at that end; what
+ * goes on for longer, as the bar of a timer does, is drawn as it stands.
  */
 export const PICTURE = {
   width: 800,
@@ -396,6 +398,7 @@ export const PICTURE = {
   quietMs: 2500,
   everyMs: 15_000,
   filesAtOnce: 8,
+  comesInMs: 3000,
 } as const
 
 /** What the site opens for a page that asks it to: an address on the web, or one that a person's system hands to its mail, phone or messages app. */

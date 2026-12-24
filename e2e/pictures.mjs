@@ -3,7 +3,9 @@
 // script, given its kept state, could have painted. Where it has none, the browser that shows the
 // grid draws the one its markup makes, and the other, whose scripts it never runs, keeps its cover.
 import assert from 'node:assert/strict'
+import { readdirSync } from 'node:fs'
 import { createServer } from 'node:http'
+import os from 'node:os'
 import path from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { chromium, webkit } from 'playwright'
@@ -76,6 +78,10 @@ async function checkCards({ it, log, folder, by, name, url }) {
     const end = Date.now() + 100_000
     while (kept() < before + pages.length && Date.now() < end) await sleep(500)
     assert.ok(kept() >= before + pages.length, 'the service did not keep both pictures before a browser was paired')
+    // With nothing more to draw its browser is ended, and the folder that had goes too: the standalone program is what is run here
+    const left = () => readdirSync(os.tmpdir()).filter((folder) => folder.startsWith('it-pictures-'))
+    for (const end = Date.now() + 60_000; left().length && Date.now() < end; ) await sleep(500)
+    assert.deepEqual(left(), [], 'the browser that drew left its folder')
   }
   const browser = await (by === 'grid' && process.platform === 'darwin' ? webkit : chromium).launch()
   try {

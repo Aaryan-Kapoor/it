@@ -33,9 +33,10 @@
 // browser that shows the grid draw, with none of their scripts run (convex/pictures.ts). Nothing is
 // downloaded or installed for any of it.
 import { type ChildProcess, spawn } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import dgram from 'node:dgram'
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, statSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, statSync } from 'node:fs'
+import { readdir, rm } from 'node:fs/promises'
 import net, { type AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -44,7 +45,7 @@ import { inflateSync } from 'node:zlib'
 import { RUNTIME, withTags } from '@it/content'
 import { contentType, isSafePath, PICTURE } from '@it/protocol'
 import { OSASCRIPT, WebKit } from './webkit'
-import { windowsPictures } from './windows-pictures'
+import { stepOf, windowsPictures } from './windows-pictures'
 
 /** Where a page drawn here is, which is no site's: nothing there is anything but what It gives. */
 export const ORIGIN = 'https://page.invalid'
@@ -55,6 +56,17 @@ export const DOWN = 800
 export const LOAD_MS = 8000
 const SETTLE_MS = 900
 const AGAIN_MS = 1800
+/**
+ * How much longer a page has, once settled, that says it is still at work (`WATCH`) or is given a
+ * file still, looked at every so often; and how long after it was begun none is waited for any more,
+ * so that one drawn slowly on a busy computer is drawn all the same. A page that is ready waits for
+ * none of this.
+ */
+const MORE_MS = 5000
+const STEP_MS = 250
+const ENOUGH_MS = 12_000
+/** How long something that moves in later than the page opened may take in all to be waited for: what comes in, and no slide of a show. */
+const COMES_LATER_MS = 1500
 /** How long a page drawn in dark is shown in light, to see whether it looks other there. */
 const LIGHT_MS = 300
 /** The longest a page is given in all, past which the browser is ended. */
@@ -78,6 +90,13 @@ const TOLD = 500
 const PER_BROWSER = 40
 /** How long a page that could not be drawn for a reason of the moment waits to be tried again: longer each time, up to the last. */
 const RETRY_MS = [60_000, 300_000, 900_000, 1_800_000] as const
+/**
+ * How long is waited before a browser that did not come up in time is started again: never long, as
+ * a computer that is busy may be free again a moment later. After this many such starts in a row it
+ * is taken for one that cannot draw, and a grid may draw what it can.
+ */
+const SLOW_MS = [60_000, 120_000] as const
+const SLOW_AT_MOST = 3
 /**
  * How long after a page was drawn it is drawn again at the soonest, however often it changes: as
  * long as a still copy waits in a browser, and longer each time that what was drawn came too late
@@ -327,23 +346,41 @@ export function browserEnv(profile: string, platform: NodeJS.Platform = process.
   return { HOME: profile, TMPDIR: profile, PATH: '/usr/bin:/bin:/usr/sbin:/sbin', LANG: platform === 'darwin' ? 'en_US.UTF-8' : 'C.UTF-8' }
 }
 
+/** How long an ended browser's profile is tried to be removed for, and how often: on Windows a file cannot be while what had it open is still ending. */
+const CLEAR_MS = 30_000
+const CLEAR_EVERY_MS = 200
+
 /**
- * Removes the profiles left by a service that is gone, as one that was killed leaves its own: its
- * browser went with it, and its profile is taken away when the next one starts.
+ * Removes a folder, and tries again for this long while something in it cannot be removed yet, or it
+ * is there again a moment later, as where what is ending still writes to it. The waiting is done
+ * here: `rm` has settings for it, and Bun, which the standalone program runs under, passes over them
+ * and gives up at once.
  */
-export function sweepProfiles(folder: string = os.tmpdir(), alive: (pid: number) => boolean = isAlive): void {
-  let names: string[]
-  try {
-    names = readdirSync(folder)
-  } catch {
-    return
+export async function removeFolder(folder: string, ms: number = CLEAR_MS): Promise<void> {
+  let gone = false
+  for (const until = performance.now() + ms; ; ) {
+    await rm(folder, { recursive: true, force: true }).catch(() => {})
+    const before = gone
+    gone = !existsSync(folder)
+    if ((gone && before) || performance.now() >= until) return
+    await new Promise((resolve) => setTimeout(resolve, CLEAR_EVERY_MS))
   }
-  for (const name of names) {
-    const pid = new RegExp(`^${PROFILE}(\\d+)-`).exec(name)?.[1]
-    if (pid === undefined || alive(Number(pid))) continue
-    try {
-      rmSync(path.join(folder, name), { recursive: true, force: true, maxRetries: 3, retryDelay: 100 })
-    } catch {}
+}
+
+/** The profiles of the browsers of this service that have not ended. */
+const inUse = new Set<string>()
+
+/**
+ * Removes the profiles that nothing uses any more, each tried once: those of a service that is gone,
+ * as one that was killed leaves its own, and those of this service's own browsers that have ended.
+ * One of a browser that runs, or of another service that does, is left alone.
+ */
+export async function sweepProfiles(folder: string = os.tmpdir(), alive: (pid: number) => boolean = isAlive): Promise<void> {
+  for (const name of await readdir(folder).catch(() => [])) {
+    const pid = Number(new RegExp(`^${PROFILE}(\\d+)-`).exec(name)?.[1])
+    const at = path.join(folder, name)
+    if (!pid || (pid === process.pid ? inUse.has(at) : alive(pid))) continue
+    await removeFolder(at, 0)
   }
 }
 function isAlive(pid: number): boolean {
@@ -380,6 +417,10 @@ class Browser {
   private held = Buffer.alloc(0)
   private over = false
   readonly ended: Promise<void>
+  /** What the system says of a program it could not start. */
+  trouble = ''
+  /** The number of the browser itself, as PowerShell gave it, where that is what was started here. Null on any other system. */
+  itself: number | null = null
   /** Its profile taken away after it, where it has one on the disk. */
   cleared: Promise<void> = Promise.resolve()
   private gone: () => void = () => {}
@@ -397,7 +438,10 @@ class Browser {
     child.once('exit', () => this.finish())
     child.once('close', () => this.finish())
     // A sandbox that cannot be started is said here, and not thrown at whoever runs the service
-    child.once('error', () => this.finish(true))
+    child.once('error', (err) => {
+      this.trouble ||= err.message
+      this.finish(true)
+    })
     out?.on('error', () => this.finish(true))
     input?.on('error', () => this.finish(true))
     if (!out || !input) {
@@ -430,7 +474,14 @@ class Browser {
       for (const answer of this.waiting.values()) answer({ error: { message: 'ended' } })
       this.waiting.clear()
     }
-    if (kill && this.child.pid !== undefined && this.child.exitCode === null && this.child.signalCode === null) this.child.kill('SIGKILL')
+    if (kill && this.child.pid !== undefined && this.child.exitCode === null && this.child.signalCode === null) {
+      // First the browser, and then PowerShell, which holds on to it: so long as that runs, no other program is given the number
+      if (this.itself !== null && this.child.kill(0))
+        try {
+          process.kill(this.itself, 'SIGKILL')
+        } catch {}
+      this.child.kill('SIGKILL')
+    }
     // A process that never started has no exit to wait for
     if (this.child.pid === undefined || this.child.exitCode !== null || this.child.signalCode !== null) this.gone()
   }
@@ -487,6 +538,9 @@ export class NoSandbox extends Error {}
 /** A browser that would let a page reach the network, whatever it was told: one whose settings an organisation manages can. It is given no page. */
 export class WallsDown extends Error {}
 
+/** A browser that did not come up, or whose walls could not be tried, in the time there is, as on a computer that is busy. It is given no page either. */
+export class OutOfTime extends Error {}
+
 /** Ports of this machine's own, opened to see whether what is started for pictures can reach them: whether anything has come since last asked, and what closes them. */
 export async function listening(): Promise<{ tcp: number; udp: number; came(): boolean; close(): void }> {
   let came = false
@@ -519,7 +573,7 @@ export async function listening(): Promise<{ tcp: number; udp: number; came(): b
 }
 
 /** How long a browser has to start, and its walls to show that they stand: long, as a slow or busy machine takes long. */
-const START_MS = 30_000
+export const START_MS = 90_000
 const PROVE_MS = 15_000
 
 /**
@@ -535,7 +589,8 @@ const PROVE_MS = 15_000
 async function prove(browser: Browser): Promise<void> {
   const ports = await listening()
   let late: NodeJS.Timeout | undefined
-  let why = 'its walls could not be tried in time'
+  /** What was seen of a wall that does not stand, last. */
+  let why = ''
   let over = false
   const tried = async (): Promise<void> => {
     const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' })
@@ -549,15 +604,13 @@ async function prove(browser: Browser): Promise<void> {
       pc.setLocalDescription()
       setTimeout(say, 3000, null)
     })`
-    let seen = false
     while (browser.numbered && !over) {
       const said = (await browser.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)) as {
         result?: { value?: unknown }
       }
       const sent = ports.came()
       const offered = said.result?.value
-      if (!sent && (offered === false || (offered === null && !seen))) break
-      seen = true
+      if (!sent && (offered === false || (offered === null && !why))) break
       why = offered === true ? 'WebRTC offered an address' : sent ? 'WebRTC sent something past the proxy that is nowhere' : 'WebRTC did not say what it offers'
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
@@ -569,10 +622,14 @@ async function prove(browser: Browser): Promise<void> {
     await Promise.race([
       tried(),
       new Promise<never>((_, reject) => {
-        late = setTimeout(() => reject(new Error(why)), PROVE_MS)
+        late = setTimeout(() => {
+          if (ports.came()) why ||= 'something reached this machine'
+          reject(why ? new Error(why) : new OutOfTime('its walls could not be tried in time'))
+        }, PROVE_MS)
       }),
     ])
   } catch (err) {
+    if (err instanceof OutOfTime) throw err
     throw new WallsDown(`refused, as it could let a page reach the network here (${err instanceof Error ? err.message : err})`)
   } finally {
     over = true
@@ -588,12 +645,20 @@ async function prove(browser: Browser): Promise<void> {
  */
 const WITHOUT_WEBRTC = 'delete globalThis.RTCPeerConnection; delete globalThis.webkitRTCPeerConnection'
 
-/** Of what the browser wrote as it ended, the line that says why: where its own sandbox could not be set up, that one. */
-export function whyNotStarted(told: string): { line: string; sandbox: boolean } {
+/**
+ * Of what the browser wrote as it ended, the line that says why: where its own sandbox could not be
+ * set up, that one. Where PowerShell was to start it (`mark`) and had not yet, that is PowerShell's
+ * first error, which it writes as XML to a program that reads it.
+ */
+export function whyNotStarted(told: string, mark?: string): { line: string; sandbox: boolean } {
+  if (mark && stepOf(told, mark).browser === null) {
+    const errors = [...told.matchAll(/<S S="Error">([^<]*)<\/S>/g)].map(([, said]) => said!.replace(/_x000D__x000A_/g, ' ').trim())
+    return { line: (errors.find(Boolean) ?? '').slice(0, 300), sandbox: false }
+  }
   const lines = told
     .split('\n')
     .map((l) => l.trim())
-    .filter(Boolean)
+    .filter((l) => l && !(mark && l.includes(mark)))
   const sandbox = lines.find((l) => /FATAL:(sandbox\/|[^\]]*zygote_host)/.test(l) || l.includes('No usable sandbox'))
   const line = sandbox ?? lines.findLast((l) => l.includes('FATAL') || l.startsWith('bwrap:')) ?? lines.at(-1) ?? ''
   return { line: line.slice(0, 300), sandbox: sandbox !== undefined }
@@ -611,67 +676,88 @@ const OVER_3_AND_4 = 'exec "$@" 3<&0 4>&1 </dev/null >/dev/null'
 
 /**
  * Starts the browser, in bubblewrap where it is given one, at a low priority, and tries its walls;
- * or throws where it does not come up, with the line that says why, or where a wall does not stand. Outside bubblewrap its profile is a folder of its
- * own, which is removed once it has ended. `begun` is given it at once, to be ended before it has
- * come up. `more` is for tests: more of what the browser is started with.
+ * or throws where it does not come up, with why, or where a wall does not stand. Outside bubblewrap
+ * its profile is a folder of its own, which is removed once it has ended. `begun` is given it at
+ * once, to be ended before it has come up. `more` and `within` are for tests: more of what the
+ * browser is started with, and how long it has to come up.
  */
 export async function launch(
   renderer: { browser: string; bwrap?: string },
   more: string[] = [],
   begun: (browser: Browser) => void = () => {},
+  within: number = START_MS,
 ): Promise<Browser> {
   const over = (command: string[], env?: NodeJS.ProcessEnv) =>
     spawn('/bin/sh', ['-c', OVER_3_AND_4, 'sh', ...command], { stdio: ['pipe', 'pipe', 'pipe'], env })
   let child: ChildProcess
   let profile: string | null = null
+  const mark = process.platform === 'win32' ? randomBytes(16).toString('hex') : undefined
   if (renderer.bwrap) child = over([renderer.bwrap, ...sandboxArgs(renderer.browser), '--', renderer.browser, ...browserArgs('/tmp/profile'), ...more])
   else {
     const snap = renderer.browser === SNAP
     if (snap) mkdirSync(snapFolder(), { recursive: true, mode: 0o700 })
     profile = mkdtempSync(path.join(snap ? snapFolder() : os.tmpdir(), `${PROFILE}${process.pid}-`))
+    inUse.add(profile)
     const args = [...browserArgs(profile), ...more]
     const env = browserEnv(profile)
     // What starts a snap finds the snap's own folder in the person's home
     if (snap) env.HOME = os.homedir()
-    child = process.platform === 'win32' ? windowsPictures(renderer.browser, args, env) : over([renderer.browser, ...args], env)
+    child = mark ? windowsPictures(renderer.browser, args, env, mark) : over([renderer.browser, ...args], env)
   }
-  // Below what the person is doing, at once, before it has started anything of its own: what it starts takes this from it
+  // Below what the person is doing, at once, before it has started anything of its own: what it starts takes this from it.
+  // On Windows it is PowerShell that starts, which takes very long so on a busy computer, and lowers itself before it starts the browser
   try {
-    if (child.pid !== undefined) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL)
+    if (child.pid !== undefined && !mark) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL)
   } catch {}
-  // Read all along, so that it never fills; only the latest is kept
+  // Emptied all along, so that it never fills; only the latest is kept, and nothing once the browser has come up and is
+  // known by its number where it has one: what a page writes may come here too, and nothing is taken from that
   let told = ''
+  let came = false
+  const browser = new Browser(child, child.stdin, child.stdout, !renderer.bwrap)
   child.stderr?.on('data', (chunk: Buffer) => {
-    told = (told + chunk.toString('utf8')).slice(-TOLD_BYTES)
+    if (came && (!mark || browser.itself !== null)) return
+    told += chunk.toString('utf8')
+    if (mark) browser.itself ??= stepOf(told, mark).browser
+    told = told.slice(-TOLD_BYTES)
   })
   child.stderr?.on('error', () => {})
-  const browser = new Browser(child, child.stdin, child.stdout, !renderer.bwrap)
   begun(browser)
   // Its profile goes once it has: what it ran is ending meanwhile, and is waited for a moment
   if (profile) {
     const folder = profile
-    browser.cleared = browser.ended.then(() => rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 })).catch(() => {})
+    browser.cleared = browser.ended.then(() => {
+      inUse.delete(folder)
+      return removeFolder(folder)
+    })
   }
   let waited: NodeJS.Timeout | undefined
+  let late = false
   const up = await Promise.race([
     browser.send('Browser.getVersion').then(
       () => true,
       () => false,
     ),
     new Promise<boolean>((resolve) => {
-      waited = setTimeout(() => resolve(false), START_MS)
+      waited = setTimeout(() => {
+        late = true
+        resolve(false)
+      }, within)
     }),
   ])
   clearTimeout(waited)
+  came = up
   if (!up) {
+    // Where it was, before it is ended: what it writes as it is ended says only that it was
+    const step = late && mark ? `: ${stepOf(told, mark).at}` : ''
     await browser.end()
+    if (late) throw new OutOfTime(`browser did not start within ${within / 1000} s${step}`)
     // What it wrote as it ended may come after it has ended: waited for a moment at most
     await Promise.race([
       new Promise((resolve) => (child.stderr && !child.stderr.closed ? child.stderr.once('close', resolve) : resolve(null))),
       new Promise((resolve) => setTimeout(resolve, 1000).unref?.()),
     ])
-    const why = whyNotStarted(told)
-    const said = `browser did not start${why.line ? `: ${why.line}` : ''}`
+    const why = whyNotStarted(told, mark)
+    const said = `browser did not start: ${why.line || browser.trouble || `it ended at once (${child.signalCode ?? `exit code ${child.exitCode}`})`}`
     throw why.sandbox || (renderer.bwrap && why.line.startsWith('bwrap:')) ? new NoSandbox(said) : new Error(said)
   }
   try {
@@ -694,6 +780,8 @@ export interface PageToDraw {
   version: number
   revision: number
   state: unknown
+  /** Told whether the page is still at work, each time it says other than it did (`WATCH`). */
+  heard?(atWork: boolean): void
 }
 
 /**
@@ -709,6 +797,60 @@ const pagePolicy = (origin: string) =>
 const holderPolicy = (origin: string) => `default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; frame-src ${origin}`
 /** Where that document is. A page's own file of that name is never given in its place. */
 export const HOLDER = '__it/page'
+
+/** What the page asks for to say that it is still at work, and that it is no longer. */
+const AT_WORK = '__it/at-work'
+const DONE = '__it/done'
+/**
+ * Put first in a page being drawn, before anything of its own: says when the page is still at work a
+ * moment after it loaded, and when it no longer is. It is at work while its text or elements change,
+ * and while it has set a timer that is to go off, once, within the time it could be given, as one that
+ * shows "Loading…" until then has. What never ends is not waited for: a timer that sets itself again
+ * counts once, and one that repeats does not. What fades or slides in as the page opens is not waited
+ * for either, and is put where it comes to rest, once, as a still copy puts it
+ * (packages/runtime/src/still.ts); what comes in after that is waited for where it is short. What is
+ * paused, or goes on for longer, is left as it stands, as nobody would see it at its end so soon. A
+ * page that keeps this from being said is drawn as it was a moment after it loaded.
+ */
+const WATCH = `(() => {
+  if (parent !== top) return
+  const set = window.setTimeout, clear = window.clearTimeout, ask = window.fetch, now = () => performance.now()
+  const due = new Map(), ran = new WeakSet()
+  let changed = 0, said = false, end = Infinity
+  window.setTimeout = function setTimeout(run, ms, ...rest) {
+    if (typeof run !== 'function' || ran.has(run)) return set(run, ms, ...rest)
+    const id = set(function (...given) {
+      due.delete(id)
+      ran.add(run)
+      return run.apply(this, given)
+    }, ms, ...rest)
+    due.set(id, now() + (Number(ms) || 0))
+    return id
+  }
+  window.clearTimeout = function clearTimeout(id) {
+    due.delete(id)
+    clear(id)
+  }
+  new MutationObserver(() => { changed = now() }).observe(document, { childList: true, characterData: true, subtree: true })
+  const comes = (at) => at < end && at > now() - 500
+  const moving = () => document.getAnimations().filter((one) => one.playState === 'running' && one.timeline === document.timeline)
+  const left = (one) => (one.effect.getComputedTiming().endTime - one.currentTime) / one.playbackRate
+  const short = (one) => one.effect.getComputedTiming().endTime / one.playbackRate <= ${COMES_LATER_MS}
+  const atWork = () => now() - changed < ${STEP_MS} || [...due.values()].some(comes) || moving().some((one) => short(one) && comes(now() + left(one)))
+  const look = () => {
+    const still = now() < end && atWork()
+    if (still !== said) ask((said = still) ? '/${AT_WORK}' : '/${DONE}').catch(() => {})
+    if (now() < end) set(look, 100)
+  }
+  addEventListener('load', () => {
+    end = now() + ${SETTLE_MS + MORE_MS - STEP_MS}
+    const loaded = now()
+    set(() => {
+      for (const one of moving()) if (now() + left(one) <= loaded + ${PICTURE.comesInMs}) one.finish()
+      look()
+    }, ${SETTLE_MS / 2})
+  })
+})()`
 
 /** What a page being drawn asked for: an address, how, and whether as a document to show. */
 export interface Asked {
@@ -759,6 +901,10 @@ export function answers(page: PageToDraw, origin: string): (asked: Asked) => Pro
     }
     if (file === '__it/runtime.js') return give(RUNTIME, 'text/javascript; charset=utf-8')
     if (file === '__it/keep') return give('', 'text/plain', 204)
+    if (file === AT_WORK || file === DONE) {
+      page.heard?.(file === AT_WORK)
+      return give('', 'text/plain', 204)
+    }
     if (!isSafePath(file) || file.startsWith('__it/')) return give('', 'text/plain', 404)
     const bytes = await next(file)
     if (!bytes) return give('', 'text/plain', 404)
@@ -791,9 +937,31 @@ export async function draw(
   most: number = PICTURE.bytes,
   scheme: 'light' | 'dark' = 'dark',
 ): Promise<{ picture: Buffer; light?: boolean } | { why: string }> {
-  const open = browser instanceof WebKit ? await browser.open(page, scheme) : await openIn(browser, page, scheme)
+  // By a clock that is never set back, as nothing else ends the wait
+  const began = performance.now()
+  let working = false
+  let reading = 0
+  let read = 0
+  const heard: PageToDraw = {
+    ...page,
+    heard: (atWork) => {
+      working = atWork
+    },
+    read: async (file, most) => {
+      reading += 1
+      try {
+        return await page.read(file, most)
+      } finally {
+        reading -= 1
+        read = performance.now()
+      }
+    },
+  }
+  const atWork = () => working || reading > 0 || performance.now() - read < STEP_MS
+  const open = browser instanceof WebKit ? await browser.open(heard, scheme) : await openIn(browser, heard, scheme)
   try {
     await open.wait(SETTLE_MS)
+    for (const until = Math.min(performance.now() + MORE_MS, began + ENOUGH_MS); atWork() && performance.now() < until; ) await open.wait(STEP_MS)
     /** Whether the page shows anything yet: more than a few points of it differ from the first, at a quarter of its size. */
     const shows = async () => differing(await open.glance()) >= SHOWN_POINTS
     // A page still drawing itself is given a moment more
@@ -978,7 +1146,7 @@ function pointsOf(png: Buffer): { rows: Buffer; each: number } | null {
 async function withIt(bytes: Uint8Array, version: number, origin: string): Promise<Uint8Array> {
   const config = JSON.stringify({ app: origin, id: 'page', version, keep: '/__it/keep' }).replace(/</g, '\\u003c')
   const bars = origin === ORIGIN ? '' : '<style>::-webkit-scrollbar{display:none}</style>'
-  const tags = new TextEncoder().encode(`${bars}<script>window.__IT__=${config}</script><script src="/__it/runtime.js"></script>`)
+  const tags = new TextEncoder().encode(`${bars}<script>${WATCH}</script><script>window.__IT__=${config}</script><script src="/__it/runtime.js"></script>`)
   const stream = withTags(new Blob([new Uint8Array(bytes)]).stream(), tags)
   return new Uint8Array(await new Response(stream).arrayBuffer())
 }
@@ -1011,6 +1179,8 @@ interface Wanted {
   revision: number
   prefix: string
   state: string
+  /** Whether its card shows a still copy's picture of it meanwhile. */
+  copied?: boolean
 }
 
 /**
@@ -1036,12 +1206,15 @@ export function startOffline({
   every?: number
 }): { stop(): Promise<void>; idle(): Promise<void> } {
   const nothing = 'why' in renderer
+  /** What a service that was killed left behind, and what a browser of this one did, taken away as the service starts and before each browser does. */
+  const sweep = async () => {
+    await sweepProfiles()
+    await sweepProfiles(snapFolder())
+  }
   // Turned off where it is run is said by whoever turned it off, and nothing more is said of it
   if (!nothing) {
     say(`pictures: drawn on this machine where a page needs it, in ${browserName(renderer.browser)}`)
-    // What a service that was killed left behind
-    sweepProfiles()
-    sweepProfiles(snapFolder())
+    void sweep()
   } else if (renderer.why !== 'turned_off') say(`pictures: not drawn on this machine (${renderer.why})`)
   /** Whether there is something to draw with, as the backend was last told: where there is not, a grid may draw what it can. */
   let told: boolean | null = null
@@ -1066,6 +1239,7 @@ export function startOffline({
   /** Starts the browser: in bubblewrap where there is one, tried again each time, and without it that once where it cannot hold the browser. */
   const startUp = async (made: { browser: string; bwrap?: string }): Promise<Browser | WebKit> => {
     let without = ''
+    void sweep()
     const up = await start(made, begin).catch((err) => {
       if (!(err instanceof NoSandbox) || !made.bwrap || stopped) throw err
       without = `, as bubblewrap could not hold it: ${err.message}`
@@ -1088,8 +1262,9 @@ export function startOffline({
   let stopped = false
   let running: Promise<void> = Promise.resolve()
   let timer: NodeJS.Timeout | null = null
-  /** How often in a row the browser has not started, and until when none is started again: a browser that does not start is no page's fault. */
+  /** How often in a row the browser has not started, whether that was as it cannot, and until when none is started again: a browser that does not start is no page's fault. */
   let notStarted = 0
+  let cannot = nothing
   let startAt = 0
   const remember = (key: string) => {
     failed.delete(key)
@@ -1125,7 +1300,7 @@ export function startOffline({
   }
   /** Draws what one asking gives. Whether there may be more to draw at once. */
   const once = async (): Promise<boolean> => {
-    await tell(!nothing && notStarted === 0)
+    await tell(!cannot)
     if (nothing) return false
     // While the browser is waited on to be started again, nothing is asked for: there is nothing to draw with
     if (!browser && Date.now() < startAt) return false
@@ -1136,6 +1311,8 @@ export function startOffline({
     if (!said) return false
     cursor = said.cursor
     let attempted = false
+    /** Whether a page came that has no picture at all of it as it is now. */
+    let bare = false
     for (const w of said.wanted) {
       if (stopped) return false
       const key = `${w.artifactId}:${w.version}:${w.revision}`
@@ -1144,6 +1321,7 @@ export function startOffline({
       // A page drawn a moment ago waits its turn, however it has changed since
       if ((paced.get(w.artifactId)?.at ?? 0) > Date.now()) continue
       attempted = true
+      bare ||= !w.copied
       // A page too large to read quickly is drawn by neither kind of copy, and one not read now is tried again later
       const html = await read(w.prefix, 'index.html', 2 * 1024 * 1024).catch(() => null)
       if (!html) {
@@ -1160,16 +1338,20 @@ export function startOffline({
           // Stopped, and so ended, while it was starting: nothing is drawn
           if (stopped) return false
           notStarted = 0
+          cannot = false
           await tell(true)
         } catch (err) {
           if (stopped) return false
           // The page is left as it is, and no browser is started for a while, longer each time
           notStarted += 1
-          const wait = RETRY_MS[Math.min(notStarted, RETRY_MS.length) - 1]!
+          const slow = err instanceof OutOfTime
+          cannot = !slow || notStarted >= SLOW_AT_MOST
+          const waits = slow ? SLOW_MS : RETRY_MS
+          const wait = waits[Math.min(notStarted, waits.length) - 1]!
           startAt = Date.now() + wait
           const why = err instanceof Error ? err.message : String(err)
           say(`pictures: ${err instanceof WallsDown ? `${browserName(renderer.browser)} was ${why}` : why} (tried again in ${Math.round(wait / 60_000)} min)`)
-          await tell(false)
+          await tell(!cannot)
           return false
         }
       }
@@ -1203,16 +1385,16 @@ export function startOffline({
        * handed over at all. A picture of the page's state as it was a moment ago is kept where
        * nothing newer is, and the page is drawn again later all the same.
        */
-      const keep = async (picture: Buffer, scheme: 'light' | 'dark'): Promise<boolean | null> => {
+      const keep = async (picture: Buffer, scheme: 'light' | 'dark', both?: boolean): Promise<boolean | null> => {
         const bytes = picture.buffer.slice(picture.byteOffset, picture.byteOffset + picture.byteLength)
-        const answer = (await ask('pictures:_keepOffline', { artifactId: w.artifactId, version: w.version, revision: w.revision, scheme, bytes }).catch(
+        const answer = (await ask('pictures:_keepOffline', { artifactId: w.artifactId, version: w.version, revision: w.revision, scheme, both, bytes }).catch(
           () => null,
         )) as { kept: boolean; late?: boolean } | null
         if (answer && (!answer.kept || answer.late)) late = true
         return answer ? answer.kept : null
       }
       const came = await drawIn('dark')
-      const kept = 'picture' in came && !stopped ? await keep(came.picture, 'dark') : false
+      const kept = 'picture' in came && !stopped ? await keep(came.picture, 'dark', !came.light) : false
       // A page that looks other in light is drawn so too, for a screen set to light, while it is still as it was drawn
       let light = ''
       if ('picture' in came && came.light && kept && !stopped) {
@@ -1220,7 +1402,9 @@ export function startOffline({
         light = `, in light ${'picture' in lit ? ((await keep(lit.picture, 'light')) ? 'kept' : 'not kept') : lit.why}`
       }
       // A browser that failed or took too long, and a picture not handed over, are of the moment; anything else is the page's own
-      if (('why' in came && (came.why === 'browser' || came.why === 'slow')) || kept === null || stopped) later(key)
+      // A page that runs out of time however often it is tried is let rest, until it changes
+      const rests = 'why' in came && came.why === 'slow' && failed.get(key)?.times === RETRY_MS.length
+      if (!rests && (('why' in came && (came.why === 'browser' || came.why === 'slow')) || kept === null || stopped)) later(key)
       else remember(key)
       // Tried and not drawn: a grid may draw this version and state of it, and the machine still does where it can later
       if ('why' in came && !stopped)
@@ -1229,6 +1413,9 @@ export function startOffline({
       const said = 'picture' in came ? (kept ? (late ? 'kept, of a state since changed' : 'kept') : kept === null ? 'not handed over' : 'not kept') : came.why
       say(`pictures: drew a page here in ${Date.now() - began} ms (${said}${light})`)
     }
+    // Pages that all had a picture already are drawn a few at a time, with the wait between looks after them, so that a
+    // library of them, as there may be once It is updated, does not keep the computer busy until it is through
+    if (attempted && !bare) return false
     // More where some were given, or where every page has not been come to yet
     return attempted || said.cursor !== null
   }

@@ -4839,14 +4839,14 @@ describe('still pictures of pages', () => {
     expect(await revision()).toBe(0)
     expect(await keep()).toEqual({ kept: true })
     const [copy] = (await index())!
-    // A still copy's picture of the page as it is now is what the machine would draw: it is not asked for
-    expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted).toEqual([])
+    // The machine draws the page all the same, and is told that a card shows a copy's picture meanwhile
+    expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted).toEqual([expect.objectContaining({ artifactId: p.artifactId, copied: true })])
     expect(await offline()).toEqual({ kept: true, late: false })
+    expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted).toEqual([])
     const [machine] = (await index())!
     expect(machine!.file).not.toBe(copy!.file)
-    // Neither a copy nor the machine draws over the machine's own
+    // No copy draws over the machine's own
     expect(await keep()).toEqual({ kept: false })
-    expect(await offline()).toEqual({ kept: false, late: false })
     // One an earlier It's still copy kept may be of the markup of a page its scripts change: the machine is asked to draw it, and its own takes its place
     expect(await keep({ scheme: 'light' })).toEqual({ kept: true })
     await t.run(async (ctx) => {
@@ -4858,6 +4858,53 @@ describe('still pictures of pages', () => {
     // And the one it kept in the other scheme goes with it, file and all
     expect((await index())!.map((k) => k.scheme)).toEqual(['dark'])
     expect(await t.run(async (ctx) => (await ctx.db.query('pictureFiles').collect()).length)).toBe(1)
+  })
+
+  test('the machine’s picture of a page that looks the same in light and dark is the one for both, over a still copy’s drawn in either as the page was still fading in', async () => {
+    const { t, m, p, index, keep, revision } = await opened()
+    const offline = async (extra: Record<string, unknown> = {}) =>
+      t.mutation(internal.pictures._keepOffline, {
+        artifactId: p.artifactId,
+        version: 1,
+        revision: await revision(),
+        scheme: 'dark' as const,
+        both: true,
+        bytes: PNG,
+        ...extra,
+      })
+    const wanted = async () => (await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted.length
+    const shown = async () => (await index())!.map((k) => [k.scheme, k.file]).sort()
+    // The page was opened at once on a screen set to light, which drew it
+    expect(await keep({ scheme: 'light' })).toEqual({ kept: true })
+    const [copy] = (await index())!
+    expect(await wanted()).toBe(1)
+    expect(await offline()).toEqual({ kept: true, late: false })
+    // That one is gone, file and all, and either screen is given the machine's, so that neither draws one of its own
+    const [dark, light] = await shown()
+    expect([dark![0], light![0], dark![1] === light![1], light![1] === copy!.file]).toEqual(['dark', 'light', true, false])
+    expect(await t.run(async (ctx) => (await ctx.db.query('pictureFiles').collect()).length)).toBe(1)
+    expect([await keep({ scheme: 'light' }), await keep(), await wanted()]).toEqual([{ kept: false }, { kept: false }, 0])
+    // Changed since: a copy may show it as it is now, until the machine has drawn it again
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":2}' })
+    expect(await keep({ scheme: 'light', revision: await revision() })).toEqual({ kept: true })
+    expect((await index())!.map((k) => k.scheme)).toEqual(['light'])
+    // One of the machine's that comes late, of the page as it was, stands for no newer one, whoever drew that: it is kept beside it
+    const before = (await index())![0]!.file
+    expect(await offline({ revision: (await revision()) - 1 })).toEqual({ kept: true, late: true })
+    expect((await index())!.map((k) => [k.scheme, k.file])).toEqual([['light', before]])
+    // It looks other in light now: each scheme has its own, and the copy's goes with the machine's in light
+    expect(await offline({ both: false })).toEqual({ kept: true, late: false })
+    expect(await wanted()).toBe(1)
+    expect(await offline({ scheme: 'light', both: undefined })).toEqual({ kept: true, late: false })
+    const own = await shown()
+    expect([own.map(([scheme]) => scheme), own[0]![1] === own[1]![1], await wanted()]).toEqual([['dark', 'light'], false, 0])
+    // One the machine drew before it said so, with a copy's beside it in light, is drawn again
+    await t.run(async (ctx) => {
+      for (const row of await ctx.db.query('pictures').collect())
+        await ctx.db.patch(row._id, row.scheme === 'light' ? { by: 'copy' as const } : { both: undefined })
+    })
+    expect(await wanted()).toBe(1)
+    expect([await offline(), await wanted()]).toEqual([{ kept: true, late: false }, 0])
   })
 
   test('what is no picture, or too large a one, is refused', async () => {
@@ -4986,17 +5033,19 @@ describe('still pictures of pages', () => {
   })
 
   test('a pin needs a new picture when its state or version changes, and only the exact revision tried is skipped', async () => {
-    const { t, alice, m, p, keep, revision } = await opened()
+    const { t, alice, m, p, revision } = await opened()
+    const drawn = async () =>
+      t.mutation(internal.pictures._keepOffline, { artifactId: p.artifactId, version: 1, revision: await revision(), scheme: 'dark' as const, bytes: PNG })
     await library(t, p.artifactId, 40)
     await alice.browser.mutation(api.artifacts.organize, { artifactId: p.artifactId, pinned: true })
     const wanted = async (skip: string[] = []) => (await t.query(internal.pictures._offlineWanted, { most: 4, skip })).wanted
-    expect(await keep({ scheme: 'light' })).toEqual({ kept: true })
+    expect(await drawn()).toEqual({ kept: true, late: false })
     expect((await wanted()).map((w) => w.artifactId)).not.toContain(p.artifactId)
     await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":5}' })
     const changed = await revision()
     expect((await wanted([`${p.artifactId}:1:0`]))[0]).toMatchObject({ artifactId: p.artifactId, version: 1, revision: changed, state: '{"total":5}' })
     expect((await wanted([`${p.artifactId}:1:${changed}`])).map((w) => w.artifactId)).not.toContain(p.artifactId)
-    expect(await keep({ scheme: 'light', revision: changed })).toEqual({ kept: true })
+    expect(await drawn()).toEqual({ kept: true, late: false })
     expect((await wanted()).map((w) => w.artifactId)).not.toContain(p.artifactId)
     await publish(m, 'plan')
     expect((await wanted([`${p.artifactId}:1:${changed}`]))[0]).toMatchObject({ artifactId: p.artifactId, version: 2 })

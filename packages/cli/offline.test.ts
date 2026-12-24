@@ -16,6 +16,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { deflateSync } from 'node:zlib'
 import { buildSync } from 'esbuild'
+import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import {
   answers,
@@ -27,6 +28,8 @@ import {
   findRenderer,
   launch,
   NoSandbox,
+  OutOfTime,
+  removeFolder,
   sandboxArgs,
   startOffline,
   sweepProfiles,
@@ -34,6 +37,14 @@ import {
   whyNotStarted,
 } from './src/serve/offline'
 import { OSASCRIPT, WebKit } from './src/serve/webkit'
+import { stepOf } from './src/serve/windows-pictures'
+
+/** What stands in for `rm`, for a test. */
+const refusing = vi.hoisted(() => ({ rm: null as typeof import('node:fs/promises').rm | null }))
+vi.mock('node:fs/promises', async (real) => {
+  const fs = await real<typeof import('node:fs/promises')>()
+  return { ...fs, rm: (...asked: Parameters<typeof fs.rm>) => (refusing.rm ?? fs.rm)(...asked) }
+})
 
 // Every other test runs with pictures turned off; these are about them
 const renderer = findRenderer({ ...process.env, IT_OFFLINE_PICTURES: undefined })
@@ -242,12 +253,37 @@ describe('what draws pictures on this machine', () => {
     })
   })
 
-  test('takes away the profiles a service that is gone left, and only those', () => {
+  test('takes away the profiles a service that is gone left, and only those', async () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), 'it-offline-'))
-    for (const name of ['it-pictures-111-a', 'it-pictures-222-b', 'it-pictures-x-c', 'other-333-d']) mkdirSync(path.join(folder, name))
-    sweepProfiles(folder, (pid) => pid === 222)
+    // The last is this service's own, of a browser that has ended
+    for (const name of ['it-pictures-111-a', 'it-pictures-222-b', 'it-pictures-x-c', 'other-333-d', `it-pictures-${process.pid}-e`])
+      mkdirSync(path.join(folder, name))
+    await sweepProfiles(folder, (pid) => pid === 222)
     expect(readdirSync(folder).sort()).toEqual(['it-pictures-222-b', 'it-pictures-x-c', 'other-333-d'])
     rmSync(folder, { recursive: true, force: true })
+  })
+
+  test('takes away a profile once what still has a file of it open has let go, as a browser that is ending does for a moment on Windows', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-offline-'))
+    writeFileSync(path.join(folder, 'held'), 'x')
+    // `rm` as the standalone program has it, which passes over `maxRetries`: refused at once, for as long as the file is
+    // held; and once gone it is written to once more, by a process that is ending
+    const held = Date.now() + 700
+    let written = false
+    const { rm } = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
+    refusing.rm = async (at, how) => {
+      if (Date.now() < held) throw Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })
+      await rm(at, how)
+      if (written) return
+      written = true
+      setTimeout(() => mkdirSync(folder), 50)
+    }
+    try {
+      await removeFolder(folder)
+      expect(existsSync(folder)).toBe(false)
+    } finally {
+      refusing.rm = null
+    }
   })
 
   test('runs it with every namespace its own, ended with the service, the system read only, and nothing of the person’s', () => {
@@ -933,6 +969,221 @@ describe('a page in a browser an organisation manages', () => {
   }, 60_000)
 })
 
+describe('a browser that does not come up in time', () => {
+  test('is started again after a minute or two and no later, however often, and its pages are left to a grid only once it was so three times in a row', async () => {
+    vi.useFakeTimers()
+    // As on a computer that is busy: each start runs out of time
+    const begun = vi.spyOn(WebKit, 'start').mockRejectedValue(new OutOfTime('browser did not start within 90 s'))
+    const at: number[] = []
+    const draws: unknown[] = []
+    const lines: string[] = []
+    const began = Date.now()
+    const offline = startOffline({
+      read: async () => new TextEncoder().encode('<h1>Words</h1>'),
+      ask: async (name, args) => {
+        if (name === 'pictures:_offlineDraws') draws.push([begun.mock.calls.length, args.draws])
+        return name === 'pictures:_offlineWanted'
+          ? { wanted: [{ artifactId: 'a', version: 1, revision: 0, prefix: 'u/a/b/1/', state: '{}' }], cursor: null }
+          : null
+      },
+      say: (line) => {
+        if (!line.includes('tried again')) return
+        lines.push(line)
+        at.push(Math.round((Date.now() - began) / 60_000))
+      },
+      renderer: { browser: OSASCRIPT },
+      every: 1000,
+    })
+    try {
+      await vi.advanceTimersByTimeAsync(9 * 60_000)
+      expect(at).toEqual([0, 1, 3, 5, 7])
+      expect(lines.slice(0, 2)).toEqual([
+        'pictures: browser did not start within 90 s (tried again in 1 min)',
+        'pictures: browser did not start within 90 s (tried again in 2 min)',
+      ])
+      expect(draws).toEqual([
+        [0, true],
+        [3, false],
+      ])
+    } finally {
+      await offline.stop()
+      begun.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  test.runIf(scripts)(
+    'is ended, and leaves no process and no folder',
+    async () => {
+      const noted = path.join(mkdtempSync(path.join(os.tmpdir(), 'it-offline-')), 'pid')
+      // It notes what it runs as and where its profile is, and never answers
+      const hangs = program(`echo "$$ $HOME" > '${noted}'\nexec cat <&3 >/dev/null`)
+      const starting = launch({ browser: hangs }, [], undefined, 500)
+      await expect(starting).rejects.toBeInstanceOf(OutOfTime)
+      await expect(starting).rejects.toThrow('browser did not start within 0.5 s')
+      const [pid, profile] = readFileSync(noted, 'utf8').trim().split(' ')
+      expect(() => process.kill(Number(pid), 0)).toThrow('ESRCH')
+      expect(profile).toContain('it-pictures-')
+      expect(existsSync(profile!)).toBe(false)
+    },
+    30_000,
+  )
+
+  test.runIf(process.platform === 'win32' && using)(
+    'on Windows is ended at whatever step it had come to, says which that was, and leaves no process and no folder',
+    async () => {
+      const mine = () => readdirSync(os.tmpdir()).filter((name) => name.startsWith(`it-pictures-${process.pid}-`))
+      const before = mine()
+      const ended: number[] = []
+      for (const within of [20, 300, 600]) {
+        let one: { itself: number | null } | undefined
+        const came = await launch({ browser: using!.browser }, [], (begun) => (one = begun), within).catch((err: unknown) => err)
+        if (one?.itself) ended.push(one.itself)
+        if (came instanceof Error)
+          expect(came.message).toMatch(/^browser did not start within 0\.\d+ s: (Windows PowerShell, which starts it, had not|it was started, and has not)/)
+        else await (came as Awaited<ReturnType<typeof launch>>).end()
+      }
+      await vi.waitFor(() => expect(mine().filter((name) => !before.includes(name))).toEqual([]), { timeout: 20_000, interval: 200 })
+      for (const pid of ended) expect(() => process.kill(pid, 0)).toThrow('ESRCH')
+    },
+    60_000,
+  )
+
+  test.runIf(process.platform === 'win32' && using)(
+    'on Windows is given all the time it can be: what starts it comes up at the usual priority, and the browser is below it from the start',
+    async () => {
+      let first: number | null = null
+      const browser = await launch({ browser: using!.browser }, [], (begun) => {
+        const lower = begun.lower.bind(begun)
+        // Before It puts what the browser raised of itself back below
+        begun.lower = () => {
+          first = os.getPriority(begun.itself!)
+          return lower()
+        }
+      })
+      await browser.end()
+      expect(first).toBe(os.constants.priority.PRIORITY_BELOW_NORMAL)
+    },
+    60_000,
+  )
+
+  test('says how far it had come on Windows, and why where PowerShell could not start it, by lines that have the mark of that start', () => {
+    const mark = 'a1b2c3'
+    const up = `${mark} up ${mark}\r\n`
+    const started = `${mark} started 4321 ${mark}\r\n`
+    const not = { at: 'Windows PowerShell, which starts it, had not come up yet', browser: null }
+    expect(stepOf('', mark)).toEqual(not)
+    expect(stepOf(up, mark)).toEqual({ at: 'Windows PowerShell, which starts it, had not started it yet', browser: null })
+    expect(stepOf(`${up}DevTools listening${started}`, mark)).toEqual({ at: 'it was started, and has not answered', browser: 4321 })
+    // Written by anything else, or cut short, or run into another number: none of them PowerShell's
+    for (const line of [
+      'it-pictures: started 99',
+      'started 99',
+      'b1b2c3 started 99 b1b2c3',
+      `${mark} started 99`,
+      `${mark} started 43\n99 ${mark}`,
+      `started 99 ${mark}`,
+    ])
+      expect(stepOf(`${line}\r\n`, mark)).toEqual(not)
+    // What it says of its steps is no reason, and an error of PowerShell's, which it writes as XML, is, until it has started the browser, which could write one too
+    expect(whyNotStarted(up + started, mark)).toEqual({ line: '', sandbox: false })
+    const xml =
+      '#< CLIXML\r\n<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04"><S S="Error">Access is denied_x000D__x000A_</S><S S="Error">At line:14 char:1_x000D__x000A_</S></Objs>'
+    expect(whyNotStarted(up + xml, mark)).toEqual({ line: 'Access is denied', sandbox: false })
+    expect(whyNotStarted(`${up}${started}${xml}\r\nNo room`, mark)).toEqual({ line: 'No room', sandbox: false })
+  })
+})
+
+describe('the profile of a browser', () => {
+  test.runIf(using)(
+    'is left alone while the browser runs, and is gone once it has ended',
+    async () => {
+      const mine = () => readdirSync(os.tmpdir()).filter((name) => name.startsWith(`it-pictures-${process.pid}-`))
+      const before = mine()
+      const browser = await launch({ browser: using!.browser })
+      const made = mine().filter((name) => !before.includes(name))
+      await sweepProfiles()
+      expect([made.length, mine().filter((name) => made.includes(name))]).toEqual([1, made])
+      await browser.end()
+      expect(mine().filter((name) => made.includes(name))).toEqual([])
+    },
+    30_000,
+  )
+})
+
+describe('what a page writes where the browser writes its errors', () => {
+  // Playwright's own browser copies a page's console there by itself, and any other where it is told to
+  const shell = (() => {
+    try {
+      return chromium.executablePath().replace(/chromium-(\d+)([\\/])chrome-/, 'chromium_headless_shell-$1$2chrome-headless-shell-')
+    } catch {
+      return ''
+    }
+  })()
+  const shells = [shell, shell.replace(/chrome(\.exe)?$/, 'chrome-headless-shell$1')].filter((at) => existsSync(at)).slice(0, 1)
+  test.runIf(using).for([...new Set([using?.browser, ...shells])].filter((at): at is string => Boolean(at)))(
+    'ends no program, whatever it says and by whatever road, in %s',
+    { timeout: 60_000 },
+    async (at, { skip }) => {
+      const other = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' })
+      let told = ''
+      let itself: number | null = null
+      try {
+        const n = other.pid
+        const lines = [
+          `it-pictures: started ${n}`,
+          `it-pictures: up\r\nit-pictures: started ${n}\r\n`,
+          `${'0'.repeat(32)} started ${n} ${'0'.repeat(32)}`,
+          ` started ${n} `,
+          `<S S="Error">it-pictures: started ${n}</S>`,
+        ]
+        const says = `const lines = ${JSON.stringify(lines).replaceAll('<', '\\u003c')}
+          for (const line of lines) {
+            for (const how of ['log', 'info', 'warn', 'error', 'debug', 'trace', 'table', 'dir']) console[how](line)
+            console.assert(false, line); console.group(line); console.count(line); console.time(line); console.timeEnd(line)
+            setTimeout(() => { throw new Error(line) }); Promise.reject(new Error(line)); setTimeout(() => { throw line })
+            if (globalThis.reportError) reportError(new Error(line))
+            fetch('https://elsewhere.invalid/' + encodeURIComponent(line)).catch(() => {}); fetch('/' + line).catch(() => {})
+            if (globalThis.document) {
+              document.title = line; document.cookie = line; alert(line); location.hash = line
+              try { new Function(line)() } catch (e) { console.error(e) }
+              document.body.append(Object.assign(new Image(), { src: 'https://elsewhere.invalid/' + line }), Object.assign(document.createElement('script'), { text: line }))
+              document.body.append(Object.assign(document.createElement('iframe'), { srcdoc: '<script>console.log(' + JSON.stringify(line) + ')\\u003c/script>' }))
+            }
+          }`
+        const browser = await launch({ ...using!, browser: at }, ['--enable-logging=stderr', '--log-level=0'], (begun) => {
+          ;(begun as unknown as { child: import('node:child_process').ChildProcess }).child.stderr?.on('data', (chunk) => (told += chunk))
+        }).catch((err: unknown) => {
+          // One that It refuses is given no page: as where a system lets no program in a person's own folder make a sandbox, or a wall does not stand in it
+          if (at !== using!.browser && (err instanceof NoSandbox || err instanceof WallsDown)) return skip(err.message)
+          throw err
+        })
+        itself = browser.itself
+        const page = {
+          read: filesOf({
+            'index.html': `<!doctype html><body style="font:60px sans-serif"><h1>Words</h1><p>And more</p><script>${says}
+              new Worker(URL.createObjectURL(new Blob([${JSON.stringify(says).replaceAll('<', '\\u003c')}], { type: 'text/javascript' })))</script>`,
+          }),
+          version: 1,
+          revision: 0,
+          state: {},
+        }
+        await draw(browser, page)
+        // It came there, or nothing is shown by this
+        await vi.waitFor(() => expect(told).toContain(`it-pictures: started ${n}`), { timeout: 5000, interval: 100 })
+        const known = browser.itself
+        await browser.end()
+        await new Promise((resolve) => setTimeout(resolve, 500))
+        expect([other.exitCode, other.signalCode]).toEqual([null, null])
+        // What the browser is known by is as it was before the page, and is no other program's: a number on Windows, and nothing elsewhere
+        expect([known, known === null, known === n]).toEqual([itself, process.platform !== 'win32', false])
+      } finally {
+        other.kill('SIGKILL')
+      }
+    },
+  )
+})
+
 describe('drawing that is stopped while a page is read', () => {
   test('begins no browser, a Mac’s own WebKit included', async () => {
     const begun = vi.spyOn(WebKit, 'start').mockRejectedValue(new Error('begun'))
@@ -1062,6 +1313,20 @@ describe('the files of a page', () => {
   })
 })
 
+/** A page of one colour once what it waits for has come, and white until then, with words of a size to be seen either way. */
+const coming = (script: string) => ({
+  read: filesOf({
+    'index.html': `<!doctype html><style>body { margin: 0; font: 60px sans-serif }</style><body><p id="said">Loading…</p><script>
+      const come = () => { document.body.style.background = 'rgb(0, 200, 255)'; document.getElementById('said').textContent = 'Here it is' }
+      ${script}
+    </script></body>`,
+    'data.json': '{}',
+  }),
+  version: 1,
+  revision: 0,
+  state: {},
+})
+
 describe.skipIf(!using)('a page drawn on this machine', () => {
   let browser: Awaited<ReturnType<typeof launch>>
   beforeAll(async () => {
@@ -1138,6 +1403,101 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
     expect('picture' in came).toBe(true)
     const [, top] = await colours((came as { picture: Buffer }).picture, [[320, 100]], browser)
     expect(near(top, [250, 120, 0])).toBe(true)
+  }, 60_000)
+
+  test.each([
+    ['set to come after 2.5 seconds', 'setTimeout(come, 2500)'],
+    ['that comes a step at a time', 'const wait = () => new Promise((done) => setTimeout(done, 700)); wait().then(wait).then(wait).then(come)'],
+    ['of a file it asks for late', "setTimeout(() => fetch('data.json').then((r) => r.json()).then(come), 1800)"],
+  ])(
+    'is drawn with what it holds %s, where it says "Loading…" until then',
+    async (_, script) => {
+      const came = await draw(browser, coming(script))
+      const [, below] = await colours((came as { picture: Buffer }).picture, [[700, 400]], browser)
+      expect(near(below, [0, 200, 255])).toBe(true)
+    },
+    60_000,
+  )
+
+  test('is drawn with what fades or slides in as it opens where it comes to rest', async () => {
+    const came = await draw(browser, {
+      read: filesOf({
+        'index.html': `<!doctype html><style>@keyframes up { from { opacity: 0; transform: translateY(900px) } to { opacity: 1; transform: none } }
+          body { margin: 0; font: 60px sans-serif } div { height: 700px; background: rgb(0, 200, 255); opacity: 0; animation: up 2s 0.8s forwards }</style><body><div>Words</div>`,
+      }),
+      version: 1,
+      revision: 0,
+      state: {},
+    })
+    const [, below] = await colours((came as { picture: Buffer }).picture, [[700, 400]], browser)
+    expect(near(below, [0, 200, 255])).toBe(true)
+  }, 60_000)
+
+  // Red as each stands, and blue at its end: a card that is turned with a tap, which is paused until then; a quiz with half a
+  // minute to answer in, whose bar says so as it ends; and a show whose next slide comes as the one before it ends
+  test.each([
+    ['a card to be turned', '#it { animation: turn 0.6s forwards paused }', ''],
+    [
+      'a quiz with a timer',
+      '#bar { animation: turn 30s linear forwards }',
+      "document.getElementById('bar').onanimationend = () => { it.className = 'over'; it.textContent = 'Time is up' }",
+    ],
+    [
+      'a show of slides',
+      '#it { animation: shown 4s }',
+      "let n = 0; it.onanimationend = () => { if (++n === 3) it.className = 'over'; else { it.style.animation = 'none'; it.offsetWidth; it.style.animation = 'shown 4s' } }",
+    ],
+  ])(
+    'is drawn as it stands and not as it would end, with %s in it',
+    async (_, style, script) => {
+      const came = await draw(browser, {
+        read: filesOf({
+          'index.html': `<!doctype html><style>@keyframes turn { to { background: rgb(0, 0, 255) } } @keyframes shown { from { opacity: 0.99 } to { opacity: 1 } }
+            body { margin: 0; font: 60px sans-serif } #it { height: 700px; background: rgb(255, 0, 0) } #bar { height: 20px } #it.over { background: rgb(0, 0, 255); animation: none } ${style}</style>
+            <body><div id="bar"></div><div id="it">Words</div><script>const it = document.getElementById('it'); ${script}</script>`,
+        }),
+        version: 1,
+        revision: 0,
+        state: {},
+      })
+      const [, below] = await colours((came as { picture: Buffer }).picture, [[700, 400]], browser)
+      expect(near(below, [255, 0, 0])).toBe(true)
+    },
+    60_000,
+  )
+
+  test('is drawn at once where it is ready, whatever in it never ends, and where it never is, a few seconds later', async () => {
+    const lower = browser.lower.bind(browser)
+    let waits = 0
+    // Each time a page is given ends with this
+    browser.lower = () => {
+      waits += 1
+      return lower()
+    }
+    try {
+      const waited = async (html: string) => {
+        waits = 0
+        const page = { read: filesOf({ 'index.html': `<!doctype html><body style="font:60px sans-serif">${html}</body>` }), version: 1, revision: 0, state: {} }
+        expect('picture' in (await draw(browser, page))).toBe(true)
+        return waits
+      }
+      // Once as it settles, and once as it is shown in light; one more where the computer is slow
+      expect(await waited('<h1>Ready</h1><p>And words</p>')).toBeLessThan(4)
+      const spin = '<style>@keyframes spin { to { transform: rotate(1turn) } } p { width: 4em; animation: spin 1s infinite }</style>'
+      // A timer that repeats, an animation and a drawing, which go on for ever
+      expect(
+        await waited(
+          `${spin}<h1>Ready</h1><p>Words</p><canvas></canvas><script>(function on() { requestAnimationFrame(on) })(); setInterval(() => {}, 100)</script>`,
+        ),
+      ).toBeLessThan(4)
+      const began = Date.now()
+      expect(
+        await waited("<h1 id=n>0</h1><p>And words</p><script>setInterval(() => { document.getElementById('n').textContent = Date.now() }, 50)</script>"),
+      ).toBeGreaterThan(5)
+      expect(Date.now() - began).toBeLessThan(15_000)
+    } finally {
+      browser.lower = lower
+    }
   }, 60_000)
 
   test('drawn in dark, says whether it looks other in light, and is drawn in light as a screen set to light shows it', async () => {
@@ -1295,11 +1655,93 @@ describe.skipIf(!using)('the service drawing pictures on this machine', () => {
     expect(lines.join('\n')).not.toMatch(/p7q|k3z|s9m|b2x|Plain words|Either way/)
   }, 60_000)
 
+  test('lets a page that runs out of its time however often it is tried rest until it changes', async () => {
+    vi.useFakeTimers()
+    // A browser in which a page never opens
+    const hangs = Object.assign(Object.create(WebKit.prototype), { open: () => new Promise(() => {}), end: async () => {} }) as WebKit
+    const begun = vi.spyOn(WebKit, 'start').mockResolvedValue(hangs)
+    let revision = 0
+    const lines: string[] = []
+    const offline = startOffline({
+      read: async () => new TextEncoder().encode('<h1>Words</h1>'),
+      ask: async (name, args) =>
+        name === 'pictures:_offlineWanted'
+          ? {
+              wanted: (args.skip as string[]).includes(`a:1:${revision}`) ? [] : [{ artifactId: 'a', version: 1, revision, prefix: 'u/a/b/1/', state: '{}' }],
+              cursor: null,
+            }
+          : null,
+      say: (line) => line.includes('(slow)') && lines.push(line),
+      renderer: { browser: OSASCRIPT },
+      every: 1000,
+    })
+    try {
+      // At once, and after 1, 5, 15 and 30 minutes, and then no more for a day
+      await vi.advanceTimersByTimeAsync(60 * 60_000)
+      expect(lines).toHaveLength(5)
+      await vi.advanceTimersByTimeAsync(24 * 60 * 60_000)
+      expect(lines).toHaveLength(5)
+      revision = 1
+      await vi.advanceTimersByTimeAsync(60_000)
+      expect(lines).toHaveLength(6)
+    } finally {
+      await offline.stop()
+      begun.mockRestore()
+      vi.useRealTimers()
+    }
+  }, 60_000)
+
+  test('draws pages whose cards already show a still copy’s picture a few at a time, with a wait after them, and those with none at all at once', async () => {
+    // A library as an update may find it: every page has a copy's picture, 12 come at each look, and one page with none is made meanwhile
+    const drawn: string[] = []
+    /** How long after the last picture was kept each look came. */
+    const looks: number[] = []
+    let last = 0
+    const came = (id: string, copied: boolean) => ({
+      artifactId: id,
+      version: 1,
+      revision: 0,
+      prefix: `u/a/${id}/1/`,
+      state: '{}',
+      ...(copied ? { copied } : {}),
+    })
+    const offline = startOffline({
+      read: async () => new TextEncoder().encode('<!doctype html><body style="background:#036;color:#fff"><h1>Words</h1><p>And more</p>'),
+      ask: async (name, args) => {
+        if (name === 'pictures:_keepOffline') {
+          drawn.push(args.artifactId as string)
+          last = Date.now()
+          return { kept: true }
+        }
+        if (name !== 'pictures:_offlineWanted') return null
+        looks.push(Date.now() - last)
+        const n = looks.length
+        return {
+          wanted: n === 1 ? [came('old-1', true), came('old-2', true)] : n === 2 ? [came('new', false), came('old-3', true)] : [],
+          cursor: n < 3 ? `${n}` : null,
+        }
+      },
+      say: () => {},
+      renderer,
+      every: 3000,
+    })
+    try {
+      await vi.waitFor(() => expect(looks.length).toBeGreaterThanOrEqual(3), { timeout: 60_000, interval: 50 })
+    } finally {
+      await offline.stop()
+    }
+    expect(drawn).toEqual(['old-1', 'old-2', 'new', 'old-3'])
+    // After the two that had one, the wait between looks; after the look that gave the page with none, no wait
+    expect(looks[1]!).toBeGreaterThan(2900)
+    expect(looks[2]!).toBeLessThan(2500)
+  }, 90_000)
+
   test('draws a page that changes as fast as it is drawn only every so often, and less often each time, and the others meanwhile', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
     // `busy` is at a new revision of its state at every asking, and what is drawn of it is always kept as of its state as it was, late; `calm` is drawn once and kept
     let revision = 0
     const drawn: string[] = []
+    const lines: string[] = []
     const offline = startOffline({
       read: async () => new TextEncoder().encode('<!doctype html><h1>Changes all the time</h1><p>A clock, a feed, a counter</p>'),
       ask: async (name, args) => {
@@ -1314,39 +1756,49 @@ describe.skipIf(!using)('the service drawing pictures on this machine', () => {
         ]
         return { wanted: wanted.filter((w) => !(args.skip as string[]).includes(`${w.artifactId}:1:${w.revision}`)), cursor: null }
       },
-      say: () => {},
+      say: (line) => lines.push(line),
       renderer,
       every: 100,
     })
     const wait = async (ms: number) => {
       for (let waited = 0; waited < ms; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100))
     }
+    /**
+     * Until this many have been drawn, as long as a slow machine may take to start its browser. The clock the service goes by
+     * stands still meanwhile, and is put on where a start failed, as no other would ever be tried.
+     */
+    const until = async (count: number) => {
+      for (let waited = 0; waited < 100_000 && drawn.length < count; waited += 100) {
+        const failed = lines.length
+        await new Promise((resolve) => setTimeout(resolve, 100))
+        if (lines.slice(failed).some((line) => line.includes('tried again'))) vi.setSystemTime(Date.now() + 31 * 60_000)
+      }
+    }
+    const shows = (...ids: string[]) => expect(drawn, `the service said:\n${lines.join('\n')}`).toEqual(ids)
     try {
-      for (let waited = 0; waited < 30_000 && drawn.length < 2; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100))
+      await until(2)
       // Many lookings later, each with a newer state of it: drawn once
       await wait(2000)
-      expect(drawn).toEqual(['busy', 'calm'])
+      shows('busy', 'calm')
       // Fifteen seconds on, not yet: what was drawn came too late, and it waits half a minute; then once more, and then a minute
       const on = async (ms: number, more: boolean) => {
-        const count = drawn.length + (more ? 1 : 0)
         vi.setSystemTime(Date.now() + ms)
-        // Where one is to be drawn it may take a slow machine a while to start its browser: the clock it goes by stands still meanwhile
-        for (let waited = 0; waited < 25_000 && drawn.length < count; waited += 100) await new Promise((resolve) => setTimeout(resolve, 100))
+        if (more) await until(drawn.length + 1)
         await wait(more ? 500 : 5000)
       }
       await on(15_000, false)
-      expect(drawn).toEqual(['busy', 'calm'])
+      shows('busy', 'calm')
       await on(16_000, true)
-      expect(drawn).toEqual(['busy', 'calm', 'busy'])
+      shows('busy', 'calm', 'busy')
       await on(31_000, false)
-      expect(drawn).toEqual(['busy', 'calm', 'busy'])
+      shows('busy', 'calm', 'busy')
       await on(30_000, true)
-      expect(drawn).toEqual(['busy', 'calm', 'busy', 'busy'])
+      shows('busy', 'calm', 'busy', 'busy')
     } finally {
       await offline.stop()
       vi.useRealTimers()
     }
-  }, 120_000)
+  }, 400_000)
 })
 
 /**
@@ -1615,6 +2067,12 @@ describe.skipIf(process.platform !== 'darwin')('a page drawn in a Mac’s own We
     const light = (await draw(webkit, page, undefined, 'light')) as { picture: Buffer }
     const [, inLight, white] = await colours(light.picture, points, chrome)
     expect([near(inLight, [84, 228, 186]), near(white, [255, 255, 255])]).toEqual([true, true])
+  }, 60_000)
+
+  test('is drawn with what comes after 2.5 seconds, where it says "Loading…" until then', async () => {
+    const came = (await draw(webkit, coming('setTimeout(come, 2500)'))) as { picture: Buffer }
+    const [, below] = await colours(came.picture, [[700, 400]], chrome)
+    expect(near(below, [0, 200, 255])).toBe(true)
   }, 60_000)
 
   test('reaches nothing on this machine, and looks up no name', async () => {
@@ -1892,7 +2350,7 @@ describe.skipIf(!using)('a browser started for pictures with no sandbox around i
       expect(processesOf(profile)).toEqual([])
       // The profile of a service that was killed is there until the next one starts, which takes it away
       expect(profilesOf(child.pid!)).toEqual([profile])
-      sweepProfiles()
+      await sweepProfiles()
       expect(profilesOf(child.pid!)).toEqual([])
       rmSync(path.dirname(script), { recursive: true, force: true })
     },

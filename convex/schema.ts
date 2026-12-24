@@ -986,6 +986,8 @@ export default defineSchema({
     file: v.id('pictureFiles'),
     /** What drew it: a still copy in a browser, or the machine It runs on. An earlier It said neither, and its picture is shown only while the page is as it was drawn. */
     by: v.optional(v.union(v.literal('copy'), v.literal('machine'))),
+    /** Whether the machine, having drawn it, saw the page look the same in the other scheme: it is then the picture for both, and there is no other. */
+    both: v.optional(v.boolean()),
     /** The conversation that had the page when it was drawn (`ownerOf`): a picture is not shown of a page that is another's since. */
     owner: v.optional(v.string()),
   })
