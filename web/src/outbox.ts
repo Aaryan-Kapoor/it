@@ -691,12 +691,17 @@ async function attach(
       })
       if (taken.stored) {
         progress.delete(key)
+        furthest.delete(key)
         return taken.id
       }
       if (!mine()) throw new Error('This browser’s pairing has ended.')
       const bytes = inHand.get(key) ?? (await kept_().get(key))
       if (!bytes || bytes.length !== files.length)
         throw new ConvexError({ code: 'invalid', message: 'The files of this action are not kept in this browser any more, so it cannot be sent.' })
+      // Begun again, it gets further only once it is well past where it had got to: one that is cut off
+      // each time gets about as far each time, now a little more and now a little less
+      const most = furthest.get(key) ?? 0
+      let further = most === 0
       // Only those It does not have whole yet
       for (const n of taken.missing ?? files.map((_, i) => i + 1)) {
         if (!mine()) throw new Error('This browser’s pairing has ended.')
@@ -707,6 +712,9 @@ async function attach(
         // And what was done after waits for them while they do (`waitedNow`)
         const heard = (sent: number) => {
           noteProgress(key, before + sent, total)
+          further ||= before + sent > most + total / 10
+          if (!further || before + sent <= (furthest.get(key) ?? 0)) return
+          furthest.set(key, before + sent)
           bytesAt.set(lineOf(e.user, e.artifactId), Date.now())
         }
         if ((await upload(n, bytes[n - 1]!, files[n - 1]!, taken.grant!, heard)) === 'again') break
@@ -997,25 +1005,28 @@ function endLines(user?: string): void {
  */
 const movedAt = new Map<string, number>()
 const hasMoved = (id: string, at = Date.now()): void => void movedAt.set(id, at)
-/** When bytes of a file sent with something done on a page last went, by the page's line. */
+/** When a file sent with something done on a page last got further than it had, by the page's line. */
 const bytesAt = new Map<string, number>()
-/** How long something has waited for what is before it, in milliseconds: with nothing of that going, and with a file of it on its way. */
+/** The furthest the files of each click have got, in bytes, by its key, however often their sending was begun again: one that fails each time gets no further. */
+const furthest = new Map<string, number>()
+/** How long something has waited for what is before it, in milliseconds, since any of that last went: since a file of it last got further, and in all. */
 interface Waited {
   still: number
-  file: number
+  all: number
 }
-const notYet = (): Waited => ({ still: 0, file: 0 })
+const notYet = (): Waited => ({ still: 0, all: 0 })
 /**
  * How long something has waited for what is before it, once it has waited since `since`: none at
  * all where something went meanwhile, and no time without a connection, nor any that a sleeping
- * tab did not see go by. A file that goes on arriving is no standing still, however large it is.
+ * tab did not see go by. A file that goes on arriving is no standing still, however large it is,
+ * and all of the wait for it is counted, however seldom a slow connection says how far it has got.
  */
 function waitedNow(convex: ConvexReactClient, id: string, waited: Waited, since: number): Waited {
   if ((movedAt.get(id) ?? 0) >= since) return notYet()
   const ms = isConnected(convex) ? Math.min(LOOK_MS, Date.now() - since) : 0
-  return (bytesAt.get(id) ?? 0) >= since ? { still: 0, file: waited.file + ms } : { still: waited.still + ms, file: waited.file }
+  return { still: (bytesAt.get(id) ?? 0) >= since ? 0 : waited.still + ms, all: waited.all + ms }
 }
-const tooLong = (waited: Waited): boolean => waited.still >= IN_FRONT_MS || waited.file >= FILE_IN_FRONT_MS
+const tooLong = (waited: Waited): boolean => waited.still >= IN_FRONT_MS || waited.all >= FILE_IN_FRONT_MS
 /** It said to wait so long before this page is sent to again: all of it, however long, waited a minute at a time. */
 function slowDown(id: string, line: Line, ms: number): void {
   if (line.over) return
@@ -1064,7 +1075,7 @@ const troubles = new Map<string, number>()
 /** Forgets what is known so of clicks that are kept here no more. */
 function tidyPassed(): void {
   for (const when of [movedAt, bytesAt]) for (const [id, at] of when) if (Date.now() - at > IN_FRONT_MS) when.delete(id)
-  for (const key of troubles.keys()) if (localStorage.getItem(key) === null) troubles.delete(key)
+  for (const by of [troubles, furthest]) for (const key of by.keys()) if (localStorage.getItem(key) === null && !sending.has(key)) by.delete(key)
   for (const key of holdsUpNothing) if (localStorage.getItem(key) === null) holdsUpNothing.delete(key)
 }
 /** When a click is made, later than every one made in this tab before it: two made in one millisecond keep their order. */

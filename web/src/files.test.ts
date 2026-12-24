@@ -7,7 +7,18 @@ import { ConvexError } from 'convex/values'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { inMemory, keepBytesIn } from './kept'
 import { backendNow, forgetAll, keepFor, learnClock, learnTakes } from './lib'
-import { drain, FILE_IN_FRONT_MS, filesGoing, IN_FRONT_MS, outboxBelongsTo, type Sent, submit, tidyBytes, unsaved, unsent } from './outbox'
+import {
+  drain,
+  FILE_IN_FRONT_MS,
+  filesGoing,
+  IN_FRONT_MS,
+  outboxBelongsTo,
+  type Sent,
+  submit,
+  tidyBytes,
+  unsaved,
+  unsent,
+} from './outbox'
 
 const envelope = (id: string, payload = '{"photo":{"file":1}}'): Sent => ({ v: 1, clientActionId: id, name: 'receipt', payload, contentVersion: 1 })
 const photo = (size = 5000, name = 'receipt.jpg') => new File([new Uint8Array(size).fill(7)], name, { type: 'image/jpeg' })
@@ -100,12 +111,13 @@ describe('what a file is said to be', () => {
 describe('a large file on its way', () => {
   /** Uploads that go as far as the test says, and end when it says so. */
   function uploads() {
-    const going: { sent: (bytes: number) => void; done: () => void }[] = []
+    const going: { sent: (bytes: number) => void; done: () => void; fail: () => void }[] = []
     class Xhr {
       upload = {} as { onprogress?: (e: { loaded: number }) => void }
       status = 0
       responseText = ''
       onload?: () => void
+      onerror?: () => void
       open() {}
       setRequestHeader() {}
       send() {
@@ -115,6 +127,7 @@ describe('a large file on its way', () => {
             this.status = 200
             this.onload?.()
           },
+          fail: () => this.onerror?.(),
         })
       }
     }
@@ -144,27 +157,62 @@ describe('a large file on its way', () => {
     expect(filesGoing('alice', 'page1')).toBeNull()
   })
 
-  test.each([
-    ['is waited for by what was done after it, for longer than anything that stands still', true, IN_FRONT_MS * 4, []],
-    ['and not for ever', true, FILE_IN_FRONT_MS + 2000, ['click-after-1']],
-    ['and no longer than anything else once it stands still', false, IN_FRONT_MS + 2000, ['click-after-1']],
-  ])('%s', async (_, moves, ms, went) => {
+  let runs = 0
+  /** What has gone once a press made after a large file has waited for `ms`, with `each` told every `every` milliseconds of that. */
+  async function waitedFor(ms: number, every: number, each: (at: number, going: ReturnType<typeof uploads>) => void, then: (went: string[]) => void) {
+    // Nothing of a run before is left, which this one would send too
+    localStorage.clear()
+    localStorage.setItem('it.display', 'a-display-key-000001')
     const b = it()
     const going = uploads()
-    void submit(b.client, 'alice', 'page1', envelope('click-large-1'), () => true, undefined, [photo(8000)]).catch(() => {})
+    outboxBelongsTo('alice')
+    const run = ++runs
+    void submit(b.client, 'alice', 'page1', envelope(`click-large-${run}`), () => true, undefined, [photo(1_000_000)]).catch(() => {})
     await vi.waitFor(() => expect(going).toHaveLength(1))
     vi.useFakeTimers()
     try {
-      void submit(b.client, 'alice', 'page1', envelope('click-after-1')).catch(() => {})
-      for (let at = 0; at < ms; at += 100) {
-        if (moves) going[0]!.sent(1 + (at / ms) * 7000)
-        await vi.advanceTimersByTimeAsync(100)
+      void submit(b.client, 'alice', 'page1', envelope(`click-after-${run}`)).catch(() => {})
+      for (let at = 0; at < ms; at += every) {
+        each(at, going)
+        await vi.advanceTimersByTimeAsync(every)
       }
-      expect(b.state.submitted.map((s) => (s.envelope as Sent).clientActionId)).toEqual(went)
+      then(b.state.submitted.map((s) => (s.envelope as Sent).clientActionId.replace(/-\d+$/, '')))
     } finally {
       vi.useRealTimers()
       outboxBelongsTo(null)
     }
+  }
+  /** Gets a little further each time it is told, and never to the end. */
+  const further = (at: number, going: ReturnType<typeof uploads>) => going.at(-1)!.sent(1000 + at)
+
+  // A slow connection says how far it has got only now and then: the wait is as long all the same
+  test.each([100, 1000, 3000])(
+    'that goes on arriving, and says so every %i ms, is waited for by what was done after it for five minutes and no longer',
+    async (every) => {
+      await waitedFor(FILE_IN_FRONT_MS - 6000, every, further, (went) => expect(went).toEqual([]))
+      await waitedFor(FILE_IN_FRONT_MS + 6000, every, further, (went) => expect(went).toEqual(['click-after']))
+    },
+  )
+
+  test('that stands still is waited for no longer than anything else', async () => {
+    const nothing = () => {}
+    await waitedFor(IN_FRONT_MS - 3000, 500, nothing, (went) => expect(went).toEqual([]))
+    await waitedFor(IN_FRONT_MS + 3000, 500, nothing, (went) => expect(went).toEqual(['click-after']))
+  })
+
+  test('whose sending fails each time is waited for no longer than one that stands still, though each time it gets as far as before, and a little further', async () => {
+    let failed = 0
+    // Each time a second on its way, to the half of it, and then cut off
+    const fails = (at: number, going: ReturnType<typeof uploads>) => {
+      const last = going.at(-1)!
+      last.sent(at % 1000 === 0 ? 250_000 : 500_000 + going.length * 5000)
+      if (at % 1000 === 500) {
+        failed++
+        last.fail()
+      }
+    }
+    await waitedFor(IN_FRONT_MS + 6000, 500, fails, (went) => expect(went).toEqual(['click-after']))
+    expect(failed).toBeGreaterThan(3)
   })
 })
 
