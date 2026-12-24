@@ -851,6 +851,24 @@ export function filesGoing(user: string, artifactId: string): number | null {
   return going.reduce((n, p) => n + p.sent, 0) / going.reduce((n, p) => n + p.total, 0)
 }
 
+/**
+ * The clicks whose files are being read and kept here, which comes before anything is sent and
+ * takes a while for large ones on a phone, each with since when; and when each was done with that.
+ */
+const readying = new Map<string, number>()
+const readyAt = new Map<string, number>()
+/** How long that goes on before it is said: for a small file it is over before it could be read. */
+const READYING_SAID_MS = 300
+function beginReadying(key: string): void {
+  readying.set(key, Date.now())
+  setTimeout(() => readying.has(key) && changed(), READYING_SAID_MS)
+}
+/** Whether the files of something this person did on a page are being made ready to be sent. */
+export function filesReadying(user: string, artifactId: string): boolean {
+  const under = keyOf(user, artifactId, '')
+  return [...readying].some(([key, since]) => key.startsWith(under) && Date.now() - since >= READYING_SAID_MS)
+}
+
 const cannotSend = () =>
   new ConvexError({ code: 'unavailable', message: 'The file could not be sent. Check the connection: it is kept, and sent again when it can be.' })
 /** What an upload the door did not take comes to: 'again' where the grant has run out, and otherwise thrown as what the click is told. */
@@ -1532,6 +1550,7 @@ export async function submit(
     if (!stillPairedFor(user, pairing)) throw new Error('This browser’s pairing has ended.')
     return sendNow(convex, user, artifactId, envelope, key, made, turn, stillThere, judge, undefined, files, which)
   }
+  if (files.length) beginReadying(key)
   // Waiting for another tab's lock remains pending work under the original pairing.
   try {
     return (await (shared ? shared.request(key, {}, work) : work())) as { actionId: string }
@@ -1543,6 +1562,7 @@ export async function submit(
     else accounted(err)
     throw err
   } finally {
+    if (readying.delete(key)) changed()
     turn.leave()
     release()
   }
@@ -1695,6 +1715,11 @@ async function sendNow(
     const left = (admitting.get(admitted) ?? 1) - 1
     if (left > 0) admitting.set(admitted, left)
     else admitting.delete(admitted)
+  }
+  // Its files are read and kept: from now on it is on its way, however long that took
+  if (readying.delete(key)) {
+    readyAt.set(key, Date.now())
+    changed()
   }
   const release = holdPending(user)
   let keep = false
@@ -1851,6 +1876,7 @@ async function sendNow(
     clearInterval(holding)
     sending.delete(key)
     progress.delete(key)
+    readyAt.delete(key)
     // Kept for later only while what is kept here is still kept: let go of meanwhile, the click went with the rest
     const stays = kept && keep && !letGo() && (mine() || entry.session === null)
     if (kept && !stays && !letGo() && (mine() || entry.session === null)) localStorage.removeItem(key)
@@ -2145,13 +2171,13 @@ export const unsent = (user: string, artifactId: string) => entries(user).filter
 const ON_ITS_WAY_MS = 4000
 /**
  * Until when this person's clicks on one page may be said to be on their way: so long after the
- * oldest of them was made, and only while this tab is sending every one of them at this moment.
+ * oldest of them was made, or had its files made ready, and only while this tab is sending every one of them at this moment.
  * Null when there is none, and when one of them is kept here to be sent later: a click made
  * since does not make that one any more sent than it was.
  */
 export function onItsWayUntil(user: string, artifactId: string): number | null {
   const kept = entries(user).filter(([, e]) => e.artifactId === artifactId && !e.refused)
   if (kept.some(([key]) => !sending.has(key))) return null
-  const made = [...kept.map(([, e]) => e.at), ...(unkept.get(unkeptKey(user, artifactId)) ?? [])]
+  const made = [...kept.map(([key, e]) => readyAt.get(key) ?? e.at), ...(unkept.get(unkeptKey(user, artifactId)) ?? [])]
   return made.length ? Math.min(...made) + ON_ITS_WAY_MS : null
 }

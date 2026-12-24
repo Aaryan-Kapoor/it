@@ -34,6 +34,7 @@ import { Bell, orWaits, putAwayToasts, say } from './notifications'
 import {
   dismissMessage,
   filesGoing,
+  filesReadying,
   message,
   onItsWayUntil,
   outboxChanges,
@@ -1785,6 +1786,13 @@ export function ActionStatus({
     return (
       <span className="status" data-tone="wait">
         {onItsWay || files !== null ? sending : 'Not sent yet'}. This browser could not save it, so keep this tab open
+      </span>
+    )
+  // Reading a set of photos takes a phone some seconds, before any of it can be kept or sent
+  if (files === null && filesReadying(user, artifactId))
+    return (
+      <span className="status" data-tone="wait">
+        Getting your files ready…
       </span>
     )
   if (unsent(user, artifactId) > 0)

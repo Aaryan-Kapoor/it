@@ -626,6 +626,32 @@ describe('what the page’s bar says of the last thing the person did', () => {
     }
   })
 
+  test('files that take a while to read are said to be made ready, before anything of them is kept, and then to be on their way', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    Object.assign(PAGE, { machineSeenAt: NOW + 180_000 })
+    const outbox = await shown()
+    const { inMemory, keepBytesIn } = await import('./kept')
+    keepBytesIn(inMemory())
+    let read: () => void = () => {}
+    const photo = new File(['x'.repeat(1000)], 'IMG_0412.jpg')
+    const slice = photo.slice.bind(photo)
+    photo.slice = (...part: Parameters<Blob['slice']>) =>
+      ({ arrayBuffer: () => new Promise<void>((r) => (read = r)).then(() => slice(...part).arrayBuffer()) }) as Blob
+    const asking = { ...client, action: () => new Promise(() => {}) }
+    await act(async () => void outbox.submit(asking as never, 'user-1', 'page-1', envelope('click-read-1'), () => true, undefined, [photo]))
+    await pass(500)
+    expect(said()).toBe('Getting your files ready…')
+    await pass(9000)
+    expect(said()).toBe('Getting your files ready…')
+    vi.useRealTimers()
+    vi.setSystemTime(NOW + 9500)
+    await act(async () => read())
+    await vi.waitFor(() => expect(outbox.unsent('user-1', 'page-1')).toBe(1))
+    await act(async () => {})
+    expect(said()).toBe('Sending…')
+  })
+
   test('a click that has not been taken a few seconds after it was made is said to be saved in this browser and not sent, whatever the connection claims, until it is taken', async () => {
     vi.useFakeTimers()
     vi.setSystemTime(NOW)

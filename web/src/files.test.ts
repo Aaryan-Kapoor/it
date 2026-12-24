@@ -11,7 +11,9 @@ import {
   drain,
   FILE_IN_FRONT_MS,
   filesGoing,
+  filesReadying,
   IN_FRONT_MS,
+  onItsWayUntil,
   outboxBelongsTo,
   type Sent,
   submit,
@@ -213,6 +215,38 @@ describe('a large file on its way', () => {
     }
     await waitedFor(IN_FRONT_MS + 6000, 500, fails, (went) => expect(went).toEqual(['click-after']))
     expect(failed).toBeGreaterThan(3)
+  })
+})
+
+describe('files that take a while to read', () => {
+  test('are said to be made ready until they are kept, and are on their way for as long after that as anything is', async () => {
+    const b = it()
+    b.state.door = () => 'offline'
+    const file = photo()
+    let read: () => void = () => {}
+    const slice = file.slice.bind(file)
+    file.slice = (...part: Parameters<Blob['slice']>) => {
+      const piece = slice(...part)
+      return { arrayBuffer: () => new Promise<void>((r) => (read = r)).then(() => piece.arrayBuffer()) } as Blob
+    }
+    const start = Date.now()
+    let now = start
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const says = () => [filesReadying('alice', 'page1'), onItsWayUntil('alice', 'page1')]
+    try {
+      void submit(b.client, 'alice', 'page1', envelope('click-read-1'), () => true, undefined, [file]).catch(() => {})
+      await new Promise((r) => setTimeout(r, 20))
+      // Over in a moment, as for a small file, it is not said
+      expect(says()).toEqual([false, null])
+      now = start + 9000
+      expect(says()).toEqual([true, null])
+      read()
+      await vi.waitFor(() => expect(unsent('alice', 'page1')).toBe(1))
+      expect(says()).toEqual([false, now + 4000])
+    } finally {
+      vi.restoreAllMocks()
+      outboxBelongsTo(null)
+    }
   })
 })
 
