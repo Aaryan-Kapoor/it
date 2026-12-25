@@ -16,6 +16,7 @@
 import { type ActionEnvelope, type ClockReading, fileName, fileType, LIMITS, MESSAGE, sizeSaid, TAKES, UPLOAD } from '@it/protocol'
 import type { ConvexReactClient } from 'convex/react'
 import { ConvexError } from 'convex/values'
+import { aMoment, backendFailed } from './backend'
 import { kept as kept_ } from './kept'
 import { api, backendNow, backendTakes, displayKey, type Id, letGoOf, note, readClocks, refusal, timesLetGo, whenLetGo, wordsOf } from './lib'
 import { discardPending, hasPending, holdPending, watchPending } from './pending'
@@ -1758,6 +1759,8 @@ async function sendNow(
   }
   try {
     let judged = judge
+    /** Whether it has met trouble in the backend, which is waited out once before anything is said of it. */
+    let troubled = false
     for (let attempt = 0; ; attempt++) {
       if (line.until > Date.now()) await lineOpen(line)
       const took = judged || (!entry.files?.length && (isHeld(line, place) || left().length)) ? await wait(judged) : null
@@ -1790,6 +1793,14 @@ async function sendNow(
         place.went = false
         place.goes = false
         place.asked = undefined
+        // The backend itself failed, as where others were writing at the same moment, and nothing was
+        // done: it goes once more by itself, under its one id, before the page or the person is told
+        if (!troubled && backendFailed(err) && stillThere() && mine() && !letGo()) {
+          troubled = true
+          attempt--
+          await aMoment()
+          continue
+        }
         if (operation && mine() && !settled(err)) noteNotYet(key, err)
         if (settled(err)) {
           memoryGrants.delete(key)

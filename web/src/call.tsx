@@ -450,41 +450,42 @@ export function CallFrame({
         const done = unlessAnswered(convex, (waiting) => tells({ is: waiting ? 'waiting' : 'sending' }))
         // One the call was answered with already is not undone by what its small page sends after it
         if (!endedHere.get(call.id)) endedHere.set(call.id, false)
-        return convex
-          .mutation(api.attention.answer, {
+        // It has an id of its own, so it is asked once more by itself where the backend met trouble
+        return askTwice(convex, (calls) =>
+          calls.mutation(api.attention.answer, {
             call: call.id,
             displayKey: displayKey(),
             expectedSession: thisSession(),
             ...(made ? { madeAt: made.at, madeWithin: made.within } : {}),
             envelope: { v: PROTOCOL_VERSION, clientActionId, ...sends, attended },
-          })
-          .then(
-            ({ actionId }) => {
-              done()
-              endedHere.set(call.id, true)
-              tells({ is: 'sent' })
-              if (live) answered.current?.()
-              if (left && !heads.has(call.id)) say(ANSWER_SENT)
-              return { ok: true as const, actionId }
-            },
-            (err) => {
-              done()
-              const { message: why, closed } = refusal(err) as ReturnType<typeof refusal> & { closed?: boolean }
-              if (endedHere.get(call.id)) return { ok: false as const, error: closed ? CALL_CLOSED : why }
-              endedHere.delete(call.id)
-              if (closed) {
-                tells(null)
-                // Said whether or not the call is still in view, where a person answered it: it goes as It says that it is over
-                if (theirs) (live ? over.current : sayOver)()
-                return { ok: false as const, error: CALL_CLOSED }
-              }
-              // It is there to be sent again, as it was given, for as long as the tab is open
-              const again = () => void send(attended, backendNow())
-              tells({ is: 'refused', why, again })
-              if (theirs && !heads.has(call.id)) say(`Your answer was not sent: ${why}`, 'error', { label: 'Send again', run: again })
-              return { ok: false as const, error: why }
-            },
-          )
+          }),
+        ).then(
+          ({ actionId }) => {
+            done()
+            endedHere.set(call.id, true)
+            tells({ is: 'sent' })
+            if (live) answered.current?.()
+            if (left && !heads.has(call.id)) say(ANSWER_SENT)
+            return { ok: true as const, actionId }
+          },
+          (err) => {
+            done()
+            const { message: why, closed } = refusal(err) as ReturnType<typeof refusal> & { closed?: boolean }
+            if (endedHere.get(call.id)) return { ok: false as const, error: closed ? CALL_CLOSED : why }
+            endedHere.delete(call.id)
+            if (closed) {
+              tells(null)
+              // Said whether or not the call is still in view, where a person answered it: it goes as It says that it is over
+              if (theirs) (live ? over.current : sayOver)()
+              return { ok: false as const, error: CALL_CLOSED }
+            }
+            // It is there to be sent again, as it was given, for as long as the tab is open
+            const again = () => void send(attended, backendNow())
+            tells({ is: 'refused', why, again })
+            if (theirs && !heads.has(call.id)) say(`Your answer was not sent: ${why}`, 'error', { label: 'Send again', run: again })
+            return { ok: false as const, error: why }
+          },
+        )
       }
       const made = backendNow()
       /** What is known of whose it is, once it is, or as soon as the person goes on. */

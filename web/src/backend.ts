@@ -17,6 +17,14 @@ import { ON_ITS_WAY_MS } from './workspace-words'
 /** Whether something that failed is trouble, and not a refusal the backend gave with its code. */
 const trouble = (err: unknown): boolean => refusal(err).code === 'error'
 
+/**
+ * Whether the backend itself failed at what was asked of it, with no refusal, as where others were
+ * writing the same record at the same moment. Its answer came, and nothing was done, so it may be
+ * asked again. Not where the connection was lost, of which no answer says what became of it.
+ */
+export const backendFailed = (err: unknown): boolean =>
+  trouble(err) && err instanceof Error && err.message.startsWith('[CONVEX') && !err.message.includes('Connection lost')
+
 /** What the client writes of a call that failed, which names the function and the request and never says why. */
 const A_CALL_FAILED = /^\[CONVEX [MA]\(/
 
@@ -59,6 +67,7 @@ export function connect(address: string, options: ConvexReactClientOptions = {})
 
 /** How long the site waits before it asks again for what met trouble: a second or two, and not the same for two tabs that met it together. */
 const AGAIN_MS = 1000
+export const aMoment = (): Promise<void> => new Promise((r) => setTimeout(r, AGAIN_MS + Math.random() * AGAIN_MS))
 
 /**
  * Asks the backend for something that is harmless to ask for twice, and asks once more by itself
@@ -76,7 +85,7 @@ export async function askTwice<T>(client: ConvexReactClient, ask: (calls: Calls)
     return await ask(calls)
   } catch (err) {
     if (!trouble(err)) throw err
-    await new Promise((r) => setTimeout(r, AGAIN_MS + Math.random() * AGAIN_MS))
+    await aMoment()
     if (!wanted()) throw err
     return ask(calls).catch(failed)
   }
