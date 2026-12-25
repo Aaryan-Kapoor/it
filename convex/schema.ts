@@ -250,6 +250,28 @@ export default defineSchema({
     .index('by_user', ['userId'])
     .index('by_reported', ['reportedAt']),
 
+  // What an agent asked a display to do with what it shows (`control.ask`), and what the display
+  // answered. The newest one of a display is the one it goes by. Each is deleted two minutes
+  // after it was asked, whatever became of it: an answer says what is on a page, and is kept
+  // no longer than the command that asked is there to read it.
+  controls: defineTable({
+    userId: v.id('users'),
+    displayId: v.id('displays'),
+    machineId: v.id('machines'),
+    /** What was asked, as JSON (`control.ask`). */
+    ask: v.string(),
+    /** The page it is about, where one was named. */
+    artifactId: v.optional(v.id('artifacts')),
+    at: v.number(),
+    answeredAt: v.optional(v.number()),
+    ok: v.optional(v.boolean()),
+    /** What the display said, as JSON, and the page it was showing. */
+    answer: v.optional(v.string()),
+    shows: v.optional(v.id('artifacts')),
+  })
+    .index('by_display', ['displayId', 'at'])
+    .index('by_user', ['userId']),
+
   // A display the person told It to forget. Its key is refused from then on, so a browser that
   // was closed at the time cannot quietly register itself again when it is next opened.
   forgotten: defineTable({ userId: v.id('users'), key: v.string(), at: v.number() })

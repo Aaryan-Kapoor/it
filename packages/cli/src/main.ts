@@ -157,6 +157,8 @@ import {
   written,
 } from './lib'
 import { joinedBefore, login, runsItsOwn } from './login'
+import { MCP_HARNESS, newSession, runner, serveMcp, sessionFrom, sessionNamed } from './mcp'
+import { Events } from './mcp-events'
 import { lenientAboutServiceMarks, nodeTooOld, quietAboutItsDatabase } from './node'
 import { failure, foldRepeats, forPerson } from './output'
 import { keepToOwner } from './owner'
@@ -202,6 +204,7 @@ import { finishInstallationRemoval, installationFile, removeInstallationFiles, s
 import { fetchNewer, keepBase, latest, watch, watched, withCurrentProgram } from './upgrade'
 import { addonsSaid, afterUpgrade, RELOAD_OPEN, restartLine } from './upgraded'
 import * as usage from './usage'
+import { askDisplay, asking, LOOK_USAGE } from './view'
 import { type Listed, printed, wait } from './wait'
 import { codexMode } from './wake'
 import { listActions, watchActions } from './watch-actions'
@@ -603,6 +606,16 @@ async function notTaken(
       )
     : new Problem(`${which} is not paired any more, and takes nothing until its browser is paired again. ${nothing}`, 'not_paired', instead)
 }
+/** Says that an action is handled, and how it went. */
+async function ack(id: string, outcome: 'succeeded' | 'failed') {
+  const done = await call<{ already: boolean; at: number; harness: string | null } | null>('mutation', api.delivery.handedOff, { id, route: 'manual' })
+  // Nothing had delivered it: the agent came and took it from what was waiting
+  if (done && !done.already)
+    usage.record('answer.delivered', { path: 'waited', after: usage.timeBand(Date.now() - done.at), agent: usage.agentOf(done.harness) })
+  await call('mutation', api.delivery.settle, { id, outcome })
+  return { id, outcome }
+}
+
 async function onDisplay<T extends object>(
   a: Args,
   run: (where: Where) => Promise<T>,
@@ -617,7 +630,13 @@ async function onDisplay<T extends object>(
   } catch (err) {
     if (!(err instanceof Problem)) throw err
     const which = whichDisplay(target)
-    if (err.code === 'agents_off' || err.code === 'not_paired') throw await notTaken(target, err.code, 'sent')
+    if (err.code === 'agents_off' || err.code === 'not_paired' || err.code === 'locked') throw await notTaken(target, err.code, 'sent')
+    if (err.code === 'not_open')
+      throw new Problem(
+        `It is not open in front of anyone on ${target.display || target.displayId ? which : 'any display'} now. Nothing was sent.`,
+        'not_open',
+        'Ask the user to open It there. `it open <id>` shows the page as soon as they do.',
+      )
     if (err.code === 'shared_name') {
       const ids = await call<{ id: string; name: string }[]>('query', api.displays.list).then(
         (all) => all.filter((d) => d.name.toLowerCase() === (target.display ?? '').trim().toLowerCase()).map((d) => `${named(d.name)} (${d.id})`),
@@ -794,7 +813,7 @@ function notified(sent: { id: string } & Partial<Shown>): {
 }
 
 const LOGIN = 'login --url <address> --code <invite> [--name <name>] [--no-setup]'
-const PATCH_USAGE = "patch <id> ('<json>' | --file <path>) [--replace] [--if-revision <n>]"
+const PATCH_USAGE = "patch <id> ('<json>' | --file <path>) [--replace] [--if-revision <n>] [--ack <action-id>]"
 const SET_USAGE = 'set <id> <key> (<value> | --file <path>) [--if-revision <n>]'
 // How many words each command takes besides its switches, and how it is written. `set` and
 // `notify` are not here: they read all their last words together as one text.
@@ -820,13 +839,15 @@ const WORDS: Record<string, [most: number, usage: string]> = {
   update: [1, 'update <id> (--file f | --dir d | --html "<…>" | pipe)'],
   list: [0, 'list'],
   read: [1, 'read <id>'],
+  'read-source': [1, 'read-source <id> [--max-bytes <n>]'],
   delete: [1, 'delete <id> [--status]'],
   rollback: [2, 'rollback <id> <version>'],
   patch: [2, PATCH_USAGE],
   state: [1, 'state <id>'],
   open: [1, 'open <id> [--on "<display>" | --on-id <display-id> | --everywhere]'],
   displays: [0, 'displays'],
-  wait: [0, 'wait [--id <id>] [--follow] [--timeout <seconds>]'],
+  look: [0, LOOK_USAGE],
+  wait: [0, 'wait [--id <id>] [--follow [--confirm]] [--timeout <seconds>]'],
   actions: [0, 'actions [--id <id> [--after <cursor>] [--follow]]'],
   action: [1, 'action <action-id>'],
   save: [2, 'save <action-id> <file> [--number <n>]'],
@@ -3819,14 +3840,16 @@ Pages
                                  Without --take, create makes nothing under an id that is
                                  another conversation's ${NOUN.one}, and says whose it is.
   it list | it read <id> | it rollback <id> <version>
+  it read-source <id> [--max-bytes <n>]   Read only published entry HTML, at most 65536 bytes.
   it delete <id> [--status]      Delete a page, or check its last deletion.
 
 State
   it set <id> <key> (<value> | --file <path>) [--if-revision <n>]
                                  A key may be dotted, and a value that parses as JSON is JSON.
-  it patch <id> ('<json>' | --file <path>) [--replace] [--if-revision <n>]
+  it patch <id> ('<json>' | --file <path>) [--replace] [--if-revision <n>] [--ack <action-id>]
                                  --if-revision changes the state only while it is still at
-                                 that revision, which \`it state\` prints. JSON in single
+                                 that revision, which \`it state\` prints. --ack marks the
+                                 action the change answers as handled, as \`it ack\` does. JSON in single
                                  quotes is read as written in bash, zsh, Git Bash and
                                  PowerShell 7.3 and later. Windows PowerShell 5.1 hands
                                  it on without its quotes kept, and It reads it back:
@@ -3871,9 +3894,29 @@ Displays
                                  A display the person locked to a page shows no other page; only
                                  they unlock it, on that display or under Displays.
   it displays                    List each display with its name and its id.
+  it look [--id <${NOUN.one}>] [--on "<display>" | --on-id <display-id>]
+                                 Say what a display shows now: the page, how far it is scrolled
+                                 and zoomed, and what is on it by name, each with where it is
+                                 and a ref that names it. With --id, that page is shown there
+                                 first. Never says what a person has typed in a field.
+  it view zoom ["<thing>"] [--area x,y,width,height] [--by <times>]
+  it view scroll ("<thing>" | up | down | left | right | top | bottom) [--by <windows>]
+  it view point "<thing>"
+  it view reset | home | reload  Move what a display shows: bring a part of the page closer,
+                                 scroll it, mark something on it for a moment, show the whole
+                                 page again, go to the pages, or load the page afresh. A thing
+                                 is its name, any words on it, a ref from \`it look\`, or a CSS
+                                 selector. Each takes --id, --on and --on-id, as \`it look\` does,
+                                 and prints what the display shows then.
 
 What the person did
-  it wait [--id <id>] [--follow] [--timeout <seconds>]
+  it wait [--id <id>] [--follow [--confirm]] [--timeout <seconds>]
+                                 --follow goes on printing what comes, a line each. --confirm
+                                 is for a program that hands each action on: one it printed
+                                 counts as handed over only once the program writes
+                                 {"id":"<action-id>","outcome":"taken"} or "failed" on a line
+                                 of standard input, and waits again if this ends before then.
+                                 {"lost":"<action-id>"} says that it is no longer held here.
   it actions [--id <id>] [--all]
   it actions --id <id> [--after <cursor>] [--follow]
                                  List the actions still waiting. An agent is listed those on
@@ -3927,6 +3970,10 @@ This machine
                                  its folder with every page in it. It asks first, and --yes
                                  answers for you.
   it skill                       Print the instructions an agent needs to use It.
+  it mcp [--session <name>]      Serve these commands as MCP tools on standard input and
+                                 output, for an agent that cannot run a command here.
+                                 --session names its conversation. Without it, the
+                                 conversation is named after the agent app that starts it.
   it tour [show <name> | clear]  Print the tour an agent gives of It. With show, bring up one of
                                  its pages, or with show next the next one not yet seen, and
                                  with clear, remove them all. Run by a person at a terminal,
@@ -4391,6 +4438,45 @@ async function main(given: string[]): Promise<void> {
     case 'skill':
       written(process.stdout, SKILL)
       return
+    case 'mcp': {
+      if (a._.length) throw new Problem('`it mcp` takes no words after it.', 'invalid', 'Usage: it mcp [--session <name>]')
+      // The conversation the server's pages belong to: one for each time it is started, or the one the person names so that it is the same next time
+      const named = text(a, 'session')
+      if (named !== undefined && !sessionNamed(named))
+        throw new Problem('--session is a short name of letters, digits, dots, hyphens and underscores.', 'invalid', 'Usage: it mcp [--session <name>]')
+      // Standard output is the protocol's alone from here on: every tool is a command of its own, which prints to the server and never to the client
+      // Where the person named none, it is the name the client gives for itself, so that an agent app's pages are its own the next time it starts the server, and a new one for each start where the client gives none
+      let session = named
+      const unnamed = newSession()
+      const current = () => (session ??= unnamed)
+      const runs = runner(current)
+      const events = new Events({
+        ...runs,
+        session: () => ({ harness: MCP_HARNESS, id: current() }),
+        file: () => inHome('mcp', `${current()}.json`),
+        // To the client's own log: an id, a status and how long it took, and nothing of what was sent or where
+        note: (what) => written(process.stderr, `${JSON.stringify({ it: 'events', ...what })}\n`),
+      })
+      // A server that was told its conversation goes on sending from its first moment. One that takes its client's name goes on once it has it
+      if (named !== undefined) events.load()
+      return new Promise<void>((done) => {
+        const served = serveMcp({
+          input: process.stdin,
+          output: process.stdout,
+          version: VERSION,
+          run: runs.run,
+          agent: () => (session === unnamed ? undefined : session),
+          events,
+          client: (name) => {
+            session ??= sessionFrom(name)
+            events.load()
+          },
+          done,
+        })
+        // An agent app that ends the server with a signal leaves no command of its running behind
+        for (const signal of ['SIGTERM', 'SIGINT', 'SIGHUP'] as const) process.once(signal, () => served.stop())
+      })
+    }
     case 'tour':
       return tour(a, counted)
     case 'login': {
@@ -4592,6 +4678,12 @@ async function main(given: string[]): Promise<void> {
         ),
       ])
     }
+    case 'read-source': {
+      const slug = need(a._[0], 'which page', 'read-source <id> [--max-bytes <n>]')
+      return out(
+        await call('action', api.artifacts.source, { slug, ...(text(a, 'max-bytes') === undefined ? {} : { maxBytes: Number(text(a, 'max-bytes')) }) }),
+      )
+    }
     case 'read': {
       const slug = need(a._[0], `which ${NOUN.one}`, 'read <id>')
       const [found, state, actions] = await Promise.all([
@@ -4662,14 +4754,15 @@ async function main(given: string[]): Promise<void> {
         'A patch',
       )
       const base = text(a, 'if-revision')
-      return out(
-        await call('mutation', api.state.patch, {
-          slug,
-          patch: JSON.stringify(body),
-          ...(a.flags.replace ? { replace: true } : {}),
-          ...(base === undefined ? {} : { baseRevision: Number(base) }),
-        }),
-      )
+      const patched = await call<Record<string, unknown>>('mutation', api.state.patch, {
+        slug,
+        patch: JSON.stringify(body),
+        ...(a.flags.replace ? { replace: true } : {}),
+        ...(base === undefined ? {} : { baseRevision: Number(base) }),
+      })
+      // The change is the answer to an action: said to be handled only once the page has it
+      const answers = text(a, 'ack')
+      return out(answers === undefined ? patched : { ...patched, acked: await ack(answers, 'succeeded') })
     }
     case 'say': {
       const slug = need(a._[0], `which ${NOUN.one}, or your words for your workspace`, 'say [<id>] "<text>"')
@@ -4776,6 +4869,12 @@ async function main(given: string[]): Promise<void> {
       ])
     }
 
+    case 'look':
+    case 'view': {
+      const ask = asking(cmd, a)
+      // One display, so there is no --everywhere, and one that cannot be asked is refused as a notification to it is
+      return out(await onDisplay(a, (where) => askDisplay(ask, where)))
+    }
     case 'wait':
       return wait(a, counted)
     case 'actions': {
@@ -4898,12 +4997,7 @@ async function main(given: string[]): Promise<void> {
     }
     case 'ack': {
       const id = need(a._[0], 'which action', 'ack <action-id> [--failed]')
-      const done = await call<{ already: boolean; at: number; harness: string | null } | null>('mutation', api.delivery.handedOff, { id, route: 'manual' })
-      // Nothing had delivered it: the agent came and took it from what was waiting
-      if (done && !done.already)
-        usage.record('answer.delivered', { path: 'waited', after: usage.timeBand(Date.now() - done.at), agent: usage.agentOf(done.harness) })
-      await call('mutation', api.delivery.settle, { id, outcome: a.flags.failed ? 'failed' : 'succeeded' })
-      return out({ id, outcome: a.flags.failed ? 'failed' : 'succeeded' })
+      return out(await ack(id, a.flags.failed ? 'failed' : 'succeeded'))
     }
     default:
       throw noSuchCommand(cmd)

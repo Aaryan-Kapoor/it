@@ -384,6 +384,14 @@ A notification for a browser whose site is closed is sent through the push servi
 
 It sends its maker counts of how it is used, under a random id. They hold nothing of what is on a page or what was done on it, and the request itself tells the receiver your network address. [Usage reporting](usage-reporting.md) says exactly what is sent and how to turn it off.
 
+### An agent in the cloud takes what it reads with it
+
+An agent that uses It through [`it mcp`](mcp.md) has what any agent on the machine has: it can read every page and its state, and change them. Where that agent runs on its maker's computers, as ChatGPT's does behind OpenAI's tunnel, what it reads goes there, and so does what you do on its pages once its app subscribes to that. It checks that the address an app gives is on the public internet and answers for itself. It cannot tell whose address it is, or what is done there with what it is sent.
+
+### An agent can see what a display shows, and move it
+
+`it look` tells an agent which page a display shows and what is on it, by name and place, and `it view` zooms, scrolls, points and changes what is shown there. An agent can do this on any display that is open to agents and has It open in front of someone, also while another agent's page is shown. What you have typed in a field and not sent is left out of what it is told, as far as the page uses the browser's own fields: a page that draws its own is read as any words on it are. Nothing is pressed or typed for you. A display closed to agents is neither looked at nor moved, and one locked to a page keeps to it.
+
 ### A link at the tailnet or the network names the machine to the agent's model
 
 Where you choose to have the links agents give at the machine's name on your tailnet or at its address on your network, that name or address is in the link given to every conversation that publishes a page. It is then in what the agent app sends to the model it uses, wherever that model runs.

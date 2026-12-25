@@ -841,6 +841,17 @@ describe('what the page’s bar says of the last thing the person did', () => {
     expect(retryAsked('Claude Code', 'the laptop', true)).not.toContain('Auto-wake')
   })
 
+  test('a click for an agent that uses It through MCP is said to wait until it can be reached, with nothing to put right under Machines', async () => {
+    Object.assign(PAGE, { agent: 'dot', connection: { harness: 'mcp', state: 'disconnected', queue: false }, pending: 1 })
+    recent = [{ at: NOW - 60_000, delivery: 'pending', outcome: null }]
+    try {
+      await shown()
+      expect(said()).toBe('Sent. dot cannot be reached now, and gets it as soon as it can')
+    } finally {
+      Object.assign(PAGE, { agent: 'claude-code', connection: undefined, pending: 0 })
+    }
+  })
+
   test('a click for an agent app that is not connected on its machine is said to wait for that, and to wake it is not offered: reopening its conversation would not hand the click over', async () => {
     Object.assign(PAGE, { agent: 'pi', wake: { machineId: 'machine-1', harness: 'pi', on: false }, pending: 1 })
     recent = [{ at: NOW - 60_000, delivery: 'pending', outcome: null }]

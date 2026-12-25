@@ -2483,7 +2483,7 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
           {
             code: 'invalid',
             message: 'The patch is given once, on the command line or with --file, and this command was given both.',
-            hint: "Usage: it patch <id> ('<json>' | --file <path>) [--replace] [--if-revision <n>]",
+            hint: "Usage: it patch <id> ('<json>' | --file <path>) [--replace] [--if-revision <n>] [--ack <action-id>]",
           },
         ],
         [
@@ -2530,7 +2530,7 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
           {
             code: 'invalid',
             message: 'It does not know what to do with "words}".',
-            hint: "Usage: it patch <id> ('<json>' | --file <path>) [--replace] [--if-revision <n>] If your shell split the JSON at a space, write it to a file and run `it patch plan --file <path>`.",
+            hint: "Usage: it patch <id> ('<json>' | --file <path>) [--replace] [--if-revision <n>] [--ack <action-id>] If your shell split the JSON at a space, write it to a file and run `it patch plan --file <path>`.",
           },
         ],
         // `it patch plan '{\"note\":\"two words\"}'`, split at the space and not unquoted
@@ -2539,7 +2539,7 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
           {
             code: 'invalid',
             message: 'It does not know what to do with "words"}".',
-            hint: "Usage: it patch <id> ('<json>' | --file <path>) [--replace] [--if-revision <n>] If your shell split the JSON at a space, write it to a file and run `it patch plan --file <path>`.",
+            hint: "Usage: it patch <id> ('<json>' | --file <path>) [--replace] [--if-revision <n>] [--ack <action-id>] If your shell split the JSON at a space, write it to a file and run `it patch plan --file <path>`.",
           },
         ],
         // JSON that is wrong for another reason still names the file form, without blaming the shell
@@ -4977,6 +4977,72 @@ test('a wait that follows keeps only the latest receipt ids, and acknowledges an
   }
 })
 
+test('a wait with --confirm holds what it printed until it is said to be taken, and gives back what nothing was said of', async () => {
+  const m = machine()
+  // c4 is lost to this machine meanwhile, as where its conversation was stopped
+  const b = await backend(m, ({ path: fn, args }) => {
+    if (fn === 'artifacts:get') return { title: 'Plan' }
+    if (fn === 'delivery:handedOff') return { already: false }
+    if (fn === 'delivery:renew') return (args.ids as string[]).filter((id) => id !== 'c4')
+    return []
+  })
+  const clicks = ['c1', 'c2', 'c3', 'c4'].map((id) => ({
+    ...{ id, artifact: 'plan', title: 'Plan', name: 'picked', payload: '{}', at: 1, attended: true, session: null },
+    receipt: `receipt-of-${id}-aaaaaaaa`,
+  }))
+  let asked = 0
+  const connector = http.createServer((req, res) => {
+    req.resume().on('end', () => {
+      const answer = JSON.stringify({ clicks: asked++ ? [] : clicks })
+      const seal = createHmac('sha256', 'a'.repeat(48)).update(`${req.headers['x-it-nonce']}\n200\n${answer}`).digest('hex')
+      res.writeHead(200, { 'content-type': 'application/json', 'x-it-mac': seal }).end(answer)
+    })
+  })
+  await new Promise<void>((resolve) => connector.listen(0, '127.0.0.1', resolve))
+  writeFileSync(
+    path.join(m.it, 'connector.json'),
+    JSON.stringify({ port: (connector.address() as net.AddressInfo).port, token: 'a'.repeat(48), pid: process.pid, version: '0.0.0' }),
+  )
+  const child = spawn(process.execPath, [program, 'wait', '--id', 'plan', '--follow', '--confirm'], {
+    env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage', ...b.env },
+    stdio: ['pipe', 'pipe', 'ignore'],
+  })
+  let out = ''
+  child.stdout.on('data', (d) => (out += d))
+  const lines = () =>
+    out
+      .split('\n')
+      .filter(Boolean)
+      .map((l) => JSON.parse(l) as { id?: string; lost?: string })
+  const until = async (fn: () => boolean) => {
+    for (let i = 0; i < 400 && !fn(); i++) await new Promise((r) => setTimeout(r, 50))
+    expect(fn()).toBe(true)
+  }
+  const about = (fn: string) => b.asked.filter((x) => x.path === `delivery:${fn}`).map((x) => x.args)
+  try {
+    await until(() => lines().length === 4)
+    expect(about('handedOff')).toEqual([])
+    child.stdin.write(
+      'nonsense\n{"id":"c1","outcome":"taken"}\n{"id":"other","outcome":"taken"}\n{"id":"c2","outcome":"failed"}\n{"id":"c3","outcome":"maybe"}\n',
+    )
+    await until(() => about('settle').length === 1)
+    expect(about('handedOff')).toEqual(['c1', 'c2'].map((id) => ({ id, route: 'waiter', receipt: `receipt-of-${id}-aaaaaaaa` })))
+    expect(about('settle')).toEqual([{ id: 'c2', outcome: 'failed' }])
+    // The hold is kept for as long as nothing is said, and one that is over is said to be
+    await until(() => lines().some((l) => l.lost === 'c4'))
+    expect(about('renew')[0]).toEqual({ ids: ['c3', 'c4'], receipts: ['c3', 'c4'].map((id) => ({ id, receipt: `receipt-of-${id}-aaaaaaaa` })) })
+    child.stdin.end()
+    await new Promise((resolve) => child.once('close', resolve))
+    expect(about('release')).toEqual([{ id: 'c3', receipt: 'receipt-of-c3-aaaaaaaa' }])
+    expect(about('handedOff')).toHaveLength(2)
+  } finally {
+    child.kill('SIGKILL')
+    connector.closeAllConnections()
+    await new Promise((resolve) => connector.close(resolve))
+    await b.close()
+  }
+})
+
 describe.skipIf(process.platform === 'win32')('the note of which folder each conversation works in', () => {
   test('is written for a publication only once It has accepted it, so that one It refuses, as after everything was erased, leaves none', async () => {
     const m = machine()
@@ -6416,7 +6482,7 @@ describe.skipIf(process.platform === 'win32')('what a person is told when someth
     // The real parser accepts the options the command's own usage lines advertise. --help is
     // first, since after a value, a switch's among them, it is a word of that value
     for (const line of ran.out.split('\n')) {
-      const cmd = /^ {2}it ([a-z]+)\b/.exec(line)?.[1]
+      const cmd = /^ {2}it ([a-z]+(?:-[a-z]+)*)\b/.exec(line)?.[1]
       if (!cmd) continue
       const flags = [...line.matchAll(/--([a-z]+(?:-[a-z]+)*)/g)].flatMap((m) => (BOOLEAN.has(m[1]!) ? [m[0]] : [m[0], 'value']))
       const accepted = await run(machine(false), [cmd, '--help', ...flags])
@@ -6428,7 +6494,7 @@ describe.skipIf(process.platform === 'win32')('what a person is told when someth
     expect(ran.out).toMatch(/^ {2}it login --url <address> --code <invite> \[--name <name>\] \[--no-setup\]$/m)
     // Every command the program takes is in it, each with its switches, and none is a line with no words
     for (const line of [
-      /^ {2}it patch <id> \('<json>' \| --file <path>\) \[--replace\] \[--if-revision <n>\]$/m,
+      /^ {2}it patch <id> \('<json>' \| --file <path>\) \[--replace\] \[--if-revision <n>\] \[--ack <action-id>\]$/m,
       /^ {2}it set <id> <key> \(<value> \| --file <path>\) \[--if-revision <n>\]$/m,
       /\[--state '\{…\}' \| --state-file <path>\]/,
       /^ {2}it serve \[--log <file>\] {2,}\S/m,
@@ -10211,6 +10277,53 @@ describe('a conversation It started from a workspace', () => {
       expect([made.code, made.err]).toEqual([0, ''])
       expect(b.asked.find((x) => x.path === 'displays:show')!.args).toEqual({ slug: 'trip', session: conversation })
       expect(printed(made)).toMatchObject({ id: 'trip', shownOn: ['Desk'] })
+    } finally {
+      await b.close()
+    }
+  })
+})
+
+describe('a change that answers an action', () => {
+  test('is made first, and marks the action as handled only once the page has it', async () => {
+    const m = machine()
+    let stale = false
+    const b = await backend(m, ({ path: fn }) =>
+      fn === 'state:patch'
+        ? stale
+          ? new Refusal({ code: 'conflict', message: 'The state has changed since.' })
+          : { revision: 5 }
+        : fn === 'delivery:handedOff'
+          ? { already: true, at: 1, harness: 'mcp' }
+          : null,
+    )
+    try {
+      const ran = await run(m, ['patch', 'plan', '{"said":"done"}', '--if-revision', '4', '--ack', 'a1'], b.env)
+      expect([ran.code, ran.err]).toEqual([0, ''])
+      expect(printed(ran)).toEqual({ revision: 5, acked: { id: 'a1', outcome: 'succeeded' } })
+      expect(b.asked).toEqual([
+        { path: 'state:patch', args: { slug: 'plan', patch: '{"said":"done"}', baseRevision: 4 } },
+        { path: 'delivery:handedOff', args: { id: 'a1', route: 'manual' } },
+        { path: 'delivery:settle', args: { id: 'a1', outcome: 'succeeded' } },
+      ])
+      b.asked.length = 0
+      stale = true
+      expect((await run(m, ['patch', 'plan', '{"said":"done"}', '--ack', 'a1'], b.env)).code).toBe(1)
+      expect(b.asked.map((x) => x.path)).toEqual(['state:patch'])
+    } finally {
+      await b.close()
+    }
+  })
+})
+
+describe('Bounded source command', () => {
+  test('The source command passes a bounded size and never requests a mount ticket.', async () => {
+    const m = machine()
+    const b = await backend(m, ({ path: fn }) => (fn === 'artifacts:source' ? { id: 'plan', version: 2, html: '<p>x</p>', bytes: 8, sha256: 'fixture' } : null))
+    try {
+      const result = await run(m, ['read-source', 'plan', '--max-bytes', '100'], b.env)
+      expect(result.code).toBe(0)
+      expect(JSON.parse(result.out).html).toBe('<p>x</p>')
+      expect(b.asked).toEqual([{ path: 'artifacts:source', args: { slug: 'plan', maxBytes: 100 } }])
     } finally {
       await b.close()
     }

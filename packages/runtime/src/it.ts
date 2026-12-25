@@ -27,6 +27,7 @@ import { keysLeft } from './keys'
 import { carried, keepsKeyboard, noteAsLoaded, noteShadowRoots, putBack, restyle } from './live'
 import { seat } from './seat'
 import { followTyped, type Typed } from './typed'
+import { answerView } from './view'
 
 interface Config {
   app: string
@@ -408,6 +409,12 @@ function receive(message: SiteToPage): void {
     } catch {}
     send({ type: 'it:carry', requestId: message.requestId, carry })
   } else if (message.type === 'it:arrive') arrive(message.requestId, message.carry)
+  // Asked by an agent, through the site: what this page's window shows, or to bring something into it (view.ts)
+  else if (message.type === 'it:view')
+    void answerView(message.ask).then(
+      (answer) => send({ type: 'it:viewed', requestId: message.requestId, ...answer }),
+      () => send({ type: 'it:viewed', requestId: message.requestId, ok: false, why: 'failed' }),
+    )
   // What came may have the page's script clear a field, or close a dialog
   typed.soon()
 }

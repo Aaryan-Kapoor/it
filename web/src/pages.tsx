@@ -1947,6 +1947,13 @@ export function ActionStatus({
   // Its app is not connected on that machine. The machine hands nothing to such an app and
   // reopens no conversation of it, whatever Auto-wake is set to, so opening the conversation
   // brings nothing and neither would waking it: said as that, with where it is put right
+  // An agent that uses It through `it mcp` is nothing Machines has a switch for: it hears this once its app or its tunnel is there again
+  if (readiness?.state === 'disconnected' && readiness.harness === 'mcp' && slow)
+    return (
+      <span className="status" data-tone="wait">
+        {`Sent${waiting > 1 ? ` (${waiting})` : ''}. ${agent && agent !== 'mcp' ? agent : 'Your agent'} cannot be reached now, and gets it as soon as it can`}
+      </span>
+    )
   if (readiness?.state === 'disconnected' && slow)
     return (
       <span className="status" data-tone="wait">

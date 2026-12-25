@@ -21,12 +21,14 @@ import {
   LIMITS,
   MESSAGE,
   type MediaKind,
+  NOUN,
   openedForAPage,
   type PageToSite,
   SANDBOX,
   type SiteToPage,
   STORE_EVERY_MS,
   TAKES,
+  VIEW,
   WHO_MS,
 } from '@it/protocol'
 import { useConvex } from 'convex/react'
@@ -69,6 +71,7 @@ import { reportPage } from './presence'
 import type { SeatSpot } from './seat'
 import { pages, pagesPort, useStillMaker } from './stills'
 import { pageOpened, pageTiming } from './used'
+import { type AskPage, onStage, type Part, partStyle, type Stage } from './view'
 
 type Phase = { is: 'loading' } | { is: 'shown' } | { is: 'failed'; why: string }
 /** What the site asks of the document in a frame and is answered, before the request is named. */
@@ -76,6 +79,7 @@ type Asking =
   | Omit<Extract<SiteToPage, { type: 'it:version' }>, 'requestId'>
   | Omit<Extract<SiteToPage, { type: 'it:leaving' }>, 'requestId'>
   | Omit<Extract<SiteToPage, { type: 'it:arrive' }>, 'requestId'>
+  | Omit<Extract<SiteToPage, { type: 'it:view' }>, 'requestId'>
 /** How long a document has to become a newer version where it stands: it is handed its new styles, and asks for its stylesheets again. */
 const ADVANCE_MS = 6000
 /** How long a document that is leaving has to say what it carries, and one that is arriving to put it back and draw itself. */
@@ -227,6 +231,7 @@ export function Mount({
   seat,
   version,
   behind = false,
+  viewer,
   leaving,
   carryFrom,
   onSettled,
@@ -248,6 +253,8 @@ export function Mount({
   version?: number | null
   /** The showing is being made ready behind the one on the screen, to take its place: it says nothing of itself to anyone until it is in front. */
   behind?: boolean
+  /** Given how to ask the document in this showing what its window shows, and to bring something into it, while it is in front (view.ts). */
+  viewer?: { current: AskPage | null }
   /** Given how to ask the document in this showing what it is carrying, for the showing that takes its place. */
   leaving?: { current: ((to: string) => Promise<unknown>) | null }
   /** Asks the showing this one takes the place of what its document was carrying, for this showing, which is named: this one's document is given it once it has said hello. */
@@ -960,7 +967,7 @@ export function Mount({
     const fromPage = async (from: MessagePort, message: PageToSite) => {
       // Only the channel of the document the frame shows now is heard: one whose document is gone was closed, and nothing on it is taken
       if (!message || typeof message !== 'object' || from !== port.current) return
-      if (message.type === 'it:advanced' || message.type === 'it:carry' || message.type === 'it:settled') {
+      if (message.type === 'it:advanced' || message.type === 'it:carry' || message.type === 'it:settled' || message.type === 'it:viewed') {
         if ('requestId' in message && typeof message.requestId === 'string') asked.get(message.requestId)?.(message)
         // Said unasked: kept for the person to copy where the page is deleted. The document behind the one
         // in front says it once it has what that one carried, and is the one in front a moment later
@@ -1565,6 +1572,19 @@ export function Mount({
     }
   }, [leaving, convex])
 
+  // An agent's look at the page, or its asking for a part of it, goes to the document in front
+  useEffect(() => {
+    if (!viewer || behind) return
+    const ask: AskPage = async (what) => {
+      const answer = await askPage.current?.({ type: 'it:view', ask: what }, VIEW.pageMs)
+      return answer?.type === 'it:viewed' ? answer : null
+    }
+    viewer.current = ask
+    return () => {
+      if (viewer.current === ask) viewer.current = null
+    }
+  }, [viewer, behind])
+
   // Another version of the page than the one in the frame: the document there is asked to become
   // it where it stands, so that what the person was doing in it goes on. Where it cannot, or is
   // not to, whoever shows this is told, and shows that version in a showing of its own
@@ -1735,7 +1755,7 @@ const BEHIND_MS = 12_000
  * hears of it: an old version is never left on the screen in place of one that failed.
  */
 export function Mounts(
-  props: Omit<Parameters<typeof Mount>[0], 'behind' | 'leaving' | 'carryFrom' | 'onSettled' | 'onStale' | 'onFailed' | 'handedOver' | 'keyboard'>,
+  props: Omit<Parameters<typeof Mount>[0], 'behind' | 'viewer' | 'leaving' | 'carryFrom' | 'onSettled' | 'onStale' | 'onFailed' | 'handedOver' | 'keyboard'>,
 ) {
   /** The showings, front first, each by a number of its own: a showing changes version without becoming another. */
   const [layers, setLayers] = useState([0])
@@ -1750,6 +1770,26 @@ export function Mounts(
   const waiting = layers.length > 1
   const isWaiting = useRef(waiting)
   isWaiting.current = waiting
+  /** How the document in front is asked what its window shows. */
+  const viewer = useRef<AskPage | null>(null)
+  /** The part of the page that fills the frame, where an agent or a person brought one closer, as shares of the frame. */
+  const [closer, setCloser] = useState<Part | null>(null)
+  const closerNow = useRef(closer)
+  closerNow.current = closer
+  const page = props.artifactId
+  useEffect(() => {
+    const stage: Stage = {
+      page,
+      ask: (what) => viewer.current?.(what) ?? Promise.resolve(null),
+      part: () => closerNow.current,
+      bring: (part) => {
+        closerNow.current = part
+        setCloser(part)
+      },
+      afresh: () => setLayers([made.current++]),
+    }
+    return onStage(stage)
+  }, [page])
   const promote = useCallback(() => {
     if (!isWaiting.current) return
     handedOver.current = true
@@ -1784,12 +1824,13 @@ export function Mounts(
     setLayers((now) => (now.length === 1 ? [now[0] as number, made.current++] : now))
   }, [])
   return (
-    <div className="mounts" ref={root}>
+    <div className="mounts" ref={root} data-closer={closer ? '' : undefined} style={closer ? partStyle(closer) : undefined}>
       {layers.map((layer, i) => (
         <Mount
           key={layer}
           {...props}
           behind={i > 0}
+          viewer={viewer}
           keyboard={keyboard}
           {...(i === 0
             ? { leaving, handedOver, onStale }
@@ -1800,6 +1841,11 @@ export function Mounts(
               })}
         />
       ))}
+      {closer && (
+        <button type="button" className="view-back" onClick={() => setCloser(null)}>
+          Show the whole {NOUN.one}
+        </button>
+      )}
     </div>
   )
 }

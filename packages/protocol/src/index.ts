@@ -131,6 +131,12 @@ export const TAKES = {
   screens: 'displays.screens',
   /** The owner's browser bringing a page up on a display of theirs (`displays.showOn`), as an agent does with `it open`. */
   showOn: 'displays.showOn',
+  /**
+   * An agent asking a display what it shows, and to bring a part of it closer, scroll it, point at
+   * something or go back to Pages (`control.ask`). The command asks only where it is named, and the
+   * site listens for such askings only where it is.
+   */
+  control: 'control.ask',
   /** The person's archived workspaces, read a page at a time with how many there are (`workspaces.archived`). The site shows Archived only where it is named. */
   archived: 'workspaces.archived',
   /** The whole of what the person asked when they started a workspace, read by itself (`workspaces.prompt`), for starting it again. */
@@ -2299,6 +2305,9 @@ export type PageToSite =
   | { type: 'it:carry'; carry: unknown; still?: true }
   /** The answer to `it:arrive`: what was carried over has been put back, and the document is as it is to be seen. */
   | { type: 'it:settled'; requestId: string }
+  /** The answer to `it:view`: what the page's window shows, or that nothing on the page goes by what was named. It is the page's word, and only ever told to the agent that asked. */
+  | { type: 'it:viewed'; requestId: string; ok: true; saw: PageSaw }
+  | { type: 'it:viewed'; requestId: string; ok: false; why: 'not_found' | 'failed' }
 
 /**
  * Whether a key is the one that opens It's finder: K with Ctrl, or with ⌘ on a Mac, and nothing
@@ -2336,6 +2345,67 @@ export interface SeatRect {
  * which it draws within that height and never past it.
  */
 export const SEAT = { attribute: 'data-it-agent', selector: '[data-it-agent]', minWidth: 240, minHeight: 120, everyMs: 100 } as const
+
+/** A place in a page's window, in the page's own CSS pixels from its top left, whole numbers. */
+export interface ViewBox {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+/** Where a display may be asked to scroll: to an end, or on by most of a window. */
+export const SCROLLS = ['top', 'bottom', 'up', 'down', 'left', 'right'] as const
+export type ScrollTo = (typeof SCROLLS)[number]
+/** What a display can be asked to do with what it shows (`it look`, `it view`). */
+export const VIEW_DOES = ['look', 'zoom', 'scroll', 'point', 'reset', 'home', 'reload'] as const
+export type ViewDoes = (typeof VIEW_DOES)[number]
+/**
+ * The bounds of a view: how far in a display goes, how long the name of a thing may be, how many
+ * things `it look` lists, how long an answer is, and how long the site and the command wait for one.
+ * `minScale` is the least zoom that is called one: below it the whole page is shown.
+ */
+export const VIEW = {
+  maxScale: 8,
+  minScale: 1.02,
+  target: 200,
+  things: 120,
+  name: 100,
+  answer: 48 * 1024,
+  pageMs: 4000,
+  openMs: 15_000,
+  waitMs: 20_000,
+  keepMs: 120_000,
+} as const
+/** What the site asks the script in a page for a view: to say what there is, to bring a thing or a place into the window, to scroll, or to mark a thing for a moment. */
+export type PageAsk =
+  | { do: 'look' }
+  | { do: 'find'; target: string; whole: boolean }
+  | { do: 'scroll'; to: ScrollTo; by: number }
+  | { do: 'point'; target: string }
+/**
+ * One thing on a page that a person would name: `ref` names it to the next asking while the page
+ * stays loaded, and `box` is where it is in the window. What a field holds is never said, only
+ * what the field is called.
+ */
+export interface ViewThing {
+  ref: string
+  kind: 'heading' | 'button' | 'link' | 'tab' | 'field' | 'image' | 'table' | 'section' | 'text'
+  name: string
+  box: ViewBox
+  /** Whether any of it is in the window now. */
+  inView: boolean
+}
+/** What the script in a page says of the page's window: how large it is, how far it is scrolled and can be, and what was asked for. */
+export interface PageSaw {
+  width: number
+  height: number
+  scroll: { x: number; y: number; width: number; height: number }
+  /** The thing that was found, in words, and where it is now. */
+  found?: { name: string; box: ViewBox }
+  things?: ViewThing[]
+  /** Things were left out of `things`, being more than are listed. */
+  more?: true
+}
 
 /** A picture of the live camera, as a page is given it: an `ImageBitmap`, which is the page's to draw and close. */
 export interface CameraPicture {
@@ -2465,6 +2535,8 @@ export type SiteToPage =
    * window is given it.
    */
   | { type: 'it:arrive'; requestId: string; carry: unknown }
+  /** An agent asks what this page's window shows, or to bring something on the page into it. Answered with `it:viewed`. */
+  | { type: 'it:view'; requestId: string; ask: PageAsk }
 
 /** The key in a page's state that belongs to the page itself (It.store). */
 export const STORE_KEY = '_page'

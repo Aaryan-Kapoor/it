@@ -39,6 +39,7 @@ import {
   learnClock,
   learnTakes,
   navigate,
+  note,
   noteRegistered,
   pairedSinceRegistering,
   presentPendingSignOut,
@@ -89,6 +90,7 @@ import { StillsProvider } from './stills'
 import { tabBelongsTo } from './tab'
 import { UpdateBar, UpdateTop } from './update'
 import { pageTiming, useUsedSender } from './used'
+import { doAsked, readAsked, type Said } from './view'
 import { TourDialog, useTourOpens } from './welcome'
 import { openWhatsNew, useWhatsNew, WhatsNew } from './whatsnew'
 import { WorkspaceView } from './workspace'
@@ -551,6 +553,44 @@ function GivenUp({ user }: { user: string }) {
   )
 }
 
+/**
+ * What an agent asks of this display: what it shows, and to bring a part of the page closer,
+ * scroll it, point at something or go back to Pages (view.ts). Only a tab in front of the person
+ * does it, and the first to say what came of it is heard. What counts as new is anything after
+ * the asking this tab had already seen when it loaded, as with a page an agent brings up.
+ */
+function useAsked({ convex, key, user, session }: { convex: ReturnType<typeof useConvex>; key: string; user: string; session: string | null }): void {
+  const asked = useQuery(api.control.mine, useBackendTakes(TAKES.control) ? { key } : 'skip')
+  const askedKey = `it.askedAt.${user}`
+  const seen = useRef<number | null>(sessionStorage.getItem(askedKey) === null ? null : Number(sessionStorage.getItem(askedKey)))
+  // One at a time, in the order they came
+  const doing = useRef<Promise<unknown>>(Promise.resolve())
+  useEffect(() => {
+    if (asked === undefined || !session) return
+    const before = seen.current
+    const at = asked?.at ?? 0
+    if (before !== null && at <= before) return
+    seen.current = at
+    sessionStorage.setItem(askedKey, String(at))
+    const what = asked ? readAsked(asked.ask) : null
+    if (before === null || !asked || asked.done || !what || document.visibilityState !== 'visible') return
+    doing.current = doing.current
+      .then(() => doAsked(what, asked.page?.id ?? null, () => navigate('/')))
+      .catch(() => ({ ok: false, answer: { why: 'failed' } }) as Said)
+      .then(({ ok, answer, shows }) =>
+        convex.mutation(api.control.answer, {
+          key,
+          control: asked.id,
+          ok,
+          answer: JSON.stringify(answer),
+          ...(shows ? { shows: shows as Id<'artifacts'> } : {}),
+          expectedSession: session,
+        }),
+      )
+      .catch((err) => note('what came of an agent’s asking of this display was not taken', refusal(err).code))
+  }, [asked, askedKey, convex, key, session])
+}
+
 /** Everything a paired browser shows. A screen is shown what a screen may use, and the owner the rest as well. */
 function Shell({ user, owner }: { user: string; owner: boolean }) {
   const convex = useConvex()
@@ -928,6 +968,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     }
     navigate(`/p/${encodeURIComponent(showing.slug)}`)
   }, [display, shownKey, pages])
+
+  useAsked({ convex, key, user, session })
 
   const signOut = async () => {
     // The paired view goes at once. Then, as far as each can be done: nothing more is pushed
