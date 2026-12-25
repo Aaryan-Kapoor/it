@@ -49,8 +49,11 @@ interface Over {
   appId: string | null
   folder: string | null
   mode: string | null
+  /** The model and the effort a fill brought for the app and the machine it named: '' is the app's own, and null what the browser remembers. */
+  model: string | null
+  effort: string | null
 }
-const NOTHING: Over = { machineId: null, appId: null, folder: null, mode: null }
+const NOTHING: Over = { machineId: null, appId: null, folder: null, mode: null, model: null, effort: null }
 
 /** What a choice said of itself, once: what it led to, and the way back. */
 export interface Notice {
@@ -97,6 +100,8 @@ export interface Choices {
   chooseFolder(path: string): void
   star(x: ModelRow): void
   fill(f: StartFill): void
+  /** Goes back from what a fill brought to what this browser remembers. */
+  unfill(): void
   quiet(): void
 }
 
@@ -142,10 +147,13 @@ export function useChoices(machines: readonly MachineRow[], now: number): Choice
   const instead = (app && keptApp !== cid && apps.find((a) => !a.startable && choiceId(a.harness, a.via) === keptApp)) || null
   const folder = over.folder ?? (machine ? (kept.folder?.[machine.id] ?? machine.folders?.[0]?.path ?? '') : '')
   const offered = app ? modelsOffered(machine, app.harness, app.via) : null
-  const chosenModel = offered?.models.find((x) => x.id === kept.model?.[cid]) ?? null
-  const modelGone = (offered && !chosenModel && kept.model?.[cid]) || null
+  // What a fill brought of these two is for the one app on the one machine that it was chosen for
+  const brought = over.machineId === machine?.id && over.appId === cid
+  const wantedModel = (brought ? over.model : null) ?? kept.model?.[cid]
+  const chosenModel = offered?.models.find((x) => x.id === wantedModel) ?? null
+  const modelGone = (offered && !chosenModel && wantedModel) || null
   const efforts = effortsOf(machine, app, chosenModel?.id ?? null)
-  const effort = efforts.find((x) => x === kept.effort?.[cid]) ?? null
+  const effort = efforts.find((x) => x === ((brought ? over.effort : null) ?? kept.effort?.[cid])) ?? null
   const modes = app ? askings(app.harness, app.via) : []
   const keptMode = app ? kept.mode?.[app.harness] : undefined
   const fallback = app ? defaultMode(app.harness, machine) : null
@@ -205,12 +213,15 @@ export function useChoices(machines: readonly MachineRow[], now: number): Choice
     if (!to || !route) return
     const id = choiceId(route.harness, route.via)
     const moved = to.id !== machine?.id
-    change({ machineId: to.id, appId: id, mode: null, ...(moved ? { folder: null } : {}) }, (r) => ({
-      ...r,
-      machine: to.id,
-      app: { ...r.app, [to.id]: id },
-      model: { ...r.model, [id]: x.id },
-    }))
+    change(
+      { machineId: to.id, appId: id, mode: null, model: null, ...(moved ? { folder: null } : {}), ...(moved || id !== cid ? { effort: null } : {}) },
+      (r) => ({
+        ...r,
+        machine: to.id,
+        app: { ...r.app, [to.id]: id },
+        model: { ...r.model, [id]: x.id },
+      }),
+    )
     if (moved) {
       say(`Moved to ${to.name}`, was)
       light('machine')
@@ -219,7 +230,7 @@ export function useChoices(machines: readonly MachineRow[], now: number): Choice
   const chooseEffort = (e: string) => {
     if (!app) return
     // Pressed again, the effort that is chosen goes back to the app's own
-    change({}, (r) => ({ ...r, effort: { ...r.effort, [cid]: effort === e ? '' : e } }))
+    change({ effort: null }, (r) => ({ ...r, effort: { ...r.effort, [cid]: effort === e ? '' : e } }))
   }
   const chooseAsking = (id: string) => {
     if (!app) return
@@ -233,7 +244,7 @@ export function useChoices(machines: readonly MachineRow[], now: number): Choice
     const same = app ? routeFor(to, app.harness, app.via === 't3') : null
     const next =
       same ?? appChoices(to).find((a) => a.startable && choiceId(a.harness, a.via) === kept.app?.[to.id]) ?? appChoices(to).find((a) => a.startable) ?? null
-    change({ machineId: to.id, appId: next ? choiceId(next.harness, next.via) : null, folder: null, mode: null }, (r) => ({
+    change({ machineId: to.id, appId: next ? choiceId(next.harness, next.via) : null, folder: null, mode: null, model: null, effort: null }, (r) => ({
       ...r,
       machine: to.id,
       ...(next ? { app: { ...r.app, [to.id]: choiceId(next.harness, next.via) } } : {}),
@@ -248,21 +259,33 @@ export function useChoices(machines: readonly MachineRow[], now: number): Choice
     const route = on ? routes.t3 : routes.own
     if (!route) return
     const id = choiceId(route.harness, route.via)
-    change({ appId: id, mode: null }, (r) => ({ ...r, app: { ...r.app, [machine.id]: id } }))
+    change({ appId: id, mode: null, model: null, effort: null }, (r) => ({ ...r, app: { ...r.app, [machine.id]: id } }))
     light('machine')
   }
   const chooseFolder = (path: string) => {
     if (!machine) return
     change({ folder: path }, (r) => ({ ...r, folder: { ...r.folder, [machine.id]: path } }))
   }
+  /** Whether something was filled in here, and is not let go of yet. */
+  const filled = useRef(false)
   const fill = (f: StartFill) => {
     quiet()
+    filled.current = true
     setOver({
       machineId: machines.find((m) => m.id === f.machineId)?.id ?? null,
       appId: f.harness ? choiceId(f.harness, f.via ?? null) : null,
       folder: f.folder ?? null,
       mode: f.mode ?? null,
+      model: f.model === undefined ? null : (f.model ?? ''),
+      effort: f.effort === undefined ? null : (f.effort ?? ''),
     })
+  }
+  const unfill = () => {
+    if (!filled.current) return
+    filled.current = false
+    quiet()
+    // What the person chose meanwhile is remembered, and what was only brought is not
+    setOver(NOTHING)
   }
 
   return {
@@ -295,6 +318,7 @@ export function useChoices(machines: readonly MachineRow[], now: number): Choice
     chooseFolder,
     star: (x) => setStarred(toggleFavourite(x)),
     fill,
+    unfill,
     quiet,
   }
 }

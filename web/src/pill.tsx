@@ -64,12 +64,15 @@ export function openPill(what: Asked = {}): void {
 
 /** The screen something new is to be shown on, kept until the next start. Nothing is this screen. */
 let showKept: string | null = null
+/** The screen that was chosen here before one was filled in with a start that failed, which has its place again once that is over. */
+let showAside: { was: string | null } | null = null
 /** Whether the composer has more room, kept from one opening to the next while the tab is open. */
 let bigKept = false
 
 // What was written and not sent is the person's own: it goes when this browser lets go of what it keeps for them
 whenLetGo(() => {
   showKept = null
+  showAside = null
   filledWith = null
   changeDraft(DRAFT, () => ({ text: '', files: [], failed: null }))
 })
@@ -148,10 +151,19 @@ export function Pill({
     showKept = id
     setShown(id)
   }
+  /** What a failed start filled in is over: the choices and the screen it brought go with it, and are none of the next start's. */
+  const unfill = () => {
+    c.unfill()
+    if (showAside) setShow(showAside.was)
+    showAside = null
+  }
   /** Whether the pill is to have the keys once it is drawn at rest again, and which of its two buttons. */
   const keysBack = useRef<false | 'words' | 'count'>(false)
   const close = (keys = true) => {
-    if (!holdsWords(DRAFT)) bringBack()
+    if (!holdsWords(DRAFT)) {
+      unfill()
+      bringBack()
+    }
     keysBack.current = keys && 'words'
     setHolds('rest')
     setOpened(null)
@@ -193,9 +205,11 @@ export function Pill({
     // Put aside as it was on its way, it went all the same
     for (const key of [DRAFT, ASIDE])
       changeDraft(key, (d) => ({ ...d, text: d.text === sent.text ? '' : d.text, files: d.files.filter((p) => !sent.files.includes(p.id)) }))
+    // The screen it is shown on is chosen for one start, and goes back to this one, or to the one chosen for what was put aside
+    const own = untouched && showAside ? showAside.was : null
+    if (untouched) unfill()
+    setShow(own)
     if (!holdsWords(DRAFT)) bringBack()
-    // The screen it is shown on is chosen for one start, and goes back to this one
-    setShow(null)
     if (!here.current) return
     if ((sent.here || untouched) && holdsNow.current === 'composer') {
       // The composer is gone at once, and its glass flies to the card the start made, where the person stays on Pages for it
@@ -239,6 +253,7 @@ export function Pill({
     const { text, files } = draftOf(ASIDE)
     if (!holdsWords(ASIDE)) return
     changeDraft(ASIDE, () => ({ text: '', files: [], failed: null }))
+    unfill()
     putAside()
     change((d) => ({ ...d, text, files }))
     filledWith = null
@@ -250,6 +265,10 @@ export function Pill({
     att.clear()
     att.add(takeStartFiles())
     c.fill(f)
+    if (f.showOn !== undefined) {
+      showAside ??= { was: showKept }
+      setShow(f.showOn)
+    }
     setOpened({ ...(f.pick ? { pick: PICKS[f.pick] } : {}), ...(f.note ? { note: f.note } : {}) })
     setHolds('composer')
   }
@@ -479,8 +498,12 @@ export function Pill({
               att={att}
               refusedFiles={refusedFiles}
               onRefusedFiles={setRefusedFiles}
-              show={show}
-              onShow={setShow}
+              // The screen a failed start was for may be the very one this is
+              show={screens.some((s) => s.here && s.id === show) ? null : show}
+              onShow={(id) => {
+                showAside = null
+                setShow(id)
+              }}
               big={big && !phone}
               onBig={setBig}
               opened={opened}

@@ -170,6 +170,21 @@ describe('a failed start, as its workspace offers to put it right', () => {
     expect(starts()).toHaveLength(0)
   })
 
+  test('the composer is filled in with the screen whichever way, and with the model and the effort where the app and the machine stay the same', async () => {
+    data['workspaces:prompt'] = { prompt: WHOLE, files: [], model: 'opus', effort: 'high' }
+    const filled = async (label: string) => {
+      went.length = 0
+      await act(async () => button(label).click())
+      await act(async () => new Promise((r) => setTimeout(r, 20)))
+      return (went[0]!.state as { itStart: Record<string, unknown> }).itStart
+    }
+    await shown({ showOn: 'tv' })
+    expect(await filled('Change the folder')).toMatchObject({ harness: 'claude-code', model: 'opus', effort: 'high', mode: 'auto', showOn: 'tv' })
+    const other = await filled('Start it with Codex instead')
+    expect(other).toMatchObject({ harness: 'codex', mode: null, showOn: 'tv' })
+    expect([other.model, other.effort]).toEqual([undefined, undefined])
+  })
+
   test('what is typed to start it again with is told to have gone only where it has: not where It refuses the start, nor where one without it is on its way', async () => {
     const { ConvexError } = await import('convex/values')
     answers['workspaces:start'] = () => Promise.reject(new ConvexError({ code: 'offline', message: 'That machine is off.' }))

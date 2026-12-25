@@ -318,15 +318,14 @@ export function useRemedies(
     ? null
     : `The ${model ? 'model' : 'effort'} chosen for it is not offered on ${w.machine.name ?? 'its machine'} any more. Try again starts it with ${appName(w.harness)}’s default.`
 
-  /** The whole of what was asked: from the backend where it says it, or else the first of the person's words it keeps. */
-  const prompt = async (): Promise<string> => {
-    if (asked?.prompt) return asked.prompt
-    if (backendTakes(TAKES.startPrompt)) {
-      const got = (await convex.query(api.workspaces.prompt, { key: w.key })) as { prompt: string | null }
-      if (got.prompt) return got.prompt
-    }
+  /** The whole of what was asked, with the model and the effort chosen for it: from the backend where it says them, or else the first of the person's words it keeps. */
+  const wholeOf = async (): Promise<{ prompt: string; model?: string | null; effort?: string | null }> => {
+    // Pressed before that was here, it is asked for now, so that nothing chosen is left behind
+    const got = asked ?? (backendTakes(TAKES.startPrompt) ? ((await convex.query(api.workspaces.prompt, { key: w.key })) as NonNullable<typeof asked>) : null)
+    const { model, effort } = got ?? {}
+    if (got?.prompt) return { prompt: got.prompt, model, effort }
     const full = (await convex.query(api.workspaces.get, { key: w.key })) as { messages: { who: string; text: string }[] }
-    return full.messages.find((m) => m.who === 'person')?.text ?? w.title
+    return { prompt: full.messages.find((m) => m.who === 'person')?.text ?? w.title, model, effort }
   }
   /** Whether the person is still at the workspace. What waited for It may be answered long after they went elsewhere, and does not take them from there. */
   const stillHere = () => location.pathname === `/w/${w.key}`
@@ -347,7 +346,7 @@ export function useRemedies(
     }
     setBusy(true)
     try {
-      const whole = await prompt()
+      const { prompt: whole, model, effort } = await wholeOf()
       if (r === 'retry') {
         const asked = promptAgain(whole, typed ?? '')
         const named = `${w.key}\n${asked}`
@@ -385,6 +384,7 @@ export function useRemedies(
         via: w.via,
         folder: w.folderPath,
         mode: w.mode,
+        showOn: w.showOn,
         ...(filesNote
           ? {
               note: `${filesNote} Attach ${asked!.files.length === 1 ? 'it' : 'them'} again here to send ${asked!.files.length === 1 ? 'it' : 'them'} with the start.`,
@@ -394,7 +394,8 @@ export function useRemedies(
       if (r === 'other-app' && alt.app) fillComposer({ ...base, harness: alt.app.harness, via: alt.app.via, mode: null }, files)
       else if (r === 'machine')
         fillComposer(alt.machine ? { ...base, machineId: alt.machine.id, folder: undefined } : { ...base, machineId: undefined, pick: 'machine' }, files)
-      else fillComposer({ ...base, ...(r === 'folder' ? { pick: 'folder' as const } : r === 'mode' ? { pick: 'mode' as const } : {}) }, files)
+      // The same app on the same machine: it keeps the model and the effort too
+      else fillComposer({ ...base, model, effort, ...(r === 'folder' ? { pick: 'folder' as const } : r === 'mode' ? { pick: 'mode' as const } : {}) }, files)
       return true
     } finally {
       if (r === 'retry') againGoing.delete(w.key)
