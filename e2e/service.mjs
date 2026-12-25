@@ -42,8 +42,8 @@ const check = (name, ok, detail = '') => {
 }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 /** Runs the program with some words and gives how it ended, what it printed as JSON where it is JSON, and everything it said. */
-const it = (words, forMs = 600_000) => {
-  const ran = spawnSync(program, words, { env, encoding: 'utf8', timeout: forMs, windowsHide: true })
+const it = (words, forMs = 600_000, more = {}) => {
+  const ran = spawnSync(program, words, { env: { ...env, ...more }, encoding: 'utf8', timeout: forMs, windowsHide: true })
   const said = `${ran.stdout ?? ''}${ran.stderr ?? ''}`
   let json
   try {
@@ -214,7 +214,14 @@ try {
   }
 
   // ---------- a second setup, which is what an update runs ----------
-  const second = it(['setup', '--none', '--json'])
+  // From a terminal with a longer PATH, so that what the system starts It by is written anew. It is
+  // then started once: a second start beside the first is seen as one, or as one that found the first there
+  const PATH = Object.keys(process.env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH'
+  const starts = () => (tail(1e7).match(/ connector \S+ started |already_running/g) ?? []).length
+  const startsBefore = starts()
+  const second = it(['setup', '--none', '--json'], 600_000, {
+    [PATH]: `${process.env[PATH]}${path.delimiter}${path.join(home, 'x'.repeat(150))}`,
+  })
   const still = await until(async () => (await answers()) && stands().running, 180_000, 2000)
   check(
     'a second setup, which is what an update runs over a service that is running, ends well and leaves it running',
@@ -222,6 +229,10 @@ try {
     `${second.said.slice(-600)}\nnow: ${JSON.stringify(stands())}`,
   )
   if (!(second.code === 0 && second.json?.service?.registered === true && still)) why('after the second setup')
+  // A second start would come within some seconds of the first
+  await sleep(10_000)
+  const started = starts() - startsBefore
+  check('and it is started once by it', started === 1, `started ${started} times\n${tail()}`)
 
   // A permanent startup failure must stop retries under the real supervisor too. No database
   // is touched: only the settings file is made unreadable, and its exact bytes are restored.

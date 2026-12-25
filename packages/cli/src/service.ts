@@ -424,7 +424,7 @@ export function windowsLauncher(cmd: string[], env: Record<string, string>): str
   // is at, and goes on from the same place in whatever the file holds by then: with the next step
   // on a line of its own, a launcher that setup wrote over it, with a longer PATH say, had it
   // start the program a second time. A line is read whole before it is run, and `goto` looks for
-  // its label from the start.
+  // its label from there to the end and then from the start, so it finds the only one there is.
   lines.push(':again')
   if (cmd[0] && path.win32.basename(cmd[0]).toLowerCase() === 'it.exe') {
     const recovery = Buffer.from(windowsRecovery(cmd[0]), 'utf16le').toString('base64')
@@ -1180,7 +1180,7 @@ export function install(): ServiceStatus {
     const launcher = windowsLauncher(cmd, env)
     // A launcher written up to 0.1.51 is read on from once its service has ended, so it is not
     // written over before its shell has ended too. One that stays is left as it is: it starts the
-    // same program, with the settings of the setup before
+    // program that the setup before named, which is this one unless It was moved, with its settings
     const reading = readText(windowsLauncherFile()) === launcher ? undefined : launcherAtWork()
     for (const folder of folders) askToStop(folder)
     mkdirSync(path.dirname(windowsLauncherFile()), { recursive: true })
