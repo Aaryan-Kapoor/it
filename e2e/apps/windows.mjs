@@ -38,7 +38,20 @@ export function homeOnWindows(home) {
     PATHEXT: process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC',
     OS: 'Windows_NT',
     ...Object.fromEntries(
-      ['PROCESSOR_ARCHITECTURE', 'NUMBER_OF_PROCESSORS', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'ProgramData', 'CommonProgramFiles']
+      [
+        'PROCESSOR_ARCHITECTURE',
+        'NUMBER_OF_PROCESSORS',
+        'ProgramFiles',
+        'ProgramFiles(x86)',
+        'ProgramW6432',
+        'ProgramData',
+        'CommonProgramFiles',
+        // Where Windows PowerShell keeps its list of which module has which command, where the
+        // machine names a file for it, as GitHub's runners do. It names no one's own folder. Without
+        // it PowerShell looks in LOCALAPPDATA, which is new and empty here, and reads every module
+        // on the machine each time It asks it something: over 20 seconds on such a runner
+        'PSModuleAnalysisCachePath',
+      ]
         .filter((k) => process.env[k])
         .map((k) => [k, process.env[k]]),
     ),

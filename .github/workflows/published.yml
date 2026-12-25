@@ -229,7 +229,9 @@ jobs:
       - run: npm ci
       - name: Install the browser
         # Fetching a browser fails on a runner now and then, before anything of It has run: it is tried three times
-        run: for n in 1 2 3; do npx playwright install --with-deps chromium && exit 0; sleep 20; done; exit 1
+        # On Windows --with-deps would first add Media Foundation to the system, which takes three
+        # minutes and which the browsers do without
+        run: for n in 1 2 3; do npx playwright install $([ "$RUNNER_OS" = Windows ] || echo --with-deps) chromium && exit 0; sleep 20; done; exit 1
       - name: The earlier release, with the one line from the page, on macOS and Linux
         if: runner.os != 'Windows'
         run: |

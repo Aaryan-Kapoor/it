@@ -621,7 +621,8 @@ describe.skipIf(!program || process.platform === 'win32')('`it network`, run as 
     async () => {
       await serving()
       writeFileSync(path.join(folder, 'service.json'), JSON.stringify({ ...settings(), network: true, tailnet: true }))
-      expect(await until(async () => (await told()).tailnet === true)).toBe(true)
+      // Where it does not take the setting, what it wrote down says why
+      expect([await until(async () => (await told()).tailnet === true), lines().join(' | ')]).toEqual([true, expect.any(String)])
       expect(await told()).toMatchObject({ on: true, tailnet: true })
       expect((await said(['network', 'on'])).answer.network).toBe(true)
       expect(await told()).toMatchObject({ on: true, tailnet: false })

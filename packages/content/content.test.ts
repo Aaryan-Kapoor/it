@@ -3265,12 +3265,14 @@ describe('large files', () => {
     const own = make({ keepFree: Number.MAX_SAFE_INTEGER })
     const files = [entry('index.html', 'x')]
     // What Bun 1.3.11 gives on an Intel Mac, with 111 GB free: macOS's own fields, each a place
-    // further on, and a block size of 0. Then a block size and free blocks that are no number.
+    // further on, and a block size of 0. Then a block size and free blocks that are no number,
+    // and a size and a count below nothing.
     const answers = [
       { type: 0, bsize: 0, blocks: 4096, bfree: 1048576, bavail: 85112822, files: 27933598, ffree: 27933598 },
       { bavail: 85112822 },
       { bavail: Number.NaN, bsize: 4096 },
       { bavail: 85112822, bsize: -4096 },
+      { bavail: -1046435111, bsize: 4096 },
     ]
     const before = written().length
     try {
@@ -3283,6 +3285,30 @@ describe('large files', () => {
       const since = written().slice(before)
       expect(since.some((e) => e.event === 'disk.unknown' && e.kind === 'statfs_shape')).toBe(true)
       expect(since.some((e) => e.event === 'disk.full')).toBe(false)
+    } finally {
+      vi.mocked(fsp.statfs).mockImplementation(real)
+      await own.content.close()
+    }
+  })
+
+  test('a disk with more blocks free than 32 bits hold is seen to have them, though Bun cuts a plain count to 32 bits (oven-sh/bun#31510)', async () => {
+    const real = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).statfs
+    const own = make()
+    const files = [entry('index.html', 'x')]
+    // 12.1 TB free, which Bun 1.3.11 gives as a count below nothing, and 16 TiB and a block, which it gives as one block
+    const free = [3_248_532_185n, 2n ** 32n + 1n]
+    const before = written().length
+    try {
+      for (const [n, blocks] of free.entries()) {
+        vi.mocked(fsp.statfs).mockImplementation((async (_dir: string, how?: { bigint?: boolean }) =>
+          how?.bigint ? { bavail: blocks, bsize: 4096n } : { bavail: Number(BigInt.asIntN(32, blocks)), bsize: 4096 }) as unknown as typeof real)
+        expect((await control('stage', { prefix: filmPrefix(`large-${n}`), files }, undefined, { on: own.content })).status, String(blocks)).toBe(200)
+      }
+      expect(
+        written()
+          .slice(before)
+          .filter((e) => e.event === 'disk.unknown' || e.event === 'disk.full'),
+      ).toEqual([])
     } finally {
       vi.mocked(fsp.statfs).mockImplementation(real)
       await own.content.close()
