@@ -213,7 +213,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(document.body.textContent).toContain('This code pairs one screen, once, within ten minutes.')
     // What a screen paired so is not able to do, and how a phone that is to do it is paired
     expect(text('.pair-only')).toBe(
-      'A screen paired with this cannot start an agent, or answer one you started from Pages. For a phone that can, run it site on the machine It runs on, and open its link on the phone.',
+      'A screen paired with this cannot start an agent, or answer one you started from Pages. For a phone that can, run it site --no-open on the machine It runs on, and open the link it prints on the phone.',
     )
     // Nothing of the name this browser reached the site by, which opens nothing on another screen
     expect(document.querySelector('.pairing')!.textContent).not.toContain('localhost')

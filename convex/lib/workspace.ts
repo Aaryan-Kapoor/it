@@ -5,7 +5,7 @@ import { LIMITS, QUOTA } from '@it/protocol'
 import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../_generated/server'
 import { stillPaired } from './aim'
-import { rateLimit } from './limits'
+import { within } from './limits'
 import { log } from './log'
 
 /**
@@ -258,13 +258,13 @@ export async function addMessage(
 /**
  * What a workspace's agent has to tell the person, whichever way it says it: with no page named
  * (`workspaces.say`), or above the page the workspace shows (`artifacts.say`). The workspace shows
- * it as its agent's latest words and keeps it among its messages. Empty words take the latest away
- * and keep nothing.
+ * it as its agent's latest words and keeps it among its messages, unless it is not `kept`. Empty
+ * words take the latest away and keep nothing.
  */
-export async function saidIn(ctx: MutationCtx, ws: Doc<'workspaces'>, words: string, at: number): Promise<void> {
+export async function saidIn(ctx: MutationCtx, ws: Doc<'workspaces'>, words: string, at: number, kept = true): Promise<void> {
   const now = await nowOf(ctx, ws._id)
   await setNow(ctx, ws, now, { said: words ? { text: words, at } : undefined, ...(words && now?.firstHeardAt === undefined ? { firstHeardAt: at } : {}) })
-  if (words) await addMessage(ctx, ws, 'agent', words)
+  if (words && kept) await addMessage(ctx, ws, 'agent', words)
 }
 
 /**
@@ -272,13 +272,14 @@ export async function saidIn(ctx: MutationCtx, ws: Doc<'workspaces'>, words: str
  * workspace shows, the page's address leads the person to the workspace, which has no line above
  * the page, so the words are said there too. A machine speaks only for a workspace begun on it
  * (`spokenFor`): what another says stays above the page. Taken away, the words are the workspace's
- * latest no longer, where it has said nothing since.
+ * latest no longer, where it has said nothing since. A page may be told far more lines a minute
+ * than a conversation is kept of: one past that is shown as the latest all the same, and is only
+ * not kept among the messages.
  */
 export async function saidOverFace(ctx: MutationCtx, page: Doc<'artifacts'>, by: Id<'machines'>, words: string, at: number): Promise<void> {
   if (page.machineId !== by || !page.session || page.workspace !== undefined) return
   const ws = await workspaceOf(ctx, by, page.session.harness, page.session.id)
   if (!ws || ws.face !== page._id) return
   if (!words && (page.said === undefined || (await nowOf(ctx, ws._id))?.said?.at !== page.said.at)) return
-  await rateLimit(ctx, 'workspaceSay', ws._id)
-  await saidIn(ctx, ws, words, at)
+  await saidIn(ctx, ws, words, at, await within(ctx, 'workspaceSay', ws._id))
 }

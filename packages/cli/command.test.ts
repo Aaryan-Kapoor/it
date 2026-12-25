@@ -9686,7 +9686,7 @@ describe('whether what the person does arrives by itself, as a page’s command 
     const next = async (words: string[], env: Record<string, string>) =>
       printed(await run(m, ['attention', 'May I delete them?', '--id', 'plan', ...words], { ...b.env, ...env })).next
     const small = ['--html', '<button>Yes</button>']
-    const waits = `${itForAgent()} wait --id plan --timeout 100`
+    const waits = `${itOn(m)} wait --id plan --timeout 100`
     const inClaude = { CLAUDE_CODE_SESSION_ID: claude }
     try {
       // In no conversation It can tell, where `it create` says nothing of how things arrive

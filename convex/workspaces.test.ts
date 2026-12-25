@@ -1237,6 +1237,63 @@ describe('stopping a workspace', () => {
     expect(await late(idle.key, 'typed-while-idle')).toEqual([true, ['dropped']])
   })
 
+  test('that waited in a browser takes what was typed there before it, also of an agent whose conversation It does not know yet', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex' })
+    await begin(f, key, 'run-1')
+    const { run } = await f.owner.query(api.workspaces.get, { key })
+    const type = async (text: string, id: string, at: number) => {
+      const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+      return f.owner.mutation(api.workspaces.message, { key, text, clientActionId: id, displayKey: DISPLAY, replayUntil: until, madeAt: at, madeWithin: 5 })
+    }
+    // The browser loses It: something is typed there, Stop is pressed, and something else is typed
+    const heldBefore = Date.now()
+    vi.advanceTimersByTime(1000)
+    const pressed = Date.now()
+    vi.advanceTimersByTime(1000)
+    const heldAfter = Date.now()
+    vi.advanceTimersByTime(5000)
+    // It is back, and both messages come before the stop does
+    const before = await type('Typed before Stop', 'typed-unbound-before', heldBefore)
+    const after = await type('Typed after Stop', 'typed-unbound-after', heldAfter)
+    await f.owner.mutation(api.workspaces.stop, { key, expectedRun: run!.identity, expectedTurn: null, madeAt: pressed, madeWithin: 5 })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    const fates = new Map((await f.owner.query(api.workspaces.get, { key })).messages.map((m) => [m.actionId, m.fate]))
+    expect([before, after].map((m) => fates.get(m.actionId))).toEqual(['dropped', 'held'])
+    expect(await f.t.run(async (ctx) => (await ctx.db.query('tallies').first())?.waiting)).toBe(1)
+  })
+
+  test('that waited in a browser takes what was typed there before it, where the agent was between turns and that came first', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex' })
+    await begin(f, key, 'run-1', 'thread-9')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'ok' })
+    vi.advanceTimersByTime(1000)
+    // The browser loses It: something is typed there, and then Stop is pressed
+    const typed = Date.now()
+    vi.advanceTimersByTime(1000)
+    const pressed = Date.now()
+    vi.advanceTimersByTime(5000)
+    const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+    await f.owner.mutation(api.workspaces.message, {
+      key,
+      text: 'Typed before Stop',
+      clientActionId: 'typed-idle-before',
+      displayKey: DISPLAY,
+      replayUntil: until,
+      madeAt: typed,
+      madeWithin: 5,
+    })
+    const stop = { key, expectedRun: null, expectedTurn: null, madeAt: pressed, madeWithin: 5 }
+    expect(await f.owner.mutation(api.workspaces.stop, stop)).toEqual({ stopping: true })
+    expect((await f.inbox()).clicks).toEqual([])
+    // What was typed after it was pressed is nothing for it to stop
+    vi.advanceTimersByTime(1000)
+    const { actionId } = await f.message(key, 'Do this instead', 'typed-idle-after')
+    expect(await f.owner.mutation(api.workspaces.stop, stop)).toEqual({ stopping: false })
+    expect((await f.inbox()).clicks.map((c) => c.id)).toEqual([actionId])
+  })
+
   test('of a thread of T3 Code pressed as it started stops its first turn, and none that the person set going by typing since', async () => {
     const f = await fixture()
     const { key } = await f.start({ harness: 'codex', via: 't3' })
@@ -1463,6 +1520,13 @@ describe('what its agent says', () => {
     expect(await f.laptop.mutation(api.artifacts.say, { slug: 'garden-plan', text: '' })).toEqual({ said: false })
     expect(await f.inWorkspace()).toEqual({ said: null, messages: ['The beans moved to the south bed.'] })
     expect(await f.overPage('garden-plan', f.screen)).toBeNull()
+  })
+
+  test('a page told more lines in a moment than a conversation is kept of has the last of them as its agent’s latest words, and refuses none', async () => {
+    const f = await withPages()
+    for (let n = 1; n <= 80; n++) expect(await f.laptop.mutation(api.artifacts.say, { slug: 'garden-plan', text: `Row ${n} of 80` })).toEqual({ said: true })
+    const { said, messages } = await f.inWorkspace()
+    expect([said, messages.length, messages.at(-1)]).toEqual(['Row 80 of 80', 60, 'Row 60 of 80'])
   })
 
   test('taking away what it said above its page leaves what it has said to the workspace since', async () => {
