@@ -136,9 +136,9 @@ export function guardPresses(): () => void {
   // Where nothing is laid out, nothing is under a pointer
   if (typeof document.elementFromPoint !== 'function') return () => {}
   /**
-   * The presses that may yet be followed by a second. It is the last one that reached the site, and with
-   * it each after that a shield took: whatever comes up after one of those has been seen no more than
-   * what comes up after the first, and each has what was there as it was made.
+   * The presses that may yet be followed by a second, those that a shield took among them, each with what
+   * was there as it was made, or as one after it reached the site (`goOn`). One more made meanwhile, there
+   * or elsewhere, ends none of them: what comes up after it where one was has been seen no more for that.
    */
   let presses: Press[] = []
   /** Those of them that the press the browser speaks of now is, or was the second of. */
@@ -167,32 +167,55 @@ export function guardPresses(): () => void {
     p.cover?.remove()
     p.cover = null
   }
-  const begin = (those: Press[]) => {
-    for (const p of presses) if (!those.includes(p)) uncover(p)
-    presses = those
+  /** Adds one, and lets go of those that are over. */
+  const add = (one: Press, made: number) => {
+    for (const p of presses) if (made >= p.until) uncover(p)
+    presses = [...presses.filter((p) => made < p.until), one]
+    its = [one]
   }
 
-  const note = (e: PointerEvent, now: number, seen: Element): Press => {
-    const near = e.pointerType === 'mouse' ? NEAR.mouse : NEAR.finger
+  /** What lies about a spot, as the person sees it, with `seen` at the spot itself. */
+  const lying = (x: number, y: number, near: number, seen: Element): Pick<Press, 'on' | 'in' | 'there' | 'was' | 'under' | 'isNew'> => {
     const there: Press['there'] = []
     const was: Press['was'] = new Map()
     const on = thingOf(seen)
-    const add = (thing: Element, x: number, y: number) => {
+    const lies = (thing: Element, x: number, y: number) => {
       there.push({ x, y, thing })
       if (was.has(thing)) return
       const { left, top } = thing.getBoundingClientRect()
       was.set(thing, { left, top, words: wordsOf(thing) })
     }
-    add(on, e.clientX, e.clientY)
+    lies(on, x, y)
     for (let dx = -near; dx <= near; dx += STEP)
       for (let dy = -near; dy <= near; dy += STEP) {
-        const el = seenAt(e.clientX + dx, e.clientY + dy)
-        if (el) add(thingOf(el), e.clientX + dx, e.clientY + dy)
+        const el = seenAt(x + dx, y + dy)
+        if (el) lies(thingOf(el), x + dx, y + dy)
       }
     const holds = new Set<Element>()
-    for (const from of [e.target as Element, seen]) for (let el: Element | null = from; el; el = el.parentElement) holds.add(el)
+    for (let el: Element | null = seen; el; el = el.parentElement) holds.add(el)
+    return { on, in: holds, there, was, under: on, isNew: false }
+  }
+  const note = (e: PointerEvent, now: number, seen: Element): Press => {
     const { clientX: x, clientY: y } = e
-    return { x, y, near, at: now, until: now + CALL_STILL_MS, address: location.pathname, on, in: holds, there, was, under: on, isNew: false, cover: null }
+    const near = e.pointerType === 'mouse' ? NEAR.mouse : NEAR.finger
+    const one = { x, y, near, at: now, until: now + CALL_STILL_MS, address: location.pathname, cover: null, ...lying(x, y, near, seen) }
+    // A shield that took it was under it too, and all that this is in
+    for (let el: Element | null = e.target as Element; el; el = el.parentElement) one.in.add(el)
+    return one
+  }
+  /**
+   * Has the presses before one that reached the site go on from what is there by now. Whoever pressed
+   * something has seen what was in sight as they did, such as the menu that the press before opened,
+   * and only what comes up after it has been seen by nobody.
+   */
+  const goOn = (made: number) => {
+    for (const p of presses) {
+      const seen = made < p.until ? seenAt(p.x, p.y) : null
+      if (!seen) continue
+      uncover(p)
+      Object.assign(p, lying(p.x, p.y, p.near, seen))
+      p.address = location.pathname
+    }
   }
   /** Looks at what lies there now: what comes later than at once, and what is still on its way up, counts from when it came. */
   const look = () => {
@@ -238,10 +261,12 @@ export function guardPresses(): () => void {
     e.stopImmediatePropagation()
   }
   const down = (e: PointerEvent) => {
+    // Another finger, which says nothing of the press that is going on
+    if (!e.isPrimary) return
     taking = 0
     isFirst = false
     shield = null
-    if (!e.isPrimary || e.button !== 0 || !(e.target instanceof Element)) return
+    if (e.button !== 0 || !(e.target instanceof Element)) return
     const { target } = e
     const now = performance.now()
     const made = madeAt(e, now)
@@ -250,16 +275,15 @@ export function guardPresses(): () => void {
     if (target.matches(SHIELD)) {
       // It reaches nothing, whatever this says, and holds up nothing that was in sight as it was made
       shield = { el: target, until: Number.POSITIVE_INFINITY }
-      its = [note(e, now, seenAt(e.clientX, e.clientY) ?? target)]
-      begin(near.length ? [...presses.filter((p) => made < p.until), ...its] : its)
+      add(note(e, now, seenAt(e.clientX, e.clientY) ?? target), made)
       return watch()
     }
     // What is pressed on a cover is neither a first press nor one on what is under it
     const covered = target.matches('.press-cover')
     const second = near.filter((p) => covered || isNew(target, e.clientX, e.clientY, p))
     if (!second.length && !covered) {
-      its = [note(e, now, target)]
-      begin(its)
+      goOn(made)
+      add(note(e, now, target), made)
       isFirst = true
       return watch()
     }
@@ -276,7 +300,8 @@ export function guardPresses(): () => void {
     if (!e.isPrimary) return
     const now = performance.now()
     counted(now)
-    for (const p of its) if (now - p.at < HELD_MS) p.until = Math.max(p.until, now + CALL_STILL_MS)
+    // Held for long on a shield, it asked for no menu: that has gone, or is still there, as after any other
+    for (const p of its) if (shield || now - p.at < HELD_MS) p.until = Math.max(p.until, now + CALL_STILL_MS)
     watch()
     if (shield) shield.until = now + CLICK_COMES_MS
     if (!taking && !fromUnder(e)) return

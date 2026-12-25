@@ -831,7 +831,8 @@ const cardHandsOn = (el: HTMLElement | null) => () => {
   // An archived card goes as it is brought back, by a button that each of them has in sight
   const its = el.querySelector('.card-back') ? '.card-back' : '.card-preview'
   if (its === '.card-preview' && !el.querySelector(':focus-visible')) return
-  handsOn(el, () => (el.nextElementSibling ?? el.previousElementSibling)?.querySelector<HTMLElement>(its))()
+  // The last of them has the shield of the grid after it, and no card
+  handsOn(el, () => el.nextElementSibling?.querySelector<HTMLElement>(its) ?? el.previousElementSibling?.querySelector<HTMLElement>(its))()
 }
 
 /** What this browser keeps under a name, or nothing where it keeps nothing. */

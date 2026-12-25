@@ -512,7 +512,90 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
     60_000,
   )
 
+  for (const first of ['a button', 'a shield'] as const)
+    test.skipIf(!here(type))(
+      `does not answer a question that has come up where ${first} was pressed, though something else was pressed in between`,
+      async () => {
+        for (let tries = 10; ; tries--) {
+          const { tab, press, got } = await come()
+          await tab.evaluate((what) => {
+            const site = window as unknown as Site
+            const toast = '<div class="toast"><button>Reply</button><i class="note-shield"></i></div>'
+            site.draw('view', `${what === 'a shield' ? toast : '<button class="ask">Forget</button>'}<button class="far">Elsewhere</button>`)
+          }, first)
+          await press()
+          await press(200, 222)
+          await tab.evaluate((html) => (window as unknown as Site).draw('over', html), QUESTION)
+          await tab.waitForTimeout(100)
+          await press()
+          const since = await tab.evaluate(() => {
+            const { made } = window as unknown as Site
+            return made[2]! - made[0]!
+          })
+          if (((await later(tab)) >= CALL_STILL_MS || since >= CALL_STILL_MS) && tries > 1) continue
+          expect(since).toBeLessThan(CALL_STILL_MS)
+          const before = first === 'a shield' ? ['Elsewhere'] : ['Forget', 'Elsewhere']
+          expect(await got()).toEqual(before)
+          await rested(tab)
+          await press()
+          expect(await got()).toEqual([...before, 'Yes, forget it'])
+          return
+        }
+      },
+      60_000,
+    )
+
+  test.skipIf(!here(type))(
+    'is no less the second for another finger that comes down before it is over',
+    async () => {
+      const { tab, press, got, run } = await come()
+      await run((site) => site.does('Forget', () => site.draw('over', '<div class="ground"></div><button class="ask">Yes, forget it</button>')))
+      await press()
+      // The browser's own words for two fingers, which Playwright has no way to put down
+      await tab.evaluate(() => {
+        const on = document.querySelector('#over .ask')!
+        const say = (kind: string, isPrimary: boolean) =>
+          on.dispatchEvent(new PointerEvent(kind, { bubbles: true, cancelable: true, isPrimary, pointerType: 'touch', clientX: 200, clientY: 322, detail: 1 }))
+        say('pointerdown', true)
+        say('pointerdown', false)
+        say('pointerup', false)
+        say('pointerup', true)
+        say('click', true)
+      })
+      expect(await got()).toEqual(['Forget'])
+    },
+    60_000,
+  )
+
   // Only Chromium can be told to hold a finger down
+  test.skipIf(!here(type) || type !== chromium)(
+    'does not answer a question that was uncovered while a finger rested on a shield for longer than a moment, where that touches again at once',
+    async () => {
+      for (let tries = 10; ; tries--) {
+        const { tab, press, got } = await come(true)
+        const cdp = await tab.context().newCDPSession(tab)
+        await tab.evaluate((question) => {
+          const site = window as unknown as Site
+          site.draw('view', question)
+          site.draw('over', '<div class="toast"><button>Reply</button><i class="note-shield"></i></div>')
+          addEventListener('pointerdown', () => setTimeout(() => site.draw('over', ''), 700), { once: true, capture: true })
+        }, QUESTION)
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 200, y: 322 }] })
+        await tab.waitForTimeout(750)
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+        await tab.waitForTimeout(60)
+        await press()
+        if ((await later(tab)) >= CALL_STILL_MS - 100 && tries > 1) continue
+        expect(await got()).toEqual([])
+        await rested(tab)
+        await press()
+        expect(await got()).toEqual(['Yes, forget it'])
+        return
+      }
+    },
+    60_000,
+  )
+
   for (const often of ['once', 'twice'] as const)
     test.skipIf(!here(type) || type !== chromium)(
       `is not made by a finger that came down on a shield and lifts once it has gone, having touched ${often}`,
