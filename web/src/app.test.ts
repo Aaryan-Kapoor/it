@@ -1586,6 +1586,85 @@ describe('the owner, where It has workspaces', () => {
       expect(toast()).toBe('“The scores” was deleted.')
     })
 
+    /** The field of dots before the page is sized by one, which the stand-in browser has none of. */
+    const sized = () =>
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      )
+
+    test('gives the keyboard to the box of the conversation where its page is deleted while the person types in its open seat, which is open no more', async () => {
+      sized()
+      await start(`/w/${KEY}`)
+      await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+      await press('Open the conversation')
+      expect(document.activeElement).toBe(host.querySelector('.ws-seat--open textarea'))
+      watched['workspaces:get'] = open({ face: null })
+      await again()
+      await settle()
+      expect(document.activeElement).toBe(host.querySelector('.ws-dock textarea'))
+      // Its next page comes up with the seat at rest, but for a person who is typing as it does
+      ;(document.activeElement as HTMLElement).blur()
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduced-motion') }))
+      watched['workspaces:get'] = open()
+      await again()
+      await vi.waitFor(() => expect(host.querySelector('.ws')!.getAttribute('data-phase')).toBe('page'), 9000)
+      expect(host.querySelector('.ws-seat')).not.toBeNull()
+      expect(host.querySelector('.ws-seat--open')).toBeNull()
+    }, 15_000)
+
+    test('keeps the keyboard in a box where the seat its page placed gives way to a call with a small page, or goes with the page, in the middle of a word', async () => {
+      sized()
+      vi.doMock('./seat', async (original) => {
+        const real = await original<typeof import('./seat')>()
+        return { ...real, useSeat: (holder: never) => ({ ...real.useSeat(holder), placed: true, style: {}, still: true }) }
+      })
+      try {
+        await start(`/w/${KEY}`)
+        const typing = async (into: string, text: string) => {
+          const box = host.querySelector<HTMLTextAreaElement>(into)!
+          box.focus()
+          await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, text)
+            box.dispatchEvent(new Event('input', { bubbles: true }))
+          })
+        }
+        /** The box that has the keyboard, and what is in it. */
+        const at = (box: string) => {
+          const on = document.activeElement as HTMLTextAreaElement
+          return [on === host.querySelector(`${box} textarea`), on.value]
+        }
+        const call = { id: 'c1', sentence: 'Move the files?', at: Date.now(), framed: true }
+        await typing('.ws-seat--placed textarea', 'And the ')
+        watched['workspaces:get'] = open({ call })
+        await again()
+        expect(at('.ws-seat--open')).toEqual([true, 'And the '])
+        // Closed by the person, it stays closed; and a placed box that did not have the keyboard opens nothing
+        await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+        await press('Close')
+        expect(host.querySelector('.ws-seat--open')).toBeNull()
+        watched['workspaces:get'] = open()
+        await again()
+        ;(document.activeElement as HTMLElement).blur()
+        watched['workspaces:get'] = open({ call })
+        await again()
+        expect(host.querySelector('.ws-seat--open')).toBeNull()
+        watched['workspaces:get'] = open()
+        await again()
+        await typing('.ws-seat--placed textarea', 'And the fi')
+        watched['workspaces:get'] = open({ face: null })
+        await again()
+        await settle()
+        expect(at('.ws-dock')).toEqual([true, 'And the fi'])
+      } finally {
+        vi.doUnmock('./seat')
+      }
+    }, 15_000)
+
     test('on a phone, brings out what its agent said while the person was away as its page is opened, and calls it read only once it was in view', async () => {
       vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('max-width'), addEventListener() {}, removeEventListener() {} }))
       watched['workspaces:get'] = open({ said: { text: 'The board is up', at: Date.now() - 1000 } })

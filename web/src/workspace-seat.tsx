@@ -218,6 +218,8 @@ export interface SeatProps {
   open: boolean
   onOpen: (open: boolean) => void
   onSend: (text: string, files: File[]) => Promise<boolean>
+  /** Told as the box of a seat that the page placed goes with the keyboard in it. */
+  onBoxLeft: () => void
   /** What its box says while it is empty. */
   placeholder: string
   words: SeatWords
@@ -620,7 +622,15 @@ function SeatPlaced(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
           </p>
         )}
         {p.allowed.type && (
-          <TypeBox app={p.app} draftKey={p.w.key} onSend={p.onSend} placeholder={p.placeholder} compact startsAgain={p.line.kind === 'failed'} />
+          <TypeBox
+            app={p.app}
+            draftKey={p.w.key}
+            onSend={p.onSend}
+            onLeft={p.onBoxLeft}
+            placeholder={p.placeholder}
+            compact
+            startsAgain={p.line.kind === 'failed'}
+          />
         )}
       </div>
     </section>
@@ -923,6 +933,7 @@ export function TypeBox({
   app,
   draftKey,
   onSend,
+  onLeft,
   placeholder,
   compact = false,
   autoFocus = false,
@@ -935,6 +946,8 @@ export function TypeBox({
   /** The workspace whose draft this box shows. */
   draftKey: string
   onSend: (text: string, files: File[]) => Promise<boolean>
+  /** Told as the box goes with the keyboard in it. */
+  onLeft?: () => void
   placeholder?: string
   compact?: boolean
   autoFocus?: boolean
@@ -961,6 +974,10 @@ export function TypeBox({
   const att = useAttach(setRefused, [draft.files, (fn) => change((d) => ({ ...d, files: fn(d.files) }))])
   const dropping = useDropped(takesFiles, att.add)
   const box = useRef<HTMLTextAreaElement>(null)
+  // Asked as it goes, while it is still there to have the keyboard
+  const left = useRef(onLeft)
+  left.current = onLeft
+  useLayoutEffect(() => () => void (box.current && box.current === document.activeElement && left.current?.()), [])
   useEffect(() => {
     const b = box.current
     if (!(autoFocus || focusKey) || !b) return

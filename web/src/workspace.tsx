@@ -172,6 +172,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
 
   // ══ Which of its views it is in: the conversation, the change into the page, or the page ══
   const [phase, setPhase] = useState<Phase | null>(null)
+  const [seatOpen, setSeatOpen] = useState(false)
+  const [focusDock, setFocusDock] = useState(0)
   const hasFace = Boolean(w?.face)
   useEffect(() => {
     if (!w) return
@@ -182,14 +184,32 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       // The box the person is typing in goes with the conversation: the seat opens with what they
       // typed, and its box takes the keyboard as it appears, so that what they type goes on there
       if (document.activeElement?.closest('.ws-dock')) setSeatOpen(true)
-    } else if (phase !== 'forming' && !hasFace) setPhase('forming')
-  }, [w, hasFace, phase])
+    } else if (phase !== 'forming' && !hasFace) {
+      setPhase('forming')
+      // And the open seat goes with the page: it is open no more, and the conversation's box takes the keyboard
+      if (seatOpen) {
+        setSeatOpen(false)
+        setFocusDock((n) => n + 1)
+      }
+    }
+  }, [w, hasFace, phase, seatOpen])
+  // So does the box of a seat the page had placed, as the page goes, or takes that place away, or as
+  // its agent calls with a small page, which has no box beside it. Where the person was typing in it,
+  // the keyboard goes to the box there is now, or the seat opens, so that no word is typed to nothing
+  const boxLeft = useRef(false)
+  const onBoxLeft = useCallback(() => {
+    boxLeft.current = true
+  }, [])
+  useLayoutEffect(() => {
+    if (!boxLeft.current) return
+    boxLeft.current = false
+    if (hasFace) setSeatOpen(true)
+    else setFocusDock((n) => n + 1)
+  })
 
-  const [seatOpen, setSeatOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [seatShown, setSeatShown] = useState(false)
-  const [focusDock, setFocusDock] = useState(0)
   // What was typed to the agent in the bar of the page it shows, at the page's own address, and not
   // sent, is the workspace's, as the page is: it goes into the workspace's box, after anything
   // typed there, and the seat opens with it
@@ -619,6 +639,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
               setMenuOpen(false)
             }}
             onSend={onSend}
+            onBoxLeft={onBoxLeft}
             placeholder={placeholder}
             words={words}
             onStop={stop}
