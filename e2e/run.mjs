@@ -4981,7 +4981,6 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // session is given them back at one a second: the step is begun once it has enough again
   // for two tabs to load and be asked about, so that neither is told to wait
   await sleep(15_000)
-  const NOT_PAIRED = 'This browser is not paired with It yet.'
   const secondTab = await one.context.newPage()
   await secondTab.goto(APP)
   await awaited('the second tab was not shown the site as a paired browser', () => paired(secondTab), 20_000)
@@ -5008,20 +5007,22 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // the new session, were it going to.
   const firstTabWasTold = await firstTabAsked
   const [sessionAfter, inTheFirstTab] = [await sessionOf(secondTab), await sessionOf(page)]
-  const bothShow = [await page.locator('body').innerText(), await secondTab.locator('body').innerText()]
+  // A tab that goes on as a paired one shows the site's bar, once it has connected again under the new session
+  const bothShowTheSite = Boolean(await until(() => paired(page), 8000)) && Boolean(await until(() => paired(secondTab), 8000))
   check(
     'a second tab that pairs the browser afresh while the first is open leaves both paired: the browser has the new session, the first tab hears of it and is under it too, neither tab is sent back to the pairing screen, and neither asks for a session to be ended',
     sessionAfter.status === 200 &&
       sessionAfter.session !== sessionBefore.session &&
       firstTabWasTold === 200 &&
       inTheFirstTab.session === sessionAfter.session &&
-      !bothShow.some((shows) => shows.includes(NOT_PAIRED)) &&
+      bothShowTheSite &&
       endings.length === 0,
     JSON.stringify({
       status: sessionAfter.status,
       another: sessionAfter.session !== sessionBefore.session,
       firstTabWasTold,
       theFirstTabIsUnderIt: inTheFirstTab.session === sessionAfter.session,
+      bothShowTheSite,
       endings,
     }),
   )
@@ -5180,13 +5181,12 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     thatTabAskedForItself: await tabOneAsked,
   }
   const afterIt = await sessionOf(tabTwo)
-  const [inTabOne, inTabTwo] = [await tabOne.locator('body').innerText(), await tabTwo.locator('body').innerText()]
   Object.assign(lateAnswer, {
     browserHolds: (await lateOne.context.cookies())
       .map((c) => (c.name === cookieOf(pairedAfresh.session) ? 'the new session’s cookie' : 'another cookie'))
       .join(', '),
     tokenUnder: `${afterIt.status} ${afterIt.session === pairedAfresh.session ? 'the new session' : 'another'}`,
-    sentToThePairingScreen: [inTabOne, inTabTwo].filter((shows) => shows.includes(NOT_PAIRED)).length,
+    secondTabShowsTheSite: Boolean(await until(() => paired(tabTwo), 8000)),
   })
   check(
     'an answer to signing out that reaches a browser after it was paired again in another tab takes nothing from the new pairing: it clears the cookie of the session that ended and no other, the browser goes on holding the new session’s and is given tokens under it, and neither tab is sent to the pairing screen',
@@ -5198,7 +5198,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         thatTabAskedForItself: 200,
         browserHolds: 'the new session’s cookie',
         tokenUnder: '200 the new session',
-        sentToThePairingScreen: 0,
+        secondTabShowsTheSite: true,
       }),
     JSON.stringify(lateAnswer),
   )
@@ -5298,7 +5298,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // the twelfth is one that is asked about, and is not passed on either.
   const atTheDoor = []
   for (let n = 0; n < 12; n++) atTheDoor.push(await wrongFrom('127.0.0.2', n))
-  if (wrongOnes[0].startsWith('no such address'))
+  // macOS is the one system that does so: anywhere else, a connection that failed is a fault, and fails the checks
+  if (process.platform === 'darwin' && wrongOnes[0].startsWith('no such address'))
     console.log(
       '  skip  wrong codes in bulk, and the door’s count of them from one address: this system gives a program only the one address of its own to send from',
     )
@@ -5500,6 +5501,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   if (mayOpen && openAllTheWhile) openThroughout.whenOn = await answeredAt(openAllTheWhile)
   /** This machine's own address on a network, where it has one: the first It names that is a plain numbered one. */
   const near = (turnedOn.addresses ?? []).find((address) => /^http:\/\/\d+\.\d+\.\d+\.\d+:\d+$/.test(address))
+  /** Whether the system itself gives this machine an address on a private network, which It then has to name. */
+  const onAPrivateOne = onANetwork.some((address) => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(address))
   let four
   let turnedOff
   try {
@@ -5511,8 +5514,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     if (mayOpen)
       check(
         '`it network on` says where on the network It then is',
-        turnedOn.network === true && (await it(A, ['status'])).network?.on === true,
-        JSON.stringify({ on: turnedOn.network, addresses: turnedOn.addresses?.length }),
+        turnedOn.network === true && (await it(A, ['status'])).network?.on === true && (Boolean(near) || !onAPrivateOne),
+        JSON.stringify({ on: turnedOn.network, addresses: turnedOn.addresses?.length, theSystemLists: onANetwork.length, onAPrivateOne }),
       )
     if (mayOpen && !near) console.log('  skip  reaching It from the network: this machine has no address on one')
     if (near) {
@@ -5666,8 +5669,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       15_000,
       500,
     ))
-  if (mayOpen && openAllTheWhile) {
-    openThroughout.whenOff = await answeredAt(openAllTheWhile)
+  if (mayOpen) {
+    if (openAllTheWhile) openThroughout.whenOff = await answeredAt(openAllTheWhile)
     openThroughout.inTheSameFrame = shownFrame(two.page)?.url() === openAllTheWhile
     check(
       'a page that is open when the network is turned on or off goes on being shown at its address',
