@@ -507,6 +507,14 @@ function where(): string {
 const lockFile = () => path.join(backendFolder(), 'lock')
 const BEAT_MS = 5_000 // how often whoever holds a lock touches it
 const STALE_MS = 30_000 // and how long a lock from elsewhere is watched, untouched, before it is nobody's
+const AGAIN_MS = 1_000 // how soon a holder looks again at a lock it could not read
+/**
+ * How long after it last touched a lock it knew for its own a holder goes on without being able
+ * to read it. A lock it still has stays its own, since it goes on touching it. One that another
+ * took while this program stood still it would only learn of by reading, so this is as short as
+ * it can be with a few looks after the one that failed, which is `BEAT_MS` after the touch.
+ */
+const UNREAD_MS = 8_000
 /**
  * Who holds a lock: a process, by its number, when it was started and where, and by a word of
  * its own for this one time. The backend's lock says as well where the backend program is to
@@ -525,12 +533,12 @@ interface Lock {
 interface Held {
   /** Notes beside the holder what the lock is to say of the backend program. Refused when the lock has come to be another's. */
   note(more: Pick<Lock, 'api' | 'program' | 'programStarted'>): void
-  /** Lets the lock go. */
+  /** Lets the lock go: at once, or as soon as it can be read to be this holder's. */
   release(): void
   /** Leaves the lock where it is and stops looking after it: a program is still running on the folder, and the next service has to find it. */
   abandon(): void
-  /** Called if the lock turns out to be another's while this one has it. */
-  lost: () => void
+  /** Called once if the lock turns out to be another's while this one has it, or, with `unread`, if it could not be read for so long that it may be. It is touched all the same until it is let go. */
+  lost: (unread: boolean) => void
 }
 /** A lock as it was found: what it says, the word that names it, and when it was last touched. One that is not whole says nothing, and is named by the file it is. */
 interface Seen {
@@ -560,6 +568,22 @@ function see(file: string): Seen | undefined {
       ? read
       : null
   return { lock, word: lock ? lock.holder : `unread-${inode}-${Math.floor(touched)}`, touched }
+}
+
+const lockUnread = () =>
+  new Problem('It could not read its lock on this folder, so it does not know whether another It has the folder by now.', 'lock_unread', 'Start it again.')
+
+/**
+ * Whether a lock is still this holder's. One that is gone, or that says anything else, is not.
+ * `unread` is said only where the system would not let it be read just now, and may the next
+ * time: another program has it open on Windows, no more files can be opened, or the disk failed.
+ */
+function standsFor(file: string, holder: string): 'mine' | 'lost' | 'unread' {
+  try {
+    return (JSON.parse(readFileSync(file, 'utf8')) as Lock | null)?.holder === holder ? 'mine' : 'lost'
+  } catch (err) {
+    return ['EBUSY', 'EPERM', 'EACCES', 'EMFILE', 'ENFILE', 'EIO'].includes((err as NodeJS.ErrnoException).code ?? '') ? 'unread' : 'lost'
+  }
 }
 
 /**
@@ -715,34 +739,96 @@ async function takeLock(
       if (lstatSync(beside).isFile() && see(beside)?.lock) rmSync(beside, { force: true })
     } catch {}
   }
-  const mine = () => readJson<Lock>(file)?.holder === me.holder
+  const stands = () => standsFor(file, me.holder)
+  /** Whether the lock is this program's to take away, if it still names this holder. */
   let kept = true
+  /** Whether this program goes on by it. It does not by one that was lost, whatever that says later. */
+  let tended = true
+  let again: NodeJS.Timeout | undefined
+  const leave = () => {
+    tended = false
+    clearInterval(beat)
+    clearTimeout(again)
+  }
+  // Until it is gone the lock names this program, so no other takes it while this one runs
+  const letGoLater = () => {
+    setTimeout(() => {
+      const now = stands()
+      try {
+        if (now === 'mine') rmSync(file, { force: true })
+      } catch {
+        return letGoLater()
+      }
+      if (now === 'unread') letGoLater()
+    }, AGAIN_MS).unref()
+  }
   const held: Held = {
     note: (more) => {
-      if (!mine()) throw opts.taken(readJson<Lock>(file))
+      let now = stands()
+      for (let tries = 0; now === 'unread' && tries < 10; tries++) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+        now = stands()
+      }
+      if (now === 'lost') throw opts.taken(readJson<Lock>(file))
+      if (now === 'unread' || !tended) throw lockUnread()
       put(file, { ...me, ...more })
     },
     release: () => {
-      if (kept && mine()) rmSync(file, { force: true })
+      let now = kept ? stands() : 'lost'
       held.abandon()
+      try {
+        if (now === 'mine') rmSync(file, { force: true })
+      } catch {
+        // Held by another program for a moment: what was done under the lock is done all the same
+        now = 'unread'
+      }
+      if (now === 'unread') letGoLater()
     },
     abandon: () => {
       kept = false
-      clearInterval(beat)
+      leave()
     },
     lost: () => {},
   }
-  const beat = setInterval(() => {
-    if (!mine()) {
-      // Said once: the lock has stopped being this program's to look after
-      held.abandon()
-      return held.lost()
+  // When the lock was last touched, by the time this program has run and by the calendar: the
+  // first may stand still while the computer sleeps, and the second may be set anew
+  let touched = performance.now()
+  let touchedOn = Date.now()
+  const lose = (unread: boolean) => {
+    // Said once
+    if (!tended) return
+    tended = false
+    held.lost(unread)
+  }
+  const look = () => {
+    clearTimeout(again)
+    const found = stands()
+    if (found === 'lost') {
+      // Another's, or gone: nothing of it is this program's to touch or to take away
+      kept = false
+      clearInterval(beat)
+      return lose(false)
     }
+    // Touched also where it cannot be read, until it is let go. While this program runs, or the
+    // backend program it is stopping, no other is to take the folder. A touch changes nothing
+    // of what a lock says. Where it is another's by now, a third is kept from it for as long as
+    // this program has not stopped, which is as it should be.
+    const [at, on] = [performance.now(), Date.now()]
     try {
-      const now = new Date()
-      utimesSync(file, now, now)
+      utimesSync(file, new Date(on), new Date(on))
+      if (found === 'mine') {
+        touched = at
+        touchedOn = on
+      }
     } catch {}
-  }, BEAT_MS)
+    if (found === 'mine') return
+    const left = UNREAD_MS - Math.max(at - touched, Math.abs(on - touchedOn))
+    again = setTimeout(look, left > 0 ? Math.min(AGAIN_MS, left) : AGAIN_MS)
+    again.unref()
+    // It may still be this program's, and is then taken away as it is let go
+    if (left <= 0) lose(true)
+  }
+  const beat = setInterval(look, BEAT_MS)
   beat.unref()
   return held
 }
@@ -2592,6 +2678,24 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
     watching: () => say('backend: the lock on the folder is from elsewhere, and is watched for half a minute in case its holder lives'),
     signal,
   })
+  // The lock comes to be another's only from a holder that could not be told to be alive. Two
+  // programs must not write the same data, so this one's stops, also where the lock could not
+  // be read for so long that another may come to have it. A start that is under way ends, as it
+  // does when it is asked to stop.
+  let lost: Problem | undefined
+  let stop: (() => Promise<void>) | undefined
+  const losing = new AbortController()
+  signal = signal ? AbortSignal.any([signal, losing.signal]) : losing.signal
+  lock.lost = (unread) => {
+    say(
+      unread
+        ? 'backend: the lock on the folder cannot be read, so another service may have taken the folder; stopping'
+        : 'backend: another service has taken this folder; stopping',
+    )
+    lost = unread ? lockUnread() : new Problem('Another It has taken this folder.', 'already_running')
+    losing.abort()
+    void stop?.()
+  }
   const at = backendAt(config.port)
   const folder = backendFolder()
   let child: Child | undefined
@@ -2731,10 +2835,11 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
       config.functions = wanted
       config.backend = RELEASE
     }
+    if (lost) throw lost
   } catch (err) {
     if (child) await halt(child, lock, say)
     lock.release()
-    throw err
+    throw lost ?? err
   }
   const running = child
   // While the program runs, its running is counted toward the time in which the database's
@@ -2759,7 +2864,7 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
   const counting = setInterval(count, ERASED_COUNTED_MS)
   counting.unref()
   let stopping: Promise<void> | undefined
-  const stop = () => {
+  stop = () => {
     stopping ??= (async () => {
       clearInterval(counting)
       count()
@@ -2767,12 +2872,6 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
       lock.release()
     })()
     return stopping
-  }
-  // The lock is another's, which it comes to be only from a holder that could not be told to
-  // be alive. Two programs must not write the same data, so this one's stops.
-  lock.lost = () => {
-    say('backend: another service has taken this folder; stopping')
-    void stop()
   }
   return { ...at, adminKey: config.adminKey, stop, ended: running.ended, ...(behind ? { behind } : {}) }
 }
