@@ -1911,6 +1911,20 @@ describe('the call of the workspace that shows this page', () => {
     expect(host.querySelector('.page-call iframe, .page-call button')).toBeNull()
   })
 
+  test('answered or put away with the keyboard in it, the page’s own hands the keyboard to the button that opens the box to its agent, as a sentence that was kept does', async () => {
+    Object.assign(PAGE, { call: OWN })
+    await shown()
+    const talk = host.querySelector('.talk-btn')
+    host.querySelector<HTMLElement>('.page-call')!.focus()
+    Object.assign(PAGE, { call: null })
+    await drawnAgain()
+    expect([host.querySelector('.page-call'), document.activeElement === talk]).toEqual([null, true])
+    const away = host.querySelector<HTMLButtonElement>('.call-seen button')!
+    away.focus()
+    await act(async () => away.click())
+    expect([host.querySelector('.call-seen'), document.activeElement === talk]).toEqual([null, true])
+  })
+
   test('is said so on a screen though it is its sentence alone, and beside the page’s own', async () => {
     Object.assign(PAGE, { workspaceCall: { ...OVER, framed: false }, call: OWN })
     await shown(false)
@@ -2287,7 +2301,13 @@ describe('the page’s More, at the end of its bar', () => {
   test('a slash opens the box to type to its agent in, as over a workspace', async () => {
     await shown()
     expect(host.querySelector('.page-talk--open')).toBeNull()
-    await act(async () => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })))
+    const slash = () => act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })))
+    // Not under More while it is open, which has the keyboard
+    await act(async () => more()!.click())
+    await slash()
+    expect([host.querySelector('.ws-menu') !== null, host.querySelector('.page-talk--open')]).toEqual([true, null])
+    await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    await slash()
     expect(host.querySelector('.page-talk--open')).not.toBeNull()
   })
 })

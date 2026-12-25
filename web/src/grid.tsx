@@ -45,6 +45,7 @@ import {
   LIVE_FIRST_KEPT,
   liveFirstKept,
   type PageCardRow,
+  pageCard,
   SORTS,
   type Sort,
   seenKept,
@@ -145,20 +146,40 @@ export function useSettled(cards: readonly GridCard[], all: readonly GridCard[],
   }, [cards, sort, liveFirst, settledFor])
 }
 
-/** Puts the keys on the card that was open, once either grid is back and has it. */
+/**
+ * Puts the keys on the card that was open, once either grid is back and has it, or on the one beside
+ * it where it was archived or deleted meanwhile.
+ */
 export function useKeysBack(grid: RefObject<HTMLElement | null>, shown: readonly GridCard[]): void {
   const hasCards = shown.length > 0
+  /** The cards as they lay when they were last in sight. */
+  const lay = useRef<readonly GridCard[]>([])
   // Once, when the grid first has its cards
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   useEffect(() => {
     if (!hasCards || !wasOpen) return
     const open = wasOpen
     wasOpen = null
-    const card = shown.find((c) => isOpen(c, open))
-    // Not from a field that has them, as the search does
-    if (document.activeElement?.closest('input, textarea, select, [contenteditable="true"]')) return
-    if (card) cardEl(grid.current, card.key)?.focus({ preventScroll: true })
+    const was = lay.current.findIndex((c) => isOpen(c, open))
+    const beside = was < 0 ? [] : [...lay.current.slice(was + 1), ...lay.current.slice(0, was).reverse()]
+    const card = shown.find((c) => isOpen(c, open)) ?? beside.find((c) => shown.some((s) => s.key === c.key))
+    // Not from a field that has them, as the search does. The finder's goes with the finder, which closes as another address is gone to
+    const at = document.activeElement
+    if (at?.closest('input, textarea, select, [contenteditable="true"]') && !at.closest('.finder-overlay')) return
+    // Among what was archived, which is not of `shown`, it is found by its own name
+    const el = (card && cardEl(grid.current, card.key)) ?? cardEl(grid.current, open.workspace ? workspaceCard(open.workspace) : pageCard(open.slug ?? ''))
+    if (!el) return
+    el.focus({ preventScroll: true })
+    // Pages stays where it was left, but for a card that is out of sight there, as one that was come to by the finder can be
+    const site = el.closest('.site')
+    if (!site) return
+    const { top, bottom } = el.getBoundingClientRect()
+    const under = site.querySelector('.grid-header')?.getBoundingClientRect().bottom ?? 0
+    if (bottom <= under || top >= site.getBoundingClientRect().bottom) el.scrollIntoView?.({ block: 'nearest' })
   }, [hasCards])
+  useEffect(() => {
+    lay.current = shown
+  }, [shown])
 }
 
 /** A press on a button of a card, as far as what comes under the pointer after it goes. */
@@ -805,6 +826,20 @@ const IconBin = () => (
 const cardEl = (grid: HTMLElement | null, key: string): HTMLElement | null =>
   [...(grid?.querySelectorAll<HTMLElement>('.card-preview') ?? [])].find((el) => el.dataset.key === key) ?? null
 
+/**
+ * A card that goes by itself with the keys on it, as one that its agent deletes or that is archived
+ * on another screen, hands them to the card that comes into its place, or else to the one before
+ * it. A card goes too as the grid is hidden, under the page it opens or for another section, and that
+ * hands nothing on. Where the pointer was at it, no other card is lifted for it.
+ */
+const cardHandsOn = (el: HTMLElement | null) => () => {
+  if (!el || location.pathname !== '/') return
+  // An archived card goes as it is brought back, by a button that each of them has in sight
+  const its = el.querySelector('.card-back') ? '.card-back' : '.card-preview'
+  if (its === '.card-preview' && !el.querySelector(':focus-visible')) return
+  handsOn(el, () => (el.nextElementSibling ?? el.previousElementSibling)?.querySelector<HTMLElement>(its))()
+}
+
 /** What this browser keeps under a name, or nothing where it keeps nothing. */
 function kept(name: string): string | null {
   try {
@@ -910,8 +945,7 @@ export function Card({
   }
   const trayId = `card-actions-${c.key}`
   return (
-    // One brought back leaves the archived pages, with the keys on its button
-    <li ref={bringBack && handsOn} className={`card page-card${tray?.open ? ' is-menu-open' : ''}`} data-state={c.state}>
+    <li ref={cardHandsOn} className={`card page-card${tray?.open ? ' is-menu-open' : ''}`} data-state={c.state}>
       {/* The agent's sentence is cut to the picture's width, and told whole to a pointer that rests on it, as the name under it is. Not on the link, whose name has it already */}
       <div className="card-frame-box" title={c.sentence ?? undefined}>
         <a

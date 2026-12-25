@@ -5,6 +5,7 @@
 import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Aloud } from './aloud'
 import { AppMark } from './appmark'
+import { handsOn } from './asked'
 import { Dialog } from './dialog'
 import { Glyph } from './glyphs'
 import { used } from './used'
@@ -464,7 +465,8 @@ export function WhatsNew({ onClose: close, news: all = NEWS, owner = true }: { o
             ))}
           </span>
           {at > 0 && (
-            <button type="button" className="wn-back" onClick={() => to(at - 1)}>
+            // Gone back to the first thing, it goes with the keyboard on it, which Next beside it is then given
+            <button ref={handsOn} type="button" className="wn-back" onClick={() => to(at - 1)}>
               Back
             </button>
           )}

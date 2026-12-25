@@ -4,11 +4,12 @@
 // the bar over the page (workspace.tsx), whose menu is here too. What is typed in the seat is sent by
 // the site, never by the page.
 
-import { LIMITS, TAKES } from '@it/protocol'
+import { isApple, LIMITS, TAKES } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
-import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Aloud } from './aloud'
 import { AppMark, appChoiceName, appName } from './appmark'
+import { handsOn } from './asked'
 import {
   AttachButton,
   changeDraft,
@@ -24,7 +25,7 @@ import {
   useDropped,
 } from './attach'
 import { askTillAnswered } from './backend'
-import { type Call, CallCard, SeenCall } from './call'
+import { type Call, CallCard, type GoesOn, SeenCall } from './call'
 import { FIND_PAGE } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { composing } from './keys'
@@ -195,7 +196,7 @@ export const STOP_KEY = FIND_KEY.startsWith('⌘') ? '⌘.' : 'Ctrl .'
 export const stopTitle = (quiet: boolean): string => (quiet ? 'Stop when its machine is back' : `Stop (${STOP_KEY})`)
 
 /** Opens the finder over what is shown, as ⌘K does anywhere on the site. */
-export const openSearch = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: !/Mac|iP/.test(navigator.platform) }))
+export const openSearch = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: isApple(), ctrlKey: !isApple() }))
 
 /** The app's mark with the state's dot on its corner. */
 export function Who({ w, tone, size = 16 }: { w: Pick<Workspace, 'harness' | 'via'>; tone: Tone; size?: number }) {
@@ -323,6 +324,14 @@ export function Seat(p: SeatProps) {
   useEffect(() => {
     if (!failed) setFailureRead(false)
   }, [failed])
+  // What goes from the closed seat with the keyboard on it hands it to the same button: a call once
+  // it is answered or put away, a sentence that was kept, and Stop and Try again, which take one
+  // press. With a call gone the seat may take another look, whose button is there a moment later
+  const toOpener = useCallback(() => {
+    queueMicrotask(() => document.activeElement === document.body && opener.current?.focus())
+    return opener.current
+  }, [])
+  const goesOn = useCallback((el: HTMLElement | null) => handsOn(el, toOpener), [toOpener])
   if (p.open)
     return (
       <>
@@ -332,10 +341,33 @@ export function Seat(p: SeatProps) {
       </>
     )
   // A call that carries a small page is shown with it, which the page's own place for the seat has no room for
-  if (p.placement.placed && !p.w.call?.framed) return <SeatPlaced {...p} app={app} opener={opener} />
-  if (button)
-    return <SeatButton {...p} app={app} opener={opener} failure={failed && !failureRead ? p.line.text : null} onFailureRead={() => setFailureRead(true)} />
-  return <SeatCapsule {...p} app={app} opener={opener} />
+  const closed: SeatProps & Closed = {
+    ...p,
+    app,
+    opener,
+    toOpener,
+    goesOn,
+    onStop: () => {
+      toOpener()?.focus()
+      p.onStop()
+    },
+    onRetry:
+      p.onRetry &&
+      (() => {
+        toOpener()?.focus()
+        p.onRetry?.()
+      }),
+  }
+  if (p.placement.placed && !p.w.call?.framed) return <SeatPlaced {...closed} />
+  if (button) return <SeatButton {...closed} failure={failed && !failureRead ? p.line.text : null} onFailureRead={() => setFailureRead(true)} />
+  return <SeatCapsule {...closed} />
+}
+/** What every look of the closed seat is given: the button that opens it, and how what goes from it hands the keyboard to that button, called for or as a `ref`. */
+interface Closed {
+  app: string
+  opener: RefObject<HTMLButtonElement | null>
+  toOpener: GoesOn
+  goesOn: (el: HTMLElement | null) => () => void
 }
 
 /**
@@ -351,7 +383,7 @@ function useUnsent(p: SeatProps): boolean {
   return p.allowed.type && (draft.text.trim() !== '' || draft.files.length > 0 || draft.failed !== null)
 }
 
-function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonElement | null> }) {
+function SeatCapsule(p: SeatProps & Closed) {
   const { line } = p
   const kind = line.kind
   const kept = keptCall(p)
@@ -367,8 +399,8 @@ function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonE
       {...shielded(p.settling)}
     >
       <Shield on={p.settling} />
-      {p.w.call?.framed && <CallCard call={p.w.call} shows={p.allowed.answer} most={360} className="ws-cap-call" />}
-      {kept && <SeenCall call={kept} onPutAway={p.onPutAway} className="ws-cap-call" />}
+      {p.w.call?.framed && <CallCard call={p.w.call} shows={p.allowed.answer} most={360} className="ws-cap-call" next={p.toOpener} />}
+      {kept && <SeenCall call={kept} onPutAway={p.onPutAway} className="ws-cap-call" next={p.toOpener} />}
       <div className="ws-cap">
         <Who w={p.w} tone={p.tone} />
         {/* What is cut short here is whole in its title, as in the bar */}
@@ -501,7 +533,7 @@ function useTypingInPage(): boolean {
  * moved to another by a finger, which this browser keeps; while the person types in the page with
  * the keyboard up it steps aside, unless a call is to be answered.
  */
-function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonElement | null>; failure: string | null; onFailureRead: () => void }) {
+function SeatButton(p: SeatProps & Closed & { failure: string | null; onFailureRead: () => void }) {
   const { line, w } = p
   const typing = useTypingInPage()
   const [corner, setCorner] = useState(cornerKept)
@@ -532,7 +564,9 @@ function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
       {...shielded(p.settling)}
     >
       <Shield on={p.settling} />
-      {framed && <CallCard call={framed} shows={p.allowed.answer} most={Math.round(Math.min(360, innerHeight * 0.4))} className="ws-cap-call" />}
+      {framed && (
+        <CallCard call={framed} shows={p.allowed.answer} most={Math.round(Math.min(360, innerHeight * 0.4))} className="ws-cap-call" next={p.toOpener} />
+      )}
       {/* How it stands is what the button is described by. As it changes it is said aloud by the view, whatever the seat's look (workspace.tsx) */}
       <span className="sr-only" id={describedBy}>
         {framed ? `Needs you. ${framed.sentence}` : said}
@@ -547,6 +581,7 @@ function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
               </button>
               {(words || !w.call) && (
                 <button
+                  ref={p.goesOn}
                   type="button"
                   className="ws-rest-away"
                   aria-label="Put this away"
@@ -615,7 +650,7 @@ function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
   )
 }
 
-function SeatPlaced(p: SeatProps & { app: string; opener: RefObject<HTMLButtonElement | null> }) {
+function SeatPlaced(p: SeatProps & Closed) {
   const last = [...p.conversation].reverse().find((m) => m.who === 'agent')
   // The page gave it only so much room: a sentence that is kept stands in its head, as it did while the call was open.
   // But what went wrong since, or waits for the tab to be kept open, is said there first, and the sentence is in the open seat.
@@ -633,7 +668,7 @@ function SeatPlaced(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
             <Line text={says} />
           </b>
           {kept && (
-            <button type="button" className="ws-b ws-b--sm" title="Put this away" aria-label="Put this away" onClick={p.onPutAway}>
+            <button ref={p.goesOn} type="button" className="ws-b ws-b--sm" title="Put this away" aria-label="Put this away" onClick={p.onPutAway}>
               {I.x()}
             </button>
           )}

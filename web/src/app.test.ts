@@ -1787,6 +1787,53 @@ describe('the owner, where It has workspaces', () => {
     expect(location.pathname).toBe('/p/plan')
   })
 
+  test('on a Mac ⌘K alone opens the finder, and Control K is left to the field it is pressed in, which deletes to the end of the line with it', async () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    expect([field().parentElement!.querySelector('.grid-kbd')!.textContent, host.querySelector('.grid-kbd')!.getAttribute('aria-keyshortcuts')]).toEqual([
+      '⌘K',
+      'Meta+K',
+    ])
+    const pressed = async (how: KeyboardEventInit) => {
+      const e = new KeyboardEvent('keydown', { key: 'k', bubbles: true, cancelable: true, ...how })
+      await act(async () => {
+        field().dispatchEvent(e)
+        await tick()
+      })
+      return [e.defaultPrevented, host.querySelector('.finder-overlay') !== null]
+    }
+    expect(await pressed({ ctrlKey: true })).toEqual([false, false])
+    expect(await pressed({ metaKey: true })).toEqual([true, true])
+  })
+
+  test('the search is the last of the bar for Tab where it has a row of its own under the others, and before the bell where it is beside them', async () => {
+    cookie = CODES.ownercode00000000001!
+    const order = () =>
+      [...host.querySelectorAll('header.bar :is(.grid-search, .bell)')].map((el) => el.className.split(' ').find((c) => /^(grid-search|bell)$/.test(c)))
+    let narrow = false
+    const told = new Set<() => void>()
+    vi.stubGlobal('matchMedia', (q: string) => ({
+      get matches() {
+        return narrow && q === '(max-width: 1100px)'
+      },
+      addEventListener: (_: string, fn: () => void) => void told.add(fn),
+      removeEventListener: (_: string, fn: () => void) => void told.delete(fn),
+    }))
+    await start('/')
+    expect(order()).toEqual(['grid-search', 'bell'])
+    await typed('plan')
+    const was = field()
+    was.focus()
+    narrow = true
+    await act(async () => {
+      for (const fn of [...told]) fn()
+      await tick()
+    })
+    // It is the same field, with what was typed in it and the keyboard
+    expect([order(), field() === was, field().value, document.activeElement === was]).toEqual([['bell', 'grid-search'], true, 'plan', true])
+  })
+
   test('Ctrl K opens the finder on a keyboard laid out for other letters than Latin ones, by the key where K is, and the browser does not take it', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/')
@@ -1964,11 +2011,16 @@ describe('the owner, where It has workspaces', () => {
       await again()
       expect(said()!.querySelector('span')!.textContent).toBe('This page is archived.')
       asked.length = 0
+      said()!.querySelector('button')!.focus()
       await act(async () => {
         said()!.querySelector('button')!.click()
         await tick()
       })
       expect(asked.filter((a) => a.what === 'workspaces:unarchive').map((a) => a.args.key)).toEqual([KEY])
+      // Brought back, it goes with its button, and the keyboard goes to the workspace's name
+      watched['workspaces:get'] = open()
+      await again()
+      expect([said(), document.activeElement?.className]).toEqual([null, 'ws-title-btn'])
     })
 
     test('is drawn in the one box from before It has said what it is, which its seat is laid in, whatever comes to stand over it', async () => {
@@ -2387,6 +2439,12 @@ describe('the owner, where It has workspaces', () => {
         expect([host.querySelector('.ws-seat--open'), whole, document.activeElement === tray]).toEqual([null, 0, true])
         await keyed('Escape')
         expect(host.querySelector('.notif-panel')).toBeNull()
+        // Nor under More
+        await act(async () => host.querySelector<HTMLButtonElement>('.page-nav [aria-label="More"]')!.click())
+        await keyed('/')
+        await keyed('f')
+        expect([host.querySelector('.ws-menu') !== null, host.querySelector('.ws-seat--open'), whole]).toEqual([true, null, 0])
+        await keyed('Escape')
         await keyed('f')
         await keyed('/')
         expect([host.querySelector('.ws-seat--open') !== null, whole]).toEqual([true, 1])

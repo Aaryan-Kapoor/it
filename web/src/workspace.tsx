@@ -11,6 +11,7 @@ import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Aloud, ChangedAloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark, appName } from './appmark'
+import { handsOn } from './asked'
 import { changeDraft, draftOf, FilesSent, together } from './attach'
 import { useBack } from './back'
 import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
@@ -18,7 +19,7 @@ import { OthersNeed } from './calls'
 import { barEdge, noticesEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
 import { showWorking } from './grid'
-import { composing, openInSight } from './keys'
+import { composing, DIALOG_OR_MENU, openInSight } from './keys'
 import { ago, api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, serverNow, stopMade, useBackendTakes, useTitle } from './lib'
 import type { Listening } from './listening'
 import { escapeInBar, ownerOf } from './media'
@@ -394,7 +395,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       }
       if (typingHere || e.metaKey || e.ctrlKey || e.altKey) return
       // As over a page: what is open over the workspace has the keyboard, and nothing under it takes a letter
-      if (openInSight()) return
+      if (openInSight(DIALOG_OR_MENU)) return
       if (e.key === '/') {
         e.preventDefault()
         if (phase === 'page') setSeatOpen(true)
@@ -574,7 +575,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
         <p ref={noticesEdge} className="notice" role="status">
           <span>This {NOUN.one} is archived.</span>
           {allowed.archive && (
-            <button type="button" onClick={menu.onUnarchive}>
+            <button ref={nameNext} type="button" onClick={menu.onUnarchive}>
               Bring back
             </button>
           )}
@@ -676,6 +677,9 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     </main>
   )
 }
+
+/** Brought back, a workspace is archived no more, and the notice that said so goes with the keyboard on its button: it goes to the workspace's name. */
+const nameNext = (el: HTMLElement | null) => handsOn(el, () => document.querySelector<HTMLElement>('.ws-title-btn'))
 
 /** What is said of a stop that has not reached It yet, as a page's bar says it, short enough for the closed seat's one line. */
 const STOP_SENDING = 'Sending the stop. Keep this tab open'

@@ -1,6 +1,8 @@
 // Notifications: an agent speaking to the person outside any one page. They are stored, so
 // they survive a reload; a new one shows as a toast; all of them wait in the tray. The site's
 // own short words ("Link copied") are shown in the same place, and are kept nowhere.
+
+import { isApple } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type FocusEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { copy, IconBell, IconX } from './brand'
@@ -227,6 +229,13 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
 /** A notification's words cut to a few, to name a button that belongs to it */
 const short = (text: string) => (text.length > 60 ? `${text.slice(0, 57).trimEnd()}…` : text)
 
+/** The word on a button that takes back what was just done, and the keys that press it, as this system writes them. */
+export const UNDO = 'Undo'
+const UNDO_KEY = isApple() ? '⌘Z' : 'Ctrl Z'
+/** Whether a key is the one that takes back what was just done. It is known by where it is on a keyboard laid out for other letters than Latin ones, as the finder's is. */
+const isUndoKey = (e: KeyboardEvent): boolean =>
+  (isApple() ? e.metaKey : e.ctrlKey) && !e.shiftKey && !e.altKey && (e.key.toLowerCase() === 'z' || (e.code === 'KeyZ' && !/^[a-z]$/i.test(e.key)))
+
 /** Puts away what is shown over the screen, by Toasts while it is there. */
 let toPutAway: (() => boolean) | null = null
 /** Puts away the notifications and words shown over the screen, as Escape over a page does. Says whether there were any. */
@@ -395,6 +404,21 @@ function Stack({ notes }: { notes: Note[] | undefined }) {
     }
   }, [shownIds, own, putAway])
 
+  // Undo is there for a few seconds, and the last thing on the screen that Tab comes to: its keys
+  // press it from anywhere on the site but a field, where they take back what was typed
+  useEffect(() => {
+    const last = opened ? undefined : own.findLast((s) => s.action?.label === UNDO)
+    if (!last) return
+    const key = (e: KeyboardEvent) => {
+      if (e.defaultPrevented || !isUndoKey(e) || document.activeElement?.closest('input, textarea, select, [contenteditable="true"]')) return
+      e.preventDefault()
+      unsay(last.id)
+      last.action?.run()
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [own, opened])
+
   // The region is there while nothing is in it, so that what comes into it is said: one made with its words already in it is often not
   return (
     <div className="toasts toast-stack" aria-live="polite" data-waiting={opened || undefined}>
@@ -448,6 +472,7 @@ function Own({ s, waiting }: { s: Said; waiting: boolean }) {
         <button
           type="button"
           className="toast-btn toast-own-act"
+          {...(s.action.label === UNDO && { title: `${UNDO} (${UNDO_KEY})`, 'aria-keyshortcuts': isApple() ? 'Meta+Z' : 'Control+Z' })}
           onClick={() => {
             unsay(s.id)
             s.action?.run()

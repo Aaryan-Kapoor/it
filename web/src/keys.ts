@@ -1,6 +1,7 @@
 // What every key of the site asks before it does anything: whether something the person opened is
 // in sight, which has the keys while it is, whether the key is an input method's own, and whether
-// it is the rest of what the person was typing in a box that has just gone from under them.
+// it is the rest of what the person was typing in a box that has just gone from under them. And
+// what the keys that scroll a page scroll here, where the window never does.
 
 /**
  * Whether something is out of sight with the site's own views, which are kept as they were under a
@@ -23,6 +24,55 @@ export const DIALOG_OR_MENU = '[role="dialog"], [role="menu"]'
 export const composing = (e: KeyboardEvent | { nativeEvent: KeyboardEvent }): boolean => {
   const key = 'nativeEvent' in e ? e.nativeEvent : e
   return key.isComposing || key.keyCode === 229
+}
+
+/** What scrolls in a view of the site: the sections, under their bar, and the conversation of a workspace that has no page yet. */
+const SCROLLS = '.site, .ws-convo'
+const SCROLL_KEYS = ['PageDown', 'PageUp', ' ', 'End', 'Home', 'ArrowDown', 'ArrowUp']
+/**
+ * Has the keys that scroll a page scroll the view in sight, from the moment it opens. With the
+ * keyboard on nothing, or on a name or a view that took it only to be said, a browser scrolls the
+ * window, which has nothing to scroll here. So what does scroll is lent the keyboard for as long as
+ * such a key is held, and the browser scrolls it as it scrolls anything. After that the keyboard is
+ * where it was, since much of the site goes by its being on nothing. Where the person pressed in the
+ * view last, the browser scrolls that by itself, and Tab goes on from there: it is left to it.
+ * Answers what stops it.
+ */
+export function scrollByKeys(): () => void {
+  let pressed: Node | null = null
+  /** Gives the keyboard back from what was lent it. */
+  let back: (() => void) | null = null
+  const press = (e: PointerEvent) => {
+    pressed = e.target instanceof Node ? e.target : null
+  }
+  const key = (e: KeyboardEvent) => {
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || !SCROLL_KEYS.includes(e.key) || openInSight(DIALOG_OR_MENU)) return
+    const at = document.activeElement
+    const had = at instanceof HTMLElement && at !== document.body ? at : null
+    if (had && !had.matches('h1, main')) return
+    const view = [...document.querySelectorAll<HTMLElement>(SCROLLS)].find((el) => !outOfSight(el))
+    if (!view || view.contains(had ?? pressed)) return
+    view.tabIndex = -1
+    view.focus({ preventScroll: true })
+    back = () => {
+      back = null
+      if (document.activeElement === view) had?.isConnected ? had.focus({ preventScroll: true }) : view.blur()
+      view.removeAttribute('tabindex')
+    }
+  }
+  const over = () => back?.()
+  // After everything else of the site has had the key: an arrow goes to the first card on a paired screen
+  window.addEventListener('keydown', key)
+  window.addEventListener('keyup', over)
+  window.addEventListener('blur', over)
+  window.addEventListener('pointerdown', press, true)
+  return () => {
+    over()
+    window.removeEventListener('keydown', key)
+    window.removeEventListener('keyup', over)
+    window.removeEventListener('blur', over)
+    window.removeEventListener('pointerdown', press, true)
+  }
 }
 
 /** How long the keyboard has to rest, once a box has gone from under what was being typed, before a letter is a key of the site's again. */

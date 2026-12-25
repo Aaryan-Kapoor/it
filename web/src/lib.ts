@@ -1,6 +1,6 @@
 // Small things the whole site shares: the backend's functions, this browser's display key,
 // where a page is shown, the address bar, and how a refusal from the backend reads.
-import { ALIVE, BackendClock, CLOCK_TRIP_MS, type ClockReading, HARNESSES, TAKES } from '@it/protocol'
+import { ALIVE, BackendClock, CLOCK_TRIP_MS, type ClockReading, HARNESSES, isApple, TAKES } from '@it/protocol'
 import { ConvexError } from 'convex/values'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { appName } from './appmark'
@@ -629,9 +629,8 @@ export function Titled({ name }: { name: string }): null {
   return null
 }
 
-const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '')
 /** The keys that open the finder, as this system writes them. Named here, where nothing is waited for: menus work out their own keys from it as they are loaded. */
-export const FIND_KEY = mac ? '⌘K' : 'Ctrl K'
+export const FIND_KEY = isApple() ? '⌘K' : 'Ctrl K'
 
 // ---------- refusals ----------
 

@@ -5,6 +5,7 @@ import { type ConvexReactClient, useConvex, useMutation, useQuery } from 'convex
 import {
   Component,
   type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
   type RefObject,
   useCallback,
@@ -43,7 +44,7 @@ import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFull
 import { Go } from './go'
 import { Card as GridCard, useKeysBack, usePlaces, useSettled } from './grid'
 import { found, type PageCardRow, pageCards, SORTS, type Sort, stepFrom, type WorkspaceCardRow } from './grid-data'
-import { composing, openInSight } from './keys'
+import { composing, DIALOG_OR_MENU, openInSight } from './keys'
 import {
   agentName,
   ago,
@@ -368,16 +369,34 @@ export function NoneFound({
   children?: ReactNode
 }) {
   const typed = query.trim()
+  // The button goes with what it does, and the keyboard goes back to the search, where the person was typing. Not for a finger, for which a phone would bring its keyboard up
+  const toSearch = (e: ReactMouseEvent) => {
+    if ((e.nativeEvent as PointerEvent).pointerType !== 'touch') document.querySelector<HTMLElement>('.grid-search')?.focus()
+  }
   return (
     <li className="grid-empty">
       <p className="grid-empty-line">{noneSaid(query, filtered)}</p>
       {typed && (
         <span className="grid-empty-acts">
-          <button type="button" className="grid-empty-reset" onClick={onClear}>
+          <button
+            type="button"
+            className="grid-empty-reset"
+            onClick={(e) => {
+              toSearch(e)
+              onClear()
+            }}
+          >
             Clear search
           </button>
           {filtered ? (
-            <button type="button" className="grid-empty-reset" onClick={onAll}>
+            <button
+              type="button"
+              className="grid-empty-reset"
+              onClick={(e) => {
+                toSearch(e)
+                onAll()
+              }}
+            >
               {`Search all ${NOUN.many}`}
             </button>
           ) : (
@@ -836,7 +855,7 @@ export function PageView({
       }
       const t = e.target as HTMLElement | null
       if (e.metaKey || e.ctrlKey || e.altKey || t?.closest?.('input, textarea, select, [contenteditable="true"]')) return
-      if (openInSight()) return
+      if (openInSight(DIALOG_OR_MENU)) return
       if (e.key === '/' && mayTalk) {
         e.preventDefault()
         setTalking(true)
@@ -1021,7 +1040,11 @@ export function PageView({
       {asking}
       {/* The call its agent has open for the page, under the bar: its sentence, and its small page in a frame of its own, as its agent wrote it */}
       {over && <CallCard call={over} shows={false} elsewhere={owner ? ANSWERED_UNLOCKED : ANSWERED_ELSEWHERE} className="page-call" />}
-      {call ? <CallCard call={call} most={320} className="page-call" barSays /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} />}
+      {call ? (
+        <CallCard call={call} most={320} className="page-call" barSays next={() => talkButton.current} />
+      ) : (
+        seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} next={() => talkButton.current} />
+      )}
       {/* It is said aloud as it comes, as a workspace's seat says it, from a region that is there before it */}
       <Aloud>{over || called ? needsYouSaid({ sentence: [over?.sentence, called?.sentence].filter(Boolean).join(' ') }) : ''}</Aloud>
       <ChangedAloud of={page.id} version={page.version} title={page.title} />

@@ -124,6 +124,10 @@
   border-radius: 4px;
   cursor: pointer;
 }
+/* The name is cut where its room ends, and a ring outside it would be cut with it, so it is drawn inside */
+.ws-title-btn:focus-visible {
+  outline-offset: -2px;
+}
 /* Where the room runs out, the machine, folder and mode are cut with an ellipsis */
 .ws-where {
   min-width: 0;

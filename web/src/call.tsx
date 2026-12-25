@@ -33,6 +33,7 @@ import { useConvex, useMutation } from 'convex/react'
 import { type CSSProperties, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { Aloud } from './aloud'
+import { handsOn } from './asked'
 import { actedIn, attendance, frameSays } from './attended'
 import { askTwice, unlessAnswered } from './backend'
 import { stillTyping } from './keys'
@@ -726,6 +727,28 @@ function PutAwayButton({ onPress, still }: { onPress: () => unknown; still: bool
   )
 }
 
+/** What the keyboard goes to as something that has it goes, asked for then. */
+export type GoesOn = () => HTMLElement | null
+/**
+ * As the card of a call goes with the keyboard in it, or in its small page, the keyboard goes to
+ * `next`, or else to what the card was drawn in, and not to nothing. So it does as a sentence that
+ * was kept is put away.
+ */
+function useGoesOn(box: RefObject<HTMLElement | null>, next?: GoesOn): void {
+  const now = useRef(next)
+  now.current = next
+  useLayoutEffect(() => {
+    const el = box.current
+    return handsOn(el, () => {
+      const to = now.current?.()
+      if (to) return to
+      const holder = el?.parentElement?.closest<HTMLElement>('section, .ws-agent, main')
+      if (holder) holder.tabIndex = -1
+      return holder
+    })
+  }, [box])
+}
+
 /**
  * A call as it is shown where its page or its workspace is open: a thin head of the site's own,
  * with the call's sentence and since when, and under it the small page in its frame, as its
@@ -740,6 +763,7 @@ export function CallCard({
   most,
   className,
   barSays = false,
+  next,
 }: {
   call: Call
   shows?: boolean
@@ -748,6 +772,7 @@ export function CallCard({
   className?: string
   /** Whether it is under the bar of its page, which says aloud that the answer went as it does of anything done there: the card does not say it as well. */
   barSays?: boolean
+  next?: GoesOn
 }) {
   const now = useNow(30_000)
   const [answered, setAnswered] = useState(false)
@@ -758,16 +783,7 @@ export function CallCard({
   /** How tall its small page last said it is, which changes the card's size as it is drawn. */
   const [tall, setTall] = useState(0)
   const box = useRef<HTMLElement>(null)
-  // As the card goes, with the keyboard in it or in its small page, the keyboard goes to what the card was drawn in, and not to nothing
-  useLayoutEffect(() => {
-    const el = box.current
-    return () => {
-      const holder = el?.contains(document.activeElement) ? el.parentElement?.closest<HTMLElement>('section, main') : null
-      if (!holder) return
-      holder.tabIndex = -1
-      holder.focus({ preventScroll: true })
-    }
-  }, [])
+  useGoesOn(box, next)
   // Another call in this one's place is a new one, not yet answered
   // biome-ignore lint/correctness/useExhaustiveDependencies: the call's id is what it is reset for
   useEffect(() => setAnswered(false), [call.id])
@@ -877,9 +893,11 @@ export function useSeen(call: Call | null | undefined, owner: boolean): { kept: 
 }
 
 /** A call that was its sentence alone, which ended when the person opened this view: its sentence, in sight until it is put away. It was said aloud as the call came, and is not said again as it is kept. */
-export function SeenCall({ call, onPutAway, className }: { call: Call; onPutAway: () => void; className?: string }) {
+export function SeenCall({ call, onPutAway, className, next }: { call: Call; onPutAway: () => void; className?: string; next?: GoesOn }) {
+  const box = useRef<HTMLParagraphElement>(null)
+  useGoesOn(box, next)
   return (
-    <p className={`call-seen${className ? ` ${className}` : ''}`}>
+    <p ref={box} className={`call-seen${className ? ` ${className}` : ''}`}>
       <i className="call-dot" aria-hidden="true" />
       <span>{call.sentence}</span>
       <button type="button" className="call-away" aria-label="Put this away" title="Put this away" onClick={onPutAway}>

@@ -1099,7 +1099,18 @@ describe('the search', () => {
     expect(host.querySelector('.grid-empty-line')!.textContent).toBe('Nothing in this filter matches “lisbon”')
     const buttons = [...host.querySelectorAll<HTMLButtonElement>('.grid-empty button')]
     expect(buttons.map((b) => b.textContent)).toEqual(['Clear search', 'Search all pages'])
+    // Each goes as it is pressed, and the keyboard goes back to the search over the grid
+    const search = document.body.appendChild(document.createElement('input'))
+    search.className = 'grid-search'
+    buttons[0]!.focus()
+    await click(buttons[0]!)
+    expect([queries.splice(0), document.activeElement === search]).toEqual([[''], true])
+    query = 'lisbon'
+    await draw()
+    buttons[1]!.focus()
     await click(buttons[1]!)
+    expect(document.activeElement).toBe(search)
+    search.remove()
     // The words stay, and are looked for in every page
     expect(queries).toEqual([])
     expect(filter('All').getAttribute('aria-pressed')).toBe('true')
@@ -1184,16 +1195,95 @@ describe('the keys', () => {
     expect(document.activeElement).toBe(card('Three days in Lisbon'))
   })
 
-  test('back from an opened page with the keys in a field, they stay there', async () => {
+  test('back from an opened page with the keys in a field, they stay there, but for the finder’s, which closes as the page is left', async () => {
     const { noteOpen } = await import('./grid')
-    const search = document.body.appendChild(document.createElement('input'))
+    const over = document.body.appendChild(document.createElement('div'))
+    const search = over.appendChild(document.createElement('input'))
     try {
       search.focus()
       noteOpen({ slug: 'outage' })
       await draw()
       expect(document.activeElement).toBe(search)
+      act(() => root.unmount())
+      host.remove()
+      over.className = 'finder-overlay'
+      noteOpen({ slug: 'outage' })
+      await draw()
+      expect(document.activeElement).toBe(card('Outage note to customers'))
     } finally {
-      search.remove()
+      over.remove()
+    }
+  })
+
+  test('back from a page or a workspace that was deleted or archived while it was open, the keys are on the card that came into its place, or else on the one before it', async () => {
+    const { noteOpen } = await import('./grid')
+    await draw()
+    const order = names()
+    const slugOf = (title: string) => PAGES.find((p) => p.title === title)!.slug
+    await goTo(`/p/${slugOf('Outage note to customers')}`)
+    noteOpen({ slug: slugOf('Outage note to customers') })
+    data['artifacts:list'] = PAGES.filter((p) => p.title !== 'Outage note to customers')
+    await goTo('/')
+    expect(titleOf(document.activeElement!)?.textContent).toBe(order[order.indexOf('Outage note to customers') + 1])
+    // The last of them, a workspace, which the grid may still have a card for as it comes back
+    const last = (data['workspaces:list'] as { key: string; title: string }[]).find((w) => w.title === order.at(-1))!
+    // Opened with the keys, which the browser tells from a pointer by what was pressed last
+    card(last.title).focus()
+    await key(card(last.title), 'Enter')
+    await goTo(`/w/${last.key}`)
+    noteOpen({ workspace: last.key })
+    data['workspaces:list'] = (data['workspaces:list'] as { key: string }[]).filter((w) => w.key !== last.key)
+    await goTo('/')
+    expect(names()).not.toContain(last.title)
+    expect(titleOf(document.activeElement!)?.textContent).toBe(names().at(-1))
+  })
+
+  test('a card that goes with the keys on it, as one deleted on another screen, hands them to the one that comes into its place, and one that goes under the pointer to none', async () => {
+    await draw()
+    const next = names()[names().indexOf('Outage note to customers') + 1]!
+    const last = names().at(-1)!
+    // Under a pointer first, for which no other card is lifted
+    document.body.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))
+    document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+    card(last).focus()
+    const all = data['workspaces:list'] as { title: string }[]
+    data['workspaces:list'] = all.filter((w) => w.title !== last)
+    await draw()
+    expect([names().includes(last), document.activeElement]).toEqual([false, document.body])
+    data['workspaces:list'] = all
+    await draw()
+    await key(document.body, 'Tab')
+    card('Outage note to customers').focus()
+    data['artifacts:list'] = PAGES.filter((p) => p.title !== 'Outage note to customers')
+    await draw()
+    expect(titleOf(document.activeElement!)?.textContent).toBe(next)
+    // From there the arrows go on
+    const lie = laidOut()
+    await key(document.activeElement!, 'ArrowLeft')
+    expect(document.activeElement).toBe(lie[lie.findIndex((c) => titleOf(c)?.textContent === next) - 1])
+  })
+
+  test('back from a page whose card is out of sight, as one come to by the finder, Pages is scrolled to it, and stays where it was left for one in sight', async () => {
+    const { noteOpen } = await import('./grid')
+    await draw()
+    host.className = 'site'
+    host.getBoundingClientRect = () => ({ top: 0, bottom: 800 }) as DOMRect
+    const outage = card('Outage note to customers')
+    let to: unknown[] = []
+    outage.scrollIntoView = (how) => void to.push(how)
+    for (const [top, brought] of [
+      [300, 0],
+      // In sight in part, where it was left so
+      [700, 0],
+      [1927, 1],
+      [-600, 1],
+    ] as const) {
+      to = []
+      outage.getBoundingClientRect = () => ({ top, bottom: top + 250 }) as DOMRect
+      await goTo('/p/outage')
+      noteOpen({ slug: 'outage' })
+      await goTo('/')
+      expect([document.activeElement === outage, to.length]).toEqual([true, brought])
     }
   })
 })
@@ -1678,6 +1768,20 @@ describe('the archived pages', () => {
     query = ''
     await draw()
     expect([names().length, asks.size]).toEqual([2, 3])
+  })
+
+  test('have the keys back on the one that was opened, as every other card does', async () => {
+    const { noteOpen } = await import('./grid')
+    twoPages()
+    await draw()
+    await click(filter('Archived'))
+    const link = card(names()[1]!)
+    link.focus()
+    await goTo(link.getAttribute('href')!)
+    noteOpen({ workspace: link.dataset.key!.slice(2) })
+    link.blur()
+    await goTo('/')
+    expect(document.activeElement).toBe(card(names()[1]!))
   })
 
   test('take the arrows as every other card does', async () => {

@@ -498,6 +498,35 @@ describe('the frame of a call', () => {
 })
 
 describe('a call as it is shown', () => {
+  test('hands the keyboard on as it goes: to what it is told, or else to what it was drawn in, and never to nothing', async () => {
+    const { CallCard, SeenCall } = await import('./call')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    const plain = { ...CALL, framed: false }
+    const drawn = (what: unknown) =>
+      act(async () =>
+        root.render(
+          createElement('main', null, createElement('button', { type: 'button' }, 'Open'), createElement('div', { className: 'ws-agent' }, what as never)),
+        ),
+      )
+    const open = () => host.querySelector('button')
+    for (const [card, at] of [
+      [CallCard, '.call'],
+      [SeenCall, '.call-seen button'],
+    ] as const)
+      for (const next of [undefined, open]) {
+        await drawn(createElement(card as never, { call: plain, onPutAway: () => {}, next } as never))
+        host.querySelector<HTMLElement>(at)!.focus()
+        await drawn(null)
+        expect(document.activeElement).toBe(next ? open() : host.querySelector('.ws-agent'))
+      }
+    // Where the keyboard is elsewhere it stays there
+    await drawn(createElement(CallCard, { call: plain } as never))
+    open()!.focus()
+    await drawn(null)
+    expect(document.activeElement).toBe(open())
+  })
+
   test('takes no press when it has only just come onto the screen, or just taken another’s place, and says Sent once it is answered', async () => {
     const { CallCard, CALL_STILL_MS } = await import('./call')
     host = document.body.appendChild(document.createElement('div'))

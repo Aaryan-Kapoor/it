@@ -245,8 +245,11 @@ button {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
-/* A name takes the keyboard only to be said, and to have the keys go on from it */
-h1:focus-visible {
+/* A name takes the keyboard only to be said, and to have the keys go on from it, and what scrolls only while a key scrolls it (keys.ts). A workspace's agent, before it has a page, takes it from a call that has gone */
+h1:focus-visible,
+.site:focus-visible,
+.ws-convo:focus-visible,
+.ws-agent:focus-visible {
   outline: none;
 }
 /* The ring follows what it is round, and words that have no corners of their own are given these.

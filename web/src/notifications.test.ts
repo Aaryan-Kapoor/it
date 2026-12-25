@@ -847,6 +847,39 @@ describe('a notice over the screen', () => {
     }
   })
 
+  test('Ctrl Z does the Undo that is there last, from anywhere on the site but a field and what is open over it, and nothing where there is none', async () => {
+    const { say } = await import('./notifications')
+    await toasts()
+    const field = document.body.appendChild(document.createElement('input'))
+    const pressed = async (more: KeyboardEventInit = { ctrlKey: true }) => {
+      const e = new KeyboardEvent('keydown', { key: 'z', bubbles: true, cancelable: true, ...more })
+      await act(async () => void document.activeElement!.dispatchEvent(e))
+      return e.defaultPrevented
+    }
+    const undone: string[] = []
+    const archive = (name: string) => act(async () => say(`Archived “${name}”.`, 'info', { label: 'Undo', run: () => void undone.push(name) }))
+    try {
+      expect(await pressed()).toBe(false)
+      await archive('Plan')
+      await archive('Notes')
+      const undo = host.querySelector('.toast-own-act')!
+      expect([undo.textContent, undo.getAttribute('title'), undo.getAttribute('aria-keyshortcuts')]).toEqual(['Undo', 'Undo (Ctrl Z)', 'Control+Z'])
+      field.focus()
+      expect(await pressed()).toBe(false)
+      field.blur()
+      expect([await pressed({}), await pressed({ ctrlKey: true, shiftKey: true })]).toEqual([false, false])
+      expect(undone).toEqual([])
+      expect([await pressed(), undone]).toEqual([true, ['Notes']])
+      expect([await pressed(), undone]).toEqual([true, ['Notes', 'Plan']])
+      expect([await pressed(), host.querySelector('.toast-own-act')]).toEqual([false, null])
+      // What has something else to do about it is not undone
+      await act(async () => say('Gone.', 'info', { label: 'Copy what you typed', run: () => void undone.push('copy') }))
+      expect([await pressed(), undone.length]).toEqual([false, 2])
+    } finally {
+      field.remove()
+    }
+  })
+
   test('the site’s own words with something to do stay while the keys or the pointer are on them', async () => {
     const { say } = await import('./notifications')
     await toasts()
