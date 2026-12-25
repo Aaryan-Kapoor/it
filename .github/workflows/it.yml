@@ -410,9 +410,9 @@ jobs:
       - name: The service runs at the usual priority, and the browser for pictures out of the way, under Bun
         if: runner.os == 'Windows'
         run: bun test ./packages/cli/priority.test.ts
-      - name: A reopened run on Windows says how it went, under Bun
+      - name: A reopened run on Windows says how it went, and a file made once can be replaced, under Bun
         if: runner.os == 'Windows'
-        run: npm ci && npm run generate && bun test ./packages/cli/wake-windows.test.ts
+        run: npm ci && npm run generate && bun test ./packages/cli/wake-windows.test.ts ./packages/cli/two-names.test.ts
       - name: What the standalone program asks Windows itself, under Bun
         if: runner.os == 'Windows'
         run: bun test ./packages/cli/win32.test.ts

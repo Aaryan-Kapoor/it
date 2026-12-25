@@ -2151,16 +2151,25 @@ interface Child {
 const EARLIER_KEPT_S = 3600
 
 /**
- * What the program is started with around it: what the service itself has, but for two things.
+ * How long one of the backend's functions may run, in seconds, before the program ends it. Left
+ * to itself that is one second by the clock on the wall, which a machine that is busy with other
+ * things can take over a function that is quick anywhere else. Where that function is one the
+ * site shows its screen from, the person then sees "Something went wrong" in its place.
+ */
+const FUNCTION_MOST_S = 5
+
+/**
+ * What the program is started with around it: what the service itself has, but for three things.
  * Nothing in it names a proxy. The program asks nothing off this machine: it asks itself for
  * its own keys, to check a token with, and it asks the door with what it has signed, and told
- * of a proxy it would send both there. And it says how long earlier versions are kept, and
- * the notes of the jobs that have run.
+ * of a proxy it would send both there. It says how long earlier versions are kept, and the
+ * notes of the jobs that have run. And it says how long a function may run.
  */
 const surroundings = (): NodeJS.ProcessEnv => ({
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(https?|all|no)_proxy$/i.test(name))),
   DOCUMENT_RETENTION_DELAY: String(EARLIER_KEPT_S),
   SCHEDULED_JOB_RETENTION: String(EARLIER_KEPT_S),
+  DATABASE_UDF_USER_TIMEOUT_SECONDS: String(FUNCTION_MOST_S),
 })
 
 function launch(file: string, config: ServiceConfig): Child {
