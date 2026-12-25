@@ -208,7 +208,16 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
                 title="Favourite"
                 aria-label={`Favourite: ${x.name}`}
                 aria-pressed={isFavourite(c.starred, x)}
-                onClick={() => c.star(x)}
+                onClick={(e) => {
+                  // Taken off among the favourites, its row goes, with the keyboard on it: that goes on to the next
+                  // one's star, or the one before's, or the menu, and is not left nowhere, where Escape is the composer's
+                  if (view === FAVOURITES && !typed) {
+                    const row = e.currentTarget.parentElement
+                    const next = (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector<HTMLElement>('.pop-star')
+                    ;(next ?? row?.closest<HTMLElement>('.pop'))?.focus()
+                  }
+                  c.star(x)
+                }}
               >
                 <Glyph name="star" size={17} />
               </button>

@@ -874,6 +874,21 @@ describe('the model', () => {
     expect(rows().map((r) => r.textContent)).toEqual(['GPT-6.2-Sol'])
   })
 
+  test('a favourite taken off among the favourites takes its row and leaves the keyboard in the menu, which Escape closes and not the composer', async () => {
+    localStorage.setItem('it.start.favourites', JSON.stringify(['claude-code:opus']))
+    await shown()
+    await open()
+    await click(control('model'))
+    await click(side('Favourites'))
+    const star = pop()!.querySelector('.pop-star') as HTMLElement
+    star.focus()
+    await click(star)
+    expect(rows()).toHaveLength(0)
+    expect(pop()!.contains(document.activeElement)).toBe(true)
+    await key(document.activeElement!, 'Escape')
+    expect([pop(), composer() !== null]).toEqual([null, true])
+  })
+
   test('where the app chosen last is switched off for It on its machine, it says that another starts instead, and the menu says the app is off', async () => {
     localStorage.setItem('it.start.choices', JSON.stringify({ app: { m1: 'codex' } }))
     await shown([{ ...machine, wanted: ['claude-code', 'pi', 'hermes'] }])
