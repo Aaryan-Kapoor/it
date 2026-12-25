@@ -20,7 +20,6 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
-  renameSync,
   rmdirSync,
   rmSync,
   statSync,
@@ -259,9 +258,12 @@ export async function fetchProgram(
     await unpack(pieces, path.basename(file), part)
     // The program is the person's alone, to run as well as to read, whatever the file was made as
     chmodSync(part, 0o700)
-    renameSync(part, file)
+    rename(part, file)
   } finally {
-    rmSync(part, { force: true })
+    // Windows may refuse this as well, which is not to hide why the program was not put in place
+    try {
+      rmSync(part, { force: true })
+    } catch {}
   }
 }
 
