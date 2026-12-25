@@ -13,7 +13,7 @@ import { type Act, handsOn, useAct, useChosen } from './asked'
 import { askNow, askTillAnswered } from './backend'
 import { useChoices } from './composer-choices'
 import { keepStay, stayKept } from './composer-data'
-import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, NoAppSaid } from './composer-menus'
+import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, NoAppSaid, opens } from './composer-menus'
 import { breakable, Copyable, Dialog, useAsk, useTaking, Why } from './dialog'
 import { Glyph } from './glyphs'
 import { byCardName, keepLiveFirst, liveFirstNow } from './grid-data'
@@ -674,7 +674,7 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
           anchors.current[name] = el
         }}
         data-menu={name}
-        aria-haspopup="menu"
+        aria-haspopup={opens(name)}
         aria-expanded={menu === name}
         aria-labelledby={`${named}${name}-kind ${named}${name}`}
         data-lit={more.lit ? '' : undefined}

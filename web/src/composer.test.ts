@@ -745,6 +745,14 @@ describe('the model', () => {
     expect(row('Claude Code’s default').getAttribute('aria-checked')).toBe('true')
     expect([...pop()!.querySelectorAll('.pop-seg button')].map((b) => b.textContent)).toEqual(['Low', 'High', 'Max'])
     expect(pop()!.querySelectorAll('.pop-star')).toHaveLength(3)
+    // With a field and buttons in it, it is a dialog to a screen reader and not a menu, whose models are one choice, and is the composer's own
+    expect([pop()!.getAttribute('role'), control('model')!.getAttribute('aria-haspopup'), composer()!.getAttribute('aria-owns')]).toEqual([
+      'dialog',
+      'dialog',
+      pop()!.id,
+    ])
+    expect(rows().every((r) => r.getAttribute('role') === 'radio' && r.closest('[role="radiogroup"]'))).toBe(true)
+    expect(pop()!.querySelector('[role^="menuitem"]')).toBeNull()
   })
 
   test('the arrows change the effort from anywhere in the menu, and the new one is said aloud', async () => {

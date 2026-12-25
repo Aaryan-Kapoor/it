@@ -28,6 +28,8 @@ import { effortLabel, looksLikePath, type ScreenRow, wholePathLike } from './sta
 
 /** A menu of the composer, by what it chooses. */
 export type MenuName = 'model' | 'asks' | 'machine' | 'folder' | 'show' | 'plus'
+/** What a control says that it opens: the menus with a field in them are dialogs. */
+export const opens = (name: MenuName): 'dialog' | 'menu' => (name === 'model' || name === 'folder' ? 'dialog' : 'menu')
 
 interface MenuProps {
   c: Choices
@@ -152,7 +154,7 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
     c.chooseEffort(next)
   }
   return (
-    <Pop anchor={anchor} below={below} label="Model" className="pop--model" describedBy={said ? why : undefined} onClose={onClose} onKey={turn}>
+    <Pop anchor={anchor} below={below} label="Model" dialog className="pop--model" describedBy={said ? why : undefined} onClose={onClose} onKey={turn}>
       <div className="pop-side">
         {side(
           FAVOURITES,
@@ -194,11 +196,12 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
             }}
           />
         </label>
-        <div className="pop-list">
+        <div className="pop-list" role="radiogroup" aria-label="Model">
           {rows.length === 0 && <p className="pop-none">{typed ? 'No match' : view === FAVOURITES ? 'None yet' : ''}</p>}
           {rows.map((x) => (
             <div key={`${x.harness}:${x.id}`} className="pop-mrow">
-              <button type="button" className="pop-row" data-row="" role="menuitemradio" aria-checked={chosen(x)} onClick={() => choose(x)}>
+              {/* biome-ignore lint/a11y/useSemanticElements: a press chooses it and closes the menu, where a radio of the browser's would choose each as the arrows pass it */}
+              <button type="button" className="pop-row" data-row="" role="radio" aria-checked={chosen(x)} onClick={() => choose(x)}>
                 <span className="pop-tick">{chosen(x) && <Glyph name="check" size={16} />}</span>
                 {marked && <AppBox harness={x.harness} />}
                 <span className="pop-name">{x.name}</span>
@@ -330,7 +333,7 @@ export function FolderMenu({ c, anchor, below, onClose }: MenuProps) {
     run: () => choose(p),
   }))
   return (
-    <Pop anchor={anchor} below={below} label="Folder" describedBy={hint} onClose={onClose}>
+    <Pop anchor={anchor} below={below} label="Folder" dialog describedBy={hint} onClose={onClose}>
       <input
         className="pop-field pop-mono"
         type="text"
@@ -351,7 +354,9 @@ export function FolderMenu({ c, anchor, below, onClose }: MenuProps) {
         }}
       />
       <MenuSaid id={hint} text={said} />
-      <PopRows rows={rows} />
+      <div role="radiogroup" aria-label="Folder">
+        <PopRows rows={rows} inDialog />
+      </div>
     </Pop>
   )
 }

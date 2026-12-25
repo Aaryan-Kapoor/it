@@ -17,11 +17,24 @@ import { Aloud } from './aloud'
 import { isPasted, type Picked, Thumb, tooLongSaid, type useAttach } from './attach'
 import type { Choices } from './composer-choices'
 import { folderShort, screenChoices, startBlocked, startsInstead } from './composer-data'
-import { AsksMenu, askGlyph, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, NoAppSaid, PlusMenu, ShowMenu } from './composer-menus'
+import {
+  AsksMenu,
+  askGlyph,
+  FolderMenu,
+  MachineMenu,
+  type MenuName,
+  ModelMenu,
+  ModelSaid,
+  machineSaid,
+  NoAppSaid,
+  opens,
+  PlusMenu,
+  ShowMenu,
+} from './composer-menus'
 import { Glyph } from './glyphs'
 import { composing } from './keys'
 import { displayKey, type Id, navigate, refusal, useBackendTakes, whenLetGo } from './lib'
-import { usePhone } from './pop'
+import { POP_ID, usePhone } from './pop'
 import { appChoices, newClientId, type ScreenRow, startRefusal } from './start-data'
 import { type StartGoing, startWith } from './startfiles'
 import { used } from './used'
@@ -334,7 +347,7 @@ export function Composer({
           anchors.current[name] = el
         }}
         data-menu={name}
-        aria-haspopup="menu"
+        aria-haspopup={opens(name)}
         aria-expanded={menu === name}
         title={name === 'plus' ? label : undefined}
         aria-label={name === 'plus' ? label : undefined}
@@ -366,6 +379,8 @@ export function Composer({
       role="dialog"
       aria-modal="true"
       aria-label="Make something new"
+      // Its menus are drawn outside it, and nothing outside it is there to a screen reader but what it says is its own
+      aria-owns={menu ? POP_ID : undefined}
       data-big={big ? '' : undefined}
       data-files={takesFiles && att.files.length ? '' : undefined}
       data-busy={busy ? '' : undefined}
