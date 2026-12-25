@@ -303,7 +303,7 @@ On a Windows machine that joined an It, a background service that finds another 
 
 ## A warning about Tailscale Funnel
 
-Tailscale Funnel opens a port of the machine to the whole internet, and It warns of one that forwards to It's ports on the network page, in `it network` and in `it status`, beside what they say of the network. [Network and privacy](network-and-privacy.md#tailscale-funnel) says which Funnels It sees.
+Tailscale Funnel opens a port of the machine to the whole internet, and It warns of one that forwards to It's ports under Displays, in "Network", in `it network` and in `it status`, beside what they say of the network. [Network and privacy](network-and-privacy.md#tailscale-funnel) says which Funnels It sees.
 
 - **"Tailscale Funnel makes It public, even with the network off."** A Funnel forwards from the internet to It, and It's network setting does not close it. `tailscale funnel status` lists each Funnel and where it forwards. Turn off the one on It's ports with the command for its kind, such as `tailscale funnel --https=443 off`, using the port the status names. It never changes a Funnel itself.
 - **"It could not check Tailscale Funnel."** Tailscale is on the machine, and its command could not be run, did not answer within a moment, or said something It cannot read. Check that `tailscale funnel status` works for the user It runs as. Where Tailscale's command says its daemon is not running, and the system shows no daemon either, It takes that for no Funnel, and says nothing. Where the command says so and the daemon's socket or service is there, as when the system keeps the daemon's process from your user, It cannot tell, and says so.
