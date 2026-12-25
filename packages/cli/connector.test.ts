@@ -1253,6 +1253,8 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     await start()
     const report = { harness: 'pi', session: 'session-one', instance: 'loaded-one', addon: { api: 2, version: 'other-build', delivery: true, idle: true } }
     offered({ ...click(1), session: { harness: 'pi', id: 'session-one' } })
+    // An add-on that asks while a pass is under way is answered at once with what is there by then
+    await settled()
     expect(await local('/clicks', { method: 'POST', body: report })).toMatchObject({ ok: false, clicks: [], runtime: { state: 'incompatible' } })
     const health = await local<{ addons: Record<string, { detail: string }> }>('/health')
     expect(health?.addons.pi?.detail).toMatch(/restart the app/)
@@ -1267,8 +1269,14 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     await start()
     const report = { harness: 'pi', session: 'session-one', instance: 'loaded-one', addon: { api: 1, version: 'earlier-build', delivery: true, idle: true } }
     offered({ ...click(1), session: { harness: 'pi', id: 'session-one' } })
-    const first = await local<{ clicks: { id: string }[]; runtime?: unknown }>('/clicks', { method: 'POST', body: report })
-    expect(first?.clicks.map((c) => c.id)).toEqual(['click-1'])
+    // Asked again until it is there, as an add-on asks every second: where a pass is under way, as one is once the
+    // person's choice is heard, it is answered at once with what is there by then
+    let given: string[] = []
+    await until(async () => {
+      given = ((await local<{ clicks: { id: string }[] }>('/clicks', { method: 'POST', body: report }))?.clicks ?? []).map((c) => c.id)
+      return given.length > 0
+    })
+    expect(given).toEqual(['click-1'])
     const health = await local<{ sessions: string[]; addons: Record<string, { state: string; outdated?: boolean; detail: string }> }>('/health')
     expect(health?.sessions).toEqual(['pi:session-one'])
     expect(health?.addons.pi).toMatchObject({ state: 'active', outdated: true })
@@ -3985,6 +3993,9 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
         }),
       ),
     )
+    // The pass that the click begins is over before the add-on asks: its asking is then what begins the next
+    offered({ ...click(8), session: { harness: 'pi', id: 'thread-8' } })
+    await settled()
     const write = files.writePrivateAsync
     let resume = () => {}
     const blocked = new Promise<void>((resolve) => {
@@ -3997,7 +4008,6 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
       await write(...args)
     })
     try {
-      offered({ ...click(8), session: { harness: 'pi', id: 'thread-8' } })
       let answered = false
       const asking = local<{ clicks: unknown[] }>('/clicks?harness=pi&session=thread-8').finally(() => {
         answered = true
@@ -4970,6 +4980,7 @@ describe.skipIf(process.platform === 'win32')('an agent app that is not connecte
     offered(click('pi', 20))
     await until(() => called('delivery:claim').includes('click-20'))
     offered(click('pi', 20), click('pi', 21))
+    await settled()
     let answerClaim: (ids: string[]) => void = () => {}
     stand.answer = (name) => (name === 'delivery:claim' ? new Promise<string[]>((r) => (answerClaim = r)) : undefined)
     // The second conversation is heard from, and the first one's add-on asks: answering it begins
@@ -5197,6 +5208,8 @@ describe.skipIf(process.platform === 'win32')('a click claimed for an add-on tha
   }, 30_000)
 
   test('an add-on that went away while its asking was being answered is counted as given nothing: the click claimed for it meanwhile is not written down as handed over, and is handed to it when it asks again', async () => {
+    // No pass but those the click and the askings begin
+    standIn()
     const info = await start()
     const session = { harness: 'pi', id: 'conversation-1' }
     const click = { id: 'click-1', artifact: 'plan', title: 'A page', name: 'approve', payload: '{}', at: Date.now() - 1000, attended: true, session }
@@ -5211,6 +5224,7 @@ describe.skipIf(process.platform === 'win32')('a click claimed for an add-on tha
         .map((line) => line.event)
     // The click is there before its conversation is heard from, so nothing is done with it yet
     stand.watching.get('delivery:inboxPage')!([click])
+    await settled()
     let answerClaim: (ids: string[]) => void = () => {}
     stand.answer = (name) => (name === 'delivery:claim' ? new Promise<string[]>((r) => (answerClaim = r)) : undefined)
     // The add-on asks, by the bytes, on a connection of its own, and its asking is what has the click claimed for it
@@ -7023,7 +7037,9 @@ describe.skipIf(process.platform === 'win32')('a click for a Codex conversation,
       await retry(600)
       stand.t3.asked.at(-1)!.answer('t3-thread-c')
       await settled()
+      // The pass it begins sees it before `advance` takes it out of what is offered
       offered({ ...click(3), id: 'after-recovery' })
+      await settled()
       await advance(10)
       await until(() => stand.t3.sent.length === 1)
       expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
