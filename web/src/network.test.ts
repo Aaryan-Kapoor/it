@@ -181,7 +181,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
   })
 
   test('with the network on, the owner is given the machine’s address on the network to open on the other screen, a QR code of it, and the code in letters', async () => {
-    watched['network:get'] = { on: true, addresses: [LAN] }
+    watched['network:get'] = { on: true, addresses: [LAN], canTailnet: true }
     await displays()
     // Nothing is asked of the backend until the person asks for it
     expect(calls).toEqual([])
@@ -201,6 +201,27 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(text('.pair-phone')).toBe(
       'Anyone on this network can open It’s pairing screen, and on shared Wi-Fi, such as a venue’s, that is everyone there. Shared Wi-Fi also often keeps devices from reaching each other, and then the address does not open at all. For a phone, choose “My tailnet only”.',
     )
+  })
+
+  test('where the tailnet cannot be chosen, a person adding a phone is told what it takes, and where It answers the internet too, that others there can open the pairing screen', async () => {
+    watched['network:get'] = { on: true, addresses: [LAN], canTailnet: false }
+    await displays()
+    await press('Add a display')
+    expect(text('.pair-phone')).toMatch(/For a phone, set up Tailscale on the machine It runs on and on the phone\. “My tailnet only” can then be chosen\.$/)
+    await networkIs({ on: true, addresses: [LAN], internet: true, canTailnet: true } as never)
+    expect(text('.pair-phone')).toMatch(/^Anyone who can reach the machine It runs on, over the internet too, can open It’s pairing screen\./)
+    expect(text('.pair-phone')).not.toContain('on this network')
+  })
+
+  test('the Displays page counts the other addresses there are, one or several', async () => {
+    const line = () => [...document.querySelectorAll('.panel-said')].map((p) => p.textContent).find((t) => t?.startsWith('Another device opens It at'))
+    watched['network:get'] = { on: true, tailnet: false, canTailnet: false, addresses: [LAN] }
+    await displays()
+    expect(line()).toBe(`Another device opens It at ${LAN}.`)
+    await networkIs({ on: true, tailnet: false, canTailnet: false, addresses: [LAN, WIRE] } as never)
+    expect(line()).toBe(`Another device opens It at ${LAN}, or at one more that “Add a display” lists.`)
+    await networkIs({ on: true, tailnet: false, canTailnet: false, addresses: [LAN, WIRE, SIX] } as never)
+    expect(line()).toBe(`Another device opens It at ${LAN}, or at one of 2 more that “Add a display” lists.`)
   })
 
   test('kept to the tailnet, the pairing screen says nothing of who else is on the network, since nobody else can open it', async () => {

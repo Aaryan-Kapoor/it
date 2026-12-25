@@ -403,6 +403,7 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
 function Network() {
   const net = useNetwork()
   if (!net.offered) return null
+  const others = net.addresses.length - 1
   return (
     <section>
       <div className="section-head">
@@ -413,7 +414,7 @@ function Network() {
         {net.addresses.length > 0 && (
           <p className="panel-said">
             Another device opens It at <span className="mono">{net.addresses[0]}</span>
-            {net.addresses.length > 1 ? `, or at one of ${net.addresses.length - 1} more that “Add a display” lists.` : '.'}
+            {others > 0 ? `, or at ${others > 1 ? `one of ${others} more` : 'one more'} that “Add a display” lists.` : '.'}
           </p>
         )}
         <PhoneNote className="panel-said" />
