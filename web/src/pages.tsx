@@ -844,6 +844,7 @@ export function PageView({
   // was open, and is pinned and archived with its workspace
   const allowed = { ...allowedFor(owner ? 'owner' : 'screen'), ...(face ? { pin: false, archive: false } : {}) }
   const menu: MenuProps = {
+  const about = [agentName(page.agent), page.machine, ago(page.updatedAt, now)]
     w: {
       title: page.title,
       face: { slug, title: page.title, version: page.version ?? 0 },
@@ -871,7 +872,14 @@ export function PageView({
     system: null,
     conversation: null,
   }
-  // On a phone, where the name needs the room, More holds the lock, Copy link and Fullscreen. A display
+    about,
+  // How the agent of the workspace that shows this page stands, as the card says it. With no seat over
+  // the page to say it, one that broke looked as if all were well. A call is said under the bar, and
+  // on the card in the place of all but a failure
+  const facts = itself ? (page as { workspaceStands?: Omit<Parameters<typeof standsSaidOver>[0], 'machine'> | null }).workspaceStands : null
+  const standsNow = facts ? standsSaidOver({ ...facts, machine: { id: '', name: page.machine } }, heardBy(now)) : null
+  const stands = standsNow && (standsNow.failed || !(over || call)) ? standsNow : null
+  // On a phone, where the name needs the room, More holds the lock, Copy link and Fullscreen, and says what is beside the name elsewhere. A display
   // locked to the page has no More, whose other rows lead away from it, and keeps them in the bar
   const inMore = phone && !lockedHere
   return (
@@ -889,7 +897,7 @@ export function PageView({
             <h1 ref={headed} className="page-title page-nav-title" title={title}>
               {title}
             </h1>
-            <BarMeta parts={[agentName(page.agent), page.machine, ago(page.updatedAt, now)]} />
+            <BarMeta parts={about} />
           </div>
           {/* What became of what was done on the page is said aloud too, to whoever cannot see it change */}
           <span ref={wholeSaid} className="page-nav-said" role="status">

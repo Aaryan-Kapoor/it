@@ -487,6 +487,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   }
 
   const rename = (title: string) => giveName(controls.rename, w.key, title, w.title)
+  const about = [app, w.machine.name, ago(w.updatedAt, now)]
   const menu: MenuProps = {
     w,
     path: `/w/${w.key}`,
@@ -517,6 +518,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     display: display ? { id: display.id, lockedTo: display.lockedTo ?? null } : null,
     system: machine?.system ?? null,
     conversation: conversationId,
+    about,
   }
 
   // The bar a page has, with the same things in the same places, and More after them for what is the
@@ -531,7 +533,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       <div className="page-nav-mid">
         <div className="page-nav-titlewrap">
           <Title w={w} allowed={allowed} renaming={renaming} setRenaming={setRenaming} onRename={rename} />
-          <BarMeta parts={[app, w.machine.name, ago(w.updatedAt, now)]} />
+          <BarMeta parts={about} />
         </div>
         <span ref={wholeSaid} className="page-nav-said" role="status">
           {page && (

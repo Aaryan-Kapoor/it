@@ -1112,6 +1112,20 @@
   right: 0;
   font-family: var(--font);
 }
+/* What the bar says beside the name, in a window too narrow for it there (`.page-nav-meta` in styles.css), on the left edge of the rows under it */
+.ws-menu-about {
+  display: none;
+  padding: 6px 10px 8px;
+  font-size: var(--t-sm);
+  line-height: 1.5;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
+}
+@media (max-width: 760px) {
+  .ws-menu-about {
+    display: block;
+  }
+}
 .ws-mi {
   display: grid;
   grid-template-columns: 18px minmax(0, 1fr) auto;

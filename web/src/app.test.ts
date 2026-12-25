@@ -2066,6 +2066,8 @@ describe('the owner, where It has workspaces', () => {
       await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
       // Its name may be out of view there behind what the bar says, and is changed from More too
       await press('More')
+      // And what stands beside its name elsewhere, which that bar has no room for, is at the menu's head
+      expect(host.querySelector('.ws-menu-about')!.textContent).toBe([...host.querySelectorAll('.page-nav-meta-part')].map((p) => p.textContent).join(' · '))
       await press('Rename')
       expect(document.activeElement).toBe(host.querySelector('.ws-rename'))
       await act(async () => host.querySelector<HTMLButtonElement>('.ws-rest-b')!.click())

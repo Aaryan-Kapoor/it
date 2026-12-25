@@ -6,7 +6,7 @@
 
 import { LIMITS, TAKES } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
-import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type CSSProperties, type ReactNode, type RefObject, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Aloud } from './aloud'
 import { AppMark, appChoiceName, appName } from './appmark'
 import {
@@ -1315,6 +1315,8 @@ export interface MenuProps {
   system: string | null
   /** The conversation's id, where it is known here. */
   conversation: string | null
+  /** What the bar says beside the name, its agent app, its machine and how long ago it changed: said at the menu's head where the bar has no room for it, as on a phone. */
+  about?: readonly (string | null | undefined)[]
 }
 
 /** What is in view in the bar already, which the menu does not repeat. */
@@ -1343,6 +1345,7 @@ export function MoreButton({ menu, inView }: { menu: MenuProps; inView?: InView 
 /** The menu at the bar's end: all pages, show on a screen, continue in a terminal, pin and archive, and what the bar has no room for on a phone. There is no Stop in it. */
 export function SeatMenu(m: MenuProps & { inView?: InView }) {
   const box = useRef<HTMLDivElement>(null)
+  const aboutId = useId()
   const [sub, setSub] = useState<'show' | 'terminal' | null>(null)
   const fullscreen = useFullscreen()
   const takesLock = useBackendTakes(TAKES.displayLock)
@@ -1634,8 +1637,15 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
         )
     }
   }
+  // Drawn where the bar has no room for it (workspace.css)
+  const about = (m.about ?? []).filter(Boolean).join(' · ')
   return (
-    <div className="ws-menu" role="menu" aria-label="More" ref={box}>
+    <div className="ws-menu" role="menu" aria-label="More" aria-describedby={about ? aboutId : undefined} ref={box}>
+      {about && (
+        <p id={aboutId} className="ws-menu-about">
+          {about}
+        </p>
+      )}
       {groups.map((g, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: at most two groups, in a fixed order
         <div key={i}>
