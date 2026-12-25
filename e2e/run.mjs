@@ -8828,7 +8828,8 @@ async function heldToTheEnd({ toldToWait, askedTooFast }) {
   const namedAtAll = opened.reduce((sum, b) => sum + b.exchanges.filter((x) => x.path === '/session/end').length, 0)
   check(
     'a browser named a session to It only to end the one it held, where its pairing was ending, or to have the cookie of one that was over cleared again, and that no oftener than once each time a tab was answered about its token; and each naming was answered as it is: ended, nothing to end, or the browser holds another',
-    namedAtAll > 0 && namedWrongly.length === 0,
+    // Only `pairing` ends a browser's pairing, so only there is one sure to be named
+    (namedAtAll > 0 || !makes('pairing')) && namedWrongly.length === 0,
     `${namedAtAll} namings; ${[...new Set(namedWrongly)].slice(0, 4).join('; ')}`,
   )
   const { own, neverSaid } = heldToAccount(opened)
