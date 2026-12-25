@@ -21,9 +21,8 @@ import { AppMark, appChoiceName, appName } from './appmark'
 import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, type Picked, tooLongSaid, useAttach, useDraft } from './attach'
 import { copy } from './brand'
 import { type Call, CallCard, SeenCall } from './call'
-import { FIND_KEY } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
-import { ageSaid, api, displayKey, type Id, NOT_YET_REVOKED, refusal, useBackendTakes } from './lib'
+import { ageSaid, api, displayKey, FIND_KEY, type Id, NOT_YET_REVOKED, refusal, useBackendTakes } from './lib'
 import { say } from './notifications'
 import {
   type Allowed,

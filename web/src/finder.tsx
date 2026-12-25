@@ -5,10 +5,6 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { agentName, ago, navigate, useNow } from './lib'
 import { useDialogKeys } from './overlay'
 
-const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '')
-/** The keys that open the finder, as this system writes them. */
-export const FIND_KEY = mac ? '⌘K' : 'Ctrl K'
-
 /** One thing the finder lists: a page, or a workspace, which `href` opens in place of the page's own address. */
 interface Card {
   id: string
