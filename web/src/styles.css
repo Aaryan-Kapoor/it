@@ -3667,7 +3667,8 @@ iframe.page-frame.is-loaded {
 }
 
 .finder-results {
-  max-height: 46vh;
+  /* Its end is over a keyboard that lies over the window, as an iPhone's does: under the field, which begins 14vh down and is 52px tall */
+  max-height: min(46vh, calc(100dvh - 14vh - 52px - 16px - var(--kb, 0px)));
   overflow-y: auto;
   padding: 6px;
 }

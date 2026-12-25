@@ -177,6 +177,11 @@ describe('the site’s stylesheets', () => {
     expect(rules('workspace.css', '.ws-panel').filter((r) => r.includes('--bar-h'))).toEqual([])
   })
 
+  test('the finder’s list ends over a keyboard that lies over the window', () => {
+    const list = /\n\.finder-results \{([^}]*)\}/.exec(sheets.find((s) => s.file === 'styles.css')!.text)![1]
+    expect(list).toMatch(/max-height: min\(46vh, calc\([^;]*var\(--kb, 0px\)\)\)/)
+  })
+
   test('the handle of a sheet is as tall as a finger', () => {
     expect(/\n\.pop-handle \{([^}]*)\}/.exec(sheets.find((s) => s.file === 'pill.css')!.text)![1]).toContain('height: 40px')
   })
