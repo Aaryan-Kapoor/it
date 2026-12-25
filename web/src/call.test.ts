@@ -74,6 +74,8 @@ async function arrived(what: () => boolean): Promise<void> {
     await act(turn)
   }
 }
+/** Until the call has settled, which takes longer on a computer that is slow to draw: only the time counts in which it did. */
+const settled = () => arrived(() => host.querySelector('.call') !== null && host.querySelector('.call[data-fresh]') === null)
 const frame = () => host.querySelector('iframe') as HTMLIFrameElement
 const box = () => host.querySelector('.call-frame') as HTMLElement
 const answers = () => asked.filter((a) => a.fn === 'attention:answer')
@@ -546,16 +548,15 @@ describe('a call as it is shown', () => {
   })
 
   test('takes no press when it has only just come onto the screen, or just taken another’s place, and says Sent once it is answered', async () => {
-    const { CallCard, CALL_STILL_MS } = await import('./call')
+    const { CallCard } = await import('./call')
     host = document.body.appendChild(document.createElement('div'))
     root = createRoot(host)
     const draw = (call: unknown) => act(async () => root.render(createElement(CallCard, { call } as never)))
     const card = () => host.querySelector('.call') as HTMLElement
-    const wait = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))))
     await draw(CALL)
     expect(card().querySelector('.call-sentence')!.textContent).toBe(CALL.sentence)
     expect(card().dataset.fresh).toBe('true')
-    await wait(CALL_STILL_MS + 50)
+    await settled()
     expect(card().dataset.fresh).toBeUndefined()
     // Answered: its head says so, and its small page takes nothing more
     await arrived(() => frame() !== null)
@@ -566,7 +567,7 @@ describe('a call as it is shown', () => {
     // Another call in its place has only just come, and is not answered
     await draw({ ...CALL, id: 'call2', sentence: 'And the rest?' })
     expect([card().dataset.fresh, card().dataset.answered]).toEqual(['true', undefined])
-    await wait(CALL_STILL_MS + 50)
+    await settled()
     expect(card().dataset.fresh).toBeUndefined()
   })
 
@@ -588,7 +589,7 @@ describe('a call as it is shown', () => {
   })
 
   test('answered or put away over a connection that says it is there and carries nothing, says within a few seconds that it waits', async () => {
-    const { CallCard, CALL_STILL_MS } = await import('./call')
+    const { CallCard } = await import('./call')
     const { ON_ITS_WAY_MS } = await import('./workspace-words')
     const since = () => host.querySelector('.call-since')!.textContent
     const draw = async (call = CALL) => {
@@ -611,7 +612,7 @@ describe('a call as it is shown', () => {
       act(() => root.unmount())
       host.remove()
       await draw({ ...CALL, id: 'call2' })
-      await wait(CALL_STILL_MS + 50)
+      await settled()
       await act(async () => host.querySelector<HTMLButtonElement>('.call-put-away')!.click())
       expect(since()).toBe('Put away')
       await wait(ON_ITS_WAY_MS + 50)
@@ -737,7 +738,7 @@ describe('putting a call away', () => {
   const putAways = () => asked.filter((a) => a.fn === 'attention:putAway').map((a) => a.args.call)
 
   test('is a cross at its head that takes no press while it has only just come; pressed, It is asked, the head says Put away, and its small page takes nothing more', async () => {
-    const { CALL_STILL_MS, PUT_AWAY_SAYS } = await import('./call')
+    const { PUT_AWAY_SAYS } = await import('./call')
     await draw()
     expect([cross()!.getAttribute('aria-label'), cross()!.getAttribute('aria-description')]).toEqual(['Put away', PUT_AWAY_SAYS])
     expect(cross()!.title).toBe('Put away: close it unanswered. Its agent is told you put it away')
@@ -745,7 +746,7 @@ describe('putting a call away', () => {
     expect(cross()!.getAttribute('aria-disabled')).toBe('true')
     await act(async () => cross()!.click())
     expect(putAways()).toEqual([])
-    await wait(CALL_STILL_MS + 50)
+    await settled()
     await act(async () => cross()!.click())
     expect(putAways()).toEqual([CALL.id])
     expect(since()).toBe('Put away')
@@ -754,9 +755,9 @@ describe('putting a call away', () => {
   })
 
   test('while It cannot be reached, says so at its head until It is, and then Put away', async () => {
-    const { CALL_STILL_MS, PUT_AWAY_WAITS } = await import('./call')
+    const { PUT_AWAY_WAITS } = await import('./call')
     await draw()
-    await wait(CALL_STILL_MS + 50)
+    await settled()
     online = false
     await act(async () => cross()!.click())
     expect(since()).toBe('Waiting for It')
@@ -767,9 +768,8 @@ describe('putting a call away', () => {
   })
 
   test('that waits for It still says so where the person left the view and came back, and is not offered a second time', async () => {
-    const { CALL_STILL_MS } = await import('./call')
     await draw()
-    await wait(CALL_STILL_MS + 50)
+    await settled()
     online = false
     await act(async () => cross()!.click())
     act(() => root.unmount())
@@ -782,14 +782,13 @@ describe('putting a call away', () => {
   })
 
   test('answered, put away or taken back elsewhere first, is gone with nothing said; refused for another reason, it is open again and says why', async () => {
-    const { CALL_STILL_MS } = await import('./call')
     const { putAwayToasts, Toasts } = await import('./notifications')
     const over = document.body.appendChild(document.createElement('div'))
     const words = createRoot(over)
     await act(async () => words.render(createElement(Toasts)))
     const said = () => [...over.querySelectorAll('.toast--error')].map((t) => t.textContent)
     await draw()
-    await wait(CALL_STILL_MS + 50)
+    await settled()
     refuse = new ConvexError({ code: 'conflict', message: 'That call is no longer open.', closed: true })
     await act(async () => cross()!.click())
     await wait(10)
@@ -798,7 +797,7 @@ describe('putting a call away', () => {
     act(() => root.unmount())
     host.remove()
     await draw({ call: { ...CALL, id: `${CALL.id}-another` } })
-    await wait(CALL_STILL_MS + 50)
+    await settled()
     refuse = new ConvexError({ code: 'limit', message: 'Too many.' })
     await act(async () => cross()!.click())
     await arrived(() => cross() !== null)

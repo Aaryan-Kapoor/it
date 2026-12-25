@@ -1580,11 +1580,15 @@ describe('players and maps the site hosts over a page', () => {
     try {
       await held.gone()
       // Sent again while It's answer is still on its way: it waits on it, so the page is there to be told
-      const answered = held.sentAgain()
+      await held.page.fromFrame({ type: 'it:hello', doc: 'doc-1-again' })
+      const heard: any[] = []
+      const port = held.page.ports().at(-1)!
+      port.onmessage = (said) => heard.push(said.data)
+      port.postMessage({ ...action('trans-0001'), again: true })
       await act(() => pause(50))
       submitBusy = true
       held.answer()
-      const heard = await answered
+      await act(() => pause(200))
       expect(heard.find((m) => m.type === 'it:result')).toMatchObject({ requestId: 'r-trans-0001', ok: false, error: 'It is busy. Try again in a moment.' })
       // Lost again, and sent again: what became of it is not known here, and it is not said to be refused
       await held.gone()
