@@ -48,7 +48,6 @@ import {
   useBackendTakes,
   useOpener,
   usePath,
-  useStored,
   useTitle,
   wasErasedHere,
   watchErased,
@@ -57,7 +56,7 @@ import { Machines } from './machines'
 import { forgetGrants } from './media'
 import { closeMenus, useMenu } from './menu'
 import { type Opening, openFromCard } from './mount'
-import { Bell, connectionBy, orWaits, Toasts } from './notifications'
+import { AskForPush, Bell, connectionBy, orWaits, Toasts } from './notifications'
 import {
   abandonOutbox,
   anyUnsaved,
@@ -75,7 +74,7 @@ import {
 import { type Card, dropGoneDrafts, Grid, PagesKept, PageView, sayDeleted, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
-import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
+import { dropPushHere, mendPush, turnOffPush } from './push'
 import { ReloadNotice } from './reload'
 import { ServiceNotice } from './service'
 import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, useSession } from './session'
@@ -1449,15 +1448,11 @@ function Updated({ to }: { to: string }) {
 
 /** The small asks that live in the top bar: a name for this display, and permission to notify. */
 function Reminders({ display }: { display: DisplayView }) {
-  const convex = useConvex()
   const rename = useMutation(api.displays.rename)
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState('')
   const [error, setError] = useState('')
-  const [pushAsked, setPushAsked] = useStored('it.pushAsked')
-  const [pushNote, setPushNote] = useState('')
   const naming = useOpener<HTMLButtonElement>(editing)
-  const support = pushSupport()
 
   const save = async () => {
     try {
@@ -1513,28 +1508,7 @@ function Reminders({ display }: { display: DisplayView }) {
           {display.named ? display.name : 'Name this display'}
         </button>
       )}
-      {/* Offered whenever notifications are off here and the person has not said no: also after the backend had to drop a subscription that stopped working */}
-      {!display.push && pushAsked !== 'no' && support !== 'unsupported' && support !== 'denied' && (
-        <span className="chip-pair">
-          <button
-            type="button"
-            className="chip ask"
-            title={
-              support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : 'Get a notification here when the site is closed'
-            }
-            onClick={async () => {
-              const result = await turnOnPush(convex)
-              if (result === 'on') setPushAsked('yes')
-              else setPushNote(result)
-            }}
-          >
-            {pushNote || 'Turn on notifications'}
-          </button>
-          <button type="button" className="chip x" aria-label="No thanks, do not ask again" title="Do not ask again" onClick={() => setPushAsked('no')}>
-            ×
-          </button>
-        </span>
-      )}
+      <AskForPush on={display.push} />
     </div>
   )
 }

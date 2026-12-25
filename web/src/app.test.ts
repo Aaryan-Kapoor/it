@@ -756,6 +756,75 @@ describe('something that failed while the site was being shown', () => {
   })
 })
 
+describe('the ask to turn notifications on', () => {
+  /** A browser that can be notified, and how it answers when it is asked for leave. */
+  let answers: NotificationPermission
+  beforeEach(() => {
+    answers = 'denied'
+    const Notification = { permission: 'default' as NotificationPermission, requestPermission: async () => (Notification.permission = answers) }
+    vi.stubGlobal('Notification', Notification)
+    vi.stubGlobal('PushManager', class {})
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { getRegistration: async () => undefined, addEventListener() {} } })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    Reflect.deleteProperty(navigator, 'serviceWorker')
+  })
+  const tray = () => host.querySelector('.notif-panel')!
+  const within = (place: Element, label: string) => [...place.querySelectorAll('button')].find((b) => b.textContent === label)
+  const again = async () => {
+    const react = await import('react')
+    const { App } = await import('./app')
+    await act(async () => {
+      root.render(react.createElement(App))
+      await tick()
+    })
+  }
+
+  test('answered with Block, says why and where to undo it in the sentence Settings has, beside the button, which keeps its name', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start()
+    const bar = host.querySelector('.reminders')!
+    await act(async () => within(bar, 'Turn on notifications')!.click())
+    await settle()
+    expect(bar.querySelector('[role="alert"]')!.textContent).toBe(
+      'The browser was not allowed to show notifications. Allow them for It when it asks, or in its settings, then turn this on again.',
+    )
+    expect(within(bar, 'Turn on notifications')).toBeDefined()
+    // Put away, it is not asked again, nor is anything said
+    await act(async () => bar.querySelector<HTMLElement>('[aria-label="No thanks, do not ask again"]')!.click())
+    expect([bar.querySelector('[role="alert"]'), within(bar, 'Turn on notifications')]).toEqual([null, undefined])
+    expect(localStorage.getItem('it.pushAsked')).toBe('no')
+  })
+
+  test('is in the tray too, for a screen whose bar has no room for it, and a no said in either is said in both', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['notifications:list'] = []
+    await start()
+    await act(async () => host.querySelector<HTMLElement>('.grid-actions .notif-btn')!.click())
+    expect(within(tray(), 'Turn on notifications')).toBeDefined()
+    await act(async () => tray().querySelector<HTMLElement>('[aria-label="No thanks, do not ask again"]')!.click())
+    expect(within(tray(), 'Turn on notifications')).toBeUndefined()
+    await again()
+    expect(within(host, 'Turn on notifications')).toBeUndefined()
+  })
+
+  test('is not there on a display that has them on, nor on one that was turned off in Settings', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['displays:mine'] = { ...DISPLAY, push: true }
+    await start()
+    expect(within(host, 'Turn on notifications')).toBeUndefined()
+    // The backend had to let go of a subscription that stopped working: nobody said no, and it is offered
+    watched['displays:mine'] = { ...DISPLAY, push: false }
+    await again()
+    expect(within(host, 'Turn on notifications')).toBeDefined()
+    localStorage.setItem('it.pushAsked', 'no')
+    await again()
+    expect(within(host, 'Turn on notifications')).toBeUndefined()
+  })
+})
+
 describe('a page an agent brings up on this display', () => {
   test('is shown with the tour’s dialog closed, which is what asked for it: the tour does not come up under the dialog', async () => {
     cookie = CODES.ownercode00000000001!

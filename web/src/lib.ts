@@ -2,7 +2,7 @@
 // where a page is shown, the address bar, and how a refusal from the backend reads.
 import { ALIVE, BackendClock, CLOCK_TRIP_MS, type ClockReading, HARNESSES } from '@it/protocol'
 import { ConvexError } from 'convex/values'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { appName } from './appmark'
 import { hasPending, watchPending } from './pending'
 
@@ -657,19 +657,6 @@ export function useOpener<T extends HTMLElement>(open: boolean) {
 
 /** For the field a name is changed in, as its `ref`: it opens with the name chosen, so that what is typed takes its place. */
 export const opensChosen = (field: HTMLInputElement | null): void => field?.select()
-
-/** A value kept in this browser, such as a reminder that was dismissed. */
-export function useStored(key: string, initial = ''): [string, (v: string) => void] {
-  const [value, setValue] = useState(() => localStorage.getItem(key) ?? initial)
-  const set = useCallback(
-    (v: string) => {
-      localStorage.setItem(key, v)
-      setValue(v)
-    },
-    [key],
-  )
-  return [value, set]
-}
 
 /** The name of a page's agent app, as everything else on the site names it (appmark.tsx), or nothing where the page has none. */
 export const agentName = (a: string | null) => (a ? appName(a) : null)

@@ -40,7 +40,7 @@ import { say } from './notifications'
 import { thisPairing } from './outbox'
 import { NotYetHere } from './pages'
 import { goesAlong, type Paired, PairedBrowsers } from './paired'
-import { pushSupport, turnOffPush, turnOnPush } from './push'
+import { answerPush, pushRefused, pushSupport, turnOffPush, turnOnPush } from './push'
 import { MediaGrants } from './recording'
 import type { MachineRow } from './start-data'
 import './pill.css'
@@ -91,13 +91,15 @@ export function lockChoices(pages: Lockable[], now: number): { id: string; said:
 /** Turning notifications on here, refused in a sentence that says what stands in the way, and what to do, where they could not be turned on. */
 function pushOn(convex: ReturnType<typeof useConvex>): Promise<void> {
   return turnOnPush(convex).then((r) => {
-    if (r === 'on') return
-    const said: Record<string, string> = {
-      'Blocked in this browser’s settings': 'Notifications are blocked for It in this browser’s settings. Allow them there, then turn this on again.',
-      'Not allowed': 'The browser was not allowed to show notifications. Allow them for It when it asks, or in its settings, then turn this on again.',
-    }
-    throw new ConvexError({ code: 'unavailable', message: said[r] ?? `${r}.` })
+    if (r === 'on') return answerPush(true)
+    throw new ConvexError({ code: 'unavailable', message: pushRefused(r) })
   })
+}
+/** Turning them off here, for the session that asked and for no later one. It is a no, and the bar does not ask past it. */
+function pushOff(convex: ReturnType<typeof useConvex>): Promise<void> {
+  const began = thisPairing()
+  answerPush(false)
+  return turnOffPush(convex, () => thisPairing() === began)
 }
 
 /** What is said under a notifications switch where the browser has them blocked for It: turning it on cannot work until they are allowed there. */
@@ -264,11 +266,7 @@ function DisplayItem({
               aria-label={`Notifications, ${d.name}`}
               aria-checked={push.shown}
               checked={push.shown}
-              onChange={() => {
-                // Turned off for the session that asked, and for no later one
-                const began = thisPairing()
-                push.choose(!push.shown, act(push.shown ? turnOffPush(convex, () => thisPairing() === began) : pushOn(convex), undefined, !push.shown))
-              }}
+              onChange={() => push.choose(!push.shown, act(push.shown ? pushOff(convex) : pushOn(convex), undefined, !push.shown))}
             />
           </label>
         )}
@@ -500,13 +498,13 @@ function AddDisplay({ onClose, displays = [] }: { onClose: () => void; displays?
             </>
           )}
           <div className="pair-code">
+            <Copyable text={spaced(of.code)} about="The code" />
+          </div>
           {/* "Add your phone" on the first screen leads here, and a phone is where someone would want to start an agent */}
           <p className="modal-sub pair-only">
             A screen paired with this cannot start an agent, or answer one you started from Pages. For a phone that can, run <code>it site</code> on the machine
             It runs on, and open its link on the phone.
           </p>
-            <Copyable text={spaced(of.code)} about="The code" />
-          </div>
           {address && <PhoneNote />}
         </>
       )}
@@ -618,11 +616,7 @@ function PagesChoices({ display }: { display: DisplayRow | null }) {
             on={push.shown}
             sub={support === 'needs-install' ? PUSH_NEEDS_INSTALL : support === 'denied' && !display.push ? PUSH_BLOCKED : undefined}
             refused={refused()}
-            onChange={() => {
-              // Turned off for the session that asked, and for no later one
-              const began = thisPairing()
-              push.choose(!push.shown, act(push.shown ? turnOffPush(convex, () => thisPairing() === began) : pushOn(convex), undefined, !push.shown))
-            }}
+            onChange={() => push.choose(!push.shown, act(push.shown ? pushOff(convex) : pushOn(convex), undefined, !push.shown))}
           />
         )}
       </ul>

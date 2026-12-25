@@ -1091,8 +1091,9 @@ input[role="switch"]:disabled {
   text-overflow: ellipsis;
   line-height: 24px;
 }
-/* Why a name was refused hangs under the field, over what is under the bar, and pushes nothing in the bar out of the window */
-.reminders .inline {
+/* Why a name was refused, or notifications could not be turned on, hangs under what was pressed, over what is under the bar, and pushes nothing in the bar out of the window */
+.reminders .inline,
+.reminders .chip-pair {
   position: relative;
 }
 .name-refused {
@@ -4012,6 +4013,10 @@ iframe.page-frame.is-loaded {
   font-size: var(--t-sm);
   color: var(--fg-muted);
 }
+/* The ask to turn notifications on is the bar's, and is in the tray only where the bar has no room for it */
+.notif-ask {
+  display: none;
+}
 .notif-note {
   padding: 0 10px 10px;
   font-size: var(--t-sm);
@@ -4769,12 +4774,12 @@ form.row-main {
   width: 100%;
 }
 /* Who else can open the pairing screen, below the code, apart from it */
+.pairing .pair-only,
 .pairing .pair-phone {
   margin: 18px 0 0;
 }
 
 /* ══ The front door: a browser that is not paired, and the moments of waiting ══ */
-.pairing .pair-only,
 
 .door,
 .splash {
@@ -6550,6 +6555,29 @@ fieldset.media-bar {
   .grid-meta-count,
   .grid-meta .reminders {
     display: none;
+  }
+  .notif-ask {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 0 10px 10px;
+  }
+  .notif-ask .chip {
+    height: 40px;
+  }
+  .notif-ask .chip.x {
+    width: 40px;
+  }
+  /* Why it could not be done stands under the two, within the tray */
+  .notif-ask .name-refused {
+    position: static;
+    width: 100%;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
   }
   .grid-search {
     height: 38px;

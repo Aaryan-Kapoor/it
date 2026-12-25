@@ -1023,8 +1023,11 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     host.remove()
     await settings({ ...mine, push: true })
     expect(switchOf('Notifications on this display')!.checked).toBe(true)
+    // Turned on is a yes to the bar's ask, and turned off a no, which the bar does not ask past
+    expect(localStorage.getItem('it.pushAsked')).toBe('yes')
     await act(async () => switchOf('Notifications on this display')!.click())
     expect(pushAsked).toEqual(['on', 'off'])
+    expect(localStorage.getItem('it.pushAsked')).toBe('no')
   })
 
   test('where the browser cannot be notified, that switch is not offered', async () => {

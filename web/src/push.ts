@@ -24,11 +24,28 @@ export function pushSupport(): PushSupport {
   // Nothing is offered where it cannot work, and adding the site to a Home Screen would not make it work
   if (notSecure()) return 'unsupported'
   const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
-  const standalone = matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true
+  const standalone =
+    (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches) || (navigator as { standalone?: boolean }).standalone === true
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return ios && !standalone ? 'needs-install' : 'unsupported'
   if (Notification.permission === 'denied') return 'denied'
   return Notification.permission === 'granted' ? 'granted' : 'ready'
 }
+
+/** Why notifications could not be turned on, from the short word `turnOnPush` gives for it: a sentence that says what stands in the way, and what to do, wherever they are turned on. */
+export const pushRefused = (why: string): string =>
+  ({
+    'Blocked in this browser’s settings': 'Notifications are blocked for It in this browser’s settings. Allow them there, then turn this on again.',
+    'Not allowed': 'The browser was not allowed to show notifications. Allow them for It when it asks, or in its settings, then turn this on again.',
+  })[why] ?? `${why}.`
+
+/**
+ * What the person last said to notifications on this display, wherever they said it: at the ask in
+ * the bar or the tray, or at the switch in Settings and on Displays. A no is not asked past until
+ * the browser is paired anew, or a subscription they had said yes to stops working.
+ */
+const PUSH_ASKED = 'it.pushAsked'
+export const answerPush = (yes: boolean): void => localStorage.setItem(PUSH_ASKED, yes ? 'yes' : 'no')
+export const pushDeclined = (): boolean => localStorage.getItem(PUSH_ASKED) === 'no'
 
 const bytes = (b64u: string) => Uint8Array.from(atob(b64u.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
 const b64u = (buf: ArrayBuffer | null) =>
@@ -148,7 +165,7 @@ export async function dropPushHere(): Promise<void> {
   const overtaken = () => generation !== mine || attempt !== turnedOnSince
   // The next time this browser is paired it is offered notifications again: the last answer was
   // about a subscription that is now gone
-  localStorage.removeItem('it.pushAsked')
+  localStorage.removeItem(PUSH_ASKED)
   try {
     const registration = await navigator.serviceWorker?.getRegistration()
     if (overtaken()) return
@@ -226,6 +243,6 @@ export async function mendPush(convex: ConvexReactClient): Promise<void> {
       if (overtaken() || attempt !== mine) return
     }
     await convex.mutation(api.push.unsubscribe, { key: displayKey() })
-    localStorage.removeItem('it.pushAsked')
+    localStorage.removeItem(PUSH_ASKED)
   } catch {}
 }
