@@ -127,6 +127,27 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
     }
   }, 120_000)
 
+  /**
+   * Waits until what is there has been there for more than a moment, as the site counts it: by the
+   * frames it draws, each for a tenth of a second at most, since a computer that stands still
+   * meanwhile shows nobody anything (`stood` in press.ts).
+   */
+  const rested = (tab: Page) =>
+    tab.evaluate(
+      (ms) =>
+        new Promise<void>((go) => {
+          let left = ms
+          let was = performance.now()
+          requestAnimationFrame(function drawn() {
+            const now = performance.now()
+            left -= Math.min(100, now - was)
+            was = now
+            if (left > 0) requestAnimationFrame(drawn)
+            else go()
+          })
+        }),
+      CALL_STILL_MS + 150,
+    )
   /** The site, with a button to press in it, by a finger or with a mouse. */
   async function come(
     finger = false,
@@ -160,7 +181,7 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
           if (later >= CALL_STILL_MS && tries > 1) return pressed(apart, tries - 1)
           expect(later, 'the computer was too slow to press twice within the moment').toBeLessThan(CALL_STILL_MS)
           expect(await got()).toEqual(['Forget'])
-          await tab.waitForTimeout(CALL_STILL_MS + 150)
+          await rested(tab)
           await press()
           expect(await got()).toEqual(['Forget', 'Yes, forget it'])
         }
@@ -191,7 +212,7 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
         await new Promise((resolve) => setTimeout(resolve, 200))
         await Promise.all([first, press()])
         expect(await got()).toEqual(['Forget'])
-        await tab.waitForTimeout(CALL_STILL_MS + 150)
+        await rested(tab)
         await press()
         expect(await got()).toEqual(['Forget', 'Yes, forget it'])
       },
@@ -209,6 +230,16 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
   }
   const reached = (tab: Page) => tab.evaluate(() => (window as unknown as Site).reached)
   const lower = (tab: Page) => tab.evaluate(() => document.querySelector('.embed-shield')!.setAttribute('hidden', ''))
+  /** Waits until a button that says this is there, and then for so long: in the page, which knows it at once. */
+  const onceThere = (tab: Page, words: string, ms: number) =>
+    tab.evaluate(
+      ([words, ms]) =>
+        new Promise<void>((go) => {
+          const look = () => ([...document.querySelectorAll('button')].some((b) => b.textContent === words) ? setTimeout(go, ms) : requestAnimationFrame(look))
+          look()
+        }),
+      [words, ms] as const,
+    )
   /** How long after something was drawn last the last press was made. */
   const later = (tab: Page) => tab.evaluate(() => (window as unknown as Site).made.at(-1)! - (window as unknown as Site).came)
 
@@ -249,7 +280,7 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
         // As above: on a slow computer it may come too late to be the second of two
         if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return pressed(tries - 1)
         expect(await got()).toEqual([])
-        await tab.waitForTimeout(CALL_STILL_MS + 150)
+        await rested(tab)
         await press()
         expect(await got()).toEqual(['Yes, forget it'])
         expect(await reached(tab)).toBe(0)
@@ -273,21 +304,15 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
             setTimeout(() => site.draw('over', question), 400)
           })
         }, QUESTION)
-        await tab.waitForTimeout(CALL_STILL_MS + 150)
+        await rested(tab)
         await press()
         // Longer after the first than a moment, and not as long after the question came
-        await tab.evaluate(
-          () =>
-            new Promise<void>((go) => {
-              const look = () => (document.querySelector('.ask') ? setTimeout(go, 230) : requestAnimationFrame(look))
-              look()
-            }),
-        )
+        await onceThere(tab, 'Yes, forget it', 230)
         await press()
         await tab.waitForTimeout(100)
         if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return pressed(what, tries - 1)
         expect(await got(), what).toEqual(['Delete'])
-        await tab.waitForTimeout(CALL_STILL_MS + 150)
+        await rested(tab)
         await press()
         expect(await got(), what).toEqual(['Delete', 'Yes, forget it'])
       }
@@ -314,7 +339,7 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
           if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return pressed(tries - 1)
           expect(await got()).toEqual(['Yes, forget it'])
           expect(await reached(tab)).toBe(0)
-          await tab.waitForTimeout(CALL_STILL_MS + 150)
+          await rested(tab)
           await press()
           await expect.poll(() => reached(tab)).toBe(1)
         }
@@ -340,7 +365,7 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
           await tab.waitForTimeout(100)
           if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return pressed(tries - 1)
           expect(await reached(tab)).toBe(0)
-          await tab.waitForTimeout(CALL_STILL_MS + 150)
+          await rested(tab)
           await press()
           await expect.poll(() => reached(tab)).toBe(1)
         }
@@ -364,7 +389,7 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
       await tab.waitForTimeout(150)
       await press(203, 325)
       expect(await got()).toEqual(['Close'])
-      await tab.waitForTimeout(CALL_STILL_MS + 150)
+      await rested(tab)
       await run((site) => site.does('Put away', () => site.draw('over', '<div class="ground"></div>')))
       await press()
       await tab.waitForTimeout(150)
@@ -383,16 +408,20 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
       await tab.waitForTimeout(200)
       await press()
       expect(await got()).toEqual(['Forget'])
-      await tab.waitForTimeout(CALL_STILL_MS + 150)
       // Late: It answered a moment after the press, and the second falls longer after that press than what comes at once is kept from it
-      await run((site) => {
-        site.draw('view', '<button class="ask">Try again</button>')
-        site.does('Try again', () => setTimeout(() => site.draw('over', '<button class="ask">Stop</button>'), 400))
-      })
-      await press()
-      await tab.waitForTimeout(CALL_STILL_MS + 150)
-      await press()
-      expect(await got()).toEqual(['Forget', 'Try again'])
+      const late = async (tries = 10): Promise<void> => {
+        const { tab, press, got, run } = await come(true)
+        await run((site) => {
+          site.draw('view', '<button class="ask">Try again</button>')
+          site.does('Try again', () => setTimeout(() => site.draw('over', '<button class="ask">Stop</button>'), 400))
+        })
+        await press()
+        await onceThere(tab, 'Stop', 230)
+        await press()
+        if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return late(tries - 1)
+        expect(await got()).toEqual(['Try again'])
+      }
+      await late()
     },
     60_000,
   )
@@ -410,7 +439,7 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
       await press()
       await tab.waitForTimeout(100)
       expect(await got()).toEqual(['Forget'])
-      await tab.waitForTimeout(CALL_STILL_MS + 150)
+      await rested(tab)
       expect(await tab.locator('.press-cover').count()).toBe(0)
       await press()
       await tab.waitForFunction(() => (window as unknown as Site).got.length === 2)
@@ -466,14 +495,14 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
           .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: 200, clientY: 322 })),
       )
       expect(await got()).toEqual([])
-      await tab.waitForTimeout(CALL_STILL_MS + 150)
+      await rested(tab)
       await press()
       expect(await got()).toEqual(['Pin'])
       await run((site) => {
         site.draw('over', '')
         site.draw('view', '<label class="ask" for="far">Open to agents</label><input type="checkbox" id="far" style="left: 10px; top: 10px" />')
       })
-      await tab.waitForTimeout(CALL_STILL_MS + 150)
+      await rested(tab)
       await tab.mouse.down()
       await tab.waitForTimeout(700)
       await tab.mouse.up()
