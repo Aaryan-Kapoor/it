@@ -3,7 +3,7 @@
 // pointer, in which order a press is told and what a frame keeps to itself are the browser's own,
 // which no stand-in for one does. The site's module is loaded here as it is written, in a document
 // that stands in for the site.
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
@@ -32,7 +32,12 @@ for (const [name, type] of BROWSERS) {
   if (!here(type)) console.log(`  skip  what becomes of the second of two presses in ${name}: ${why}`)
 }
 
+/** What the site's styles say of its shields while it looks at what lies under each, as it is written there. */
+const AS_SEEN = /:root\[data-as-seen\][^}]*\}/.exec(readFileSync(fileURLToPath(new URL('./styles.css', import.meta.url)), 'utf8'))?.[0]
+/** And what they say of the cards of Pages as those move. */
+const CARDS_MOVED = /[^}/]*\.grid\[data-moved\] \.page-card,[^}]*\}/.exec(readFileSync(fileURLToPath(new URL('./grid.css', import.meta.url)), 'utf8'))?.[0]
 const SITE = `<!doctype html><html><head><style>
+  ${AS_SEEN}
   body { margin: 0 }
   .press-cover { position: fixed; z-index: 3000 }
   #view > *, #over > * { position: absolute; box-sizing: border-box }
@@ -44,6 +49,11 @@ const SITE = `<!doctype html><html><head><style>
   .player { left: 100px; top: 300px; width: 200px; height: 44px }
   .player > * { position: absolute; inset: 0; width: 100%; height: 100%; border: 0 }
   .embed-shield[hidden] { display: none }
+  /* Cards of Pages, one upon the other here, which take no press for a moment as they move by themselves (grid.css) */
+  .grid { left: 100px; top: 300px; width: 200px; height: 44px }
+  .page-card { position: absolute; inset: 0; width: 100% }
+  .page-card + .page-card { left: 220px }
+  ${CARDS_MOVED}
 </style></head><body><div id="view"></div><div id="over"></div><script src="/press.js"></script><script>
   window.got = []
   // When each press was made, noted before the guard hears it, and when something was drawn last
@@ -317,6 +327,51 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
         expect(await got(), what).toEqual(['Delete', 'Yes, forget it'])
       }
       await Promise.all([pressed('a player'), pressed('a page')])
+    },
+    60_000,
+  )
+
+  test.skipIf(!here(type))(
+    'does not answer a question that comes up over cards that are settling, whose ground took the first, nor open a card that the first has moved there',
+    async () => {
+      const cards = (moved: string, names: string[]) =>
+        `<div class="grid"${moved}>${names.map((n) => `<button class="page-card">${n}</button>`).join('')}</div>`
+      const question = async (tries = 10): Promise<void> => {
+        const { tab, press, got } = await come()
+        await tab.evaluate((html) => (window as unknown as Site).draw('view', html), cards(' data-moved', ['Plan', 'Notes']))
+        await press()
+        await tab.evaluate((html) => (window as unknown as Site).draw('over', html), QUESTION)
+        await tab.waitForTimeout(100)
+        await press()
+        if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return question(tries - 1)
+        expect(await got()).toEqual([])
+        await rested(tab)
+        await press()
+        expect(await got()).toEqual(['Yes, forget it'])
+      }
+      // The first opens nothing here and puts another card in the place, with the cards settling or not
+      const moved = async (settling: string, tries = 10): Promise<void> => {
+        const { tab, press, got } = await come()
+        await tab.evaluate(
+          ([before, after]) => {
+            const site = window as unknown as Site
+            site.draw('view', before)
+            site.does('Plan', () => site.draw('view', after))
+          },
+          [cards('', ['Plan', 'Notes']), cards(settling, ['Notes'])] as const,
+        )
+        await press()
+        // Settled before the rule of two presses is over: it is as new there as it was
+        await tab.evaluate(() => document.querySelector('.grid')!.removeAttribute('data-moved'))
+        await tab.waitForTimeout(100)
+        await press()
+        if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return moved(settling, tries - 1)
+        expect(await got()).toEqual(['Plan'])
+        await rested(tab)
+        await press()
+        expect(await got()).toEqual(['Plan', 'Notes'])
+      }
+      await Promise.all([question(), moved(' data-moved'), moved('')])
     },
     60_000,
   )

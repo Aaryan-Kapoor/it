@@ -95,8 +95,8 @@
   overflow-anchor: none;
 }
 /* Cards that have just gone to other places by themselves take no press (`usePlaces` in grid.tsx) */
-.grid[data-moved] .page-card,
-.grid[data-moved] .page-card .card-actions {
+:where(:root:not([data-as-seen])) .grid[data-moved] .page-card,
+:where(:root:not([data-as-seen])) .grid[data-moved] .page-card .card-actions {
   pointer-events: none;
 }
 

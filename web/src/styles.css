@@ -3284,7 +3284,7 @@ input.card-title::selection {
   pointer-events: none;
 }
 /* One that has only just come onto the screen takes no press yet */
-.call[data-fresh] .call-frame {
+:where(:root:not([data-as-seen])) .call[data-fresh] .call-frame {
   pointer-events: none;
 }
 .call-elsewhere {
@@ -4055,6 +4055,10 @@ iframe.page-frame.is-loaded {
 .press-cover {
   position: fixed;
   z-index: 3000;
+}
+/* Out of the way while the site looks at what lies under each as the person sees it (`asSeen` in press.ts), which no press can come between */
+:root[data-as-seen] :is(.embed-shield, .note-shield, .cw-shield, .ws-shield) {
+  pointer-events: none;
 }
 /* The site's own cover over a notification that has only just come or moved, which takes a press until it has stayed where it is for a moment */
 .note-shield {
