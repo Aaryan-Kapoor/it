@@ -488,7 +488,7 @@ export function PagesGrid({
                             <button
                               type="button"
                               className="card-action"
-                              aria-pressed={c.pinned}
+                              data-on={c.pinned || undefined}
                               title={c.pinned ? 'Unpin' : 'Pin'}
                               aria-label={c.pinned ? 'Unpin' : 'Pin'}
                               onClick={(e) => {

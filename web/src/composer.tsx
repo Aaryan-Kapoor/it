@@ -380,7 +380,6 @@ export function Composer({
             className="cp-mark"
             title={big ? 'Less room' : 'More room'}
             aria-label={big ? 'Less room' : 'More room'}
-            aria-pressed={big}
             onClick={() => onBig(!big)}
           >
             <Glyph name={big ? 'shrink' : 'expand'} size={15} />

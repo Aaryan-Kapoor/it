@@ -476,7 +476,10 @@ describe('a card’s tray', () => {
       'Delete',
     ])
     expect(action('Outage note to customers', 'Pin').getAttribute('title')).toBe('Pin')
-    expect(action('This morning’s brief', 'Unpin').getAttribute('aria-pressed')).toBe('true')
+    expect([action('This morning’s brief', 'Unpin').hasAttribute('aria-pressed'), action('This morning’s brief', 'Unpin').hasAttribute('data-on')]).toEqual([
+      false,
+      true,
+    ])
     const button = more('Outage note to customers')
     expect([button.getAttribute('aria-label'), button.getAttribute('aria-expanded'), button.getAttribute('aria-controls')]).toEqual([
       'Actions for Outage note to customers',

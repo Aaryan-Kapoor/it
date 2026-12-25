@@ -1927,7 +1927,7 @@ a.card-preview {
   background: var(--danger-solid);
   color: #fff;
 }
-.card-action[aria-pressed="true"] {
+.card-action[data-on] {
   background: var(--chip-hover);
   color: var(--chip-fg);
 }

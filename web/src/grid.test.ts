@@ -256,7 +256,8 @@ describe('the actions it opens', () => {
     expect(asked).toEqual([{ name: 'artifacts:organize', args: { artifactId: 'plan', pinned: true } }])
     expect(open('Plan')).toBe(false)
     await press(more('List'))
-    expect(action('List', 'Unpin').getAttribute('aria-pressed')).toBe('true')
+    // Its name says that it is pinned, and a pressed state beside it would say so again, the other way about
+    expect([action('List', 'Unpin').hasAttribute('aria-pressed'), action('List', 'Unpin').hasAttribute('data-on')]).toEqual([false, true])
     await press(action('List', 'Unpin'))
     expect(asked[1]).toEqual({ name: 'artifacts:organize', args: { artifactId: 'list', pinned: false } })
     expect(open('List')).toBe(false)

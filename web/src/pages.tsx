@@ -261,7 +261,7 @@ export function Grid({
                           <button
                             type="button"
                             className="card-action"
-                            aria-pressed={p.pinned}
+                            data-on={p.pinned || undefined}
                             title={p.pinned ? 'Unpin' : 'Pin'}
                             aria-label={p.pinned ? 'Unpin' : 'Pin'}
                             onClick={(e) => act(e.currentTarget, organize({ artifactId: p.id as Id<'artifacts'>, pinned: !p.pinned }))}
