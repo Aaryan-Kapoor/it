@@ -88,10 +88,19 @@ export function gitFolder() {
 
 /**
  * The processes whose program is in `folder`, or whose command line names it: on Windows, which
- * shows no other process's environment, how a run finds what it started that is still running.
- * The listing itself is left out. Null where the processes could not be listed.
+ * shows no other process's environment, and on a Mac, how a run finds what it started that is still
+ * running. The listing itself is left out. Null where the processes could not be listed.
  */
 export function processesIn(folder) {
+  if (!windows) {
+    const listing = spawnSync('/bin/ps', ['-axww', '-o', 'pid=,command='], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    if (listing.status !== 0) return null
+    return listing.stdout
+      .split('\n')
+      .map((line) => /^\s*(\d+)\s+(.*)$/.exec(line))
+      .filter((m) => m && Number(m[1]) !== process.pid && m[2].includes(folder))
+      .map((m) => ({ pid: Number(m[1]), command: m[2] }))
+  }
   const listing = spawnSync(
     'powershell.exe',
     [

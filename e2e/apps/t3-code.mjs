@@ -149,7 +149,9 @@ const common = {
   // Claude Code fetches no newer Claude Code, and asks the internet for nothing it can do without
   DISABLE_AUTOUPDATER: '1',
   CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1',
-  ...Object.fromEntries(['CI'].filter((k) => process.env[k]).map((k) => [k, process.env[k]])),
+  // Where GitHub's Windows runners keep PowerShell's list of which module has which command. It names
+  // no one's own folder, and without it PowerShell reads every module each time It asks it something
+  ...Object.fromEntries(['CI', 'PSModuleAnalysisCachePath'].filter((k) => process.env[k]).map((k) => [k, process.env[k]])),
 }
 // The real Claude Code, as npm installs it into the run's folder: the folder of the commands npm
 // makes for it, and its own program
@@ -321,9 +323,9 @@ const alive = (pid) => {
  * The processes running a program that lives in a folder, each with that program: only programs
  * this run installed live in its folders (T3 Code's own program, the real Claude Code, It's backend
  * program), so a process is known to be the run's own by its program and nothing else. On Linux
- * the system names each process's program; on Windows PowerShell is asked, with the folder handed
- * to it in its surroundings and not written into what it runs. Null where that could not be asked,
- * and an empty list on a system where neither is so.
+ * the system names each process's program; on a Mac `ps` does; on Windows PowerShell is asked, with
+ * the folder handed to it in its surroundings and not written into what it runs. Null where that
+ * could not be asked.
  */
 function runningFrom(folder) {
   // Windows takes a folder's name in either case
@@ -350,7 +352,17 @@ function runningFrom(folder) {
       return null
     }
   }
-  if (process.platform !== 'linux') return []
+  if (process.platform !== 'linux') {
+    try {
+      return execFileSync('/bin/ps', ['-axww', '-o', 'pid=,comm='], { encoding: 'utf8' })
+        .split('\n')
+        .map((line) => /^\s*(\d+)\s+(.+)$/.exec(line))
+        .filter((m) => m && Number(m[1]) !== process.pid && existsSync(m[2]) && within(realpathSync(m[2])))
+        .map((m) => Number(m[1]))
+    } catch {
+      return null
+    }
+  }
   const found = []
   for (const name of readdirSync('/proc')) {
     const pid = Number(name)
