@@ -1510,13 +1510,15 @@ describe('a report that met trouble', () => {
 })
 
 describe('the owner, where It has workspaces', () => {
+  // One moment for every time below. Were each its own, a minute's wait for a slow computer would change which card is the newest
+  const BEGUN = Date.now()
   const PAGES = [
     {
       id: 'page-1',
       slug: 'plan',
       title: 'Kitchen plan',
       version: 1,
-      updatedAt: Date.now(),
+      updatedAt: BEGUN,
       agent: 'pi',
       machine: 'here',
       run: null,
@@ -1528,7 +1530,7 @@ describe('the owner, where It has workspaces', () => {
       slug: 'chess',
       title: 'Evening chess',
       version: 1,
-      updatedAt: Date.now(),
+      updatedAt: BEGUN,
       agent: 'pi',
       machine: 'here',
       run: null,
@@ -1565,8 +1567,8 @@ describe('the owner, where It has workspaces', () => {
     call: null,
     pinned: false,
     face: null,
-    createdAt: Date.now() - 60_000,
-    updatedAt: Date.now() - 60_000,
+    createdAt: BEGUN - 60_000,
+    updatedAt: BEGUN - 60_000,
     archivedAt: null,
     ...over,
   })
