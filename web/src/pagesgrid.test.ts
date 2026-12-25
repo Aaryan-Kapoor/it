@@ -405,8 +405,10 @@ describe('the cards', () => {
     expect(item('Outage note to customers').querySelector('.card-live')).toBeNull()
     expect(sub('Where sign-ups fall away')).toBe('Codex · just now · laptop')
     const badge = item('Ship version 50?').querySelector('.card-badge') as HTMLElement
-    expect([badge.textContent, badge.getAttribute('title')]).toEqual(['2 waiting', 'Waiting for your agent'])
-    expect(item('Plenty waiting').querySelector('.card-badge')!.textContent).toBe('9+ waiting')
+    expect([badge.textContent, badge.getAttribute('title')]).toEqual(['2 waiting', '2 waiting for your agent'])
+    // Past nine the mark has no room for how many, and its title says it, as the bar over the page does
+    const plenty = item('Plenty waiting').querySelector('.card-badge') as HTMLElement
+    expect([plenty.textContent, plenty.getAttribute('title')]).toEqual(['9+ waiting', '12 waiting for your agent'])
     expect(item('Outage note to customers').querySelector('.card-badge')).toBeNull()
     // A workspace's card counts what waits on its page
     data['artifacts:list'] = PAGES.map((p) => (p.slug === 'pr' ? { ...p, pending: 1 } : p))

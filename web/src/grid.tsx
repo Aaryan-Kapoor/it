@@ -920,7 +920,7 @@ export function Card({
           )}
           {live && <span className="card-live">live</span>}
           {c.pending > 0 && (
-            <span className="badge card-badge" title="Waiting for your agent">
+            <span className="badge card-badge" title={`${c.pending} waiting for your agent`}>
               {c.pending > 9 ? '9+' : c.pending}
               <span className="offscreen"> waiting</span>
             </span>
