@@ -55,6 +55,7 @@ import {
   headed,
   heardBy,
   type Id,
+  keepIn,
   NOT_YET_REVOKED,
   navigate,
   refusal,
@@ -1680,7 +1681,7 @@ function Talk({
             aria-label="Put this away"
             title="Put this away"
             onClick={() => {
-              sessionStorage.setItem(closedKey, String(line.at))
+              keepIn(sessionStorage, closedKey, String(line.at))
               setClosed(line.at)
               onAway()
             }}

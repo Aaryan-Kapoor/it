@@ -2865,6 +2865,34 @@ describe('the owner, where It has workspaces', () => {
     expect(localStorage.getItem('it.shownAt.user-1')).toBe('8')
   })
 
+  test('a browser with no room left to keep anything goes to the page an agent brings up, and goes to it once', async () => {
+    cookie = CODES.screencode0000000002!
+    watched['artifacts:list'] = [{ ...PAGES[0]!, slug: 'board', title: 'A scoreboard' }]
+    await start('/')
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+    const drawn = async () => {
+      const react = await import('react')
+      const { App } = await import('./app')
+      await act(async () => {
+        root.render(react.createElement(App))
+        await tick()
+      })
+    }
+    try {
+      watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'board', at: 8 } }
+      await drawn()
+      expect([location.pathname, host.textContent?.includes('Something went wrong')]).toEqual(['/p/board', false])
+      const { navigate } = await import('./lib')
+      await act(async () => navigate('/'))
+      await drawn()
+      expect(location.pathname).toBe('/')
+    } finally {
+      full.mockRestore()
+    }
+  })
+
   test('and takes nobody from a page they opened by its link: at any address but the first view it is seen, and one asked from then on is followed', async () => {
     cookie = CODES.screencode0000000002!
     watched['artifacts:list'] = [

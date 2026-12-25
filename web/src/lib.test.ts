@@ -519,3 +519,16 @@ describe('the time that is drawn', () => {
     expect(drawn.at(-1)).toBe('1 h ago')
   })
 })
+
+test('a browser with no room to keep which display it is goes by one key all the same, and keeps it once it has room', () => {
+  forgetDisplayKey()
+  const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('full', 'QuotaExceededError')
+  })
+  const key = displayKey()
+  expect([key.length, displayKey()]).toEqual([32, key])
+  full.mockRestore()
+  expect([displayKey(), localStorage.getItem('it.display')]).toEqual([key, key])
+  forgetDisplayKey()
+  expect(displayKey()).not.toBe(key)
+})

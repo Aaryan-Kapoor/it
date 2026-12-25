@@ -3,7 +3,7 @@
 // device instead of the page.
 import type { ConvexReactClient } from 'convex/react'
 import { askTwice } from './backend'
-import { api, displayKey, keptFor, note, refusal, userAgent, whenLetGo } from './lib'
+import { api, displayKey, keepIn, keptFor, note, refusal, userAgent, whenLetGo } from './lib'
 
 export type PushSupport = 'ready' | 'granted' | 'denied' | 'needs-install' | 'unsupported'
 
@@ -45,7 +45,7 @@ export const pushRefused = (why: string): string =>
  * the browser is paired anew, or a subscription they had said yes to stops working.
  */
 const PUSH_ASKED = 'it.pushAsked'
-export const answerPush = (yes: boolean): void => localStorage.setItem(PUSH_ASKED, yes ? 'yes' : 'no')
+export const answerPush = (yes: boolean): void => void keepIn(localStorage, PUSH_ASKED, yes ? 'yes' : 'no')
 export const pushDeclined = (): boolean => localStorage.getItem(PUSH_ASKED) === 'no'
 
 const bytes = (b64u: string) => Uint8Array.from(atob(b64u.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
@@ -145,7 +145,7 @@ export async function turnOnPush(convex: ConvexReactClient, off = localStorage.g
  */
 export async function turnOffPush(convex: ConvexReactClient, still: () => boolean = () => true): Promise<void> {
   const mine = ++generation
-  localStorage.setItem(PUSH_OFF, crypto.getRandomValues(new Uint32Array(4)).join('-'))
+  keepIn(localStorage, PUSH_OFF, crypto.getRandomValues(new Uint32Array(4)).join('-'))
   const turnedOnSince = attempt
   const overtaken = () => generation !== mine || attempt !== turnedOnSince || !still()
   const registration = await navigator.serviceWorker?.getRegistration()

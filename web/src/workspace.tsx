@@ -22,7 +22,7 @@ import { showWorking } from './grid'
 import { newsOf } from './grid-data'
 import { hearFrame } from './keyboard'
 import { composing, DIALOG_OR_MENU, openInSight, slashToType } from './keys'
-import { ago, api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, serverNow, stopMade, useBackendTakes, useTitle } from './lib'
+import { ago, api, backendTakes, displayKey, heardBy, type Id, keepIn, navigate, refusal, serverNow, stopMade, useBackendTakes, useTitle } from './lib'
 import type { Listening } from './listening'
 import { escapeInBar, ownerOf } from './media'
 import { RowSaid, RowTick, useMenu } from './menu'
@@ -739,7 +739,7 @@ export function useWords(of: string, said: Workspace['said'], inView: boolean, c
   const [read, setRead] = useState(() => Number(sessionStorage.getItem(readKey) ?? 0))
   const [tucked, setTucked] = useState(0)
   const putAway = useCallback(() => {
-    sessionStorage.setItem(readKey, String(at))
+    keepIn(sessionStorage, readKey, String(at))
     setRead(at)
   }, [readKey, at])
   useEffect(() => {

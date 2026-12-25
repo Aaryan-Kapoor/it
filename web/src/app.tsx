@@ -29,6 +29,7 @@ import {
   hasSignOutToken,
   type Id,
   isLeaving,
+  keepIn,
   keepSignOutToken,
   keepTo,
   learnClock,
@@ -167,7 +168,7 @@ function Connecting({ stuck }: { stuck: boolean }) {
         t = setTimeout(reload, 60_000 - since + 250)
         return
       }
-      sessionStorage.setItem('it.reconnectedAt', String(Date.now()))
+      keepIn(sessionStorage, 'it.reconnectedAt', String(Date.now()))
       reloadWhenThere()
     }
     t = setTimeout(reload, 20_000)
@@ -1034,8 +1035,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(() => {
     if (display === undefined || display === null) return
     const showing = display.showing
-    // Another tab may have taken up a later one meanwhile: what is kept only goes forward
-    const taken = (at: number) => localStorage.setItem(shownKey, String(Math.max(at, Number(localStorage.getItem(shownKey) ?? 0))))
+    // Another tab may have taken up a later one meanwhile: what is kept only goes forward. Where the
+    // browser has no room for it, this tab goes by its own, and one opened afresh starts from there
+    const taken = (at: number) => void keepIn(localStorage, shownKey, String(Math.max(at, Number(localStorage.getItem(shownKey) ?? 0))))
     if (shownAt.current === null) {
       shownAt.current = showing?.at ?? 0
       taken(shownAt.current)
@@ -1153,7 +1155,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     localStorage.removeItem('it.pushAsked')
     // What this screen allowed pages to record ends with its pairing, and what records stops
     forgetGrants(user)
-    if (!ended) sessionStorage.setItem('it.signout.note', '1')
+    if (!ended) keepIn(sessionStorage, 'it.signout.note', '1')
     // The one step that matters most. If it cannot be done, the person is told so plainly:
     // someone who walks away believing they signed out, and did not, is worse off than before.
     const out = await Promise.race([endSession(), new Promise<boolean>((r) => setTimeout(() => r(false), 15_000))])
@@ -1840,9 +1842,8 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
       return
     }
     // A display nobody is standing at puts itself right: one reload, and not a second within
-    // ten minutes, so that something that fails every time does not reload for ever
-    if (Date.now() - Number(sessionStorage.getItem('it.reloadedAt') ?? 0) > 600_000) {
-      sessionStorage.setItem('it.reloadedAt', String(Date.now()))
+    // ten minutes, so that something that fails every time does not reload for ever: none where that cannot be noted
+    if (Date.now() - Number(sessionStorage.getItem('it.reloadedAt') ?? 0) > 600_000 && keepIn(sessionStorage, 'it.reloadedAt', String(Date.now()))) {
       setTimeout(() => {
         this.due = true
         this.look()
