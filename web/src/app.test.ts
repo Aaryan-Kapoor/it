@@ -1563,6 +1563,17 @@ describe('the owner, where It has workspaces', () => {
       expect(location.pathname).toBe(`/w/${KEY}`)
     })
 
+    test('on a phone, brings out what its agent said while the person was away as its page is opened, and calls it read only once it was in view', async () => {
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('max-width'), addEventListener() {}, removeEventListener() {} }))
+      watched['workspaces:get'] = open({ said: { text: 'The board is up', at: Date.now() - 1000 } })
+      await start(`/w/${KEY}`)
+      expect(host.querySelector('.ws-rest-sentence')?.textContent).toBe('The board is up')
+      expect(sessionStorage.getItem(`it.said.${KEY}`)).toBeNull()
+      await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+      await act(async () => host.querySelector<HTMLButtonElement>('.ws-rest-b')!.click())
+      expect(sessionStorage.getItem(`it.said.${KEY}`)).not.toBeNull()
+    })
+
     test('has Stop say which run and which turn it was pressed for, to a backend that takes that, and nothing more to an older one', async () => {
       const facts = { ...open().facts, run: { since: Date.now(), stopping: false } }
       watched['workspaces:get'] = { ...open({ facts }), run: { since: 5, stopping: false, identity: 'run-5' }, turn: { since: 7, endedAt: null } }

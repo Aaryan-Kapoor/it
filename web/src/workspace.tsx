@@ -221,7 +221,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     if (!w || slug || !was) return
     convex.query(api.artifacts.get, { slug: was }).catch((err) => refusal(err).code === 'not_found' && sayDeleted(was))
   }, [w, slug, convex])
-  const words = useWords(wkey, w?.said ?? null, seatOpen || phase !== 'page', w?.call != null, now)
+  const words = useWords(wkey, w?.said ?? null, seatOpen || phase === 'forming' || phase === 'changing', w?.call != null, now)
   /** What the page's own script last failed with, and which version of the page that was. */
   const [fault, setFault] = useState<{ of: string; message: string; agentTold: boolean } | null>(null)
 
