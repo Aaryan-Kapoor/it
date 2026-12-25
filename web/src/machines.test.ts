@@ -68,6 +68,13 @@ afterEach(() => {
   vi.restoreAllMocks()
 })
 
+test('a machine’s name opens chosen, so that what is typed takes its place', async () => {
+  await shown()
+  await act(async () => buttons(host, 'Rename')[0]!.click())
+  const field = host.querySelector<HTMLInputElement>('input[aria-label="Machine name"]')!
+  expect([document.activeElement === field, field.selectionStart, field.selectionEnd]).toEqual([true, 0, 'the laptop'.length])
+})
+
 describe('an agent app that has It’s add-on turned off', () => {
   test('is said to be turned off in that app, and not to be connecting', async () => {
     await shown()

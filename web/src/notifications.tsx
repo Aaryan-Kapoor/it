@@ -6,6 +6,7 @@ import { type FocusEvent, useEffect, useRef, useState, useSyncExternalStore } fr
 import { IconBell, IconX } from './brand'
 import { useStill } from './call'
 import { ago, api, displayKey, type Id, navigate, refusal, useNow, usePath } from './lib'
+import { useAway } from './menu'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
 import { NOT_SECURE, notSecure } from './push'
@@ -465,20 +466,18 @@ export function Bell({ compact = false }: { compact?: boolean }) {
     for (const id of ids) cleared.current.asked.add(id)
     void dismiss({ key: displayKey(), ids: ids as Id<'notifications'>[] }).catch(() => {})
   }, [older, dismiss])
-  // A click anywhere else closes it, and so does Escape. Closed with the keyboard in it, the
-  // keyboard goes to the bell: what it was on is gone, and it would otherwise be left nowhere
+  // A press anywhere else closes it, on the page under it too, and so does Escape. Closed with the
+  // keyboard in it, the keyboard goes to the bell: what it was on is gone, and it would otherwise be
+  // left nowhere
   const box = useRef<HTMLDivElement>(null)
   const opener = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   useDialogKeys(panel, () => setOpen(false), open, opener)
-  useEffect(() => {
-    if (!open) return
-    const away = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setOpen(false)
-    document.addEventListener('mousedown', away)
-    return () => {
-      document.removeEventListener('mousedown', away)
-    }
-  }, [open])
+  useAway(
+    open,
+    (at) => box.current?.contains(at) === true,
+    () => setOpen(false),
+  )
   return (
     <div className="menu" ref={box}>
       <button

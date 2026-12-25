@@ -469,6 +469,18 @@ const subscribe = (fn: () => void) => {
   }
 }
 /**
+ * Calls `gone` as another address of the site is gone to, by the site or by the browser's own way
+ * back, and not where the address stays what it was. Answers what stops it.
+ */
+export function hearLeft(gone: () => void): () => void {
+  let at = location.pathname
+  return subscribe(() => {
+    if (location.pathname === at) return
+    at = location.pathname
+    gone()
+  })
+}
+/**
  * The address of the page a display is locked to, while it is locked, or null. The site then
  * goes to no other address but the display's settings, where it is unlocked and a screen signs
  * itself out: what would take it elsewhere, a link, a key, a notification or the browser's own way
@@ -607,6 +619,9 @@ export function useOpener<T extends HTMLElement>(open: boolean) {
   }, [open])
   return opener
 }
+
+/** For the field a name is changed in, as its `ref`: it opens with the name chosen, so that what is typed takes its place. */
+export const opensChosen = (field: HTMLInputElement | null): void => field?.select()
 
 /** A value kept in this browser, such as a reminder that was dismissed. */
 export function useStored(key: string, initial = ''): [string, (v: string) => void] {

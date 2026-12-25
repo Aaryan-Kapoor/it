@@ -1381,9 +1381,10 @@ describe('the owner, where It has workspaces', () => {
     })
   })
 
-  test('a tray or a menu left open on Pages holds up no notice while a page is over it, and does again once the person is back', async () => {
+  test('the tray and the bar’s menu close as a page is gone to: they hold up no notice there, the finder’s key works, and they are not there on coming back', async () => {
     cookie = CODES.ownercode00000000001!
     watched['notifications:list'] = []
+    watched['artifacts:get'] = PAGES[0]
     await start('/')
     const { navigate } = await import('./lib')
     const go = (path: string) =>
@@ -1402,13 +1403,76 @@ describe('the owner, where It has workspaces', () => {
       })
       expect([opens, host.querySelector(opens!) !== null, waits()]).toEqual([opens, true, true])
       await go(`/p/${PAGES[0]!.slug}`)
-      expect([opens, waits()]).toEqual([opens, false])
+      expect([opens, host.querySelector(opens!), waits()]).toEqual([opens, null, false])
+      await finderKeys()
+      expect([opens, host.querySelector('.finder-overlay') !== null]).toEqual([opens, true])
       await go('/')
-      expect([opens, waits()]).toEqual([opens, host.querySelector(opens!) !== null])
+      expect([opens, host.querySelector(opens!), host.querySelector('.finder-overlay'), waits()]).toEqual([opens, null, null, false])
+    }
+  })
+
+  test('the finder, the tour and What’s new close as another view is gone to, by the browser’s own way back too', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    const { navigate } = await import('./lib')
+    const open = () => host.querySelectorAll('.finder-overlay, .modal-overlay').length
+    for (const opens of [
+      finderKeys,
+      () => press('Take the tour'),
+      async () => {
+        await press('More')
+        await press('What’s new')
+      },
+    ]) {
       await act(async () => {
-        document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+        navigate('/machines')
         await tick()
       })
+      await opens()
+      expect(open()).toBe(1)
+      await act(async () => {
+        history.replaceState(null, '', '/')
+        window.dispatchEvent(new PopStateEvent('popstate'))
+        await tick()
+      })
+      expect(open()).toBe(0)
+    }
+  })
+
+  test('the finder takes the place of the bar’s menu, and once it is closed the keyboard is on More', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    await press('More')
+    expect(host.querySelector('.menu-list')!.getAttribute('aria-label')).toBe('More')
+    await finderKeys()
+    expect([host.querySelector('.menu-list'), document.activeElement === host.querySelector('.finder-input')]).toEqual([null, true])
+    await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    expect([host.querySelector('.finder-overlay'), document.activeElement === button('More')]).toEqual([null, true])
+  })
+
+  test('this display’s name in the bar opens chosen, and is left by Escape, by Cancel or by saving with the keyboard back on it, and with nothing left of a refusal', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['displays:mine'] = { ...DISPLAY, name: 'Desk', named: true }
+    await start('/')
+    const { ConvexError } = await import('convex/values')
+    const field = () => host.querySelector<HTMLInputElement>('input[aria-label="Name for this display"]')
+    const named = () => host.querySelector('.reminders > button')
+    for (const leave of ['Escape', 'Cancel', 'Save']) {
+      await press('Desk')
+      const f = field()!
+      expect([leave, document.activeElement === f, f.selectionStart, f.selectionEnd]).toEqual([leave, true, 0, 4])
+      expect([leave, host.querySelector('.name-refused')]).toEqual([leave, null])
+      if (leave === 'Cancel') {
+        answers['displays:rename'] = () => {
+          throw new ConvexError({ code: 'conflict', message: 'Another display has that name.' })
+        }
+        await press('Save')
+        expect(host.querySelector('.name-refused')).not.toBeNull()
+        delete answers['displays:rename']
+      }
+      if (leave === 'Escape') await act(async () => void f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+      else await press(leave)
+      expect([leave, field(), document.activeElement === named()]).toEqual([leave, null, true])
     }
   })
 

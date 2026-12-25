@@ -327,7 +327,7 @@ export function TourDialog({ onClose, owner = false }: { onClose: () => void; ow
   if (apps && noAgent(apps, tour))
     return (
       <Dialog title="Connect an agent app first" onClose={onClose}>
-        <NoAgent apps={apps} then="ask it for the tour." lede="hello-hint" />
+        <NoAgent apps={apps} then="ask it for the tour." lede="hello-hint" onGo={onClose} />
       </Dialog>
     )
   return (
@@ -386,13 +386,14 @@ function useApps(owner: boolean): { connected: string[]; ready: string[]; approv
 const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? ''))
 
 /** A link to another part of the site, which goes there without loading the site afresh. */
-function To({ href, children, className = 'hello-connect' }: { href: string; children: string; className?: string }) {
+function To({ href, children, className = 'hello-connect', onGo }: { href: string; children: string; className?: string; onGo?: () => void }) {
   return (
     <a
       className={className}
       href={href}
       onClick={(e) => {
         e.preventDefault()
+        onGo?.()
         navigate(href)
       }}
     >
@@ -414,9 +415,10 @@ const noAgent = (apps: ReturnType<typeof useApps>, tour: { waiting: boolean; com
  * What the owner is told in place of what to say to an agent, where no agent app is connected:
  * to connect those that were found on their machines, or, where none was, which apps It connects
  * to, how to connect one once it is installed, and that any other agent can use It all the same.
- * `then` says what connecting one leads to on the screen it is on.
+ * `then` says what connecting one leads to on the screen it is on, and `onGo` closes the dialog it is
+ * in as it leads elsewhere, which may be where the person is already.
  */
-function NoAgent({ apps, then, lede }: { apps: NonNullable<ReturnType<typeof useApps>>; then?: string; lede?: string }) {
+function NoAgent({ apps, then, lede, onGo }: { apps: NonNullable<ReturnType<typeof useApps>>; then?: string; lede?: string; onGo?: () => void }) {
   const { more } = apps
   if (more.length > 0)
     return (
@@ -427,7 +429,9 @@ function NoAgent({ apps, then, lede }: { apps: NonNullable<ReturnType<typeof use
           </p>
         )}
         <div className="hello-say">
-          <To href="/machines" className="hello-go">{`Connect ${listed(more)}`}</To>
+          <To href="/machines" className="hello-go" onGo={onGo}>
+            {`Connect ${listed(more)}`}
+          </To>
         </div>
       </>
     )

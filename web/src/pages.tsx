@@ -29,6 +29,7 @@ import { stepFrom } from './grid-data'
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
+import { useAway } from './menu'
 import { Mounts, type Opening, typedIn } from './mount'
 import { Bell, orWaits, putAwayToasts, say } from './notifications'
 import {
@@ -183,24 +184,22 @@ export function Grid({
         .sort((a, b) => Number(b.pinned) - Number(a.pinned) || SORTS[sort](a, b))
     )
   }, [pages, query, sort, filter])
+  // A press anywhere but on the card closes its actions, and so does Escape, which gives the
+  // focus back to the button that opened them
+  useAway(
+    menu !== null,
+    (at) => at.closest('.page-card.is-menu-open') !== null,
+    () => setMenu(null),
+  )
   useEffect(() => {
     if (menu === null) return
-    // A press anywhere but on the card closes its actions, and so does Escape, which gives the
-    // focus back to the button that opened them
-    const away = (e: PointerEvent) => {
-      if (!(e.target instanceof Element && e.target.closest('.page-card.is-menu-open'))) setMenu(null)
-    }
     const onEscape = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       setMenu(null)
       document.querySelector<HTMLElement>('.page-card.is-menu-open .card-more')?.focus()
     }
-    document.addEventListener('pointerdown', away)
     document.addEventListener('keydown', onEscape)
-    return () => {
-      document.removeEventListener('pointerdown', away)
-      document.removeEventListener('keydown', onEscape)
-    }
+    return () => document.removeEventListener('keydown', onEscape)
   }, [menu])
 
   if (pages === undefined) return <main className="grid-view" role="status" />

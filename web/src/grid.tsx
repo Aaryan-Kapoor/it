@@ -36,7 +36,7 @@ import {
   type WorkspaceCardRow,
 } from './grid-data'
 import { ago, api, displayKey, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
-import { Menu, type MenuAt, type MenuRow } from './menu'
+import { Menu, type MenuAt, type MenuRow, useAway } from './menu'
 import { flightFor } from './morph'
 import { orWaits, say } from './notifications'
 import { agentName, DeletionStatus, PageCover } from './pages'
@@ -200,24 +200,22 @@ export function PagesGrid({
     setFresh(null)
   }, [fresh, freshThere])
 
+  // A press anywhere but on the card closes its tray, and so does Escape, which gives the
+  // focus back to the button that opened it
+  useAway(
+    tray !== null,
+    (at) => at.closest('.page-card.is-menu-open') !== null,
+    () => setTray(null),
+  )
   useEffect(() => {
     if (tray === null) return
-    // A press anywhere but on the card closes its tray, and so does Escape, which gives the
-    // focus back to the button that opened it
-    const away = (e: PointerEvent) => {
-      if (!(e.target instanceof Element && e.target.closest('.page-card.is-menu-open'))) setTray(null)
-    }
     const onEscape = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
       setTray(null)
       document.querySelector<HTMLElement>('.page-card.is-menu-open .card-more')?.focus()
     }
-    document.addEventListener('pointerdown', away)
     document.addEventListener('keydown', onEscape)
-    return () => {
-      document.removeEventListener('pointerdown', away)
-      document.removeEventListener('keydown', onEscape)
-    }
+    return () => document.removeEventListener('keydown', onEscape)
   }, [tray])
 
   useEffect(() => {
@@ -234,16 +232,6 @@ export function PagesGrid({
 
   /** Puts the keys on a card, once what was drawn over it has gone, where the grid is scrolled to now. */
   const backTo = useCallback((key: string) => requestAnimationFrame(() => cardEl(grid.current, key)?.focus({ preventScroll: true })), [])
-  // Closed with nothing chosen, a card's menu gives the keys back to its card: what is chosen from it puts them where it needs them
-  const closeCardMenu = useCallback(
-    (chose: boolean) => {
-      setCardMenu((m) => {
-        if (m && !chose) backTo(m.key)
-        return null
-      })
-    },
-    [backTo],
-  )
 
   if (!ready) return <main className="grid-view" role="status" />
 
@@ -456,9 +444,9 @@ export function PagesGrid({
                     onOpen={onOpen}
                     machines={machineCount}
                     renaming={renaming === c.key}
-                    onRenamed={() => {
+                    onRenamed={(byKey) => {
                       setRenaming(null)
-                      requestAnimationFrame(() => cardEl(grid.current, c.key)?.focus())
+                      if (byKey) requestAnimationFrame(() => cardEl(grid.current, c.key)?.focus())
                     }}
                     onMenu={(at, keys) => setCardMenu({ key: c.key, at, keys })}
                     tray={{
@@ -556,7 +544,15 @@ export function PagesGrid({
           onStarted={started}
         />
       )}
-      {cardMenu && menuCard && <Menu label={menuCard.title} at={cardMenu.at} onClose={closeCardMenu} rows={rowsFor(menuCard, cardMenu.keys)} />}
+      {cardMenu && menuCard && (
+        <Menu
+          label={menuCard.title}
+          at={cardMenu.at}
+          onClose={() => setCardMenu(null)}
+          opener={() => cardEl(grid.current, cardMenu.key)}
+          rows={rowsFor(menuCard, cardMenu.keys)}
+        />
+      )}
       {asking}
     </>
   )
@@ -648,7 +644,7 @@ function Card({
   now: number
   onOpen?: (page: PageCardRow) => void
   renaming?: boolean
-  onRenamed?: () => void
+  onRenamed?: (byKey: boolean) => void
   /** Opens its menu at a point, and says whether it was asked for with the keys. */
   onMenu?: (at: MenuAt, keys: boolean) => void
   /** Its tray of actions, where it has one. */
@@ -839,11 +835,12 @@ function Card({
 
 /**
  * A workspace's name changed on its card: Enter keeps it, and so does leaving the field for
- * something else, and Escape leaves it as it was. The field hidden with the grid, as when an agent
+ * something else, and Escape leaves it as it was. Left by a key, the keys go back to the card, and
+ * by a press they are where it was pressed. The field hidden with the grid, as when an agent
  * brings a page up, is no choice of the person's: it stays, with what was typed, for when the grid
  * is back.
  */
-function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: () => void }) {
+function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: (byKey: boolean) => void }) {
   const rename = useMutation(api.workspaces.rename)
   const [name, setName] = useState(w.title)
   const field = useRef<HTMLInputElement>(null)
@@ -852,12 +849,12 @@ function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: () =
     field.current?.focus()
     field.current?.select()
   }, [])
-  const done = (keeps: boolean) => {
+  const done = (keeps: boolean, byKey: boolean) => {
     if (over.current) return
     over.current = true
     const clean = name.trim()
     if (keeps && clean && clean !== w.title) orWaits(rename({ key: w.key, title: clean })).catch((err) => say(refusal(err).message, 'error'))
-    onDone()
+    onDone(byKey)
   }
   return (
     <input
@@ -867,15 +864,17 @@ function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: () =
       value={name}
       maxLength={200}
       onChange={(e) => setName(e.target.value)}
-      onBlur={(e) => e.currentTarget.checkVisibility?.() !== false && done(true)}
+      onBlur={(e) => e.currentTarget.checkVisibility?.() !== false && done(true, false)}
       onKeyDown={(e) => {
         e.stopPropagation()
+        // Enter that takes a word from an input method, and Escape that puts one away, are that method's
+        if (e.nativeEvent.isComposing) return
         if (e.key === 'Enter') {
           e.preventDefault()
-          done(true)
+          done(true, true)
         } else if (e.key === 'Escape') {
           e.preventDefault()
-          done(false)
+          done(false, true)
         }
       }}
     />

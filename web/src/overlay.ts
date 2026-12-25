@@ -1,7 +1,10 @@
 import type { RefObject } from 'react'
 import { useEffect, useRef, useState } from 'react'
+import { hearLeft } from './lib'
 
-// Only the last opened dialog takes keys. Capture keeps Escape from reaching the page below.
+// Only the last opened dialog takes keys. Capture keeps Escape from reaching the page below. A dialog
+// closes as another address is gone to, by the browser's own way back or by an agent that brings a
+// page up: left open, it would lie over what was gone to, or be out of sight and still count as open
 const layers: HTMLElement[] = []
 export function useDialogKeys(panel: RefObject<HTMLElement | null>, close: () => void, open = true, opener?: RefObject<HTMLElement | null>) {
   const [before] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null))
@@ -37,7 +40,9 @@ export function useDialogKeys(panel: RefObject<HTMLElement | null>, close: () =>
       }
     }
     document.addEventListener('keydown', key, true)
+    const deaf = hearLeft(() => closing.current())
     return () => {
+      deaf()
       const top = layers.at(-1) === box
       layers.splice(layers.indexOf(box), 1)
       document.removeEventListener('keydown', key, true)

@@ -2,19 +2,7 @@
 
 import { isFindKey, isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
 import { useConvex, useConvexAuth, useMutation, useQuery } from 'convex/react'
-import {
-  Activity,
-  Component,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react'
+import { Activity, Component, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
 import { askTwice } from './backend'
 import { IconGuide, IconMore, Mark } from './brand'
@@ -40,6 +28,7 @@ import {
   learnTakes,
   navigate,
   noteRegistered,
+  opensChosen,
   pairedSinceRegistering,
   presentPendingSignOut,
   readClocks,
@@ -53,6 +42,7 @@ import {
   signOutTokenSpent,
   startLeaving,
   useBackendTakes,
+  useOpener,
   usePath,
   useStored,
   wasErasedHere,
@@ -60,6 +50,7 @@ import {
 } from './lib'
 import { Machines } from './machines'
 import { forgetGrants } from './media'
+import { closeMenus, useMenu } from './menu'
 import { type Opening, openFromCard } from './mount'
 import { Bell, connectionBy, Toasts } from './notifications'
 import {
@@ -638,6 +629,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
         return
       }
       e.preventDefault()
+      // Before it, so that one Escape closes the finder alone, and the keyboard is then on what had opened the menu
+      closeMenus()
       setFinding(true)
     }
     document.addEventListener('keydown', key)
@@ -1257,36 +1250,8 @@ function TopBar({
     useCallback((fn: () => void) => convex.subscribeToConnectionState(fn), [convex]),
     () => convex.connectionState().isWebSocketConnected,
   )
-  const box = useRef<HTMLDivElement>(null)
-  const more = useRef<HTMLButtonElement>(null)
   const list = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!menu) return
-    const away = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setMenu(false)
-    document.addEventListener('mousedown', away)
-    return () => document.removeEventListener('mousedown', away)
-  }, [menu])
-  // The menu takes the keys as a menu does (menu.tsx): its first item has them once it opens, the
-  // arrows move among its items, and Escape or Tab closes it and gives them back to More
-  useEffect(() => {
-    if (menu) list.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
-  }, [menu])
-  const menuKeys = (e: ReactKeyboardEvent) => {
-    const all = [...(list.current?.querySelectorAll<HTMLElement>('button') ?? [])]
-    const n = all.indexOf(document.activeElement as HTMLElement)
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault()
-      all[(n + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus()
-    } else if (e.key === 'Home' || e.key === 'End') {
-      e.preventDefault()
-      all[e.key === 'Home' ? 0 : all.length - 1]?.focus()
-    } else if (e.key === 'Escape' || e.key === 'Tab') {
-      e.preventDefault()
-      e.stopPropagation()
-      setMenu(false)
-      more.current?.focus()
-    }
-  }
+  const shutMenu = useMenu(list, menu, () => setMenu(false))
   const tab = (href: string, label: string) => (
     <a
       className="grid-chip"
@@ -1374,9 +1339,8 @@ function TopBar({
               </span>
             </button>
           )}
-          <div className="menu" ref={box}>
+          <div className="menu">
             <button
-              ref={more}
               type="button"
               className="icon grid-icon-btn"
               aria-haspopup="menu"
@@ -1388,7 +1352,8 @@ function TopBar({
               <IconMore />
             </button>
             {menu && (
-              <div ref={list} className="menu-list" role="menu" onClick={() => setMenu(false)} onKeyDown={menuKeys}>
+              // biome-ignore lint/a11y/useKeyWithClickEvents: its keys are those of every menu (menu.tsx)
+              <div ref={list} className="menu-list" role="menu" aria-label="More" onClick={shutMenu}>
                 <button type="button" role="menuitem" onClick={openWhatsNew}>
                   What’s new
                 </button>
@@ -1430,6 +1395,7 @@ function Reminders({ display }: { display: DisplayView }) {
   const [error, setError] = useState('')
   const [pushAsked, setPushAsked] = useStored('it.pushAsked')
   const [pushNote, setPushNote] = useState('')
+  const naming = useOpener<HTMLButtonElement>(editing)
   const support = pushSupport()
 
   const save = async () => {
@@ -1454,6 +1420,7 @@ function Reminders({ display }: { display: DisplayView }) {
           <input
             // biome-ignore lint/a11y/noAutofocus: opened by the person a moment ago
             autoFocus
+            ref={opensChosen}
             aria-label="Name for this display"
             placeholder="Kitchen TV"
             maxLength={60}
@@ -1464,16 +1431,21 @@ function Reminders({ display }: { display: DisplayView }) {
           <button type="submit" disabled={!name.trim()}>
             Save
           </button>
+          <button type="button" className="link" onClick={() => setEditing(false)}>
+            Cancel
+          </button>
           {error && <span className="error name-refused">{error}</span>}
         </form>
       ) : (
         <button
+          ref={naming}
           type="button"
           className={display.named ? 'chip' : 'chip ask'}
           // A long name is cut short in the bar, and is whole here
           title={display.named ? `${display.name}. Rename this display` : 'Agents send pages to a display by its name'}
           onClick={() => {
             setName(display.named ? display.name : '')
+            setError('')
             setEditing(true)
           }}
         >

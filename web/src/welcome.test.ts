@@ -253,6 +253,19 @@ describe('the first screen, where no agent app is connected', () => {
     expect(document.querySelector('[role="dialog"] .copyable-text')!.textContent).toBe('Give me the It tour.')
   })
 
+  test('its way to Machines closes it, on Machines too', async () => {
+    machines = [{ harnesses: [{ id: 'codex', addon: 'not_connected' }], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
+    const { TourDialog } = await import('./welcome')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    history.replaceState(null, '', '/machines')
+    let closed = 0
+    await act(async () => root.render(createElement(TourDialog, { owner: true, onClose: () => void closed++ })))
+    await act(async () => document.querySelector<HTMLElement>('[role="dialog"] a[href="/machines"]')!.click())
+    expect([closed, location.pathname]).toEqual([1, '/machines'])
+    history.replaceState(null, '', '/')
+  })
+
   test('where one that It can connect is too old or held back, it is spoken of as where none was found', async () => {
     machines = [
       {
