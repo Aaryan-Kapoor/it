@@ -16,6 +16,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, 
 import { Aloud } from './aloud'
 import { isPasted, type Picked, Thumb, tooLongSaid, type useAttach } from './attach'
 import { fingers } from './back'
+import { IconSend, IconX } from './brand'
 import { CALL_STILL_MS } from './call'
 import type { Choices } from './composer-choices'
 import { anyStarts, defaultInstead, folderShort, screenChoices, shownHereInstead, startBlocked, startsInstead } from './composer-data'
@@ -453,7 +454,7 @@ export function Composer({
           </button>
         )}
         <button type="button" className="cp-mark" title="Close (esc)" aria-label="Close" onClick={onClose}>
-          <Glyph name="x" size={15} />
+          <IconX />
         </button>
       </div>
       <div className="cp-atts">
@@ -539,7 +540,7 @@ export function Composer({
           data-ready={typed && !tooLong ? '' : undefined}
           onClick={() => void go(false)}
         >
-          <Glyph name="up" size={18} />
+          <IconSend />
         </button>
       </div>
       {/* What is said under the words and beside the choices is said aloud from here, which is there before it. What went wrong is an alert of its own */}

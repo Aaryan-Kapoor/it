@@ -12,6 +12,7 @@ import { ago, api, displayKey, type Id, navigate, onThatMachine, refusal, useBac
 import { useAway } from './menu'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
+import { SheetHandle } from './pop'
 import { unusedFor } from './presence'
 import { answerPush, NOT_SECURE, notSecure, OVERTAKEN, pushAsksFirst, pushDeclined, pushRefused, pushSupport, turnOnPush } from './push'
 import { Quietly } from './quietly'
@@ -563,7 +564,7 @@ function Toast({ n, place, waiting, onHide, onPutAway }: { n: Note; place: strin
           onPutAway()
         }}
       >
-        ×
+        <IconX />
       </button>
     </div>
   )
@@ -653,7 +654,7 @@ export function AskForPush({ on, className = 'chip-pair' }: { on: boolean; class
         {turningOn ? 'Turning on…' : 'Turn on notifications'}
       </button>
       <button type="button" className="chip x" aria-label="No thanks, do not ask again" title="Do not ask again" onClick={() => answer(false)}>
-        ×
+        <IconX />
       </button>
       {refused && (
         <span className="error name-refused" role="alert">
@@ -770,6 +771,8 @@ function BellAndTray({ compact = false }: { compact?: boolean }) {
           aria-modal="true"
           aria-label="Notifications"
         >
+          {/* Drawn where the tray is a sheet (styles.css), as every sheet has it */}
+          <SheetHandle onClose={() => setOpen(false)} />
           <div className="tray-head notif-head">
             <span className="notif-head-title">Notifications</span>
             {(notes?.length ?? 0) > 0 && (

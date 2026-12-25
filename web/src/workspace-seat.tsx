@@ -38,6 +38,7 @@ import {
   useDropped,
 } from './attach'
 import { askTillAnswered } from './backend'
+import { IconBin, IconSend } from './brand'
 import { type Call, CallCard, type GoesOn, SeenCall } from './call'
 import { FIND_PAGE } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
@@ -108,14 +109,6 @@ export const I = {
       <rect x="4" y="4" width="16" height="16" rx="3" fill="currentColor" />
     </svg>
   ),
-  send: (w = 15) =>
-    stroke(
-      w,
-      <>
-        <path d="M12 19V5" />
-        <path d="m6 11 6-6 6 6" />
-      </>,
-    ),
   expand: (w = 14) => stroke(w, <path d="m7 14 5-5 5 5" />),
   collapse: (w = 14) => stroke(w, <path d="m7 10 5 5 5-5" />),
   check: (w = 12) => stroke(w, <path d="m5 12.5 4.5 4.5L19 7.5" />),
@@ -164,7 +157,6 @@ export const I = {
         <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4" />
       </>,
     ),
-  trash: (w = 14) => stroke(w, <path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l.8 12a1.5 1.5 0 0 0 1.5 1.5h6.4a1.5 1.5 0 0 0 1.5-1.5l.8-12" />),
   grid: (w = 14) =>
     stroke(
       w,
@@ -796,7 +788,7 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
             />
             <div className="ws-p-hint">
               <span>
-                <span className="kbd">⏎</span> send
+                <span className="kbd">↵</span> send
               </span>
               <span>
                 <span className="kbd">esc</span> close
@@ -1285,7 +1277,7 @@ export function TypeBox({
       {children}
       {/* Not turned off with nothing to send, which would let the press that finds it so take the keyboard to nothing */}
       <button type="submit" className="ws-send" aria-disabled={ahead > 0 || !something || tooLong || undefined} aria-label="Send" title="Send (enter)">
-        {I.send(compact ? 13 : 15)}
+        <IconSend />
       </button>
     </form>
   )
@@ -1723,7 +1715,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
         return (
           <Row
             key={it}
-            icon={I.trash()}
+            icon={<IconBin />}
             danger
             onClick={() => {
               done()

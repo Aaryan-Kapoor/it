@@ -34,7 +34,7 @@ const dialogName = () => {
   return d?.getAttribute('aria-label') ?? (d && document.getElementById(d.getAttribute('aria-labelledby') ?? '')?.textContent) ?? null
 }
 const composer = () => host.querySelector('.cp')
-const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === text)
+const button = (text: string) => [...document.querySelectorAll('button')].find((b) => (b.textContent || b.getAttribute('aria-label')) === text)
 
 /** A machine that is there and can start an agent. */
 const studio = () => ({
@@ -134,7 +134,7 @@ describe('the pill’s first word', () => {
   })
 
   test('closed with the keyboard in it, it leaves the keyboard on the pill, and What’s new opened from it gives it back there', async () => {
-    for (const how of ['Escape', '×', 'What’s new']) {
+    for (const how of ['Escape', 'Dismiss', 'What’s new']) {
       await shown()
       const b = button(how === 'Escape' ? 'Try it' : how)!
       b.focus()

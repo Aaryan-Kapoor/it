@@ -246,7 +246,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* A key of the keyboard, named beside what it does, here and in a workspace */
+/* A key of the keyboard, named beside what it does, here, in a workspace and in the finder */
 .pl-key,
 .kbd {
   flex: none;
@@ -260,6 +260,11 @@
   background: var(--panel);
   color: var(--fg-muted);
   font: 10.5px / 1 var(--font);
+}
+/* In the line at the foot of the open seat and of the finder */
+:is(.ws-p-hint, .finder-keys) .kbd {
+  display: inline-grid;
+  margin-right: 3px;
 }
 /* An agent app's mark, in its small box */
 .cp-mk {
@@ -297,10 +302,10 @@
   flex: none;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: var(--ctl-h-sm);
+  height: var(--ctl-h-sm);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: none;
   color: var(--fg-muted);
   cursor: pointer;
@@ -495,23 +500,6 @@
 .cp-grow {
   flex: 1;
   min-width: 8px;
-}
-.cp-send {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--fg);
-  color: var(--bg);
-  opacity: 0.3;
-  cursor: default;
-}
-.cp-send[data-ready] {
-  opacity: 1;
-  cursor: pointer;
 }
 .cp[data-busy] .cp-send {
   opacity: 0.55;
@@ -961,7 +949,7 @@
   cursor: pointer;
 }
 
-/* ---------- a menu ---------- */
+/* ---------- a menu, whose box and rows are those of every menu (styles.css) ---------- */
 
 .pop {
   position: fixed;
@@ -969,12 +957,6 @@
   min-width: 280px;
   max-width: min(380px, calc(100vw - 20px));
   max-height: min(440px, 62vh, calc(100dvh - var(--kb, 0px) - 16px));
-  padding: 8px;
-  border: 1px solid var(--line-strong);
-  border-radius: 16px;
-  background: var(--overlay);
-  box-shadow: var(--shadow-pop);
-  color: var(--fg);
   outline: 0;
   overflow-y: auto;
 }
@@ -986,31 +968,16 @@
   align-items: center;
   gap: 12px;
   width: 100%;
-  min-height: 44px;
-  padding: 8px 12px;
-  border: 0;
-  border-radius: 10px;
-  background: none;
   color: var(--fg-muted);
-  font-size: 14.5px;
-  line-height: 21.75px;
-  text-align: left;
-  cursor: pointer;
-}
-.pop--asks .pop-row {
-  min-height: 52px;
 }
 .pop-row[aria-checked="true"] {
   color: var(--fg);
 }
 .pop-row:hover,
 .pop-row:focus-visible {
-  outline: 0;
-  background: var(--panel-2);
   color: var(--fg);
 }
 .pop-row[aria-disabled="true"] {
-  background: none;
   color: var(--fg-muted);
   cursor: default;
 }
@@ -1089,7 +1056,7 @@
 .pop-said {
   flex: none;
   margin: 0;
-  padding: 6px 12px 8px;
+  padding: 6px 10px 8px;
   color: var(--fg-muted);
   font-size: 13px;
   line-height: 19px;
@@ -1102,12 +1069,12 @@
 .pop-switch {
   width: 100%;
   margin-top: 6px;
-  padding: 10px 6px 2px 12px;
+  padding: 10px 6px 2px 10px;
   border-top: 1px solid var(--line);
 }
 
 /* The model: the agent apps at its side, and the models of the one in view with their efforts */
-.pop--model {
+.pop.pop--model {
   display: grid;
   grid-template-columns: 170px 360px;
   max-width: calc(100vw - 20px);
@@ -1118,7 +1085,7 @@
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 8px;
+  padding: 5px;
   border-right: 1px solid var(--line);
   background: var(--panel);
   overflow-y: auto;
@@ -1129,13 +1096,13 @@
   align-items: center;
   gap: 9px;
   min-width: 0;
-  height: 38px;
+  height: var(--ctl-h);
   padding: 0 10px;
   border: 0;
-  border-radius: 9px;
+  border-radius: var(--r-sm);
   background: none;
   color: var(--fg-muted);
-  font-size: 13.5px;
+  font-size: var(--t-base);
   text-align: left;
   white-space: nowrap;
   cursor: pointer;
@@ -1177,7 +1144,7 @@
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  padding: 8px;
+  padding: 5px;
 }
 /* The search, with its mark inside the field */
 .pop-search {
@@ -1226,10 +1193,10 @@
   flex: none;
   display: grid;
   place-items: center;
-  width: 32px;
-  height: 32px;
+  width: var(--ctl-h);
+  height: var(--ctl-h);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: none;
   color: var(--fg-faint);
   cursor: pointer;
@@ -1244,7 +1211,7 @@
   fill: currentColor;
 }
 .pop-none {
-  padding: 20px 12px 20px 38px;
+  padding: 20px 10px 20px 36px;
   color: var(--fg-faint);
   font-size: 13px;
 }
@@ -1263,7 +1230,7 @@
 }
 .pop-seg button {
   flex: 1 1 auto;
-  height: 40px;
+  height: var(--ctl-h);
   padding: 0 6px;
   border: 0;
   border-radius: 9px;
@@ -1285,9 +1252,6 @@
 
 /* ---------- Settings: what new pages start with ---------- */
 
-.starts {
-  margin: 0 0 6px;
-}
 .starts-row {
   display: flex;
   align-items: center;
@@ -1325,18 +1289,14 @@
       opacity 0.45s var(--ease-out);
   }
   .pl-add,
-  .cp-b,
-  .cp-send {
+  .cp-b {
     transition:
       background 0.15s var(--ease-swift),
       color 0.15s var(--ease-swift),
       opacity 0.15s var(--ease-swift),
       transform 0.15s var(--ease-swift);
   }
-  .pop {
-    animation: pop-in 0.16s var(--ease-out) both;
-  }
-  .pop--sheet {
+  .pop.pop--sheet {
     animation: sheet-in 0.2s var(--ease-out) both;
   }
   .cp-att-bar[data-reading] {
@@ -1352,8 +1312,7 @@
    draw one frame of the pill's old size around what it holds now: it changes in one frame instead */
 @media (prefers-reduced-motion: reduce) {
   .pl,
-  .cp-b,
-  .cp-send {
+  .cp-b {
     transition-property: none;
   }
 }
@@ -1365,18 +1324,6 @@
 @keyframes pl-out {
   to {
     opacity: 0;
-  }
-}
-@keyframes pop-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-}
-@keyframes sheet-in {
-  from {
-    opacity: 0;
-    transform: translateY(24px);
   }
 }
 
@@ -1404,8 +1351,7 @@
     right: 4px;
   }
   .cp-mark,
-  .cp-plus,
-  .cp-send {
+  .cp-plus {
     width: 44px;
     height: 44px;
   }
@@ -1417,11 +1363,6 @@
   .cp-where {
     padding-top: 2px;
     padding-bottom: 2px;
-  }
-  .pop-side-b,
-  .pop-star {
-    min-width: 44px;
-    height: 44px;
   }
 }
 /* The words, and the files over them, keep clear of the two marks of a wider window */
@@ -1439,7 +1380,7 @@
   z-index: 89;
   background: var(--scrim);
 }
-/* The handle of a sheet that rises from the foot of a phone's screen: a menu's (pop.tsx), and the open seat's */
+/* The handle of a sheet that rises from the foot of a phone's screen: a menu's (pop.tsx), the notifications' and the open seat's */
 .pop-handle {
   flex: none;
   display: grid;
@@ -1568,7 +1509,7 @@
   }
 
   /* A sheet, from the foot of the screen, with its handle */
-  .pop--sheet {
+  .pop.pop--sheet {
     top: auto;
     left: 0;
     right: 0;
@@ -1580,7 +1521,7 @@
     /* A keyboard under it has the home bar's place */
     padding: 0 10px calc(8px + max(0px, env(safe-area-inset-bottom, 0px) - var(--kb, 0px)));
     border-width: 1px 1px 0;
-    border-radius: 22px 22px 0 0;
+    border-radius: var(--r-xl) var(--r-xl) 0 0;
   }
   /* While a field in it is typed in, it takes the whole height over the keyboard */
   .pop--sheet[data-typing] {
@@ -1588,11 +1529,7 @@
     bottom: var(--kb, 0px);
     max-height: none;
   }
-  .pop--sheet .pop-row,
-  .pop--sheet .pop-seg button {
-    min-height: 48px;
-  }
-  .pop--sheet.pop--model {
+  .pop.pop--sheet.pop--model {
     display: flex;
     flex-direction: column;
     padding: 0 0 calc(8px + max(0px, env(safe-area-inset-bottom, 0px) - var(--kb, 0px)));
@@ -1610,6 +1547,9 @@
   }
   .pop--sheet .pop-side-b small {
     margin-left: 6px;
+  }
+  .pop--sheet .pop-main {
+    padding-inline: 10px;
   }
   .pop--sheet .pop-list {
     max-height: 40dvh;
@@ -1722,11 +1662,9 @@
   width: 28px;
   height: 28px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: none;
-  color: var(--fg-faint);
-  font-size: 18px;
-  line-height: 1;
+  color: var(--fg-muted);
   cursor: pointer;
 }
 .pl-hint-x:hover {
@@ -1765,9 +1703,6 @@
     position: relative;
     top: 0;
     right: 0;
-    width: 32px;
-    height: 32px;
-    border-radius: 16px;
   }
 }
 

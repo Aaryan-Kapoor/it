@@ -41,6 +41,7 @@ const UNSTYLED = new Set([
   'page-nav-meta-part',
   'page-request-refused',
   'page-title',
+  'starts',
   'toasts',
   'tray',
   'tray-head',
@@ -194,6 +195,100 @@ describe('the site’s stylesheets', () => {
     expect(tinted.filter((s) => !edged.has(s))).toEqual([])
   })
 
+  test('what hangs from the bar over a page has the site’s own face, and every tone that the bar has another of', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    const ofBar = [...shared.matchAll(/\n(?: {2})?\.page-nav \{([^}]*)\}/g)].flatMap((m) => [...m[1]!.matchAll(/(--[\w-]+):/g)].map((t) => t[1]!))
+    const back = /\n\.page-nav :is\(\.ws-menu, \.notif-panel, \.page-talk\) \{([^}]*)\}/.exec(shared)![1]!
+    expect(new Set(ofBar).size).toBeGreaterThan(4)
+    for (const tone of ofBar) {
+      expect(back).toContain(`${tone}: var(--site-${tone.slice(2)});`)
+      expect(shared).toContain(`--site-${tone.slice(2)}: var(${tone});`)
+    }
+    expect(back).toContain('font-family: var(--font);')
+    expect(back).toContain('color: var(--fg);')
+  })
+
+  test('every menu is one: its box, its rows, how it comes and the row that has the keys are said once, for all of them', () => {
+    const rules = sheets.flatMap((s) =>
+      [...s.text.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ file: s.file, of: m[1]!.split(',').map((one) => one.trim()), rule: m[2]! })),
+    )
+    const boxes = ['.menu-list', '.menu-pop', '.ws-menu', '.ws-sub-screens', '.pop']
+    const rows = ['.menu-list button', '.menu-pop button', '.ws-mi', '.ws-scr', '.pop-row']
+    const once = (all: string[], own: RegExp) => {
+      const told = rules.filter((r) => all.some((one) => r.of.includes(one)) && own.test(r.rule))
+      expect(told.map((r) => [r.file, r.of])).toEqual([['styles.css', all]])
+      return told[0]!.rule
+    }
+    const box = once(boxes, /(?:^|\s)(?:padding|border|border-radius|background|box-shadow|animation):/)
+    expect(box).toMatch(/border: 1px solid var\(--line-strong\);\s*border-radius: var\(--card-radius\);/)
+    expect(box).toContain('animation: pop-in')
+    expect(once(rows, /(?:^|\s)(?:height|min-height|border-radius|font-size):/)).toMatch(/min-height: var\(--ctl-h\);/)
+    expect(sheets.flatMap((s) => [...s.text.matchAll(/@keyframes pop-in /g)])).toHaveLength(1)
+    for (const row of rows) {
+      expect(rules.some((r) => r.of.includes(`${row}:focus-visible`) && r.rule.includes('box-shadow: inset 0 0 0 1px var(--seg-on-line)'))).toBe(true)
+    }
+  })
+
+  test('what is said under a setting’s name is drawn alike on Machines, on Displays and in Settings', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    const said = (selector: string, what: string) =>
+      new RegExp(`\\n\\s*${what}: ([^;]*);`).exec(new RegExp(`\\n${selector.replace('.', '\\.')} \\{([^}]*)\\}`).exec(shared)![1]!)?.[1]
+    for (const what of ['font-size', 'line-height', 'color']) expect(said('.switch-sub', what), what).toBe(said('.row-sub', what))
+    // The name over it is of a firmer weight, which the switch gives all that is in it
+    expect(said('.switch-sub', 'font-weight')).toBe('400')
+    // And the names themselves are one size
+    expect(said('.wake-name', 'font-size')).toBe(said('.row-name', 'font-size'))
+  })
+
+  test('the buttons of a workspace have the site’s corners, and its main ones answer the pointer as every main button does', () => {
+    const workspace = sheets.find((s) => s.file === 'workspace.css')!.text
+    const corners = (selector: string) =>
+      [...workspace.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+        .filter((m) => m[1]!.split(',').some((one) => one.trim() === selector))
+        .flatMap((m) => [...m[2]!.matchAll(/border-radius: ([^;]*);/g)].map((r) => r[1]))
+    for (const button of ['.ws-retry', '.ws-p-fail-try', '.ws-fail-a button', '.ws-stopb', '.ws-b', '.ws-tool']) {
+      expect(corners(button), button).toEqual(['var(--r-sm)'])
+    }
+    for (const smaller of ['.ws-p-head .ws-b', '.ws-p-state .ws-stopb']) expect(corners(smaller), smaller).toEqual([])
+    const lit = /([^{}]*button\.primary:hover[^{}]*)\{[^{}]*\}/.exec(sheets.find((s) => s.file === 'styles.css')!.text)![1]!
+    for (const main of ['.page-talk-reply', '.page-talk-send', '.ws-send', '.cp-send', '.ws-retry', '.ws-p-fail-try', '.ws-fail-a button[data-primary]'])
+      expect(lit).toContain(`${main}:hover`)
+  })
+
+  test('a talk with an agent has one size over a page and in the open seat, and one Send wherever it is, Start in the composer among them', () => {
+    const text = (file: string) => sheets.find((s) => s.file === file)!.text
+    const size = (file: string, selector: string) =>
+      new RegExp(`\\n${selector.replaceAll('.', '\\.')} \\{[^}]*?font-size: ([^;]*);`).exec(text(file))?.[1] ?? null
+    const words = size('styles.css', '.page-talk')
+    expect(words).toBe('var(--t-body)')
+    expect(size('styles.css', '.page-talk-box')).toBe(words)
+    for (const said of ['.ws-m-you', '.ws-m-agent', '.ws-p-box textarea', '.ws-dock-in textarea']) expect(size('workspace.css', said), said).toBe(words)
+    expect(size('workspace.css', '.ws-m-you small,\n.ws-m-agent small')).toBe(size('styles.css', '.page-talk-when'))
+    // Its size and its corner are said once, for all three, but where a page gave the seat little room
+    const sends = sheets.flatMap((s) =>
+      [...s.text.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+        .filter((m) => /(?:page-talk|ws|cp)-send$/m.test(m[1]!.trim()) && /(?:^|\s)(?:width|height|border-radius|background|opacity):/.test(m[2]!))
+        .map((m) => m[1]!.trim().split(/,\s*/).join(' ')),
+    )
+    expect(sends.sort()).toEqual(['.cp[data-busy] .cp-send', '.page-talk-send .ws-send .cp-send', '.ws-p-box--compact .ws-send'])
+    for (const file of ['pages.tsx', 'workspace-seat.tsx', 'composer.tsx'])
+      expect(readFileSync(path.join(here, file), 'utf8'), file).toMatch(/className="(?:page-talk|ws|cp)-send"[^<]*<IconSend \/>/)
+  })
+
+  test('a key is boxed wherever it is named, and Enter has one sign', () => {
+    const foot = (file: string, from: string) => {
+      const source = readFileSync(path.join(here, file), 'utf8')
+      return [
+        ...source
+          .slice(source.indexOf(from))
+          .slice(0, 700)
+          .matchAll(/className="kbd">([^<]*)</g),
+      ].map((m) => m[1])
+    }
+    expect(foot('finder.tsx', 'className="finder-keys"')).toEqual(['↑', '↓', '↵', 'esc'])
+    expect(foot('workspace-seat.tsx', 'className="ws-p-hint"')).toEqual(['↵', 'esc'])
+  })
+
   test('paper has the colours of the light scheme, whatever scheme the screen has', () => {
     expect(sheets.find((s) => s.file === 'styles.css')!.text).toMatch(/@media \(prefers-color-scheme: light\), print \{\s*:root \{\s*color-scheme: light;/)
   })
@@ -264,6 +359,35 @@ describe('the site’s stylesheets', () => {
     expect(tray).toMatch(/max-height: min\([^;]*100dvh - var\(--bar-h[^;]*safe-area-inset-bottom/)
   })
 
+  test('what rises from the foot of a phone’s screen has one corner, one edge and one way to come: the menus, the notifications, the open seat and the dialogs', () => {
+    /** What a stylesheet says of just that selector within its widest query for a phone that has it. */
+    const onPhone = (file: string, selector: string, query: string) => {
+      const text = sheets.find((s) => s.file === file)!.text
+      return text
+        .split(/(?=\n@media )/)
+        .filter((b) => b.startsWith(`\n@media ${query}`))
+        .flatMap((b) => [...b.slice(b.indexOf('{') + 1).matchAll(/([^{}]+)\{([^{}]*)\}/g)])
+        .filter((m) => m[1]!.split(',').some((s) => s.trim() === selector))
+        .map((m) => m[2]!)
+        .join('\n')
+    }
+    const drawn = {
+      menu: onPhone('pill.css', '.pop.pop--sheet', '(max-width: 720px) {'),
+      tray: onPhone('styles.css', '.notif-panel', '(max-width: 520px) {'),
+      seat: onPhone('workspace.css', '.ws-panel', '(max-width: 760px), (pointer: coarse)'),
+      dialog: onPhone('styles.css', '.modal-panel', '(max-width: 560px) {'),
+    }
+    for (const [which, rule] of Object.entries(drawn)) expect(rule, which).toContain('border-radius: var(--r-xl) var(--r-xl) 0 0;')
+    // The dialog comes by a transition of the same measure, since it is not put in as it opens
+    const from = /@keyframes sheet-in \{\s*from \{\s*opacity: 0;\s*transform: (translateY\([^)]*\));/.exec(
+      sheets.find((s) => s.file === 'styles.css')!.text,
+    )![1]!
+    expect(drawn.dialog).toContain(`transform: ${from};`)
+    for (const rule of [drawn.tray, drawn.seat]) expect(rule).toMatch(/animation(?:-name)?: sheet-in/)
+    expect(sheets.find((s) => s.file === 'pill.css')!.text).toMatch(/\.pop\.pop--sheet \{\s*animation: sheet-in 0\.2s/)
+    expect(drawn.dialog).toContain('border-color: var(--line-strong);')
+  })
+
   test('the handle of a sheet is as tall as a finger', () => {
     expect(/\n\.pop-handle \{([^}]*)\}/.exec(sheets.find((s) => s.file === 'pill.css')!.text)![1]).toContain('height: 40px')
   })
@@ -273,6 +397,15 @@ describe('the site’s stylesheets', () => {
     const coarse = shared.slice(shared.indexOf('@media (pointer: coarse) {'))
     expect(coarse).toMatch(/\.grid-icon-btn,[^{}]*\{\s*width: 40px;\s*height: 40px;/)
     expect(coarse).toMatch(/\.grid-actions \.need-others \{\s*height: 40px;/)
+  })
+
+  test('the buttons and the search in the site’s bar are as high as every other control, at every width', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    const heights = (selector: string) =>
+      [...shared.slice(0, shared.lastIndexOf('@media (pointer: coarse) {\n  .grid-icon-btn')).matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+        .filter((m) => m[1]!.trim() === selector)
+        .flatMap((m) => [...m[2]!.matchAll(/(?:^|\s)height: ([^;]*);/g)].map((h) => h[1]))
+    expect([heights('.grid-icon-btn'), heights('.grid-search')]).toEqual([['var(--ctl-h)'], ['var(--ctl-h)']])
   })
 
   test('where a page’s bar has room for one word of a lock, it is the one that says what a press does', () => {
@@ -326,7 +459,7 @@ describe('the site’s stylesheets', () => {
       for (const selector of selectors) {
         const text = sheets.find((s) => s.file === file)!.text
         const size = new RegExp(`(?:^|\\n)${selector.replaceAll('.', '\\.')} \\{[^}]*?font-size: ([^;]*);`).exec(text)?.[1]
-        expect(size, `${file} ${selector}`).toMatch(/^(?:var\(--t-(?:xs|sm|base)\)|calc\([\d.]+px \+ var\(--t-up\)\))$/)
+        expect(size, `${file} ${selector}`).toMatch(/^(?:var\(--t-(?:xs|sm|base|body)\)|calc\([\d.]+px \+ var\(--t-up\)\))$/)
       }
   })
 

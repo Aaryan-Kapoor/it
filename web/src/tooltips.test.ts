@@ -41,3 +41,10 @@ test('every button that is only a picture has a tooltip', () => {
   // Pictures are found at all, however they are drawn
   expect(looked).toBeGreaterThan(30)
 })
+
+test('the cross that puts a thing away is a drawing everywhere, and nowhere the letter ×', () => {
+  const written = readdirSync(here)
+    .filter((f) => f.endsWith('.tsx'))
+    .filter((f) => />\s*×\s*</.test(readFileSync(path.join(here, f), 'utf8')))
+  expect(written).toEqual([])
+})

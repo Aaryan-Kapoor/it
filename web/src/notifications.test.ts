@@ -220,6 +220,23 @@ test('on a phone the dimmed screen round the tray closes it, and takes the tap, 
   expect(host.querySelector('.notif-scrim')).toBeNull()
 })
 
+test('on a phone the tray is drawn down by its handle, as every sheet is, and hardly drawn it stays', async () => {
+  await drawn()
+  await act(async () => bell().click())
+  const panel = host.querySelector<HTMLElement>('.notif-panel')!
+  const finger = (type: string, y: number) =>
+    act(async () => void panel.querySelector(':scope > .pop-handle')!.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: 195, clientY: y })))
+  await finger('pointerdown', 400)
+  await finger('pointermove', 420)
+  await finger('pointerup', 420)
+  expect([host.querySelector('.notif-panel'), panel.style.translate]).toEqual([panel, ''])
+  await finger('pointerdown', 400)
+  await finger('pointermove', 460)
+  expect(panel.style.translate).toBe('0 60px')
+  await finger('pointerup', 460)
+  expect(host.querySelector('.notif-panel')).toBeNull()
+})
+
 test('closing and reopening the tray restores the pending choice without allowing a different answer', async () => {
   await drawn()
   await act(async () => bell().click())

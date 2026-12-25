@@ -336,17 +336,11 @@
   background: var(--interactive);
 }
 
-/* A menu: a few rows by what opened it, each large enough to choose comfortably */
+/* A card's menu: a few rows by what opened it, drawn as every menu is (styles.css) */
 .menu-pop {
   position: fixed;
   z-index: 60;
-  min-width: 176px;
-  padding: 5px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--overlay);
-  box-shadow: var(--shadow-pop);
-  color: var(--fg);
+  min-width: 180px;
 }
 .menu-pop button {
   display: flex;
@@ -354,33 +348,10 @@
   justify-content: space-between;
   gap: 18px;
   width: 100%;
-  height: 44px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: inherit;
-  font-size: 13.5px;
-  text-align: left;
   white-space: nowrap;
-  cursor: pointer;
-}
-.menu-pop button:hover,
-.menu-pop button:focus-visible {
-  outline: 0;
-  background: var(--panel-2);
 }
 .menu-pop button[data-danger] {
   color: var(--danger);
-}
-@media (prefers-color-scheme: light) {
-  /* Tone cannot lift white off white: what floats has an edge and a soft shadow */
-  .menu-pop {
-    border-color: rgba(0, 0, 0, 0.3);
-    box-shadow:
-      0 2px 6px rgba(0, 0, 0, 0.08),
-      0 18px 40px -16px rgba(0, 0, 0, 0.28);
-  }
 }
 
 @media (max-width: 760px) {
@@ -399,10 +370,6 @@
   .page-card:not(.is-menu-open):hover .card-words,
   .page-card:not(.is-menu-open):focus-within .card-words {
     padding-bottom: 34px;
-  }
-  .menu-pop button {
-    height: 48px;
-    font-size: 15px;
   }
 }
 

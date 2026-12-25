@@ -88,15 +88,6 @@
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--fg-faint);
 }
-.ws-eyebrow {
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--fg-muted);
-}
-
 /* ══ Before the page ══ */
 .ws-forming {
   position: absolute;
@@ -483,7 +474,7 @@
   gap: 5px;
   height: 28px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: var(--r-xs);
   font-family: var(--font);
   font-size: 12px;
   font-weight: 550;
@@ -502,7 +493,7 @@
 .ws-fail-a button {
   height: 34px;
   padding: 0 14px;
-  border-radius: 10px;
+  border-radius: var(--r-sm);
   font-size: 13px;
   font-weight: 550;
   box-shadow: inset 0 0 0 1px var(--line-strong);
@@ -553,14 +544,15 @@
 .ws-dock-in textarea {
   flex: 1;
   min-width: 0;
-  min-height: 36px;
+  /* As high as Send beside it (styles.css) */
+  min-height: 40px;
   max-height: 140px;
-  padding: 7px 0;
+  padding: 9px 0;
   border: 0;
   outline: none;
   resize: none;
   background: none;
-  font-size: 15px;
+  font-size: var(--t-body);
   line-height: 1.45;
 }
 .ws-dock-in textarea::placeholder,
@@ -576,7 +568,7 @@
   gap: 7px;
   height: 34px;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--r-sm);
   font-size: 12.5px;
   font-weight: 550;
   color: var(--fg-muted);
@@ -597,21 +589,7 @@
   cursor: default;
 }
 .ws-dock-stop {
-  margin-bottom: 1px;
-}
-.ws-send {
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
-  background: var(--fg);
-  color: var(--bg);
-  display: grid;
-  place-items: center;
-  flex: none;
-  transition: opacity 0.14s var(--ease-swift);
-}
-.ws-send[aria-disabled="true"] {
-  opacity: 0.35;
+  margin-bottom: 3px;
 }
 .ws-dock-note {
   width: min(760px, 100%);
@@ -754,7 +732,7 @@
   place-items: center;
   width: 34px;
   height: 34px;
-  border-radius: 11px;
+  border-radius: var(--r-sm);
   color: var(--fg-muted);
   flex: none;
   transition:
@@ -764,7 +742,7 @@
 .ws-b--sm {
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
 }
 .ws-b:hover,
 .ws-b[aria-expanded="true"] {
@@ -777,7 +755,7 @@
 .ws-retry {
   height: 34px;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--r-sm);
   font-size: var(--t-sm);
   font-weight: 600;
   background: var(--fg);
@@ -882,7 +860,6 @@
 .ws-p-head .ws-b {
   width: 32px;
   height: 32px;
-  border-radius: 10px;
 }
 .ws-more {
   position: relative;
@@ -924,7 +901,6 @@
 .ws-p-state .ws-stopb {
   height: 26px;
   padding: 0 9px;
-  border-radius: 8px;
   font-size: calc(12px + var(--t-up));
   gap: 6px;
 }
@@ -953,7 +929,7 @@
   padding: 9px 13px;
   border-radius: 15px 15px 5px 15px;
   background: var(--panel-2);
-  font-size: var(--t-base);
+  font-size: var(--t-body);
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -961,7 +937,7 @@
 .ws-m-you small,
 .ws-m-agent small {
   display: block;
-  font-size: calc(10.5px + var(--t-up));
+  font-size: var(--t-xs);
   color: var(--fg-faint);
   margin-top: 3px;
   white-space: normal;
@@ -972,7 +948,7 @@
 }
 .ws-m-agent {
   max-width: 94%;
-  font-size: var(--t-base);
+  font-size: var(--t-body);
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1029,7 +1005,7 @@
 .ws-p-fail-try {
   height: 30px;
   padding: 0 12px;
-  border-radius: 9px;
+  border-radius: var(--r-sm);
   font-size: var(--t-sm);
   font-weight: 600;
   background: var(--fg);
@@ -1056,20 +1032,15 @@
 .ws-p-box textarea {
   flex: 1;
   min-width: 0;
-  min-height: 36px;
+  min-height: 40px;
   max-height: 140px;
-  padding: 8px 0;
+  padding: 9px 0;
   border: 0;
   outline: none;
   resize: none;
   background: none;
-  font-size: var(--t-base);
+  font-size: var(--t-body);
   line-height: 1.45;
-}
-.ws-p-box .ws-send {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
 }
 .ws-p-box--compact {
   margin-top: auto;
@@ -1081,10 +1052,11 @@
   padding: 6px 0;
   font-size: calc(13px + var(--t-up));
 }
+/* In the room a page gave the seat, which may be little, Send is smaller */
 .ws-p-box--compact .ws-send {
   width: 30px;
   height: 30px;
-  border-radius: 9px;
+  border-radius: var(--r-sm);
 }
 .ws-p-hint {
   padding: 6px 4px 0;
@@ -1092,10 +1064,6 @@
   color: var(--fg-faint);
   display: flex;
   gap: 12px;
-}
-.ws-p-hint .kbd {
-  display: inline-grid;
-  margin-right: 3px;
 }
 .ws-p-hint-far {
   margin-left: auto;
@@ -1111,20 +1079,12 @@
   position: absolute;
   z-index: 60;
   width: 284px;
-  padding: 6px;
-  border-radius: 14px;
-  background: var(--overlay);
-  box-shadow:
-    var(--shadow-pop),
-    inset 0 0 0 1px var(--line-strong);
-  animation: pop-in 0.16s var(--ease-out) both;
   text-align: left;
 }
-/* It hangs from the bar, and is set in the site's own face, which the bar over a page is not */
+/* It hangs from the bar */
 .ws-more .ws-menu {
   top: calc(100% + 8px);
   right: 0;
-  font-family: var(--font);
 }
 /* What the bar says beside the name, in a window too narrow for it there (`.page-nav-meta` in styles.css), on the left edge of the rows under it */
 .ws-menu-about {
@@ -1146,24 +1106,16 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 36px;
-  padding: 0 10px;
-  border-radius: 9px;
-  font-size: 13px;
-  text-align: left;
   color: var(--fg);
 }
 .ws-mi[data-danger] {
   color: var(--danger);
 }
-/* The row that would be chosen now, and one whose own menu is open. What is chosen already has its tick, as in every menu */
-.ws-mi:hover:not(:disabled),
-.ws-mi:focus-visible,
+/* A row whose own menu is open. What is chosen already has its tick, as in every menu */
 .ws-mi.is-on {
   background: var(--panel-2);
-  outline: none;
 }
-.ws-mi svg {
+.ws-mi:not([data-danger]) svg {
   color: var(--fg-muted);
 }
 .ws-mi-k {
@@ -1212,22 +1164,18 @@
   right: calc(100% + 8px);
   bottom: 0;
   width: 300px;
-  padding: 8px;
-  border-radius: 14px;
-  background: var(--overlay);
-  box-shadow:
-    var(--shadow-pop),
-    inset 0 0 0 1px var(--line-strong);
-  animation: pop-in 0.16s var(--ease-out) both;
 }
-.ws-sub-screens .ws-eyebrow {
+.ws-eyebrow {
   display: block;
-  padding: 6px 8px 8px;
+  padding: 6px 10px 8px;
+  font-size: var(--t-sm);
+  color: var(--fg-muted);
 }
 .ws-menu[data-scrolls] .ws-sub-screens {
   position: static;
   width: auto;
   padding: 0 0 6px;
+  border: 0;
   box-shadow: none;
   background: none;
   animation: none;
@@ -1238,14 +1186,7 @@
   gap: 11px;
   align-items: center;
   width: 100%;
-  padding: 7px 8px;
-  border-radius: 9px;
-  text-align: left;
-}
-.ws-scr:hover:not(:disabled),
-.ws-scr:focus-visible {
-  background: var(--panel-2);
-  outline: none;
+  padding-block: 7px;
 }
 .ws-scr-mini {
   display: grid;
@@ -1292,12 +1233,11 @@
   display: block;
   /* A name with no space in it breaks where it must, as on Displays */
   overflow-wrap: anywhere;
-  font-size: 13px;
   font-weight: 550;
 }
 .ws-scr small {
   display: block;
-  font-size: 11.5px;
+  font-size: var(--t-xs);
   color: var(--fg-muted);
   line-height: 1.4;
 }
@@ -1608,10 +1548,11 @@
     width: min(284px, calc(100vw - 20px));
   }
   /* There is no room beside the menu: the list is laid under its row, as the command for a terminal is */
-  .ws-sub-screens {
+  .ws-menu .ws-sub-screens {
     position: static;
     width: auto;
     padding: 0 0 6px;
+    border: 0;
     box-shadow: none;
     background: none;
     animation: none;
@@ -1643,7 +1584,8 @@
     justify-content: flex-end;
     overflow: hidden;
     max-height: 78dvh;
-    border-radius: 22px 22px 0 0;
+    border-radius: var(--r-xl) var(--r-xl) 0 0;
+    animation: sheet-in 0.2s var(--ease-out) both;
     /* A keyboard under it has the home bar's place */
     padding: 0 var(--edge) max(0px, calc(env(safe-area-inset-bottom, 0px) - var(--kb, 0px)));
   }
@@ -1703,10 +1645,10 @@
   flex: none;
   width: 34px;
   height: 34px;
-  margin-bottom: 1px;
+  margin-bottom: 3px;
   display: grid;
   place-items: center;
-  border-radius: 10px;
+  border-radius: var(--r-sm);
   color: var(--fg-muted);
   transition:
     color 0.12s var(--ease-swift),
@@ -1722,7 +1664,7 @@
 .ws-p-box .ws-tool {
   width: 30px;
   height: 30px;
-  margin-left: -6px;
+  margin: 0 0 5px -6px;
 }
 .ws-m-files {
   margin-top: 6px;
@@ -1850,23 +1792,21 @@
 @media (pointer: coarse) {
   .ws-b:not(.ws-b--sm),
   .ws-p-head .ws-b,
-  .ws-dock-in :is(.ws-tool, .ws-send),
-  .ws-p-box:not(.ws-p-box--compact) :is(.ws-tool, .ws-send) {
+  .ws-dock-in .ws-tool,
+  .ws-p-box .ws-tool {
     width: 40px;
     height: 40px;
     margin-bottom: 0;
   }
   .ws-dock-in textarea,
   .ws-p-box:not(.ws-p-box--compact) textarea {
-    min-height: 40px;
     padding: 8px 0;
   }
   .ws-stopb,
   .ws-retry,
   .ws-p-fail-try,
   .ws-fail-a button,
-  .ws-copy button,
-  .ws-mi {
+  .ws-copy button {
     height: 40px;
   }
   /* The name in the bar is pressed over the bar's height, but where the bar says something under it */
@@ -1951,10 +1891,8 @@
   .ws-p-fail,
   .ws-p-fail-try,
   .ws-p-box,
-  .ws-menu,
   .ws-mi--boxed,
   .ws-term,
-  .ws-sub-screens,
   .ws-dockbox,
   .ws-rest-b,
   .ws-rest-draft,
@@ -1967,10 +1905,6 @@
   .ws-rest-b[data-s="working"]::before {
     forced-color-adjust: none;
     background: conic-gradient(from 0deg, transparent 0 50%, CanvasText);
-  }
-  /* Laid in the menu and not beside it, the list of screens has no edge of its own */
-  .ws-menu[data-scrolls] .ws-sub-screens {
-    border: 0;
   }
   .ws-mi:focus-visible,
   .ws-scr:focus-visible {

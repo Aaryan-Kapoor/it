@@ -88,6 +88,13 @@
   --panel-solid: var(--surface);
   --accent: var(--fg);
 
+  /* The tones that the bar over a page has others of, by which what hangs from that bar has the site's back */
+  --site-interactive: var(--interactive);
+  --site-line: var(--line);
+  --site-fg: var(--fg);
+  --site-fg-muted: var(--fg-muted);
+  --site-fg-ghost: var(--fg-ghost);
+
   /* What sits over a page's picture, whatever its colours */
   --chip-bg: rgba(10, 10, 10, 0.82);
   --chip-fg: #ffffff;
@@ -396,6 +403,13 @@ body.is-grabbing-scrollbar {
     transform: none;
   }
 }
+/* What rises from the foot of a phone's screen: a menu, the notifications and the open seat, and by the same measure a dialog */
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}
 @keyframes rise-in {
   from {
     opacity: 0;
@@ -438,6 +452,54 @@ body.is-grabbing-scrollbar {
   text-decoration: none;
 }
 
+/* ══ A menu, whatever opened it ══ */
+
+/* The bar's, a card's, a page's and a workspace's, and the composer's are one: the same box round the
+   same rows, which are as high as every other control. What a row holds, and where the menu hangs, is
+   each one's own */
+.menu-list,
+.menu-pop,
+.ws-menu,
+.ws-sub-screens,
+.pop {
+  padding: 5px;
+  background: var(--surface-2);
+  /* An edge that can be seen on black, where a shadow cannot */
+  border: 1px solid var(--line-strong);
+  border-radius: var(--card-radius);
+  box-shadow: var(--shadow-pop);
+  color: var(--fg);
+  animation: pop-in 0.16s var(--ease-out) both;
+}
+.menu-list button,
+.menu-pop button,
+.ws-mi,
+.ws-scr,
+.pop-row {
+  min-height: var(--ctl-h);
+  padding-inline: 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  font-size: var(--t-base);
+  text-align: left;
+  cursor: pointer;
+}
+/* The row under the pointer, and the one that has the keys, which has an edge as well (below) */
+.menu-list button:hover,
+.menu-list button:focus-visible,
+.menu-pop button:hover,
+.menu-pop button:focus-visible,
+.ws-mi:hover:not(:disabled),
+.ws-mi:focus-visible,
+.ws-scr:hover:not(:disabled),
+.ws-scr:focus-visible,
+.pop-row:hover:not([aria-disabled="true"]),
+.pop-row:focus-visible {
+  outline: 0;
+  background: var(--panel-2);
+}
+
 /* ══ The menu behind the three dots ══ */
 
 .menu {
@@ -451,34 +513,15 @@ body.is-grabbing-scrollbar {
   right: 0;
   z-index: 1001;
   min-width: 180px;
-  padding: 5px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  background: var(--surface-2);
-  /* An edge that can be seen on black, where a shadow cannot */
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
-  box-shadow:
-    inset 0 1px 0 var(--highlight),
-    var(--shadow-lift);
-  animation: pop-in 0.16s var(--ease-out) both;
   transform-origin: top right;
 }
 
 .menu-list button {
   display: flex;
   align-items: center;
-  min-height: var(--ctl-h);
-  text-align: left;
-  background: transparent;
-  border: 0;
-  border-radius: var(--r-xs);
-  padding: 0 10px;
-  font-size: var(--t-base);
-  cursor: pointer;
 }
-.menu-list button:hover,
 .menu-list button[aria-current="page"] {
   background: var(--panel-2);
 }
@@ -546,7 +589,15 @@ button.primary:disabled {
   color: var(--fg-faint);
   box-shadow: none;
 }
-button.primary:hover:not(:disabled) {
+/* The main button under the pointer, by whatever name it has where it stands: over a page, in a workspace and in the composer too */
+button.primary:hover:not(:disabled),
+.page-talk-reply:hover,
+.page-talk-send:hover:not([aria-disabled="true"]),
+.ws-send:hover:not([aria-disabled="true"]),
+.cp-send:hover:not([aria-disabled="true"]),
+.ws-retry:hover:not([aria-disabled="true"]),
+.ws-p-fail-try:hover:not([aria-disabled="true"]),
+.ws-fail-a button[data-primary]:hover:not([aria-disabled="true"]) {
   background: color-mix(in oklab, var(--fg) 88%, var(--bg));
 }
 button.danger {
@@ -794,10 +845,10 @@ div.switch {
   padding: 0;
   justify-content: center;
   border-color: transparent;
-  color: var(--fg-faint);
-  font-size: var(--t-md);
+  color: var(--fg-muted);
 }
 .chip.x:hover {
+  color: var(--fg);
   background: var(--panel-2);
 }
 .chip.quiet:hover {
@@ -1043,8 +1094,9 @@ div.switch {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  /* As high as everything else in the bar, and the search too */
+  width: var(--ctl-h);
+  height: var(--ctl-h);
   flex: none;
   border: 0;
   border-radius: var(--r-sm);
@@ -1176,7 +1228,7 @@ div.switch {
 .grid-search {
   width: 100%;
   min-width: 0;
-  height: 34px;
+  height: var(--ctl-h);
   background: var(--panel);
   border: 1px solid var(--line-control);
   border-radius: var(--r-sm);
@@ -2208,6 +2260,17 @@ input.card-title::selection {
     --fg-ghost: color-mix(in oklab, #0b0b0b 22%, #f6f6f6);
   }
 }
+/* What hangs from the bar, over the page, is the site's: its menu, the notifications and the box to talk are in the site's own face and tones */
+.page-nav :is(.ws-menu, .notif-panel, .page-talk) {
+  --interactive: var(--site-interactive);
+  --line: var(--site-line);
+  --fg: var(--site-fg);
+  --fg-muted: var(--site-fg-muted);
+  --fg-ghost: var(--site-fg-ghost);
+  font-family: var(--font);
+  letter-spacing: -0.006em;
+  color: var(--fg);
+}
 
 .page-nav {
   position: relative;
@@ -2727,10 +2790,7 @@ input.card-title::selection {
   right: max(8px, env(safe-area-inset-right, 0px));
   z-index: 5;
   width: min(380px, calc(100vw - 16px));
-  color: var(--fg);
-  font-family: var(--font);
   font-size: var(--t-body);
-  letter-spacing: -0.006em;
   text-align: left;
   animation: pop-in 0.18s var(--ease-out) both;
   transform-origin: top right;
@@ -2862,9 +2922,6 @@ input.card-title::selection {
   font-size: var(--t-sm);
   font-weight: 600;
   cursor: pointer;
-}
-.page-talk-reply:hover {
-  background: color-mix(in oklab, var(--fg) 88%, var(--bg));
 }
 
 /* Opened: who the agent is, what it said and what was sent to it, and the box to type in. It ends in
@@ -3024,7 +3081,11 @@ input.card-title::selection {
   border-color: var(--ring);
   box-shadow: 0 0 0 2px var(--ring);
 }
-.page-talk-send {
+/* Send is one button wherever an agent is typed to, over a page and in a workspace, and Start in the
+   composer is the same one: as tall as the box beside it, by a pointer as by a finger, and faint while there is nothing to send */
+.page-talk-send,
+.ws-send,
+.cp-send {
   flex: none;
   display: grid;
   place-items: center;
@@ -3036,7 +3097,18 @@ input.card-title::selection {
   color: var(--bg);
   cursor: pointer;
 }
-.page-talk-send[aria-disabled="true"] {
+@media (prefers-reduced-motion: no-preference) {
+  .page-talk-send,
+  .ws-send,
+  .cp-send {
+    transition:
+      background 0.15s var(--ease-swift),
+      opacity 0.15s var(--ease-swift);
+  }
+}
+.page-talk-send[aria-disabled="true"],
+.ws-send[aria-disabled="true"],
+.cp-send[aria-disabled="true"] {
   opacity: 0.3;
   cursor: default;
 }
@@ -3216,22 +3288,26 @@ input.card-title::selection {
   padding: 0;
   background: none;
   cursor: pointer;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 8px;
-  color: var(--fg-faint);
+  border-radius: var(--r-sm);
+  color: var(--fg-muted);
 }
 .call-away:hover {
   background: var(--panel-2);
   color: var(--fg);
 }
+/* A sentence that is over keeps the height of its line round it */
+.call-seen .call-away {
+  margin: -1px;
+}
 /* On a call that is open, in its head, as tall as the head's line so that the head keeps its height */
 .call-head .call-put-away {
   align-self: center;
-  margin: -6px -7px -6px -2px;
+  margin: -7px -8px -7px -3px;
 }
 .call-put-away[aria-disabled] {
   cursor: default;
@@ -3785,6 +3861,7 @@ iframe.page-frame.is-loaded {
 }
 /* The row of a menu that has the keys has the same edge, over the fill its own menu gives it */
 .finder-result--active,
+.menu-list button:focus-visible,
 .menu-pop button:focus-visible,
 .pop-row:focus-visible,
 .ws-mi:focus-visible,
@@ -4040,19 +4117,16 @@ iframe.page-frame.is-loaded {
 
 .toast-close {
   position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 26px;
-  height: 26px;
+  top: 7px;
+  right: 7px;
+  width: 28px;
+  height: 28px;
   display: grid;
   place-items: center;
-  font: inherit;
-  font-size: 17px;
-  line-height: 1;
   color: var(--fg-muted);
   background: none;
   border: 0;
-  border-radius: var(--r-xs);
+  border-radius: var(--r-sm);
   cursor: pointer;
   transition:
     color 0.15s var(--ease-swift),
@@ -4199,8 +4273,9 @@ iframe.page-frame.is-loaded {
   background: var(--panel-2);
   color: var(--fg);
 }
-/* On a desktop the tray closes as a menu does; on a phone, where it is a sheet, from its head too */
-.notif-close {
+/* On a desktop the tray closes as a menu does; on a phone, where it is a sheet, from its head too, and by its handle, which draws it down */
+.notif-close,
+.notif-panel > .pop-handle {
   display: none;
 }
 .notif-head .notif-close {
@@ -4513,9 +4588,12 @@ form.row-main {
   flex-direction: column;
   gap: 2px;
 }
+/* What is said under a setting's name is drawn as it is under a row's, and not as the name is */
 .switch-sub {
   font-size: var(--t-sm);
-  color: var(--fg-faint);
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--fg-muted);
 }
 .row-settings .switch {
   justify-content: space-between;
@@ -4662,10 +4740,12 @@ form.row-main {
 .wake-row input[role="switch"]:checked::after {
   transform: translateX(12px);
 }
+/* The name of a setting, as large as on Displays and in Settings */
 .wake-name {
   flex: none;
-  font-size: var(--t-sm);
+  font-size: var(--t-body);
   font-weight: 500;
+  letter-spacing: -0.012em;
   line-height: 22px;
   color: var(--fg);
 }
@@ -4677,10 +4757,6 @@ form.row-main {
   min-width: 0;
   padding-top: 10px;
   border-top: 1px solid var(--line-soft);
-}
-.wake-modes .wake-modes-name {
-  font-weight: 500;
-  color: var(--fg-muted);
 }
 .wake-mode-pick,
 .wake-mode-one {
@@ -6899,10 +6975,6 @@ fieldset.media-bar {
   .grid-brand nav .grid-chip {
     padding: 0 10px;
   }
-  .grid-icon-btn {
-    width: 32px;
-    height: 32px;
-  }
   /* The tour keeps its name on a phone too: the one thing in the bar that is asked for by name */
   .grid-icon-btn.grid-tour {
     padding: 0 10px 0 8px;
@@ -6936,7 +7008,6 @@ fieldset.media-bar {
     box-shadow: none;
   }
   .grid-search {
-    height: 38px;
     padding-right: 12px;
     font-size: var(--t-md);
   }
@@ -7003,10 +7074,13 @@ fieldset.media-bar {
   .modal-panel.pairing {
     --modal-pad: 20px;
     width: 100%;
-    border-radius: var(--r-xl) var(--r-xl) 0 0;
+    border-color: var(--line-strong);
     border-bottom: 0;
+    border-radius: var(--r-xl) var(--r-xl) 0 0;
     padding-bottom: calc(var(--modal-pad) + env(safe-area-inset-bottom, 0px));
-    transform: translateY(32px);
+    /* As every sheet comes (`sheet-in`) */
+    transform: translateY(24px);
+    transition-duration: 0.2s;
   }
   .modal-overlay--visible .modal-panel {
     transform: none;
@@ -7236,12 +7310,15 @@ fieldset.media-bar {
     right: 0;
     width: auto;
     max-height: 78dvh;
+    padding-top: 0;
     padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
     border-bottom: 0;
     border-radius: var(--r-xl) var(--r-xl) 0 0;
-    box-shadow:
-      0 -1px 0 var(--line),
-      var(--shadow-pop);
+    box-shadow: var(--shadow-pop);
+    animation-name: sheet-in;
+  }
+  .notif-panel > .pop-handle {
+    display: grid;
   }
   /* What is round the sheet, dimmed, and what takes the tap that closes it */
   .notif-scrim {
@@ -7694,6 +7771,7 @@ fieldset.media-bar {
     outline: 2px solid Highlight;
   }
   .finder-result--active,
+  .menu-list button:focus-visible,
   .pop [data-row]:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -2px;
