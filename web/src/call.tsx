@@ -31,6 +31,7 @@ import {
 import { type ConvexReactClient, useConvex, useMutation } from 'convex/react'
 import { type CSSProperties, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { Aloud } from './aloud'
 import { actedIn, attendance, frameSays } from './attended'
 import { askTwice } from './backend'
 import { ago, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow } from './lib'
@@ -622,6 +623,16 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
   /** How tall its small page last said it is, which changes the card's size as it is drawn. */
   const [tall, setTall] = useState(0)
   const box = useRef<HTMLElement>(null)
+  // As the card goes, with the keyboard in it or in its small page, the keyboard goes to what the card was drawn in, and not to nothing
+  useLayoutEffect(() => {
+    const el = box.current
+    return () => {
+      const holder = el?.contains(document.activeElement) ? el.parentElement?.closest<HTMLElement>('section, main') : null
+      if (!holder) return
+      holder.tabIndex = -1
+      holder.focus({ preventScroll: true })
+    }
+  }, [])
   // Another call in this one's place is a new one, not yet answered
   // biome-ignore lint/correctness/useExhaustiveDependencies: the call's id is what it is reset for
   useEffect(() => {
@@ -635,6 +646,7 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
   return (
     <section
       ref={box}
+      tabIndex={-1}
       className={`call${className ? ` ${className}` : ''}`}
       aria-label="Needs you"
       data-answered={answered || undefined}
@@ -649,7 +661,18 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
           {away.away ? (away.waiting ? 'Waiting for It' : 'Put away') : answered ? 'Sent' : waiting ? 'Waiting for It' : ago(call.at, now)}
         </span>
         {/* Where this browser may answer it, and until it is answered or put away */}
-        {shows && away.offered && !answered && !away.away && <PutAwayButton onPress={away.putAway} still={!fresh} />}
+        {shows && away.offered && !answered && !away.away && (
+          <PutAwayButton
+            onPress={() => {
+              // The cross goes from under the keyboard as it is pressed, which stays on the card
+              box.current?.focus({ preventScroll: true })
+              void away.putAway()
+            }}
+            still={!fresh}
+          />
+        )}
+        {/* What became of it is said aloud in the words the window of calls says it in */}
+        <Aloud>{away.away ? (away.waiting ? PUT_AWAY_WAITS : 'Put away') : answered ? 'Sent' : waiting ? CALL_WAITS : ''}</Aloud>
       </div>
       {call.framed &&
         (shows ? (
