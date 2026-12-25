@@ -1394,6 +1394,23 @@ describe('the owner, where It has workspaces', () => {
     expect(names()).toHaveLength(2)
   })
 
+  test('what was archived has its search over it with nothing else left on Pages, where no search is offered', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:list'] = []
+    watched['workspaces:archived'] = { count: 1, workspaces: [workspace('woldaaaaaaaaaaaaaa', 'Evening chess', { archivedAt: Date.now() })], next: null }
+    await start('/')
+    const { learnTakes } = await import('./lib')
+    await act(async () => learnTakes(['workspaces.start', 'workspaces.archived']))
+    expect(field()).toBeNull()
+    await press('Archived')
+    expect([names(), field() !== null]).toEqual([['Evening chess'], true])
+    await typed('chess')
+    expect(names()).toEqual(['Evening chess'])
+    await typed('')
+    await press('Archived')
+    expect(field()).toBeNull()
+  })
+
   test('Ctrl K opens the finder over any view, an opened page and a workspace included, and the finder lists workspaces, which open as themselves', async () => {
     cookie = CODES.ownercode00000000001!
     watched['workspaces:list'] = [workspace('wboardaaaaaaaaaaaaa', 'A scoreboard')]

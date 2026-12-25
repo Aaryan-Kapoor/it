@@ -191,10 +191,13 @@ export function PagesGrid({
   pages,
   query,
   onQuery,
+  onArchived,
   onOpen,
   active = true,
 }: {
   active?: boolean
+  /** Told as what was archived is shown in the grid's place, and as it is no more. */
+  onArchived?: (shown: boolean) => void
   onOpen?: (page: PageCardRow) => void
   pages: PageCardRow[] | undefined
   query: string
@@ -246,6 +249,11 @@ export function PagesGrid({
   const all = useMemo(() => (ready ? cardsOf(pages, list, screens, heard, seen) : []), [ready, pages, list, screens, heard, seen])
   const machineCount = useMemo(() => new Set(all.map((c) => c.machine).filter(Boolean)).size, [all])
   const filter: Filter = showing === 'archived' ? 'all' : showing
+  useLayoutEffect(() => {
+    if (showing !== 'archived') return
+    onArchived?.(true)
+    return () => onArchived?.(false)
+  }, [showing, onArchived])
   // The agent apps that made these cards, offered as a filter when there is more than one
   const agents = useMemo(() => [...new Set(all.map((c) => c.agent).filter((a): a is string => a !== null))].sort(), [all])
   const app = by !== null && agents.includes(by) ? by : null

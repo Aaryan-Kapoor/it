@@ -658,6 +658,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const [stillIn, setStillIn] = useState(false)
   // What is typed into the search, the finder and the tour's dialog, which the bar opens and the shell shows
   const [query, setQuery] = useState('')
+  /** Whether Pages shows what was archived, which is searched though nothing else may be left on Pages. */
+  const [inArchived, setInArchived] = useState(false)
   const [finding, setFinding] = useState(false)
   const [tour, setTour] = useState(false)
   const closeFinder = useCallback(() => setFinding(false), [])
@@ -1157,7 +1159,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
           <h1 className="sr-only">{NOUN.Many}</h1>
           <Guard>
             {owners ? (
-              <PagesGrid pages={pages} query={query} onQuery={setQuery} onOpen={openCard} active={onGrid} />
+              <PagesGrid pages={pages} query={query} onQuery={setQuery} onArchived={setInArchived} onOpen={openCard} active={onGrid} />
             ) : (
               <Grid
                 onOpen={openCard}
@@ -1253,7 +1255,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
               onSignOut={signOut}
               search={
                 // Wherever the grid is drawn: what was typed goes on narrowing it there
-                (onPages || ownersOnly) && (listed?.length ?? 0) > 0 ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null
+                (onPages || ownersOnly) && ((listed?.length ?? 0) > 0 || inArchived) ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null
               }
               onTour={() => setTour(true)}
               barHere={barHere}
