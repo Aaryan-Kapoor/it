@@ -920,6 +920,62 @@ describe('what a call tells the person', () => {
     vi.clearAllTimers()
   })
 
+  test('a workspace’s own call is said with the page the workspace shows, by its sentence, where the page is opened as itself, and nowhere is more of it given', async () => {
+    const f = await fixture()
+    const { call } = await f.framed({ key: f.key }, 'Which week suits you?')
+    const over = async (slug: string, as: typeof f.owner = f.screen) => (await as.query(api.artifacts.get, { slug })).workspaceCall
+    // The workspace shows no page yet
+    expect(await over('plan')).toBeNull()
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { face: f.ids.plan })
+    })
+    const card = (await f.screen.query(api.workspaces.list, {})).find((w) => w.key === f.key)!.call
+    expect(card).toMatchObject({ id: call, sentence: 'Which week suits you?', framed: true })
+    // On a screen, the card and the page it opens say the same
+    expect(await over('plan')).toEqual(card)
+    expect(await over('plan', f.owner)).toEqual(card)
+    expect(await over('bills')).toBeNull()
+    expect(await over('plan', f.laptop)).toBeNull()
+    // It is answered, shown whole and put away from the owner's own browsers alone, as before
+    expect(await code(f.screen.mutation(api.attention.show, { call, displayKey: SCREEN }))).toBe('forbidden')
+    expect(await code(f.answer(call, 'move', 'answer-0001', f.screen))).toBe('forbidden')
+    expect(await code(f.screen.mutation(api.attention.putAway, { call }))).toBe('forbidden')
+    // The page's own call is there beside it
+    await f.laptop.action(api.attention.call, { slug: 'plan', sentence: 'Is the plan right?' })
+    expect(await f.screen.query(api.artifacts.get, { slug: 'plan' })).toMatchObject({ call: { sentence: 'Is the plan right?' }, workspaceCall: card })
+    // Answered, it is said no more
+    await f.answer(call)
+    expect(await over('plan')).toBeNull()
+    vi.clearAllTimers()
+  })
+
+  test('a screen, and a display locked to the page a workspace shows, are told that the workspace’s call is in front of them there', async () => {
+    const f = await fixture()
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { face: f.ids.plan })
+    })
+    const told = async (as: typeof f.owner, key: string) =>
+      f.t
+        .run(async (ctx) => {
+          const display = (await ctx.db.query('displays').collect()).find((d) => d.key === key)!
+          const n = (await ctx.db.query('notifications').collect()).find((x) => x.text === 'Which week suits you?')!
+          await ctx.db.patch(n._id, { displayId: display._id })
+        })
+        .then(async () => (await as.query(api.notifications.list, { key })).map((n) => n.call))
+    await f.laptop.action(api.attention.call, { key: f.key, sentence: 'Which week suits you?' })
+    expect(await told(f.screen, SCREEN)).toEqual([{ slug: 'plan', workspace: f.key }])
+    // The owner's own browser is shown it in the workspace, and under the page once it is locked to that
+    expect(await told(f.owner, DISPLAY)).toEqual([{ slug: null, workspace: f.key }])
+    await f.t.run(async (ctx) => {
+      const display = (await ctx.db.query('displays').collect()).find((d) => d.key === DISPLAY)!
+      await ctx.db.patch(display._id, { lockedTo: { artifactId: f.ids.plan, at: Date.now() } as never })
+    })
+    expect(await told(f.owner, DISPLAY)).toEqual([{ slug: 'plan', workspace: f.key }])
+    vi.clearAllTimers()
+  })
+
   test('a notification says where the call it told of is shown, so that the site does not tell it twice there', async () => {
     const f = await fixture()
     const where = async () => Object.fromEntries((await f.owner.query(api.notifications.list, { key: DISPLAY })).map((n) => [n.text, n.call]))

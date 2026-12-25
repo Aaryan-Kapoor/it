@@ -6,7 +6,7 @@ import { internalMutation, type MutationCtx, mutation, type QueryCtx, query } fr
 import type { Stop } from './actions'
 import { removeLater } from './content'
 import { artifactBySlug, ownArtifact, requireBrowser, requireCaller, requireMachine, requireMachineOrOwner, requireOwner } from './lib/authz'
-import { callSaid, endCallOn, MOST_OPEN, openCall } from './lib/calls'
+import { callOver, callSaid, endCallOn, MOST_OPEN, openCall } from './lib/calls'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { addonNotLoaded } from './lib/listening'
@@ -156,7 +156,8 @@ export const notLoaded = query({
 export const get = query({
   args: { ...ref, history: v.optional(v.boolean()) },
   handler: async (ctx, { history, ...args }) => {
-    const { user } = await requireCaller(ctx)
+    const caller = await requireCaller(ctx)
+    const { user } = caller
     const a = await resolve(ctx, user._id, args)
     // The versions that can be gone back to are read by themselves: the one that is shown and
     // the ones kept from before it, which are never more than may be kept. Read together with
@@ -250,6 +251,9 @@ export const get = query({
       workspace: await workspaceOfPage(ctx, a),
       // The call its agent has open for it, where it has one (attention.ts)
       call: await openCall(ctx, a._id).then((c) => (c ? callSaid(c) : null)),
+      // And the one it has open for the workspace that shows this page, as the workspace's card
+      // says it to every browser: its sentence, which a screen is shown and does not answer
+      workspaceCall: caller.kind === 'browser' ? await callOver(ctx, a, machine) : null,
       stateRevision: state?.revision ?? 0,
       versions: versions.map((x) => ({ n: x.n, bytes: x.bytes, files: x.files.length, status: x.status, createdAt: x.createdAt })),
     }

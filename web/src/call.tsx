@@ -532,6 +532,8 @@ function unlessAnswered(convex: ConvexReactClient, waits: (waiting: boolean) => 
 
 /** What a screen that is not the person's own browser is told of a call it shows and cannot answer. */
 export const ANSWERED_ELSEWHERE = 'This screen shows the question. A browser paired as yours answers it.'
+/** And what the person's own browser is told while it is locked to a page: the lock keeps it from the workspace, where the call is answered. */
+export const ANSWERED_UNLOCKED = 'This display is locked to this page. Unlock it to answer, or answer in another browser of yours.'
 
 /** What Put away does, as the pointer and a screen reader are told: unlike Later, it ends the call, and its agent hears of it. */
 export const PUT_AWAY_SAYS = 'Close it unanswered. Its agent is told you put it away'
@@ -610,9 +612,22 @@ function PutAwayButton({ onPress, still }: { onPress: () => unknown; still: bool
  * A call as it is shown where its page or its workspace is open: a thin head of the site's own,
  * with the call's sentence and since when, and under it the small page in its frame, as its
  * agent wrote it, or nothing where the call is its sentence alone. `shows` is false where this
- * browser is not shown the small page, as a screen is not shown a workspace's own call.
+ * browser is not shown the small page, as a screen is not shown a workspace's own call: the
+ * sentence is there with `elsewhere`, which says where the call is answered.
  */
-export function CallCard({ call, shows = true, most, className }: { call: Call; shows?: boolean; most?: number; className?: string }) {
+export function CallCard({
+  call,
+  shows = true,
+  elsewhere = ANSWERED_ELSEWHERE,
+  most,
+  className,
+}: {
+  call: Call
+  shows?: boolean
+  elsewhere?: string
+  most?: number
+  className?: string
+}) {
   const now = useNow(30_000)
   const [answered, setAnswered] = useState(false)
   // Put away from here: it goes once It says the call is over, and says so until then
@@ -651,13 +666,11 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
         {/* Where this browser may answer it, and until it is answered or put away */}
         {shows && away.offered && !answered && !away.away && <PutAwayButton onPress={away.putAway} still={!fresh} />}
       </div>
-      {call.framed &&
-        (shows ? (
-          <CallFrame call={call} title={call.sentence} most={most} onAnswered={() => setAnswered(true)} onHeight={setTall} onWaiting={setWaiting} />
-        ) : (
-          // Said to a screen, which may itself be a phone: where it is answered, and not that it is answered on a phone
-          <p className="call-elsewhere">{ANSWERED_ELSEWHERE}</p>
-        ))}
+      {call.framed && shows && (
+        <CallFrame call={call} title={call.sentence} most={most} onAnswered={() => setAnswered(true)} onHeight={setTall} onWaiting={setWaiting} />
+      )}
+      {/* Said to a screen, which may itself be a phone: where it is answered, and not that it is answered on a phone */}
+      {!shows && <p className="call-elsewhere">{elsewhere}</p>}
     </section>
   )
 }

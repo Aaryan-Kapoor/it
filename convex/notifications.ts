@@ -177,10 +177,17 @@ export interface CallShown {
 /**
  * Where the calls that are open and that these notifications told of are shown, by the
  * notification, so that the site does not tell the person again of one that is in front of them. A
- * workspace's own call is shown by the workspace. A page's is under the page's own bar, and in the
- * seat of the workspace that shows the page, where that has no call of its own, which it shows first.
+ * workspace's own call is shown by the workspace, and under the bar of the page the workspace
+ * shows where this browser opens that page as itself (`opensItself`). A page's is under the page's
+ * own bar, and in the seat of the workspace that shows the page, where that has no call of its own,
+ * which it shows first.
  */
-async function callsTold(ctx: QueryCtx, userId: Id<'users'>, told: Doc<'notifications'>[]): Promise<Map<Id<'notifications'>, CallShown>> {
+async function callsTold(
+  ctx: QueryCtx,
+  userId: Id<'users'>,
+  told: Doc<'notifications'>[],
+  opensItself: (page: Id<'artifacts'>) => boolean,
+): Promise<Map<Id<'notifications'>, CallShown>> {
   const out = new Map<Id<'notifications'>, CallShown>()
   if (!told.length) return out
   const ids = new Set(told.map((n) => n._id))
@@ -193,7 +200,9 @@ async function callsTold(ctx: QueryCtx, userId: Id<'users'>, told: Doc<'notifica
     const page = await ctx.db.get(c.artifactId)
     if (!page) continue
     if (page.workspace !== undefined) {
-      out.set(c.notificationId, { slug: null, workspace: keyOfPage(page) })
+      const face = (await ctx.db.get(page.workspace))?.face
+      const itself = face && opensItself(face) ? await ctx.db.get(face) : null
+      out.set(c.notificationId, { slug: itself?.slug ?? null, workspace: keyOfPage(page) })
       continue
     }
     const ws = page.machineId && page.session ? await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id) : null
@@ -228,6 +237,8 @@ export const list = query({
       ctx,
       user._id,
       recent.map((r) => r.n),
+      // As a screen opens every page, and a display the page it is locked to
+      (page) => c.session.role !== 'owner' || display?.lockedTo?.artifactId === page,
     )
     const out = []
     for (const { n, seen } of recent) {
