@@ -14,14 +14,15 @@ const MIN = 60_000
 const asked: { name: string; args: Record<string, unknown> }[] = []
 let data: Record<string, unknown> = {}
 let answers: Record<string, unknown> = {}
+const mutation = async (fn: unknown, args: Record<string, unknown>) => {
+  const name = getFunctionName(fn as never)
+  asked.push({ name, args })
+  const a = answers[name]
+  return typeof a === 'function' ? (a as (x: unknown) => unknown)(args) : a
+}
 vi.mock('convex/react', () => ({
-  useConvex: () => ({ query: async (fn: unknown) => data[getFunctionName(fn as never)] ?? {} }),
-  useMutation: (fn: unknown) => async (args: Record<string, unknown>) => {
-    const name = getFunctionName(fn as never)
-    asked.push({ name, args })
-    const a = answers[name]
-    return typeof a === 'function' ? (a as (x: unknown) => unknown)(args) : a
-  },
+  useConvex: () => ({ query: async (fn: unknown) => data[getFunctionName(fn as never)] ?? {}, mutation }),
+  useMutation: (fn: unknown) => (args: Record<string, unknown>) => mutation(fn, args),
   useQuery: (fn: unknown, args: unknown) => (args === 'skip' ? undefined : data[getFunctionName(fn as never)]),
 }))
 const went: { to: string; state: unknown }[] = []
@@ -72,21 +73,21 @@ let host: HTMLElement
 /** Starts it again with something typed added, as a workspace's box does. */
 let typedAgain: (typed: string) => Promise<boolean>
 /** The remedies of a failed start, drawn as plainly as a test needs them: what happened, what to do, and a button for each. */
-async function shown() {
+async function shown(over: Record<string, unknown> = {}, machine: Record<string, unknown> = TWO_APPS) {
   const { learnTakes } = await import('./lib')
-  learnTakes([TAKES.workspaces, TAKES.startPrompt])
+  learnTakes([TAKES.workspaces, TAKES.startPrompt, TAKES.startShowOn])
   const { useRemedies } = await import('./workspace-data')
   const { failureOf } = await import('./workspace-words')
   function Failed() {
     const words = failureOf(FAILED)
-    const r = useRemedies(FAILED, 'exited', words, [TWO_APPS], NOW, true)
+    const r = useRemedies({ ...FAILED, ...over }, 'exited', words, [machine as never], NOW, true)
     typedAgain = (typed) => r.run('retry', typed)
     return createElement(
       'div',
       null,
       createElement('p', { className: 'sending' }, String(r.sending)),
       createElement('p', { className: 'happened' }, words.happened),
-      createElement('p', { className: 'todo' }, `${words.todo}${r.filesNote ? ` ${r.filesNote}` : ''}`),
+      createElement('p', { className: 'todo' }, `${words.todo}${r.filesNote ? ` ${r.filesNote}` : ''}${r.choiceNote ? ` ${r.choiceNote}` : ''}`),
       ...r.list.map((x) => createElement('button', { key: x.r, type: 'button', disabled: r.busy, onClick: () => void r.run(x.r).catch(() => {}) }, x.label)),
     )
   }
@@ -123,6 +124,40 @@ describe('a failed start, as its workspace offers to put it right', () => {
     expect(starts()[0]!.args).toMatchObject({ prompt: WHOLE, harness: 'claude-code', folder: '~/code/it-site', mode: 'auto' })
     expect(asked.find((a) => a.name === 'workspaces:archive')!.args).toEqual({ key: 'wfailaaaaaaaaaaaaaaa' })
     expect(went.map((w) => w.to)).toEqual(['/w/wagainaaaaaaaaaaaaaa'])
+  })
+
+  test('Try again starts it with the model, the effort and the screen that were chosen for it, and without what cannot be had any more, which it says', async () => {
+    const { ConvexError } = await import('convex/values')
+    const { Toasts } = await import('./notifications')
+    const offers = { ...TWO_APPS, startModels: { 'claude-code': { models: [{ id: 'opus', label: 'Claude Opus 5.5' }], efforts: ['low', 'high'] } } }
+    data['workspaces:prompt'] = { prompt: WHOLE, files: [], model: 'opus', effort: 'high' }
+    answers['workspaces:start'] = { key: 'wagainaaaaaaaaaaaaaa' }
+    await shown({ showOn: 'tv' }, offers)
+    await act(async () => button('Try again').click())
+    expect(starts().at(-1)!.args).toMatchObject({ model: 'opus', effort: 'high', showOn: 'tv' })
+    // The screen was locked to a page since
+    answers['workspaces:start'] = (args: { showOn?: string }) =>
+      args.showOn
+        ? Promise.reject(new ConvexError({ code: 'conflict', message: 'That screen is locked to another page.', locked: true }))
+        : { key: 'wagainbbbbbbbbbbbbbb' }
+    const beside = document.body.appendChild(document.createElement('div'))
+    const over = createRoot(beside)
+    await act(async () => over.render(createElement(Toasts)))
+    await act(async () => button('Try again').click())
+    expect(starts().at(-1)!.args).toMatchObject({ model: 'opus', effort: 'high' })
+    expect(starts().at(-1)!.args).not.toHaveProperty('showOn')
+    expect(beside.querySelector('.toast-text')!.textContent).toBe('That screen is locked to another page. It is started without that screen.')
+    await act(async () => over.unmount())
+    beside.remove()
+    await act(async () => root.unmount())
+    host.remove()
+    // And its machine offers that model no more
+    await shown({}, { ...offers, startModels: {} })
+    expect(host.querySelector('.todo')!.textContent).toContain(
+      'The model chosen for it is not offered on studio any more. Try again starts it with Claude Code’s default.',
+    )
+    await act(async () => button('Try again').click())
+    expect(starts().at(-1)!.args).not.toHaveProperty('model')
   })
 
   test('“Start it with … instead” opens the composer filled in with what was asked, and starts nothing', async () => {
@@ -183,15 +218,23 @@ describe('a failed start, as its workspace offers to put it right', () => {
     })
     expect(starts()).toHaveLength(1)
     expect(button('Try again').disabled).toBe(true)
-    // The answer is lost on the way: pressed again, it is the same start
-    await act(async () => answer.no(new Error('The connection was lost.')))
+    // The answer is lost on the way: it is asked for once more by itself, and then pressed again, and is the same start
+    vi.useFakeTimers()
+    try {
+      await act(async () => answer.no(new Error('The connection was lost.')))
+      await act(async () => void (await vi.advanceTimersByTimeAsync(2100)))
+      expect([starts().length, button('Try again').disabled]).toEqual([2, true])
+      await act(async () => answer.no(new Error('The connection was lost.')))
+    } finally {
+      vi.useRealTimers()
+    }
     await act(async () => button('Try again').click())
-    expect(starts()).toHaveLength(2)
-    expect(starts()[1]!.args.clientId).toBe(starts()[0]!.args.clientId)
+    expect(new Set(starts().map((s) => s.args.clientId)).size).toBe(1)
+    expect(starts()).toHaveLength(3)
     // Refused for good: what is pressed next is another start
     await act(async () => answer.no(new ConvexError({ code: 'invalid', message: 'No.' })))
     await act(async () => button('Try again').click())
-    expect(starts()[2]!.args.clientId).not.toBe(starts()[0]!.args.clientId)
+    expect(starts()[3]!.args.clientId).not.toBe(starts()[0]!.args.clientId)
     await act(async () => answer.ok({ key: 'wagainaaaaaaaaaaaaaa' }))
     expect(went.map((w) => w.to)).toEqual(['/w/wagainaaaaaaaaaaaaaa'])
   })

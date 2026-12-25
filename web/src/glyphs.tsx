@@ -57,6 +57,13 @@ const LINES = {
       <path d="M12 7l5 5" />
     </>
   ),
+  prompt: <path d="m5 7 5 5-5 5M12.5 17H19" />,
+  refuse: (
+    <>
+      <circle cx="12" cy="12" r="8" />
+      <path d="m6.5 6.5 11 11" />
+    </>
+  ),
   server: (
     <>
       <rect x="4" y="5" width="16" height="6" rx="1.5" />

@@ -12,6 +12,7 @@ import { type FunctionArgs, type FunctionReference, type FunctionReturnType, get
 import { ConvexError } from 'convex/values'
 import { refusal } from './lib'
 import { current, tokenFor } from './session'
+import { ON_ITS_WAY_MS } from './workspace-words'
 
 /** Whether something that failed is trouble, and not a refusal the backend gave with its code. */
 const trouble = (err: unknown): boolean => refusal(err).code === 'error'
@@ -78,6 +79,26 @@ export async function askTwice<T>(client: ConvexReactClient, ask: (calls: Calls)
     await new Promise((r) => setTimeout(r, AGAIN_MS + Math.random() * AGAIN_MS))
     if (!wanted()) throw err
     return ask(calls).catch(failed)
+  }
+}
+
+/**
+ * Tells `waits` that what is asked of It now waits for it: at once where It cannot be reached, and
+ * where it has not answered within a few seconds whatever the connection says of itself, since one
+ * can say that it is there and carry nothing. Gives back what is called once It has answered,
+ * which says that it waits no more.
+ */
+export function unlessAnswered(convex: ConvexReactClient, waits: (waiting: boolean) => void): () => void {
+  let said = false
+  const say = () => {
+    said = true
+    waits(true)
+  }
+  const late = setTimeout(say, ON_ITS_WAY_MS)
+  if (!convex.connectionState().isWebSocketConnected) say()
+  return () => {
+    clearTimeout(late)
+    if (said) waits(false)
   }
 }
 

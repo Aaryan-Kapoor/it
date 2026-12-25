@@ -18,7 +18,7 @@ const sources = readdirSync(here)
   })
 
 /** What such words are called in the source, by the last part of what is drawn: `page.title`, `m.name`. */
-const SOMEBODYS = new Set(['answer', 'folder', 'machine', 'name', 'path', 'screen', 'sentence', 'text', 'title', 'typed'])
+const SOMEBODYS = new Set(['answer', 'folder', 'machine', 'name', 'path', 'screen', 'sentence', 'text', 'title', 'typed', 'words'])
 
 /**
  * What goes by one of those names and is the site's own, or an agent app's or its model's, or is not
@@ -34,14 +34,17 @@ const OURS = new Set([
   'composer.tsx Composer c.notice.text',
   'composer.tsx Composer note.text',
   'dialog.tsx Copyable title',
+  'dialog.tsx Copyable words',
   'dialog.tsx Dialog title',
   'grid.tsx PagesGrid f.name',
   'grid.tsx PagesGrid s.name',
   'notifications.tsx Own s.text',
   'pages.tsx Grid s.name',
   'pages.tsx NotYetHere title',
+  'reload.tsx ReloadReport words',
   'settings.tsx StartsRow c.asking.name',
   'settings.tsx StartsRow c.notice.text',
+  'settings.tsx StartsRow startBlocked(c.machine,c.app,now).text',
   'settings.tsx SwitchRow name',
   'welcome.tsx Step title',
   'welcome.tsx Welcome thing.name',
@@ -57,6 +60,10 @@ const OURS = new Set([
   'pill.tsx Pill c.model.name',
   'start-data.ts appChoices s.name',
   'start-data.ts appStanding name',
+  'workspace-seat.tsx Speaker name',
+  // Set apart where they are said, by what they are given to here
+  'pages.tsx PageView called.sentence',
+  'pages.tsx PageView over.sentence',
   // Drawn by nobody: what is kept, sent, searched in or drawn with, and a path that is put in a `<bdi>` where it is drawn
   'attach.tsx thumbKey name',
   'call.tsx answerOf name',
@@ -65,6 +72,8 @@ const OURS = new Set([
   'grid-data.ts found c.title',
   'lib.ts signOutLater name',
   'notifications.tsx copyLink path',
+  'attach.tsx useAttach words',
+  'theirs.ts theirs words',
   'workspace-field.ts drawChange path',
   'workspace-words.ts promptAgain typed',
 ])
@@ -84,6 +93,8 @@ function drawn(e: ts.Expression): ts.Expression[] {
 /** What an expression draws, as the source calls it, where that is a name for somebody's words. */
 function called(e: ts.Expression): string | null {
   if (ts.isIdentifier(e)) return SOMEBODYS.has(e.text) ? e.text : null
+  // What a ref holds goes by the ref's name
+  if (ts.isPropertyAccessExpression(e) && e.name.text === 'current') return called(e.expression)
   if (ts.isPropertyAccessExpression(e)) return SOMEBODYS.has(e.name.text) ? e.getText().replace(/\s+|[?!]/g, '') : null
   // Trimmed, they are the same words
   if (ts.isCallExpression(e) && ts.isPropertyAccessExpression(e.expression) && e.expression.name.text === 'trim') return called(e.expression.expression)

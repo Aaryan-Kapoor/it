@@ -16,7 +16,8 @@
 @media (prefers-color-scheme: light) {
   .pl-dock,
   .pl-fly {
-    --pl-glass: rgba(255, 255, 255, 0.82);
+    /* What it says at rest is read over a dark page too, which more of it would let through */
+    --pl-glass: rgba(255, 255, 255, 0.9);
     --pl-glass-open: rgba(255, 255, 255, 0.97);
     --pl-shadow:
       0 1px 2px rgba(0, 0, 0, 0.08), 0 16px 44px -14px rgba(0, 0, 0, 0.3), 0 50px 110px -40px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.9);
@@ -181,7 +182,7 @@
 }
 .pl-say small {
   margin-right: 8px;
-  color: var(--fg-faint);
+  color: var(--fg-muted);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -235,7 +236,7 @@
   max-width: 260px;
   padding-left: 12px;
   border-left: 1px solid var(--line);
-  color: var(--fg-faint);
+  color: var(--fg-muted);
   font-size: 12.5px;
   line-height: 18.75px;
   white-space: nowrap;
@@ -317,7 +318,11 @@
   flex-wrap: wrap;
   gap: 6px;
   min-height: 14px;
+  /* Two rows of files, and the next begun: what is past them scrolls here, and pushes nothing under the words out of reach */
+  max-height: 120px;
   padding: 14px 80px 0 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .cp-att {
   position: relative;
@@ -461,6 +466,17 @@
 }
 .cp-b.cp-asks[data-danger] {
   color: var(--danger);
+}
+/* Its words are drawn where the row has room for them beside a model's. Where it has not, its picture
+   stands for them, and they are there to be read aloud */
+@media (max-width: 540px) {
+  .cp-asks > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 .cp-down {
   flex: none;
@@ -623,6 +639,23 @@
     color: var(--fg);
   }
 }
+/* A press is answered under a finger too, for as long as it is held */
+.pl-n:active,
+.cp-mark:active,
+.cp-att-x:active,
+.cp-said button:active,
+.cp-note button:active,
+.cw-pager button:not([aria-disabled="true"]):active,
+.cw-later:active,
+.cp-b:active,
+.cp-plus:active,
+.cp-w:active {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+.cp-send[data-ready]:active {
+  opacity: 0.7;
+}
 .cp-b[aria-expanded="true"],
 .cp-b[data-lit],
 .cp-plus[aria-expanded="true"],
@@ -656,6 +689,7 @@
 }
 .cp[data-big][data-files] .cp-atts {
   grid-area: 1 / 2;
+  max-height: none;
   display: flex;
   flex-direction: column;
   flex-wrap: nowrap;
@@ -770,7 +804,11 @@
   color: var(--fg-muted);
   text-overflow: ellipsis;
 }
-/* Why a call could not be put away, whole on up to two lines: the name gives way before it */
+/* That an answer is on its way is one word, and whole */
+.cw-wait[data-short] {
+  flex: none;
+}
+/* Why a call could not be put away or its answer not sent, whole on up to two lines: the name gives way before it */
 .cw-wait[data-tone="bad"] {
   flex-shrink: 0;
   display: -webkit-box;
@@ -815,9 +853,23 @@
   color: var(--fg);
   font: inherit;
 }
-/* Two words, which the narrow head of a phone keeps on one line */
+/* Two words, which the narrow head of a phone keeps on one line, and beside the place in the queue
+   a cross, as it is on a call over a page: the page's name keeps enough to be told by */
 .cw-away {
   white-space: nowrap;
+}
+/* The cross every dialog has, on a screen that has no keys to close the window with */
+.cw-head > .cw-close {
+  position: static;
+  flex: none;
+  display: none;
+  width: 44px;
+  height: 44px;
+}
+@media (hover: none) {
+  .cw-head > .cw-close {
+    display: flex;
+  }
 }
 /* Under the head, the small page of the call in view, on its agent's own ground, which comes in
    as the page draws it: nothing of the site's is painted under it first. The others that are
@@ -947,8 +999,12 @@
 .pop-row[aria-disabled="true"] {
   background: none;
   color: var(--fg-muted);
-  opacity: 0.45;
   cursor: default;
+}
+/* What cannot be chosen is dim, and why it cannot, at its edge, is there to be read */
+.pop-row[aria-disabled="true"] > :not(small),
+.pop-side-b[aria-disabled="true"] > :not(small) {
+  opacity: 0.45;
 }
 .pop-tick {
   flex: none;
@@ -1086,7 +1142,6 @@
 }
 .pop-side-b[aria-disabled="true"] {
   background: none;
-  opacity: 0.45;
   cursor: default;
 }
 /* What is true of an app at its edge gives up its room before the app's name does */
@@ -1408,11 +1463,24 @@
   :root[data-sheet="typing"] .pl-dock:not([data-shape="rest"]) {
     opacity: 0;
   }
-  /* At rest: the plus, the words and the counts, each a dot and its number */
+  /* At rest: the plus, the words and the counts, each a dot and its number. What needs the person has
+     an edge round it, as its count in the bar and its card have, so that it is told from what is at
+     work by more than the colour of its dot */
   .pl-who,
   .pl-key,
   .pl-n span {
     display: none;
+  }
+  .pl-need {
+    position: relative;
+  }
+  .pl-need::before {
+    content: "";
+    position: absolute;
+    inset: calc(50% - 13px) 1px;
+    border: 1px solid var(--wait);
+    border-radius: 13px;
+    pointer-events: none;
   }
   .pl-live {
     gap: 0;
@@ -1432,6 +1500,11 @@
   .cw-wait[data-tone="bad"] {
     flex: 1 1 0;
     max-width: none;
+    -webkit-line-clamp: 3;
+  }
+  /* Beside why an answer was not sent, the way to send it again and Later are what there is room for */
+  .cw-head:has(> .cw-again) > .cw-away {
+    display: none;
   }
   .cw-place {
     padding: 0;
@@ -1535,6 +1608,25 @@
   .pop--sheet[data-typing] .pop-list {
     flex: 1;
     max-height: none;
+  }
+}
+
+/* A low window, as a phone's on its side is over its keyboard, or one zoomed in far. The site's bar
+   scrolls away there (styles.css), so nothing is kept clear over the composer, and Start and the
+   choices beside it stay in view at its foot while the files, the words and the row under them scroll */
+@media (max-width: 1100px) and (max-height: 500px) {
+  .pl-dock:not([data-shape="rest"]) {
+    bottom: calc(8px + max(env(safe-area-inset-bottom, 0px), var(--kb, 0px)));
+  }
+  .cp {
+    max-height: calc(100dvh - 16px - var(--kb, 0px));
+    scroll-padding-bottom: 60px;
+  }
+  .cp-row {
+    position: sticky;
+    z-index: 1;
+    bottom: 0;
+    background: var(--surface-2);
   }
 }
 
@@ -1720,10 +1812,56 @@
 }
 
 /* With the system's own colours forced, as Windows High Contrast does, a fill is not drawn: the
-   chosen effort and the agent app in view are given an edge */
+   chosen effort and the agent app in view are given an edge, and the dot of a count is drawn in the
+   system's colour of text */
 @media (forced-colors: active) {
+  .pl-n i {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
   .pop-seg button[aria-pressed="true"],
   .pop-side-b[aria-pressed="true"] {
     border: 2px solid CanvasText;
+  }
+}
+
+/* On a phone the cross would leave the page's name no room in the one row: it is beside the name,
+   and what is done with the call is in a row of its own under them, whatever the head says */
+@media (max-width: 480px) and (hover: none) {
+  .cw-head:has(> .cw-close) {
+    flex-wrap: wrap;
+    align-content: flex-start;
+    height: 98px;
+    padding-top: 4px;
+  }
+  .cw-head > .cw-name {
+    order: -2;
+    flex: 1 1 calc(100% - 52px);
+    text-align: left;
+  }
+  .cw-head > .cw-close {
+    order: -1;
+  }
+  .cw-head > .cw-pager {
+    margin-left: -12px;
+  }
+  .cw-head > .cw-gap {
+    order: 1;
+  }
+  .cw-head > .cw-later {
+    order: 2;
+  }
+  .cw-head > :is(.cw-sent, .cw-wait) {
+    min-height: 44px;
+    align-content: center;
+  }
+  .cw-head > .cw-wait {
+    flex: 1 1 60px;
+  }
+  .cw-head > .cw-wait[data-tone="bad"] {
+    flex-basis: calc(100% - 132px);
+  }
+  .cw-head:has(> .cw-close):has(> .cw-wait[data-tone="bad"]) > .cw-name {
+    display: block;
   }
 }

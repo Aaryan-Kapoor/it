@@ -25,7 +25,7 @@ import { fail } from './lib/errors'
 import { quota, rateLimit } from './lib/limits'
 import { log } from './lib/log'
 import { mint } from './lib/signing'
-import { nameOfPage, opened, workspaceOfPage } from './lib/workspace'
+import { askedOnto, nameOfPage, opened, workspaceOfPage } from './lib/workspace'
 import { linkNow } from './network'
 import { session } from './schema'
 import { endSession, signOutDisplay } from './sessions'
@@ -304,7 +304,8 @@ export const mine = query({
 
 /**
  * Every display the person has: for the owner's browser, and for a machine that is to show
- * something on one. `paired` is false for a display whose browser's pairing has ended.
+ * something on one. `paired` is false for a display whose browser's pairing has ended, and
+ * `lockEnded` true for one whose lock ended with its page and that has shown no other since.
  */
 export const list = query({
   args: {},
@@ -315,7 +316,7 @@ export const list = query({
       .withIndex('by_user', (q) => q.eq('userId', user._id))
       .take(QUOTA.displays)
     const out = []
-    for (const d of all) out.push({ ...view(d), paired: await stillPaired(ctx, d), lockedTo: await lockOf(ctx, d) })
+    for (const d of all) out.push({ ...view(d), paired: await stillPaired(ctx, d), lockedTo: await lockOf(ctx, d), lockEnded: d.lockEnded !== undefined })
     return out
   },
 })
@@ -406,7 +407,7 @@ export const showOn = mutation({
     if (!(await stillPaired(ctx, d))) fail('unavailable', 'That screen is not paired now. Pair it again to show pages there.', { notPaired: true })
     if (d.lockedTo && d.lockedTo.artifactId !== page._id) fail('conflict', 'That screen is locked to another page. Unlock it under Displays.', { locked: true })
     await rateLimit(ctx, 'show', user._id)
-    await ctx.db.patch(d._id, { showing: { artifactId: page._id, at: Math.max(Date.now(), (d.showing?.at ?? 0) + 1) } })
+    await ctx.db.patch(d._id, askedOnto(d, page))
     log('display.shown_by_person', { userId: user._id, displayId: d._id })
     return { shown: true }
   },
@@ -880,12 +881,7 @@ export const show = mutation({
     await rateLimit(ctx, 'show', user._id)
     const artifact = (await artifactBySlug(ctx, user._id, slug)) ?? fail('not_found', 'No such page.')
     const aimed = await aim(ctx, user._id, target, { page: artifact._id })
-    for (const d of aimed.to) {
-      // The time of a showing is what a display goes by to tell a new asking from one it has
-      // seen, and so it never goes back: a clock that was set back would otherwise have every
-      // display ignore what it is asked to show until the clock had caught up again
-      await ctx.db.patch(d._id, { showing: { artifactId: artifact._id, at: Math.max(Date.now(), (d.showing?.at ?? 0) + 1) } })
-    }
+    for (const d of aimed.to) await ctx.db.patch(d._id, askedOnto(d, artifact))
     // A page changes owner only if at least one requested display can show it. All display
     // changes and ownership changes commit together, including the rate-limit checks.
     const took = mine && aimed.to.length ? (await takePage(ctx, artifact, machine, mine, agent)).took : false

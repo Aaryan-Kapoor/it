@@ -6,7 +6,7 @@
 // typed since.
 import { SANDBOX, TAKES, type WorkspaceFacts } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
-import { act, createElement, Fragment, type FunctionComponent, useState } from 'react'
+import { act, createElement, Fragment, type FunctionComponent, useRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -22,6 +22,8 @@ const client = {
   },
   action: async () => ({ ticket: 'a-ticket' }),
 }
+/** Whether It has said yet what screens there are. */
+let screensKnown = true
 vi.mock('convex/react', () => ({
   useConvex: () => client,
   useMutation: () => async () => ({}),
@@ -29,7 +31,7 @@ vi.mock('convex/react', () => ({
   useQuery: (fn: unknown, args: unknown) => {
     if (args === 'skip') return undefined
     if (getFunctionName(fn as never) === 'displays:screens')
-      return [{ id: 'desk', name: 'Desk', paired: true, awakeUntil, shows: { slug: 'map', title: 'Street map' } }]
+      return screensKnown ? [{ id: 'desk', name: 'Desk', paired: true, awakeUntil, shows: { slug: 'map', title: 'Street map' } }] : undefined
     return undefined
   },
 }))
@@ -388,6 +390,17 @@ test('the keyboard is back in the words after Send is pressed, and after a file 
     await act(async () => button.click())
     expect(box().value).toBe('')
     expect(document.activeElement).toBe(box())
+    // The second click of two finds nothing to send, and leaves the keyboard there all the same
+    button.focus()
+    expect([document.activeElement === button, button.getAttribute('aria-disabled')]).toEqual([true, 'true'])
+    await act(async () => button.click())
+    expect(document.activeElement).toBe(box())
+    // And so does Stop, which goes as it is pressed
+    await seat({ open: true, working: true, line: { kind: 'working', text: 'Reading' }, w: { ...W, call: null, waitsOn: null } })
+    const stop = host.querySelector('.ws-stopb') as HTMLButtonElement
+    stop.focus()
+    await act(async () => stop.click())
+    expect([stopped, document.activeElement === box()]).toEqual([[1], true])
     await act(async () => changeDraft(W.key, (d) => ({ ...d, files: [{ id: 'f1', file: new File(['x'], 'june.csv') }] })))
     const off = host.querySelector('.att-x') as HTMLButtonElement
     off.focus()
@@ -412,11 +425,15 @@ test('more than a message takes is kept whole in the box, said to be too long, a
   expect(host.querySelector('.ws-box-refused')?.textContent).toBe(
     `This is ${log.length.toLocaleString('en')} characters, and a message is at most 4,000. Shorten it to send it.`,
   )
+  // Said aloud too, with no count in it, which would have it all read again with each letter
+  expect(box().form!.querySelector('[role="status"]')!.textContent).toBe('This is too many characters, and a message is at most 4,000. Shorten it to send it.')
   await act(async () => box().form!.requestSubmit())
   expect(sent).toEqual([])
   expect(box().value).toBe(log)
-  await type(log.slice(-3000))
+  // Counted as it is sent, without the blank lines at its end
+  await type(`${log.slice(-3995)}${'\n'.repeat(12)}`)
   expect(host.querySelector('.ws-box-refused')).toBeNull()
+  await type(log.slice(-3000))
   await act(async () => box().form!.requestSubmit())
   expect(sent).toEqual([log.slice(-3000)])
 })
@@ -530,6 +547,37 @@ test('an agent’s words that run from right to left are kept from the site’s 
   expect(host.querySelector<HTMLElement>('.ws-where')!.title).toBe(host.querySelector('.ws-where')!.textContent)
 })
 
+test('the open seat says when the agent was stopped or finished, and not when it last said something', async () => {
+  const MIN = 60_000
+  const w = { ...W, call: null, waitsOn: null, said: { text: 'Starting', at: NOW - 15 * MIN } }
+  const facts = { ...FACTS, run: null, turn: { since: NOW - 16 * MIN, endedAt: NOW - 2 * MIN }, stoppedAt: NOW - 1000 }
+  const when = () => host.querySelector('.ws-p-state .ws-ago')?.textContent ?? null
+  await seat({ open: true, line: { kind: 'stopped', text: 'Stopped' }, w: { ...w, facts } })
+  expect(when()).toBe('just now')
+  await seat({ open: true, line: { kind: 'idle', text: 'Starting' }, w: { ...w, facts } })
+  expect(when()).toBe('2 min ago')
+  await seat({ open: true, line: { kind: 'idle', text: 'Starting' }, w: { ...w, said: null } })
+  expect(when()).toBeNull()
+})
+
+test('a message that a stop took is sent again from where it says so, to a person who may type to the agent', async () => {
+  const sent: string[] = []
+  send = async (t) => {
+    sent.push(t)
+    return true
+  }
+  const { allowedFor } = await import('./workspace-words')
+  const m = { id: 'm1', who: 'person', text: 'Prices in pounds', at: NOW, delivery: { is: 'dropped' }, again: true }
+  const over = { open: true, w: { ...W, call: null, waitsOn: null }, line: { kind: 'stopped', text: 'Stopped' }, conversation: [m] }
+  const again = () => [...host.querySelectorAll<HTMLButtonElement>('.ws-m-you button')].find((b) => b.textContent === 'Send again')
+  await seat(over)
+  expect(host.querySelector('.ws-m-you small')!.textContent).toContain('Not given to Claude Code: you stopped it first')
+  await act(async () => again()!.click())
+  expect(sent).toEqual(['Prices in pounds'])
+  await seat({ ...over, allowed: allowedFor('screen') })
+  expect(again()).toBeUndefined()
+})
+
 describe('an agent whose machine is not answering', () => {
   const stops = () => [...host.querySelectorAll('button')].filter((b) => /^Stop/.test(b.getAttribute('aria-label') ?? b.textContent?.trim() ?? ''))
   test('is said so in each look of the seat, as the page’s bar says it, quietly, and is offered Stop for when the machine is back', async () => {
@@ -606,11 +654,11 @@ describe('a call its agent made, in the seat', () => {
     expect(host.querySelector('.call-elsewhere')!.textContent).toBe('This screen shows the question. A browser paired as yours answers it.')
   })
 
-  test('is said aloud with what it is for, by the closed seat and by the open one', async () => {
-    await seat()
-    expect(host.querySelector('.ws-cap-line[role="status"]')!.textContent).toBe(`Needs you. ${CALL.sentence}`)
-    await seat({ open: true })
-    expect(host.querySelector('.ws-p-state [role="status"]')!.textContent).toBe(`Needs you. ${CALL.sentence}`)
+  test('is not said aloud by the seat, in any of its looks: the view says it once for them all (aloud.test.ts)', async () => {
+    for (const look of [{}, { open: true }, { placement: { placed: true, style: {} } }]) {
+      await seat({ ...look, w: { ...W, call: null, waitsOn: null }, seenCall: { ...CALL, framed: false } })
+      expect([...host.querySelectorAll('.ws-seat :is([role="status"], [role="alert"], [aria-live])')].map((r) => r.textContent).join('')).toBe('')
+    }
   })
 
   test('one that ended when the view was opened is kept in sight until it is put away', async () => {
@@ -643,6 +691,19 @@ describe('a call its agent made, in the seat', () => {
     expect(host.querySelector('.ws-dockbox-top b')!.getAttribute('title')).toBe(CALL.sentence)
     await act(async () => (host.querySelector('.ws-dockbox-top [aria-label="Put this away"]') as HTMLButtonElement).click())
     expect(put).toBe(2)
+    // What went wrong since, and that a stop waits for the tab to be kept open, are said there before it
+    const placed = { ...props, w: over.w, placement: { placed: true, style: {} } }
+    const head = () => [host.querySelector('.ws-dockbox-top b')!.textContent, host.querySelector('.ws-dockbox-top .call-dot') !== null]
+    for (const line of [
+      { kind: 'failed', text: 'Claude Code stopped with an error' },
+      { kind: 'unreachable', text: 'studio is not answering' },
+      { kind: 'working', text: 'Sending the stop. Keep this tab open', waits: true },
+    ]) {
+      await seat({ ...placed, line })
+      expect(head()).toEqual([line.text, false])
+    }
+    await seat({ ...placed, line: { kind: 'working', text: 'Reading' } })
+    expect(head()).toEqual([CALL.sentence, true])
     // Another call that is open is said, and not the one that was seen before it
     await seat({ ...props, w: { ...W, call: { ...plain, id: 'call2', sentence: 'Which bank?' } }, line: { kind: 'call', text: 'Which bank?' } })
     expect(host.querySelector('.call-seen')).toBeNull()
@@ -710,6 +771,24 @@ describe('what is given to a workspace’s box', () => {
     // A file of the person's own is no words of theirs to put back
     await drop([new File(['a,b'], 'sales.csv', { type: 'text/csv' })])
     expect(host.querySelector('.att-edit')).toBeNull()
+  })
+
+  test('cells copied from a spreadsheet are pasted as their words, though a picture of them comes along, and a picture or a file copied by itself is added', async () => {
+    await seat({ ...over, open: true })
+    const paste = async (files: File[], text: Record<string, string>) => {
+      const e = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(e, 'clipboardData', { value: { files, getData: (kind: string) => text[kind] ?? '' } })
+      await act(async () => void box().dispatchEvent(e))
+      return e.defaultPrevented
+    }
+    const picture = new File(['x'], 'image.png', { type: 'image/png' })
+    // Left to the box, which puts the words in as it does any
+    expect(await paste([picture], { 'text/plain': 'Item\tPrice', 'text/html': '<table>' })).toBe(false)
+    expect(chips()).toEqual([])
+    expect(await paste([picture], { 'text/html': '<img src="x">' })).toBe(true)
+    // Copied in the system's own window, a file has its name beside it
+    expect(await paste([new File(['x'], 'notes.pdf', { type: 'application/pdf' })], { 'text/plain': 'notes.pdf' })).toBe(true)
+    expect(chips()).toEqual(['image.png', 'notes.pdf'])
   })
 
   test('files that are left out are said to have been in a word where the page placed the seat, with why as its title', async () => {
@@ -935,7 +1014,9 @@ describe('the agent’s lines of what it was doing', () => {
       doings: [d('Pricing Leeds', NOW + 10), d('Pricing Bolton', NOW + 40), d('Checking the coach', NOW + 50)],
     })
     const rows = [...host.querySelectorAll('.ws-p-body > *')].map((r) =>
-      r.matches('.ws-m-trace') ? `[${[...r.querySelectorAll('div span')].map((s) => s.textContent).join(', ')}]` : r.firstChild?.textContent,
+      r.matches('.ws-m-trace')
+        ? `[${[...r.querySelectorAll('div span')].map((s) => s.textContent).join(', ')}]`
+        : [...r.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)?.textContent,
     )
     expect(rows).toEqual(['Plan the party', '[Pricing Leeds]', 'Leeds is 95 a head.', '[Pricing Bolton, Checking the coach]', 'Bolton is 104 a head.'])
   })
@@ -1107,6 +1188,26 @@ test('Escape, Tab and a choice in the seat’s menu close it with the keyboard b
   }
 })
 
+test('the place of the screen a workspace’s page opens on is kept until the screens are known, so that the box over it does not move', async () => {
+  const { learnTakes } = await import('./lib')
+  const { OpensOn } = await import('./workspace')
+  const drawn = () => act(async () => root.render(createElement(OpensOn, { w: { ...W, showOn: null } as never })))
+  learnTakes([TAKES.screens, TAKES.startShowOn])
+  screensKnown = false
+  try {
+    await drawn()
+    expect(host.innerHTML).toBe('<span class="ws-opens"></span>')
+  } finally {
+    screensKnown = true
+  }
+  await drawn()
+  expect(host.querySelector('.ws-opens')!.textContent).toBe('Open it on a screen as well')
+  // And there is none where It takes no such choice
+  learnTakes([])
+  await drawn()
+  expect(host.innerHTML).toBe('')
+})
+
 test('the menu of where a workspace’s page opens says which is chosen, has the keyboard on it, and gives the keyboard back', async () => {
   const { learnTakes } = await import('./lib')
   const { OpensOn } = await import('./workspace')
@@ -1258,6 +1359,74 @@ describe('on a phone', () => {
     expect(host.querySelector('.ws-rest-said')!.hasAttribute('data-calls')).toBe(true)
   })
 
+  test('that the agent failed is said in words beside the button and not only by its red ring, until it is put away, and a failure that comes after it is said again', async () => {
+    const failed = { ...idle, line: { kind: 'failed' as const, text: 'Claude Code stopped with an error', after: 'its turn ended with code 1' } }
+    const beside = () => host.querySelector('.ws-rest-sentence')?.textContent ?? null
+    const away = () => act(async () => (host.querySelector('.ws-rest-away') as HTMLButtonElement).click())
+    const opened: boolean[] = []
+    await seat({ ...failed, onOpen: (o: boolean) => void opened.push(o) })
+    expect([rest().getAttribute('data-s'), beside()]).toEqual(['failed', 'Claude Code stopped with an error'])
+    expect(host.querySelector('.ws-rest-said')!.hasAttribute('data-calls')).toBe(false)
+    // Pressed, it opens the seat, where the rest of it and Try again are
+    await act(async () => (host.querySelector('.ws-rest-sentence') as HTMLButtonElement).click())
+    expect(opened).toEqual([true])
+    // It comes before the agent's newest words, and after a call that is kept until it is put away
+    const words = { out: 'Both trains are sold out', waiting: false, putAway: () => {} }
+    await seat({ ...failed, words })
+    expect(beside()).toBe('Claude Code stopped with an error')
+    await seat({ ...failed, seenCall: { ...CALL, framed: false } })
+    expect(beside()).toBe(CALL.sentence)
+    await seat({ ...failed, words })
+    await away()
+    expect(beside()).toBe('Both trains are sold out')
+    // Put away, it stays so as the seat is opened and closed
+    await seat({ ...failed, open: true })
+    await seat(failed)
+    expect([rest().getAttribute('data-s'), beside()]).toEqual(['failed', null])
+    // The agent was started again, and failed again
+    await seat({ ...idle, line: { kind: 'working', text: 'Checking train times' } })
+    expect(beside()).toBeNull()
+    await seat(failed)
+    expect(beside()).toBe('Claude Code stopped with an error')
+  })
+
+  test('the conversation before a page glides to what is new, and is there at once where less motion is asked for', async () => {
+    const { useNewest } = await import('./workspace-seat')
+    const Probe = ({ n }: { n: number }) => {
+      const box = useRef<HTMLDivElement>(null)
+      const said = Array.from({ length: n }, (_, i) => ({ id: `m${i}`, who: 'agent' as const, text: 'Done', at: NOW }))
+      useNewest(box, said as never, true)
+      return createElement('div', { ref: box, className: 'probe' })
+    }
+    const tall = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(900)
+    const glides: unknown[] = []
+    // The stand-in browser has none of its own
+    const box = HTMLElement.prototype as { scrollTo?: unknown }
+    box.scrollTo = (to: unknown) => void glides.push(to)
+    const asked = (still: boolean) => {
+      window.matchMedia = ((query: string) => ({
+        matches: still && query.includes('reduced-motion'),
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })) as never
+    }
+    const at = () => (host.querySelector('.probe') as HTMLElement).scrollTop
+    try {
+      asked(false)
+      await act(async () => root.render(createElement(Probe, { n: 1 })))
+      ;(host.querySelector('.probe') as HTMLElement).scrollTop = 0
+      await act(async () => root.render(createElement(Probe, { n: 2 })))
+      expect([glides, at()]).toEqual([[{ top: 900, behavior: 'smooth' }], 0])
+      asked(true)
+      await act(async () => root.render(createElement(Probe, { n: 3 })))
+      expect([glides.length, at()]).toEqual([1, 900])
+    } finally {
+      tall.mockRestore()
+      delete box.scrollTo
+    }
+  })
+
   test('new words are out for a while, then wait to be read, and are read once they were in view, for as long as the tab is open', async () => {
     const { useWords } = await import('./workspace')
     const { SAID_FOR_MS, TUCK_MS } = await import('./pages')
@@ -1358,8 +1527,8 @@ describe('on a phone', () => {
       // The keyboard comes up over the page's own field
       await resize(Math.round(tall * 0.55))
       expect(rest()).toBeNull()
-      // What the agent says is still said aloud meanwhile
-      expect(host.querySelector('.ws-seat--button [role="status"]')!.textContent).toBe('Here is the plan')
+      // How it stands is still there to be read
+      expect(host.querySelector('.ws-seat--button > .sr-only')!.textContent).toBe('Here is the plan')
       // A call to be answered is shown all the same
       await seat({ w: W })
       expect(host.querySelector('.ws-seat--button .call')).not.toBeNull()

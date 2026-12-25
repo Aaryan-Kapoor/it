@@ -131,10 +131,22 @@ export const TAKES = {
   screens: 'displays.screens',
   /** The owner's browser bringing a page up on a display of theirs (`displays.showOn`), as an agent does with `it open`. */
   showOn: 'displays.showOn',
+  /**
+   * What a stop is for: when it was pressed (`madeAt` and `madeWithin`, on `workspaces.stop` and
+   * `artifacts.stop`), and the run and the turn that the person saw in a workspace (`expectedRun`
+   * and `expectedTurn` on `workspaces.stop`). The site sends them only where it is named, since an
+   * older backend refuses the whole call.
+   */
+  stopPressed: 'stop.madeAt',
   /** The person's archived workspaces, read a page at a time with how many there are (`workspaces.archived`). The site shows Archived only where it is named. */
   archived: 'workspaces.archived',
   /** The whole of what the person asked when they started a workspace, read by itself (`workspaces.prompt`), for starting it again. */
   startPrompt: 'workspaces.prompt',
+  /**
+   * The name a workspace went by as the person gave it another (`over` on `workspaces.rename`). The
+   * site sends it only where it is named, since an older backend refuses the whole call.
+   */
+  renameOver: 'workspaces.rename.over',
   /**
    * The screen a workspace is to appear on, chosen with its start (`showOn` on `workspaces.start`)
    * or afterwards (`workspaces.showOn`), which is asked to show the workspace's page once it has one.
@@ -622,6 +634,17 @@ export function newer(version: string | null | undefined, than: string | null | 
 
 export const HARNESSES = ['claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'pi'] as const
 export type Harness = (typeof HARNESSES)[number]
+/** Names as a sentence has them: "Codex", "Claude Code and Codex", "Pi, Claude Code and Codex". */
+export const listed = (names: readonly string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? ''))
+/**
+ * What is said where no agent app is connected, in the one sentence that the end of `it setup` and
+ * every place on the site have for it: that none was found, and that some were found and are not
+ * connected. The third way it can be, one that is too old, is said by the machine it is on, in the
+ * words of its status, and is repeated as it came. `where` is the machine.
+ */
+export const noAppFound = (where: string): string => `None of the agent apps It connects to was found on ${where}.`
+export const appsNotConnected = (names: readonly string[], where: string): string =>
+  `${listed(names)} ${names.length > 1 ? 'are' : 'is'} on ${where} and not connected to It.`
 /**
  * The first Codex that reports which conversations are open, so a click can tell whether its
  * queue will take it. Setup and the page's queue capability use this same minimum.
@@ -1219,7 +1242,7 @@ export interface WorkspaceFacts {
   heard?: boolean
   /** When its machine last said it could not reopen its conversation, and why in its own words, where it has said so and has not run it since. Backends from before do not say. */
   woke?: { at: number; why: string } | null
-  /** While its start waits for its machine to take it: how many other starts that machine is running now (`STARTS_AT_ONCE`). Backends from before do not say. */
+  /** While its start waits for its machine to take it: how many other starts that machine runs now or takes before it (`STARTS_AT_ONCE`). Backends from before do not say. */
   ahead?: number
 }
 
@@ -2185,8 +2208,12 @@ export type PageToSite =
   | { type: 'it:store'; requestId: string; key: string; value: unknown }
   /** The page's showing is over. The site shows the page again. */
   | { type: 'it:lapsed' }
-  /** The answer to the site's `it:who`, posted to the window that framed the page and not over the channel: the value it was asked with, and this document's own name. */
-  | { type: 'it:here'; nonce: string; doc: string }
+  /**
+   * The answer to the site's `it:who`, posted to the window that framed the page and not over the channel: the value it was asked with, and this document's own name.
+   * `acted` is whether the person has just pressed or typed in this document, as its script heard them, and is left out where it cannot tell. It is the page's word
+   * alone, which the site goes by only for whose the keyboard is (web/src/keyboard.ts).
+   */
+  | { type: 'it:here'; nonce: string; doc: string; acted?: boolean }
   /** The page's own script failed with this. The site says so above the page: left unsaid, a button that does nothing looks like an agent that does not answer. */
   | { type: 'it:fault'; message: string }
   /**

@@ -6,6 +6,7 @@
 // has allowed, where it is taken back too.
 import type { MediaKind } from '@it/protocol'
 import { useEffect, useRef, useState } from 'react'
+import { Aloud } from './aloud'
 import { handsOn } from './asked'
 import { IconStop } from './brand'
 import { Why } from './dialog'
@@ -107,6 +108,11 @@ function Ask({ page }: { page: string }) {
   const asking = useAsking()
   const armed = useArmed(asking)
   if (!asking || asking.page !== page) return null
+  // The question goes with the button that was pressed, and the keyboard goes back to the page that asked
+  const answer = (yes: boolean) => {
+    asking.answer(yes)
+    document.querySelector<HTMLElement>('.mount iframe[data-shown="true"]')?.focus({ preventScroll: true })
+  }
   // What a page allowed either can do with it, and that what it is given is its own: said here, since nothing more is asked later
   const gives = !asking.kinds.includes('camera')
     ? 'With the microphone it can hear the microphone live for as long as it keeps it open, and what it hears is the page’s to keep, to record or to send anywhere.'
@@ -126,10 +132,10 @@ function Ask({ page }: { page: string }) {
         <Wants kinds={asking.kinds} />
       </span>
       <span className="sr-only">{detail}</span>
-      <button type="button" className="media-bar-btn primary" disabled={!armed} onClick={() => asking.answer(true)}>
+      <button type="button" className="media-bar-btn primary" disabled={!armed} onClick={() => answer(true)}>
         Allow
       </button>
-      <button type="button" className="media-bar-btn" onClick={() => asking.answer(false)}>
+      <button type="button" className="media-bar-btn" onClick={() => answer(false)}>
         Not now
       </button>
     </fieldset>
@@ -141,7 +147,7 @@ function BrowserAsks({ page }: { page: string }) {
   const asking = useBrowserAsking()
   if (!asking || asking.page !== page) return null
   return (
-    <div className="media-bar media-waiting" role="status">
+    <div className="media-bar media-waiting">
       <span className="media-bar-icon">
         <IconFor kinds={asking.kinds} />
       </span>
@@ -177,6 +183,11 @@ function View({ stream, className, onView }: { stream: MediaStream; className: s
   )
 }
 
+const cameraIs = (c: LiveCamera): string => (c.kinds.includes('mic') ? 'The camera and the microphone are' : 'The camera is')
+/** That what a page has is live to it, or paused, as it is said aloud. */
+const liveSaid = (what: string, of: { state: string; title: string }): string =>
+  `${what} ${of.state === 'paused' ? 'paused' : 'live'} to “${theirs(of.title)}”.`
+
 /**
  * The camera live to a page, in the bar: a red dot, that the page sees the camera as it happens,
  * and Stop. No picture of the camera is shown here, since the page shows the picture itself.
@@ -187,14 +198,12 @@ function View({ stream, className, onView }: { stream: MediaStream; className: s
 function CameraLive({ c }: { c: LiveCamera }) {
   const paused = c.state === 'paused'
   const sound = c.kinds.includes('mic')
-  const what = sound ? 'The camera and the microphone are' : 'The camera is'
+  const what = cameraIs(c)
   return (
     <span
       className="media-bar media-live media-cam"
       data-state={c.state}
       data-sound={sound ? '' : undefined}
-      role="status"
-      aria-label={`${what} ${paused ? 'paused' : 'live'} to “${theirs(c.title)}”`}
       title={
         paused
           ? `${what} paused while the screen does not show It`
@@ -202,7 +211,7 @@ function CameraLive({ c }: { c: LiveCamera }) {
       }
     >
       <span className="media-live-dot" aria-hidden="true" />
-      <span className="media-live-what" data-short="Cam" aria-hidden="true">
+      <span className="media-live-what" data-short="Cam">
         {sound ? 'Camera and mic' : 'Camera'} {paused ? 'paused' : 'live'}
       </span>
       <button
@@ -231,8 +240,6 @@ function MicLive({ m }: { m: LiveMicrophone }) {
     <span
       className="media-bar media-live media-mic"
       data-state={m.state}
-      role="status"
-      aria-label={`The microphone is ${paused ? 'paused' : 'live'} to “${theirs(m.title)}”`}
       title={
         paused
           ? 'The microphone is paused while the screen does not show It'
@@ -240,7 +247,7 @@ function MicLive({ m }: { m: LiveMicrophone }) {
       }
     >
       <span className="media-live-dot" aria-hidden="true" />
-      <span className="media-live-what" data-short="Mic" aria-hidden="true">
+      <span className="media-live-what" data-short="Mic">
         Mic {paused ? 'paused' : 'live'}
       </span>
       <button
@@ -305,17 +312,22 @@ export function MediaBar({ page }: { page: string }) {
   const shooting = useShooting()
   const c = cameraFor(page)
   const m = microphoneFor(page)
+  const asks = asking?.page === page ? asking : null
+  const browserAsks = !asks && browser?.page === page ? browser : null
   return (
     <>
+      {/* The keyboard is in the page as it asks, and what the bar then shows is said aloud, from where the person is not */}
+      <Aloud>
+        {asks
+          ? `“${theirs(asks.title)}” asks to use ${kindsSaid(asks.kinds)} on this screen. Allow and Not now are in the bar over the page.`
+          : browserAsks
+            ? `“${theirs(browserAsks.title)}” asks to use ${kindsSaid(browserAsks.kinds)}. Answer your browser.`
+            : ''}
+      </Aloud>
+      <Aloud>{[c && liveSaid(cameraIs(c), c), m && liveSaid('The microphone is', m)].filter(Boolean).join(' ')}</Aloud>
       {c && <CameraLive c={c} />}
       {m && <MicLive m={m} />}
-      {asking?.page === page ? (
-        <Ask page={page} />
-      ) : browser?.page === page ? (
-        <BrowserAsks page={page} />
-      ) : shooting?.page === page ? (
-        <Photo page={page} />
-      ) : null}
+      {asks ? <Ask page={page} /> : browserAsks ? <BrowserAsks page={page} /> : shooting?.page === page ? <Photo page={page} /> : null}
     </>
   )
 }

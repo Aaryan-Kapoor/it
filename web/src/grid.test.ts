@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getFunctionName } from 'convex/server'
-import { act, createElement } from 'react'
+import { Activity, act, createElement, type FunctionComponent, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -44,6 +44,8 @@ vi.mock('./session', () => ({ useSession: () => ({ service: undefined }) }))
 vi.mock('./mount', () => ({ Mount: () => null, Mounts: () => null }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+/** What keeps the grid drawn and hidden, as the site keeps it (app.tsx). */
+const Kept = Activity as FunctionComponent<{ mode: 'visible' | 'hidden'; children?: ReactNode }>
 let root: Root
 let host: HTMLElement
 async function grid(pages = [card('plan', 'Plan'), card('list', 'List', true)], owner = true) {
@@ -55,7 +57,7 @@ async function grid(pages = [card('plan', 'Plan'), card('list', 'List', true)], 
 const cardOf = (title: string) =>
   [...host.querySelectorAll<HTMLElement>('.page-card')].find((c) => c.querySelector('.card-title')?.textContent === title) as HTMLElement
 const more = (title: string) => cardOf(title).querySelector<HTMLButtonElement>('.card-more') as HTMLButtonElement
-const action = (title: string, name: string) => cardOf(title).querySelector<HTMLButtonElement>(`.card-action[aria-label="${name}"]`) as HTMLButtonElement
+const action = (title: string, name: string) => cardOf(title).querySelector<HTMLButtonElement>(`.card-action[title="${name}"]`) as HTMLButtonElement
 /** A press as a finger or a mouse makes it, which says it was a press. */
 const press = (el: Element) =>
   act(async () => {
@@ -177,6 +179,37 @@ describe('the button that opens a card’s actions', () => {
     }
   })
 
+  test('a screen’s cards keep their places while their agents speak, as the owner’s do, and are in order again after the screen’s settings', async () => {
+    const { Grid } = await import('./pages')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    /** The grid with what each page's agent last said, so long ago, in minutes. */
+    const said = (ago: Record<string, number>, mode: 'visible' | 'hidden' = 'visible') =>
+      act(async () => {
+        const pages = Object.entries(ago).map(([id, min]) => ({ ...card(id, id), saidAt: NOW - min * 60_000 }))
+        root.render(createElement(Kept, { mode }, createElement(Grid, { pages, owner: false, query: '', onQuery: () => {} })))
+      })
+    const names = () => [...host.querySelectorAll('.card-title')].map((t) => t.textContent)
+    await said({ plan: 1, list: 2, trip: 3 })
+    expect(names()).toEqual(['plan', 'list', 'trip'])
+    // The last one's agent says a line, and then the second's: a finger on its way to a card opens the one it went for
+    await said({ plan: 1, list: 2, trip: 0 })
+    await said({ plan: 1, list: 0, trip: 0.5 })
+    expect(names()).toEqual(['plan', 'list', 'trip'])
+    // A page that was not there goes first, and the others keep their order
+    await said({ plan: 1, list: 0, trip: 0.5, new: 0 })
+    expect(names()).toEqual(['new', 'plan', 'list', 'trip'])
+    try {
+      history.replaceState(null, '', '/settings')
+      await said({ plan: 1, list: 0.2, trip: 0.5, new: 0 }, 'hidden')
+      history.replaceState(null, '', '/')
+      await said({ plan: 1, list: 0.2, trip: 0.5, new: 0 })
+      expect(names()).toEqual(['new', 'list', 'trip', 'plan'])
+    } finally {
+      history.replaceState(null, '', '/')
+    }
+  })
+
   test('a screen’s card pressed with Ctrl, ⌘ or Shift is left to the browser, as the owner’s is, and one pressed alone opens here', async () => {
     const opened: string[] = []
     const { Grid } = await import('./pages')
@@ -268,7 +301,13 @@ describe('the actions it opens', () => {
     expect(asked).toEqual([{ name: 'artifacts:organize', args: { artifactId: 'plan', pinned: true } }])
     expect(open('Plan')).toBe(false)
     await press(more('List'))
-    expect(action('List', 'Unpin').getAttribute('aria-pressed')).toBe('true')
+    // Each button names its card, as the button that opens them does, and the card’s link says that it is pinned
+    expect([action('List', 'Unpin').getAttribute('aria-label'), cardOf('List').querySelector('.cover')!.getAttribute('aria-label')]).toEqual([
+      'Unpin List',
+      expect.stringMatching(/^List, Pinned/),
+    ])
+    // Its name says that it is pinned, and a pressed state beside it would say so again, the other way about
+    expect([action('List', 'Unpin').hasAttribute('aria-pressed'), action('List', 'Unpin').hasAttribute('data-on')]).toEqual([false, true])
     await press(action('List', 'Unpin'))
     expect(asked[1]).toEqual({ name: 'artifacts:organize', args: { artifactId: 'list', pinned: false } })
     expect(open('List')).toBe(false)

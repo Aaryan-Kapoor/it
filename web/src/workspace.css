@@ -216,7 +216,8 @@
   font-size: 15px;
 }
 .ws-delivery.is-refused,
-.ws-delivery.is-dropped {
+.ws-delivery.is-dropped,
+.ws-delivery.is-never {
   color: var(--danger);
 }
 .ws-delivery.is-waits,
@@ -598,11 +599,13 @@
   flex: none;
   transition: opacity 0.14s var(--ease-swift);
 }
-.ws-send:disabled {
+.ws-send[aria-disabled="true"] {
   opacity: 0.35;
 }
 .ws-dock-note {
   width: min(760px, 100%);
+  /* Its line is there before its words are, which come once It has said what screens there are: the box over it moved up for them */
+  min-height: 1.5em;
   margin: 8px auto 0;
   font-size: 11.5px;
   color: var(--fg-faint);
@@ -952,6 +955,10 @@
   margin-top: 3px;
   white-space: normal;
 }
+/* On the bubble's own grey the faint one is too near it to be read in the dark, as on a file's chip */
+.ws-m-you small {
+  color: var(--fg-muted);
+}
 .ws-m-agent {
   max-width: 94%;
   font-size: var(--t-base);
@@ -1258,6 +1265,8 @@
 }
 .ws-scr b {
   display: block;
+  /* A name with no space in it breaks where it must, as on Displays */
+  overflow-wrap: anywhere;
   font-size: 13px;
   font-weight: 550;
 }
@@ -1358,13 +1367,45 @@
   top: max(var(--ws-band), calc(var(--ws-edge) + env(safe-area-inset-top)));
   flex-direction: column-reverse;
 }
+/* It begins under the bar however low the window is, and what does not fit scrolls in it */
 .ws-seat--button .ws-cap-call {
   width: min(440px, calc(100vw - 2 * var(--ws-edge) - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  min-height: 0;
+  overflow-y: auto;
+}
+.ws-seat--button .ws-cap-call > * {
+  flex: none;
+}
+.ws-seat--button:has(> .ws-cap-call) {
+  max-height: calc(100% - max(var(--ws-band), var(--ws-edge) + env(safe-area-inset-bottom)) - 8px);
 }
 .ws-rest {
+  flex: none;
   display: flex;
   align-items: flex-end;
   gap: 8px;
+}
+/* In a window with hardly any height, as over a phone's keyboard or zoomed in far, a call stands
+   beside the button, as one that is its sentence alone does, and has the height between the bar
+   and the foot: over the button there was no room for what it asks */
+@media (max-height: 320px) {
+  .ws-seat--button:has(> .ws-cap-call) {
+    --ws-band: var(--ws-edge);
+    flex-direction: row;
+    align-items: stretch;
+  }
+  .ws-seat--button[data-corner$="l"]:has(> .ws-cap-call) {
+    flex-direction: row-reverse;
+  }
+  .ws-seat--button .ws-cap-call {
+    width: min(440px, calc(100vw - 2 * var(--ws-edge) - 58px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  }
+  .ws-seat--button > .ws-rest {
+    align-self: flex-end;
+  }
+  .ws-seat--button[data-corner^="t"] > .ws-rest {
+    align-self: flex-start;
+  }
 }
 .ws-seat--button[data-corner$="l"] .ws-rest {
   flex-direction: row-reverse;
@@ -1441,7 +1482,7 @@
     var(--shadow-lift),
     inset 0 0 0 2px color-mix(in srgb, var(--danger) 70%, var(--line));
 }
-/* Beside the button: a call that is its sentence alone, in the colour of one, or the agent's newest words */
+/* Beside the button: a call that is its sentence alone, in the colour of one, that the agent failed, or its newest words */
 .ws-rest-said {
   display: flex;
   align-items: stretch;
@@ -1621,6 +1662,12 @@
   gap: 6px;
   padding: 4px 0 2px;
 }
+/* Two rows of files, and the next begun: what is past them scrolls here, as in the composer */
+.ws-box-files .att-chips {
+  max-height: 104px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .ws-dock-in .ws-box-files {
   margin-left: -10px;
 }
@@ -1730,6 +1777,9 @@
 }
 .ws-box-again:hover {
   color: var(--fg);
+}
+.ws-delivery + .ws-box-again {
+  margin-left: 8px;
 }
 .ws-box-count {
   flex: none;
@@ -1862,7 +1912,8 @@
 
 /* With the system's own colours forced, as Windows High Contrast does, no shadow is drawn, and every
    edge here is one: what floats over the page, the cards, the boxes to type in and the buttons with
-   words are given a border, and the row of a menu that has the keys an outline */
+   words are given a border, and the row of a menu that has the keys an outline. The seat at rest on a
+   phone has a thicker border where its agent needs the person or failed, and its ring while it works */
 @media (forced-colors: active) {
   .ws-rename,
   .ws-agent-face,
@@ -1889,6 +1940,13 @@
   .ws-rest-draft,
   .ws-rest-said {
     border: 1px solid CanvasText;
+  }
+  .ws-rest-b:is([data-s="needs"], [data-s="failed"]) {
+    border-width: 3px;
+  }
+  .ws-rest-b[data-s="working"]::before {
+    forced-color-adjust: none;
+    background: conic-gradient(from 0deg, transparent 0 50%, CanvasText);
   }
   /* Laid in the menu and not beside it, the list of screens has no edge of its own */
   .ws-menu[data-scrolls] .ws-sub-screens {

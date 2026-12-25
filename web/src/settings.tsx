@@ -8,11 +8,12 @@ import qrcode from 'qrcode-generator'
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { version } from '../package.json'
 import { About } from './about'
+import { Aloud } from './aloud'
 import { type Act, handsOn, useAct, useChosen } from './asked'
 import { askNow, askTillAnswered } from './backend'
 import { useChoices } from './composer-choices'
-import { keepStay, stayKept } from './composer-data'
-import { AsksMenu, FolderMenu, MachineMenu, MachineSaid, type MenuName, ModelMenu, ModelSaid, NoAppSaid } from './composer-menus'
+import { anyStarts, keepStay, startBlocked, stayKept } from './composer-data'
+import { AsksMenu, FolderMenu, MachineMenu, MachineSaid, type MenuName, ModelMenu, ModelSaid, NoAppSaid, opens } from './composer-menus'
 import { breakable, Copyable, Dialog, useAsk, useTaking, Why } from './dialog'
 import { Glyph } from './glyphs'
 import { byCardName, keepLiveFirst, liveFirstNow } from './grid-data'
@@ -41,7 +42,7 @@ import { say } from './notifications'
 import { thisPairing } from './outbox'
 import { NotYetHere } from './pages'
 import { goesAlong, type Paired, PairedBrowsers } from './paired'
-import { NOT_SECURE, notSecure, pushSupport, turnOffPush, turnOnPush } from './push'
+import { answerPush, NOT_SECURE, notSecure, OVERTAKEN, pushRefused, pushSupport, turnOffPush, turnOnPush } from './push'
 import { MediaGrants } from './recording'
 import type { MachineRow } from './start-data'
 import './pill.css'
@@ -60,6 +61,8 @@ interface DisplayRow {
   agents?: boolean
   /** The page the display is locked to, or null. An earlier backend leaves it out. */
   lockedTo?: { id: string; slug: string; title: string } | null
+  /** Whether its lock ended because its page was deleted, and no other page has come up there since. An earlier backend leaves it out where every display is listed. */
+  lockEnded?: boolean
 }
 
 /** A page a display can be locked to, as the list of pages gives it. */
@@ -95,13 +98,16 @@ export function lockChoices(pages: Lockable[], now: number): { id: string; said:
 /** Turning notifications on here, refused in a sentence that says what stands in the way, and what to do, where they could not be turned on. */
 function pushOn(convex: ReturnType<typeof useConvex>): Promise<void> {
   return turnOnPush(convex).then((r) => {
-    if (r === 'on') return
-    const said: Record<string, string> = {
-      'Blocked in this browser’s settings': 'Notifications are blocked for It in this browser’s settings. Allow them there, then turn this on again.',
-      'Not allowed': 'The browser was not allowed to show notifications. Allow them for It when it asks, or in its settings, then turn this on again.',
-    }
-    throw new ConvexError({ code: 'unavailable', message: said[r] ?? `${r}.` })
+    if (r === OVERTAKEN) return
+    if (r === 'on') return answerPush(true)
+    throw new ConvexError({ code: 'unavailable', message: pushRefused(r) })
   })
+}
+/** Turning them off here, for the session that asked and for no later one. It is a no, and the bar does not ask past it. */
+function pushOff(convex: ReturnType<typeof useConvex>): Promise<void> {
+  const began = thisPairing()
+  answerPush(false)
+  return turnOffPush(convex, () => thisPairing() === began)
 }
 
 /** What is said under a notifications switch where the browser has them blocked for It: turning it on cannot work until they are allowed there. */
@@ -214,6 +220,10 @@ function DisplayItem({
                 · Locked to “<bdi>{d.lockedTo.title}</bdi>”
               </span>
             )}
+            {/* On the display itself it is said over the view already */}
+            {lockable && !here && d.lockEnded && (
+              <span title="It keeps to no page now, and agents may show any there."> · Its page was deleted, so it is not locked any more</span>
+            )}
           </span>
         </div>
       )}
@@ -275,11 +285,7 @@ function DisplayItem({
               aria-label={`Notifications, ${theirs(d.name)}`}
               aria-checked={push.shown}
               checked={push.shown}
-              onChange={() => {
-                // Turned off for the session that asked, and for no later one
-                const began = thisPairing()
-                push.choose(!push.shown, act(push.shown ? turnOffPush(convex, () => thisPairing() === began) : pushOn(convex), undefined, !push.shown))
-              }}
+              onChange={() => push.choose(!push.shown, act(push.shown ? pushOff(convex) : pushOn(convex), undefined, !push.shown))}
             />
           </label>
         )}
@@ -312,7 +318,9 @@ function DisplayItem({
           <label className="switch lock-pick">
             <span className="switch-text">
               {!lockedTo.waiting ? 'Locked to' : lockedTo.shown ? 'Locking to…' : 'Unlocking…'}
-              <small className="switch-sub">Keeps the display to one page, and agents show no other there.</small>
+              <small className="switch-sub">
+                Keeps the display to one page, also after its browser was closed and opened again. Agents show no other there.
+              </small>
             </span>
             <select
               aria-label={`Locked to, ${theirs(d.name)}`}
@@ -525,6 +533,11 @@ function AddDisplay({ onClose, displays = [] }: { onClose: () => void; displays?
           <div className="pair-code">
             <Copyable text={spaced(of.code)} about="The code" />
           </div>
+          {/* "Add your phone" on the first screen leads here, and a phone is where someone would want to start an agent */}
+          <p className="modal-sub pair-only">
+            A screen paired with this cannot start an agent, or answer one you started from Pages. For a phone that can, run <code>it site</code> on the machine
+            It runs on, and open its link on the phone.
+          </p>
           {address && <PhoneNote />}
         </>
       )}
@@ -638,11 +651,7 @@ function PagesChoices({ display }: { display: DisplayRow | null }) {
             on={push.shown}
             sub={support === 'needs-install' ? PUSH_NEEDS_INSTALL : support === 'denied' && !display.push ? PUSH_BLOCKED : undefined}
             refused={refused()}
-            onChange={() => {
-              // Turned off for the session that asked, and for no later one
-              const began = thisPairing()
-              push.choose(!push.shown, act(push.shown ? turnOffPush(convex, () => thisPairing() === began) : pushOn(convex), undefined, !push.shown))
-            }}
+            onChange={() => push.choose(!push.shown, act(push.shown ? pushOff(convex) : pushOn(convex), undefined, !push.shown))}
           />
         )}
       </ul>
@@ -684,7 +693,7 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
           anchors.current[name] = el
         }}
         data-menu={name}
-        aria-haspopup="menu"
+        aria-haspopup={opens(name)}
         aria-expanded={menu === name}
         aria-labelledby={`${named}${name}-kind ${named}${name}`}
         data-lit={more.lit ? '' : undefined}
@@ -703,8 +712,9 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
       <div className="starts-row panel">
         {control('model', 'cp-b', 'Model', <ModelSaid c={c} />, { lit: c.lit === 'model' })}
         {c.asking && control('asks', 'cp-b cp-asks', 'How it asks', <span>{c.asking.name}</span>, { danger: c.asking.never })}
+        <Aloud>{c.notice?.text}</Aloud>
         {c.notice && (
-          <span className="cp-note" role="status">
+          <span className="cp-note">
             <span>{c.notice.text}</span>
             <button type="button" onClick={c.notice.undo}>
               Undo
@@ -722,12 +732,10 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
           </span>,
         )}
       </div>
-      {/* The composer says this once Start is pressed, and there is no Start here */}
+      {/* The composer says this once Start is pressed, and there is no Start here: what is in the way on the machine chosen, where another has an app to start */}
       {!c.app && (
         <p className="notice" role="status">
-          <span>
-            <NoAppSaid machine={c.machine} />
-          </span>
+          <span>{anyStarts(c.machines) ? startBlocked(c.machine, c.app, now)?.text : <NoAppSaid machine={c.machine} />}</span>
           <button type="button" onClick={() => navigate('/machines')}>
             Open Machines
           </button>

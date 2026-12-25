@@ -1,5 +1,6 @@
 // The name as it is drawn, and the small pictures the site's buttons carry. All of them are
 // drawn here and none is fetched, so a display shows them with no connection.
+import { NOUN } from '@it/protocol'
 
 /**
  * The wordmark: "it" in white and a green dot after it. The two letters are drawn as outlines,
@@ -146,3 +147,6 @@ export async function copy(text: string): Promise<boolean> {
     return ok
   }
 }
+
+/** The heading of Pages, which is not drawn: the section open is said by the bar. It is in the main part, first, as the headings of the other sections are, whatever Pages has to show. */
+export const PagesHeading = () => <h1 className="sr-only">{NOUN.Many}</h1>

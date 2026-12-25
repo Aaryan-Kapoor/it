@@ -17,7 +17,7 @@ import {
 } from '@it/protocol'
 import { appName } from './appmark'
 import { askingOf } from './composer-data'
-import { ago } from './lib'
+import { ago, heardBy } from './lib'
 import { theirs } from './theirs'
 
 /** A call the agent made for the person with `it attention`, for the workspace or for the page it shows. */
@@ -91,8 +91,8 @@ export const statusNow = (w: Pick<Workspace, 'facts'>, now: number) => workspace
 export const OUT_OF_REACH = 'Can’t reach It. This may be out of date'
 
 /**
- * Whether its start waits for its machine to take it because the machine is running as many
- * starts as it runs at once: it begins when one of them ends.
+ * Whether its start waits for its machine to take it because as many starts as the machine runs at
+ * once run already or come before it: it begins once there is room for it.
  */
 export const queued = (facts: Pick<WorkspaceFacts, 'ahead'> | null | undefined): boolean => (facts?.ahead ?? 0) >= STARTS_AT_ONCE
 
@@ -226,6 +226,8 @@ export interface Step {
   at?: string
   /** For the step that is going on: since when its clock runs. */
   since?: number
+  /** Whether it waits for other agents at work, which it leads to: one that is stopped lets it begin. */
+  others?: true
 }
 
 /** Whether the agent has said anything through It: a line of what it is doing, words, or a message. */
@@ -273,8 +275,9 @@ export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Ste
       return [
         {
           kind: 'wait',
-          text: `Waiting for ${machine}, which starts ${NUMBERS[STARTS_AT_ONCE]} agents at a time and has ${NUMBERS[w.facts.ahead!] ?? w.facts.ahead} on their first turn. This one begins when one of them ends`,
+          text: `Waiting for ${machine}, which starts ${NUMBERS[STARTS_AT_ONCE]} agents at a time. This one begins as soon as there is room for it`,
           since: m.asked,
+          others: true,
         },
       ]
     return [{ kind: 'now', text: `Waiting for ${machine} to take the start`, since: m.asked }]
@@ -595,12 +598,14 @@ export type Delivery =
   | { is: 'sending' }
   | { is: 'uploading'; sent: number }
   | { is: 'saved' }
+  | { is: 'notYet'; why: string }
   | { is: 'refused'; why: string }
   | { is: 'sent' }
   | { is: 'busy' }
-  | { is: 'waits' }
+  | { is: 'waits'; machine?: string }
   | { is: 'with' }
   | { is: 'dropped' }
+  | { is: 'never' }
 
 /** The words for where a message has got to. Above a page whose agent app is not known, there is no name for it. */
 export function deliverySaid(d: Delivery, named: string | null): string {
@@ -612,6 +617,8 @@ export function deliverySaid(d: Delivery, named: string | null): string {
       return d.sent >= 1 ? 'Files sent, waiting for It to take them' : `Sending the files, ${Math.floor(d.sent * 100)}%`
     case 'saved':
       return 'Saved on this browser, and sent when It is back'
+    case 'notYet':
+      return `Not sent yet. ${d.why}. It goes by itself once it can`
     case 'refused':
       return `Not sent: ${d.why.replace(/[.\s]+$/, '')}`
     case 'sent':
@@ -619,11 +626,13 @@ export function deliverySaid(d: Delivery, named: string | null): string {
     case 'busy':
       return `Sent. ${named ?? 'Your agent'} is busy, and gets it when it is free`
     case 'waits':
-      return `Waits until ${app} can listen`
+      return d.machine ? `Waits until ${theirs(d.machine)} is on` : `Waits until ${app} can listen`
     case 'with':
       return `With ${app}`
     case 'dropped':
       return `Not given to ${app}: you stopped it first`
+    case 'never':
+      return `Not given to ${app}: it never began`
   }
 }
 
@@ -664,13 +673,20 @@ export function deliveryOf(fate: MessageFate | null, w: Pick<Workspace, 'bound'>
 
 /**
  * Where a message this browser still holds has got to. A connection can say it is there and carry
- * nothing, so one not taken within a few seconds is said to be kept here, until it is taken.
+ * nothing, so one not taken within a few seconds is said to be kept here, until it is taken. Where It
+ * was there and answered that it does not take it yet, why is said, and not that It is away.
  */
-export function heldDelivery(h: { at: number; refused?: string; sending: boolean; progress?: number }, now: number, connected: boolean): Delivery {
+export function heldDelivery(
+  h: { at: number; refused?: string; notYet?: string; sending: boolean; progress?: number },
+  now: number,
+  connected: boolean,
+): Delivery {
   if (h.refused) return { is: 'refused', why: h.refused }
-  if (!h.sending || !connected) return { is: 'saved' }
+  if (!connected) return { is: 'saved' }
+  const waits: Delivery = h.notYet ? { is: 'notYet', why: h.notYet } : { is: 'saved' }
+  if (!h.sending) return waits
   if (h.progress !== undefined) return { is: 'uploading', sent: h.progress }
-  return now - h.at < ON_ITS_WAY_MS ? { is: 'sending' } : { is: 'saved' }
+  return now - h.at < ON_ITS_WAY_MS ? { is: 'sending' } : waits
 }
 
 /** One message of the conversation as the view lists it, the person's own with where it has got to. */
@@ -680,6 +696,8 @@ export interface Said {
   text: string
   at: number
   delivery?: Delivery
+  /** Whether a stop took it and it can be sent again as it is: until it was, or its agent has said something since. */
+  again?: true
   /** The first of the person's messages, which began the workspace. */
   first?: boolean
   /** The call it answers, in its agent's sentence, where it is what the small page of a call sent. */
@@ -709,8 +727,13 @@ export function conversationOf(
   now: number,
   connected: boolean,
 ): Said[] {
+  // What waits for a machine that is off says so, as the bar over a page does: nothing its agent does would bring it
+  const off = !w.machineGone && !machineOnline(w, heardBy(now)) ? (w.machine.name ?? 'its machine') : null
   const out: Said[] = w.messages.map((m, i) => {
-    const delivery = m.who === 'person' && i > 0 ? deliveryOf(m.fate, w, status, m.at, now) : undefined
+    const got = m.who === 'person' && i > 0 ? deliveryOf(m.fate, w, status, m.at, now) : undefined
+    // With no conversation, and none to come, nothing will ever take what still waits
+    const never = typingStartsAgain(w, status) && got && got.is !== 'with' && got.is !== 'dropped'
+    const delivery: Delivery | undefined = never ? { is: 'never' } : off && got?.is === 'waits' ? { is: 'waits', machine: off } : got
     return {
       id: m.id,
       who: m.who,
@@ -720,6 +743,14 @@ export function conversationOf(
       ...(m.files?.length ? { files: m.files } : {}),
       at: m.at,
       ...(delivery ? { delivery } : {}),
+      // (Not one with files, which this browser has no more, nor an answer to a call that the stop ended with it)
+      ...((delivery?.is === 'dropped' || delivery?.is === 'never') &&
+      !m.answers &&
+      !m.files?.length &&
+      !w.messages.slice(i + 1).some((x) => x.who === 'agent' || x.text === m.text) &&
+      !held.some((h) => h.text === m.text)
+        ? { again: true as const }
+        : {}),
       ...(i === 0 && m.who === 'person' ? { first: true } : {}),
     }
   })
@@ -766,7 +797,12 @@ export interface SeatLine {
   text: string
   /** What follows them after a dot, in the muted ink. */
   after?: string
+  /** Whether it says that something pressed here waits in this tab, which is to be kept open. */
+  waits?: true
 }
+/** The lines that report a fault, or what became of a stop: each is read where the seat has one place for its line and the sentence of a call it keeps. */
+const BEFORE_KEPT: ReadonlySet<SeatKind> = new Set(['failed', 'unreachable', 'cut', 'stopping'])
+export const beforeKept = (line: SeatLine): boolean => line.waits === true || BEFORE_KEPT.has(line.kind)
 
 /**
  * The collapsed seat's look and line. A call its agent made comes first, in its sentence; then a
@@ -784,7 +820,8 @@ export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, fai
   }
   if (heldBy(w.facts, status, now) === 'stopping') return { kind: 'stopping', text: 'Stopping' }
   if (status === 'working' || status === 'starting' || status === 'waiting') {
-    if (w.doing) return { kind: 'working', text: w.doing.text }
+    const doing = doingNow(w)
+    if (doing) return { kind: 'working', text: doing.text }
     if (status === 'waiting')
       return {
         kind: 'working',
@@ -806,7 +843,42 @@ export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, fai
   if (status === 'cut') return { kind: 'cut', text: 'Cut off when It stopped', after: 'type to carry on' }
   if (status === 'stopped') return { kind: 'stopped', text: 'Stopped', ...(w.said ? { after: w.said.text } : {}) }
   if (w.said) return { kind: 'idle', text: w.said.text, after: ago(w.said.at, now) }
-  return { kind: 'idle', text: `${app} has finished its turn` }
+  return { kind: 'idle', text: finishedSaid(app) }
+}
+
+/**
+ * What the agent is doing in the turn or the run that is going on: the line it gave since that
+ * began. The line stays with It until the agent gives another, and one from the turn before is not
+ * what it does now.
+ */
+export function doingNow(w: { doing?: Workspace['doing']; facts?: WorkspaceFacts }): Workspace['doing'] {
+  const turn = w.facts?.turn?.endedAt === null ? w.facts.turn.since : 0
+  return w.doing && w.doing.at >= Math.max(turn, w.facts?.run?.since ?? 0) ? w.doing : null
+}
+
+/** What is said of an agent whose turn is over, where its last words are in view already, or are said by themselves. */
+export const finishedSaid = (app: string): string => `${app} has finished its turn`
+
+/**
+ * How the agent stands, as it is said aloud: the seat's line, but that an agent at rest has
+ * finished or was stopped, since its words are said by themselves as they come, and
+ * never with how long ago that was, which would have it all read again each minute.
+ */
+export function standsSaid(line: SeatLine, app: string): string {
+  if (line.kind === 'idle') return finishedSaid(app)
+  if (line.kind === 'stopped') return line.text
+  return [line.text, line.after ?? ''].filter(Boolean).map(theirs).join(' · ')
+}
+
+/**
+ * Where what the person last typed has got to, as it is said aloud until the agent answers it: in
+ * the words under it, but for how much of its files has gone, which changes all the while, and for
+ * what was refused, which the box says.
+ */
+export function typedSaid(conversation: Said[], app: string): string {
+  const last = conversation.at(-1)
+  if (last?.who !== 'person' || !last.delivery || last.delivery.is === 'refused') return ''
+  return last.delivery.is === 'uploading' ? 'Sending the files' : deliverySaid(last.delivery, app)
 }
 
 /** What a screen may do with a workspace. Only the owner's own browsers type to it, stop it, rename, archive or send it elsewhere. */
@@ -833,14 +905,15 @@ export type MenuItem = 'all' | 'show' | 'fullscreen' | 'link' | 'terminal' | 'lo
  * made from its own app (`page`), which has no conversation to go on with, goes by the name its agent
  * gives it, and is deleted where a workspace is archived, as their cards' menus have it. Stop is never in it: it is
  * always in view beside the agent's state while the agent works. One answer has one place: what is
- * in view in the bar already is not in it as well.
+ * in view in the bar already is not in it as well. A phone's bar may have to say something so long
+ * that it takes the name's place, so the name is not counted on to be in view there.
  */
 export function menuFor(
   w: Pick<Workspace, 'face' | 'harness' | 'via' | 'status'> & { archivedAt?: number | null },
   allowed: Allowed,
   /** What this browser and the backend can do: `pin` only where the backend pins (`TAKES.pins`). */
   can: { fullscreen: boolean; lock: boolean; screens: number; pin?: boolean; page?: boolean },
-  /** What is in view in the bar already, which it then does not repeat: a name that renames when pressed, and, but on a phone, the buttons that lock, copy the link and go fullscreen. */
+  /** What is in view in the bar already, which it then does not repeat: but on a phone, a name that renames when pressed and the buttons that lock, copy the link and go fullscreen. */
   inView: { title?: boolean; buttons?: boolean } = {},
 ): MenuItem[][] {
   const top: MenuItem[] = ['all']
@@ -915,8 +988,8 @@ export function startCommand(harness: string, folder: string, mode: string | nul
 /** A command as the view shows it, with a long conversation id shortened: the whole of it is what is copied. */
 export const shortened = (command: string): string => command.replace(/\b([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '$1…')
 
-/** Whether a message typed to a failed start starts it again: where It never learned its conversation, there is nothing for a message to go to. */
-export const typingStartsAgain = (w: Pick<Workspace, 'bound'>, status: WorkspaceStatus): boolean => status === 'failed' && !w.bound
+/** Whether a message typed to a start that failed, or was stopped, starts it again: where It never learned its conversation, there is nothing for a message to go to. */
+export const typingStartsAgain = (w: Pick<Workspace, 'bound'>, status: WorkspaceStatus): boolean => (status === 'failed' || status === 'stopped') && !w.bound
 
-/** What a new start is given when the person types to a start that failed before its conversation began: what they first asked, and what they typed now. */
+/** What a new start is given when the person types to a start that failed, or was stopped, before its conversation began: what they first asked, and what they typed now. */
 export const promptAgain = (first: string, typed: string): string => (typed.trim() ? `${first.trim()}\n\n${typed.trim()}` : first.trim())

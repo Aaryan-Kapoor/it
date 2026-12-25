@@ -34,8 +34,11 @@ vi.mock('convex/react', () => ({
     const name = getFunctionName(fn as never)
     asked.push(name)
     given.push({ name, args })
+    if (name === 'notifications:dismiss' && away !== undefined)
+      return new Promise<void>((accept, refuse) => {
+        away = () => (refusesDismiss ? refuse(refusesDismiss) : accept())
+      })
     if (name === 'notifications:dismiss' && refusesDismiss) return Promise.reject(refusesDismiss)
-    if (name === 'notifications:dismiss' && away !== undefined) return new Promise<void>((accept) => (away = accept))
     return name === 'notifications:answer'
       ? new Promise<null>((accept, refuse) => {
           answer = { accept: () => accept(null), refuse }
@@ -48,6 +51,9 @@ vi.mock('convex/react', () => ({
     return notes
   },
 }))
+/** What this browser is paired as. */
+let role: 'owner' | 'screen' = 'owner'
+vi.mock('./session', async (original) => ({ ...(await original<typeof import('./session')>()), useSession: () => ({ role }) }))
 /** This display, as the backend says it is. */
 let mine: { lockedTo: { slug: string } | null } | undefined
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -104,7 +110,7 @@ test('what became of an answer given in the tray is said aloud: that it is on it
   const where = host.querySelector('.notif-item [role="status"]')!
   expect(where.textContent).toBe('')
   await act(async () => button('Fine').click())
-  expect(where.textContent).toBe('“Fine” is not confirmed yet. Saved on this browser and retried when It is back')
+  expect(where.textContent).toBe('“Fine” is not confirmed yet. Saved on this browser, and sent again by itself')
   // Refused: said as an alert, and the choice can be made again
   await act(async () => answer!.refuse(new ConvexError({ code: 'conflict', message: 'That could not be sent.' })))
   expect(where.textContent).toBe('')
@@ -216,6 +222,18 @@ test('closing and reopening the tray restores the pending choice without allowin
   expect(host.querySelector('.notif-item [role="status"]')?.textContent).toBe('Sent to your agent: Fine')
 })
 
+test('an answer It does not take yet is said to go again by itself, and not in red that it was refused', async () => {
+  await drawn()
+  await act(async () => bell().click())
+  await act(async () => button('Fine').click())
+  await act(async () => answer!.refuse(new ConvexError({ code: 'limit', message: 'Too many actions are waiting for your agents.', retryAfterMs: 60_000 })))
+  const row = () => host.querySelector('.notif-item')!
+  expect([row().querySelector('.error'), row().querySelector('[role="status"]')!.textContent]).toEqual([
+    null,
+    '“Fine” is not confirmed yet. Saved on this browser, and sent again by itself',
+  ])
+})
+
 test('one about a page that a workspace shows is opened in the workspace, from the tray and from its toast, and one about any other page at the page, as from an older backend', async () => {
   const note = (id: string, slug: string, workspace?: string | null) => ({
     id,
@@ -241,7 +259,7 @@ test('one about a page that a workspace shows is opened in the workspace, from t
   const { Toasts } = await import('./notifications')
   notes = []
   await act(async () => root.render(createElement(Toasts)))
-  notes = [{ ...note('note-4', 'plan', 'wkey0000aaaaaaaaaaaa'), at: Date.now() + 1000 }]
+  notes = [{ ...note('note-4', 'plan', 'wkey0000aaaaaaaaaaaa'), at: Date.now() + 1000, seen: false }]
   await act(async () => root.render(createElement(Toasts)))
   await act(async () => host.querySelector<HTMLElement>('.toast')!.click())
   expect(location.pathname).toBe('/w/wkey0000aaaaaaaaaaaa')
@@ -351,6 +369,35 @@ test('one put away while It cannot be reached is said in the tray to wait, until
   }
 })
 
+test('one put away in a tray that is closed before It answers is said over the screen to wait, and so is why it is still there', async () => {
+  const { connectionBy, putAwayToasts, Toasts, WAITS } = await import('./notifications')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  connectionBy(() => false)
+  away = null
+  const beside = document.body.appendChild(document.createElement('div'))
+  const over = createRoot(beside)
+  const said = () => [...beside.querySelectorAll('.toast-text')].map((t) => t.textContent)
+  try {
+    await act(async () => over.render(createElement(Toasts)))
+    await drawn()
+    await act(async () => bell().click())
+    refusesDismiss = new ConvexError({ code: 'limit', message: 'Too many at once.' })
+    await act(async () => button('Clear all').click())
+    await act(async () => bell().click())
+    await act(async () => void vi.advanceTimersByTime(1_000))
+    expect(said()).toEqual([WAITS])
+    await act(async () => away!())
+    expect(said()).toEqual(['Too many at once.'])
+  } finally {
+    refusesDismiss = null
+    connectionBy(() => true)
+    vi.useRealTimers()
+    await act(async () => void putAwayToasts())
+    await act(async () => over.unmount())
+    beside.remove()
+  }
+})
+
 test('the tray says that there is nothing new only once it is known', async () => {
   notes = undefined as never
   await drawn()
@@ -398,7 +445,8 @@ test('what is copied is said to be, and what could not be is said as every failu
     refuse = true
     await act(async () => copyAndSay('x', 'Link copied'))
     expect(own().slice(-2)).toEqual([
-      ['Link copied', false, 'status'],
+      // The stack they come into is said aloud, and one that is a status of its own in it would be said twice
+      ['Link copied', false, null],
       ['Copy failed', true, 'alert'],
     ])
   } finally {
@@ -457,6 +505,42 @@ describe('a notice over the screen', () => {
     expect(shown()).toEqual([])
   })
 
+  test('waits behind the composer where that has all of the window, on a phone or as low as one on its side, and is shown beside it on a computer', async () => {
+    let phone = true
+    let turned = () => {}
+    // The media query answers for the window as it is when it is asked
+    const query = {
+      addEventListener: (_: string, fn: () => void) => {
+        turned = fn
+      },
+      removeEventListener() {},
+    }
+    vi.stubGlobal('matchMedia', (q: string) =>
+      Object.defineProperty({ ...query }, 'matches', { get: () => phone && q.includes('720px') && q.includes('max-height: 500px') }),
+    )
+    const dock = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'pl-dock' }))
+    const shape = (to: string) => act(async () => dock.setAttribute('data-shape', to))
+    try {
+      await shape('rest')
+      await toasts()
+      expect(stack().hasAttribute('data-waiting')).toBe(false)
+      await shape('composer')
+      expect(stack().hasAttribute('data-waiting')).toBe(true)
+      // Turned to a window with room for both, it is shown, and once more waits in one without
+      phone = false
+      await act(async () => turned())
+      expect(stack().hasAttribute('data-waiting')).toBe(false)
+      phone = true
+      await act(async () => turned())
+      expect(stack().hasAttribute('data-waiting')).toBe(true)
+      await shape('rest')
+      expect(stack().hasAttribute('data-waiting')).toBe(false)
+    } finally {
+      dock.remove()
+      vi.unstubAllGlobals()
+    }
+  })
+
   test('does not wait behind a dialog that was left open under a page, which is out of sight there with the view it was opened from', async () => {
     await toasts()
     const dialog = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'modal-overlay' }))
@@ -471,6 +555,70 @@ describe('a notice over the screen', () => {
     } finally {
       dialog.remove()
       history.pushState(null, '', '/')
+    }
+  })
+
+  test('that comes while the tab is behind another has its time once the person is back at it', async () => {
+    let seen: DocumentVisibilityState = 'hidden'
+    const spy = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => seen)
+    const see = (is: DocumentVisibilityState) =>
+      act(async () => {
+        seen = is
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+    try {
+      await toasts()
+      notes = [arriving('n1', 10)]
+      await toasts()
+      await later(60_000)
+      expect(shown()).toEqual(['The words of n1'])
+      await see('visible')
+      await later(5_000)
+      // Behind another once more, what is left of its time waits
+      await see('hidden')
+      await later(60_000)
+      await see('visible')
+      await later(2_900)
+      expect(shown()).toEqual(['The words of n1'])
+      await later(200)
+      expect(shown()).toEqual([])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  test('with buttons, or marked to stay, is left to the bell on a paired screen nobody has used for a while, and waits in the owner’s own browser', async () => {
+    vi.useRealTimers()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] })
+    const { startReports } = await import('./presence')
+    const stop = startReports(
+      async () => ({}),
+      () => false,
+    )
+    const stays = { ...arriving('n1', 10), sticky: true }
+    try {
+      role = 'screen'
+      notes = []
+      await toasts()
+      notes = [stays]
+      await toasts()
+      await later(4 * 60_000)
+      // Somebody is at it after all, and has as long again
+      window.dispatchEvent(new Event('pointerdown'))
+      await later(4 * 60_000)
+      expect(shown()).toEqual(['The words of n1'])
+      await later(70_000)
+      expect(shown()).toEqual([])
+      // Not as one that anybody has seen
+      expect(asked).not.toContain('notifications:seen')
+      role = 'owner'
+      notes = [{ ...stays, id: 'n2', text: 'The words of n2', at: stays.at + 10 }]
+      await toasts()
+      await later(60 * 60_000)
+      expect(shown()).toEqual(['The words of n2'])
+    } finally {
+      role = 'owner'
+      stop()
     }
   })
 
@@ -515,6 +663,23 @@ describe('a notice over the screen', () => {
     await later(8_100)
     expect(shown()).toEqual([])
     expect(seen()).toHaveLength(3)
+  })
+
+  test('one put away in another tab or on another screen goes from here too, and one seen in this tab’s own tray is there still once that is closed', async () => {
+    const { Bell, Toasts } = await import('./notifications')
+    const both = () => act(async () => root.render(createElement('div', null, createElement(Bell), createElement(Toasts))))
+    await both()
+    notes = [arriving('n2', 2, { sticky: true }), arriving('n1', 1, { sticky: true })]
+    await both()
+    expect(shown()).toEqual(['The words of n2', 'The words of n1'])
+    notes = notes.map((n) => (n.id === 'n2' ? { ...n, seen: true } : n))
+    await both()
+    expect(shown()).toEqual(['The words of n1'])
+    await act(async () => bell().click())
+    notes = notes.map((n) => ({ ...n, seen: true }))
+    await both()
+    await act(async () => bell().click())
+    expect(shown()).toEqual(['The words of n1'])
   })
 
   test('one that goes with the keyboard in it hands it to the cross of the next, never to a button an agent wrote, and the last to the bell', async () => {

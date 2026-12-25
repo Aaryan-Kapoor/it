@@ -10,8 +10,11 @@ import { ago, api, displayKey, type Id, navigate, onThatMachine, refusal, useNow
 import { useAway } from './menu'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
-import { NOT_SECURE, notSecure } from './push'
+import { unusedFor } from './presence'
+import { answerPush, NOT_SECURE, notSecure, OVERTAKEN, pushDeclined, pushRefused, pushSupport, turnOnPush } from './push'
 import { Quietly } from './quietly'
+import { useSession } from './session'
+import { useVisible } from './stills'
 import { theirs } from './theirs'
 import { ON_ITS_WAY_MS } from './workspace-words'
 
@@ -30,6 +33,8 @@ interface Note {
   answer: string | null
 }
 const TOAST_MS = 8_000
+/** For how long one that waits for the person stays over a paired screen that nobody uses, before it is left to the bell. */
+const NOBODY_MS = 5 * 60_000
 /** Where a notification is opened: in the workspace that shows what it speaks of, and else at its page. */
 const openNote = (n: Note) => navigate(n.workspace ? `/w/${n.workspace}` : `/p/${n.slug}`)
 /** Whether a notification told of a call that is shown at this address: where the person is there, the call is told once, by itself. */
@@ -92,6 +97,9 @@ export async function copyAndSay(text: string, what: string): Promise<void> {
 /** Copies the link of a page, as this browser has it, and says so. One copied where the site is open at localhost opens nowhere else, which is said with it. */
 export const copyLink = (path: string): Promise<void> =>
   copyAndSay(`${location.origin}${path}`, onThatMachine() ? 'Link copied. It opens on this computer only.' : 'Link copied')
+/** Says something that took away what the person had typed, with those words there to be copied where there were any. */
+export const sayWithWords = (text: string, typed: string): void =>
+  say(text, 'info', typed ? { label: 'Copy what you typed', run: () => void copyAndSay(typed, 'Copied') } : undefined)
 /** What a press that It is not there to take is said to do. The connection sends it, from this tab's memory alone, once It is back. */
 export const WAITS = 'Can’t reach It. This waits, and is done when It is back. Keep this tab open.'
 /** And one that It has not answered over a connection that says it is there, which may carry nothing. */
@@ -179,7 +187,8 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
                   },
                   (err) => {
                     setSending(null)
-                    setError(refusal(err).message)
+                    // One that is kept goes again by itself, as is said of it: only one refused for good is there to be pressed again
+                    if (pendingAnswer(n.id) === null) setError(refusal(err).message)
                   },
                 )
               }}
@@ -202,11 +211,11 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
         {sending !== null && n.answer === null && (
           <span className="note-answered">
             “<bdi>{n.buttons.find((b) => b.action === sending)?.label ?? sending}</bdi>” is not confirmed yet.{' '}
-            {saved ? 'Saved on this browser and retried when It is back' : 'Keep this tab open until it is sent'}
+            {saved ? 'Saved on this browser, and sent again by itself' : 'Keep this tab open until it is sent'}
           </span>
         )}
       </span>
-      {error && (
+      {error && n.answer === null && (
         <span className="error" role="alert">
           {error}
         </span>
@@ -240,6 +249,11 @@ const OPENED = [
   '.finder-overlay',
   '.modal-overlay',
 ].join(', ')
+/**
+ * And where the window is a phone's, or as low as one on its side, the composer too: over its
+ * keyboard it has all of the window, and a notice from the top lay across what was being typed.
+ */
+const FILLED_BY_COMPOSER = '(max-width: 720px), (max-height: 500px)'
 
 /**
  * Whether something the person opened is over the screen now: looked for again as anything is
@@ -250,20 +264,27 @@ function useOpened(): boolean {
   const path = usePath()
   // biome-ignore lint/correctness/useExhaustiveDependencies: what is in sight is another at another address
   useEffect(() => {
-    const look = () => setOpened(openInSight(OPENED))
+    const filled = typeof matchMedia === 'function' ? matchMedia(FILLED_BY_COMPOSER) : null
+    const look = () => setOpened(openInSight(filled?.matches ? `${OPENED}, .pl-dock[data-shape="composer"]` : OPENED))
     look()
+    filled?.addEventListener?.('change', look)
     const watch = new MutationObserver(look)
     watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-shape'] })
-    return () => watch.disconnect()
+    return () => {
+      watch.disconnect()
+      filled?.removeEventListener?.('change', look)
+    }
   }, [path])
   return opened
 }
 
 /**
  * Calls `go` once `ms` have gone by while `running`, where `ms` is not null. The time it is held
- * does not count: what goes by itself is given all of its time to be read once it can be.
+ * does not count, and neither does the time the tab is hidden, as behind another: what goes by
+ * itself is given all of its time to be read once it can be.
  */
-function useTimeToGo(ms: number | null, running: boolean, go: () => void): void {
+function useTimeToGo(ms: number | null, held: boolean, go: () => void): void {
+  const running = useVisible() && !held
   const left = useRef(ms)
   const going = useRef(go)
   going.current = go
@@ -277,6 +298,18 @@ function useTimeToGo(ms: number | null, running: boolean, go: () => void): void 
       left.current = Math.max(0, now - (Date.now() - from))
     }
   }, [running])
+}
+
+/** Calls `go` once this has been shown, `on` a screen that nobody has used meanwhile, for as long as `NOBODY_MS`. */
+function useNobodyThere(on: boolean, go: () => void): void {
+  const going = useRef(go)
+  going.current = go
+  useEffect(() => {
+    if (!on) return
+    const from = performance.now()
+    const look = setInterval(() => Math.min(unusedFor(), performance.now() - from) >= NOBODY_MS && going.current(), 5_000)
+    return () => clearInterval(look)
+  }, [on])
 }
 
 /** Whether the pointer or the keys are on a notice, which holds it where it is until they leave. */
@@ -307,6 +340,9 @@ export const Toasts = () => (
 )
 const Listed = () => <Stack notes={useQuery(api.notifications.list, { key: displayKey() }) as Note[] | undefined} />
 
+/** What was seen by opening this tab's own tray, which puts nothing away: one with buttons, or marked to stay, is there still once the tray is closed. */
+const seenHere = new Set<string>()
+
 function Stack({ notes }: { notes: Note[] | undefined }) {
   const own = useSyncExternalStore(watchSaid, () => said)
   const opened = useOpened()
@@ -318,8 +354,11 @@ function Stack({ notes }: { notes: Note[] | undefined }) {
   const since = useRef<number | null>(null)
   if (notes !== undefined && since.current === null) since.current = notes.reduce((newest, n) => Math.max(newest, n.at), 0)
   const [gone, setGone] = useState<Set<string>>(new Set())
-  // One that tells of the call the person has in front of them is not shown over it, nor once they leave it
-  const waiting = (notes ?? []).filter((n) => since.current !== null && n.at > since.current && !gone.has(n.id) && !n.answer && !shownAt(n, path))
+  // One that tells of the call the person has in front of them is not shown over it, nor once they leave
+  // it. One seen in another tab or on another screen, where it was put away, goes from here with the bell's count of it
+  const waiting = (notes ?? []).filter(
+    (n) => since.current !== null && n.at > since.current && !gone.has(n.id) && !n.answer && (!n.seen || seenHere.has(n.id)) && !shownAt(n, path),
+  )
   const fresh = waiting.slice(0, AT_ONCE)
   const hide = (id: string) => setGone((g) => new Set(g).add(id))
   // Pressed, or put away with its cross or Escape, it has been seen, as in the tray: the bell no
@@ -395,12 +434,13 @@ function Own({ s, waiting }: { s: Said; waiting: boolean }) {
   const box = useRef<HTMLDivElement>(null)
   useKeysOn(box)
   const { held, on } = useHeld()
-  useTimeToGo(s.ms, !waiting && !held, () => unsay(s.id))
+  useTimeToGo(s.ms, waiting || held, () => unsay(s.id))
   return (
     <div
       ref={box}
       className={`toast toast--own${s.tone === 'error' ? ' toast--error' : ''}${s.action ? ' toast--act' : ''}`}
-      role={s.tone === 'error' ? 'alert' : 'status'}
+      // The stack is said aloud as it is: a status in it would have the same words said twice
+      role={s.tone === 'error' ? 'alert' : undefined}
       {...on}
     >
       <p className="toast-text">{s.text}</p>
@@ -455,9 +495,14 @@ function Toast({ n, place, waiting, onHide, onPutAway }: { n: Note; place: strin
   useKeysOn(box)
   const settling = !useStill(box, `${n.id} ${place}`)
   const leads = useLeads()(n)
-  // One that asks nothing goes away by itself, its time its own; one with buttons, or marked to stay, waits
+  // One that asks nothing goes away by itself, its time its own; one with buttons, or marked to
+  // stay, waits for whoever is there. On a paired screen that may be nobody, as on a television,
+  // where it lay over every page after it: there it goes to the bell once nobody has used the screen for a while
   const { held, on } = useHeld()
-  useTimeToGo(n.sticky || n.buttons.length > 0 ? null : TOAST_MS, !waiting && !held, onHide)
+  const { role } = useSession()
+  const stays = n.sticky || n.buttons.length > 0
+  useTimeToGo(stays ? null : TOAST_MS, waiting || held, onHide)
+  useNobodyThere(stays && !waiting && role === 'screen', onHide)
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the same notification is reachable from the tray
     // biome-ignore lint/a11y/noStaticElementInteractions: see above
@@ -526,6 +571,52 @@ function TrayItem({ n, place, now, onOpen, onDismiss }: { n: Note; place: string
   )
 }
 
+/**
+ * The ask to turn notifications on here, and beside it the way to say no, which is for good. It is
+ * offered whenever they are off and the person has not said no: also after the backend had to drop
+ * a subscription that stopped working. The bar has it, and the tray on a screen as narrow as a
+ * phone, whose bar has no room for it and which is the screen a notification is for. Refused, it
+ * says why under itself and keeps its name, until it is put away.
+ */
+export function AskForPush({ on, className = 'chip-pair' }: { on: boolean; className?: string }) {
+  const convex = useConvex()
+  const [refused, setRefused] = useState('')
+  const support = pushSupport()
+  // What was said is read anew each time, since it may have been said at a switch meanwhile
+  const [, answered] = useState(0)
+  const answer = (yes: boolean) => {
+    answerPush(yes)
+    setRefused('')
+    answered((n) => n + 1)
+  }
+  if (on || pushDeclined() || (!refused && (support === 'unsupported' || support === 'denied'))) return null
+  return (
+    <span className={className}>
+      <button
+        type="button"
+        className="chip ask"
+        title={support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : 'Get a notification here when the site is closed'}
+        onClick={async () => {
+          const result = await orWaits(turnOnPush(convex), { asksPerson: true })
+          if (result === 'on') answer(true)
+          // Pressed again meanwhile, or turned off in another place: that press says what became of it
+          else if (result !== OVERTAKEN) setRefused(pushRefused(result))
+        }}
+      >
+        Turn on notifications
+      </button>
+      <button type="button" className="chip x" aria-label="No thanks, do not ask again" title="Do not ask again" onClick={() => answer(false)}>
+        ×
+      </button>
+      {refused && (
+        <span className="error name-refused" role="alert">
+          {refused}
+        </span>
+      )}
+    </span>
+  )
+}
+
 /** The bell and its tray, with a count of what has not been seen on this display. `compact` is the bell of the bar over a page. It is left out while It fails to give the notifications. */
 export const Bell = (look: { compact?: boolean }) => (
   <Quietly>
@@ -538,6 +629,7 @@ function BellAndTray({ compact = false }: { compact?: boolean }) {
   const seen = useMutation(api.notifications.seen)
   const dismiss = useMutation(api.notifications.dismiss)
   const [open, setOpen] = useState(false)
+  const display = useQuery(api.displays.mine, open ? { key: displayKey() } : 'skip') as { push: boolean } | null | undefined
   const now = useNow()
   const path = usePath()
   // What told of the call that is in front of the person is not counted as something new beside it
@@ -548,22 +640,32 @@ function BellAndTray({ compact = false }: { compact?: boolean }) {
     .map((n) => n.id)
     .join(',')
   useEffect(() => {
-    if (open && unseenIds) void seen({ key: displayKey(), ids: unseenIds.split(',') as Id<'notifications'>[] }).catch(() => {})
+    if (!open || !unseenIds) return
+    const ids = unseenIds.split(',')
+    for (const id of ids) seenHere.add(id)
+    void seen({ key: displayKey(), ids: ids as Id<'notifications'>[] }).catch(() => {})
   }, [open, unseenIds, seen])
   /**
    * Why what was last put away here is still there, said at the head of the tray for as long as it
    * is open: the site's own words over the screen wait behind the tray, and would say it too late.
+   * With the tray closed, or gone with the page it was over, it is said over the screen.
    */
   const [failed, setFailed] = useState('')
+  const openNow = useRef(false)
   useEffect(() => {
+    openNow.current = open
     if (!open) setFailed('')
+    return () => {
+      openNow.current = false
+    }
   }, [open])
   const putAway = useCallback(
     (ids: string[]) => {
       setFailed('')
-      void orWaits(dismiss({ key: displayKey(), ids: ids as Id<'notifications'>[] }), { tell: setFailed }).then(
+      const tell = (words: string) => (openNow.current ? setFailed(words) : say(words, 'error'))
+      void orWaits(dismiss({ key: displayKey(), ids: ids as Id<'notifications'>[] }), { tell }).then(
         () => setFailed(''),
-        (err) => setFailed(refusal(err).message),
+        (err) => tell(refusal(err).message),
       )
     },
     [dismiss],
@@ -646,6 +748,7 @@ function BellAndTray({ compact = false }: { compact?: boolean }) {
               {failed}
             </p>
           )}
+          {display && <AskForPush on={display.push} className="notif-ask" />}
           {/* Not until it is known: before the list has come, nothing is said of it */}
           {notes?.length === 0 && <p className="notif-empty">Nothing new.</p>}
           {/* Said where notifications are read, on a screen that cannot be told of one once the site is closed */}

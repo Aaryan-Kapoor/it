@@ -1,8 +1,8 @@
 // Small things the whole site shares: the backend's functions, this browser's display key,
 // where a page is shown, the address bar, and how a refusal from the backend reads.
-import { ALIVE, BackendClock, CLOCK_TRIP_MS, type ClockReading, HARNESSES } from '@it/protocol'
+import { ALIVE, BackendClock, CLOCK_TRIP_MS, type ClockReading, HARNESSES, TAKES } from '@it/protocol'
 import { ConvexError } from 'convex/values'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { appName } from './appmark'
 import { hasPending, watchPending } from './pending'
 import { theirs } from './theirs'
@@ -387,6 +387,8 @@ export const readClocks = (): ClockReading => clock.read()
  * for what is shown as recent and is never used to say when a click was made.
  */
 export const learnClock = (serverNow: number, trip?: { sent: ClockReading; back: ClockReading }) => {
+  // It answered, so the connection carries: the machines have from now to be heard from again
+  if (lostAt !== null) backAt ??= serverNow
   if (!trip) {
     skew = Date.now() - serverNow
     return
@@ -433,6 +435,11 @@ export const serverNow = () => Date.now() - skew
  * minutes out, and a heartbeat that took long says little.
  */
 export const backendNow = (): { at: number; within: number } | undefined => clock.now()
+/** When a stop is pressed, as it says it to a backend that takes that (`TAKES.stopPressed`): it may wait in this tab for It, and what is typed after it is not stopped by it. */
+export const stopMade = (): { madeAt?: number; madeWithin?: number } => {
+  const made = backendTakes(TAKES.stopPressed) ? backendNow() : undefined
+  return made ? { madeAt: made.at, madeWithin: made.within } : {}
+}
 
 // While It cannot be reached nothing is heard of any machine, and one that is there falls silent
 // here as one that went off does. Which of the two it is is not known: so a machine is judged by
@@ -440,14 +447,51 @@ export const backendNow = (): { at: number; within: number } | undefined => cloc
 // machines have had the time to find It again once it is back.
 let lostAt: number | null = null
 let backAt: number | null = null
+let linked = false
 /** How long a machine is given to be heard from again once It is back: a little longer than it leaves between two times it says that it is there. */
 const FOUND_AGAIN_MS = ALIVE.everyMs + 5_000
-/** Tells the site that the connection to It is there, or that it is lost, each time that changes. */
+/** When something of the site last looked at the time, by this browser's own clock, as it does each second (`watchSleep`), and once a minute in a tab that is out of sight. */
+let awakeAt: number | null = null
+/**
+ * How long nobody looked at the time in a tab that slept: more than the minute a browser leaves
+ * between two looks of a tab out of sight, and no more than would make a machine that is there,
+ * whose last word may have come some time before, seem gone.
+ */
+const SLEPT_MS = ALIVE.onlineMs - ALIVE.everyMs
+/** What is told that the tab has woken. */
+const wakers = new Set<() => void>()
+/**
+ * Notes that the site is awake. Where nothing of it looked at the time for that long, as in a
+ * laptop with its lid closed, the tab slept, and nothing was heard meanwhile, whatever the
+ * connection still says of itself: it is as of before that, until It has answered, which it is
+ * asked to at once.
+ */
+export const stillAwake = (): void => {
+  const at = Date.now()
+  const slept = awakeAt === null ? 0 : at - awakeAt
+  awakeAt = at
+  if (slept < SLEPT_MS) return
+  const before = serverNow() - slept
+  if (lostAt === null || (backAt !== null && before - backAt >= FOUND_AGAIN_MS)) lostAt = before
+  backAt = null
+  askClock()
+  for (const woken of [...wakers]) woken()
+}
+/** Looks at the time every second, so that a sleep is noticed as the tab wakes, whatever is open in it. Returns what stops that. */
+export const watchSleep = (): (() => void) => {
+  stillAwake()
+  const t = setInterval(stillAwake, 1000)
+  return () => clearInterval(t)
+}
+/** Tells the site that the connection to It is there, or that it is lost, each time something of the connection changes. */
 export const connectionIs = (there: boolean, now = serverNow()): void => {
+  stillAwake()
   if (there) {
-    if (lostAt !== null) backAt ??= now
+    if (lostAt !== null && !linked) backAt ??= now
+    linked = true
     return
   }
+  linked = false
   // Lost again before the machines were heard from: they are judged as of the first time still
   if (lostAt === null || (backAt !== null && now - backAt >= FOUND_AGAIN_MS)) lostAt = now
   backAt = null
@@ -594,6 +638,14 @@ export function refusal(err: unknown): Refusal {
 }
 
 /**
+ * The words of what went wrong, for the person: a refusal's own, or those of an error that the site
+ * itself made, which are plain sentences. The backend's client puts the name of the function and a
+ * number for the request before what it says of trouble, which is said as any trouble is.
+ */
+export const wordsOf = (err: unknown): string =>
+  err instanceof Error && !('data' in err) && !err.message.startsWith('[CONVEX') ? err.message : refusal(err).message
+
+/**
  * Renaming a display, refused with the name in the person's own words where another display
  * already has it. The backend says that without the name, since a refusal is kept in its own
  * record of what failed, and the name is the person's.
@@ -636,8 +688,22 @@ export const dayOf = (at: number): string => new Date(at).toLocaleDateString(und
 export function useNow(everyMs = 30_000): number {
   const [now, setNow] = useState(serverNow)
   useEffect(() => {
-    const t = setInterval(() => setNow(serverNow()), everyMs)
-    return () => clearInterval(t)
+    // The time stood still while the tab slept or was out of sight, and while what it is drawn in was
+    // hidden, as Pages is under a page: that is put right at once, and not at the next tick, by which
+    // what was hours ago was "just now" for up to half a minute more
+    const again = () => setNow((was) => (serverNow() - was < everyMs ? was : serverNow()))
+    again()
+    const t = setInterval(() => {
+      stillAwake()
+      setNow(serverNow())
+    }, everyMs)
+    wakers.add(again)
+    document.addEventListener('visibilitychange', again)
+    return () => {
+      clearInterval(t)
+      wakers.delete(again)
+      document.removeEventListener('visibilitychange', again)
+    }
   }, [everyMs])
   return now
 }
@@ -660,17 +726,26 @@ export function useOpener<T extends HTMLElement>(open: boolean) {
 /** For the field a name is changed in, as its `ref`: it opens with the name chosen, so that what is typed takes its place. */
 export const opensChosen = (field: HTMLInputElement | null): void => field?.select()
 
-/** A value kept in this browser, such as a reminder that was dismissed. */
-export function useStored(key: string, initial = ''): [string, (v: string) => void] {
-  const [value, setValue] = useState(() => localStorage.getItem(key) ?? initial)
-  const set = useCallback(
-    (v: string) => {
-      localStorage.setItem(key, v)
-      setValue(v)
-    },
-    [key],
-  )
-  return [value, set]
+/**
+ * What this browser says it is. An iPad's Safari calls itself a Mac, so that sites give it the pages
+ * they have for a desk, and no Mac has a screen that is touched: one with touch points is an iPad,
+ * and is taken for one, for what has to be done there before It can notify it and for what its
+ * display goes by.
+ */
+export const userAgent = (): string => {
+  const said = navigator.userAgent
+  return said.includes('Macintosh') && navigator.maxTouchPoints > 1 ? said.replace('Macintosh', 'iPad') : said
+}
+
+/**
+ * Given as the `ref` of the name of what is opened: it takes the keyboard where nothing has it, as
+ * after a card was opened, whose grid goes from under the keys. So a screen reader says what was
+ * opened, and the keys go on from there. It takes it from nothing the person is in.
+ */
+export const headed = (name: HTMLElement | null): void => {
+  if (!name || (document.activeElement && document.activeElement !== document.body)) return
+  name.tabIndex = -1
+  name.focus({ preventScroll: true })
 }
 
 /** The name of a page's agent app, as everything else on the site names it (appmark.tsx), or nothing where the page has none. */

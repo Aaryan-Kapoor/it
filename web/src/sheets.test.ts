@@ -102,8 +102,29 @@ describe('the site’s stylesheets', () => {
       rules.filter((r) => r.selector.includes('.page-view > .notice')).map((r) => [r.rule.includes('var(--notices-h, 0px)'), r.rule.includes('bottom: auto')]),
     ).toEqual([[true, true]])
     const beside = rules.filter((r) => /right: auto/.test(r.rule)).map((r) => r.selector)
-    expect(beside).toHaveLength(1)
+    expect(beside).toHaveLength(2)
     for (const opened of ['.page-talk--open', '.ws-seat--open', '.ws-cap-call']) expect(beside[0]).toContain(opened)
+    // Narrower than that there is no room beside the box over a page but in a low window: otherwise a notice goes to the foot
+    expect(beside[1]).toContain('.page-talk--open')
+    const box = rules.filter((r) => r.selector.endsWith(':has(.page-talk--open) .toast-stack'))
+    expect(box.map((r) => /top: auto;\s*bottom: calc\(12px/.test(r.rule))).toEqual([true, false])
+  })
+
+  test('the box over a page ends in the window, over a keyboard too: what was said gives up its room, whole while there is room, and never the box or Send', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    /** All that the sheet says of just that selector. */
+    const rule = (selector: string) =>
+      [...shared.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+        .filter((m) => m[1]!.trim() === selector)
+        .map((m) => m[2]!)
+        .join('\n')
+    expect(rule('.page-talk--open')).toMatch(/max-height: calc\(100dvh - var\(--bar-h[^;]*var\(--kb, 0px\)\)/)
+    expect(rule('.page-talk-thread')).toMatch(/flex: 0 1 auto;[^}]*min-height: 0;/)
+    for (const kept of ['.page-talk-head', '.page-talk-form']) expect(rule(kept)).toContain('flex: none')
+    expect(rule('.page-talk-thread .page-talk-said .page-talk-text')).toContain('max-height: none')
+    // The small card is cut through a line where it holds more: a whole number of its lines looked like all there was
+    const lines = /max-height: min\(([\d.]+)em/.exec(rule('.page-talk-said .page-talk-text'))![1]
+    expect((Number(lines) / 1.5) % 1).toBeGreaterThan(0.2)
   })
 
   test('what a page’s bar says of an error or of clicks refused has a row of its own, and moves none of the bar’s buttons', () => {
@@ -135,6 +156,37 @@ describe('the site’s stylesheets', () => {
       .flatMap(([, selector]) => selector!.split(',').map((s) => s.match(/\.ws-[\w-]+/g)?.at(-1)))
     expect(edged.length).toBeGreaterThan(15)
     expect(edged.filter((name) => !name || !forced.has(name))).toEqual([])
+  })
+
+  test('what is told by an amber or a red edge has a thicker one in High Contrast, which draws neither, and a call has an edge of its own there', () => {
+    const forced = (file: string) => {
+      const sheet = sheets.find((s) => s.file === file)!.text
+      return sheet.slice(sheet.indexOf('@media (forced-colors: active)'))
+    }
+    expect(forced('grid.css')).toMatch(/\.page-card\[data-state="needs"\] \.card-preview::after \{\s*border-width: 3px;/)
+    expect(forced('workspace.css')).toMatch(/\.ws-rest-b:is\(\[data-s="needs"\], \[data-s="failed"\]\) \{\s*border-width: 3px;/)
+    expect(forced('workspace.css')).toMatch(/\.ws-rest-b\[data-s="working"\]::before \{\s*forced-color-adjust: none;/)
+    expect(
+      /([^{}]*)\{\s*border: 1px solid CanvasText;/
+        .exec(forced('styles.css').replace(/^[^{]*\{/, ''))![1]!
+        .split(',')
+        .map((s) => s.trim()),
+    ).toEqual(expect.arrayContaining(['.call', '.call-seen']))
+  })
+
+  test('the row of a menu that has the keys has an edge wherever its ring is taken away for a tint, which alone can hardly be seen', () => {
+    const rules = sheets
+      .flatMap((s) => [...s.text.matchAll(/([^{}]+)\{([^{}]*)\}/g)])
+      .map(([, selector, rule]) => ({ of: selector!.split(',').map((s) => s.trim()), rule: rule! }))
+    const keyed = (r: { of: string[] }) => r.of.filter((s) => s.endsWith(':focus-visible'))
+    const tinted = rules.filter((r) => /outline: (0|none)/.test(r.rule) && /background: var\(--panel-2\)/.test(r.rule)).flatMap(keyed)
+    const edged = new Set(rules.filter((r) => r.rule.includes('box-shadow: inset 0 0 0 1px var(--seg-on-line)')).flatMap(keyed))
+    expect(tinted.length).toBeGreaterThan(3)
+    expect(tinted.filter((s) => !edged.has(s))).toEqual([])
+  })
+
+  test('paper has the colours of the light scheme, whatever scheme the screen has', () => {
+    expect(sheets.find((s) => s.file === 'styles.css')!.text).toMatch(/@media \(prefers-color-scheme: light\), print \{\s*:root \{\s*color-scheme: light;/)
   })
 
   test('that a message is too long is said in one colour above a page and in a workspace: it waits for the person, and nothing failed', () => {
@@ -177,10 +229,30 @@ describe('the site’s stylesheets', () => {
     expect(rules('workspace.css', '.ws-panel').filter((r) => r.includes('--bar-h'))).toEqual([])
   })
 
+  test('in a low window the composer has all of its height, small and large, where the site’s bar scrolls away, and Start stays at its foot', () => {
+    const low = '@media (max-width: 1100px) and (max-height: 500px) {'
+    const block = (file: string) => {
+      const text = sheets.find((s) => s.file === file)!.text
+      const at = text.indexOf(low)
+      expect(at, file).toBeGreaterThan(-1)
+      return text.slice(at, text.indexOf('\n}\n', at))
+    }
+    expect(block('pill.css')).toMatch(/\.cp \{\s*max-height: calc\(100dvh - 16px - var\(--kb, 0px\)\)/)
+    expect(block('pill.css')).toMatch(/\.cp-row \{\s*position: sticky;[^}]*bottom: 0;/)
+    expect(block('grid.css')).toMatch(/\.pl-dock\[data-shape="room"\] \{\s*top: 8px;/)
+  })
+
   test('the composer under a sheet that is typed in can take the keyboard back as the sheet closes: it is clear, and not hidden', () => {
     const rule = /:root\[data-sheet="typing"\] \.pl-dock[^{]*\{([^}]*)\}/.exec(sheets.find((s) => s.file === 'pill.css')!.text)![1]!
     expect(rule).toContain('opacity: 0')
     expect(rule).not.toMatch(/visibility|display/)
+  })
+
+  test('a call over the closed seat is held to what is under the bar and scrolls, and so do more files than the open seat has room for', () => {
+    const seat = sheets.find((s) => s.file === 'workspace.css')!.text
+    expect(seat).toMatch(/\.ws-seat--button \.ws-cap-call \{[^}]*min-height: 0;\s*overflow-y: auto;/)
+    expect(seat).toMatch(/\.ws-seat--button:has\(> \.ws-cap-call\) \{\s*max-height: calc\(100% - /)
+    expect(seat).toMatch(/\.ws-box-files (?:> )?\.att-chips \{\s*max-height: [^;]+;\s*overflow-y: auto;/)
   })
 
   test('on a phone, the chip of an archived card gives way to its button however the card is touched', () => {
@@ -225,6 +297,19 @@ describe('the site’s stylesheets', () => {
     expect(/\n\.note-text \{([^}]*)\}/.exec(shared)![1]).toContain('white-space: pre-line')
     // One of many lines, which would take the buttons of what comes over the screen out of it
     expect(/\n\.toast-text\.note-text \{([^}]*)\}/.exec(shared)![1]).toMatch(/max-height: \d+dvh;\s*overflow-y: auto/)
+  })
+
+  test('of what gives way in the site’s bar, how many pages need the person, the bell and More are none', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    const hidden = [...shared.matchAll(/([^{}]+)\{\s*display: none;\s*\}/g)]
+      .flatMap((m) => m[1]!.trim().split('\n'))
+      .filter((s) => /\.grid-(?:end|actions|header):has/.test(s))
+    expect(hidden.length).toBeGreaterThan(5)
+    expect(hidden.filter((s) => /\.(?:need-others|notif-btn|menu|grid-actions),?$/.test(s))).toEqual([])
+    // The words that go are named by the buttons they are on
+    const named = (file: string, word: string) =>
+      new RegExp(`<button[^<]*aria-label=[^<]*<[\\s\\S]{0,400}?className="${word}"`).test(readFileSync(path.join(here, file), 'utf8'))
+    expect([named('app.tsx', 'grid-tour-word'), named('update.tsx', 'update-top-word')]).toEqual([true, true])
   })
 
   test('nothing is measured by 100vh, which on a phone is taller than what is in view', () => {

@@ -70,6 +70,8 @@ export interface Choices {
   app: AppChoice | null
   /** The app chosen last on this machine, where it cannot be started there now and another is started instead. */
   instead: AppChoice | null
+  /** The model chosen last for this app, by its id, where its machine offers it no more and the app's default is used. */
+  modelGone: string | null
   /** The apps of the model menu's side list. */
   rows: AppRow[]
   /** The model chosen, or nothing for the app's own default. */
@@ -142,6 +144,7 @@ export function useChoices(machines: readonly MachineRow[], now: number): Choice
   const folder = over.folder ?? (machine ? (kept.folder?.[machine.id] ?? machine.folders?.[0]?.path ?? '') : '')
   const offered = app ? modelsOffered(machine, app.harness, app.via) : null
   const chosenModel = offered?.models.find((x) => x.id === kept.model?.[cid]) ?? null
+  const modelGone = (offered && !chosenModel && kept.model?.[cid]) || null
   const efforts = effortsOf(machine, app, chosenModel?.id ?? null)
   const effort = efforts.find((x) => x === kept.effort?.[cid]) ?? null
   const modes = app ? askings(app.harness, app.via) : []
@@ -269,6 +272,7 @@ export function useChoices(machines: readonly MachineRow[], now: number): Choice
     online: machine ? machineOnline(machine, now) : false,
     app,
     instead,
+    modelGone,
     rows: appRows(machines, machine, now),
     model: chosenModel ? { id: chosenModel.id, name: modelShort(chosenModel.label) } : null,
     effort,

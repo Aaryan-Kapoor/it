@@ -472,6 +472,22 @@ describe('locking a display to a page from the Displays page', () => {
     learnTakes([])
   })
 
+  test('a display whose lock ended as its page was deleted says so to the owner, who can lock it anew, and not beside what this display says itself', async () => {
+    const { learnTakes } = await import('./lib')
+    learnTakes(['displays.lock'])
+    watched['displays:list'] = [
+      { ...DISPLAYS[0]!, lockedTo: null, lockEnded: true },
+      { ...DISPLAYS[1]!, lockedTo: null, lockEnded: true },
+    ]
+    watched['artifacts:list'] = []
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    const subs = [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll('.row-sub')].map((el) => el.textContent)
+    expect(subs[0]).toBe('Open now')
+    expect(subs[1]).toMatch(/^Last open .+ · Its page was deleted, so it is not locked any more$/)
+    learnTakes([])
+  })
+
   test('the page chosen is shown from the choosing, as on its way until It has answered, and what locking does is said in words', async () => {
     const { learnTakes } = await import('./lib')
     learnTakes(['displays.lock'])
@@ -491,7 +507,9 @@ describe('locking a display to a page from the Displays page', () => {
         pick.value = value
         pick.dispatchEvent(new Event('change', { bubbles: true }))
       })
-    expect(pick.closest('label')!.querySelector('.switch-sub')!.textContent).toBe('Keeps the display to one page, and agents show no other there.')
+    expect(pick.closest('label')!.querySelector('.switch-sub')!.textContent).toBe(
+      'Keeps the display to one page, also after its browser was closed and opened again. Agents show no other there.',
+    )
     await choose('page-1')
     expect(stands()).toEqual(['page-1', 'Locking to…'])
     // Another chosen meanwhile is the one shown, also once the first has been answered
@@ -961,13 +979,22 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     ]
     await show(createElement(Settings, { user: 'user-1', owner: true, display: mine, onSignOut: () => {}, starting: true }))
     const said = host.querySelector('.starts .notice')!
-    expect(said.querySelector('span')!.textContent).toBe('Claude Code and Codex are off for It on studio. Turn one on under Machines.')
+    expect(said.querySelector('span')!.textContent).toBe('Claude Code and Codex are on studio and not connected to It. Connect one under Machines.')
     await act(async () => said.querySelector('button')!.click())
     expect(location.pathname).toBe('/machines')
     await act(async () => root.unmount())
     host.remove()
     await settings()
     expect(host.querySelector('.starts .notice')).toBeNull()
+    await act(async () => root.unmount())
+    host.remove()
+    // Another machine has one: what is in the way is said of the machine chosen, as the composer says it
+    localStorage.setItem('it.start.choices', JSON.stringify({ machine: 'm2' }))
+    watched['machines:list'] = [studio, { ...studio, id: 'm2', name: 'laptop', starts: [] }]
+    await show(createElement(Settings, { user: 'user-1', owner: true, display: mine, onSignOut: () => {}, starting: true }))
+    expect(host.querySelector('.starts .notice span')!.textContent).toBe(
+      'It on laptop is too old to start its agent apps. Update It there, or choose an app on another machine.',
+    )
   })
 
   test('is drawn once the machines are known, and nothing in it is put in later over what is there', async () => {
@@ -1049,8 +1076,25 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     host.remove()
     await settings({ ...mine, push: true })
     expect(switchOf('Notifications on this display')!.checked).toBe(true)
+    // Turned on is a yes to the bar's ask, and turned off a no, which the bar does not ask past
+    expect(localStorage.getItem('it.pushAsked')).toBe('yes')
     await act(async () => switchOf('Notifications on this display')!.click())
     expect(pushAsked).toEqual(['on', 'off'])
+    expect(localStorage.getItem('it.pushAsked')).toBe('no')
+  })
+
+  test('and turned on, and off again before that was done, says nothing under either switch: the person took back what they had asked', async () => {
+    const { OVERTAKEN } = await import('./push')
+    pushes = 'ready'
+    pushAnswer = OVERTAKEN
+    try {
+      await settings()
+      await act(async () => switchOf('Notifications on this display')!.click())
+      await act(async () => new Promise((r) => setTimeout(r, 10)))
+      expect(host.querySelector('[role="alert"], .error')).toBeNull()
+    } finally {
+      pushAnswer = 'on'
+    }
   })
 
   test('where It was opened over plain http, both places say why there is no switch for notifications, in the bell’s words', async () => {

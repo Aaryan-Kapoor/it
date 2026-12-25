@@ -151,7 +151,8 @@
   }
 }
 
-@media (prefers-color-scheme: light) {
+/* On paper too, which is white whatever the screen is */
+@media (prefers-color-scheme: light), print {
   :root {
     color-scheme: light;
     /* The light round the tour's card ends in green, where the colour of the words would be a dark smudge */
@@ -264,6 +265,10 @@ button {
 :focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+/* A name takes the keyboard only to be said, and to have the keys go on from it */
+h1:focus-visible {
+  outline: none;
 }
 /* The ring follows what it is round, and words that have no corners of their own are given these.
    It gives way to every other rule, so that a round button that has the keys stays round */
@@ -1069,14 +1074,20 @@ div.switch {
   transition: color 0.3s var(--ease-swift);
 }
 
+/* Drawn, and not read: the word there to be said says it. A browser from before a word could be marked so
+   knows only the first, and would draw none for the second */
 .grid-meta-live::after {
   content: "offline";
+  /* biome-ignore lint/suspicious/noDuplicateProperties: the first is for browsers that do not know the second */
+  content: "offline" / "";
 }
 .grid-meta.online .grid-meta-live {
   color: var(--fg-muted);
 }
 .grid-meta.online .grid-meta-live::after {
   content: "online";
+  /* biome-ignore lint/suspicious/noDuplicateProperties: see above */
+  content: "online" / "";
 }
 /* Where the bar has no room to spare, as on a tablet held upright, the light says it alone: with the word, the bar goes onto a third row */
 @media (max-width: 800px) {
@@ -1118,8 +1129,9 @@ div.switch {
   text-overflow: ellipsis;
   line-height: 24px;
 }
-/* Why a name was refused hangs under the field, over what is under the bar, and pushes nothing in the bar out of the window */
-.reminders .inline {
+/* Why a name was refused, or notifications could not be turned on, hangs under what was pressed, over what is under the bar, and pushes nothing in the bar out of the window */
+.reminders .inline,
+.reminders .chip-pair {
   position: relative;
 }
 .name-refused {
@@ -1452,7 +1464,8 @@ div.switch {
   overflow-x: auto;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
-  /* Its last name fades out where there are more past it */
+  /* Its last name fades out where there are more past it, and has room after it to be whole where there are none */
+  padding-right: 20px;
   mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
 }
 /* The agent apps to filter by: plain words, the chosen one lightly filled and outlined, lighter than the sections over the site */
@@ -1637,13 +1650,16 @@ li.card {
   gap: 12px;
 
   min-width: 0;
-  cursor: pointer;
   color: var(--fg);
   background: transparent;
   border: 0;
   text-align: left;
 
+  /* It draws nothing outside its own box, which has room for what goes past the picture and the name:
+     the picture as it is lifted, with its edge, and the field its name is changed in */
   contain: layout paint style;
+  padding: 2px 7px 0;
+  margin: -2px -7px 0;
   content-visibility: auto;
   contain-intrinsic-size: auto 260px;
   -webkit-tap-highlight-color: transparent;
@@ -1956,7 +1972,7 @@ a.card-preview {
   background: var(--danger-solid);
   color: #fff;
 }
-.card-action[aria-pressed="true"] {
+.card-action[data-on] {
   background: var(--chip-hover);
   color: var(--chip-fg);
 }
@@ -1992,7 +2008,14 @@ a.card-preview {
   max-width: 100%;
 }
 a.card-title {
+  display: flex;
+  align-items: center;
   text-decoration: none;
+}
+a.card-title > [dir] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 input.card-title {
@@ -2169,7 +2192,7 @@ input.card-title::selection {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif;
   letter-spacing: normal;
 }
-@media (prefers-color-scheme: light) {
+@media (prefers-color-scheme: light), print {
   .page-nav {
     --interactive: #ffffff;
     --line: rgba(0, 0, 0, 0.1);
@@ -2534,7 +2557,14 @@ input.card-title::selection {
   .page-nav-mid:has(> .page-nav-said:not(:empty, [data-whole])) > .page-nav-titlewrap::before {
     display: none;
   }
-  .page-nav-mid:has(> .page-nav-said[data-long]:not([data-whole])) > .page-nav-titlewrap {
+  .page-nav-mid:has(> .page-nav-said[data-long]:not([data-whole])) > .page-nav-titlewrap:not(:has(.ws-rename)) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+  /* But a name that is being changed keeps its place, and what is said is seen once that is done */
+  .page-nav-mid:has(.ws-rename) > .page-nav-said {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -2662,8 +2692,19 @@ input.card-title::selection {
   font: inherit;
 }
 
+/* A display locked to its page has no More to hold the bar's buttons, which all stay in it: on a phone
+   the mark, which leads nowhere there, makes room for them, and the lock says less */
 @media (max-width: 520px) {
-  .lock-mark-how {
+  .lock-mark-how,
+  .lock-mark-here,
+  .page-nav:has(.lock-mark) .page-nav-mark,
+  .page-nav:has(.media-live) .lock-mark-said {
+    display: none;
+  }
+}
+/* On the narrowest the count of other pages takes the mark's room too, so that the bar keeps its one row */
+@media (max-width: 340px) {
+  .page-nav:has(.need-others) .page-nav-mark {
     display: none;
   }
 }
@@ -2720,6 +2761,21 @@ input.card-title::selection {
   box-shadow: 0 0 0 2px var(--bg);
 }
 
+/* What was typed in its box and not sent, as the closed seat on a phone shows it */
+.talk-draft {
+  position: absolute;
+  bottom: 1px;
+  right: 1px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--overlay);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--fg-muted);
+}
+
 /* The agent's line: who said it and when, over the words, and the way to put it away */
 .page-talk-said {
   position: relative;
@@ -2741,10 +2797,12 @@ input.card-title::selection {
   font-size: var(--t-xs);
   color: var(--fg-muted);
 }
+/* What is longer than the small card is cut through a line and not between two, which shows that there
+   is more to scroll to where no scroll bar is drawn. In a low window the card stays under the bar */
 .page-talk-said .page-talk-text {
   display: block;
   margin-top: 3px;
-  max-height: 9em;
+  max-height: min(9.75em, calc(100dvh - var(--bar-h, var(--nav-h)) - 120px));
   overflow-y: auto;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -2801,13 +2859,17 @@ input.card-title::selection {
   background: color-mix(in oklab, var(--fg) 88%, var(--bg));
 }
 
-/* Opened: who the agent is, what it said and what was sent to it, and the box to type in */
+/* Opened: who the agent is, what it said and what was sent to it, and the box to type in. It ends in
+   the window, and over a keyboard that lies over it, however low that is: what was said gives up its
+   room first, so that the box and Send are in view */
 .page-talk--open {
   display: flex;
   flex-direction: column;
+  max-height: calc(100dvh - var(--bar-h, var(--nav-h)) - 14px - var(--kb, 0px));
   overflow: hidden;
 }
 .page-talk-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -2845,9 +2907,11 @@ input.card-title::selection {
   font-weight: 600;
 }
 .page-talk-thread {
+  flex: 0 1 auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-height: 0;
   max-height: 42vh;
   overflow-y: auto;
   padding: 12px;
@@ -2871,6 +2935,8 @@ input.card-title::selection {
 }
 .page-talk-thread .page-talk-said .page-talk-text {
   margin-top: 0;
+  /* Whole, as in a workspace's seat: the conversation is what scrolls */
+  max-height: none;
   padding: 8px 12px;
   border-radius: 14px 14px 14px 4px;
   background: transparent;
@@ -2913,6 +2979,7 @@ input.card-title::selection {
   color: var(--fg-muted);
 }
 .page-talk-form {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
@@ -2920,13 +2987,13 @@ input.card-title::selection {
   padding: 8px;
   border-top: 1px solid var(--line-soft);
 }
-/* As tall as what is typed in it, up to a few lines */
+/* As tall as what is typed in it, up to a few lines, and in a low window up to what the head leaves */
 .page-talk-box {
   flex: 1;
   min-width: 0;
   height: 40px;
   min-height: 40px;
-  max-height: calc(5 * 1.4em + 20px);
+  max-height: min(calc(5 * 1.4em + 20px), calc(100dvh - var(--bar-h, var(--nav-h)) - 114px - var(--kb, 0px)));
   padding: 9px 12px;
   font: inherit;
   font-size: var(--t-body);
@@ -2961,7 +3028,7 @@ input.card-title::selection {
   color: var(--bg);
   cursor: pointer;
 }
-.page-talk-send:disabled {
+.page-talk-send[aria-disabled="true"] {
   opacity: 0.3;
   cursor: default;
 }
@@ -3046,6 +3113,38 @@ input.card-title::selection {
 }
 .call[data-answered] .call-since {
   color: var(--ok);
+}
+/* Why the person's answer was refused, on a row of its own under the head, with the way to send the same answer again */
+.call-refused {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  margin: 0;
+  padding: 0 13px 10px 29px;
+  color: var(--danger);
+  font-size: var(--t-sm);
+  line-height: 1.4;
+}
+.call-refused span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.call-again {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-weight: 550;
+  cursor: pointer;
+}
+@media (hover: none) {
+  .call-again {
+    min-height: 40px;
+    margin: -11px 0;
+  }
 }
 .call-frame {
   /* A document's own ground, until the small page draws its own, with the site's line over it */
@@ -3190,15 +3289,28 @@ input.card-title::selection {
 .need-others span {
   margin-left: -3px;
 }
-/* In the site's bar it stands a little apart from the buttons after it */
+/* In the site's bar, which is taller than a page's, it is as tall as the buttons there, and stands a little apart from those after it */
 .grid-actions .need-others {
+  height: var(--ctl-h);
   margin-right: 8px;
+  border-radius: var(--r-sm);
 }
-/* On a phone it is the dot and the number */
+/* On a phone it is the dot and the number, and of an update what to do about it, with why to the pointer */
 @media (max-width: 720px) {
-  .need-others span {
+  .need-others span,
+  .page-nav .updated-why {
     display: none;
   }
+}
+/* The space before what to do is kept, which a row of things leaves out */
+.updated-why {
+  white-space: pre;
+}
+/* In the bar of an opened page it is as tall as what stands beside it */
+.page-nav .updated-ask {
+  flex: none;
+  height: 28px;
+  border-radius: 7px;
 }
 
 /* Under the bar above a page */
@@ -3445,10 +3557,10 @@ iframe.page-frame.is-loaded {
   font-size: 20px;
   color: var(--fg);
   line-height: 1.25;
+  /* The name asked about is whole, though it has no space to break at */
+  overflow-wrap: anywhere;
   letter-spacing: -0.022em;
   margin: 0 40px 8px 0;
-  /* What is about to be deleted is named here: a name with no space in it breaks, and is read to its end */
-  overflow-wrap: anywhere;
 }
 
 .modal-lede {
@@ -3661,6 +3773,13 @@ iframe.page-frame.is-loaded {
 /* Where the arrow keys are: a fill, and an edge that can be seen whatever the fill is drawn on, as anything chosen has */
 .finder-result--active {
   background: var(--panel-2);
+}
+/* The row of a menu that has the keys has the same edge, over the fill its own menu gives it */
+.finder-result--active,
+.menu-pop button:focus-visible,
+.pop-row:focus-visible,
+.ws-mi:focus-visible,
+.ws-scr:focus-visible {
   box-shadow: inset 0 0 0 1px var(--seg-on-line);
 }
 
@@ -3743,6 +3862,21 @@ iframe.page-frame.is-loaded {
     left: max(16px, env(safe-area-inset-left, 0px));
     right: auto;
     align-items: flex-start;
+  }
+}
+/* A narrower window has no such room beside the box over a page: a notice goes to its foot, clear of
+   the box, and where the window is low too, into what little there is beside it */
+@media (max-width: 720px) {
+  .shell[data-view="page"]:has(.page-talk--open) .toast-stack {
+    top: auto;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+}
+@media (min-width: 521px) and (max-width: 720px) and (max-height: 500px) {
+  .shell[data-view="page"]:has(.page-talk--open) .toast-stack {
+    left: max(8px, env(safe-area-inset-left, 0px));
+    right: auto;
+    width: calc(100vw - 404px);
   }
 }
 /* What the person has just opened comes before notices too: while the window of calls, a menu, the
@@ -4044,6 +4178,10 @@ iframe.page-frame.is-loaded {
 .notif-item-answer {
   font-size: var(--t-sm);
   color: var(--fg-muted);
+}
+/* The ask to turn notifications on is the bar's, and is in the tray only where the bar has no room for it */
+.notif-ask {
+  display: none;
 }
 .notif-note {
   padding: 0 10px 10px;
@@ -4811,6 +4949,7 @@ form.row-main {
   width: 100%;
 }
 /* Who else can open the pairing screen, below the code, apart from it */
+.pairing .pair-only,
 .pairing .pair-phone {
   margin: 18px 0 0;
 }
@@ -5080,10 +5219,14 @@ form.row-main {
   white-space: normal;
   text-wrap: balance;
 }
-.door-instead {
-  align-self: center;
-  display: block;
+/* In the middle of the card, over the look of every quiet button, which stands in its line */
+.link.door-instead {
+  display: flex;
+  width: fit-content;
   margin: 0 auto;
+}
+.door-steps ~ .link.door-instead {
+  margin-top: 20px;
 }
 .shell[data-view="page"] > .notice {
   flex-shrink: 0;
@@ -6452,7 +6595,8 @@ fieldset.media-bar {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  z-index: 3;
+  /* Over the box to type to the agent in, where that is open and hangs from the bar too: nobody takes a photo of what they cannot see */
+  z-index: 6;
   display: block;
   padding: 3px;
   border-radius: var(--r-md);
@@ -6470,24 +6614,45 @@ fieldset.media-bar {
   border-radius: calc(var(--r-md) - 3px);
   background: #000;
 }
-/* On a phone the bar's own buttons and the mark step aside while It asks or a photo is taken, so that the question fits on the bar's one row */
-@media (max-width: 520px) {
-  .page-nav:has(.media-ask, .media-waiting, .media-photo, .media-takeback) .page-nav-mark,
-  .page-nav:has(.media-ask, .media-waiting, .media-photo) .page-nav-actions {
-    display: none;
-  }
-  .page-nav:has(.media-takeback) .page-nav-titlewrap,
+/* A phone's bar is one row with room for about four things, and what gives way in it, for as long as
+   something of the microphone or the camera shows there, goes in one order: the mark; then the count
+   of other pages, a press on which leaves the page and ends what is live to it; then the page's name
+   with what is said of the last thing done, which take what is left; and then, where It asks something
+   or a photo is taken, all of those and the bar's own buttons. The way back, what is live with its
+   Stop, and a question's own words and buttons never do: a question that has no room beside what is
+   live goes onto a row of its own, whole */
+@media (max-width: 720px) {
+  .page-nav:has(.media-ask, .media-waiting, .media-photo, .media-takeback, .media-live) :is(.page-nav-mark, .need-others),
+  .page-nav:has(.media-ask, .media-waiting, .media-photo, .media-takeback) .page-nav-mid,
+  .page-nav:has(.media-ask, .media-waiting, .media-photo) .page-nav-actions,
   .page-nav-actions:has(.media-takeback) > :not(.media-takeback) {
     display: none;
   }
-  .media-bar-btn {
-    padding: 0 9px;
+  .page-nav:has(.media-live) :is(.page-nav-mid, .page-nav-titlewrap) {
+    min-width: 0;
   }
-  /* Shrunk to the row, and never put on a row of its own: the page's name gives way first */
   .media-ask,
   .media-waiting,
   .media-photo {
     flex: 1 1 0;
+    min-width: min-content;
+    max-width: max-content;
+  }
+  /* The page's name gives way first, to a few letters and no further. It is one line that may break
+     anywhere and is cut after the first: a line that cannot break counts as needing the whole of its
+     words, which would put every question on a row of its own */
+  .media-bar-page {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 1;
+    min-width: 2.5em;
+    white-space: normal;
+    word-break: break-all;
+  }
+}
+@media (max-width: 520px) {
+  .media-bar-btn {
+    padding: 0 9px;
   }
   .media-bar-long {
     display: none;
@@ -6558,6 +6723,73 @@ fieldset.media-bar {
     display: none;
   }
 }
+/* What else gives way in the bar, so that it keeps to its rows with all it may hold at once, and
+   nothing in it is cut off or drawn over the mark. The word of the tour goes first, whose picture
+   has its name, then the word of an update, whose arrow stays, and last the arrow of the count. How
+   many pages need the person, the bell and More stay at every width */
+
+/* While this display's name is typed in the bar, the field has the room of what can wait, and the
+   offer of an update that of the offer of notifications */
+@media (max-width: 1400px) {
+  .grid-end:has(.reminders > .inline) :is(.grid-meta-count, .grid-tour-word),
+  .grid-end:has(.reminders > .inline, .update-top) .reminders > .chip-pair {
+    display: none;
+  }
+  .grid-end:has(.need-others, .reminders > .chip-pair) .reminders > .chip:not(.ask) {
+    max-width: 9em;
+  }
+}
+@media (max-width: 1260px) {
+  .grid-end:has(.reminders > .chip-pair) :is(.grid-meta-count, .grid-tour-word) {
+    display: none;
+  }
+}
+@media (max-width: 940px) {
+  .grid-end:has(.reminders > .inline) :is(.grid-tour, .grid-meta-live) {
+    display: none;
+  }
+}
+/* The offer of an update takes the words of the count, and what the bar reminds of, which Displays and Settings have themselves */
+@media (max-width: 1100px) {
+  .grid-end:has(.update-top) .need-others span {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .grid-end:has(.need-others):has(.update-top, .grid-meta:not(.online)) .reminders {
+    display: none;
+  }
+}
+@media (max-width: 374px), (min-width: 521px) and (max-width: 640px) {
+  .grid-end:has(.need-others):has(.update-top, .grid-meta:not(.online)) .grid-tour-word {
+    display: none;
+  }
+}
+@media (max-width: 340px), (min-width: 521px) and (max-width: 620px) {
+  .grid-end:has(.need-others) .update-top-word {
+    display: none;
+  }
+}
+@media (max-width: 300px), (min-width: 521px) and (max-width: 620px) {
+  .grid-end:has(.update-top, .grid-meta:not(.online)) .need-others svg,
+  .grid-header:has(.need-others) .grid-header-spacer {
+    display: none;
+  }
+  .grid-end:has(.update-top) .need-others {
+    margin-right: 2px;
+  }
+}
+@media (max-width: 300px), (min-width: 521px) and (max-width: 560px) {
+  .grid-end:has(.need-others, .update-top) .grid-tour-word {
+    display: none;
+  }
+}
+/* It cannot be updated while it cannot be reached, which is said in the place of the offer */
+@media (max-width: 700px) {
+  .grid-end:has(.need-others):has(.grid-meta:not(.online)) .update-top {
+    display: none;
+  }
+}
 
 @media (max-width: 760px) {
   :root {
@@ -6593,6 +6825,29 @@ fieldset.media-bar {
   .grid-meta-count,
   .grid-meta .reminders {
     display: none;
+  }
+  .notif-ask {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 0 10px 10px;
+  }
+  .notif-ask .chip {
+    height: 40px;
+  }
+  .notif-ask .chip.x {
+    width: 40px;
+  }
+  /* Why it could not be done stands under the two, within the tray */
+  .notif-ask .name-refused {
+    position: static;
+    width: 100%;
+    max-width: none;
+    padding: 0;
+    border: 0;
+    background: none;
+    box-shadow: none;
   }
   .grid-search {
     height: 38px;
@@ -6705,8 +6960,9 @@ fieldset.media-bar {
     flex-basis: 200px;
   }
   /* But a row with nothing said under its name keeps its one control beside the name, as a
-     switch is: going under, it would make the row twice as tall for nothing */
-  .row:not(:has(> .row-main > .row-sub)) > .row-actions {
+     switch is: going under, it would make the row twice as tall for nothing. While a display's
+     name is a field it says nothing under it either, and the field has the width */
+  .row:not(:has(> .row-main > .row-sub), :has(> form.row-main)) > .row-actions {
     flex-basis: auto;
     margin-left: auto;
     justify-content: flex-end;
@@ -6980,6 +7236,12 @@ fieldset.media-bar {
     width: 40px;
     height: 40px;
   }
+  /* Where the bar has no room for their words, these are as wide as the pictures beside them */
+  .grid-icon-btn.grid-tour,
+  .update-top {
+    min-width: 40px;
+    justify-content: center;
+  }
   .grid-chip,
   .grid-sort,
   .grid-brand nav .grid-chip {
@@ -7072,6 +7334,12 @@ fieldset.media-bar {
   .pair-way:not([aria-selected="true"]):hover {
     color: var(--fg-muted);
     background: transparent;
+  }
+  /* But the press itself is answered, for as long as it is held */
+  .grid-chip:not(.grid-chip--active, [aria-current="page"]):active,
+  .pair-way:not([aria-selected="true"]):active {
+    color: var(--fg);
+    background: var(--panel-2);
   }
   button.link:hover:not(:disabled) {
     background: none;
@@ -7169,7 +7437,7 @@ fieldset.media-bar {
   text-overflow: ellipsis;
 }
 .att-text small {
-  color: var(--fg-faint);
+  color: var(--fg-muted);
   font-size: 11px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -7288,8 +7556,21 @@ fieldset.media-bar {
    is not drawn at all: the choices, the switches and the chosen segment are drawn as the system
    draws them, a panel is given its edge, and a focus that has no outline of its own is given one */
 @media (forced-colors: active) {
-  .panel {
+  .panel,
+  .call,
+  .call-seen,
+  .need-others {
     border: 1px solid CanvasText;
+  }
+  /* So that the bar is told from the page under it, or from the call between them */
+  .page-nav {
+    border-bottom: 1px solid CanvasText;
+  }
+  .call-dot,
+  .need-others i {
+    forced-color-adjust: none;
+    background: CanvasText;
+    box-shadow: none;
   }
   .net-radio,
   .list-view input[type="radio"],
@@ -7327,6 +7608,43 @@ fieldset.media-bar {
   .hello-thing.on,
   .hello-step[data-state="now"] .hello-step-n {
     border: 2px solid CanvasText;
+  }
+}
+
+/* That a page is printed as far as one sheet goes, which is said on the paper and in the preview of it */
+.paper-note {
+  display: none;
+}
+/* On paper a list is as long as all it holds, over as many sheets as that takes, without what floats
+   over it. A page of an agent's is a window of its own, which the site cannot make as tall as what is
+   in it: it is printed as far as one sheet goes, with a line over it that says so */
+@media print {
+  .pl-dock,
+  .toast-stack {
+    display: none;
+  }
+  :root:has(.shell[data-view="site"]),
+  :root:has(.shell[data-view="site"]) :is(body, #root, .shell, .site) {
+    position: static;
+    height: auto;
+    overflow: visible;
+  }
+  .grid-header {
+    position: static;
+  }
+  .page-container:has(.mount) {
+    display: flex;
+    flex-direction: column;
+  }
+  .page-container:has(.mount) > .paper-note {
+    display: block;
+    padding: 8px 12px;
+    font-size: var(--t-sm);
+  }
+  .page-container > .page-view {
+    position: relative;
+    flex: 1;
+    min-height: 0;
   }
 }
 

@@ -787,6 +787,29 @@ describe('what the page’s bar says of the last thing the person did', () => {
     Object.assign(PAGE, { wake: null, pending: 0 })
   })
 
+  test('the question before Auto-wake stays until it is answered, whatever the bar comes to say meanwhile, and does not come back by itself', async () => {
+    Object.assign(PAGE, { wake: { machineId: 'machine-1', harness: 'claude-code', on: false }, pending: 1 })
+    const waiting = [{ at: NOW - 60_000, delivery: 'pending', outcome: null }]
+    recent = waiting
+    try {
+      await shown()
+      await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Wake it')!.click())
+      const question = () => document.querySelector('.asking')
+      expect(question()!.textContent).toContain('Turn on Auto-wake')
+      // Its conversation is opened meanwhile, and takes the click
+      recent = [{ at: NOW - 60_000, delivery: 'handed_off', outcome: 'succeeded' }]
+      Object.assign(PAGE, { pending: 0 })
+      await drawnAgain()
+      expect([said(), question() !== null]).toEqual(['Done', true])
+      await act(async () => [...question()!.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click())
+      recent = waiting
+      await drawnAgain()
+      expect(question()).toBeNull()
+    } finally {
+      Object.assign(PAGE, { wake: null, pending: 0 })
+    }
+  })
+
   test('a paired screen says of a click not yet taken what the owner’s browser says, with Auto-wake on or off, and is not offered the switch', async () => {
     const { PageView } = await import('./pages')
     const outbox = await import('./outbox')
@@ -1860,6 +1883,52 @@ describe('the other pages that need the person, in a page’s bar', () => {
   })
 })
 
+describe('the call of the workspace that shows this page', () => {
+  const OVER = { id: 'call-over', sentence: 'Which week suits you?', at: NOW - 60_000, framed: true }
+  const OWN = { id: 'call-own', sentence: 'Is the plan right?', at: NOW - 60_000, framed: false }
+  const calls = () =>
+    [...host.querySelectorAll('.page-call')].map((c) => [c.querySelector('.call-sentence')?.textContent, c.querySelector('.call-elsewhere')?.textContent])
+  const aloud = () => host.querySelector('main > .sr-only[role="status"]')!.textContent
+  const locked = { display: { id: 'display-1', epoch: 0, lockedTo: { id: 'page-1', slug: 'plan', title: 'Plan' } } }
+  afterEach(() => {
+    delete (PAGE as Record<string, unknown>).workspaceCall
+    delete (PAGE as Record<string, unknown>).call
+  })
+
+  test('is said under the bar of a screen, as its card says it, with where it is answered, and is neither shown whole nor put away there', async () => {
+    Object.assign(PAGE, { workspaceCall: OVER })
+    await shown(false)
+    expect(calls()).toEqual([['Which week suits you?', 'This screen shows the question. A browser paired as yours answers it.']])
+    expect(aloud()).toBe('Needs you. Which week suits you?')
+    expect(host.querySelector('.page-call iframe, .page-call button')).toBeNull()
+  })
+
+  test('is said so on a screen though it is its sentence alone, and beside the page’s own', async () => {
+    Object.assign(PAGE, { workspaceCall: { ...OVER, framed: false }, call: OWN })
+    await shown(false)
+    expect(calls()).toEqual([
+      ['Which week suits you?', 'This screen shows the question. A browser paired as yours answers it.'],
+      ['Is the plan right?', undefined],
+    ])
+    expect(aloud()).toBe('Needs you. Which week suits you? Is the plan right?')
+  })
+
+  test('is said on a display of the owner’s that is locked to the page, with what lets them answer, and not ended by being there', async () => {
+    Object.assign(PAGE, { workspaceCall: { ...OVER, framed: false } })
+    changed.length = 0
+    await shown(true, locked)
+    expect(calls()).toEqual([['Which week suits you?', 'This display is locked to this page. Unlock it to answer, or answer in another browser of yours.']])
+    expect(changed.filter((c) => c.name === 'attention:seen')).toEqual([])
+  })
+
+  test('is not said over the page in the owner’s own browser, whose bar leads to the workspace', async () => {
+    Object.assign(PAGE, { workspaceCall: OVER })
+    await shown(true)
+    expect(calls()).toEqual([])
+    expect(aloud()).toBe('')
+  })
+})
+
 test('while It is asked what the page is, the bar is there with the way back and the page’s name as the grid has it', async () => {
   pageAnswered = false
   try {
@@ -1929,6 +1998,27 @@ describe('Escape on a page', () => {
     expect(host.querySelector('.notif-panel')).not.toBeNull()
     await pressed()
     expect(host.querySelector('.notif-panel')).toBeNull()
+    expect(location.pathname).toBe('/p/plan')
+    await pressed()
+    expect(location.pathname).toBe('/')
+  })
+
+  test('is Not now where It asks for the microphone or the camera in the bar, and stays on the page, on a display locked to it too', async () => {
+    history.replaceState(null, '', '/p/plan')
+    await shown(true, { display: { id: 'd1', epoch: 1, lockedTo: { id: 'page-1', slug: 'plan', title: 'Plan' } } })
+    const { askPerson, currentQuestion } = await import('./media')
+    const ask = () => askPerson({ page: 'page-1', title: 'Plan', agent: null, machine: null, kinds: ['mic'] })
+    let asked = ask()
+    await pressed()
+    expect(await asked.answer).toBe(false)
+    expect(currentQuestion()).toBeNull()
+    expect(location.pathname).toBe('/p/plan')
+    await act(async () => root.unmount())
+    host.remove()
+    await shown()
+    asked = ask()
+    await pressed()
+    expect(await asked.answer).toBe(false)
     expect(location.pathname).toBe('/p/plan')
     await pressed()
     expect(location.pathname).toBe('/')

@@ -361,6 +361,8 @@ function TopButton({ barHere, empty }: { barHere: boolean; empty?: boolean }) {
       type="button"
       className="update-top"
       data-is={working ? 'working' : undefined}
+      // Where the bar is too narrow for the word, the arrow stands for it
+      aria-label={word}
       title={[...wordsOf(offer), PRESSED.has(is) && stopWarning(m)].filter(Boolean).join(' ').replaceAll('`', '')}
       onClick={() => {
         // Straight away where it costs nothing. Where it would stop an agent, and where there is more to say than fits here, the bar says so first
@@ -369,7 +371,7 @@ function TopButton({ barHere, empty }: { barHere: boolean; empty?: boolean }) {
       }}
     >
       {working ? <i className="update-turn" aria-hidden="true" /> : <Glyph name="up" size={14} />}
-      {word}
+      <span className="update-top-word">{word}</span>
     </button>
   )
 }

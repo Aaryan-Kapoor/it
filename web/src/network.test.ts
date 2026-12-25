@@ -211,6 +211,10 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(text('.pair-code code')).toBe('abcd efgh ij01 2345 6789')
     expect(document.body.textContent).toContain(`Or open ${LAN} and type`)
     expect(document.body.textContent).toContain('This code pairs one screen, once, within ten minutes.')
+    // What a screen paired so is not able to do, and how a phone that is to do it is paired
+    expect(text('.pair-only')).toBe(
+      'A screen paired with this cannot start an agent, or answer one you started from Pages. For a phone that can, run it site on the machine It runs on, and open its link on the phone.',
+    )
     // Nothing of the name this browser reached the site by, which opens nothing on another screen
     expect(document.querySelector('.pairing')!.textContent).not.toContain('localhost')
     // With one address there is nothing to choose
@@ -995,6 +999,28 @@ describe('the network as a switch', () => {
     expect(said()).toBeNull()
     expect(ways().map((w) => w.checked)).toEqual([true, false, false])
     expect(turns()).toBe(false)
+  })
+
+  test('nothing is drawn anew by the clock while nothing asked is waited for', async () => {
+    vi.useFakeTimers()
+    watched['network:get'] = stands()
+    const { useNetwork } = await import('./network')
+    let drawn = 0
+    let ask!: ReturnType<typeof useNetwork>['ask']
+    function Watching() {
+      drawn++
+      ask = useNetwork().ask
+      return null
+    }
+    await show(createElement(Watching))
+    drawn = 0
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)))
+    expect(drawn).toBe(0)
+    // And each second while it is
+    await act(async () => void (await ask('on', async () => true)))
+    drawn = 0
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1000)))
+    expect(drawn).toBeGreaterThan(0)
   })
 
   test('nobody is left at a choice they cannot make: an asking that nothing is heard of gives the choice back, and says so', async () => {

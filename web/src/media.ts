@@ -457,6 +457,18 @@ export async function shoot(
   return { photo, cancel: () => close(null) }
 }
 
+/**
+ * Escape, where It's own bar asks the person something for a page or has the camera open for a photo:
+ * Not now, or Cancel, as Escape is in every question of the site. Says whether there was one, since
+ * the key has then done what it does and the page stays.
+ */
+export function escapeInBar(): boolean {
+  const open = asking ?? shooting
+  asking?.answer(false)
+  shooting?.close()
+  return open !== null
+}
+
 // ---------- the camera, live to a page ----------
 //
 // No browser hands a sandboxed document the camera's track, or a frame of video, from the site:

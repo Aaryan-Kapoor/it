@@ -31,7 +31,7 @@ import {
 } from '@it/protocol'
 import { useConvex } from 'convex/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { attendance, SITE_TOUCH_MS, siteTouchedAt } from './attended'
+import { type Attendance, actedIn, attendance, frameSays, SITE_TOUCH_MS, siteTouchedAt } from './attended'
 import { askTwice } from './backend'
 import { EmbedLayer } from './embeds'
 import {
@@ -44,7 +44,9 @@ import {
   NOT_FULLSCREEN,
   onFullscreenChange,
 } from './fullscreen'
-import { api, backendTakes, displayKey, type Id, note, refusal, whenLetGo } from './lib'
+import './keyboard'
+import { stillTyping } from './keys'
+import { api, backendTakes, displayKey, type Id, note, refusal, whenLetGo, wordsOf } from './lib'
 import { useLiveState } from './live'
 import {
   allow,
@@ -64,6 +66,7 @@ import {
   usedNow,
   whileTheBrowserAsks,
 } from './media'
+import { say, sayWithWords } from './notifications'
 import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
 import { reportPage } from './presence'
 import type { SeatSpot } from './seat'
@@ -169,6 +172,44 @@ export function useTriedAgain(is: 'loading' | 'shown' | 'failed', again: () => v
     again()
   }, [again])
 }
+/**
+ * An address that the document in a frame asks, by `e`, to have opened in a tab of its own: a link to an
+ * address only the person's system can open, which a sandboxed frame cannot hand to it, or It.open.
+ * It is opened only from the person's own click or key in that document: the frame holds the
+ * keyboard, which a click or a key in it gives it, and the browser says that the person has just
+ * acted. It is opened while this message is being handled, which is when WebKit still counts the
+ * person's gesture, and with no hold either way and no referrer: the window has no opener, and the
+ * site no handle on it.
+ */
+export function openAsked(e: MessageEvent, { activation, inFrame, lastElsewhere }: Attendance, allowed: () => boolean): void {
+  const url = openedForAPage((e.data as { url?: unknown }).url)
+  if (!url || !inFrame() || (activation && !activation.isActive) || !allowed()) return
+  const open = () => {
+    window.open(url, '_blank', 'noopener,noreferrer')
+  }
+  // Where the browser says with the message whether they acted in the document that sent it, that is all there is to know
+  const word = frameSays() ? (e as { userActivation?: { isActive: boolean } | null }).userActivation : null
+  if (word ? word.isActive : !activation || lastElsewhere() + SITE_TOUCH_MS <= Date.now()) open()
+  if (word || !activation || lastElsewhere() + SITE_TOUCH_MS <= Date.now()) return
+  // The browser says the person has just acted, but so soon after a click on the site itself that
+  // it cannot be told which click it means, and a page could take the site's for its own. It would
+  // be known in a few seconds, by when Safari opens nothing for a press that is over: so the person
+  // is asked at once, and their press on that opens it
+  const to = new URL(url)
+  const what = { 'mailto:': 'a mail link', 'tel:': 'a phone link', 'sms:': 'a message' }[to.protocol] ?? to.host.slice(0, 80)
+  say(`This page asks to open ${what}`, 'info', { label: 'Open', run: open })
+}
+/**
+ * What a document says its script failed with, as the person and its agent are told: only ever shown
+ * as text, and no more of it than fits a line. Null for what is no failing of its script: what a
+ * browser says of a script from elsewhere that it will not describe, and of a layout it could not
+ * finish in one pass.
+ */
+export function faultOf(message: unknown): string | null {
+  if (typeof message !== 'string') return null
+  const text = message.replace(/\s+/g, ' ').slice(0, 200)
+  return /^Script error\.?$/.test(text) || /ResizeObserver loop/.test(text) ? null : text
+}
 /** What a page is told when it asked for fullscreen other than on the person's own click or key in it. */
 const NOT_FROM_THE_PAGE =
   'It goes fullscreen for a page only on a click or a key in the page itself, and not just after a click on It or just after fullscreen was left. Ask again on the next click in the page.'
@@ -255,6 +296,13 @@ export function typedIn(user: string, artifactId: string): string {
   } catch {
     return ''
   }
+}
+
+/** Takes those words from what is kept of the page, where it goes from the screen with them in it, so that they are offered to be copied once and no more. */
+export function takeTyped(user: string, artifactId: string): string {
+  const typed = typedIn(user, artifactId)
+  kept.delete(keptKey(user, artifactId))
+  return typed
 }
 
 export type Opening = (id: Id<'artifacts'>) => { request: ReturnType<typeof askForPage>; timing: ReturnType<typeof pageTiming> } | undefined
@@ -519,7 +567,7 @@ export function Mount({
       () => frame.current,
       () => cameInFront.current,
     )
-    const { activation, inFrame, lastElsewhere, attended } = presence
+    const { activation, inFrame, attended } = presence
     const toPage = (to: MessagePort, message: SiteToPage) => to.postMessage(message)
     // The players and maps of the document the frame shows now, which go when it does
     const embeds = layer.current
@@ -637,6 +685,15 @@ export function Mount({
       if (photo && photoBy !== owner) photo.cancel()
       if (camera && cameraBy.owner !== owner) camera.end('taken_over')
       if (microphone && microphoneBy.owner !== owner) microphone.end('taken_over')
+    }
+    /**
+     * Says to the person that what was live to the page is closed, where the page went on to another
+     * document or another version of itself under it: they did nothing that ends it, and may take
+     * what they are saying to be recorded still.
+     */
+    const sayClosed = () => {
+      const kinds: MediaKind[] = [...(microphone || (camera && cameraSound) ? (['mic'] as const) : []), ...(camera ? (['camera'] as const) : [])]
+      if (kinds.length) say(`This page changed, so It closed ${kindsSaid(kinds)}. What it was recording may not be kept`)
     }
     /**
      * Leaves the frame in It's own place while the microphone or the camera is asked about, is live
@@ -1013,7 +1070,9 @@ export function Mount({
           kept.delete(k)
           if (carry !== null) kept.set(k, carry)
           for (const old of kept.keys()) if (kept.size > KEPT_MOST) kept.delete(old)
-          if (!('still' in message) && !isBehind.current) typedHere.current?.()
+          if ('still' in message || isBehind.current) return
+          if (document.activeElement === frame.current) stillTyping()
+          typedHere.current?.()
         }
         return
       }
@@ -1046,12 +1105,8 @@ export function Mount({
       }
       if (message.type === 'it:fault') {
         // A document that is being replaced by a newer version is sent state made for that version, which its script may fail on: that is no fault of the page's
-        if (typeof message.message !== 'string' || saidStale.current) return
-        // Only ever shown as text, and no more of it than fits a line
-        const text = message.message.replace(/\s+/g, ' ').slice(0, 200)
-        // What a browser says of a script from elsewhere that it will not describe, and of a
-        // layout it could not finish in one pass, is not the page's script failing
-        if (/^Script error\.?$/.test(text) || /ResizeObserver loop/.test(text)) return
+        const text = faultOf(message.message)
+        if (text === null || saidStale.current) return
         told.current?.(text, false)
         // And its agent is told, once for each version of the page however many times and
         // places it is opened in: the person can only carry the words over by hand, and an
@@ -1226,7 +1281,7 @@ export function Mount({
           type: 'it:result',
           requestId,
           ok: false,
-          error: said.code === 'error' && err instanceof Error && !('data' in err) ? err.message : said.message,
+          error: wordsOf(err),
           ...(said.code === 'rate_limited' && typeof said.retryAfterMs === 'number' ? { retryAfterMs: said.retryAfterMs } : {}),
         })
       }
@@ -1272,6 +1327,7 @@ export function Mount({
      */
     const documentGone = () => {
       const was = port.current
+      sayClosed()
       // What it opened with the microphone and the camera ends first, while the channel is still
       // open to say why to whatever holds it, and closes now, and not at a picture or a piece of
       // sound that a page which stopped taking them would never be sent.
@@ -1332,27 +1388,7 @@ export function Mount({
       if (!live || e.source !== frame.current?.contentWindow) return
       const type = (e.data as { type?: unknown } | null)?.type
       if (type === 'it:open') {
-        // An address the page asks to have opened in a tab of its own: a link to an address only
-        // the person's system can open, which a sandboxed frame cannot hand to it, or It.open.
-        // It is opened only from the person's own click or key in the page: the frame holds the
-        // keyboard, which a click or a key in it gives it, and the browser says that the person
-        // has just acted. It is opened while this message is being handled, which is when WebKit
-        // still counts the person's gesture, and with no hold either way and no referrer: the
-        // window has no opener, and the site no handle on it.
-        const url = openedForAPage((e.data as { url?: unknown }).url)
-        if (!url || !inFrame() || (activation && !activation.isActive) || !allowed()) return
-        const open = () => void window.open(url, '_blank', 'noopener,noreferrer')
-        const unsure = activation ? lastElsewhere() + SITE_TOUCH_MS - Date.now() : 0
-        if (unsure <= 0) return open()
-        // The browser says the person has just acted, but so soon after a click on the site
-        // itself that it cannot yet be told which click it means, and a page could take the
-        // site's for its own. Once the site's has worn off, a click in the page is still being
-        // reported, and the address is opened then. Another click on the site meanwhile makes
-        // it impossible to tell, and then it is not opened at all.
-        const noted = siteTouchedAt()
-        setTimeout(() => {
-          if (live && siteTouchedAt() === noted && activation?.isActive && inFrame()) open()
-        }, unsure)
+        openAsked(e, presence, allowed)
         return
       }
       if (type === 'it:fullscreen') {
@@ -1385,9 +1421,11 @@ export function Mount({
         // seconds later while the browser still reports the click that opened it: a click in the
         // page after that one has worn off counts. Nor may this showing have been put in front
         // of another so recently that the click was in the document before it, which is not this
-        // one's to act on. Leaving needs none of this
+        // one's to act on. Where the browser says with the message itself that the click was in this
+        // document, only the end of fullscreen is waited out. Leaving needs none of this
         const elsewhere = Math.max(siteTouchedAt(), cameInFront.current)
-        if (asked.on && (!inFrame() || (activation && !activation.isActive) || Date.now() - elsewhere <= SITE_TOUCH_MS || fullscreenJustLeft()))
+        const own = actedIn(e, frame.current) && !fullscreenJustLeft(SITE_TOUCH_MS)
+        if (asked.on && (!inFrame() || (activation && !activation.isActive) || (!own && Date.now() - elsewhere <= SITE_TOUCH_MS) || fullscreenJustLeft()))
           return refuse(NOT_FROM_THE_PAGE)
         ;(asked.on ? enterFullscreen() : leaveFullscreen()).then(
           () => toPage(to, { type: 'it:result', requestId, ok: true }),
@@ -1486,13 +1524,19 @@ export function Mount({
               }
             }
             const carry = await take()
+            // What was typed in the page of one agent is never handed to the page another published in its
+            // place, and is the person's to copy. Read before this document says that its own fields are empty
+            const nothing = (carried: string | null) => carried === null || carried === 'null'
+            const typed = nothing(carry) ? typedIn(user, artifactId) : ''
             await askPage.current?.({ type: 'it:arrive', carry: carry === null ? null : JSON.parse(carry) }, SETTLE_MS)
             // The document in front was in use all the while this one made itself ready. What it
             // carries is asked for once more, at the very last, and this one is put in front in
             // the same breath: its document puts that back as it is seen, and nothing waits on it
             const since = live ? await take() : null
             if (live && since !== null && since !== carry) void askPage.current?.({ type: 'it:arrive', carry: JSON.parse(since) }, SETTLE_AGAIN_MS)
+            const words = live && nothing(carry) && nothing(since) ? takeTyped(user, artifactId) || typed : ''
             if (live) whenSettled.current?.()
+            if (words) sayWithWords(`${maker.current?.agent ?? 'Another agent'} published a new version of this page.`, words)
           })()
       }
     }
@@ -1512,6 +1556,8 @@ export function Mount({
         question.cancel()
       }
       if (photo && loads > photoLoads) photo.cancel()
+      // Not where the load may be the document's own, which then opens what it had again by itself
+      if (port.current && (onItsLoad || asking?.afterHello)) sayClosed()
       if (camera && loads > cameraBy.loads) camera.end('replaced')
       if (microphone && loads > microphoneBy.loads) microphone.end('replaced')
       if (starting && loads > starting.loads) starting.stop()
@@ -1568,6 +1614,7 @@ export function Mount({
       ownerMoved.current = null
       question?.cancel()
       photo?.cancel()
+      if (handed.current?.current) sayClosed()
       camera?.end('not_shown')
       camera = null
       microphone?.end('not_shown')
@@ -1713,7 +1760,7 @@ export function Mount({
           // origin of its address and can never move this tab, and a window it opens is an
           // ordinary tab, which the script in the page opens with no hold either way
           sandbox={SANDBOX}
-          // A page may not take the keyboard by itself, where the browser lets that be said
+          // A page may not take the keyboard by itself, where the browser lets that be said (and keyboard.ts, where it does not)
           allow="fullscreen; clipboard-write; autoplay; focus-without-user-activation 'none'"
           referrerPolicy="no-referrer"
           data-shown={phase.is === 'shown'}

@@ -7,6 +7,7 @@
 import { LIMITS, TAKES } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Aloud } from './aloud'
 import { AppMark, appChoiceName, appName } from './appmark'
 import {
   AttachButton,
@@ -16,6 +17,7 @@ import {
   FilesSent,
   filesSaid,
   giveBack,
+  NotSent,
   type Picked,
   tooLongSaid,
   useAttach,
@@ -23,19 +25,23 @@ import {
   useDropped,
 } from './attach'
 import { askTillAnswered } from './backend'
-import { type Call, CallCard, ForWhat, SeenCall } from './call'
+import { type Call, CallCard, SeenCall } from './call'
 import { FIND_PAGE } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { composing } from './keys'
-import { ago, api, displayKey, FIND_KEY, type Id, NOT_YET_REVOKED, refusal, serverNow, useBackendTakes } from './lib'
+import { ago, api, displayKey, FIND_KEY, headed, type Id, NOT_YET_REVOKED, refusal, serverNow, useBackendTakes } from './lib'
 import { useMenu } from './menu'
+import { stillPlease } from './morph'
 import { copyAndSay, copyLink, orWaits, say } from './notifications'
 import { SheetHandle } from './pop'
 import { theirs } from './theirs'
+import { useNameField } from './workspace-data'
 import {
   type Allowed,
+  beforeKept,
   clockOf,
   deliverySaid,
+  finishedSaid,
   foldedSteps,
   folderSaid,
   type MenuItem,
@@ -233,6 +239,8 @@ export interface SeatProps {
   open: boolean
   onOpen: (open: boolean) => void
   onSend: (text: string, files: File[]) => Promise<boolean>
+  /** Told as the box of a seat that the page placed goes with the keyboard in it. */
+  onBoxLeft: () => void
   /** What its box says while it is empty. */
   placeholder: string
   words: SeatWords
@@ -309,6 +317,12 @@ export function Seat(p: SeatProps) {
     if (wasOpen.current && !p.open && (document.activeElement === null || document.activeElement === document.body)) opener.current?.focus()
     wasOpen.current = p.open
   }, [p.open])
+  // The words of a failure that a phone's button has beside it are put away for that failure alone: one that comes after it is said again
+  const failed = p.line.kind === 'failed'
+  const [failureRead, setFailureRead] = useState(false)
+  useEffect(() => {
+    if (!failed) setFailureRead(false)
+  }, [failed])
   if (p.open)
     return (
       <>
@@ -319,7 +333,8 @@ export function Seat(p: SeatProps) {
     )
   // A call that carries a small page is shown with it, which the page's own place for the seat has no room for
   if (p.placement.placed && !p.w.call?.framed) return <SeatPlaced {...p} app={app} opener={opener} />
-  if (button) return <SeatButton {...p} app={app} opener={opener} />
+  if (button)
+    return <SeatButton {...p} app={app} opener={opener} failure={failed && !failureRead ? p.line.text : null} onFailureRead={() => setFailureRead(true)} />
   return <SeatCapsule {...p} app={app} opener={opener} />
 }
 
@@ -342,7 +357,8 @@ function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonE
   const kept = keptCall(p)
   const unsent = useUnsent(p)
   // A call's sentence is said once: in the head over its small page where it has one, where it is kept once it is seen, and here where it is neither
-  const says = p.w.call && (p.w.call.framed || kept) ? 'Needs you' : line.text
+  // What it says while it works comes out in place of what it does, for as long as it comes out beside the button on a phone: the line is its own again after that
+  const says = p.w.call && (p.w.call.framed || kept) ? 'Needs you' : kind === 'working' && p.words.out ? p.words.out : line.text
   return (
     <section
       ref={p.box}
@@ -352,13 +368,12 @@ function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonE
     >
       <Shield on={p.settling} />
       {p.w.call?.framed && <CallCard call={p.w.call} shows={p.allowed.answer} most={360} className="ws-cap-call" />}
-      {kept && <SeenCall call={kept} onPutAway={p.onPutAway} className="ws-cap-call" said />}
+      {kept && <SeenCall call={kept} onPutAway={p.onPutAway} className="ws-cap-call" />}
       <div className="ws-cap">
         <Who w={p.w} tone={p.tone} />
         {/* What is cut short here is whole in its title, as in the bar */}
-        <span className="ws-cap-line one-line" role="status" aria-live="polite" title={[says, line.after ?? ''].filter(Boolean).map(theirs).join(' · ')}>
+        <span className="ws-cap-line one-line" title={[says, line.after ?? ''].filter(Boolean).map(theirs).join(' · ')}>
           <Line text={says} className="ws-cap-main" />
-          <ForWhat call={says === line.text ? null : p.w.call} />
           {line.after && (
             <small className="one-line">
               {' · '}
@@ -483,14 +498,14 @@ function useTypingInPage(): boolean {
 /**
  * The seat at rest on a phone: a round button in a corner of the page, which opens the seat when
  * it is tapped, where Stop is. It shows the agent's app with the dot of its state, and a ring that
- * turns while it works. A call is
- * never only a colour on it: one with a small page is shown whole beside it, to be answered there,
- * and one that is its sentence says it beside it, as what the agent says next is said for a while,
- * and then is a dot on the button until it is read. It rests in the bottom right corner until it is
+ * turns while it works. A call or a failure is
+ * never only a colour on it: a call with a small page is shown whole beside it, to be answered there,
+ * one that is its sentence says it beside it, and so is a failure said until it is put away, as what
+ * the agent says next is said for a while, and then is a dot on the button until it is read. It rests in the bottom right corner until it is
  * moved to another by a finger, which this browser keeps; while the person types in the page with
  * the keyboard up it steps aside, unless a call is to be answered.
  */
-function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonElement | null> }) {
+function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonElement | null>; failure: string | null; onFailureRead: () => void }) {
   const { line, w } = p
   const typing = useTypingInPage()
   const [corner, setCorner] = useState(cornerKept)
@@ -503,7 +518,9 @@ function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
   // A call that is its sentence alone says it beside the button, and so does one that ended as
   // the view was opened, until it is put away
   const sentence = w.call && !w.call.framed ? w.call.sentence : (p.seenCall?.sentence ?? null)
-  const words = framed || sentence ? null : p.words.out
+  // Then that the agent failed, before its newest words, in the order the capsule's line has them
+  const failure = framed || sentence ? null : p.failure
+  const words = framed || sentence || failure ? null : p.words.out
   const unsent = useUnsent(p)
   const aside = typing && !framed
   const said = [line.text, line.after ?? ''].filter(Boolean).map(theirs).join(' · ')
@@ -520,20 +537,26 @@ function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
     >
       <Shield on={p.settling} />
       {framed && <CallCard call={framed} shows={p.allowed.answer} most={Math.round(Math.min(360, innerHeight * 0.4))} className="ws-cap-call" />}
-      {/* What the agent is doing and says is said aloud as it changes, as the capsule says it, and how it stands is what the button is described by */}
-      <span className="sr-only" id={describedBy} role="status" aria-live="polite">
+      {/* How it stands is what the button is described by. As it changes it is said aloud by the view, whatever the seat's look (workspace.tsx) */}
+      <span className="sr-only" id={describedBy}>
         {framed ? `Needs you. ${theirs(framed.sentence)}` : said}
       </span>
       {!aside && (
         <div className="ws-rest">
-          {(sentence || words) && (
+          {(sentence || failure || words) && (
             <span className="ws-rest-said" data-calls={sentence ? '' : undefined}>
               <button type="button" className="ws-rest-sentence" dir="auto" onClick={() => p.onOpen(true)}>
                 {sentence && <i className="call-dot" aria-hidden="true" />}
-                <span>{sentence ?? words}</span>
+                <span>{sentence ?? failure ?? words}</span>
               </button>
               {(words || !w.call) && (
-                <button type="button" className="ws-rest-away" aria-label="Put this away" title="Put this away" onClick={words ? p.words.putAway : p.onPutAway}>
+                <button
+                  type="button"
+                  className="ws-rest-away"
+                  aria-label="Put this away"
+                  title="Put this away"
+                  onClick={failure ? p.onFailureRead : words ? p.words.putAway : p.onPutAway}
+                >
                   {I.x(11)}
                 </button>
               )}
@@ -599,8 +622,9 @@ function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
 function SeatPlaced(p: SeatProps & { app: string; opener: RefObject<HTMLButtonElement | null> }) {
   const last = [...p.conversation].reverse().find((m) => m.who === 'agent')
   // The page gave it only so much room: a sentence that is kept stands in its head, as it did while the call was open.
+  // But what went wrong since, or waits for the tab to be kept open, is said there first, and the sentence is in the open seat.
   // The agent's last words are whole under the head, which then says how it stands and not the same words cut short
-  const kept = keptCall(p)
+  const kept = beforeKept(p.line) ? null : keptCall(p)
   const says = kept ? kept.sentence : p.line.text === last?.text ? finishedSaid(p.app) : p.line.text
   return (
     <section ref={p.box} className="ws-seat ws-seat--placed" style={p.placement.style} aria-label={`${p.app}, in this workspace`} {...shielded(p.settling)}>
@@ -609,7 +633,7 @@ function SeatPlaced(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
         <div className="ws-dockbox-top">
           <Who w={p.w} tone={p.tone} size={14} />
           {kept && <i className="call-dot" aria-hidden="true" />}
-          <b role="status" title={says}>
+          <b title={says}>
             <Line text={says} />
           </b>
           {kept && (
@@ -640,7 +664,15 @@ function SeatPlaced(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
           </p>
         )}
         {p.allowed.type && (
-          <TypeBox app={p.app} draftKey={p.w.key} onSend={p.onSend} placeholder={p.placeholder} compact startsAgain={p.line.kind === 'failed'} />
+          <TypeBox
+            app={p.app}
+            draftKey={p.w.key}
+            onSend={p.onSend}
+            onLeft={p.onBoxLeft}
+            placeholder={p.placeholder}
+            compact
+            startsAgain={p.line.kind === 'failed'}
+          />
         )}
       </div>
     </section>
@@ -649,6 +681,12 @@ function SeatPlaced(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
 
 function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
   const { w, line } = p
+  // Stop goes once it is pressed, and the keys go back to the words, but on a phone, whose keyboard would come up for it
+  const [stopped, setStopped] = useState(0)
+  const onStop = () => {
+    p.onStop()
+    if (!p.sheet) setStopped((n) => n + 1)
+  }
   const body = useRef<HTMLDivElement>(null)
   // It starts at the bottom, where the newest is, and stays there as more comes while the person is there
   useNewest(body, p.conversation)
@@ -664,20 +702,18 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
           </span>
           <div className="ws-p-title">
             <b>{appChoiceName(w.harness, w.via)}</b>
-            <small>
-              {/* Cut short where the seat has no room for all of it, and whole here */}
-              <span className="ws-where" title={where}>
-                {where}
-              </span>
+            {/* A long machine's name pushes the folder and how it asks out of the head, and they are whole here */}
+            <small title={where}>
+              <span className="ws-where">{where}</span>
             </small>
           </div>
           <button type="button" className="ws-b" title="Close (esc)" aria-label="Close" onClick={() => p.onOpen(false)}>
             {I.collapse()}
           </button>
         </div>
-        <StateStrip {...p} />
+        <StateStrip {...p} onStop={onStop} />
         <div className="ws-p-body" ref={body}>
-          <Talk conversation={p.conversation} doings={p.doings} app={p.app} now={p.now} />
+          <Talk conversation={p.conversation} doings={p.doings} app={p.app} now={p.now} onSend={p.allowed.type ? p.onSend : null} />
           {w.call && <CallCard call={w.call} shows={p.allowed.answer} className="ws-m-call" />}
           {!w.call && p.seenCall && <SeenCall call={p.seenCall} onPutAway={p.onPutAway} />}
           {line.kind === 'failed' && p.allowed.retry && p.onRetry && (
@@ -694,7 +730,15 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
         </div>
         {p.allowed.type ? (
           <div className="ws-p-foot">
-            <TypeBox app={p.app} draftKey={w.key} onSend={p.onSend} placeholder={p.placeholder} autoFocus startsAgain={line.kind === 'failed'} />
+            <TypeBox
+              app={p.app}
+              draftKey={w.key}
+              onSend={p.onSend}
+              placeholder={p.placeholder}
+              autoFocus
+              focusKey={stopped}
+              startsAgain={line.kind === 'failed'}
+            />
             <div className="ws-p-hint">
               <span>
                 <span className="kbd">⏎</span> send
@@ -713,9 +757,6 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
   )
 }
 
-/** What is said of an agent whose turn is over, where its last words are in view already. */
-const finishedSaid = (app: string): string => `${app} has finished its turn`
-
 /** The open seat's strip that says how the agent stands now. */
 function StateStrip(p: SeatProps & { app: string }) {
   const { line } = p
@@ -724,7 +765,7 @@ function StateStrip(p: SeatProps & { app: string }) {
       <div className="ws-p-state">
         <span className="ws-sdot" data-s={line.kind === 'stopping' ? p.tone : 'working'} />
         {/* Whole in its title, as in the closed seat */}
-        <span className="ws-p-state-t" role="status" title={line.text}>
+        <span className="ws-p-state-t" title={line.text}>
           <Line text={line.text} />
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}
@@ -741,10 +782,7 @@ function StateStrip(p: SeatProps & { app: string }) {
     return (
       <div className="ws-p-state">
         <span className="ws-sdot" data-s="needs" />
-        <span className="ws-p-state-t" role="status">
-          Needs you
-          <ForWhat call={p.w.call} />
-        </span>
+        <span className="ws-p-state-t">Needs you</span>
         <span className="ws-ago">{ago(since, p.now)}</span>
         {/* Its agent may work on while it waits: the run is stopped from here, as while it works */}
         {p.working && p.allowed.stop && (
@@ -785,11 +823,14 @@ function StateStrip(p: SeatProps & { app: string }) {
         )}
       </div>
     )
+  // When it was stopped, or its turn was over, and not when it last said something, which may be long before
+  const { stoppedAt, turn, ended } = p.w.facts
+  const at = line.kind === 'stopped' ? stoppedAt : Math.max(turn?.endedAt ?? 0, ended?.at ?? 0, p.w.said?.at ?? 0)
   return (
     <div className="ws-p-state">
       <span className="ws-sdot" data-s={p.tone} />
       <span className="ws-p-state-t">{line.kind === 'stopped' ? 'Stopped' : finishedSaid(p.app)}</span>
-      {p.w.said && <span className="ws-ago">{ago(p.w.said.at, p.now)}</span>}
+      {at ? <span className="ws-ago">{ago(at, p.now)}</span> : null}
     </div>
   )
 }
@@ -824,8 +865,8 @@ export function useNewest(scroller: RefObject<HTMLElement | null>, conversation:
     sent.current = mine
     const s = scroller.current
     if (!s || !stuck.current || s.scrollHeight - s.scrollTop - s.clientHeight < 1) return
-    // Opened, it is at the bottom at once; what comes after is moved to
-    if (smooth && drawn.current) s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' })
+    // Opened, it is at the bottom at once; what comes after is moved to, but where less motion is asked for, which a scroll asked for by name does not heed by itself
+    if (smooth && drawn.current && !stillPlease()) s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' })
     else s.scrollTop = s.scrollHeight
     last.current = s.scrollTop
     drawn.current = true
@@ -837,7 +878,7 @@ export type Doing = { text: string; at: number }
 /** A message of the conversation, or a run of the agent's lines of what it was doing with no message between them. */
 export type Told = { said: Said } | { doing: Doing[] }
 /** What this browser still holds of the person's, and It has not yet: the newest of the conversation, timed by this browser's clock. */
-const HELD_HERE: ReadonlySet<string> = new Set(['sending', 'uploading', 'saved', 'refused'])
+const HELD_HERE: ReadonlySet<string> = new Set(['sending', 'uploading', 'saved', 'notYet', 'refused'])
 
 /**
  * The conversation with the agent's lines of what it was doing put among its messages, each
@@ -863,8 +904,24 @@ export function toldInOrder(conversation: Said[], doings: Doing[]): Told[] {
   return out
 }
 
+/** Who said a message, for whoever does not see its side and colour, which say so to the eye. */
+export const Speaker = ({ name }: { name: string }) => <span className="sr-only">{`${name}: `}</span>
+
 /** The conversation in the open seat: the person's words with where each has got to, the agent's words, and its lines of what it was doing folded among them, each run where it came. */
-function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings: Doing[]; app: string; now: number }) {
+function Talk({
+  conversation,
+  doings,
+  app,
+  now,
+  onSend,
+}: {
+  conversation: Said[]
+  doings: Doing[]
+  app: string
+  now: number
+  /** Sends what a stop took again, where this browser may type to the agent. */
+  onSend: SeatProps['onSend'] | null
+}) {
   const rows: ReactNode[] = []
   for (const told of toldInOrder(conversation, doings)) {
     if ('doing' in told) {
@@ -875,6 +932,7 @@ function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings
     rows.push(
       m.who === 'person' ? (
         <div key={m.id} className="ws-m-you" dir="auto">
+          <Speaker name="You" />
           {m.text}
           <FilesSent files={m.files} className="ws-m-files" />
           {/* The site's own words in a bubble that may run from right to left keep their own way too */}
@@ -888,10 +946,12 @@ function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings
                 </span>
               )}
             </bdi>
+            <SendAgain m={m} onSend={onSend} />
           </small>
         </div>
       ) : (
         <div key={m.id} className="ws-m-agent" dir="auto">
+          <Speaker name={app} />
           {m.text}
           <small>
             <bdi>{timeOf(m.at)}</bdi>
@@ -902,6 +962,22 @@ function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings
   }
   void now
   return <>{rows}</>
+}
+
+/** Sends a message that a stop took once more, from beside where it says so. The words stay there whatever becomes of that. */
+export function SendAgain({ m, onSend }: { m: Said; onSend: SeatProps['onSend'] | null }) {
+  const [going, setGoing] = useState(false)
+  if (!m.again || !onSend) return null
+  const send = async () => {
+    setGoing(true)
+    await onSend(m.text, []).catch((err) => say(refusal(err).message, 'error'))
+    setGoing(false)
+  }
+  return (
+    <button type="button" className="ws-box-again" disabled={going} onClick={() => void send()}>
+      Send again
+    </button>
+  )
 }
 
 /** A run of the agent's lines of what it was doing, folded into one row that opens to list them. */
@@ -952,6 +1028,7 @@ export function TypeBox({
   app,
   draftKey,
   onSend,
+  onLeft,
   placeholder,
   compact = false,
   autoFocus = false,
@@ -964,6 +1041,8 @@ export function TypeBox({
   /** The workspace whose draft this box shows. */
   draftKey: string
   onSend: (text: string, files: File[]) => Promise<boolean>
+  /** Told as the box goes with the keyboard in it. */
+  onLeft?: () => void
   placeholder?: string
   compact?: boolean
   autoFocus?: boolean
@@ -990,6 +1069,10 @@ export function TypeBox({
   const att = useAttach(setRefused, [draft.files, (fn) => change((d) => ({ ...d, files: fn(d.files) }))])
   const dropping = useDropped(takesFiles, att.add)
   const box = useRef<HTMLTextAreaElement>(null)
+  // Asked as it goes, while it is still there to have the keyboard
+  const left = useRef(onLeft)
+  left.current = onLeft
+  useLayoutEffect(() => () => void (box.current && box.current === document.activeElement && left.current?.()), [])
   useEffect(() => {
     const b = box.current
     if (!(autoFocus || focusKey) || !b) return
@@ -1009,7 +1092,8 @@ export function TypeBox({
   const toWords = () => box.current?.focus({ preventScroll: true })
   const something = text.trim() !== '' || att.files.length > 0
   // More than a message takes is not cut to fit, and not sent until it is shortened (attach.tsx)
-  const tooLong = text.length > LIMITS.messageText
+  const length = text.trim().length
+  const tooLong = length > LIMITS.messageText
   /** Sends these words and files. Where they cannot be sent, they are put back only into an empty box, and kept beside it otherwise. */
   const sendThese = async (words: string, files: Picked[]) => {
     const step = files.length || startsAgain ? 1 : 0
@@ -1033,12 +1117,13 @@ export function TypeBox({
     }
   }
   const send = async () => {
+    // Also where nothing is sent, as by the second click of two: the button took the keyboard
+    toWords()
     if (!something || ahead || tooLong) return
     const words = text
     const files = att.files
     // What is beside the box, unsent, is there until it is sent again or let go of: the small box says only that something is
     change((d) => ({ ...d, text: '', files: [] }))
-    toWords()
     await sendThese(words, files)
   }
   /** Puts pasted text that became a file back into the words, where the typing goes on. */
@@ -1056,36 +1141,21 @@ export function TypeBox({
       }}
     >
       {takesFiles && <DropHint shown={dropping} text={`Drop to send with what you type to ${app}`} />}
+      <Aloud>{tooLong ? tooLongSaid(null) : ''}</Aloud>
       {failed && !compact && (
-        <div className="ws-box-failed" role="alert">
-          <span className="one-line" title={failed.text.trim() || undefined}>
-            Not sent: “<bdi>{failed.text.trim() || filesSaid(failed.files.length)}</bdi>”
-          </span>
-          <button
-            type="button"
-            className="ws-box-again"
-            disabled={going > 0}
-            onClick={() => {
-              changeDraft(draftKey, (d) => ({ ...d, failed: null }))
-              toWords()
-              void sendThese(failed.text, failed.files)
-            }}
-          >
-            Send again
-          </button>
-          <button
-            type="button"
-            className="ws-box-again"
-            aria-label="Let it go"
-            title="Let it go"
-            onClick={() => {
-              changeDraft(draftKey, (d) => ({ ...d, failed: null }))
-              toWords()
-            }}
-          >
-            {I.x(11)}
-          </button>
-        </div>
+        <NotSent
+          unsent={failed}
+          busy={going > 0}
+          onAgain={() => {
+            changeDraft(draftKey, (d) => ({ ...d, failed: null }))
+            toWords()
+            void sendThese(failed.text, failed.files)
+          }}
+          onLetGo={() => {
+            changeDraft(draftKey, (d) => ({ ...d, failed: null }))
+            toWords()
+          }}
+        />
       )}
       {!compact && ((takesFiles && (att.files.length > 0 || refused)) || tooLong) && (
         <div className="ws-box-files">
@@ -1108,11 +1178,7 @@ export function TypeBox({
               </button>
             </p>
           )}
-          {tooLong && (
-            <p className="ws-box-refused" role="alert">
-              {tooLongSaid(text.length)}
-            </p>
-          )}
+          {tooLong && <p className="ws-box-refused">{tooLongSaid(length)}</p>}
         </div>
       )}
       {takesFiles && !compact && <AttachButton className="ws-tool" onClick={att.choose} />}
@@ -1137,13 +1203,14 @@ export function TypeBox({
       {compact && (att.files.length > 0 || failed || tooLong || refused) && (
         <span
           className={`ws-box-count${failed || tooLong ? ' is-failed' : ''}`}
-          title={tooLong ? tooLongSaid(text.length) : failed ? 'Something was not sent. Open the conversation to send it again.' : (refused ?? undefined)}
+          title={tooLong ? tooLongSaid(length) : failed ? 'Something was not sent. Open the conversation to send it again.' : (refused ?? undefined)}
         >
           {tooLong ? 'Too long' : failed ? 'Not sent' : refused ? (att.files.length ? 'Not all added' : 'Not added') : filesSaid(att.files.length)}
         </span>
       )}
       {children}
-      <button type="submit" className="ws-send" disabled={ahead > 0 || !something || tooLong} aria-label="Send" title="Send (enter)">
+      {/* Not turned off with nothing to send, which would let the press that finds it so take the keyboard to nothing */}
+      <button type="submit" className="ws-send" aria-disabled={ahead > 0 || !something || tooLong || undefined} aria-label="Send" title="Send (enter)">
         {I.send(compact ? 13 : 15)}
       </button>
     </form>
@@ -1186,7 +1253,7 @@ export function Title({
     )
   // A long name is cut short in the bar, and is whole in its title
   return (
-    <h1 className="page-title page-nav-title" dir="auto" title={allowed.rename ? undefined : w.title}>
+    <h1 ref={headed} className="page-title page-nav-title" dir="auto" title={allowed.rename ? undefined : w.title}>
       {allowed.rename ? (
         <button ref={name} type="button" className="ws-title-btn" title={`${theirs(w.title)}. Rename`} onClick={() => setRenaming(true)}>
           {w.title}
@@ -1204,12 +1271,7 @@ export function Title({
  * been typed in it, and what the person typed is never replaced. It is done once, however it ends.
  */
 export function Rename({ title, onDone }: { title: string; onDone: (title: string | null, byKey: boolean) => void }) {
-  const [text, setText] = useState(title)
-  const [from, setFrom] = useState(title)
-  if (title !== from) {
-    setFrom(title)
-    if (text === from) setText(title)
-  }
+  const [text, setText] = useNameField(title)
   // It opens with the name chosen, so that what is typed takes its place
   const field = useRef<HTMLInputElement>(null)
   useEffect(() => field.current?.select(), [])
@@ -1431,7 +1493,8 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                         )
                       }}
                     >
-                      <span className="ws-scr-mini" data-kind={d.kind ?? 'computer'} data-awake={awake || undefined}>
+                      {/* A picture of what the line under the name says */}
+                      <span className="ws-scr-mini" aria-hidden="true" data-kind={d.kind ?? 'computer'} data-awake={awake || undefined}>
                         {shows && (
                           <span className="ws-scr-shows" dir="auto">
                             {shows.title}

@@ -4,6 +4,7 @@ import { isFindKey, isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
 import { useConvex, useConvexAuth, useMutation, useQuery } from 'convex/react'
 import { Activity, Component, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
+import { Aloud } from './aloud'
 import { askTwice } from './backend'
 import { IconGuide, IconMore, Mark } from './brand'
 import { OthersNeed } from './calls'
@@ -15,7 +16,7 @@ import { leaveFullscreen } from './fullscreen'
 import { Go } from './go'
 import { noteOpen, PagesGrid } from './grid'
 import { findable, noteSeen, type PageCardRow, pageCard, screenPages, type WorkspaceCardRow, workspaceCard } from './grid-data'
-import { composing, openInSight } from './keys'
+import { composing, guardTyping, openInSight, stillTyping } from './keys'
 import {
   api,
   backendTakes,
@@ -49,16 +50,17 @@ import {
   useBackendTakes,
   useOpener,
   usePath,
-  useStored,
+  userAgent,
   useTitle,
   wasErasedHere,
   watchErased,
+  watchSleep,
 } from './lib'
 import { Machines } from './machines'
 import { forgetGrants } from './media'
 import { closeMenus, useMenu } from './menu'
 import { type Opening, openFromCard } from './mount'
-import { Bell, connectionBy, orWaits, Toasts } from './notifications'
+import { AskForPush, Bell, connectionBy, orWaits, Toasts } from './notifications'
 import {
   abandonOutbox,
   anyUnsaved,
@@ -73,13 +75,13 @@ import {
   thisPairing,
   watchOutbox,
 } from './outbox'
-import { type Card, dropGoneDrafts, Grid, PagesKept, PageView, sayDeleted, wasShown } from './pages'
+import { type Card, dropGoneDrafts, Grid, PagesKept, PageView, sayBroughtOver, sayDeleted, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
-import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
+import { dropPushHere, mendPush, turnOffPush } from './push'
 import { ReloadNotice } from './reload'
-import { ServiceNotice } from './service'
-import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, useSession } from './session'
+import { ServiceNotice, Updated } from './service'
+import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, useSession, wasScreen } from './session'
 import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
 import { StillsProvider } from './stills'
@@ -87,7 +89,7 @@ import { tabBelongsTo } from './tab'
 import { theirs } from './theirs'
 import { UnlessBarReloads, UpdateBar, UpdateTop } from './update'
 import { pageTiming, useUsedSender } from './used'
-import { TourDialog, useTourOpens } from './welcome'
+import { TourDialog, tourUp, useTourOpens } from './welcome'
 import { openWhatsNew, useWhatsNew, WhatsNew } from './whatsnew'
 import { WorkspaceView } from './workspace'
 
@@ -297,6 +299,13 @@ function NotPaired() {
   const screenOnly = code === 'screen' && !asOwner
   // Heard of from another tab too, which erased everything while this one was open
   const erased = useSyncExternalStore(watchErased, wasErasedHere)
+  // What was a screen is led back as one, and to the owner's way only when asked for too: followed on a forgotten television, that made it the owner's browser
+  const again = code !== 'screen' && !asOwner && !erased && wasScreen()
+  const instead = (
+    <button type="button" className="link door-instead" onClick={() => setAsOwner(true)}>
+      Pair this browser as yours instead
+    </button>
+  )
   return (
     <main className="door">
       <div className="door-card">
@@ -321,26 +330,28 @@ function NotPaired() {
           </p>
         )}
         {code === 'screen' && <ScreenOffered />}
-        {screenOnly && (
-          <button type="button" className="link door-instead" onClick={() => setAsOwner(true)}>
-            Pair this browser as yours instead
-          </button>
-        )}
+        {screenOnly && instead}
         {!screenOnly && (
           <ol className="door-steps">
             <li>
               <span className="door-n">1</span>
-              <div className="door-step">
-                <h2>Run this on the computer where It is installed</h2>
-                {/* After an erasing, two commands, one after the other: joined with &&, they were one line that Windows PowerShell refuses whole */}
-                {erased && <Copyable prompt text="it setup" />}
-                <Copyable prompt text="it site" />
-              </div>
+              {again ? (
+                <div className="door-step">
+                  <h2>On a browser that is paired as yours, open Displays and choose Add a display</h2>
+                </div>
+              ) : (
+                <div className="door-step">
+                  <h2>Run this on the computer where It is installed</h2>
+                  {/* After an erasing, two commands, one after the other: joined with &&, they were one line that Windows PowerShell refuses whole */}
+                  {erased && <Copyable prompt text="it setup" />}
+                  <Copyable prompt text="it site" />
+                </div>
+              )}
             </li>
             <li>
               <span className="door-n">2</span>
               <div className="door-step">
-                <h2>Open the link it prints, or type its code here</h2>
+                <h2>{again ? 'Open the address it shows, or type its code here' : 'Open the link it prints, or type its code here'}</h2>
                 <form
                   className="inline"
                   onSubmit={(e) => {
@@ -380,12 +391,13 @@ function NotPaired() {
           !busy && (
             <p className="error" role="alert">
               {code === 'refused'
-                ? 'That code is wrong, has already been used, or has run out. Get a new one and try again.'
+                ? 'That code is wrong, has already been used, or has run out. Get a new one where it came from, and try again.'
                 : 'That code could not be checked just now. Try it again in a moment.'}
             </p>
           )
         )}
-        {!screenOnly && (
+        {again && instead}
+        {!screenOnly && !again && (
           <p className="door-foot">Pairing a phone or another screen? On a browser that is already paired, open Displays and choose Add a display.</p>
         )}
       </div>
@@ -406,7 +418,7 @@ function Paired() {
     if (isLeaving() || !session) return
     void tries
     // Its answer names what the backend takes, which is known then before anything kept here is sent
-    const register = () => convex.mutation(api.displays.register, { key: displayKey(), userAgent: navigator.userAgent }).then((r) => learnTakes(r.takes))
+    const register = () => convex.mutation(api.displays.register, { key: displayKey(), userAgent: userAgent() }).then((r) => learnTakes(r.takes))
     ;(async () => {
       try {
         await register()
@@ -495,7 +507,7 @@ function Paired() {
   )
 }
 
-/** Said on a display whose lock ended because the page it was locked to was deleted, until it is read. */
+/** Said on a display whose lock ended because the page it was locked to was deleted, until it is read or another page is opened there. */
 function LockEnded({ onSeen }: { onSeen: () => void }) {
   return (
     <p className="notice" role="status">
@@ -532,21 +544,55 @@ function CodeForAnotherScreen() {
 function GivenUp({ user }: { user: string }) {
   useSyncExternalStore(watchOutbox, outboxChanges)
   const given = givenUpFor(user)
-  if (!given) return null
+  if (!given) return <Aloud now>{''}</Aloud>
   const counted = (n: number, what: string) => (n === 1 ? `a ${what}` : `${n} ${what}s`)
   const what = [given.clicks && counted(given.clicks, 'click'), given.messages && counted(given.messages, 'typed message')].filter(Boolean).join(' and ')
   const one = given.clicks + given.messages === 1
+  const said = `${what.charAt(0).toUpperCase() + what.slice(1)} from this browser could not be sent, and ${one ? 'was' : 'were'} given up. ${
+    one ? 'Do it again if it is still wanted.' : 'Do them again if they are still wanted.'
+  }`
+  // What was given up is lost, and is said aloud from a region that was there before it
   return (
-    <p className="notice" data-tone="bad" role="status">
-      <span>
-        {what.charAt(0).toUpperCase() + what.slice(1)} from this browser could not be sent, and {one ? 'was' : 'were'} given up.{' '}
-        {one ? 'Do it again if it is still wanted.' : 'Do them again if they are still wanted.'}
-      </span>
-      <button type="button" onClick={() => seenGivenUp(user)}>
-        OK
-      </button>
-    </p>
+    <>
+      <Aloud now>{said}</Aloud>
+      <p className="notice" data-tone="bad">
+        <span>{said}</span>
+        <button type="button" onClick={() => seenGivenUp(user)}>
+          OK
+        </button>
+      </p>
+    </>
   )
+}
+
+/**
+ * Goes on asking for what the owner's Pages asks for, while Pages is drawn and hidden, as it is
+ * under a page and under the other sections. What is hidden asks for nothing, and what nobody asks
+ * for is let go of: shown again, Pages would be without its pill, the bar of a newer It, the names
+ * of the screens and the way to what was archived until each was answered afresh, and its cards
+ * would move as each of them went and came. It is little beside the workspaces, which are asked
+ * for all along.
+ */
+function useKeptAsked(on: boolean): void {
+  const convex = useConvex()
+  const screens = useBackendTakes(TAKES.screens)
+  const archived = useBackendTakes(TAKES.archived)
+  const calls = useBackendTakes(TAKES.attention)
+  const reloads = useBackendTakes(TAKES.reloadReport)
+  useEffect(() => {
+    if (!on) return
+    const stops = [
+      convex.watchQuery(api.machines.list, {}),
+      convex.watchQuery(api.deletions.list, {}),
+      ...(screens ? [convex.watchQuery(api.displays.screens, { key: displayKey() })] : []),
+      ...(archived ? [convex.watchQuery(api.workspaces.archived, { numItems: 0 })] : []),
+      ...(calls ? [convex.watchQuery(api.attention.open, {})] : []),
+      ...(reloads ? [convex.watchQuery(api.artifacts.notLoaded, {})] : []),
+    ].map((asked) => asked.onUpdate(() => {}))
+    return () => {
+      for (const stop of stops) stop()
+    }
+  }, [convex, on, screens, archived, calls, reloads])
 }
 
 /** Everything a paired browser shows. A screen is shown what a screen may use, and the owner the rest as well. */
@@ -559,6 +605,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // The site's own controls say they were used under what this display was told of the counts (used.ts)
   useUsedSender(convex, display?.counting)
   useEffect(keepKeyboardEdge, [])
+  useEffect(guardTyping, [])
   const pages = useQuery(api.artifacts.list, {})
   useEffect(() => {
     if (pages) dropGoneDrafts(user, pages)
@@ -610,11 +657,12 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     return () => document.removeEventListener('visibilitychange', away)
   }, [])
   // The tour's first page, put up before this browser was paired, is gone to as the browser first comes to its pages, on a display agents may use
-  useTourOpens(pages, path, display)
+  useTourOpens(pages, path, display, owner)
   // Where the backend has workspaces, the owner's front screen is the grid of their pages and workspaces, with the pill that starts an agent. A screen's is still its pages
   const workspaces = useBackendTakes(TAKES.workspaces)
   const ownersGrid = workspaces && owner
-  const workspaceList = useQuery(api.workspaces.list, workspaces ? {} : 'skip') as WorkspaceCardRow[] | undefined
+  // A screen that is locked to a page has no use for them: the lock says the page's name, and neither its pages nor the finder is offered there
+  const workspaceList = useQuery(api.workspaces.list, workspaces && (owner || !display?.lockedTo) ? {} : 'skip') as WorkspaceCardRow[] | undefined
   // A screen's pages wait for the workspaces, which say what each goes by there and which were put away, as the owner's grid waits for them
   const gridPages = useMemo(
     () => (owner || !workspaces ? pages : pages && workspaceList && screenPages(pages as PageCardRow[], workspaceList)),
@@ -629,6 +677,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const [stillIn, setStillIn] = useState(false)
   // What is typed into the search, the finder and the tour's dialog, which the bar opens and the shell shows
   const [query, setQuery] = useState('')
+  /** Whether Pages shows what was archived, which is searched though nothing else may be left on Pages. */
+  const [inArchived, setInArchived] = useState(false)
   const [finding, setFinding] = useState(false)
   const [tour, setTour] = useState(false)
   const closeFinder = useCallback(() => setFinding(false), [])
@@ -651,6 +701,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   }, [])
   // Where the owner's grid has workspaces among its cards, and the views beside it
   const owners = ownersGrid && !display?.lockedTo
+  useKeptAsked(owners && (beenOnGrid.current || path === '/' || path === '/pages'))
 
   // Presence, so a notification knows whether this display is open. The answer carries the
   // backend's clock, which is what "recent" is judged by everywhere on the site.
@@ -740,7 +791,12 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(() => {
     connectionBy(() => convex.connectionState().isWebSocketConnected)
     connectionIs(convex.connectionState().isWebSocketConnected)
-    return convex.subscribeToConnectionState((s) => connectionIs(s.isWebSocketConnected))
+    const deaf = convex.subscribeToConnectionState((s) => connectionIs(s.isWebSocketConnected))
+    const unwatch = watchSleep()
+    return () => {
+      deaf()
+      unwatch()
+    }
   }, [convex])
 
   // Clicks that were waiting to be sent go when the connection comes back: when the browser
@@ -839,6 +895,21 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     if (path !== page && path !== '/settings') navigate(page, true)
   }, [lockedTo, path])
 
+  // That its lock ended with its page is said until it is read, or whoever is at the display opens
+  // another page, which it would else lie over. An agent's page that comes up there puts it away as
+  // it is asked for (`askedOnto` in the backend)
+  const lockEnded = display?.lockEnded === true
+  const lockEndedSeen = useCallback(() => void convex.mutation(api.displays.lockEndedSeen, { key }).catch(() => {}), [convex, key])
+  const endedAt = useRef<string | null>(null)
+  useEffect(() => {
+    if (!lockEnded) {
+      endedAt.current = null
+      return
+    }
+    endedAt.current ??= path
+    if (path !== endedAt.current && /^\/[pw]\//.test(path)) lockEndedSeen()
+  }, [lockEnded, path, lockEndedSeen])
+
   // This display was forgotten from somewhere else: it is signed out here too
   const wasRegistered = useRef(false)
   /** Whether this part of the site is still on screen: what was started for it stops when it is not. */
@@ -866,7 +937,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
             // Tried until it works: registering can be refused for a while (too many at once,
             // or no room yet), and a display left unregistered can show nothing
             const again = (tries: number) =>
-              void convex.mutation(api.displays.register, { key, userAgent: navigator.userAgent }).catch((err) => {
+              void convex.mutation(api.displays.register, { key, userAgent: userAgent() }).catch((err) => {
                 // A key that is refused for good is not asked with again: it was forgotten, or is another browser's
                 if (refusal(err).forgotten || refusal(err).code === 'not_found' || !shellHere.current) return
                 setTimeout(() => again(tries + 1), Math.min(5000 * 2 ** tries, 300_000))
@@ -899,6 +970,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const shownAt = useRef<number | null>(localStorage.getItem(shownKey) === null ? null : Number(localStorage.getItem(shownKey)))
   /** Whether what was asked onto this display before the site was opened is still to be looked at. */
   const opening = useRef(true)
+  // Only a tab in view goes to it. One out of sight stays at what it has, with what is typed there,
+  // and goes to it as it is next looked at, unless another tab has brought it up by then
+  const inView = useSyncExternalStore(watchView, () => document.visibilityState !== 'hidden')
+  const waited = useRef(false)
   useEffect(() => {
     if (display === undefined || display === null) return
     const showing = display.showing
@@ -920,8 +995,19 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       opening.current = false
       return
     }
+    if (!inView) {
+      waited.current = true
+      return
+    }
+    if (waited.current && showing.at <= Number(localStorage.getItem(shownKey) ?? 0)) {
+      waited.current = false
+      opening.current = false
+      shownAt.current = showing.at
+      return
+    }
     // Not before the pages are known, which say whether it is a workspace's page, to be shown as that
     if (pages === undefined) return
+    waited.current = false
     opening.current = false
     shownAt.current = showing.at
     taken(showing.at)
@@ -931,18 +1017,22 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     // The page asked for is already in front at its own address: nothing moves, and the version
     // that comes is taken where it stands, with what the person has typed in it
     if (location.pathname === `/p/${encodeURIComponent(showing.slug)}`) return
+    // What the person is typing now was not meant for what comes up
+    stillTyping()
     // The page a workspace shows is shown as that workspace, with its agent's seat, and the workspace
     // already open stays as it is. Another of the workspace's pages is shown as itself
-    const asked = pages?.find((p) => p.slug === showing.slug) as { workspace?: string | null; face?: boolean } | undefined
-    const workspace = asked?.face ? asked.workspace : null
+    const faces = (pages as { slug: string; workspace?: string | null; face?: boolean }[]).filter((p) => p.face)
+    const asked = faces.find((p) => p.slug === showing.slug)
+    const workspace = asked?.workspace
     if (workspace) {
       // One the person started here and stayed on Pages for takes them nowhere while they are on Pages or a view beside it: its card shows the page
       if (stayedOn(workspace) && BESIDE_PAGES.includes(location.pathname)) return
-      if (location.pathname !== `/w/${workspace}`) navigate(`/w/${workspace}`)
-      return
+      if (location.pathname === `/w/${workspace}`) return
     }
-    navigate(`/p/${encodeURIComponent(showing.slug)}`)
-  }, [display, shownKey, pages])
+    const had = safeDecode(/^\/p\/([^/]+)$/.exec(location.pathname)?.[1]) ?? faces.find((p) => location.pathname === `/w/${p.workspace}`)?.slug
+    if (had) sayBroughtOver(had)
+    navigate(workspace ? `/w/${workspace}` : `/p/${encodeURIComponent(showing.slug)}`)
+  }, [display, shownKey, pages, inView])
 
   const signOut = async () => {
     // The paired view goes at once. Then, as far as each can be done: nothing more is pushed
@@ -1124,10 +1214,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       {/* Under a page and under the other sections the grid is drawn and hidden, with its filter, its order and what is open in it as they were left */}
       {(onGrid || keepGrid) && (
         <Activity mode={onGrid ? 'visible' : 'hidden'}>
-          <h1 className="sr-only">{NOUN.Many}</h1>
           <Guard>
             {owners ? (
-              <PagesGrid pages={pages} query={query} onQuery={setQuery} onOpen={openCard} active={onGrid} />
+              <PagesGrid pages={pages} query={query} onQuery={setQuery} onArchived={setInArchived} onOpen={openCard} active={onGrid} />
             ) : (
               <Grid
                 onOpen={openCard}
@@ -1168,7 +1257,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const notices = (
     <>
       <ServiceNotice />
-      {display?.lockEnded && <LockEnded onSeen={() => void convex.mutation(api.displays.lockEndedSeen, { key }).catch(() => {})} />}
+      {lockEnded && <LockEnded onSeen={lockEndedSeen} />}
       {/* Over what is open, only of that: a page, or the page a workspace shows, and nothing over a workspace that has none */}
       {(!openWorkspace || openFace) && <ReloadNotice slug={slug ?? openFace} />}
       <GivenUp user={user} />
@@ -1191,6 +1280,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
         <>
           {notices}
           <div className="page-container">
+            <p className="paper-note">
+              Only what fits on one sheet is printed from here. To print all of a longer page, ask its agent for a button that prints the page.
+            </p>
             <Guard key={path} shown={slug}>
               {workspace && isWorkspaceId(workspace) ? (
                 <WorkspaceView workspaceKey={workspace} />
@@ -1223,7 +1315,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
               onSignOut={signOut}
               search={
                 // Wherever the grid is drawn: what was typed goes on narrowing it there
-                (onPages || ownersOnly) && (listed?.length ?? 0) > 0 ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null
+                (onPages || ownersOnly) && ((listed?.length ?? 0) > 0 || inArchived) ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null
               }
               onTour={() => setTour(true)}
               barHere={barHere}
@@ -1241,7 +1333,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       )}
       {/* A display locked to a page is offered no other page to find */}
       {finding && listed && lockedTo === undefined && <Finder pages={listed} onClose={closeFinder} />}
-      {tour && <TourDialog owner={owner} onClose={closeTour} />}
+      {tour && <TourDialog owner={owner} up={tourUp(pages)} onClose={closeTour} />}
       {news && <WhatsNew onClose={closeNews} owner={owner} />}
       <Toasts />
     </div>
@@ -1437,31 +1529,13 @@ function TopBar({
   )
 }
 
-/**
- * It was updated while this tab was open, and the tab still runs the site from before: said as
- * one quiet ask beside the bar's others, with Reload. Nothing else reloads such a tab, and its
- * version beside the bar went on naming the old one, which left a person unsure whether the
- * update had happened at all.
- */
-function Updated({ to }: { to: string }) {
-  return (
-    <button type="button" className="chip ask" title={`It ${to} is running. This tab still has the site of It ${version}.`} onClick={() => location.reload()}>
-      It was updated · Reload
-    </button>
-  )
-}
-
 /** The small asks that live in the top bar: a name for this display, and permission to notify. */
 function Reminders({ display }: { display: DisplayView }) {
-  const convex = useConvex()
   const rename = useMutation(api.displays.rename)
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState('')
   const [error, setError] = useState('')
-  const [pushAsked, setPushAsked] = useStored('it.pushAsked')
-  const [pushNote, setPushNote] = useState('')
   const naming = useOpener<HTMLButtonElement>(editing)
-  const support = pushSupport()
 
   const save = async () => {
     try {
@@ -1500,7 +1574,11 @@ function Reminders({ display }: { display: DisplayView }) {
           <button type="button" className="link" onClick={() => setEditing(false)}>
             Cancel
           </button>
-          {error && <span className="error name-refused">{error}</span>}
+          {error && (
+            <span className="error name-refused" role="alert">
+              {error}
+            </span>
+          )}
         </form>
       ) : (
         <button
@@ -1519,28 +1597,7 @@ function Reminders({ display }: { display: DisplayView }) {
           {display.named ? display.name : 'Name this display'}
         </button>
       )}
-      {/* Offered whenever notifications are off here and the person has not said no: also after the backend had to drop a subscription that stopped working */}
-      {!display.push && pushAsked !== 'no' && support !== 'unsupported' && support !== 'denied' && (
-        <span className="chip-pair">
-          <button
-            type="button"
-            className="chip ask"
-            title={
-              support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : 'Get a notification here when the site is closed'
-            }
-            onClick={async () => {
-              const result = await orWaits(turnOnPush(convex), { asksPerson: true })
-              if (result === 'on') setPushAsked('yes')
-              else setPushNote(result)
-            }}
-          >
-            {pushNote || 'Turn on notifications'}
-          </button>
-          <button type="button" className="chip x" aria-label="No thanks, do not ask again" title="Do not ask again" onClick={() => setPushAsked('no')}>
-            ×
-          </button>
-        </span>
-      )}
+      <AskForPush on={display.push} />
     </div>
   )
 }
@@ -1579,6 +1636,12 @@ function useOneAddress(
     if (to) navigate(`/w/${to}`, true)
   })
   return waits || to !== null
+}
+
+/** Hears of the tab coming into view or going out of sight. */
+const watchView = (fn: () => void): (() => void) => {
+  document.addEventListener('visibilitychange', fn)
+  return () => document.removeEventListener('visibilitychange', fn)
 }
 
 /** The owner's pages and the views beside them: a page an agent brings up for something the person started and stayed on Pages for does not take them away from any of these. */

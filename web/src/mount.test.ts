@@ -589,32 +589,23 @@ describe('the frame around a page', () => {
     expect(opened.length).toBe(5)
     // A click on the site itself (the card that opened the page, say), which the browser reports
     // for a few seconds as it reports one in the page. Nothing is opened while it cannot be told
-    // whose click it was, and the browser is asked again once the site's has worn off
+    // whose click it was: the person is asked, at once, and opens it with a press of their own
+    const said = vi.spyOn(await import('./notifications'), 'say').mockImplementation(() => {})
     const passes = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
     window.dispatchEvent(new Event('pointerdown'))
     await asks('https://elsewhere.test/f')
-    await passes(4000)
-    expect(opened.length).toBe(5)
-    // Nobody clicked in the page: once the site's click has worn off the browser says nobody has just acted, and nothing is opened
-    active = false
-    await passes(1600)
-    expect(opened.length).toBe(5)
-    // The person really does click in the page a moment after a click on the site: the browser is
-    // still reporting that once the site's has worn off, and the address is opened then
-    window.dispatchEvent(new Event('pointerdown'))
-    active = true
-    await asks('https://elsewhere.test/g')
-    await passes(4000)
-    expect(opened.length).toBe(5)
-    await passes(1600)
-    expect(opened.at(-1)).toEqual(['https://elsewhere.test/g', '_blank', 'noopener,noreferrer'])
-    // Another click on the site meanwhile makes it impossible to tell, and nothing is opened
     await passes(6000)
+    expect(opened.length).toBe(5)
+    expect(said.mock.calls.map(([words, , action]) => [words, action?.label])).toEqual([['This page asks to open elsewhere.test', 'Open']])
+    said.mock.calls[0]![2]!.run()
+    expect(opened.at(-1)).toEqual(['https://elsewhere.test/f', '_blank', 'noopener,noreferrer'])
     window.dispatchEvent(new Event('pointerdown'))
-    await asks('https://elsewhere.test/h')
-    await passes(2000)
-    window.dispatchEvent(new Event('pointerdown'))
-    await passes(4100)
+    for (const url of ['mailto:ana@example.com', 'tel:+15551234567', 'sms:+15551234567']) await asks(url)
+    expect(said.mock.calls.slice(1).map(([words]) => words)).toEqual([
+      'This page asks to open a mail link',
+      'This page asks to open a phone link',
+      'This page asks to open a message',
+    ])
     expect(opened.length).toBe(6)
     // Long after any click on the site, a click in the page opens the address at once
     await passes(7000)
@@ -627,6 +618,41 @@ describe('the frame around a page', () => {
     await asks('https://elsewhere.test/j')
     expect(opened.length).toBe(7)
     elsewhere.remove()
+  })
+
+  test('where the browser says with the message itself that the person had just acted in the page, what the page asks to have opened is opened at once, however lately the site was pressed', async () => {
+    await renderHeld()
+    vi.setSystemTime(Date.now() + 3_600_000)
+    const page = framed()
+    const proto = MessageEvent.prototype as { userActivation?: unknown }
+    Object.defineProperty(proto, 'userActivation', { configurable: true, get: () => null })
+    const opened: unknown[] = []
+    vi.spyOn(window, 'open').mockImplementation((url) => {
+      opened.push(url)
+      return null
+    })
+    const asks = (url: string, isActive: boolean) =>
+      act(async () => {
+        const e = new MessageEvent('message', { data: { type: 'it:open', url }, origin: 'null', source: page.frame.contentWindow })
+        Object.defineProperty(e, 'userActivation', { value: { isActive } })
+        window.dispatchEvent(e)
+        await vi.advanceTimersByTimeAsync(1)
+      })
+    try {
+      // The press on the card that opened the page, and one in the page a moment later
+      window.dispatchEvent(new Event('pointerdown'))
+      page.frame.setAttribute('tabindex', '0')
+      page.frame.focus()
+      active = true
+      await asks('https://elsewhere.test/a', false)
+      expect(opened).toEqual([])
+      // And nobody is asked about one the browser says they did not press for
+      expect(document.querySelector('.toast')).toBeNull()
+      await asks('https://elsewhere.test/b', true)
+      expect(opened).toEqual(['https://elsewhere.test/b'])
+    } finally {
+      delete proto.userActivation
+    }
   })
 
   test('a small message that would write out as an enormous one is refused before it is written out', async () => {
@@ -1031,6 +1057,30 @@ describe('fullscreen, which a page asks the site for', () => {
       new MessageEvent('message', { data: { type: 'it:fullscreen', requestId: 'f-1', on: true }, origin: 'null', source: page.frame.contentWindow }),
     )
     expect(browser.asked).toEqual(['enter'])
+  })
+
+  test('where the browser says with the message that the click was in the page, a click on the site just before it holds nothing up, but fullscreen that was just left does', async () => {
+    const page = await connected()
+    const proto = MessageEvent.prototype as { userActivation?: unknown }
+    let isActive = false
+    Object.defineProperty(proto, 'userActivation', { configurable: true, get: () => ({ isActive }) })
+    try {
+      window.dispatchEvent(new Event('pointerdown'))
+      expect(page.ask({ type: 'it:fullscreen', requestId: 'f-1', on: true })).toEqual([])
+      isActive = true
+      expect(page.ask({ type: 'it:fullscreen', requestId: 'f-2', on: true })).toEqual(['enter'])
+      await act(() => tick())
+      page.ask({ type: 'it:fullscreen', requestId: 'f-3', on: false })
+      await act(() => tick())
+      // Left from the bar two seconds ago: the click the browser speaks of may be older than that
+      window.dispatchEvent(new Event('pointerdown'))
+      later += 2000
+      expect(page.ask({ type: 'it:fullscreen', requestId: 'f-4', on: true })).toEqual(['enter', 'leave'])
+      later += 3300
+      expect(page.ask({ type: 'it:fullscreen', requestId: 'f-5', on: true })).toEqual(['enter', 'leave', 'enter'])
+    } finally {
+      delete proto.userActivation
+    }
   })
 
   test('a page that asks again as soon as the person leaves fullscreen does not come back, and may leave whenever it likes', async () => {
@@ -2206,6 +2256,7 @@ describe('what is open or asked for a page, when the page changes hands or is ta
   })
 
   test('the live microphone opened after the document’s load ends at the next document to load, even one that answers as the page, which is told why', async () => {
+    const said = vi.spyOn(await import('./notifications'), 'say').mockImplementation(() => {})
     const { heard, ask, page } = await shownFor(FIRST, ['mic'])
     const { microphoneFor } = await import('./media')
     await page.loads()
@@ -2219,6 +2270,8 @@ describe('what is open or asked for a page, when the page changes hands or is ta
     expect(micStates(heard)).toEqual([{ type: 'it:microphone-state', microphone: 'mic-a', state: 'ended', why: 'replaced' }])
     expect(tracks.map((t) => t.stopped)).toEqual([true])
     expect(microphoneFor('page1')).toBeUndefined()
+    // The person, who did nothing to end it, is told once
+    expect(said.mock.calls).toEqual([['This page changed, so It closed the microphone. What it was recording may not be kept']])
     await piece()
     expect(sound(heard)).toHaveLength(1)
   })

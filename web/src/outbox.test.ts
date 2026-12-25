@@ -5,14 +5,18 @@ import { afterEach, beforeEach, describe, expect, type Mock, test, vi } from 'vi
 import { type ByteStore, kept as bytesKept, inMemory, keepBytesIn } from './kept'
 import { api, forgetAll, keepFor, learnClock, learnTakes, letGoElsewhere, readClocks } from './lib'
 import {
+  dismissMessage,
   drain,
   dropOld,
   givenUpFor,
   IN_FRONT_MS,
   message,
+  noteLost,
   onItsWay,
   outboxBelongsTo,
   outcomeOf,
+  pagesOpen,
+  pendingMessages,
   recoverLeftovers,
   refusedLately,
   type Sent,
@@ -1473,6 +1477,43 @@ describe('a click or typed message given up with nobody there to be told', () =>
     const told = backend([refuse('not_found')])
     await expect(submit(told.client, 'alice', 'page1', envelope('click-told-0001'))).rejects.toBeInstanceOf(ConvexError)
     expect(givenUpFor('alice')).toEqual({ clicks: 2, messages: 0 })
+  })
+
+  test('a typed message whose page is there no more is given up as a click is, and is kept for the page to offer it to be copied while that is open here', async () => {
+    outboxBelongsTo('alice', 'session-1')
+    pagesOpen.add('page1')
+    left('alice', 'session-1', 'typed-gone-0002', typed)
+    await drain(backend([refuse('not_found')]).client, 'alice')
+    expect([givenUpFor('alice'), pendingMessages('alice', 'page1').map((m) => m.text)]).toEqual([null, [TYPED_TEXT]])
+    dismissMessage('alice', 'page1', 'typed-gone-0002')
+    pagesOpen.delete('page1')
+    left('alice', 'session-1', 'typed-gone-0003', typed)
+    await drain(backend([refuse('not_found')]).client, 'alice')
+    expect([givenUpFor('alice'), stored()]).toEqual([{ clicks: 0, messages: 1 }, []])
+    // What was typed to a workspace is shown refused in the workspace, as before
+    left('alice', 'session-1', 'typed-gone-0004', { operation: { ...typed.operation, workspace: 'wabc' } })
+    await drain(backend([refuse('not_found')]).client, 'alice')
+    expect([givenUpFor('alice'), stored()]).toEqual([{ clicks: 0, messages: 1 }, ['it.outbox.alice.page1.typed-gone-0004']])
+  })
+
+  test('a typed message It is there for and does not take yet says why while it waits, and no more once it was taken', async () => {
+    outboxBelongsTo('alice', 'session-1')
+    const why = () => pendingMessages('alice', 'page1').map((m) => m.notYet)
+    left('alice', 'session-1', 'typed-waits-0001', typed)
+    await drain(backend([new ConvexError({ code: 'limit', message: 'Too many actions on this page are waiting for its agent.' })]).client, 'alice')
+    expect(why()).toEqual(['Too many actions on this page are waiting for its agent'])
+    // Trouble in It is said to be that, and never in the words of the backend's own client
+    await drain(backend([new Error('[CONVEX M(actions:message)] [Request ID: 0123] Server Error')]).client, 'alice')
+    expect(why()).toEqual(['Something went wrong in It'])
+    await drain(backend([{ actionId: 'a1' }]).client, 'alice')
+    expect(why()).toEqual([])
+  })
+
+  test('a click lost to trouble in It is said to have met that, in words for a person', () => {
+    noteLost('alice', 'page1', new Error('[CONVEX M(actions:submit)] [Request ID: 0123] Server Error\n  Called by client'))
+    expect(refusedLately('alice', 'page1')?.why).toBe('Something went wrong. Try again.')
+    noteLost('alice', 'page1', new Error('A stored value is at most 64 KB.'))
+    expect(refusedLately('alice', 'page1')?.why).toBe('A stored value is at most 64 KB.')
   })
 
   test('is said under no other pairing, nor once the browser is signed out, and brings back nothing', async () => {

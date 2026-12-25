@@ -109,7 +109,7 @@ describe('the script inside a page', () => {
     const ask = (origin: string, source: unknown, data: unknown) =>
       p.w.dispatchEvent(Object.assign(new p.w.Event('message'), { origin, source, data, ports: [] }))
     ask(APP, p.w.parent, { type: 'it:who', nonce: 'asked-1' })
-    expect(p.hellos.filter((m) => m.type === 'it:here')).toEqual([{ type: 'it:here', nonce: 'asked-1', doc: named }])
+    expect(p.hellos.filter((m) => m.type === 'it:here')).toEqual([{ type: 'it:here', nonce: 'asked-1', doc: named, acted: false }])
     // Asked from another window, or by the window above with something other than the site in it, it says nothing
     const elsewhere = new JSDOM('', { url: APP }).window
     ask(APP, elsewhere, { type: 'it:who', nonce: 'asked-2' })
@@ -2763,6 +2763,17 @@ describe('the microphone and the camera, on a site that does not open them for a
     await expect(atOnce(p.It.camera())).rejects.toThrow(RELOAD)
     await expect(atOnce(p.It.camera({ audio: true }))).rejects.toThrow(RELOAD)
     await expect(atOnce(p.It.microphone())).rejects.toThrow(RELOAD)
+    expect(askedOf(port)).toEqual([])
+  })
+
+  test('the small page of a call, which no site gives either, is told that, and not to reload It, which would change nothing', async () => {
+    const p = page()
+    const early = p.It.photo()
+    const port = p.answer(APP, p.w.parent, CHANNEL_VERSION, { call: true, opens: true })
+    const why = 'The small page of a call has no microphone and no camera. Use them on the page the call is for.'
+    await expect(atOnce(early)).rejects.toThrow(why)
+    await expect(atOnce(p.It.camera())).rejects.toThrow(why)
+    await expect(atOnce(p.It.microphone())).rejects.toThrow(why)
     expect(askedOf(port)).toEqual([])
   })
 

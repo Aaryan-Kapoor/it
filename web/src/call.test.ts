@@ -155,8 +155,61 @@ describe('the frame of a call', () => {
     expect(posted).toEqual([])
     expect(box().dataset.shown).toBe('false')
     const { said } = await greeted()
-    expect(said).toEqual({ type: 'it:port', v: 2, call: true })
+    // And that the site opens a mail link in it: left to the frame, one takes the small page's place with the browser's error page
+    expect(said).toEqual({ type: 'it:port', v: 2, call: true, opens: true })
     expect(box().dataset.shown).toBe('true')
+  })
+
+  test('says once that its small page has an error in it, as the bar says it of a page, and only while the call is in view', async () => {
+    const said = vi.spyOn(await import('./notifications'), 'say').mockImplementation(() => {})
+    await framed({ quiet: true })
+    const { port } = await greeted()
+    await send(port, { type: 'it:fault', message: 'Script error.' })
+    await send(port, { type: 'it:fault', message: 'total is not\n defined' })
+    expect(said).not.toHaveBeenCalled()
+    const { CallFrame } = await import('./call')
+    await act(async () => root.render(createElement(CallFrame, { call: CALL, title: CALL.sentence } as never)))
+    await send(port, { type: 'it:fault', message: 'another one' })
+    expect(said.mock.calls).toEqual([
+      ['This call has an error in its small page, so it may not send your answer. Tell your agent: total is not defined', 'error'],
+    ])
+    vi.restoreAllMocks()
+  })
+
+  test('opens a link its small page asks for as a page’s is opened, from its own window, once it has its channel and while it is in view, and only so many in a minute', async () => {
+    const opened: unknown[][] = []
+    vi.spyOn(window, 'open').mockImplementation((...given: unknown[]) => {
+      opened.push(given)
+      return null
+    })
+    const word = { isActive: true }
+    Object.defineProperty(navigator, 'userActivation', { value: word, configurable: true })
+    const proto = MessageEvent.prototype as { userActivation?: unknown }
+    Object.defineProperty(proto, 'userActivation', { configurable: true, get: () => null })
+    try {
+      await framed()
+      frame().focus()
+      const asks = (url: string, source: unknown = frame().contentWindow) =>
+        act(async () => {
+          const e = new MessageEvent('message', { data: { type: 'it:open', url }, origin: 'null', source: source as Window })
+          Object.defineProperty(e, 'userActivation', { value: { isActive: true } })
+          window.dispatchEvent(e)
+          await turn()
+        })
+      await asks('mailto:ana@example.com')
+      await greeted()
+      await asks('mailto:ana@example.com', window)
+      await asks('javascript:alert(1)')
+      expect(opened).toEqual([])
+      await asks('mailto:ana@example.com')
+      expect(opened).toEqual([['mailto:ana@example.com', '_blank', 'noopener,noreferrer']])
+      for (let n = 0; n < 20; n++) await asks(`tel:+1555000${n}`)
+      expect(opened).toHaveLength(12)
+    } finally {
+      delete proto.userActivation
+      delete (navigator as { userActivation?: unknown }).userActivation
+      vi.restoreAllMocks()
+    }
   })
 
   test('is as tall as its small page says, within the site’s own bounds, whatever the small page says', async () => {
@@ -491,10 +544,10 @@ describe('a call as it is shown', () => {
     const { CallCard, CALL_STILL_MS } = await import('./call')
     const { ON_ITS_WAY_MS } = await import('./workspace-words')
     const since = () => host.querySelector('.call-since')!.textContent
-    const draw = async () => {
+    const draw = async (call = CALL) => {
       host = document.body.appendChild(document.createElement('div'))
       root = createRoot(host)
-      await act(async () => root.render(createElement(CallCard, { call: CALL } as never)))
+      await act(async () => root.render(createElement(CallCard, { call } as never)))
       await arrived(() => frame() !== null)
     }
     const wait = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))))
@@ -510,7 +563,7 @@ describe('a call as it is shown', () => {
       await arrived(() => since() === 'Sent')
       act(() => root.unmount())
       host.remove()
-      await draw()
+      await draw({ ...CALL, id: 'call2' })
       await wait(CALL_STILL_MS + 50)
       await act(async () => host.querySelector<HTMLButtonElement>('.call-put-away')!.click())
       expect(since()).toBe('Put away')
@@ -522,6 +575,106 @@ describe('a call as it is shown', () => {
       silent = false
     }
   }, 15_000)
+})
+
+describe('an answer that was given', () => {
+  /** What was said over the screen, each with the label of what can be pressed with it, and that. */
+  let said: { words: string; label?: string; run?: () => void }[]
+  /** A browser that says only that the person has just acted somewhere in the tab, as Safari and Firefox do. */
+  const word = { isActive: true }
+  beforeEach(async () => {
+    said = []
+    vi.spyOn(await import('./notifications'), 'say').mockImplementation((words, _tone, action) => {
+      said.push({ words, ...(action ? { label: action.label, run: action.run } : {}) })
+    })
+    Object.defineProperty(navigator, 'userActivation', { value: word, configurable: true })
+  })
+  afterEach(() => {
+    delete (navigator as { userActivation?: unknown }).userActivation
+    vi.restoreAllMocks()
+  })
+  const head = () => host.querySelector('.call-since')?.textContent
+  /** The card of a call, just after a press on the site, with an answer pressed in its small page. */
+  async function pressed(props: Record<string, unknown> = {}) {
+    const { CallCard } = await import('./call')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(CallCard, { call: CALL, ...props } as never)))
+    await arrived(() => frame() !== null)
+    const { port } = await greeted()
+    window.dispatchEvent(new Event('pointerdown'))
+    frame().focus()
+    await send(port, action('delete'))
+    return CallCard
+  }
+
+  test('is on its way from the press on, while it is held until it is known whose press it was, and cannot be put away meanwhile', async () => {
+    await pressed()
+    expect(answers()).toEqual([])
+    expect(head()).toBe('Sending…')
+    expect(host.querySelector('.call-put-away')).toBeNull()
+  })
+
+  test.each([
+    ['goes on to another view', () => act(async () => root.render(null))],
+    ['closes the tab', () => act(async () => void window.dispatchEvent(new Event('pagehide')))],
+  ])(
+    'is sent at once where the person %s before that is known, as one that is not known to be theirs, and once',
+    async (_what, goes) => {
+      await pressed()
+      await goes()
+      await arrived(() => answers().length === 1)
+      expect(answers()[0]!.args.envelope).toMatchObject({ clientActionId: 'click-00000001', name: 'delete', attended: false })
+      await act(() => new Promise((r) => setTimeout(r, 5400)))
+      expect(answers()).toHaveLength(1)
+    },
+    15_000,
+  )
+
+  test('that the person went on from is said over the screen to have been sent, and in the head where the call is shown again', async () => {
+    const CallCard = await pressed()
+    await act(async () => root.render(null))
+    await arrived(() => said.length > 0)
+    expect(said).toEqual([{ words: 'Your answer was sent' }])
+    await act(async () => root.render(createElement(CallCard, { call: CALL } as never)))
+    expect(head()).toBe('Sent')
+  })
+
+  test('that It refuses is there to be sent again, with why, in the head of its call', async () => {
+    refuse = new ConvexError({ code: 'rate_limited', message: 'Too many answers at once. Try again in a moment.' })
+    word.isActive = false
+    await pressed()
+    word.isActive = true
+    // The browser said nobody had just acted: one the page may have made up by itself is said in the head alone
+    await arrived(() => host.querySelector('.call-refused') !== null)
+    await act(async () => root.render(null))
+    expect(said).toEqual([])
+    act(() => root.unmount())
+    host.remove()
+    const CallCard = await pressed()
+    await act(async () => root.render(null))
+    await arrived(() => said.length > 0)
+    expect(said).toMatchObject([{ words: 'Your answer was not sent: Too many answers at once. Try again in a moment.', label: 'Send again' }])
+    // Gone back to, the call says so itself, and sends the same answer again
+    await act(async () => root.render(createElement(CallCard, { call: CALL } as never)))
+    const line = () => host.querySelector('.call-refused')
+    expect(line()?.querySelector('span')?.textContent).toBe('Not sent: Too many answers at once. Try again in a moment.')
+    refuse = undefined
+    await act(async () => line()!.querySelector('button')!.click())
+    await arrived(() => head() === 'Sent')
+    expect(line()).toBeNull()
+    expect(answers().at(-1)!.args.envelope).toMatchObject({ clientActionId: 'click-00000001', name: 'delete', payload: '{}', attended: false })
+    expect(said).toHaveLength(1)
+  })
+
+  test('that cannot be sent at all is said not to be, in the head, with no way to send it again', async () => {
+    const CallCard = await pressed()
+    expect(CallCard).toBeDefined()
+    const { port } = await greeted('doc-2')
+    await send(port, action(MESSAGE, {}, 'click-00000002'))
+    expect(host.querySelector('.call-refused span')?.textContent).toMatch(/^Not sent: /)
+    expect(host.querySelector('.call-refused button')).toBeNull()
+  })
 })
 
 describe('putting a call away', () => {
@@ -601,6 +754,68 @@ describe('putting a call away', () => {
     putsAway = false
     await draw()
     expect(cross()).toBeNull()
+  })
+})
+
+describe('a call that ended from elsewhere', () => {
+  const CLOSED = { code: 'conflict', message: 'That call is no longer open.', closed: true }
+  /** A page with a call under its bar, and what is said over the screen. */
+  async function page() {
+    const { CallCard, CALL_OVER, useSeen } = await import('./call')
+    const { Toasts } = await import('./notifications')
+    const View = ({ call }: { call: never }) => {
+      useSeen(call, true)
+      return createElement('div', null, call && createElement(CallCard, { call } as never), createElement(Toasts))
+    }
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    const draw = (call: unknown) => act(async () => root.render(createElement(View, { call: call as never })))
+    await draw(CALL)
+    await arrived(() => frame() !== null)
+    return { draw, over: CALL_OVER, said: () => host.querySelector('.toast-text')?.textContent ?? null }
+  }
+
+  test('while the person was at its small page is said to have, with their answer not sent, and nothing is said where they were not, or ended it themselves', async () => {
+    const { draw, over, said } = await page()
+    await draw(null)
+    expect(said()).toBeNull()
+    await draw(CALL)
+    await arrived(() => frame() !== null)
+    // Answered here, it goes as it was asked to, though the keyboard is in it still
+    const { port } = await greeted()
+    frame().focus()
+    await send(port, action('delete'))
+    await draw(null)
+    expect(said()).toBeNull()
+    // Another, which its agent takes back for a third while the person is writing in it
+    await draw({ ...CALL, id: 'call2' })
+    await arrived(() => frame() !== null)
+    frame().focus()
+    await draw({ ...CALL, id: 'call3' })
+    expect(said()).toBe(over)
+  })
+
+  test('before an answer that waited for It was taken is said to have, though the call has gone from the screen, and not where that very answer ended it', async () => {
+    const { draw, over, said } = await page()
+    const { port } = await greeted()
+    frame().focus()
+    await send(port, action('delete'))
+    // What its small page sends after the answer that It took is refused, and is no answer lost
+    refuse = new ConvexError(CLOSED)
+    await send(port, action('delete', {}, 'click-00000002'))
+    expect([answers().length, said()]).toEqual([2, null])
+    await draw({ ...CALL, id: 'call2' })
+    await act(turn)
+    await arrived(() => frame() !== null)
+    const second = await greeted('doc-2')
+    frame().focus()
+    online = false
+    await send(second.port, action('delete', {}, 'click-00000003'))
+    await draw(null)
+    expect(said()).toBeNull()
+    await act(async () => through?.())
+    await arrived(() => said() !== null)
+    expect(said()).toBe(over)
   })
 })
 

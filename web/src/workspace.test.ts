@@ -261,7 +261,8 @@ describe('the steps of a start', () => {
     expect(stepsOf({ ...waiting, facts: { ...FACTS, start: 'pending', ahead: 2 } }, 'waiting', NOW)[0]!.text).toBe('Waiting for studio to take the start')
     expect(stepsOf({ ...waiting, facts: { ...FACTS, start: 'pending', ahead: 3 } }, 'waiting', NOW)[0]).toEqual({
       kind: 'wait',
-      text: 'Waiting for studio, which starts three agents at a time and has three on their first turn. This one begins when one of them ends',
+      text: 'Waiting for studio, which starts three agents at a time. This one begins as soon as there is room for it',
+      others: true,
       since: NOW - 5000,
     })
     expect(seatLine({ ...waiting, facts: { ...FACTS, start: 'pending', ahead: 3 } }, 'waiting', NOW).text).toBe(
@@ -359,6 +360,9 @@ describe('why a start failed', () => {
     expect(typingStartsAgain({ bound: false }, 'failed')).toBe(true)
     expect(typingStartsAgain({ bound: true }, 'failed')).toBe(false)
     expect(typingStartsAgain({ bound: false }, 'working')).toBe(false)
+    // One stopped before it began has no conversation either, and one stopped at work goes on with its own
+    expect(typingStartsAgain({ bound: false }, 'stopped')).toBe(true)
+    expect(typingStartsAgain({ bound: true }, 'stopped')).toBe(false)
     expect(promptAgain('Make a dashboard', '  use the June file too ')).toBe('Make a dashboard\n\nuse the June file too')
   })
 })
@@ -372,6 +376,55 @@ describe('where what the person typed has got to', () => {
     expect(deliveryOf(null, ws(), 'working', NOW, NOW)).toBeUndefined()
     expect(deliverySaid({ is: 'dropped' }, 'Claude Code')).toBe('Not given to Claude Code: you stopped it first')
     expect(deliverySaid({ is: 'dropped' }, null)).toBe('Not given to your agent: you stopped it first')
+  })
+
+  test('one that a stop took can be sent again, until it was, or its agent has said something since', () => {
+    const said = (id: string, who: 'person' | 'agent', text: string, more = {}) => ({
+      id,
+      who,
+      text,
+      at: NOW,
+      actionId: id,
+      fate: null,
+      handedAt: null,
+      answers: null,
+      ...more,
+    })
+    const dropped = { fate: 'dropped' as const }
+    const w = ws()
+    const again = (...more: Workspace['messages']) =>
+      conversationOf({ ...w, messages: [...w.messages, ...more] }, [], 'stopped', NOW, true).flatMap((m) => (m.again ? [m.text] : []))
+    const pounds = said('a', 'person', 'Prices in pounds', dropped)
+    const two = said('b', 'person', 'And two columns', dropped)
+    expect(again(pounds, two)).toEqual(['Prices in pounds', 'And two columns'])
+    expect(again(pounds, two, said('c', 'person', 'Prices in pounds', { fate: 'waiting' }))).toEqual(['And two columns'])
+    expect(again(pounds, two, said('d', 'agent', 'Here it is'))).toEqual([])
+    // So can one that waits for an agent that failed or was stopped before it had a conversation: it would wait for ever
+    const held = conversationOf({ ...w, bound: false, messages: [...w.messages, { ...pounds, fate: 'held' }] }, [], 'stopped', NOW, true)[1]!
+    expect([deliverySaid(held.delivery!, 'Codex'), held.again]).toEqual(['Not given to Codex: it never began', true])
+    // Its files are in this browser no more, and an answer was to a call that the stop ended
+    expect(again({ ...pounds, files: [{ name: 'a.png', type: 'image/png', size: 9 }] }, { ...two, answers: { call: 'c1', sentence: 'Which?' } })).toEqual([])
+  })
+
+  test('one that waits while its machine is off names the machine, as the bar over a page does, and not one that was removed', () => {
+    const typed = {
+      id: 'm1',
+      who: 'person' as const,
+      text: 'And a chart',
+      at: NOW - 60_000,
+      actionId: 'a1',
+      fate: 'waiting' as const,
+      handedAt: null,
+      answers: null,
+    }
+    const said = (over: Partial<Workspace>) => {
+      const w = ws(over)
+      return deliverySaid(conversationOf({ ...w, messages: [...w.messages, typed] }, [], 'idle', NOW, true)[1]!.delivery!, 'Codex')
+    }
+    expect(said({ machineSeenAt: null })).toBe('Waits until studio is on')
+    expect(said({ machineSeenAt: NOW - 200_000 })).toBe('Waits until studio is on')
+    expect(said({ machineSeenAt: null, machineGone: true })).toBe('Waits until Codex can listen')
+    expect(said({})).toBe('Waits until Codex can listen')
   })
 
   test('one offered to a conversation that is not running waits until the agent can listen, after a moment', () => {
@@ -399,6 +452,11 @@ describe('where what the person typed has got to', () => {
     )
     expect(said[0]!.first).toBe(true)
     expect(said.slice(1).map((m) => m.delivery)).toEqual([{ is: 'sending' }, { is: 'saved' }, { is: 'refused', why: 'A message is at most 4000 characters.' }])
+    // One that It was there for and did not take is said to wait for that, and for It only while it is away
+    const full = { id: 'x', text: 'one', at: NOW - 5000, sending: true, notYet: 'Too many actions on this page are waiting for its agent' }
+    const waits = (connected: boolean) => conversationOf(ws(), [full], 'working', NOW, connected)[1]!.delivery!
+    expect(deliverySaid(waits(true), 'Codex')).toBe('Not sent yet. Too many actions on this page are waiting for its agent. It goes by itself once it can')
+    expect(waits(false)).toEqual({ is: 'saved' })
     // Without a connection, nothing is said to be on its way, and nor is one that has not been taken after a few seconds
     expect(conversationOf(ws(), [{ id: 'x', text: 'one', at: NOW - 5000, sending: true }], 'working', NOW, true)[1]!.delivery).toEqual({ is: 'saved' })
     expect(conversationOf(ws(), [{ id: 'x', text: 'one', at: NOW, sending: true }], 'working', NOW, false)[1]!.delivery).toEqual({ is: 'saved' })
@@ -581,6 +639,7 @@ describe('one answer, one place', () => {
     ])
     // On a phone, where the name needs the room, the bar has none of those buttons and the menu has them all
     expect(menuFor(ws({ face }), allowedFor('owner'), can, { title: true })[0]).toEqual(['all', 'show', 'fullscreen', 'link', 'terminal', 'lock'])
+    // Nor is the name there while the bar has much to say, so that the menu renames it as well
     expect(menuFor(ws({ face }), allowedFor('owner'), can).flat()).toContain('rename')
     // Pinning is offered only where the backend pins
     expect(menuFor(ws({ face }), allowedFor('owner'), { ...can, pin: false }).flat()).not.toContain('pin')
@@ -654,5 +713,34 @@ describe('the composer opened filled in', () => {
     expect(isStartFill({ prompt: 3 })).toBe(false)
     history.replaceState({ itStart: { prompt: 7 } }, '', '/')
     expect(takeStartFill()).toBeNull()
+  })
+})
+
+describe('a name given to a workspace', () => {
+  test('is given with the one it is given over: the one the person saw, or the one they gave a moment before that It has not answered yet', async () => {
+    const { giveName } = await import('./workspace-data')
+    const { learnTakes } = await import('./lib')
+    const { TAKES } = await import('@it/protocol')
+    const asked: unknown[] = []
+    let answer = () => {}
+    const rename = (args: unknown) => {
+      asked.push(args)
+      return new Promise<void>((r) => (answer = r))
+    }
+    // An older backend refuses the whole call for what it does not take
+    learnTakes([])
+    giveName(rename, 'w1', 'Rivers', 'Water')
+    learnTakes([TAKES.renameOver])
+    giveName(rename, 'w1', 'Rivers of Europe', 'Water')
+    giveName(rename, 'w2', 'Hills', 'Land')
+    answer()
+    await new Promise((r) => setTimeout(r, 0))
+    giveName(rename, 'w2', 'Mountains', 'Hills')
+    expect(asked).toEqual([
+      { key: 'w1', title: 'Rivers' },
+      { key: 'w1', title: 'Rivers of Europe', over: 'Rivers' },
+      { key: 'w2', title: 'Hills', over: 'Land' },
+      { key: 'w2', title: 'Mountains', over: 'Hills' },
+    ])
   })
 })

@@ -219,6 +219,8 @@ describe('what the person is shown', () => {
     await start()
     await press('Make this browser a screen of It')
     expect(host.querySelector('.offer')).toBeNull()
-    expect(host.querySelector('[role="alert"]')!.textContent).toBe('That code is wrong, has already been used, or has run out. Get a new one and try again.')
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(
+      'That code is wrong, has already been used, or has run out. Get a new one where it came from, and try again.',
+    )
   })
 })

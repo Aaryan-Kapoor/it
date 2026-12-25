@@ -72,6 +72,8 @@ export interface PopProps {
   label: string
   /** The id of what it says of itself, which a reader of the screen hears with its name. */
   describedBy?: string
+  /** Whether it holds more than rows to choose, as a field to type in: a menu holds rows alone, and to a screen reader this is a dialog with its rows as one choice in it. */
+  dialog?: boolean
   className?: string
   /** Told when it closes, and whether the keyboard should go back to where it came from. */
   onClose: (refocus: boolean) => void
@@ -100,7 +102,10 @@ function carries(box: Node, el: HTMLElement): boolean {
   return at === box || box === document
 }
 
-export function Pop({ anchor, below, right, label, describedBy, className = '', onClose, onKey, children }: PopProps) {
+/** The id of the one that is open, by which the composer, whose own it is to a screen reader, names it: it is drawn outside the composer. */
+export const POP_ID = 'pop-open'
+
+export function Pop({ anchor, below, right, label, describedBy, dialog, className = '', onClose, onKey, children }: PopProps) {
   const phone = usePhone()
   const box = useRef<HTMLDivElement>(null)
   /** Whether a field of a sheet is being typed in, which gives the sheet the whole height. */
@@ -246,10 +251,13 @@ export function Pop({ anchor, below, right, label, describedBy, className = '', 
           }}
         />
       )}
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: it is a menu or a dialog, whose keys are its own */}
+      {/* biome-ignore lint/a11y/useAriaPropsSupportedByRole: each of the two takes a name */}
       <div
         ref={box}
         className={`pop ${phone ? 'pop--sheet' : ''} ${className}`}
-        role="menu"
+        id={POP_ID}
+        role={dialog ? 'dialog' : 'menu'}
         aria-label={label}
         aria-describedby={describedBy}
         tabIndex={-1}
@@ -286,7 +294,7 @@ export interface PopRow {
 }
 
 /** The rows of a menu, each with its check where they are a choice among themselves. */
-export function PopRows({ rows }: { rows: readonly PopRow[] }) {
+export function PopRows({ rows, inDialog }: { rows: readonly PopRow[]; inDialog?: boolean }) {
   const choice = rows.some((r) => r.chosen !== undefined)
   return (
     <>
@@ -314,7 +322,8 @@ export function PopRows({ rows }: { rows: readonly PopRow[] }) {
           </span>
         )
         return choice ? (
-          <button key={r.key} {...common} role="menuitemradio" aria-checked={r.chosen === true}>
+          // biome-ignore lint/a11y/useAriaPropsSupportedByRole: each of the two roles says whether it is chosen
+          <button key={r.key} {...common} role={inDialog ? 'radio' : 'menuitemradio'} aria-checked={r.chosen === true}>
             {r.glyph ? <Glyph name={r.glyph} size={16} className="pop-glyph" /> : tick}
             {inner}
             {r.glyph && tick}
