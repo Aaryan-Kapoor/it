@@ -33,7 +33,9 @@ const keeps = (() => {
   }
   return true
 })()
-if (keeps) {
+// Said by public/first.js, which stands in place of the site
+const tooOld = !!document.querySelector('#first p')
+if (keeps && !tooOld) {
   // What was done on a page too long ago to be sent is not kept, whoever is paired here now
   try {
     dropOld()
@@ -43,7 +45,8 @@ if (keeps) {
   void begin()
 }
 
-createRoot(document.getElementById('root')!, { onCaughtError: caught }).render(
+const root = tooOld ? undefined : createRoot(document.getElementById('root')!, { onCaughtError: caught })
+root?.render(
   !keeps ? (
     <main className="splash" role="alert">
       <p>

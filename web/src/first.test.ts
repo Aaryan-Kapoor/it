@@ -53,6 +53,20 @@ test('one that knows no modules, which passes the script by in silence, is told 
   expect(words()).toMatch(/^This browser is too old for It/)
 })
 
+test('one that reads the site’s script and has not what the site asks It with is told at once, and the site does not begin over the words', async () => {
+  const timeout = AbortSignal.timeout
+  try {
+    ;(AbortSignal as { timeout?: unknown }).timeout = undefined
+    run()
+    expect(words()).toMatch(/^This browser is too old for It/)
+    await import('./main')
+    await new Promise((done) => setTimeout(done, 50))
+    expect(words()).toMatch(/^This browser is too old for It/)
+  } finally {
+    AbortSignal.timeout = timeout
+  }
+})
+
 test('nothing is said once the site has begun, whatever fails then', () => {
   run()
   document.getElementById('root')!.innerHTML = '<main class="splash"></main>'
