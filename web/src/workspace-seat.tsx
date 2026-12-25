@@ -55,6 +55,7 @@ import {
   beforeKept,
   clockOf,
   deliverySaid,
+  doingNow,
   finishedSaid,
   foldedSteps,
   folderSaid,
@@ -403,8 +404,12 @@ function SeatCapsule(p: SeatProps & Closed) {
   const kept = keptCall(p)
   const unsent = useUnsent(p)
   // A call's sentence is said once: in the head over its small page where it has one, where it is kept once it is seen, and here where it is neither
-  // What it says while it works comes out in place of what it does, for as long as it comes out beside the button on a phone: the line is its own again after that
-  const says = p.w.call && (p.w.call.framed || kept) ? 'Needs you' : kind === 'working' && p.words.out ? p.words.out : line.text
+  // What it says while it works comes out in place of what it does, for as long as it comes out beside the button on a phone: the line is its own again after that.
+  // What it had said before the person came, and has gone on from since, is not what it does now
+  const saidAt = p.w.said?.at ?? 0
+  const before = useRef(saidAt).current
+  const comes = saidAt > before || saidAt >= (doingNow(p.w)?.at ?? 0)
+  const says = p.w.call && (p.w.call.framed || kept) ? 'Needs you' : kind === 'working' && comes && p.words.out ? p.words.out : line.text
   return (
     <section
       ref={p.box}

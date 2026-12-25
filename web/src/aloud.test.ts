@@ -155,6 +155,15 @@ test('each thing an agent does is read aloud once, and in the same words before 
   }
 })
 
+test('what an agent had said before the person came, and has gone on from since, is not shown in the closed seat as what it does now', async () => {
+  const shown = () => host.querySelector('.ws-cap-line')!.textContent
+  backend['artifacts:get'] = PAGE
+  await has({ face: FACE, said: { text: 'I will compare them.', at: NOW - 3000 }, doing: { text: 'Checking train times', at: NOW - 1000 } })
+  expect(shown()).toBe('Checking train times')
+  await has({ said: { text: 'Both are sold out.', at: Date.now() } })
+  expect(shown()).toBe('Both are sold out.')
+})
+
 test('what an agent says while it works is shown in the closed seat as it comes, and then what it does again; a line from the turn before is not said of this one', async () => {
   const shown = () => host.querySelector('.ws-cap-line')!.textContent
   backend['artifacts:get'] = PAGE

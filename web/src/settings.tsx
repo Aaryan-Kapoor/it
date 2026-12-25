@@ -538,7 +538,7 @@ function AddDisplay({ onClose, displays = [] }: { onClose: () => void; displays?
             </>
           )}
           <div className="pair-code">
-            <Copyable text={spaced(of.code)} about="The code" />
+            <Copyable text={spaced(of.code)} title="The code" />
           </div>
           {/* "Add your phone" on the first screen leads here, and a phone is where someone would want to start an agent.
               Without --no-open the link is opened on that machine, which uses its code up there, and is one only that machine can open */}

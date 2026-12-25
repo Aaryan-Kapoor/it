@@ -468,9 +468,9 @@
   color: var(--danger);
 }
 /* Its words are drawn where the row has room for them beside a model's. Where it has not, its picture
-   stands for them, and they are there to be read aloud */
+   stands for them, and they are there to be read aloud. In Settings, whose row wraps, it has no picture and keeps them */
 @media (max-width: 540px) {
-  .cp-asks > span {
+  .cp .cp-asks > span {
     position: absolute;
     width: 1px;
     height: 1px;

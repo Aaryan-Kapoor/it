@@ -4984,6 +4984,7 @@ form.row-main {
   font-size: clamp(14px, 4vw, 20px);
   font-weight: 500;
   letter-spacing: 0.06em;
+  white-space: nowrap;
 }
 .pair-other {
   display: flex;
