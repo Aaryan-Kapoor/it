@@ -3031,8 +3031,9 @@ input.card-title::selection {
   background: var(--wait);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--wait) 24%, transparent);
 }
+/* As wide as its words, so that a short one that runs from right to left stands beside its dot too */
 .call-sentence {
-  flex: 1;
+  margin-right: auto;
   min-width: 0;
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -3099,7 +3100,7 @@ input.card-title::selection {
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .call-seen span {
-  flex: 1;
+  margin-right: auto;
   min-width: 0;
   overflow-wrap: anywhere;
 }

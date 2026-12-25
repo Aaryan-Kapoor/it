@@ -8,7 +8,20 @@ import { LIMITS, TAKES } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
-import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, giveBack, type Picked, tooLongSaid, useAttach, useDraft, useDropped } from './attach'
+import {
+  AttachButton,
+  changeDraft,
+  DropHint,
+  FileChips,
+  FilesSent,
+  filesSaid,
+  giveBack,
+  type Picked,
+  tooLongSaid,
+  useAttach,
+  useDraft,
+  useDropped,
+} from './attach'
 import { askTillAnswered } from './backend'
 import { type Call, CallCard, ForWhat, SeenCall } from './call'
 import { FIND_PAGE } from './finder'
@@ -18,6 +31,7 @@ import { ago, api, displayKey, FIND_KEY, type Id, NOT_YET_REVOKED, refusal, serv
 import { useMenu } from './menu'
 import { copyAndSay, copyLink, orWaits, say } from './notifications'
 import { SheetHandle } from './pop'
+import { theirs } from './theirs'
 import {
   type Allowed,
   clockOf,
@@ -188,12 +202,12 @@ export function Who({ w, tone, size = 16 }: { w: Pick<Workspace, 'harness' | 'vi
   )
 }
 
-/** A line of the agent's that changes in place: each new one comes in as a new element, so that it moves in. */
+/** A line of the agent's that changes in place: each new one comes in as a new element, so that it moves in. It runs its own way, and is cut at its own end. */
 export function Line({ text, className }: { text: string; className?: string }) {
   return (
-    <span key={text} className={`ws-line-in ${className ?? ''}`}>
+    <bdi key={text} className={`ws-line-in ${className ?? ''}`}>
       {text}
-    </span>
+    </bdi>
   )
 }
 
@@ -342,10 +356,15 @@ function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonE
       <div className="ws-cap">
         <Who w={p.w} tone={p.tone} />
         {/* What is cut short here is whole in its title, as in the bar */}
-        <span className="ws-cap-line" role="status" aria-live="polite" title={[says, line.after].filter(Boolean).join(' · ')}>
+        <span className="ws-cap-line one-line" role="status" aria-live="polite" title={[says, line.after ?? ''].filter(Boolean).map(theirs).join(' · ')}>
           <Line text={says} className="ws-cap-main" />
           <ForWhat call={says === line.text ? null : p.w.call} />
-          {line.after && <small> · {line.after}</small>}
+          {line.after && (
+            <small className="one-line">
+              {' · '}
+              <bdi>{line.after}</bdi>
+            </small>
+          )}
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}
         {p.working && p.allowed.stop && (
@@ -487,7 +506,7 @@ function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
   const words = framed || sentence ? null : p.words.out
   const unsent = useUnsent(p)
   const aside = typing && !framed
-  const said = [line.text, line.after].filter(Boolean).join(' · ')
+  const said = [line.text, line.after ?? ''].filter(Boolean).map(theirs).join(' · ')
   const describedBy = `ws-rest-said-${w.key}`
   const state = line.kind === 'call' ? 'needs' : line.kind === 'working' ? 'working' : line.kind === 'failed' ? 'failed' : null
   return (
@@ -503,7 +522,7 @@ function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
       {framed && <CallCard call={framed} shows={p.allowed.answer} most={Math.round(Math.min(360, innerHeight * 0.4))} className="ws-cap-call" />}
       {/* What the agent is doing and says is said aloud as it changes, as the capsule says it, and how it stands is what the button is described by */}
       <span className="sr-only" id={describedBy} role="status" aria-live="polite">
-        {framed ? `Needs you. ${framed.sentence}` : said}
+        {framed ? `Needs you. ${theirs(framed.sentence)}` : said}
       </span>
       {!aside && (
         <div className="ws-rest">
@@ -635,7 +654,7 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
   useNewest(body, p.conversation)
   const mode = modeLabel(w.harness, w.mode)
   return (
-    <section ref={p.box} className="ws-seat ws-seat--open" aria-label={`${p.app}, in ${w.title}`} {...shielded(p.settling)}>
+    <section ref={p.box} className="ws-seat ws-seat--open" aria-label={`${p.app}, in ${theirs(w.title)}`} {...shielded(p.settling)}>
       <Shield on={p.settling} />
       <div className="ws-panel">
         {p.sheet && <SheetHandle onClose={() => p.onOpen(false)} />}
@@ -660,7 +679,7 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
           {!w.call && p.seenCall && <SeenCall call={p.seenCall} onPutAway={p.onPutAway} />}
           {line.kind === 'failed' && p.allowed.retry && p.onRetry && (
             <div className="ws-p-fail">
-              <span>
+              <span dir="auto">
                 {line.text}
                 {line.after && ` · ${line.after}`}
               </span>
@@ -736,7 +755,7 @@ function StateStrip(p: SeatProps & { app: string }) {
     return (
       <div className="ws-p-state is-failed">
         <span className="ws-sdot" data-s="failed" />
-        <span className="ws-p-state-t">
+        <span className="ws-p-state-t" dir="auto" title={[line.text, line.after].filter(Boolean).join(' · ')}>
           {line.text}
           {line.after && (
             <>
@@ -752,7 +771,7 @@ function StateStrip(p: SeatProps & { app: string }) {
     return (
       <div className="ws-p-state">
         <span className="ws-sdot" data-s={p.tone} />
-        <span className="ws-p-state-t">
+        <span className="ws-p-state-t" dir="auto" title={[line.text, line.after].filter(Boolean).join(' · ')}>
           {line.text} · <small>{line.after}</small>
         </span>
         {p.working && p.allowed.stop && (
@@ -854,20 +873,25 @@ function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings
         <div key={m.id} className="ws-m-you" dir="auto">
           {m.text}
           <FilesSent files={m.files} className="ws-m-files" />
+          {/* The site's own words in a bubble that may run from right to left keep their own way too */}
           <small>
-            {timeOf(m.at)}
-            {m.delivery && (
-              <span className={`ws-delivery is-${m.delivery.is}`}>
-                {' · '}
-                {deliverySaid(m.delivery, app)}
-              </span>
-            )}
+            <bdi>
+              {timeOf(m.at)}
+              {m.delivery && (
+                <span className={`ws-delivery is-${m.delivery.is}`}>
+                  {' · '}
+                  {deliverySaid(m.delivery, app)}
+                </span>
+              )}
+            </bdi>
           </small>
         </div>
       ) : (
         <div key={m.id} className="ws-m-agent" dir="auto">
           {m.text}
-          <small>{timeOf(m.at)}</small>
+          <small>
+            <bdi>{timeOf(m.at)}</bdi>
+          </small>
         </div>
       ),
     )
@@ -886,7 +910,7 @@ function Steps({ lines }: { lines: Doing[] }) {
       {lines.map((l) => (
         <div key={`${l.at}:${l.text}`}>
           {I.check(10)}
-          <span>{l.text}</span>
+          <span dir="auto">{l.text}</span>
         </div>
       ))}
     </details>
@@ -1030,7 +1054,9 @@ export function TypeBox({
       {takesFiles && <DropHint shown={dropping} text={`Drop to send with what you type to ${app}`} />}
       {failed && !compact && (
         <div className="ws-box-failed" role="alert">
-          <span>Not sent: “{failed.text.trim() || `${failed.files.length} ${failed.files.length === 1 ? 'file' : 'files'}`}”</span>
+          <span className="one-line" title={failed.text.trim() || undefined}>
+            Not sent: “<bdi>{failed.text.trim() || filesSaid(failed.files.length)}</bdi>”
+          </span>
           <button
             type="button"
             className="ws-box-again"
@@ -1164,9 +1190,9 @@ export function Title({
     )
   // A long name is cut short in the bar, and is whole in its title
   return (
-    <h1 className="page-title page-nav-title" title={allowed.rename ? undefined : w.title}>
+    <h1 className="page-title page-nav-title" dir="auto" title={allowed.rename ? undefined : w.title}>
       {allowed.rename ? (
-        <button ref={name} type="button" className="ws-title-btn" title={`${w.title}. Rename`} onClick={() => setRenaming(true)}>
+        <button ref={name} type="button" className="ws-title-btn" title={`${theirs(w.title)}. Rename`} onClick={() => setRenaming(true)}>
           {w.title}
         </button>
       ) : (
@@ -1203,6 +1229,7 @@ export function Rename({ title, onDone }: { title: string; onDone: (title: strin
       ref={field}
       className="ws-rename"
       aria-label="The workspace’s name"
+      dir="auto"
       // biome-ignore lint/a11y/noAutofocus: it opens because the person asked to rename, and is where they type
       autoFocus
       value={text}
@@ -1392,31 +1419,42 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                         done()
                         if (!m.w.face) return
                         void orWaits(showOn({ displayId: d.id as Id<'displays'>, slug: m.w.face.slug })).then(
-                          () => say(awake ? `“${m.w.title}” is on ${d.name}.` : `“${m.w.title}” shows on ${d.name} the next time it wakes.`),
+                          () =>
+                            say(
+                              awake
+                                ? `“${theirs(m.w.title)}” is on ${theirs(d.name)}.`
+                                : `“${theirs(m.w.title)}” shows on ${theirs(d.name)} the next time it wakes.`,
+                            ),
                           (err) =>
                             say(
-                              refusal(err).code === 'conflict' ? `${d.name} is locked to another page. Unlock it under Displays.` : refusal(err).message,
+                              refusal(err).code === 'conflict'
+                                ? `${theirs(d.name)} is locked to another page. Unlock it under Displays.`
+                                : refusal(err).message,
                               'error',
                             ),
                         )
                       }}
                     >
                       <span className="ws-scr-mini" data-kind={d.kind ?? 'computer'} data-awake={awake || undefined}>
-                        {shows && <span className="ws-scr-shows">{shows.title}</span>}
+                        {shows && (
+                          <span className="ws-scr-shows" dir="auto">
+                            {shows.title}
+                          </span>
+                        )}
                       </span>
                       <span>
-                        <b>{d.name}</b>
+                        <b dir="auto">{d.name}</b>
                         <small>
                           {here
                             ? 'Showing it now'
                             : d.lockedTo
-                              ? `Locked to “${d.lockedTo.title}”; unlock it under Displays`
+                              ? `Locked to “${theirs(d.lockedTo.title)}”; unlock it under Displays`
                               : !awake
                                 ? 'Asleep; it shows the next time it wakes'
                                 : d.shows
-                                  ? `Showing “${d.shows.title}”`
+                                  ? `Showing “${theirs(d.shows.title)}”`
                                   : d.asked
-                                    ? `Shows “${d.asked.title}” when it opens It`
+                                    ? `Shows “${theirs(d.asked.title)}” when it opens It`
                                     : 'Showing nothing'}
                         </small>
                       </span>
@@ -1466,14 +1504,14 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                       <span>Copy the command</span>
                     </button>
                     <p className="ws-term-note">
-                      Run it in a terminal on {m.w.machine.name ?? 'its machine'}. The conversation goes on there, and this workspace keeps showing what it
-                      says.
+                      Run it in a terminal on <bdi>{m.w.machine.name ?? 'its machine'}</bdi>. The conversation goes on there, and this workspace keeps showing
+                      what it says.
                     </p>
                   </>
                 ) : (
                   <p className="ws-term-note">
                     {m.w.via === 't3'
-                      ? `A T3 Code thread holds this conversation. Open the thread in T3 Code on ${m.w.machine.name ?? 'its machine'} to go on with it there.`
+                      ? `A T3 Code thread holds this conversation. Open the thread in T3 Code on ${theirs(m.w.machine.name ?? 'its machine')} to go on with it there.`
                       : `${app} has not begun its conversation yet, so there is nothing to continue. Once it has, its command is here.`}
                   </p>
                 )}

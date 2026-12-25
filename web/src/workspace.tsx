@@ -51,6 +51,7 @@ import { MediaAllowed, MediaBar } from './recording'
 import { useSeat } from './seat'
 import { useSession } from './session'
 import type { MachineRow } from './start-data'
+import { theirs } from './theirs'
 import { used } from './used'
 import {
   type Again,
@@ -402,7 +403,9 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
         <header ref={barEdge} className="page-bar page-nav">
           <BarWay />
           <div className="page-nav-titlewrap">
-            <h1 className="page-title page-nav-title">{listed?.find((x) => x.key === wkey)?.title}</h1>
+            <h1 className="page-title page-nav-title" dir="auto" title={listed?.find((x) => x.key === wkey)?.title}>
+              {listed?.find((x) => x.key === wkey)?.title}
+            </h1>
           </div>
         </header>
         <div key="ws" className="ws" ref={root}>
@@ -885,12 +888,16 @@ function Forming(p: FormingProps) {
                       d === current ? (
                         <div key={d.at} className="ws-doing-now" role="status" aria-live="polite">
                           <i />
-                          <span className="ws-shimmer">{d.text}</span>
+                          <span className="ws-shimmer">
+                            <bdi>{d.text}</bdi>
+                          </span>
                         </div>
                       ) : (
                         <div key={`${d.at}:${d.text}`} className="ws-doing-past">
                           {I.check()}
-                          <span>{d.text}</span>
+                          <span>
+                            <bdi>{d.text}</bdi>
+                          </span>
                         </div>
                       ),
                     )}
@@ -912,7 +919,7 @@ function Forming(p: FormingProps) {
               )}
               {/* What it says is said aloud as it comes, with its name, as a page says it */}
               <span className="sr-only" role="status">
-                {lastWords ? `${app}: ${lastWords.text}` : ''}
+                {lastWords ? `${app}: ${theirs(lastWords.text)}` : ''}
               </span>
               {w.call && <CallCard call={w.call} shows={p.allowed.answer} className="ws-q" />}
               {!w.call && p.seenCall && <SeenCall call={p.seenCall} onPutAway={p.onPutAway} />}
@@ -966,7 +973,7 @@ function Forming(p: FormingProps) {
         <div className="ws-dock ws-dock--screen">
           <div className="ws-dock-screen">
             <Who w={w} tone={tone} />
-            <span>{w.doing && working ? w.doing.text : `${app} ${stateWord(status, waits, true, p.failed, held)}`}</span>
+            <span dir="auto">{w.doing && working ? w.doing.text : `${app} ${stateWord(status, waits, true, p.failed, held)}`}</span>
           </div>
         </div>
       )}
@@ -995,7 +1002,7 @@ export function OpensOn({ w }: { w: Workspace }) {
   const pick = (id: string | null) => {
     shut()
     void orWaits(choose({ key: w.key, displayId: id as Id<'displays'> | null, expectedSession: thisSession() })).then(
-      () => say(id ? `It opens on ${others.find((d) => d.id === id)?.name ?? 'that screen'} as well, once its page is ready.` : 'It opens here only.'),
+      () => say(id ? `It opens on ${theirs(others.find((d) => d.id === id)?.name ?? 'that screen')} as well, once its page is ready.` : 'It opens here only.'),
       (err) => {
         const r = refusal(err) as ReturnType<typeof refusal> & { locked?: unknown; notPaired?: unknown }
         say(r.locked ? 'That screen is locked to another page. Unlock it under Displays.' : r.message, 'error')
@@ -1006,7 +1013,7 @@ export function OpensOn({ w }: { w: Workspace }) {
     <span className="ws-opens">
       {chosen && (
         <>
-          It opens on <b>{chosen.name}</b> as well.{' '}
+          It opens on <b dir="auto">{chosen.name}</b> as well.{' '}
         </>
       )}
       <button type="button" className="ws-opens-b" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>
@@ -1027,12 +1034,12 @@ export function OpensOn({ w }: { w: Workspace }) {
               key={d.id}
               className="ws-mi"
               disabled={Boolean(d.lockedTo)}
-              title={d.lockedTo ? `Locked to “${d.lockedTo.title}”. Unlock it under Displays.` : undefined}
+              title={d.lockedTo ? `Locked to “${theirs(d.lockedTo.title)}”. Unlock it under Displays.` : undefined}
               onClick={() => pick(d.id)}
             >
               {I.screen()}
               <span>
-                {d.name}
+                <bdi>{d.name}</bdi>
                 {d.lockedTo ? <small> · locked</small> : d.awakeUntil === null || d.awakeUntil < serverNow() ? <small> · asleep</small> : null}
               </span>
               <span className="ws-mi-k">{chosen?.id === d.id ? I.check() : null}</span>

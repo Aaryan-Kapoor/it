@@ -12,6 +12,7 @@ import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from '.
 import { useDialogKeys } from './overlay'
 import { NOT_SECURE, notSecure } from './push'
 import { Quietly } from './quietly'
+import { theirs } from './theirs'
 import { ON_ITS_WAY_MS } from './workspace-words'
 
 interface Note {
@@ -152,13 +153,16 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
   const sending = saved ?? inFlight
   return (
     <>
-      <p className={`note-text ${kind}-text`}>{n.text}</p>
+      <p className={`note-text ${kind}-text`} dir="auto">
+        {n.text}
+      </p>
       {n.buttons.length > 0 && (
         <div className="note-buttons toast-actions">
           {n.buttons.map((b, i) => (
             <button
               key={b.action}
               type="button"
+              dir="auto"
               // The agent's first answer is the one it offers first, and is drawn as the one to press
               // Once answered, only the answer given stands out
               className={`toast-btn${i === 0 && n.answer === null ? ' toast-btn--first' : ''}${n.answer === b.action ? ' toast-btn--chosen' : ''}`}
@@ -191,11 +195,13 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
       <span className="note-said" role="status">
         {/* Answered: said in words, since a dimmed button alone does not say that the answer went */}
         {n.answer !== null && n.buttons.length > 0 && (
-          <span className="note-answered">Sent to your agent: {n.buttons.find((b) => b.action === n.answer)?.label ?? n.answer}</span>
+          <span className="note-answered">
+            Sent to your agent: <bdi>{n.buttons.find((b) => b.action === n.answer)?.label ?? n.answer}</bdi>
+          </span>
         )}
         {sending !== null && n.answer === null && (
           <span className="note-answered">
-            “{n.buttons.find((b) => b.action === sending)?.label ?? sending}” is not confirmed yet.{' '}
+            “<bdi>{n.buttons.find((b) => b.action === sending)?.label ?? sending}</bdi>” is not confirmed yet.{' '}
             {saved ? 'Saved on this browser and retried when It is back' : 'Keep this tab open until it is sent'}
           </span>
         )}
@@ -496,7 +502,7 @@ function TrayItem({ n, place, now, onOpen, onDismiss }: { n: Note; place: string
         <span className="notif-item-meta">{ago(n.at, now)}</span>
         {leads && (
           <button type="button" className="link notif-open" onClick={onOpen}>
-            Open page<span className="sr-only">{`: ${short(n.text)}`}</span>
+            Open page<span className="sr-only">{`: ${theirs(short(n.text))}`}</span>
           </button>
         )}
         {/* An x to put it away, named for what it puts away */}
@@ -513,7 +519,7 @@ function TrayItem({ n, place, now, onOpen, onDismiss }: { n: Note; place: string
           }}
         >
           <IconX />
-          <span className="sr-only">{`Dismiss: ${short(n.text)}`}</span>
+          <span className="sr-only">{`Dismiss: ${theirs(short(n.text))}`}</span>
         </button>
       </div>
     </li>

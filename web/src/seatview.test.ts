@@ -515,6 +515,21 @@ test('an agent that stopped with an error and gave no code says that alone in th
   expect(said()).toEqual(Array(2).fill('Claude Code stopped with an error · its turn ended with code 1'))
 })
 
+test('an agent’s words that run from right to left are kept from the site’s own around them, closed and open, and its line is whole in a title in both', async () => {
+  const said = 'أضفت حليب الشوفان (علبتان)، والسعر 4.50 €'
+  const w = { ...W, call: null, waitsOn: null }
+  const own = (sel: string) => [...host.querySelectorAll(`${sel} bdi`)].map((e) => e.textContent)
+  await seat({ w, tone: 'idle', line: { kind: 'idle', text: said, after: '37 min ago' } })
+  expect(own('.ws-cap-line')).toEqual([said, '37 min ago'])
+  expect(host.querySelector('.ws-cap-line')!.textContent).toBe(`${said} · 37 min ago`)
+  await seat({ w, tone: 'working', line: { kind: 'working', text: said }, open: true, conversation: [{ id: 'm1', who: 'agent', text: said, at: NOW }] })
+  expect(host.querySelector<HTMLElement>('.ws-p-state-t')!.title).toBe(said)
+  expect(own('.ws-p-state-t')).toEqual([said])
+  // The time under its message is the site's, in a bubble that runs the message's way
+  expect(own('.ws-m-agent')).toEqual([host.querySelector('.ws-m-agent small')!.textContent])
+  expect(host.querySelector<HTMLElement>('.ws-where')!.title).toBe(host.querySelector('.ws-where')!.textContent)
+})
+
 describe('an agent whose machine is not answering', () => {
   const stops = () => [...host.querySelectorAll('button')].filter((b) => /^Stop/.test(b.getAttribute('aria-label') ?? b.textContent?.trim() ?? ''))
   test('is said so in each look of the seat, as the page’s bar says it, quietly, and is offered Stop for when the machine is back', async () => {

@@ -18,6 +18,7 @@ import {
 import { appName } from './appmark'
 import { askingOf } from './composer-data'
 import { ago } from './lib'
+import { theirs } from './theirs'
 
 /** A call the agent made for the person with `it attention`, for the workspace or for the page it shows. */
 export type Call = AttentionCall
@@ -239,8 +240,8 @@ export const hasSpoken = (w: Pick<Workspace, 'doing' | 'said' | 'messages' | 'mi
  */
 export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Step[] {
   const app = appName(w.harness)
-  const machine = w.machine.name ?? 'its machine'
-  const where = folderSaid(w.folderPath)
+  const machine = theirs(w.machine.name ?? 'its machine')
+  const where = theirs(folderSaid(w.folderPath))
   const mode = modeLabel(w.harness, w.mode)
   const inMode = mode ? ` · ${mode}` : ''
   const m = w.milestones
@@ -398,7 +399,9 @@ export function failureWords(
     why?: string | null
   },
 ): FailureWords {
-  const { app, machine, folder, mode } = ctx
+  const { app, mode } = ctx
+  const machine = theirs(ctx.machine)
+  const folder = theirs(ctx.folder)
   const ran = ctx.ranMs !== null && ctx.ranMs >= 0 ? ctx.ranMs : null
   const later = ran !== null ? ` ${secondsSaid(ran)} later` : ''
   const code = ctx.code !== null && ctx.code !== undefined ? `, with code ${ctx.code}` : ''
@@ -712,7 +715,7 @@ export function conversationOf(
       id: m.id,
       who: m.who,
       // What the small page of a call sent is said with the call it answered: its text is the action's name
-      text: m.answers ? `Answered “${m.answers.sentence}”: ${m.text}` : m.text,
+      text: m.answers ? `Answered “${theirs(m.answers.sentence)}”: ${theirs(m.text)}` : m.text,
       ...(m.answers ? { answered: m.answers.sentence } : {}),
       ...(m.files?.length ? { files: m.files } : {}),
       at: m.at,
@@ -773,6 +776,7 @@ export interface SeatLine {
  */
 export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, failure: WorkspaceFailure | null = w.failure): SeatLine {
   const app = appName(w.harness)
+  const machine = w.machine.name && theirs(w.machine.name)
   if (w.call) return { kind: 'call', text: w.call.sentence }
   if (status === 'failed') {
     const words = failureOf(w, failure)
@@ -785,10 +789,10 @@ export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, fai
       return {
         kind: 'working',
         text: !machineOnline(w, now)
-          ? `Waiting for ${w.machine.name ?? 'its machine'} to come online`
+          ? `Waiting for ${machine ?? 'its machine'} to come online`
           : queued(w.facts)
-            ? `Waiting for one of ${w.machine.name ?? 'its machine'}’s other starts to end`
-            : `Waiting for ${w.machine.name ?? 'its machine'} to start ${app}`,
+            ? `Waiting for one of ${machine ?? 'its machine'}’s other starts to end`
+            : `Waiting for ${machine ?? 'its machine'} to start ${app}`,
       }
     if (status === 'starting') return { kind: 'working', text: `Starting ${app}` }
     return { kind: 'working', text: `${app} is working` }
@@ -796,8 +800,8 @@ export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, fai
   if (status === 'unreachable')
     return {
       kind: 'unreachable',
-      text: w.stopping ? 'Asked to stop' : `${w.machine.name ?? 'Its machine'} is not answering`,
-      after: w.stopping ? `${w.machine.name ?? 'its machine'} is told when it is back` : `whether ${app} is still at work is not known`,
+      text: w.stopping ? 'Asked to stop' : `${machine ?? 'Its machine'} is not answering`,
+      after: w.stopping ? `${machine ?? 'its machine'} is told when it is back` : `whether ${app} is still at work is not known`,
     }
   if (status === 'cut') return { kind: 'cut', text: 'Cut off when It stopped', after: 'type to carry on' }
   if (status === 'stopped') return { kind: 'stopped', text: 'Stopped', ...(w.said ? { after: w.said.text } : {}) }

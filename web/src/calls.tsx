@@ -41,6 +41,7 @@ import { api, navigate, useBackendTakes, whenLetGo } from './lib'
 import { type Look, lookOf, morph } from './morph'
 import { Quietly } from './quietly'
 import { useSession } from './session'
+import { theirs } from './theirs'
 import { used } from './used'
 
 /** How long the head says Sent before the next call takes the place of the one that was answered. */
@@ -318,7 +319,7 @@ export function CallWindow({
       {fresh && <div className="cw-shield" aria-hidden="true" onPointerDown={hold} onMouseDown={hold} />}
       <header className="cw-head">
         <button type="button" className="cw-name" title={shown.name} onClick={() => open(shown)}>
-          <span>{shown.name}</span>
+          <span dir="auto">{shown.name}</span>
         </button>
         {answered && (
           <span className="cw-sent">
@@ -389,7 +390,7 @@ export function CallWindow({
         })}
         {!shown.framed && (
           <div className="cw-plain" ref={sentence}>
-            <p>{shown.sentence}</p>
+            <p dir="auto">{shown.sentence}</p>
             <button type="button" className="cw-open" onClick={() => open(shown)}>
               Open the page
             </button>
@@ -405,7 +406,7 @@ export function CallWindow({
             ? PUT_AWAY_WAITS
             : waiting === shown.id
               ? CALL_WAITS
-              : `${needSaid(queue.length)}. ${place + 1} of ${queue.length}: ${shown.name}. ${shown.sentence}`}
+              : `${needSaid(queue.length)}. ${place + 1} of ${queue.length}: ${theirs(shown.name)}. ${theirs(shown.sentence)}`}
       </span>
     </section>
   )

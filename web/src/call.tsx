@@ -37,6 +37,7 @@ import { ago, api, backendNow, displayKey, note, refusal, useBackendTakes, useNo
 import { didNotLoad, NotShown, Opening, READY_MS, SLOW_MS, useTriedAgain } from './mount'
 import { say } from './notifications'
 import { thisSession } from './outbox'
+import { theirs } from './theirs'
 import { ON_ITS_WAY_MS } from './workspace-words'
 
 export type Call = AttentionCall
@@ -489,7 +490,11 @@ export function CallFrame({
     <div className="call-frame" style={word ? undefined : style} data-shown={shown}>
       {word && (
         <div className="call-word" ref={worded}>
-          {room !== undefined && <p className="call-asks">{call.sentence}</p>}
+          {room !== undefined && (
+            <p className="call-asks" dir="auto">
+              {call.sentence}
+            </p>
+          )}
           {failed !== null ? <NotShown why={failed} onAgain={tryNow} /> : <Opening slow={slow} />}
         </div>
       )}
@@ -643,7 +648,9 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
     >
       <div className="call-head">
         <i className="call-dot" aria-hidden="true" />
-        <span className="call-sentence">{call.sentence}</span>
+        <span className="call-sentence" dir="auto">
+          {call.sentence}
+        </span>
         {/* The head of a card is narrow: an answer that waits says so in two words, and whole to the pointer */}
         <span className="call-since" title={away.waiting ? PUT_AWAY_WAITS : !answered && waiting ? CALL_WAITS : undefined}>
           {away.away ? (away.waiting ? 'Waiting for It' : 'Put away') : answered ? 'Sent' : waiting ? 'Waiting for It' : ago(call.at, now)}
@@ -697,14 +704,14 @@ export function useSeen(call: Call | null | undefined, owner: boolean): { kept: 
  * What a call is for, said aloud after the words that say the agent needs the person, where those do
  * not say it: the card that shows its sentence is put in place with it, which is often not said.
  */
-export const ForWhat = ({ call }: { call: Call | null }) => (call ? <span className="sr-only">{`. ${call.sentence}`}</span> : null)
+export const ForWhat = ({ call }: { call: Call | null }) => (call ? <span className="sr-only">{`. ${theirs(call.sentence)}`}</span> : null)
 
 /** A call that was its sentence alone, which ended when the person opened this view: its sentence, in sight until it is put away. `said` is where the view has said it aloud already, as the call came. */
 export function SeenCall({ call, onPutAway, className, said = false }: { call: Call; onPutAway: () => void; className?: string; said?: boolean }) {
   return (
     <p className={`call-seen${className ? ` ${className}` : ''}`} role={said ? undefined : 'status'}>
       <i className="call-dot" aria-hidden="true" />
-      <span>{call.sentence}</span>
+      <span dir="auto">{call.sentence}</span>
       <button type="button" className="call-away" aria-label="Put this away" title="Put this away" onClick={onPutAway}>
         <svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="2">
           <path d="M18 6 6 18M6 6l12 12" />

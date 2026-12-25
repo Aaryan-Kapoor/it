@@ -445,6 +445,9 @@ export function FileChip({
   )
 }
 
+/** How many files there are, said where there is no room for their names: "3 files". */
+export const filesSaid = (n: number): string => `${n} ${n === 1 ? 'file' : 'files'}`
+
 /** The chips of every file a box carries, or nothing while it carries none. */
 export function FileChips({
   files,
