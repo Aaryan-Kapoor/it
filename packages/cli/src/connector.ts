@@ -19,6 +19,7 @@ import {
   briefClick,
   type Click,
   CODEX_INTERRUPTED,
+  CONVERSATIONS_OWN,
   describeClick,
   describeStart,
   isWorkspaceId,
@@ -3607,6 +3608,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // offered to the person's account or model, or a setting turns the mode off: the bar says so
       // while the run goes on, and later runs ask for the next one down for a while
       const lookFor = (asked: Carrying) => {
+        // The mode chosen, whatever was asked for in its place, and for the conversation's own the one that was
+        const meant = chosen && chosen !== CONVERSATIONS_OWN ? chosen : asked.note?.why === 'refused' ? asked.note.mode : asked.mode
         let looking = asked.mode !== undefined
         const done = (async () => {
           // For as long as the run goes on: Claude Code writes it down as the turn begins, however late that is
@@ -3614,10 +3617,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
             await new Promise((r) => setTimeout(r, 500))
             const given = claudeRunMode(now.id, cwd, runFrom, claudeFolder(env))
             if (given === null) continue
-            if (given !== asked.mode && asked.mode) {
+            if (given !== asked.mode && asked.mode && meant) {
               claudeRefused.set(refusedKey(`${claudeFolder(env)}\0${cwd}`, asked.mode), Date.now())
               say(`${a(now.harness)} conversation (${short(key)}) was reopened, and Claude Code started it in another permission mode than It asked for`)
-              await noted('refused', asked.mode, given)
+              await noted('refused', meant, given)
             }
             // Where it runs in more than the conversation was last in, that is said once Claude Code has written down that it does
             else if (asked.note?.why === 'raised') await noted('raised', asked.note.mode, asked.note.instead)
@@ -3663,15 +3666,16 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // Codex would not run in the mode given, as its administrator's requirements forbid it: it is
       // reopened at once in the next mode down, which allows less, and so on, never in one that
       // allows more, and the page says so. Where there is none below, it is a failure as any is
+      const refused = runMode.unreviewed ? chosen : runMode.mode
       while (ended === CODEX_MODE_REFUSED && !stop.signal.aborted && !uncertain && runMode.mode !== null) {
         const below = wakeModeBelow(now.harness, runMode.mode)
         if (below === null) break
-        const refused = runMode.mode
         const fallback = runIn(below)
         const instead = carryingWith(fallback.mode)
         if (typeof instead === 'string' || fallback.mode === null) break
         say(`${a(now.harness)} conversation (${short(key)}) was refused its mode by Codex's requirements; it is reopened in the one below`)
-        void noted('refused', refused, fallback.mode)
+        // By the mode it was refused first, whatever was tried since
+        if (refused) void noted('refused', refused, fallback.mode)
         runMode = fallback
         ended = await reopen(instead)
       }

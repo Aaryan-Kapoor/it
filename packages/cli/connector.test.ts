@@ -10155,6 +10155,59 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     ])
   }, 30_000)
 
+  test('whose conversation is reopened in a mode two below the one chosen, by a Claude Code that refuses the first as root and gives Manual for the second, names the mode chosen each time', async () => {
+    const folder = realpathOf(mkdtempSync(path.join(os.tmpdir(), 'it-folder-')))
+    made.push(folder)
+    const session = '11111111-2222-4333-8444-000000000005'
+    const args = scripted('claude', AS_ROOT, inManual(folder, session, `${WOKEN_MARK} …`))
+    stand.answer = (name) => (name === 'machines:runBegan' ? { stopped: false, mode: 'bypassPermissions' } : undefined)
+    await start('socket', CLAUDE_ONLY, () => noteConversation({ harness: 'claude-code', id: session }, folder))
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(typedTo('claude-code', session))
+    await until(() => calls('machines:runEnded').length > 0, 20_000)
+    expect(args(1)).toContain('--permission-mode auto')
+    expect(modesSaid()).toEqual([
+      { id: session, why: 'refused', mode: 'bypassPermissions', instead: 'auto' },
+      { id: session, why: 'refused', mode: 'bypassPermissions', instead: 'default' },
+    ])
+  }, 30_000)
+
+  test('whose conversation is reopened by a Codex whose requirements forbid the mode chosen, and the one below it, names the mode chosen each time', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    scripted('codex', 'if [ $n -lt 2 ]; then echo "this value cannot be used because requirements do not allow it"; exit 1; fi')
+    stand.answer = (name) => (name === 'machines:runBegan' ? { stopped: false, mode: 'full-access' } : undefined)
+    await start('socket', { wanted: ['codex'], found: [{ id: 'codex', version: '0.170.0', addon: 'connected' }] }, () =>
+      noteConversation({ harness: 'codex', id: 'thread-5' }, folder),
+    )
+    stand.closed.add('thread-5')
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(typedTo('codex', 'thread-5'))
+    await until(() => calls('machines:runEnded').length > 0, 20_000)
+    expect(modesSaid()).toEqual([
+      { id: 'thread-5', why: 'refused', mode: 'full-access', instead: 'approve-for-me' },
+      { id: 'thread-5', why: 'refused', mode: 'full-access', instead: 'ask' },
+    ])
+  }, 30_000)
+
+  test('whose conversation is reopened by a Codex whose version could not be read, and whose requirements forbid Ask for approval too, names the mode chosen as the one refused', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    scripted('codex', 'if [ $n -lt 1 ]; then echo "this value cannot be used because requirements do not allow it"; exit 1; fi')
+    stand.answer = (name) => (name === 'machines:runBegan' ? { stopped: false, mode: 'approve-for-me' } : undefined)
+    await start('socket', { wanted: ['codex'], found: [{ id: 'codex', addon: 'connected' }] }, () =>
+      noteConversation({ harness: 'codex', id: 'thread-5' }, folder),
+    )
+    stand.closed.add('thread-5')
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(typedTo('codex', 'thread-5'))
+    await until(() => calls('machines:runEnded').length > 0, 20_000)
+    expect(modesSaid()).toEqual([
+      { id: 'thread-5', why: 'unreviewed', mode: 'approve-for-me', instead: 'ask' },
+      { id: 'thread-5', why: 'refused', mode: 'approve-for-me', instead: 'read-only' },
+    ])
+  }, 30_000)
+
   test('that runs in the mode chosen says nothing of its mode', async () => {
     standInApp('codex')
     const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
