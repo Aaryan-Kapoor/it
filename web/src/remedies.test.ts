@@ -73,21 +73,21 @@ let host: HTMLElement
 /** Starts it again with something typed added, as a workspace's box does. */
 let typedAgain: (typed: string) => Promise<boolean>
 /** The remedies of a failed start, drawn as plainly as a test needs them: what happened, what to do, and a button for each. */
-async function shown() {
+async function shown(over: Record<string, unknown> = {}, machine: Record<string, unknown> = TWO_APPS) {
   const { learnTakes } = await import('./lib')
-  learnTakes([TAKES.workspaces, TAKES.startPrompt])
+  learnTakes([TAKES.workspaces, TAKES.startPrompt, TAKES.startShowOn])
   const { useRemedies } = await import('./workspace-data')
   const { failureOf } = await import('./workspace-words')
   function Failed() {
     const words = failureOf(FAILED)
-    const r = useRemedies(FAILED, 'exited', words, [TWO_APPS], NOW, true)
+    const r = useRemedies({ ...FAILED, ...over }, 'exited', words, [machine as never], NOW, true)
     typedAgain = (typed) => r.run('retry', typed)
     return createElement(
       'div',
       null,
       createElement('p', { className: 'sending' }, String(r.sending)),
       createElement('p', { className: 'happened' }, words.happened),
-      createElement('p', { className: 'todo' }, `${words.todo}${r.filesNote ? ` ${r.filesNote}` : ''}`),
+      createElement('p', { className: 'todo' }, `${words.todo}${r.filesNote ? ` ${r.filesNote}` : ''}${r.choiceNote ? ` ${r.choiceNote}` : ''}`),
       ...r.list.map((x) => createElement('button', { key: x.r, type: 'button', disabled: r.busy, onClick: () => void r.run(x.r).catch(() => {}) }, x.label)),
     )
   }
@@ -124,6 +124,40 @@ describe('a failed start, as its workspace offers to put it right', () => {
     expect(starts()[0]!.args).toMatchObject({ prompt: WHOLE, harness: 'claude-code', folder: '~/code/it-site', mode: 'auto' })
     expect(asked.find((a) => a.name === 'workspaces:archive')!.args).toEqual({ key: 'wfailaaaaaaaaaaaaaaa' })
     expect(went.map((w) => w.to)).toEqual(['/w/wagainaaaaaaaaaaaaaa'])
+  })
+
+  test('Try again starts it with the model, the effort and the screen that were chosen for it, and without what cannot be had any more, which it says', async () => {
+    const { ConvexError } = await import('convex/values')
+    const { Toasts } = await import('./notifications')
+    const offers = { ...TWO_APPS, startModels: { 'claude-code': { models: [{ id: 'opus', label: 'Claude Opus 5.5' }], efforts: ['low', 'high'] } } }
+    data['workspaces:prompt'] = { prompt: WHOLE, files: [], model: 'opus', effort: 'high' }
+    answers['workspaces:start'] = { key: 'wagainaaaaaaaaaaaaaa' }
+    await shown({ showOn: 'tv' }, offers)
+    await act(async () => button('Try again').click())
+    expect(starts().at(-1)!.args).toMatchObject({ model: 'opus', effort: 'high', showOn: 'tv' })
+    // The screen was locked to a page since
+    answers['workspaces:start'] = (args: { showOn?: string }) =>
+      args.showOn
+        ? Promise.reject(new ConvexError({ code: 'conflict', message: 'That screen is locked to another page.', locked: true }))
+        : { key: 'wagainbbbbbbbbbbbbbb' }
+    const beside = document.body.appendChild(document.createElement('div'))
+    const over = createRoot(beside)
+    await act(async () => over.render(createElement(Toasts)))
+    await act(async () => button('Try again').click())
+    expect(starts().at(-1)!.args).toMatchObject({ model: 'opus', effort: 'high' })
+    expect(starts().at(-1)!.args).not.toHaveProperty('showOn')
+    expect(beside.querySelector('.toast-text')!.textContent).toBe('That screen is locked to another page. It is started without that screen.')
+    await act(async () => over.unmount())
+    beside.remove()
+    await act(async () => root.unmount())
+    host.remove()
+    // And its machine offers that model no more
+    await shown({}, { ...offers, startModels: {} })
+    expect(host.querySelector('.todo')!.textContent).toContain(
+      'The model chosen for it is not offered on studio any more. Try again starts it with Claude Code’s default.',
+    )
+    await act(async () => button('Try again').click())
+    expect(starts().at(-1)!.args).not.toHaveProperty('model')
   })
 
   test('“Start it with … instead” opens the composer filled in with what was asked, and starts nothing', async () => {

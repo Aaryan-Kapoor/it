@@ -109,7 +109,7 @@ import {
 } from './workspace-words'
 
 /** What the remedies of a failed start are asked of before the workspace is there, which is nothing. */
-const NO_WORKSPACE: Again = { key: '', title: '', harness: '', via: null, machine: { id: '', name: null }, folderPath: '', mode: null }
+const NO_WORKSPACE: Again = { key: '', title: '', harness: '', via: null, machine: { id: '', name: null }, folderPath: '', mode: null, showOn: null }
 const NO_FAILURE: FailureWords = { headline: '', state: '', mark: '', happened: '', todo: '', step: '', short: '', remedies: [], showsInTerminal: false }
 
 /** The workspace at `/w/<key>`. */
@@ -615,6 +615,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
               remedying={remedies.busy}
               startSending={startSending}
               filesNote={remedies.filesNote}
+              choiceNote={remedies.choiceNote}
               failed={failed}
               placeholder={placeholder}
               seenCall={seen.kept}
@@ -758,6 +759,8 @@ interface FormingProps {
   /** Whether a start again has been on its way for longer than an answer takes, and the person is to keep the tab open. */
   startSending: boolean
   filesNote: string | null
+  /** That the model chosen for it cannot be had any more, where that is so. */
+  choiceNote: string | null
   failed: FailureWords | null
   placeholder: string
   seenCall: Call | null
@@ -1098,6 +1101,7 @@ function FailCard(p: FormingProps) {
         </div>
       )}
       {p.filesNote && p.remedies.some((x) => x.r === 'retry') && <p className="ws-fail-files">{p.filesNote} Try again starts it without them.</p>}
+      {p.choiceNote && p.remedies.some((x) => x.r === 'retry') && <p className="ws-fail-files">{p.choiceNote}</p>}
       {p.remedies.length > 0 && (
         <div className="ws-fail-a">
           {p.remedies.map((x, i) => (

@@ -2,7 +2,7 @@
 // worked out again as time passes, the agent's recent lines, what the person types (kept in this
 // browser until It has it, as a click is), and the person's own controls over it.
 
-import { TAKES, type WorkspaceFailure } from '@it/protocol'
+import { startChoiceOffered, startRoute, TAKES, type WorkspaceFailure } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { appChoiceName, appName } from './appmark'
@@ -168,26 +168,35 @@ export function useControls(user: string | null) {
 }
 
 /** What of a workspace is needed to start it again. */
-export type Again = Pick<Workspace, 'key' | 'title' | 'harness' | 'via' | 'machine' | 'folderPath' | 'mode'>
+export type Again = Pick<Workspace, 'key' | 'title' | 'harness' | 'via' | 'machine' | 'folderPath' | 'mode' | 'showOn'>
+/** What else was chosen for a start, which a start again is made with: the model and its effort, and the screen its page opens on as well. */
+export interface Chosen {
+  model?: string
+  effort?: string
+  showOn?: Id<'displays'>
+}
 
 /** Starts a workspace again as it was, with what was asked, in another app where one is named. Answers the new workspace's id. */
 export async function startAgain(
-  start: (args: {
-    machineId: Id<'machines'>
-    harness: string
-    via?: 't3'
-    folder: string
-    mode?: string
-    prompt: string
-    displayKey: string
-    clientId: string
-  }) => Promise<{ key: string }>,
+  start: (
+    args: {
+      machineId: Id<'machines'>
+      harness: string
+      via?: 't3'
+      folder: string
+      mode?: string
+      prompt: string
+      displayKey: string
+      clientId: string
+    } & Chosen,
+  ) => Promise<{ key: string }>,
   w: Again,
   prompt: string,
   harness = w.harness,
   via: string | null = w.via,
   /** The start's one id, which the backend takes as the same start where it is sent again. */
   clientId = fresh().replace('typed-', 'again-'),
+  chosen: Chosen = {},
 ): Promise<string> {
   const { key } = await start({
     machineId: w.machine.id as Id<'machines'>,
@@ -198,6 +207,7 @@ export async function startAgain(
     prompt,
     displayKey: displayKey(),
     clientId,
+    ...chosen,
   })
   return key
 }
@@ -243,7 +253,10 @@ export function useRemedies(
 ) {
   const convex = useConvex()
   const takesPrompt = useBackendTakes(TAKES.startPrompt)
-  const asked = useQuery(api.workspaces.prompt, owner && takesPrompt ? { key: w.key } : 'skip') as { prompt: string | null; files: FileSaid[] } | undefined
+  // (Functions from before they said the model and the effort say neither)
+  const asked = useQuery(api.workspaces.prompt, owner && takesPrompt ? { key: w.key } : 'skip') as
+    | { prompt: string | null; files: FileSaid[]; model?: string | null; effort?: string | null }
+    | undefined
   const archive = useMutation(api.workspaces.archive)
   const [busy, setBusy] = useState(false)
   /** Whether a start again asked here is on its way to It, which has not answered. */
@@ -261,6 +274,14 @@ export function useRemedies(
   }
   const unique = list.filter((x, i) => list.findIndex((y) => y.r === x.r) === i)
   const filesNote = filesNotAgain(asked?.files ?? [])
+  // It is started again with the model and the effort that were chosen, where its machine still offers them
+  const model = asked?.model ?? undefined
+  const effort = asked?.effort ?? undefined
+  const offered = !here || startChoiceOffered(here.startModels, startRoute(w.harness, w.via), model, effort)
+  const chosen: Chosen = offered ? { ...(model ? { model } : {}), ...(effort ? { effort } : {}) } : {}
+  const choiceNote = offered
+    ? null
+    : `The ${model ? 'model' : 'effort'} chosen for it is not offered on ${w.machine.name ?? 'its machine'} any more. Try again starts it with ${appName(w.harness)}’s default.`
 
   /** The whole of what was asked: from the backend where it says it, or else the first of the person's words it keeps. */
   const prompt = async (): Promise<string> => {
@@ -300,7 +321,16 @@ export function useRemedies(
         let key: string
         try {
           // Under its one id it is the same start, so that it is asked once more where the first asking met trouble
-          key = await startAgain((args) => askTwice(convex, (calls) => calls.mutation(api.workspaces.start, args)), w, asked, w.harness, w.via, id)
+          const again = (more: Chosen) =>
+            startAgain((args) => askTwice(convex, (calls) => calls.mutation(api.workspaces.start, args)), w, asked, w.harness, w.via, id, more)
+          const showOn = backendTakes(TAKES.startShowOn) && w.showOn ? { showOn: w.showOn as Id<'displays'> } : null
+          key = await again({ ...chosen, ...showOn }).catch((err) => {
+            // A screen that cannot show it any more keeps nothing from starting
+            const r = refusal(err) as ReturnType<typeof refusal> & { locked?: unknown; notPaired?: unknown }
+            if (!showOn || !(r.locked || r.notPaired)) throw err
+            say(`${r.message} It is started without that screen.`)
+            return again(chosen)
+          })
         } catch (err) {
           if (forGood(err)) againIds.delete(named)
           throw err
@@ -336,7 +366,7 @@ export function useRemedies(
       setBusy(false)
     }
   }
-  return { list: unique, run, busy, sending, filesNote }
+  return { list: unique, run, busy, sending, filesNote, choiceNote }
 }
 
 /** What It refused something with, as a sentence for the person. */

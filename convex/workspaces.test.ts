@@ -2078,8 +2078,11 @@ describe('what the person asked, for starting it again', () => {
   test('is the whole prompt, read from the start while it is kept and from the first message after, by the owner’s browser alone', async () => {
     const f = await fixture()
     const long = `Lay out the garden.\n${'Beds of tomatoes and beans. '.repeat(560)}`.slice(0, LIMITS.startPrompt).trim()
-    const { key } = await f.start({ harness: 'pi', prompt: long })
-    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: long, files: [] })
+    await f.laptop.mutation(api.workspaces.models, { startModels: { codex: { models: [{ id: 'large', label: 'Large' }], efforts: ['low', 'high'] } } })
+    const { key } = await f.start({ harness: 'codex', prompt: long, model: 'large', effort: 'high' })
+    // With the model and the effort that were chosen for it
+    const chosen = { files: [], model: 'large', effort: 'high' }
+    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: long, ...chosen })
     // The list does not carry it
     expect(JSON.stringify(await f.owner.query(api.workspaces.list, {}))).not.toContain('Beds of tomatoes and beans. Beds')
     await begin(f, key, 'run-1', 'pi-1')
@@ -2087,12 +2090,12 @@ describe('what the person asked, for starting it again', () => {
     vi.advanceTimersByTime((RETENTION.handledActionDays + 1) * DAY)
     await f.t.mutation(internal.retention.sweepActions, {})
     expect(await f.t.run(async (ctx) => (await ctx.db.query('actions').collect()).length)).toBe(0)
-    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: long, files: [] })
+    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: long, ...chosen })
     // With neither kept, It says it has it no more
     await f.t.run(async (ctx) => {
       for (const m of await ctx.db.query('workspaceMessages').collect()) await ctx.db.delete(m._id)
     })
-    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: null, files: [] })
+    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: null, ...chosen })
     expect(await code(f.screen.query(api.workspaces.prompt, { key }))).toBe('forbidden')
     expect(await code(f.laptop.query(api.workspaces.prompt, { key }))).toBe('forbidden')
     expect(await code(f.owner.query(api.workspaces.prompt, { key: 'wnosuchworkspace0000' }))).toBe('not_found')

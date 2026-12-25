@@ -677,7 +677,13 @@ export const prompt = query({
     const itsOwn = first && ws.start !== undefined && first.actionId === ws.start ? first : null
     const said = start ? startPayloadOf(start.payload)?.prompt : undefined
     const files = start?.files ?? itsOwn?.files ?? []
-    return { prompt: said ?? itsOwn?.text ?? null, files: files.map((f) => ({ name: f.name, type: f.type, size: f.size })) }
+    return {
+      prompt: said ?? itsOwn?.text ?? null,
+      files: files.map((f) => ({ name: f.name, type: f.type, size: f.size })),
+      // The model and the effort chosen for it, for a start again to be made with them
+      model: ws.model ?? null,
+      effort: ws.effort ?? null,
+    }
   },
 })
 
