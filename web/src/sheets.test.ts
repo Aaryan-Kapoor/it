@@ -193,6 +193,9 @@ describe('the site’s stylesheets', () => {
     const says = (file: string, selector: RegExp) => /color: ([^;]*);/.exec(selector.exec(sheets.find((s) => s.file === file)!.text)?.[1] ?? '')?.[1]
     expect(says('styles.css', /\n\.page-talk-form \.page-talk-long \{([^}]*)\}/)).toBe('var(--wait)')
     expect(says('workspace.css', /\n\.ws-box-refused \{([^}]*)\}/)).toBe('var(--wait)')
+    // And a message that waits in this browser, whichever way it waits
+    for (const is of ['waits', 'saved', 'notYet'])
+      expect(says('workspace.css', new RegExp(`\\n\\.ws-delivery\\.is-${is}(?:,[^{]*)? \\{([^}]*)\\}`)), is).toBe('var(--wait)')
   })
 
   test('the seat opens as a sheet in the very windows where it rests as a button', () => {
