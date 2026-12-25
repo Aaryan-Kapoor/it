@@ -25,7 +25,6 @@ import {
 import { handsOn } from './asked'
 import { IconLink, IconMore, IconPin } from './brand'
 import { noteStayed, stayKept } from './composer-data'
-import { useAsk } from './dialog'
 import { Glyph } from './glyphs'
 import { opensApart } from './go'
 import {
@@ -53,7 +52,7 @@ import { ago, api, displayKey, heardBy, type Id, navigate, refusal, serverNow, u
 import { Menu, type MenuAt, type MenuRow, useAway } from './menu'
 import { flightFor } from './morph'
 import { copyAndSay, orWaits, say } from './notifications'
-import { agentName, awaySaid, DeletionStatus, deleteAsked, NoneFound, NotYetHere, PageCover, StandIn, useUnreachable } from './pages'
+import { agentName, awaySaid, DeletionStatus, deletedSaid, NoneFound, NotYetHere, PageCover, StandIn, useAskDelete, useUnreachable } from './pages'
 import { openPill, Pill } from './pill'
 import type { MachineRow, ScreenRow } from './start-data'
 import { backSaid, sayArchived } from './workspace-data'
@@ -136,7 +135,7 @@ export function PagesGrid({
   const archive = useMutation(api.workspaces.archive)
   const unarchive = useMutation(api.workspaces.unarchive)
   const failed = (err: unknown) => say(refusal(err).message, 'error')
-  const [ask, asking] = useAsk()
+  const [askDelete, asking] = useAskDelete(convex, pages)
 
   const ready = pages !== undefined && list !== undefined
   const all = useMemo(() => (ready ? cardsOf(pages, list, screens, heard, seen) : []), [ready, pages, list, screens, heard, seen])
@@ -272,14 +271,14 @@ export function PagesGrid({
           ? unpin({ key: c.workspace.key })
           : pin({ key: c.workspace.key })
         : organize({ artifactId: c.page!.id as Id<'artifacts'>, pinned: !c.pinned }),
-    ).catch(failed)
+    ).catch((err) => (c.page && !c.workspace && refusal(err).code === 'not_found' ? say(deletedSaid(c.title)) : failed(err)))
   const copyLink = (c: GridCard) => copyAndSay(`${location.origin}${c.href}`, 'Link copied')
   const archiveIt = (c: GridCard) => {
     const { key, title } = c.workspace!
     orWaits(archive({ key })).then(() => sayArchived(title, () => unarchive({ key })), failed)
   }
   /** Asks, and deletes with the question still open. `leaving` is called as It is asked to, while the card is still in its place: it can be gone before It has answered. */
-  const deleteIt = (c: GridCard, leaving?: () => void): Promise<boolean> => ask(deleteAsked(convex, { id: c.page!.id, title: c.title }, leaving))
+  const deleteIt = (c: GridCard, leaving?: () => void): Promise<boolean> => askDelete({ id: c.page!.id, title: c.title }, leaving)
   /** The card that comes into the place of one that leaves, or else the one before it. */
   const besideIt = (c: GridCard): GridCard | undefined => {
     const { shown } = laidNow.current

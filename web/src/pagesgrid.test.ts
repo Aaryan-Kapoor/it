@@ -53,12 +53,15 @@ vi.mock('./backend', async (original) => {
       asker?.gone()
       asked.push({ name: getFunctionName(fn as never), args: args as Record<string, unknown> })
       await answered
+      if (refused) throw refused
       return null
     }) as typeof real.askNow,
   }
 })
 /** What the answer to that waits for, where a test looks at what is there before it comes. */
 let answered: Promise<void> | undefined
+/** What such a step is refused with, where a test has it refused. */
+let refused: unknown
 const went: string[] = []
 vi.mock('./lib', async (original) => ({
   ...(await original<typeof import('./lib')>()),
@@ -570,6 +573,24 @@ describe('a card’s tray', () => {
     await click(action('Three days in Lisbon', 'Archive'))
     expect(calls('workspaces:archive')).toEqual([{ key: LISBON.key }])
     expect(toasts()).toContain('Archived “Three days in Lisbon”.Undo')
+  })
+
+  test('a page deleted on another screen takes the question whether to delete it with it, and one found deleted as it is asked for is done', async () => {
+    const { ConvexError } = await import('convex/values')
+    await draw()
+    await click(action('Outage note to customers', 'Delete'))
+    refused = new ConvexError({ code: 'not_found', message: 'No such page.' })
+    try {
+      await answer(true)
+    } finally {
+      refused = undefined
+    }
+    expect([question(), calls('artifacts:remove').length]).toEqual([null, 1])
+    await click(action('Outage note to customers', 'Delete'))
+    expect(question()).not.toBeNull()
+    data['artifacts:list'] = (data['artifacts:list'] as { slug: string }[]).filter((p) => p.slug !== 'outage')
+    await draw()
+    expect([question(), calls('artifacts:remove').length]).toEqual([null, 1])
   })
 
   test('while It cannot be reached, Pin and Archive say that they wait, and say nothing of it while it can', async () => {

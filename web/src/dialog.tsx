@@ -169,7 +169,8 @@ export function useTaking(): { taking: boolean; held: boolean; take: (now: Now) 
  * names its buttons OK and Cancel. `ask` answers true once the person presses the button named
  * for the step, and false where they cancel, close the dialog or press Escape, or where another
  * question takes its place. A step that cannot be undone is given with the question, as `now`, and
- * true is then answered once it is done. The keyboard starts on Cancel, so that Enter pressed on the
+ * true is then answered once it is done. What is answered last lets the question go, as no, where what
+ * it asks about has gone by itself, and leaves one whose step has gone to It. The keyboard starts on Cancel, so that Enter pressed on the
  * way does no harm, and goes back where it was once the dialog closes. Draw what is returned beside
  * the rest of the component, which renders nothing while no question is asked:
  *
@@ -177,7 +178,7 @@ export function useTaking(): { taking: boolean; held: boolean; take: (now: Now) 
  *   if (await ask({ title: 'Turn on Auto-wake?', said: 'You can turn it off under Machines.', act: 'Turn on Auto-wake' })) turnOn()
  *   return <>{…}{asking}</>
  */
-export function useAsk(): [(asked: Asked) => Promise<boolean>, ReactNode] {
+export function useAsk(): [(asked: Asked) => Promise<boolean>, ReactNode, () => void] {
   const [open, setOpen] = useState<(Asked & { answer: (yes: boolean) => void }) | null>(null)
   const pending = useRef<((yes: boolean) => void) | null>(null)
   const { taking, held, take, stop, said } = useTaking()
@@ -199,6 +200,7 @@ export function useAsk(): [(asked: Asked) => Promise<boolean>, ReactNode] {
       }),
     [stop],
   )
+  const letGo = useCallback(() => void (held || pending.current?.(false)), [held])
   const press = async ({ now, answer }: NonNullable<typeof open>) => {
     if (!now || (await take(now))) answer(true)
   }
@@ -218,7 +220,7 @@ export function useAsk(): [(asked: Asked) => Promise<boolean>, ReactNode] {
       </div>
     </Dialog>
   )
-  return [ask, asking]
+  return [ask, asking, letGo]
 }
 
 /**

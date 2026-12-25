@@ -120,7 +120,7 @@ export function Grid({
   const [menu, setMenu] = useState<string | null>(null)
   const organize = useMutation(api.artifacts.organize)
   const convex = useConvex()
-  const [ask, asking] = useAsk()
+  const [askDelete, asking] = useAskDelete(convex, pages)
   const grid = useRef<HTMLUListElement>(null)
   // The arrows move among the cards as they lie on the screen, as on the owner's grid, and from
   // nowhere in particular they go to the first card: a remote with arrows and Enter reaches a page
@@ -278,7 +278,7 @@ export function Grid({
                             aria-label="Delete"
                             onClick={async (e) => {
                               const from = e.currentTarget
-                              await ask(deleteAsked(convex, p))
+                              await askDelete(p)
                               close(from)
                             }}
                           >
@@ -457,6 +457,8 @@ interface Shown {
   /** The name of the workspace that showed it, where one did: the person has seen no other. */
   workspace?: string
 }
+/** That a page was deleted, by its name. */
+export const deletedSaid = (title: string): string => `“${title}” was deleted.`
 /** What a page's box to its agent keeps what is typed in it under, in this tab. */
 const talkDraft = (user: string, page: string): string => `page ${user} ${page}`
 /** Lets go of what was typed to the agents of pages that are there no more. The page on the screen is `sayDeleted`'s, which offers its words to be copied. */
@@ -481,7 +483,7 @@ export function sayDeleted(slug: string): void {
   for (const m of unsent) dismissMessage(was.user, was.id, m.id)
   dropDrafts((k) => k === key)
   if (takenAway.has(was.id)) return
-  sayWithWords(`${was.workspace ? `The page of “${was.workspace}”` : `“${was.title}”`} was deleted.`, typed)
+  sayWithWords(was.workspace ? `The page of ${deletedSaid(was.workspace)}` : deletedSaid(was.title), typed)
 }
 /** Another page was brought up here over one that the person had typed in, whose fields are empty when they come back to it: what they typed is there to copy. */
 export function sayBroughtOver(slug: string): void {
@@ -496,7 +498,7 @@ const takenAway = new Set<string>()
  * What is asked before a page is deleted, from its card and from the page itself, and deleting it.
  * `leaving` is called as It is asked to, while the page is still where it was.
  */
-export const deleteAsked = (convex: ConvexReactClient, page: { id: string; title: string }, leaving?: () => void): Asked => ({
+const deleteAsked = (convex: ConvexReactClient, page: { id: string; title: string }, leaving?: () => void): Asked => ({
   title: `Delete “${page.title}”?`,
   said: 'It will leave every display.',
   act: 'Delete',
@@ -518,11 +520,33 @@ export const deleteAsked = (convex: ConvexReactClient, page: { id: string; title
           },
         },
       ).catch((err) => {
+        // Deleted elsewhere already, which is what was asked
+        if (refusal(err).code === 'not_found') return
         takenAway.delete(page.id)
         throw err
       }),
   },
 })
+/** Asks before a page is deleted from its card. The question goes with the card where the page is deleted elsewhere meanwhile, since what it asks has been done. */
+export function useAskDelete(
+  convex: ConvexReactClient,
+  pages: readonly { id: string }[] | undefined,
+): [(page: { id: string; title: string }, leaving?: () => void) => Promise<boolean>, ReactNode] {
+  const [ask, asking, letGo] = useAsk()
+  const [about, setAbout] = useState<string | null>(null)
+  const gone = about !== null && pages !== undefined && !pages.some((p) => p.id === about)
+  useEffect(() => {
+    if (gone) letGo()
+  }, [gone, letGo])
+  const askDelete = useCallback(
+    (page: { id: string; title: string }, leaving?: () => void) => {
+      setAbout(page.id)
+      return ask(deleteAsked(convex, page, leaving)).finally(() => setAbout((was) => (was === page.id ? null : was)))
+    },
+    [ask, convex],
+  )
+  return [askDelete, asking]
+}
 
 /** The display a page is shown on, as far as locking it goes: which it is, its sign-out number, and the page it is locked to. */
 export interface LockableDisplay {
