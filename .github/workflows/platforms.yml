@@ -315,6 +315,17 @@ jobs:
           chmod +x "$RUNNER_TEMP/it-programs/$PROGRAM"
           IT_BIN="$RUNNER_TEMP/it-programs/$PROGRAM" node e2e/service.mjs
 
+      # By the Bun that the program is built with, since only that has the program's own way of
+      # making a lock on Windows. It needs Defender's scan, which a step above switched on, and
+      # fails without it: with the scan off no lock was ever refused, however it was made.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        if: runner.os == 'Windows'
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - name: A lock can always be replaced, beside a program that looks at it all the time
+        if: runner.os == 'Windows'
+        run: npm run -s generate && bun e2e/lock.ts 200
+
       # The unit tests run on one kind of Mac. What WebKit lets a page do is its version's, so it is tried on both
       - name: Try every way out of a Mac's own WebKit
         if: runner.os == 'macOS'

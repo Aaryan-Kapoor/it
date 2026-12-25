@@ -657,6 +657,10 @@ test('Defender’s scan is switched on in the Windows jobs that try It as a pers
     return own[at].trimEnd()
   })
   expect(new Set(said).size).toBe(1)
+  // The locks are tried beside the scan and nowhere else: without it they would pass whatever they are made by
+  const service = stepsIn('platforms.yml', 'service')
+  const locks = service.findIndex((step) => step.includes('bun e2e/lock.ts'))
+  expect(locks).toBeGreaterThan(service.findIndex((step) => step.includes('Set-MpPreference')))
   // Where it is not on after all, that is a failure, and one that says it is not It's
   expect(said[0]).toMatch(/::error::Defender's scan could not be switched on[^\n]*This says nothing of It itself[^\n]*\n\s+exit 1/)
 })
