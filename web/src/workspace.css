@@ -14,7 +14,8 @@
   background: var(--bg);
   color: var(--fg);
 }
-:where(.ws, .ws-more) button {
+/* But for the one beside why a page did not come, which is the site's own button there as over any page */
+:where(.ws, .ws-more) button:not(:where(.mount-note *)) {
   padding: 0;
   border: 0;
   background: none;
@@ -715,6 +716,16 @@
   font-weight: 400;
   font-size: 11.5px;
 }
+/* Something typed and not sent is in its box: said as the pill says it */
+.ws-cap-draft {
+  flex: none;
+  padding: 0 4px;
+  color: var(--fg-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
 .ws-clock {
   font-family: var(--mono);
   font-size: 11px;
@@ -1286,6 +1297,10 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The dot of a call that is kept, clear of the one on the app's mark */
+.ws-dockbox-top .call-dot {
+  margin: 0 3px 0 4px;
+}
 .ws-dockbox-top .ws-clock {
   padding: 0 2px;
 }
@@ -1364,6 +1379,23 @@
 .ws-seat.is-appearing .ws-rest-b {
   animation: ws-pop-up 0.3s var(--ease-out) both;
 }
+/* On its upper edge, as on the bubble in a page's bar: the agent's words that wait to be read. Across from it, that something typed was not sent */
+.ws-rest-b[data-waiting]::after {
+  box-shadow: 0 0 0 2px var(--overlay);
+}
+.ws-rest-draft {
+  position: absolute;
+  top: -3px;
+  left: -3px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--overlay);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--fg-muted);
+}
 /* A ring that turns while the agent works */
 .ws-rest-b[data-s="working"]::before {
   content: "";
@@ -1393,7 +1425,7 @@
     var(--shadow-lift),
     inset 0 0 0 2px color-mix(in srgb, var(--danger) 70%, var(--line));
 }
-/* A call that is its sentence alone, beside the button */
+/* Beside the button: a call that is its sentence alone, in the colour of one, or the agent's newest words */
 .ws-rest-said {
   display: flex;
   align-items: stretch;
@@ -1403,8 +1435,13 @@
   background: var(--overlay);
   box-shadow:
     var(--shadow-pop),
-    inset 0 0 0 1.5px color-mix(in srgb, var(--wait) 70%, var(--line));
+    inset 0 0 0 1px var(--line-strong);
   animation: pop-in 0.3s var(--ease-out) both;
+}
+.ws-rest-said[data-calls] {
+  box-shadow:
+    var(--shadow-pop),
+    inset 0 0 0 1.5px color-mix(in srgb, var(--wait) 70%, var(--line));
 }
 [data-corner^="t"] .ws-rest-said {
   margin: 4px 0 0;
@@ -1718,4 +1755,19 @@
   .ws-mi-k .kbd {
     display: none;
   }
+}
+
+/* While It cannot be reached no work here is seen going on: what moves with it is still until it is back, as the clocks are */
+.ws[data-away] :is(.ws-sdot, .ws-doing-now i, .ws-spin, .ws-shimmer),
+.ws[data-away] .ws-agent-face::after {
+  animation: none;
+}
+.ws[data-away] .ws-prog,
+.ws[data-away] .ws-rest-b::before {
+  display: none;
+}
+
+/* That it is archived, under the bar: its few words and its button on one line, on a phone too, where the page needs the room */
+.page-view > .notice > span {
+  flex-basis: 160px;
 }

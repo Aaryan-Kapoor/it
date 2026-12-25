@@ -2650,7 +2650,8 @@ input.card-title::selection {
   color: var(--fg);
   box-shadow: inset 0 0 0 1px var(--line-control);
 }
-.talk-btn[data-waiting]::after {
+.talk-btn[data-waiting]::after,
+.ws-rest-b[data-waiting]::after {
   content: "";
   position: absolute;
   top: 3px;
@@ -2998,6 +2999,18 @@ input.card-title::selection {
   opacity: 0;
   transition: opacity 0.2s var(--ease-out);
 }
+/* Until it has come, what is said of it stands in its place, on the site's own ground, and the frame it comes in lies over that, unseen */
+.call-frame:has(> .call-word) {
+  position: relative;
+  background: none;
+}
+.call-word ~ .call-page {
+  position: absolute;
+  inset: 0;
+}
+.call-word {
+  padding: 11px 13px;
+}
 .call-frame[data-shown="true"] .call-page {
   opacity: 1;
 }
@@ -3009,8 +3022,7 @@ input.card-title::selection {
 .call[data-fresh] .call-frame {
   pointer-events: none;
 }
-.call-elsewhere,
-.call-failed {
+.call-elsewhere {
   padding: 0 13px 11px;
   font-size: 12.5px;
   color: var(--fg-muted);
@@ -3257,6 +3269,17 @@ iframe.page-frame.is-loaded {
   color: var(--fg);
   font-size: var(--t-md);
   font-weight: 600;
+}
+/* In place of the small page of a call, among the words of its card */
+.call-word .mount-note {
+  position: static;
+  gap: 8px;
+  padding: 0;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+.call-word .mount-why {
+  font-size: 13px;
 }
 
 /* ══ Dialogs ══ */
@@ -4926,6 +4949,11 @@ form.row-main {
 /* A notice in a page of rows, such as a display's settings, lines up with the rows under it */
 .list-view > .notice {
   margin: 0;
+}
+/* Under the bar over what is open, as a call is */
+.page-view > .notice {
+  flex: none;
+  margin: 8px 12px;
 }
 .door-card .offer {
   flex-direction: column;
@@ -6991,6 +7019,21 @@ fieldset.media-bar {
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
 }
+/* Text that was pasted and became a file: back into the words */
+.att-edit {
+  flex: none;
+  height: 24px;
+  margin-left: 2px;
+  padding: 0 8px;
+  border-radius: 7px;
+  color: var(--fg-muted);
+  font-size: 12px;
+  font-weight: 550;
+}
+.att-edit:hover {
+  color: var(--fg);
+  background: var(--interactive);
+}
 .att-x {
   flex: none;
   width: 24px;
@@ -7098,7 +7141,8 @@ fieldset.media-bar {
     outline-offset: -2px;
   }
   /* What is said only in a fill: the dot that says a line waits, the film's chosen thing, and the step to do */
-  .talk-btn[data-waiting]::after {
+  .talk-btn[data-waiting]::after,
+  .ws-rest-b[data-waiting]::after {
     forced-color-adjust: none;
     background: Highlight;
   }

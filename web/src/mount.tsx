@@ -109,9 +109,9 @@ const ACTION_PER_SECOND = 15
 const STORE_BURST = 40
 const STORE_PER_SECOND = 2 * (1000 / STORE_EVERY_MS)
 /** How long a page has to load and say hello. */
-const READY_MS = 20_000
+export const READY_MS = 20_000
 /** How long a page may take to say hello before the person is told where pages come from, which a page usually does in a second or two. */
-const SLOW_MS = 8_000
+export const SLOW_MS = 8_000
 /** How close together the browser refuses to show another site in a page's frame and the frame loads what it shows instead, the browser's error page, in either order. */
 const REFUSED_LOAD_MS = 2000
 /**
@@ -125,6 +125,50 @@ export const notReached = () =>
   `Pages are shown from port ${pagesPort()} of the machine It runs on. If this browser reaches It through a forwarded port, forward port ${pagesPort()} too, under the same number.`
 export const didNotLoad = () =>
   `The page did not load from port ${pagesPort()}. Check the connection, and if this browser reaches It through a forwarded port, forward port ${pagesPort()} too, under the same number.`
+/** What is said in place of a page, or of the small page of a call, that has not come yet: that it is opening, and, once that has taken long, where it comes from. */
+export const Opening = ({ slow }: { slow: boolean }) => (
+  <div className="mount-note" role="status">
+    Opening…
+    {slow && <p>{notReached()}</p>}
+  </div>
+)
+/** What is said in place of one that cannot be shown: why, and the way to try again now. */
+export const NotShown = ({ why, onAgain }: { why: string; onAgain: () => void }) => (
+  <div className="mount-note" role="alert">
+    <p className="mount-why">{why}</p>
+    <p className="muted">It will try again by itself.</p>
+    <button type="button" onClick={onAgain}>
+      Try again now
+    </button>
+  </div>
+)
+/**
+ * A display nobody is standing at puts itself right: a showing that failed is tried again, less
+ * and less often, and at once when the connection or the tab comes back. Gives what tries it now
+ * at the person's word, after which it is tried as often as at first.
+ */
+export function useTriedAgain(is: 'loading' | 'shown' | 'failed', again: () => void): () => void {
+  const failures = useRef(0)
+  useEffect(() => {
+    if (is === 'shown') failures.current = 0
+    if (is !== 'failed') return
+    failures.current += 1
+    const wait = Math.min(5000 * 2 ** (failures.current - 1), 300_000)
+    const timer = setTimeout(again, wait)
+    const now = () => document.visibilityState === 'visible' && navigator.onLine && again()
+    window.addEventListener('online', now)
+    document.addEventListener('visibilitychange', now)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('online', now)
+      document.removeEventListener('visibilitychange', now)
+    }
+  }, [is, again])
+  return useCallback(() => {
+    failures.current = 0
+    again()
+  }, [again])
+}
 /** What a page is told when it asked for fullscreen other than on the person's own click or key in it. */
 const NOT_FROM_THE_PAGE =
   'It goes fullscreen for a page only on a click or a key in the page itself, and not just after a click on It or just after fullscreen was left. Ask again on the next click in the page.'
@@ -290,7 +334,6 @@ export function Mount({
   const port = useRef<MessagePort | null>(null)
   /** These outlive a remount, so a page cannot reset them by asking to be shown again. */
   const lastRemount = useRef(0)
-  const failures = useRef(0)
   /**
    * The person said no to the page's asking for the microphone or the camera, in this showing:
    * it is not asked again until it is opened again, however often it asks or has its frame shown
@@ -1373,7 +1416,6 @@ export function Mount({
         if (!ready) {
           // The page's own script is running: the page is there to be seen
           ready = true
-          failures.current = 0
           clearTimeout(timer)
           setPhase({ is: 'shown' })
         }
@@ -1656,23 +1698,7 @@ export function Mount({
   const owner = madeBy?.owner ?? ''
   useEffect(() => ownerMoved.current?.(owner), [owner])
 
-  // A display nobody is standing at puts itself right: a failed showing is tried again, less and
-  // less often, and at once when the connection or the tab comes back
-  const failed = phase.is === 'failed'
-  useEffect(() => {
-    if (!failed) return
-    failures.current += 1
-    const wait = Math.min(5000 * 2 ** (failures.current - 1), 300_000)
-    const timer = setTimeout(again, wait)
-    const now = () => document.visibilityState === 'visible' && navigator.onLine && again()
-    window.addEventListener('online', now)
-    document.addEventListener('visibilitychange', now)
-    return () => {
-      clearTimeout(timer)
-      window.removeEventListener('online', now)
-      document.removeEventListener('visibilitychange', now)
-    }
-  }, [failed, again])
+  const tryNow = useTriedAgain(phase.is, again)
 
   return (
     // A showing behind another is not the page yet: nothing in it is reached by the keyboard or read out
@@ -1694,27 +1720,8 @@ export function Mount({
         />
       )}
       <div className="embeds" ref={layer} />
-      {phase.is === 'loading' && !behind && (
-        <div className="mount-note" role="status">
-          Opening…
-          {mount && slow && <p>{notReached()}</p>}
-        </div>
-      )}
-      {phase.is === 'failed' && !behind && (
-        <div className="mount-note" role="alert">
-          <p className="mount-why">{phase.why}</p>
-          <p className="muted">It will try again by itself.</p>
-          <button
-            type="button"
-            onClick={() => {
-              failures.current = 0
-              again()
-            }}
-          >
-            Try again now
-          </button>
-        </div>
-      )}
+      {phase.is === 'loading' && !behind && <Opening slow={mount !== null && slow} />}
+      {phase.is === 'failed' && !behind && <NotShown why={phase.why} onAgain={tryNow} />}
     </div>
   )
 }

@@ -353,6 +353,3 @@ function safeStore(): Storage | null {
     return null
   }
 }
-
-/** How many characters of pasted text become a file of their own. */
-export const PASTE_AS_FILE = 1500

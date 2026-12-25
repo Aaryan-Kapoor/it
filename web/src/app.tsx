@@ -1031,6 +1031,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const openSlug = openWorkspace ? undefined : safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
   const openPage = openSlug ? (pages?.find((p) => p.slug === openSlug) as { workspace?: string | null; face?: boolean } | undefined) : undefined
   const openFaceOf = openPage?.face ? (openPage.workspace ?? undefined) : undefined
+  const openFace = openWorkspace
+    ? (pages as { slug: string; workspace?: string | null; face?: boolean }[] | undefined)?.find((p) => p.face && p.workspace === openWorkspace)?.slug
+    : undefined
   useEffect(() => {
     if (!owners || !(openWorkspace || openSlug)) return
     const cards = [
@@ -1137,7 +1140,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     <>
       <ServiceNotice />
       {display?.lockEnded && <LockEnded onSeen={() => void convex.mutation(api.displays.lockEndedSeen, { key }).catch(() => {})} />}
-      <ReloadNotice slug={slug ?? undefined} />
+      {/* Over what is open, only of that: a page, or the page a workspace shows, and nothing over a workspace that has none */}
+      {(!openWorkspace || openFace) && <ReloadNotice slug={slug ?? openFace} />}
       <GivenUp user={user} />
       {code === 'owner' && <CodeForAnotherScreen />}
       {code === 'screen' && <ScreenOffered onDecline={codeSeen} already={display?.name ?? null} />}

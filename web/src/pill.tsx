@@ -19,7 +19,7 @@
 import { TAKES } from '@it/protocol'
 import { type KeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { appName } from './appmark'
-import { changeDraft, draftOf, useAttach, useDraft } from './attach'
+import { changeDraft, draftOf, useAttach, useDraft, useDropped } from './attach'
 import { CallCount, CallWindow, useQueue } from './calls'
 import { Composer, type Sent, useStarting } from './composer'
 import { useChoices } from './composer-choices'
@@ -117,7 +117,6 @@ export function Pill({
   const att = useAttach(setRefusedFiles, [draft.files, (files) => change((d) => ({ ...d, files: files(d.files) }))])
   const c = useChoices(machines, now)
   const [show, setShown] = useState<string | null>(showKept)
-  const [dropping, setDropping] = useState(false)
   const shell = useRef<HTMLDivElement>(null)
   const words = useRef<HTMLButtonElement>(null)
   const count = useRef<HTMLButtonElement>(null)
@@ -231,56 +230,11 @@ export function Pill({
   }, [])
 
   // Files dropped anywhere on Pages are attached, and the composer opens with them
-  const add = useRef(att.add)
-  add.current = att.add
-  useEffect(() => {
-    if (!takesFiles) return
-    let depth = 0
-    const files = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files')
-    const enter = (e: DragEvent) => {
-      if (!files(e)) return
-      e.preventDefault()
-      depth++
-      setDropping(true)
-    }
-    const over = (e: DragEvent) => {
-      if (!files(e)) return
-      e.preventDefault()
-      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
-    }
-    const leave = (e: DragEvent) => {
-      if (!files(e)) return
-      depth = Math.max(0, depth - 1)
-      if (depth === 0) setDropping(false)
-    }
-    const drop = (e: DragEvent) => {
-      if (!files(e) || !e.dataTransfer) return
-      e.preventDefault()
-      depth = 0
-      setDropping(false)
-      const items = Array.from(e.dataTransfer.items ?? [])
-      add.current(
-        Array.from(e.dataTransfer.files).map((f, i) => {
-          if (!isFolder(items[i])) return f
-          const folder = f as File & { folder?: boolean }
-          folder.folder = true
-          return folder
-        }),
-      )
-      if (holdsNow.current !== 'composer') used('composer_other')
-      setHolds('composer')
-    }
-    document.addEventListener('dragenter', enter)
-    document.addEventListener('dragover', over)
-    document.addEventListener('dragleave', leave)
-    document.addEventListener('drop', drop)
-    return () => {
-      document.removeEventListener('dragenter', enter)
-      document.removeEventListener('dragover', over)
-      document.removeEventListener('dragleave', leave)
-      document.removeEventListener('drop', drop)
-    }
-  }, [takesFiles])
+  const dropping = useDropped(takesFiles, (files) => {
+    att.add(files)
+    if (holdsNow.current !== 'composer') used('composer_other')
+    setHolds('composer')
+  })
 
   // Where a phone's keyboard lies over the window and does not make it smaller, the composer is lifted over it
   useEffect(() => {
@@ -510,12 +464,4 @@ export function Pill({
       </div>
     </>
   )
-}
-
-const isFolder = (item: DataTransferItem | undefined): boolean => {
-  try {
-    return (item as (DataTransferItem & { webkitGetAsEntry?: () => { isDirectory: boolean } | null }) | undefined)?.webkitGetAsEntry?.()?.isDirectory === true
-  } catch {
-    return false
-  }
 }
