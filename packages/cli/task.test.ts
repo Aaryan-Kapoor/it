@@ -4,7 +4,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { describe, expect, test } from 'vitest'
-import { alive, type Found, find, judge, type Launcher, watchTask } from './src/serve/task'
+import { alive, type Found, find, judge, type Launcher, launcherShell, watchTask } from './src/serve/task'
 
 const b64 = (text: string) => Buffer.from(text).toString('base64')
 /** A line of what Windows is asked for: number, parent's number, when it was started, program, command line. */
@@ -45,6 +45,26 @@ describe('what the service finds above it on Windows (#405)', () => {
     expect('failed' in judge([me, shell, 'WARNING: something'].join('\n'), 300)).toBe(true)
     expect('failed' in judge(['-', '-', '-'].join('\n'), 300)).toBe(true)
     expect('failed' in judge([me, shell, console_].join('\n'), 301)).toBe(true)
+  })
+})
+
+describe('the shell that goes on with the launcher once the service has ended', () => {
+  const line = (pid: number, parent: number, started: number, name: string, cmd: string) =>
+    [pid, parent, started, Buffer.from(name).toString('base64'), Buffer.from(cmd).toString('base64')].join(' ')
+  const me = line(300, 200, 30, 'it.exe', '"C:\\it\\bin\\it.exe" serve --supervised')
+  const shell = line(200, 100, 20, 'cmd.exe', 'cmd.exe /d /c .\\it-service.cmd')
+  const console = line(100, 4, 10, 'conhost.exe', 'conhost.exe --headless cmd.exe /d /c .\\it-service.cmd')
+
+  test('is the one above it that runs the launcher, also where the task’s console has gone', () => {
+    expect(launcherShell([me, shell, console].join('\r\n'), 300)).toBe(200)
+    expect(launcherShell([me, shell, '-'].join('\r\n'), 300)).toBe(200)
+  })
+  test('is none where a person started it, where what started it has gone, or where Windows gave no answer', () => {
+    expect(launcherShell([me, line(200, 100, 20, 'cmd.exe', 'cmd.exe'), console].join('\r\n'), 300)).toBeUndefined()
+    expect(launcherShell([me, '-', '-'].join('\r\n'), 300)).toBeUndefined()
+    // The number of the one that has gone is another's by now, which began after it
+    expect(launcherShell([me, line(200, 100, 40, 'cmd.exe', 'cmd.exe /d /c .\\it-service.cmd'), console].join('\r\n'), 300)).toBeUndefined()
+    expect(launcherShell('', 300)).toBeUndefined()
   })
 })
 

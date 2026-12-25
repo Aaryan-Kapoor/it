@@ -56,6 +56,9 @@ function seen(line: string | undefined): Seen | null | undefined {
   return { pid: Number(pid), parent: Number(parent), started: BigInt(started), name: named, line: commandLine }
 }
 
+/** How the command line of a shell that runs the launcher ends. */
+const LAUNCHER_LINE = /(^|[\\\s])it-service\.cmd"?\s*$/i
+
 /**
  * Reads what `askScript` printed, and says what it found. The launcher is the shell above this
  * program, cmd.exe running `it-service.cmd`, and the task's console above that, conhost.exe
@@ -74,12 +77,22 @@ export function judge(out: string, pid: number): Found {
   if (me === undefined || shell === undefined || console === undefined) return { failed: 'Windows gave an answer that could not be read' }
   if (!me || me.pid !== pid) return { failed: 'Windows did not know this program' }
   if (!shell || shell.pid !== me.parent || shell.started > me.started) return { none: 'what started it has gone, and was not seen to be a launcher' }
-  if (shell.name.toLowerCase() !== 'cmd.exe' || !/(^|[\\\s])it-service\.cmd"?\s*$/i.test(shell.line))
-    return { none: 'it was not started by the launcher of a scheduled task' }
+  if (shell.name.toLowerCase() !== 'cmd.exe' || !LAUNCHER_LINE.test(shell.line)) return { none: 'it was not started by the launcher of a scheduled task' }
   if (!console || console.pid !== shell.parent || console.started > shell.started) return { ended: 'the scheduled task it runs under has ended' }
   if (console.name.toLowerCase() !== 'conhost.exe' || !/\s--headless\s/i.test(` ${console.line} `))
     return { none: 'its launcher was not started by a scheduled task' }
   return { launcher: { console: { pid: console.pid, started: console.started }, shell: { pid: shell.pid, started: shell.started } } }
+}
+
+/**
+ * The shell that runs the launcher above this program, from what `askScript` printed, whether or
+ * not the task's console is still above it: the process that goes on with the launcher's next
+ * line once this program has ended.
+ */
+export function launcherShell(out: string, pid: number): number | undefined {
+  const [me, shell] = out.trim().split(/\r?\n/).map(seen)
+  if (!me || me.pid !== pid || !shell || shell.pid !== me.parent || shell.started > me.started) return undefined
+  return shell.name.toLowerCase() === 'cmd.exe' && LAUNCHER_LINE.test(shell.line) ? shell.pid : undefined
 }
 
 /** How long Windows is given to say, through PowerShell, which takes a while to start. */

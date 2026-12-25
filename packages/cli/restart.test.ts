@@ -1,16 +1,16 @@
 // How It comes back as the program an upgrade asked for on the site has put in place: by the new
 // program's setup on Linux and macOS, by ending with the restart code under the Windows launcher,
 // and not by itself where a person started It by hand.
-import { spawnSync } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import { EventEmitter } from 'node:events'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { afterUpgrade } from './src/connector'
 import { Problem } from './src/lib'
 import { alone } from './src/serve/backend'
-import { launcherAsWritten, launcherStartsAgain, RESTART_CODE, restartWay, windowsLauncher } from './src/service'
+import { endedWithin, launcherAsWritten, launcherStartsAgain, RESTART_CODE, restartWay, windowsLauncher } from './src/service'
 
 const stand = vi.hoisted(() => ({ connectorEnds: 0, refused: undefined as Error | undefined, ran: 0, notOurs: false }))
 // The connector the service runs, as a stand-in that stops at once with the code a test gives
@@ -137,8 +137,13 @@ describe('which way It comes back after an upgrade', () => {
   test('a Windows launcher starts the program again after it ends with a failure, and one without the loop is not counted on to', () => {
     const launcher = windowsLauncher(['C:\\it\\bin\\it.exe', 'serve', '--supervised'], { IT_HOME: 'C:\\it' })
     expect(launcherStartsAgain(launcher)).toBe(true)
-    expect(launcherStartsAgain(launcher.replace('goto again\r\n', ''))).toBe(false)
-    expect(launcherStartsAgain(launcher.replace('if %errorlevel% equ 0 exit /b 0\r\n', ''))).toBe(false)
+    expect(launcherStartsAgain(launcher.replace(' & goto again)', ')'))).toBe(false)
+    // As every It up to 0.1.51 wrote it, with what follows the program on lines of their own
+    const earlier = upTo0151(launcher)
+    expect(launcherStartsAgain(earlier)).toBe(true)
+    expect(launcherAsWritten(earlier, ['C:\\it\\bin\\it.exe', 'serve', '--supervised'])).toBe(false)
+    expect(launcherStartsAgain(earlier.replace('goto again\r\n', ''))).toBe(false)
+    expect(launcherStartsAgain(earlier.replace('if %errorlevel% equ 0 exit /b 0\r\n', ''))).toBe(false)
     expect(launcherStartsAgain('@echo off\r\n"C:\\it\\bin\\it.exe" serve\r\n')).toBe(false)
     expect(launcherStartsAgain('')).toBe(false)
   })
@@ -194,7 +199,79 @@ describe('the service, stopped to be started again as a newer It', () => {
 // The launcher as setup writes it, run by cmd.exe as the task runs it, with a stand-in for the
 // program: it ends with the restart code the first time and well the second. The launcher starts
 // it again after the first, and stops after the second.
+/** A launcher as every It up to 0.1.51 wrote it: what follows the program was on three lines of its own. */
+const upTo0151 = (launcher: string) =>
+  launcher.replace(
+    ' && exit /b 0 || (ping -n 6 127.0.0.1 >nul 2>&1 & goto again)',
+    '\r\nif %errorlevel% equ 0 exit /b 0\r\nping -n 6 127.0.0.1 >nul 2>&1\r\ngoto again',
+  )
+
 describe.skipIf(process.platform !== 'win32')('the Windows launcher, run by cmd.exe', () => {
+  /**
+   * How often a launcher starts its program where another, with a PATH so many letters longer, is
+   * written over it as setup does: while the program runs, or, where `waited` says so, once its
+   * shell has ended. The program ends with each of `codes` in turn.
+   */
+  const startsWhereWrittenOver = async (form: (launcher: string) => string, longer: number, { codes = [0], waited = false } = {}) => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-launcher-over-'))
+    try {
+      const count = path.join(folder, 'count.txt')
+      const program = path.join(folder, 'serve.cjs')
+      const file = path.join(folder, 'it-service.cmd')
+      const next = path.join(folder, 'next.txt')
+      const launcher = (more: number) =>
+        windowsLauncher([process.execPath, program, 'serve', '--supervised'], { PATH: `${process.env.SystemRoot}\\System32;C:\\${'n'.repeat(1000 + more)}` })
+      writeFileSync(file, form(launcher(0)))
+      writeFileSync(next, launcher(longer))
+      writeFileSync(
+        program,
+        `const fs = require('node:fs')
+const n = (fs.existsSync(${JSON.stringify(count)}) ? Number(fs.readFileSync(${JSON.stringify(count)}, 'utf8')) : 0) + 1
+fs.writeFileSync(${JSON.stringify(count)}, String(n))
+if (n === 1 && !${waited}) fs.renameSync(${JSON.stringify(next)}, ${JSON.stringify(file)})
+process.exit(n > 4 ? 0 : (${JSON.stringify(codes)}[n - 1] ?? 0))
+`,
+      )
+      const shell = spawn('cmd.exe', ['/d', '/c', file], { cwd: folder, stdio: 'ignore', windowsHide: true })
+      const over = new Promise((resolve) => shell.once('exit', resolve))
+      if (waited) {
+        while (!existsSync(count)) await new Promise((resolve) => setTimeout(resolve, 20))
+        expect(endedWithin(shell.pid!, 30_000)).toBe(true)
+        renameSync(next, file)
+      }
+      await over
+      return Number(readFileSync(count, 'utf8'))
+    } finally {
+      rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    }
+  }
+  const now = (launcher: string) => launcher
+
+  test('starts the program as often as it should, whatever launcher setup writes over it while the program runs', { timeout: 120_000 }, async () => {
+    const lengths = [0, 40, 300, 900, -20, -60, -300]
+    expect(await Promise.all(lengths.map((longer) => startsWhereWrittenOver(now, longer)))).toEqual(lengths.map(() => 1))
+    // Ended as a failure it is started again, and once
+    expect(await Promise.all([300, 0, -300].map((longer) => startsWhereWrittenOver(now, longer, { codes: [1, 0] })))).toEqual([2, 2, 2])
+  })
+
+  test('up to 0.1.51 went on in the middle of what was written over it, and does not once its shell is waited for', { timeout: 120_000 }, async () => {
+    const lengths = [0, 40, 300, -20, -300]
+    // What this is for: the program was started a second time
+    expect(await startsWhereWrittenOver(upTo0151, 300)).toBe(2)
+    expect(await Promise.all(lengths.map((longer) => startsWhereWrittenOver(upTo0151, longer, { waited: true })))).toEqual(lengths.map(() => 1))
+  })
+
+  test('a shell that does not end is waited for no longer than is said', async () => {
+    const shell = spawn('ping.exe', ['-n', '60', '127.0.0.1'], { stdio: 'ignore', windowsHide: true })
+    try {
+      const began = Date.now()
+      expect(endedWithin(shell.pid!, 500)).toBe(false)
+      expect(Date.now() - began).toBeLessThan(5000)
+    } finally {
+      shell.kill()
+    }
+  })
+
   test('starts the program again once it ends with the restart code, and stops once it ends well', () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), 'it-launcher-'))
     try {

@@ -19,6 +19,7 @@ import { holderRuns } from './serve/backend'
 import { storageAsked } from './serve/config'
 import { failure } from './serve/ended'
 import { resetStartup, startupStatus } from './serve/startup'
+import { askScript, launcherShell } from './serve/task'
 import { watch, watched } from './upgrade'
 
 const NAME = 'it'
@@ -95,13 +96,17 @@ const readText = (file: string): string => {
     return ''
   }
 }
+/** What follows the program on its line of the Windows launcher: see `windowsLauncher`. */
+const AFTER_IT = ' && exit /b 0 || (ping -n 6 127.0.0.1 >nul 2>&1 & goto again)'
 /**
  * Whether a Windows launcher starts the program again when it ends with a failure: every one
- * It has written since 0.1.10 does, and one that did not would leave the service stopped.
+ * It has written since 0.1.10 does, and one that did not would leave the service stopped. Up to
+ * 0.1.51 what follows the program was on three lines of its own.
  */
 export const launcherStartsAgain = (launcher: string): boolean => {
   const lines = launcher.split(/\r?\n/)
   const again = lines.indexOf(':again')
+  if (again >= 0 && lines.slice(again).some((line) => line.endsWith(AFTER_IT))) return true
   const ended = lines.indexOf('if %errorlevel% equ 0 exit /b 0')
   return again >= 0 && ended > again && lines.indexOf('goto again') > ended
 }
@@ -162,11 +167,14 @@ const held = (lock: { pid?: unknown; started?: unknown; where?: unknown } | null
  * the connector's number and nothing else of the process, so the connector's own lock beside
  * it is what says which process that number was.
  */
-export const runningFor = (folder: string): boolean => {
-  if (held(readJson(path.join(folder, 'backend', 'lock')))) return true
+export const runningFor = (folder: string): boolean => serviceOf(folder) !== undefined
+/** The process of the service that runs for a folder, by the same. */
+function serviceOf(folder: string): number | undefined {
+  const service = readJson<{ pid?: unknown }>(path.join(folder, 'backend', 'lock'))
+  if (held(service)) return service?.pid as number
   const noted = readJson<{ pid?: unknown }>(path.join(folder, 'connector.json'))?.pid
   const lock = readJson<{ pid?: unknown }>(path.join(folder, 'connector.lock'))
-  return lock?.pid === noted ? held(lock) : alive(noted)
+  return (lock?.pid === noted ? held(lock) : alive(noted)) ? (noted as number) : undefined
 }
 const sleep = (ms: number) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 /** How long a service that was asked to stop is waited for before that is said. It is never made to stop. */
@@ -411,15 +419,39 @@ export function windowsLauncher(cmd: string[], env: Record<string, string>): str
   // this file's own cmd.exe with it. The Task Scheduler is told to do the same a minute after
   // a task has failed, and was seen not to, which is why it is done here. The wait is a ping,
   // since `timeout` refuses to wait where it has no keyboard to be interrupted from.
+  //
+  // All of that is on the program's own line. cmd.exe keeps no more of this file than the line it
+  // is at, and goes on from the same place in whatever the file holds by then: with the next step
+  // on a line of its own, a launcher that setup wrote over it, with a longer PATH say, had it
+  // start the program a second time. A line is read whole before it is run, and `goto` looks for
+  // its label from the start.
   lines.push(':again')
   if (cmd[0] && path.win32.basename(cmd[0]).toLowerCase() === 'it.exe') {
     const recovery = Buffer.from(windowsRecovery(cmd[0]), 'utf16le').toString('base64')
     lines.push(`if not exist ${cmdWord(cmd[0])} powershell.exe -NoProfile -NonInteractive -EncodedCommand ${recovery}`)
   }
-  lines.push(cmd.map(cmdWord).join(' '), 'if %errorlevel% equ 0 exit /b 0', 'ping -n 6 127.0.0.1 >nul 2>&1', 'goto again')
+  lines.push(`${cmd.map(cmdWord).join(' ')}${AFTER_IT}`)
   return `${lines.join('\r\n')}\r\n`
 }
 const windowsLauncherFile = () => inHome('bin', 'it-service.cmd')
+
+/** How long the launcher of a service that has stopped is waited for. It ends within a moment. */
+const LAUNCHER_ENDS_MS = 10_000
+/** Waits until a process has ended, and says whether it has. */
+export function endedWithin(pid: number, forMs = LAUNCHER_ENDS_MS): boolean {
+  for (const until = Date.now() + forMs; alive(pid); sleep(50)) if (Date.now() > until) return false
+  return true
+}
+/**
+ * The shell that runs this folder's launcher, asked while its service still runs. Nothing is
+ * known of one where no service runs, where a person started it by hand, or where Windows did
+ * not answer.
+ */
+function launcherAtWork(): number | undefined {
+  const pid = serviceOf(home())
+  const asked = pid === undefined ? undefined : powershellAsked(askScript(pid))
+  return asked?.ok ? launcherShell(asked.out, pid!) : undefined
+}
 
 const ps = psQuote
 /** Selects only this account's task, or a legacy launcher owned by this account. */
@@ -1046,6 +1078,7 @@ export function install(): ServiceStatus {
   mkdirSync(path.dirname(logFile()), { recursive: true, mode: 0o700 })
   const cmd = command()
   const env = environment()
+  let note: string | undefined
   // Registration is an explicit request to retry, including after an unchanged failed start.
   resetStartup()
   // The service is started by the system, with nothing of this shell: a shell that says It is
@@ -1144,15 +1177,23 @@ export function install(): ServiceStatus {
     // account task's, and the owned legacy task's, which may each name a different folder.
     const folders = windowsRegisteredFolders()
     if (!folders.some((folder) => sameWindowsFolder(folder, home()))) folders.push(home())
+    const launcher = windowsLauncher(cmd, env)
+    // A launcher written up to 0.1.51 is read on from once its service has ended, so it is not
+    // written over before its shell has ended too. One that stays is left as it is: it starts the
+    // same program, with the settings of the setup before
+    const reading = readText(windowsLauncherFile()) === launcher ? undefined : launcherAtWork()
     for (const folder of folders) askToStop(folder)
     mkdirSync(path.dirname(windowsLauncherFile()), { recursive: true })
-    writeDefinition(windowsLauncherFile(), windowsLauncher(cmd, env))
+    if (reading === undefined || endedWithin(reading)) writeDefinition(windowsLauncherFile(), launcher)
+    else
+      note =
+        'What Windows started It with before was still at work after ten seconds, so it was left as it is, with the settings of the setup before. Run `it setup` once more to have it take this terminal’s.'
     const r = powershell(windowsScript(path.dirname(windowsLauncherFile()), path.basename(windowsLauncherFile())))
     if (!r.ok) throw new Error(`registering the task failed: ${r.why}`)
   } else {
     throw new Error(`It cannot register a background service on ${process.platform}. Run \`it serve\` under your own supervisor.`)
   }
-  return status()
+  return note === undefined ? status() : { ...status(), note }
 }
 
 /**
