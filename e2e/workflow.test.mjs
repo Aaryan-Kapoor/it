@@ -391,6 +391,12 @@ describe('what the jobs are held to running', () => {
     expect(push).not.toMatch(/continue-on-error/)
   })
 
+  test('the databases of earlier releases are opened by the standalone program, whatever became of the suite', () => {
+    const older = steps('e2e')[stepWith('e2e', 'node e2e/older.mjs')]
+    expect(older).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && matrix\.cli == 'standalone program' && env\.IT_BIN != '' \}\}$/m)
+    expect(older).not.toMatch(/continue-on-error/)
+  })
+
   test('the audit of everything is run whatever the audit of what the product depends on found', () => {
     const product = stepWith('audit', 'npm audit --omit=dev --audit-level=high')
     const everything = stepWith('audit', 'run: npm audit --audit-level=high')

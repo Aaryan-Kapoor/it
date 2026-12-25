@@ -535,6 +535,11 @@ jobs:
           path: ${{ runner.temp }}/it-kept/
           retention-days: 7
           if-no-files-found: warn
+      # What a person's upgrade comes to: earlier releases, as GitHub has them, each fill a
+      # database, and the program just built starts on it. Last, when the stack has stopped.
+      - name: The database of an earlier release is opened, with all that is in it
+        if: ${{ !cancelled() && matrix.cli == 'standalone program' && env.IT_BIN != '' }}
+        run: node e2e/older.mjs
 
   audit:
     name: Dependency audit
