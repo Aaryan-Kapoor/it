@@ -4,7 +4,7 @@ import { ALIVE, CODEX_INTERRUPTED, LIMITS, type MessageFate, NOUN, QUOTA, T3_CHE
 import { type ConvexReactClient, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AppMark } from './appmark'
-import { draftOf, dropDrafts, NotSent, type SentFrom, together, tooLongSaid, useDraft } from './attach'
+import { draftOf, dropDrafts, NotSent, pastedFiles, type SentFrom, together, tooLongSaid, useDraft, useDropped } from './attach'
 import { askNow, askTillAnswered } from './backend'
 import { IconBack, IconFullscreen, IconLeaveFullscreen, IconLink, IconLock, IconPin, IconSay, IconSend, IconSettings, IconStop, IconX, Mark } from './brand'
 import { type Call, CallCard, SeenCall, useSeen } from './call'
@@ -1213,6 +1213,9 @@ function Thread({ typed, children }: { typed: Said[]; children: ReactNode }) {
   )
 }
 
+/** Said where a file is dropped or pasted on the box above a page. */
+const NO_FILES = 'A file cannot go with what you type here. Start something new on Pages to send one with it.'
+
 function Talk({
   user,
   artifactId,
@@ -1267,6 +1270,8 @@ function Talk({
   const text = draft.text
   const setText = useCallback((typed: string) => change((d) => ({ ...d, text: typed })), [change])
   const [error, setError] = useState('')
+  // No file goes with what is typed here: said, where the browser would open one that is dropped in a tab of its own
+  useDropped(open && mayType, () => setError(NO_FILES))
   const box = useRef<HTMLTextAreaElement>(null)
   const peek = useRef<HTMLElement>(null)
   const edits = useRef(0)
@@ -1622,9 +1627,15 @@ function Talk({
               dir="auto"
               enterKeyHint="send"
               value={text}
+              onPaste={(e) => {
+                if (!pastedFiles(e).length) return
+                e.preventDefault()
+                setError(NO_FILES)
+              }}
               onChange={(e) => {
                 edits.current++
                 setText(e.target.value)
+                if (error === NO_FILES) setError('')
               }}
               onKeyDown={(e) => {
                 if (composing(e)) return

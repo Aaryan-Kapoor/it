@@ -411,6 +411,26 @@ describe('the box a person types to a page’s agent in', () => {
     expect(mine()).toEqual([])
   })
 
+  test('says of a file that is dropped or pasted that it cannot go from here, and leaves none to the browser, which would open it in a tab of its own', async () => {
+    const error = () => host.querySelector('.page-talk .error')?.textContent ?? null
+    const given = (kind: string, name: string, value: unknown) => Object.defineProperty(new Event(kind, { bubbles: true, cancelable: true }), name, { value })
+    const file = new File(['x'], 'bed.png', { type: 'image/png' })
+    await shown()
+    await act(async () => opener().click())
+    for (const e of [
+      given('drop', 'dataTransfer', { types: ['Files'], files: [file], items: [] }),
+      given('paste', 'clipboardData', { files: [file], getData: () => '' }),
+    ]) {
+      await act(async () => void box()!.dispatchEvent(e))
+      expect([e.defaultPrevented, error()]).toEqual([true, 'A file cannot go with what you type here. Start something new on Pages to send one with it.'])
+      await type(`${box()!.value}a`)
+      expect(error()).toBeNull()
+    }
+    const words = given('paste', 'clipboardData', { files: [], getData: () => 'words' })
+    await act(async () => void box()!.dispatchEvent(words))
+    expect([words.defaultPrevented, error()]).toEqual([false, null])
+  })
+
   test('is said by the bubble to be there while it is closed, to the eye and to a screen reader, and not once it was sent', async () => {
     const bubble = () => host.querySelector('.talk-btn')!
     const said = () => [bubble().getAttribute('aria-label'), bubble().querySelector('.talk-draft') !== null]
