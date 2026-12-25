@@ -1095,6 +1095,9 @@
   text-align: left;
   color: var(--fg);
 }
+.ws-mi[data-danger] {
+  color: var(--danger);
+}
 .ws-mi:hover,
 .ws-mi:focus-visible,
 .ws-mi.is-on {
@@ -1162,7 +1165,6 @@
   display: block;
   padding: 6px 8px 8px;
 }
-.ws-panel .ws-sub-screens,
 .ws-menu[data-scrolls] .ws-sub-screens {
   position: static;
   width: auto;
@@ -1515,10 +1517,14 @@
   .ws-menu {
     width: min(284px, calc(100vw - 20px));
   }
+  /* There is no room beside the menu: the list is laid under its row, as the command for a terminal is */
   .ws-sub-screens {
-    right: 0;
-    bottom: calc(100% + 8px);
-    width: min(300px, calc(100vw - 20px));
+    position: static;
+    width: auto;
+    padding: 0 0 6px;
+    box-shadow: none;
+    background: none;
+    animation: none;
   }
 }
 

@@ -388,6 +388,20 @@ describe('the seat', () => {
   })
 })
 
+describe('the menu of a page that an agent made from its own app', () => {
+  test('pins it, shows it on a screen and deletes it, as its card does, and offers nothing of a conversation', () => {
+    const page = ws({ face: { slug: 'q4', title: 'Q4', version: 1 } })
+    const can = { fullscreen: true, lock: true, screens: 1, page: true }
+    expect(menuFor(page, allowedFor('owner'), can, { buttons: true })).toEqual([
+      ['all', 'show'],
+      ['pin', 'delete'],
+    ])
+    // On a phone it has the buttons that the bar has no room for there, and a screen is offered only what changes nothing
+    expect(menuFor(page, allowedFor('owner'), can)[0]).toEqual(['all', 'show', 'fullscreen', 'link', 'lock'])
+    expect(menuFor(page, allowedFor('screen'), can)).toEqual([['all', 'fullscreen', 'link', 'lock']])
+  })
+})
+
 describe('continuing in a terminal', () => {
   test('each app’s own way of resuming a conversation, in its folder', () => {
     const id = 'abc-123'

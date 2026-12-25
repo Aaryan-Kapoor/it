@@ -394,12 +394,13 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     return typing.send(text, files)
   }
 
+  const rename = (title: string) => void controls.rename({ key: w.key, title }).catch((err) => say(refusal(err).message, 'error'))
   const menu: MenuProps = {
     w,
+    path: `/w/${w.key}`,
     allowed,
     open: menuOpen,
     onOpen: setMenuOpen,
-    onRename: (title) => void controls.rename({ key: w.key, title }).catch((err) => say(refusal(err).message, 'error')),
     onRenameAsked: () => setRenaming(true),
     onPin: () =>
       void (w.pinned ? controls.unpin({ key: w.key }) : controls.pin({ key: w.key })).then(
@@ -436,7 +437,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       {page && <RefusedLately user={user} artifactId={page.id} />}
       <div className="page-nav-mid">
         <div className="page-nav-titlewrap">
-          <Title w={w} allowed={allowed} renaming={renaming} setRenaming={setRenaming} onRename={menu.onRename} />
+          <Title w={w} allowed={allowed} renaming={renaming} setRenaming={setRenaming} onRename={rename} />
           <BarMeta parts={[app, w.machine.name, ago(w.updatedAt, now)]} />
         </div>
         <span ref={wholeSaid} className="page-nav-said" role="status">
@@ -478,7 +479,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
           <Lock display={display as LockableDisplay} page={{ id: page.id }} here={display.lockedTo?.slug === page.slug} />
         )}
         <Bell compact />
-        {!phone && <CopyLink path={`/w/${w.key}`} />}
+        {!phone && <CopyLink path={menu.path} />}
         {!phone && <FullscreenButton />}
         <MoreButton menu={menu} inView={{ title: allowed.rename, buttons: !phone }} />
       </div>
