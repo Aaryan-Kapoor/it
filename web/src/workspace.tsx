@@ -57,6 +57,7 @@ import { used } from './used'
 import {
   type Again,
   backSaid,
+  giveName,
   NOTHING_TO_STOP,
   pinnedSaid,
   sayArchived,
@@ -220,8 +221,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const convex = useConvex()
   const facing = useRef<string | null>(null)
   useEffect(() => {
-    if (page) wasShown.set(page.slug, { id: page.id, title: page.title, user })
-  }, [page, user])
+    if (page) wasShown.set(page.slug, { id: page.id, title: page.title, user, workspace: w?.title })
+  }, [page, user, w?.title])
   useEffect(() => {
     const was = facing.current
     if (w) facing.current = slug ?? null
@@ -450,7 +451,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     return typing.send(text, files)
   }
 
-  const rename = (title: string) => void orWaits(controls.rename({ key: w.key, title })).catch((err) => say(refusal(err).message, 'error'))
+  const rename = (title: string) => giveName(controls.rename, w.key, title, w.title)
   const menu: MenuProps = {
     w,
     path: `/w/${w.key}`,

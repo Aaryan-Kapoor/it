@@ -976,13 +976,16 @@ export const dropRest = internalMutation({
 
 /** The person names a workspace. A name they gave is not replaced by one its agent gives. What it was last active at stays as it was: that is news of its agent, and this is none. */
 export const rename = mutation({
-  args: { key: v.string(), title: v.string(), expectedSession: v.optional(v.string()) },
-  handler: async (ctx, { key, title, expectedSession }) => {
+  args: { key: v.string(), title: v.string(), over: v.optional(v.string()), expectedSession: v.optional(v.string()) },
+  handler: async (ctx, { key, title, over, expectedSession }) => {
     const { user } = await requireOwner(ctx, expectedSession)
     const ws = await ownWorkspace(ctx, user._id, key)
-    const clean = title.replace(/\s+/g, ' ').trim()
+    const named = (name: string) => name.replace(/\s+/g, ' ').trim()
+    const clean = named(title)
     if (!clean || clean.length > LIMITS.workspaceTitle) fail('invalid', `A workspace's name is 1 to ${LIMITS.workspaceTitle} characters.`)
     await rateLimit(ctx, 'workspaceEdit', user._id)
+    if (over !== undefined && ws.titledBy === 'person' && ws.title !== named(over) && ws.title !== clean)
+      fail('conflict', `It was named “${ws.title}” on another screen meanwhile, and keeps that name and not “${clean}”.`)
     await ctx.db.patch(ws._id, { title: clean, titledBy: 'person' })
     return null
   },

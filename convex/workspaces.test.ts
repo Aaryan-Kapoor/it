@@ -1381,6 +1381,14 @@ describe('the person’s other doings with a workspace', () => {
     await f.owner.mutation(api.workspaces.rename, { key, title: '  Spring   plan ' })
     expect(await f.owner.query(api.workspaces.get, { key })).toMatchObject({ title: 'Spring plan', updatedAt })
     expect(await code(f.owner.mutation(api.workspaces.rename, { key, title: ' ' }))).toBe('invalid')
+    // One that waited for It is not put over the name the person gave on another screen meanwhile, and is over the one it was given over
+    const over = (title: string, was: string) => f.owner.mutation(api.workspaces.rename, { key, title, over: was })
+    await expect(over('Rivers', 'What the agent called it')).rejects.toThrow(
+      'It was named “Spring plan” on another screen meanwhile, and keeps that name and not “Rivers”.',
+    )
+    await over('Rivers', 'Spring  plan')
+    await over('Rivers', 'Spring plan')
+    expect((await f.owner.query(api.workspaces.get, { key })).title).toBe('Rivers')
     await f.owner.mutation(api.workspaces.archive, { key })
     expect(await f.owner.query(api.workspaces.list, {})).toEqual([])
     expect((await f.owner.query(api.workspaces.get, { key })).archivedAt).not.toBeNull()

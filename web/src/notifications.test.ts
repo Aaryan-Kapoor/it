@@ -107,7 +107,7 @@ test('what became of an answer given in the tray is said aloud: that it is on it
   const where = host.querySelector('.notif-item [role="status"]')!
   expect(where.textContent).toBe('')
   await act(async () => button('Fine').click())
-  expect(where.textContent).toBe('“Fine” is not confirmed yet. Saved on this browser and retried when It is back')
+  expect(where.textContent).toBe('“Fine” is not confirmed yet. Saved on this browser, and sent again by itself')
   // Refused: said as an alert, and the choice can be made again
   await act(async () => answer!.refuse(new ConvexError({ code: 'conflict', message: 'That could not be sent.' })))
   expect(where.textContent).toBe('')
@@ -208,6 +208,18 @@ test('closing and reopening the tray restores the pending choice without allowin
   expect(host.querySelector('.notif-item [role="status"]')?.textContent).toBe('Sent to your agent: Fine')
 })
 
+test('an answer It does not take yet is said to go again by itself, and not in red that it was refused', async () => {
+  await drawn()
+  await act(async () => bell().click())
+  await act(async () => button('Fine').click())
+  await act(async () => answer!.refuse(new ConvexError({ code: 'limit', message: 'Too many actions are waiting for your agents.', retryAfterMs: 60_000 })))
+  const row = () => host.querySelector('.notif-item')!
+  expect([row().querySelector('.error'), row().querySelector('[role="status"]')!.textContent]).toEqual([
+    null,
+    '“Fine” is not confirmed yet. Saved on this browser, and sent again by itself',
+  ])
+})
+
 test('one about a page that a workspace shows is opened in the workspace, from the tray and from its toast, and one about any other page at the page, as from an older backend', async () => {
   const note = (id: string, slug: string, workspace?: string | null) => ({
     id,
@@ -233,7 +245,7 @@ test('one about a page that a workspace shows is opened in the workspace, from t
   const { Toasts } = await import('./notifications')
   notes = []
   await act(async () => root.render(createElement(Toasts)))
-  notes = [{ ...note('note-4', 'plan', 'wkey0000aaaaaaaaaaaa'), at: Date.now() + 1000 }]
+  notes = [{ ...note('note-4', 'plan', 'wkey0000aaaaaaaaaaaa'), at: Date.now() + 1000, seen: false }]
   await act(async () => root.render(createElement(Toasts)))
   await act(async () => host.querySelector<HTMLElement>('.toast')!.click())
   expect(location.pathname).toBe('/w/wkey0000aaaaaaaaaaaa')
@@ -572,6 +584,23 @@ describe('a notice over the screen', () => {
     await later(8_100)
     expect(shown()).toEqual([])
     expect(seen()).toHaveLength(3)
+  })
+
+  test('one put away in another tab or on another screen goes from here too, and one seen in this tab’s own tray is there still once that is closed', async () => {
+    const { Bell, Toasts } = await import('./notifications')
+    const both = () => act(async () => root.render(createElement('div', null, createElement(Bell), createElement(Toasts))))
+    await both()
+    notes = [arriving('n2', 2, { sticky: true }), arriving('n1', 1, { sticky: true })]
+    await both()
+    expect(shown()).toEqual(['The words of n2', 'The words of n1'])
+    notes = notes.map((n) => (n.id === 'n2' ? { ...n, seen: true } : n))
+    await both()
+    expect(shown()).toEqual(['The words of n1'])
+    await act(async () => bell().click())
+    notes = notes.map((n) => ({ ...n, seen: true }))
+    await both()
+    await act(async () => bell().click())
+    expect(shown()).toEqual(['The words of n1'])
   })
 
   test('one that goes with the keyboard in it hands it to the cross of the next, never to a button an agent wrote, and the last to the bell', async () => {

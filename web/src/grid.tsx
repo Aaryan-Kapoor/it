@@ -29,7 +29,6 @@ import { handsOn } from './asked'
 import { IconLink, IconMore, IconPin, PagesHeading } from './brand'
 import { CALL_STILL_MS } from './call'
 import { noteStayed, stayKept } from './composer-data'
-import { useAsk } from './dialog'
 import { Glyph } from './glyphs'
 import { opensApart } from './go'
 import {
@@ -60,10 +59,10 @@ import { ago, api, displayKey, heardBy, type Id, navigate, refusal, serverNow, u
 import { Menu, type MenuAt, type MenuRow, useAway } from './menu'
 import { flightFor } from './morph'
 import { copyLink, orWaits, say } from './notifications'
-import { agentName, awaySaid, DeletionStatus, deleteAsked, NoneAloud, NoneFound, NotYetHere, PageCover, StandIn, useUnreachable } from './pages'
+import { agentName, awaySaid, DeletionStatus, deletedSaid, NoneAloud, NoneFound, NotYetHere, PageCover, StandIn, useAskDelete, useUnreachable } from './pages'
 import { openPill, Pill } from './pill'
 import type { MachineRow, ScreenRow } from './start-data'
-import { backSaid, pinnedSaid, sayArchived } from './workspace-data'
+import { backSaid, giveName, pinnedSaid, sayArchived, useNameField } from './workspace-data'
 import './grid.css'
 
 /**
@@ -244,10 +243,15 @@ export function PagesGrid({
   const archive = useMutation(api.workspaces.archive)
   const unarchive = useMutation(api.workspaces.unarchive)
   const failed = (err: unknown) => say(refusal(err).message, 'error')
-  const [ask, asking] = useAsk()
+  const [askDelete, asking] = useAskDelete(convex, pages)
 
   const ready = pages !== undefined && list !== undefined
   const all = useMemo(() => (ready ? cardsOf(pages, list, screens, heard, seen) : []), [ready, pages, list, screens, heard, seen])
+  const renamed = renaming === null || !ready || all.some((c) => c.key === renaming)
+  // Left noted, a card brought back later would open its field by itself, and take the keyboard with it
+  useEffect(() => {
+    if (!renamed) setRenaming(null)
+  }, [renamed])
   const machineCount = useMemo(() => new Set(all.map((c) => c.machine).filter(Boolean)).size, [all])
   const filter: Filter = showing === 'archived' ? 'all' : showing
   useLayoutEffect(() => {
@@ -357,13 +361,16 @@ export function PagesGrid({
           ? unpin({ key: c.workspace.key })
           : pin({ key: c.workspace.key })
         : organize({ artifactId: c.page!.id as Id<'artifacts'>, pinned: !c.pinned }),
-    ).then(() => say(pinnedSaid(!c.pinned)), failed)
+    ).then(
+      () => say(pinnedSaid(!c.pinned)),
+      (err) => (c.page && !c.workspace && refusal(err).code === 'not_found' ? say(deletedSaid(c.title)) : failed(err)),
+    )
   const archiveIt = (c: GridCard) => {
     const { key, title } = c.workspace!
     orWaits(archive({ key })).then(() => sayArchived(title, () => unarchive({ key })), failed)
   }
   /** Asks, and deletes with the question still open. `leaving` is called as It is asked to, while the card is still in its place: it can be gone before It has answered. */
-  const deleteIt = (c: GridCard, leaving?: () => void): Promise<boolean> => ask(deleteAsked(convex, { id: c.page!.id, title: c.title }, leaving))
+  const deleteIt = (c: GridCard, leaving?: () => void): Promise<boolean> => askDelete({ id: c.page!.id, title: c.title }, leaving)
   /** The card that comes into the place of one that leaves, or else the one before it. */
   const besideIt = (c: GridCard): GridCard | undefined => {
     const shown = shownNow.current
@@ -985,11 +992,11 @@ export function Card({
  * something else, and Escape leaves it as it was. Left by a key, the keys go back to the card, and
  * by a press they are where it was pressed. The field hidden with the grid, as when an agent
  * brings a page up, is no choice of the person's: it stays, with what was typed, for when the grid
- * is back.
+ * is back. It ends with its card, as where the workspace is archived on another screen.
  */
 function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: (byKey: boolean) => void }) {
   const rename = useMutation(api.workspaces.rename)
-  const [name, setName] = useState(w.title)
+  const [name, setName] = useNameField(w.title)
   const field = useRef<HTMLInputElement>(null)
   const over = useRef(false)
   useLayoutEffect(() => {
@@ -1000,7 +1007,7 @@ function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: (byK
     if (over.current) return
     over.current = true
     const clean = name.trim()
-    if (keeps && clean && clean !== w.title) orWaits(rename({ key: w.key, title: clean })).catch((err) => say(refusal(err).message, 'error'))
+    if (keeps && clean && clean !== w.title) giveName(rename, w.key, clean, w.title)
     onDone(byKey)
   }
   return (

@@ -187,6 +187,7 @@ The bar above a page says what is still waiting, though something you did later 
 | The bar says | What it means | What to do |
 |---|---|---|
 | Sending… | It is on its way to It | Nothing |
+| Not sent yet, with why, under something you typed | It is there, and does not take the message for now, as where too much is waiting for that agent or the disk It keeps files on is full | What the words ask, such as making room on that disk. The message then goes by itself |
 | Saved on this browser, not sent yet | This browser has no connection to It for the moment | Nothing. It is sent when the connection is back |
 | Can’t reach It | It has not answered for a few seconds: it is stopped, or this device has lost its network | Start It (`it status` on its machine says how it stands). What you did is kept and sent then. What you press on the rest of the site, such as Pin or Archive, waits in that tab, which says so. What cannot be undone does not wait: deleting a page, forgetting a display, ending a paired browser, revoking a machine, erasing everything, updating It, and choosing who can reach It. The site says at once that nothing was done, nothing is done later, and you ask again when It is back |
 | Sent. Waiting for your agent | It has it, and is handing it to the agent | Nothing, for the first seconds |

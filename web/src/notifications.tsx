@@ -96,6 +96,9 @@ export async function copyAndSay(text: string, what: string): Promise<void> {
 /** Copies the link of a page, as this browser has it, and says so. One copied where the site is open at localhost opens nowhere else, which is said with it. */
 export const copyLink = (path: string): Promise<void> =>
   copyAndSay(`${location.origin}${path}`, onThatMachine() ? 'Link copied. It opens on this computer only.' : 'Link copied')
+/** Says something that took away what the person had typed, with those words there to be copied where there were any. */
+export const sayWithWords = (text: string, typed: string): void =>
+  say(text, 'info', typed ? { label: 'Copy what you typed', run: () => void copyAndSay(typed, 'Copied') } : undefined)
 /** What a press that It is not there to take is said to do. The connection sends it, from this tab's memory alone, once It is back. */
 export const WAITS = 'Can’t reach It. This waits, and is done when It is back. Keep this tab open.'
 /** And one that It has not answered over a connection that says it is there, which may carry nothing. */
@@ -180,7 +183,8 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
                   },
                   (err) => {
                     setSending(null)
-                    setError(refusal(err).message)
+                    // One that is kept goes again by itself, as is said of it: only one refused for good is there to be pressed again
+                    if (pendingAnswer(n.id) === null) setError(refusal(err).message)
                   },
                 )
               }}
@@ -201,11 +205,11 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
         {sending !== null && n.answer === null && (
           <span className="note-answered">
             “{n.buttons.find((b) => b.action === sending)?.label ?? sending}” is not confirmed yet.{' '}
-            {saved ? 'Saved on this browser and retried when It is back' : 'Keep this tab open until it is sent'}
+            {saved ? 'Saved on this browser, and sent again by itself' : 'Keep this tab open until it is sent'}
           </span>
         )}
       </span>
-      {error && (
+      {error && n.answer === null && (
         <span className="error" role="alert">
           {error}
         </span>
@@ -320,6 +324,9 @@ export const Toasts = () => (
 )
 const Listed = () => <Stack notes={useQuery(api.notifications.list, { key: displayKey() }) as Note[] | undefined} />
 
+/** What was seen by opening this tab's own tray, which puts nothing away: one with buttons, or marked to stay, is there still once the tray is closed. */
+const seenHere = new Set<string>()
+
 function Stack({ notes }: { notes: Note[] | undefined }) {
   const own = useSyncExternalStore(watchSaid, () => said)
   const opened = useOpened()
@@ -331,8 +338,11 @@ function Stack({ notes }: { notes: Note[] | undefined }) {
   const since = useRef<number | null>(null)
   if (notes !== undefined && since.current === null) since.current = notes.reduce((newest, n) => Math.max(newest, n.at), 0)
   const [gone, setGone] = useState<Set<string>>(new Set())
-  // One that tells of the call the person has in front of them is not shown over it, nor once they leave it
-  const waiting = (notes ?? []).filter((n) => since.current !== null && n.at > since.current && !gone.has(n.id) && !n.answer && !shownAt(n, path))
+  // One that tells of the call the person has in front of them is not shown over it, nor once they leave
+  // it. One seen in another tab or on another screen, where it was put away, goes from here with the bell's count of it
+  const waiting = (notes ?? []).filter(
+    (n) => since.current !== null && n.at > since.current && !gone.has(n.id) && !n.answer && (!n.seen || seenHere.has(n.id)) && !shownAt(n, path),
+  )
   const fresh = waiting.slice(0, AT_ONCE)
   const hide = (id: string) => setGone((g) => new Set(g).add(id))
   // Pressed, or put away with its cross or Escape, it has been seen, as in the tray: the bell no
@@ -567,7 +577,10 @@ function BellAndTray({ compact = false }: { compact?: boolean }) {
     .map((n) => n.id)
     .join(',')
   useEffect(() => {
-    if (open && unseenIds) void seen({ key: displayKey(), ids: unseenIds.split(',') as Id<'notifications'>[] }).catch(() => {})
+    if (!open || !unseenIds) return
+    const ids = unseenIds.split(',')
+    for (const id of ids) seenHere.add(id)
+    void seen({ key: displayKey(), ids: ids as Id<'notifications'>[] }).catch(() => {})
   }, [open, unseenIds, seen])
   /**
    * Why what was last put away here is still there, said at the head of the tray for as long as it

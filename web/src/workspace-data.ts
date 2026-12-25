@@ -166,6 +166,35 @@ export function useControls(user: string | null) {
   return { stop, stopping, rename, archive, unarchive, start, starting, pin, unpin }
 }
 
+/** The names given here that It has not answered yet, each by its workspace: another given after one is given over that one. */
+const namesGiven = new Map<string, string>()
+/**
+ * Gives a workspace another name, with the one it went by: a name that waited for It is not put over
+ * one the person gave it on another screen meanwhile, and that it was not is said, as what else a
+ * name is refused for is.
+ */
+export function giveName(rename: (args: { key: string; title: string; over?: string }) => Promise<unknown>, key: string, title: string, was: string): void {
+  const over = namesGiven.get(key) ?? was
+  namesGiven.set(key, title)
+  orWaits(rename({ key, title, ...(backendTakes(TAKES.renameOver) ? { over } : {}) }))
+    .catch((err) => say(refusal(err).message, 'error'))
+    .finally(() => namesGiven.get(key) === title && namesGiven.delete(key))
+}
+/**
+ * What a field that a name is changed in holds. A name given meanwhile, by the agent or on another
+ * screen, takes the field's place while nothing has been typed in it, and what the person typed is
+ * never replaced.
+ */
+export function useNameField(title: string): [string, (text: string) => void] {
+  const [text, setText] = useState(title)
+  const [from, setFrom] = useState(title)
+  if (title !== from) {
+    setFrom(title)
+    if (text === from) setText(title)
+  }
+  return [text, setText]
+}
+
 /** What of a workspace is needed to start it again. */
 export type Again = Pick<Workspace, 'key' | 'title' | 'harness' | 'via' | 'machine' | 'folderPath' | 'mode'>
 

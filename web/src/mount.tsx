@@ -44,7 +44,8 @@ import {
   NOT_FULLSCREEN,
   onFullscreenChange,
 } from './fullscreen'
-import { api, backendTakes, displayKey, type Id, note, refusal, whenLetGo } from './lib'
+import { stillTyping } from './keys'
+import { api, backendTakes, displayKey, type Id, note, refusal, whenLetGo, wordsOf } from './lib'
 import { useLiveState } from './live'
 import {
   allow,
@@ -64,6 +65,7 @@ import {
   usedNow,
   whileTheBrowserAsks,
 } from './media'
+import { sayWithWords } from './notifications'
 import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
 import { reportPage } from './presence'
 import type { SeatSpot } from './seat'
@@ -255,6 +257,13 @@ export function typedIn(user: string, artifactId: string): string {
   } catch {
     return ''
   }
+}
+
+/** Takes those words from what is kept of the page, where it goes from the screen with them in it, so that they are offered to be copied once and no more. */
+export function takeTyped(user: string, artifactId: string): string {
+  const typed = typedIn(user, artifactId)
+  kept.delete(keptKey(user, artifactId))
+  return typed
 }
 
 export type Opening = (id: Id<'artifacts'>) => { request: ReturnType<typeof askForPage>; timing: ReturnType<typeof pageTiming> } | undefined
@@ -1013,7 +1022,9 @@ export function Mount({
           kept.delete(k)
           if (carry !== null) kept.set(k, carry)
           for (const old of kept.keys()) if (kept.size > KEPT_MOST) kept.delete(old)
-          if (!('still' in message) && !isBehind.current) typedHere.current?.()
+          if ('still' in message || isBehind.current) return
+          if (document.activeElement === frame.current) stillTyping()
+          typedHere.current?.()
         }
         return
       }
@@ -1226,7 +1237,7 @@ export function Mount({
           type: 'it:result',
           requestId,
           ok: false,
-          error: said.code === 'error' && err instanceof Error && !('data' in err) ? err.message : said.message,
+          error: wordsOf(err),
           ...(said.code === 'rate_limited' && typeof said.retryAfterMs === 'number' ? { retryAfterMs: said.retryAfterMs } : {}),
         })
       }
@@ -1486,13 +1497,19 @@ export function Mount({
               }
             }
             const carry = await take()
+            // What was typed in the page of one agent is never handed to the page another published in its
+            // place, and is the person's to copy. Read before this document says that its own fields are empty
+            const nothing = (carried: string | null) => carried === null || carried === 'null'
+            const typed = nothing(carry) ? typedIn(user, artifactId) : ''
             await askPage.current?.({ type: 'it:arrive', carry: carry === null ? null : JSON.parse(carry) }, SETTLE_MS)
             // The document in front was in use all the while this one made itself ready. What it
             // carries is asked for once more, at the very last, and this one is put in front in
             // the same breath: its document puts that back as it is seen, and nothing waits on it
             const since = live ? await take() : null
             if (live && since !== null && since !== carry) void askPage.current?.({ type: 'it:arrive', carry: JSON.parse(since) }, SETTLE_AGAIN_MS)
+            const words = live && nothing(carry) && nothing(since) ? takeTyped(user, artifactId) || typed : ''
             if (live) whenSettled.current?.()
+            if (words) sayWithWords(`${maker.current?.agent ?? 'Another agent'} published a new version of this page.`, words)
           })()
       }
     }

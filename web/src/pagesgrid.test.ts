@@ -49,6 +49,7 @@ vi.mock('./backend', async (original) => {
       asker?.gone()
       asked.push({ name: getFunctionName(fn as never), args: args as Record<string, unknown> })
       await answered
+      if (refused) throw refused
       return null
     }) as typeof real.askNow,
   }
@@ -72,6 +73,8 @@ function queryIn({ useEffect, useState }: typeof import('react')) {
     return told.asking === asking ? told.said : now()
   }
 }
+/** What such a step is refused with, where a test has it refused. */
+let refused: unknown
 const went: string[] = []
 vi.mock('./lib', async (original) => ({
   ...(await original<typeof import('./lib')>()),
@@ -621,6 +624,24 @@ describe('a card’s tray', () => {
     await click(action('Three days in Lisbon', 'Archive'))
     expect(calls('workspaces:archive')).toEqual([{ key: LISBON.key }])
     expect(toasts()).toContain('Archived “Three days in Lisbon”.Undo')
+  })
+
+  test('a page deleted on another screen takes the question whether to delete it with it, and one found deleted as it is asked for is done', async () => {
+    const { ConvexError } = await import('convex/values')
+    await draw()
+    await click(action('Outage note to customers', 'Delete'))
+    refused = new ConvexError({ code: 'not_found', message: 'No such page.' })
+    try {
+      await answer(true)
+    } finally {
+      refused = undefined
+    }
+    expect([question(), calls('artifacts:remove').length]).toEqual([null, 1])
+    await click(action('Outage note to customers', 'Delete'))
+    expect(question()).not.toBeNull()
+    data['artifacts:list'] = (data['artifacts:list'] as { slug: string }[]).filter((p) => p.slug !== 'outage')
+    await draw()
+    expect([question(), calls('artifacts:remove').length]).toEqual([null, 1])
   })
 
   test('while It cannot be reached, Pin and Archive say that they wait, and say nothing of it while it can', async () => {
@@ -1264,6 +1285,41 @@ describe('a card’s menu', () => {
     } finally {
       other.remove()
     }
+  })
+
+  test('a name given on another screen while the field is open is in the field where nothing was typed, and leaving it so gives no name', async () => {
+    await draw()
+    await ask(card('Three days in Lisbon'))
+    await click(row('Rename'))
+    const input = host.querySelector('input.card-title') as HTMLInputElement
+    const named = async (title: string) => {
+      data['workspaces:list'] = (data['workspaces:list'] as { key: string }[]).map((w) => (w.key === LISBON.key ? { ...w, title } : w))
+      await draw()
+    }
+    await named('Lisbon in the rain')
+    expect(input.value).toBe('Lisbon in the rain')
+    await act(async () => input.blur())
+    expect(calls('workspaces:rename')).toEqual([])
+    // What the person typed is not replaced
+    await ask(card('Lisbon in the rain'))
+    await click(row('Rename'))
+    const again = host.querySelector('input.card-title') as HTMLInputElement
+    await typeIn(again, 'Lisbon, in May')
+    await named('Lisbon in the sun')
+    expect(again.value).toBe('Lisbon, in May')
+    await key(again, 'Escape')
+  })
+
+  test('a field open on a card that goes, as one archived on another screen does, is not open on it once it is back', async () => {
+    await draw()
+    await ask(card('Three days in Lisbon'))
+    await click(row('Rename'))
+    const list = data['workspaces:list'] as { key: string }[]
+    data['workspaces:list'] = list.filter((w) => w.key !== LISBON.key)
+    await draw()
+    data['workspaces:list'] = list
+    await draw()
+    expect([card('Three days in Lisbon') !== undefined, host.querySelector('input.card-title')]).toEqual([true, null])
   })
 
   test('Escape in the field leaves a workspace’s name as it was', async () => {

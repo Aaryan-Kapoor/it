@@ -52,6 +52,7 @@ vi.mock('./mount', () => ({
     frame.typed = props.onTyped
     return null
   },
+  takeTyped: () => '',
   typedIn: () => '',
 }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -176,14 +177,14 @@ describe('the box a person types to a page’s agent in', () => {
     expect([...host.querySelectorAll('.page-talk [role="status"]')].map((r) => r.textContent)).toEqual([''])
   })
 
-  test('one It is not there to take is not put back in the box, and is said to wait until it goes by itself', async () => {
+  test('one It does not take yet is not put back in the box, and is said to wait, and why, until it goes by itself', async () => {
     await shown()
     await act(async () => opener().click())
     await type('Add a soup')
     await act(async () => send().click())
     await act(async () => answer!.refuse(new ConvexError({ code: 'unavailable', message: 'Not now.' })))
     expect(box()!.value).toBe('')
-    expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('You: Add a soupSaved on this browser, and sent when It is back')
+    expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('You: Add a soupNot sent yet. Not now. It goes by itself once it can')
     expect(host.querySelector('.page-talk .error')).toBeNull()
     const id = messageMutation.mock.calls[0]![1].clientActionId
     await tick()
@@ -486,10 +487,24 @@ describe('the box a person types to a page’s agent in', () => {
     await act(async () => toasts.render(createElement(Toasts)))
     const written: string[] = []
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void written.push(t) }, configurable: true })
+    // And what was sent while It could not be reached, which waits in this browser and goes to nobody now
+    localStorage.setItem(
+      'it.outbox.user-1.page-1.typed-waits',
+      JSON.stringify({
+        user: 'user-1',
+        artifactId: 'page-1',
+        at: Date.now(),
+        format: 2,
+        session: 'session-1',
+        envelope: { clientActionId: 'typed-waits' },
+        operation: { kind: 'message', text: 'Please add the night ferry' },
+      }),
+    )
     await act(async () => sayDeleted('plan'))
     expect(said.querySelector('.toast-text')?.textContent).toBe('“Plan” was deleted.')
     await act(async () => said.querySelector<HTMLButtonElement>('.toast-own-act')!.click())
-    expect(written).toEqual(['Please split the rent line'])
+    expect(written).toEqual(['Please add the night ferry\n\nPlease split the rent line'])
+    expect(localStorage.getItem('it.outbox.user-1.page-1.typed-waits')).toBeNull()
     // And is kept in the tab no longer
     const { draftOf } = await import('./attach')
     expect(draftOf('page user-1 page-1').text).toBe('')

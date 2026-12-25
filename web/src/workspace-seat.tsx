@@ -19,6 +19,7 @@ import { ago, api, displayKey, FIND_KEY, headed, type Id, NOT_YET_REVOKED, refus
 import { useMenu } from './menu'
 import { copyAndSay, copyLink, orWaits, say } from './notifications'
 import { SheetHandle } from './pop'
+import { useNameField } from './workspace-data'
 import {
   type Allowed,
   clockOf,
@@ -810,7 +811,7 @@ export type Doing = { text: string; at: number }
 /** A message of the conversation, or a run of the agent's lines of what it was doing with no message between them. */
 export type Told = { said: Said } | { doing: Doing[] }
 /** What this browser still holds of the person's, and It has not yet: the newest of the conversation, timed by this browser's clock. */
-const HELD_HERE: ReadonlySet<string> = new Set(['sending', 'uploading', 'saved', 'refused'])
+const HELD_HERE: ReadonlySet<string> = new Set(['sending', 'uploading', 'saved', 'notYet', 'refused'])
 
 /**
  * The conversation with the agent's lines of what it was doing put among its messages, each
@@ -1180,12 +1181,7 @@ export function Title({
  * been typed in it, and what the person typed is never replaced. It is done once, however it ends.
  */
 export function Rename({ title, onDone }: { title: string; onDone: (title: string | null, byKey: boolean) => void }) {
-  const [text, setText] = useState(title)
-  const [from, setFrom] = useState(title)
-  if (title !== from) {
-    setFrom(title)
-    if (text === from) setText(title)
-  }
+  const [text, setText] = useNameField(title)
   // It opens with the name chosen, so that what is typed takes its place
   const field = useRef<HTMLInputElement>(null)
   useEffect(() => field.current?.select(), [])

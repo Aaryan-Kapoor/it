@@ -5373,6 +5373,7 @@ describe('displays and machines', () => {
         'displays.showOn',
         'workspaces.archived',
         'workspaces.prompt',
+        'workspaces.rename.over',
         'workspaces.showOn',
         'workspaces.files',
         'mounts.advance',
