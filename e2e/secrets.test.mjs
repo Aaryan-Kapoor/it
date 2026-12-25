@@ -9,7 +9,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { afterAll, describe, expect, test } from 'vitest'
-import { credentialsIn, readingsOf, scan } from '../scripts/secrets.mjs'
+import { CREDENTIALS, credentialsIn, credentialsInBytes, NAMED as NAMED_SHAPES, readingsOf, scan, withoutCredentials } from '../scripts/secrets.mjs'
 
 const body = ['AbCdEf0123456789', 'AbCdEf0123456789'].join('')
 const plainValue = ['abcdefghijklmnop', '0123456789'].join('')
@@ -169,6 +169,117 @@ describe('what the gate takes for a credential', () => {
   })
 })
 
+// Only a line with a sign on it is looked at for the shapes (scripts/secrets.mjs, SIGNS), so a
+// sign that is not on every line its shape is on would hide a credential. These lines are made
+// out of the shapes as they are written there, so a shape that is changed or added is held to
+// its sign with no line written here. `withoutCredentials` goes by no sign, and is what says
+// whether a shape is on a line.
+describe('a line that holds a credential is never passed over for want of a sign', () => {
+  // Chance that comes out the same each time (mulberry32), so that a line that fails can be made again
+  const chance = (seed) => () => {
+    seed = (seed + 0x6d2b79f5) | 0
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed)
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t
+    return ((t ^ (t >>> 14)) >>> 0) / 2 ** 32
+  }
+  const SPACES = [...' \t\r\v\f\u00a0\u1680\u2003\u2028\u202f\u3000\ufeff']
+  // Every plain mark and letter, and some that take two, three and four bytes, or that are odd in capitals
+  const LETTERS = [...Array.from({ length: 95 }, (_, i) => String.fromCharCode(32 + i)), ...SPACES, ...'\u0001\u0085àéıſKß漢\ufffd', '😀']
+
+  /**
+   * What makes texts the shape may be found in, by going through the shape as it is written.
+   * What a shape says of the text around it is left out, so not every text it makes is a match.
+   */
+  const makerOf = (shape, random) => {
+    const { source } = shape
+    const some = (n) => Math.floor(random() * n)
+    let at = 0
+    /** What this says next, if that is where the shape has got to, which it then goes past. */
+    const next = (said) => {
+      const [all, ...parts] = new RegExp(said.source, 'y').exec(source.slice(at)) ?? []
+      at += all?.length ?? 0
+      return all === undefined ? null : [all, ...parts]
+    }
+    /** Everything up to where a group ends: pieces one after another, or a choice of such rows. */
+    const row = () => {
+      const rows = [[]]
+      while (at < source.length && !next(/\)/)) {
+        if (next(/\|/)) rows.push([])
+        else rows.at(-1).push(piece())
+      }
+      return () => rows[some(rows.length)].map((make) => make()).join('')
+    }
+    const piece = () => {
+      if (next(/\\b|\^|\$/)) return () => ''
+      const group = next(/\((\?<?[=!])?(?:\?:)?/)
+      const make = group ? row() : letter(next(/\[(?:\\.|[^\]\\])*\]|\\x..|\\.|[\s\S]/)[0])
+      const [times, least, open] = next(/[*+?]|\{(\d+)(,?)\}/) ?? []
+      const few = Number(least ?? (times === '+' ? 1 : 0))
+      const more = times === '?' ? 2 : least && !open ? 1 : 4
+      if (group?.[1]) return () => ''
+      return times ? () => Array.from({ length: few + some(more) }, make).join('') : make
+    }
+    const letter = (said) => {
+      const one = new RegExp(`^(?:${said})+$`, shape.flags)
+      const fits = LETTERS.filter((l) => one.test(l))
+      expect(fits, said).not.toEqual([])
+      return () => fits[some(fits.length)]
+    }
+    return row()
+  }
+
+  test('of lines made from each shape, each that holds a credential is found, as text and as bytes', () => {
+    const random = chance(1)
+    const any = () => LETTERS[Math.floor(random() * LETTERS.length)]
+    for (const [what, shape] of [...Object.entries(CREDENTIALS), ...NAMED_SHAPES.map((shape) => [NAMED, shape])]) {
+      const make = makerOf(shape, random)
+      let held = 0
+      // By number, and not printed: they are shaped like credentials
+      const passedOver = []
+      const readOtherwise = []
+      for (let n = 0; n < 1000; n++) {
+        let line = make()
+        // Now and then with one letter of it changed, or with something before and after it
+        const at = Math.floor(random() * line.length)
+        if (random() < 0.2) line = line.slice(0, at) + any() + line.slice(at + 1)
+        if (random() < 0.3) line = any() + line + any()
+        const holds = withoutCredentials(line, 'notes.txt') !== line
+        if (holds) held++
+        // After a line that ends as a sign begins, and before one that goes on as it might
+        const bytes = Buffer.from(`à token\n${line}\n= more`)
+        const found = credentialsIn(bytes.toString(), 'notes.txt')
+        if (found.some((f) => f.line === 2) !== holds || found.some((f) => f.line !== 2)) passedOver.push(n)
+        if (JSON.stringify(credentialsInBytes(bytes, 'notes.txt')) !== JSON.stringify(found)) readOtherwise.push(n)
+      }
+      expect({ passedOver, readOtherwise }, `${what}: ${shape.source}`).toEqual({ passedOver: [], readOtherwise: [] })
+      expect(held, `${what}: lines that hold one`).toBeGreaterThan(200)
+    }
+  })
+
+  test('a long line of nothing but names is gone through in a moment', () => {
+    // Gone through again from each name, these would take many minutes
+    for (const name of ['key', 'token', 'secret_'])
+      expect(credentialsInBytes(Buffer.from(`${name.repeat(300_000)}\npass${'word'}: ${plainValue}`)), name).toEqual([{ line: 2, what: NAMED }])
+  })
+
+  test('a file is read alike by its bytes and by its texts, whatever bytes stand around a credential', () => {
+    const random = chance(2)
+    const lines = [...Object.values(ITS_OWN), marked, signed, `pass${'word'}: ${plainValue}`]
+    for (let n = 0; n < 400; n++) {
+      // Bytes of any kind, or of any but nought, or only plain ones
+      const noise = () =>
+        Buffer.from(
+          Array.from({ length: Math.floor(random() * 40) }, () =>
+            n % 4 ? Math.floor(random() * (n % 4 === 1 ? 128 : 255)) + (n % 4 === 1 ? 0 : 1) : Math.floor(random() * 256),
+          ),
+        )
+      const line = lines[n % lines.length]
+      const bytes = Buffer.concat([noise(), Buffer.from('\n'), noise(), Buffer.from(line, n % 5 ? 'utf8' : 'utf16le'), Buffer.from('\n'), noise()])
+      expect(credentialsInBytes(bytes), `file ${n}`).toEqual(readingsOf(bytes).flatMap((text) => credentialsIn(text)))
+    }
+  })
+})
+
 describe('what the gate reads', () => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'it-secrets-test-'))
   afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -228,6 +339,20 @@ describe('what the gate reads', () => {
     expect(history.ok).toBe(false)
     expect(said(history)).toMatch(/notes\/old\.txt:2 {2}\(as it once was, git object [0-9a-f]{7}\) holds a key marked test or live/)
     expect(said(history)).not.toContain(marked)
+  })
+
+  test('what the history holds is said from the newest commit back, whatever the files are named', () => {
+    const { root, git, write } = repository()
+    const names = ['b.txt', 'a.txt', 'c.txt']
+    for (const name of names) {
+      write(name, `${name}\n${marked}\n`)
+      git('add', '.')
+      git('commit', '-q', '-m', `Add ${name}`)
+      git('rm', '-q', name)
+      git('commit', '-q', '-m', `Remove ${name}`)
+    }
+    const history = scan({ root, history: true })
+    expect(history.lines.slice(0, -1).map((line) => line.trim().split(':')[0])).toEqual(names.toReversed())
   })
 
   test('a credential in a commit’s message is found in the history', () => {
