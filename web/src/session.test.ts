@@ -1101,7 +1101,9 @@ describe('pairing with a code', () => {
     vi.useFakeTimers()
     history.replaceState(null, '', `/pair#${CODE}`)
     const OTHER = '9876543210jihgfedcba'
-    const d = door((a) => (a.path === '/session/code' ? isFor('owner') : a.path !== '/session/redeem' ? refused : a.body?.includes(OTHER) ? refused : { status: 502 }))
+    const d = door((a) =>
+      a.path === '/session/code' ? isFor('owner') : a.path !== '/session/redeem' ? refused : a.body?.includes(OTHER) ? refused : { status: 502 },
+    )
     const session = await load()
     const beginning = session.begin()
     await vi.advanceTimersByTimeAsync(10_000)
@@ -1112,6 +1114,23 @@ describe('pairing with a code', () => {
     const asked = d.asked.length
     await vi.advanceTimersByTimeAsync(60_000)
     expect(d.asked.length).toBe(asked)
+  })
+
+  test('a screen’s code that It could answer for only once this browser was found to be the owner’s is left unused, and that is said', async () => {
+    vi.useFakeTimers()
+    history.replaceState(null, '', `/pair#${CODE}`)
+    let up = false
+    const d = door((a) => (a.path === '/session/code' ? (up ? isFor('screen') : { status: 500 }) : paired()))
+    const session = await load()
+    const beginning = session.begin()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await beginning
+    expect(session.current()).toMatchObject({ paired: true, role: 'owner', code: 'kept' })
+    up = true
+    await vi.advanceTimersByTimeAsync(16_000)
+    expect(session.current()).toMatchObject({ paired: true, role: 'owner', code: 'owner' })
+    await session.pairAsScreen()
+    expect(d.to('/session/redeem')).toEqual([])
   })
 
   test('a screen’s code whose redeeming met trouble is offered still, and pairs the browser when it is pressed again', async () => {

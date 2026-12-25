@@ -508,8 +508,10 @@ async function arrived(code: string, tries = 4): Promise<void> {
   if (held !== code) return
   if (role === 'owner') return void (await pair(code, tries))
   if (role === 'trouble') return keep()
-  if (role === 'screen') return set({ ...state, code: 'screen', wait: null })
+  // Offered to any browser but the owner's, which this one may have been found to be by the time the code was answered for
+  if (role === 'screen' && state.role !== 'owner') return set({ ...state, code: 'screen', wait: null })
   held = null
+  if (role === 'screen') return set({ ...state, code: 'owner', wait: null })
   if (role === 'refused') return set({ ...state, code: 'refused', wait: null })
   set({ ...state, code: null, wait: role.wait })
   waitThen(role.wait, () => void arrived(code))
