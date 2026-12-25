@@ -1486,6 +1486,15 @@ describe('the owner, where It has workspaces', () => {
     expect(names().sort()).toEqual(['A scoreboard', 'Evening chess', 'Kitchen plan', 'Release notes'])
   })
 
+  test('the bar leaves the count of pages to the notice that It is nearly full, which counts others than have a card', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:list'] = Array.from({ length: 460 }, (_, i) => ({ ...PAGES[0]!, id: `page-${i}`, slug: `page-${i}`, title: `Page ${i}` }))
+    watched['workspaces:list'] = [workspace('wboardaaaaaaaaaaaaa', 'A scoreboard')]
+    await start('/')
+    expect(host.querySelector('.notice')!.textContent).toContain('It holds 460 of the 500 pages it keeps.')
+    expect(host.querySelector('.grid-meta-count')).toBeNull()
+  })
+
   test('the search in the bar narrows the grid as it is typed, by a name or an id, and Clear search takes the words away', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/')

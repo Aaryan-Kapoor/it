@@ -75,7 +75,7 @@ import {
   thisPairing,
   watchOutbox,
 } from './outbox'
-import { type Card, dropGoneDrafts, Grid, PagesKept, PageView, sayBroughtOver, sayDeleted, wasShown } from './pages'
+import { type Card, dropGoneDrafts, Grid, nearFull, PagesKept, PageView, sayBroughtOver, sayDeleted, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, OVERTAKEN, pushSupport, turnOffPush, turnOnPush } from './push'
@@ -1308,6 +1308,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
               owner={owner}
               locked={lockedTo !== undefined}
               count={listed?.length}
+              counted={owner && nearFull(pages?.length)}
               onSignOut={signOut}
               search={
                 // Wherever the grid is drawn: what was typed goes on narrowing it there
@@ -1383,6 +1384,7 @@ function TopBar({
   owner,
   locked = false,
   count,
+  counted = false,
   search,
   onSignOut,
   onTour,
@@ -1393,6 +1395,8 @@ function TopBar({
   /** Whether this display is locked to a page: the bar then offers no other part of the site. */
   locked?: boolean
   count: number | undefined
+  /** Whether the notice under the bar counts the pages, as It comes near the most it keeps. The bar's own count, which is of cards, would be another number beside that one. */
+  counted?: boolean
   search: Search | null
   onSignOut: () => void
   onTour: () => void
@@ -1469,7 +1473,7 @@ function TopBar({
             </UnlessBarReloads>
           )}
           {display && <Reminders display={display} />}
-          {search && count !== undefined && <span className="grid-meta-count">{`${count} ${count === 1 ? NOUN.one : NOUN.many}`}</span>}
+          {search && count !== undefined && !counted && <span className="grid-meta-count">{`${count} ${count === 1 ? NOUN.one : NOUN.many}`}</span>}
           <span className="grid-meta-live" role="status">
             <span className="live-dot" />
             {/* The word shown is drawn by the stylesheet; this one is there to be said, and changes as the connection does */}

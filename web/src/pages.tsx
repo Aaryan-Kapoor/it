@@ -377,6 +377,8 @@ export function NoneFound({
 
 /** How many pages It holds before Pages says how near it is to the most it keeps. */
 export const PAGES_NEAR = QUOTA.artifacts - 50
+/** Whether so many are near enough to that for Pages to say so. */
+export const nearFull = (count: number | undefined): count is number => count !== undefined && count >= PAGES_NEAR
 
 /**
  * How near It is to the most pages it keeps, for the owner, since past it every new page an
@@ -385,7 +387,7 @@ export const PAGES_NEAR = QUOTA.artifacts - 50
  * count is of pages, and not of the cards on Pages, which count workspaces too.
  */
 export function PagesKept({ count, onPages }: { count: number | undefined; onPages: boolean }) {
-  if (count === undefined || count < PAGES_NEAR || (count < QUOTA.artifacts && !onPages)) return null
+  if (!nearFull(count) || (count < QUOTA.artifacts && !onPages)) return null
   const full = count >= QUOTA.artifacts
   return (
     <p className="notice" data-tone={full ? 'bad' : 'wait'} role="status">
