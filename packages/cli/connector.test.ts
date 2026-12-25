@@ -1189,7 +1189,7 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     offered({ ...click(1), session: { harness: 'pi', id: 'session-one' } })
     expect(await local('/clicks', { method: 'POST', body: report })).toMatchObject({ ok: false, clicks: [], runtime: { state: 'incompatible' } })
     const health = await local<{ addons: Record<string, { detail: string }> }>('/health')
-    expect(health?.addons.pi?.detail).toMatch(/restart the agent app/)
+    expect(health?.addons.pi?.detail).toMatch(/restart the app/)
     expect(stand.calls.filter((c) => c.name === 'delivery:claim')).toEqual([])
     report.addon = { ...report.addon, api: 1, version: ADDONS.pi!.build }
     const heard = await local<{ clicks: unknown[] }>('/clicks', { method: 'POST', body: report })
