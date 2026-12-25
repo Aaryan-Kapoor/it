@@ -279,6 +279,8 @@
   display: flex;
   flex-direction: column;
   max-height: calc(100dvh - max(110px, var(--kb, 0px) + 16px));
+  /* Over the keyboard of a phone held sideways there is not room for all of it: it scrolls to Start and the choices */
+  overflow: hidden auto;
   color: var(--fg);
 }
 .cp-marks {
@@ -1050,6 +1052,7 @@
   padding: 8px;
   border-right: 1px solid var(--line);
   background: var(--panel);
+  overflow-y: auto;
 }
 .pop-side-b {
   flex: none;
@@ -1137,7 +1140,8 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
-  min-height: 180px;
+  /* On a phone held sideways, or over a keyboard, it gives up its room before the efforts under it do */
+  min-height: min(180px, calc(100dvh - var(--kb, 0px) - 360px));
   max-height: 270px;
   overflow-y: auto;
 }
