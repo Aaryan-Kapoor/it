@@ -685,6 +685,19 @@ describe('what a page’s agent said above the page', () => {
     expect(line()).toBe('Bigger now.')
   })
 
+  test('has the site’s cover over it as it comes, which takes a press meant for the page that was there, and goes once it has stayed a moment', async () => {
+    page = { ...page, said: { text: 'Bigger now.', at: NOW - 60_000 } }
+    await shown()
+    const cover = () => host.querySelector('.page-talk--peek .note-shield')
+    expect(cover()).not.toBeNull()
+    // The keyboard stays where it was
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    await act(async () => void cover()!.dispatchEvent(press))
+    expect([press.defaultPrevented, box()]).toEqual([true, null])
+    await vi.waitFor(() => expect(cover()).toBeNull(), 3000)
+    expect(host.querySelector('.page-talk-reply')).not.toBeNull()
+  })
+
   test('goes back into the bubble on Escape with the keyboard on the bar, as from within it, and the page stays; the next Escape goes back', async () => {
     page = { ...page, said: { text: 'Bigger now.', at: NOW - 60_000 } }
     history.replaceState(null, '', '/p/plan')

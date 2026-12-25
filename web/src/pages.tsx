@@ -2,7 +2,19 @@
 
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, type MessageFate, NOUN, QUOTA, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { type ConvexReactClient, useConvex, useMutation, useQuery } from 'convex/react'
-import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  Component,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { Aloud, ChangedAloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark } from './appmark'
 import { draftOf, dropDrafts, NotSent, pastedFiles, type SentFrom, together, tooLongSaid, useDraft, useDropped } from './attach'
@@ -23,7 +35,7 @@ import {
   Mark,
   PagesHeading,
 } from './brand'
-import { ANSWERED_ELSEWHERE, ANSWERED_UNLOCKED, type Call, CallCard, SeenCall, useSeen } from './call'
+import { ANSWERED_ELSEWHERE, ANSWERED_UNLOCKED, type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { type Asked, useAsk } from './dialog'
 import { barEdge } from './edges'
@@ -53,7 +65,7 @@ import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { useAway } from './menu'
 import { Mounts, type Opening, takeTyped, typedIn } from './mount'
-import { Bell, copyLink, orWaits, putAwayToasts, say, sayWithWords } from './notifications'
+import { Bell, copyLink, orWaits, putAwayToasts, Settling, say, sayWithWords } from './notifications'
 import {
   dismissMessage,
   message,
@@ -1632,6 +1644,7 @@ function Talk({
             onAway()
           }}
         >
+          <JustCome line={peek} />
           {bubble(true)}
           {mayType && (
             <button type="button" className="page-talk-reply" onClick={onOpen}>
@@ -1756,6 +1769,9 @@ function Talk({
     </>
   )
 }
+
+/** The cover over a line of the agent's that has only just come: on a phone it comes over the foot of the page, where a press aimed at the page was Reply. */
+const JustCome = ({ line }: { line: RefObject<HTMLElement | null> }) => <Settling on={!useStill(line, null)} />
 
 /**
  * The page's agent is at work because It reopened its conversation, with nobody at the machine
