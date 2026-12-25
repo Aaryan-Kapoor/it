@@ -156,15 +156,16 @@ export function guardPresses(): () => void {
   }
   /** Looks at what lies there now: what comes later than at once, and what is still on its way up, counts from when it came. */
   const look = () => {
-    if (!first || cover) return
-    const el = document.elementFromPoint(first.x, first.y)
+    if (!first) return
+    // Through the cover, where there is one: what comes over a frame that is covered has only just come too
+    const el = cover ? document.elementsFromPoint(first.x, first.y).find((e) => e !== cover) : document.elementFromPoint(first.x, first.y)
     const under = el && thingOf(el)
     if (!under || under === first.under) return
     first.under = under
     if (!isNew(under, first.x, first.y, first)) return
     looked = performance.now()
     first.until = looked + CALL_STILL_MS
-    if (under.tagName === 'IFRAME') cover = coverOver(first.x - first.near, first.y - first.near, 2 * first.near, 2 * first.near)
+    if (under.tagName === 'IFRAME' && !cover) cover = coverOver(first.x - first.near, first.y - first.near, 2 * first.near, 2 * first.near)
   }
   // As soon as anything is drawn, so that no press finds a frame that has come and no cover yet, and
   // on each frame the browser draws, as what is on its way up moves with nothing drawn anew

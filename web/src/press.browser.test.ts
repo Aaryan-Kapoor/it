@@ -50,7 +50,12 @@ const SITE = `<!doctype html><html><head><style>
   window.made = []
   window.came = 0
   window.reached = 0
-  addEventListener('message', (e) => e.data === 'pressed' && reached++)
+  addEventListener('message', (e) => {
+    if (e.data !== 'pressed') return
+    reached++
+    // One that a frame took is heard of here alone
+    made.push(performance.now())
+  })
   addEventListener('pointerdown', (e) => made.push(e.timeStamp), true)
   itsPress.guardPresses()
   document.addEventListener('click', (e) => e.target.closest('button') && got.push(e.target.textContent))
@@ -211,12 +216,23 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
     test.skipIf(!here(type))(
       `reaches a player whose shield took the first as soon as the shield is down, ${finger ? 'by a finger' : 'with a mouse'}, since nothing has come up there`,
       async () => {
-        const { tab, press } = await player(finger)
-        await press()
-        await lower(tab)
-        await tab.waitForTimeout(60)
-        await press()
-        await expect.poll(() => reached(tab)).toBe(1)
+        const pressed = async (tries = 10): Promise<void> => {
+          const { tab, press } = await player(finger)
+          await press()
+          await lower(tab)
+          await tab.evaluate(() => {
+            const site = window as unknown as Site
+            site.came = performance.now()
+          })
+          await tab.waitForTimeout(60)
+          await press()
+          await tab.waitForTimeout(100)
+          // As above: one that comes later than the moment says nothing here, since it reaches the player anyway
+          if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return pressed(tries - 1)
+          expect(await later(tab)).toBeLessThan(CALL_STILL_MS)
+          expect(await reached(tab)).toBe(1)
+        }
+        await pressed()
       },
       60_000,
     )
@@ -243,6 +259,43 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
     60_000,
   )
 
+  test.skipIf(!here(type))(
+    'does not answer a question that comes a while after what lay over a frame has gone, and answers it once it has been there for a moment',
+    async () => {
+      const pressed = async (what: 'a player' | 'a page', tries = 10): Promise<void> => {
+        const { tab, press, got } = await player()
+        if (what === 'a page') await lower(tab)
+        await tab.evaluate((question) => {
+          const site = window as unknown as Site
+          site.draw('over', '<button class="ask">Delete</button>')
+          site.does('Delete', () => {
+            site.draw('over', '')
+            setTimeout(() => site.draw('over', question), 400)
+          })
+        }, QUESTION)
+        await tab.waitForTimeout(CALL_STILL_MS + 150)
+        await press()
+        // Longer after the first than a moment, and not as long after the question came
+        await tab.evaluate(
+          () =>
+            new Promise<void>((go) => {
+              const look = () => (document.querySelector('.ask') ? setTimeout(go, 230) : requestAnimationFrame(look))
+              look()
+            }),
+        )
+        await press()
+        await tab.waitForTimeout(100)
+        if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return pressed(what, tries - 1)
+        expect(await got(), what).toEqual(['Delete'])
+        await tab.waitForTimeout(CALL_STILL_MS + 150)
+        await press()
+        expect(await got(), what).toEqual(['Delete', 'Yes, forget it'])
+      }
+      await Promise.all([pressed('a player'), pressed('a page')])
+    },
+    60_000,
+  )
+
   for (const shield of ['up', 'down'] as const) {
     test.skipIf(!here(type))(
       `does not reach a player that a question lay over which the first answered, with its shield ${shield}`,
@@ -257,8 +310,8 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
           if (shield === 'up') await lower(tab)
           await tab.waitForTimeout(100)
           await press()
-          if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return pressed(tries - 1)
           await tab.waitForTimeout(100)
+          if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return pressed(tries - 1)
           expect(await got()).toEqual(['Yes, forget it'])
           expect(await reached(tab)).toBe(0)
           await tab.waitForTimeout(CALL_STILL_MS + 150)
@@ -271,7 +324,7 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
     )
 
     test.skipIf(!here(type))(
-      `does not reach a player that the first has just brought up, with its shield ${shield}`,
+      `does not reach a player that the first has just brought up, ${shield === 'up' ? 'and whose shield goes before the second' : 'with its shield down'}`,
       async () => {
         const pressed = async (tries = 10): Promise<void> => {
           const { tab, press } = await come()
@@ -281,11 +334,12 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
           )
           await press()
           await tab.frameLocator('iframe').locator('button').waitFor()
-          await press()
-          if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return pressed(tries - 1)
-          await tab.waitForTimeout(100)
-          expect(await reached(tab)).toBe(0)
+          // While it is up it takes the second itself, whatever the site does
           await lower(tab)
+          await press()
+          await tab.waitForTimeout(100)
+          if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return pressed(tries - 1)
+          expect(await reached(tab)).toBe(0)
           await tab.waitForTimeout(CALL_STILL_MS + 150)
           await press()
           await expect.poll(() => reached(tab)).toBe(1)
