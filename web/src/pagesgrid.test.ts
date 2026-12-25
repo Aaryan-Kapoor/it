@@ -405,8 +405,10 @@ describe('the cards', () => {
     expect(item('Outage note to customers').querySelector('.card-live')).toBeNull()
     expect(sub('Where sign-ups fall away')).toBe('Codex · just now · laptop')
     const badge = item('Ship version 50?').querySelector('.card-badge') as HTMLElement
-    expect([badge.textContent, badge.getAttribute('title')]).toEqual(['2 waiting', 'Waiting for your agent'])
-    expect(item('Plenty waiting').querySelector('.card-badge')!.textContent).toBe('9+ waiting')
+    expect([badge.textContent, badge.getAttribute('title')]).toEqual(['2 waiting', '2 waiting for your agent'])
+    // Past nine the mark has no room for how many, and its title says it, as the bar over the page does
+    const plenty = item('Plenty waiting').querySelector('.card-badge') as HTMLElement
+    expect([plenty.textContent, plenty.getAttribute('title')]).toEqual(['9+ waiting', '12 waiting for your agent'])
     expect(item('Outage note to customers').querySelector('.card-badge')).toBeNull()
     // A workspace's card counts what waits on its page
     data['artifacts:list'] = PAGES.map((p) => (p.slug === 'pr' ? { ...p, pending: 1 } : p))
@@ -737,7 +739,7 @@ describe('a card’s tray', () => {
     const old = ['A scoreboard for the quiz', 'The menu'].map((title, i) => ws(`wold${i}aaaaaaaaaaaaaaa`, title, { archivedAt: NOW - MIN }))
     data['workspaces:archived'] = { count: 2, workspaces: old, next: null }
     await click(filter('All'))
-    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
+    await click(filter('Archived'))
     await restOn(item('A scoreboard for the quiz').querySelector('.card-back')!)
     data['workspaces:archived'] = { count: 1, workspaces: old.slice(1), next: null }
     await draw()
@@ -962,6 +964,63 @@ describe('the order', () => {
       'Pull request 557',
       'Three days in Lisbon',
     ])
+  })
+
+  test('shown again after some minutes out of sight, the grid is in order as things stand now, and once more as It answers, and not after a glance elsewhere or while somebody looks', async () => {
+    const { learnClock } = await import('./lib')
+    let state: DocumentVisibilityState = 'visible'
+    const sight = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => state)
+    const see = (is: DocumentVisibilityState) =>
+      act(async () => {
+        state = is
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+    /** Every agent is at rest, and these pages' agents spoke last, the first of them the latest. */
+    const spoke = async (...keys: string[]) => {
+      const at = (w: { key: string; updatedAt: number }) => (keys.includes(w.key) ? Date.now() - keys.indexOf(w.key) : w.updatedAt)
+      data['workspaces:list'] = [LISBON, NOTES, { ...PR, call: null }, RUNS].map((w) => ({ ...w, facts, updatedAt: at(w) }))
+      await draw()
+    }
+    const answers = () => act(async () => learnClock(Date.now()))
+    try {
+      await draw()
+      const before = names()
+      // A glance at something else, and every card is where it was. While it is looked at none moves either, however often It answers
+      await see('hidden')
+      vi.setSystemTime(NOW + 4 * MIN)
+      await spoke(LISBON.key)
+      await see('visible')
+      await answers()
+      expect(names()).toEqual(before)
+      // Some minutes away, and they are in order of what is there
+      await see('hidden')
+      vi.setSystemTime(NOW + 10 * MIN)
+      await see('visible')
+      expect(names().slice(0, 3)).toEqual(['This morning’s brief', 'Three days in Lisbon', 'Test run time'])
+      // What a tab that slept had not heard comes a moment later, and is in its place once It has answered
+      await spoke(NOTES.key, LISBON.key)
+      expect(names()[1]).toBe('Three days in Lisbon')
+      await answers()
+      expect(names().slice(0, 3)).toEqual(['This morning’s brief', 'Release notes for version 50', 'Three days in Lisbon'])
+      // And what comes after that moves nothing
+      await spoke(PR.key)
+      await answers()
+      expect(names()[1]).toBe('Release notes for version 50')
+    } finally {
+      sight.mockRestore()
+    }
+  })
+
+  test('on a screen that slept and never said so, the grid is in order again as it wakes', async () => {
+    await draw()
+    data['workspaces:list'] = [LISBON, NOTES, { ...PR, call: null }, RUNS].map((w) => ({ ...w, facts, updatedAt: w === LISBON ? NOW + MIN : w.updatedAt }))
+    await draw()
+    expect(names().at(-1)).toBe('Three days in Lisbon')
+    vi.setSystemTime(NOW + 60 * MIN)
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(names()[1]).toBe('Three days in Lisbon')
+    }, 3000)
   })
 
   test('with Working and Needs you first switched off in this browser, the pinned lead and every other card is in the chosen order alone', async () => {
@@ -1468,25 +1527,38 @@ describe('while It has been away for longer than a machine may be quiet', () => 
 })
 
 describe('the archived pages', () => {
-  test('are led to from the grid’s foot once there are any, shown as cards, and each can be brought back', async () => {
+  test('are the last of the filters once there are any, lit while they are shown as cards, and each can be brought back', async () => {
     await draw()
-    expect(host.querySelector('.grid-archived')).toBeNull()
+    expect(chips()).toEqual(['All', 'Claude Code', 'Codex', 'Working', 'Needs you', 'Finished', 'Pinned'])
     const OLD = ws('woldaaaaaaaaaaaaaaaa', 'A scoreboard for the quiz', { archivedAt: NOW - 3 * 24 * 60 * MIN })
     data['workspaces:archived'] = { count: 1, workspaces: [OLD], next: null }
     await draw()
-    const archived = host.querySelector('.grid-archived') as HTMLButtonElement
-    expect(archived.textContent).toBe('Archived')
-    await click(archived)
+    expect(chips().at(-1)).toBe('Archived')
+    // It is of every agent app, so the one that was chosen is let go of
+    await click(filter('Codex'))
+    await click(filter('Archived'))
+    const lit = () => [...host.querySelectorAll('.grid-toolbar [aria-pressed="true"]')].map((b) => b.textContent)
+    expect(lit()).toEqual(['Archived'])
     expect(names()).toEqual(['A scoreboard for the quiz'])
+    // And it is offered in no second place
+    expect([...host.querySelectorAll('button')].filter((b) => b.textContent === 'Archived')).toHaveLength(1)
     expect(sub('A scoreboard for the quiz')).toBe('Claude Code · 3 d ago · studio')
     expect(item('A scoreboard for the quiz').querySelector('.card-actions')).toBeNull()
     await click(item('A scoreboard for the quiz').querySelector('.card-back') as HTMLButtonElement)
     expect(calls('workspaces:unarchive')).toEqual([{ key: OLD.key }])
     // Where it went is said, as after Undo and from the workspace's own menu
     expect(toasts()).toContain('“A scoreboard for the quiz” is back among your pages.')
-    // All leads back to the grid
+    // The last of them brought back, the filter stays for as long as it is what is shown. All leads back to the grid, and so does it, pressed again
+    data['workspaces:archived'] = { count: 0, workspaces: [], next: null }
+    await draw()
+    expect([lit(), host.querySelector('.grid-empty-line')!.textContent]).toEqual([['Archived'], 'Nothing in this filter'])
     await click(filter('All'))
-    expect(names()).toHaveLength(6)
+    expect([names().length, chips().includes('Archived')]).toEqual([6, false])
+    data['workspaces:archived'] = { count: 1, workspaces: [OLD], next: null }
+    await draw()
+    await click(filter('Archived'))
+    await click(filter('Archived'))
+    expect([names().length, lit()]).toEqual([6, ['All']])
   })
 
   /** Two pages of what was archived, as the backend gives them. */
@@ -1500,14 +1572,14 @@ describe('the archived pages', () => {
   test('come a few at a time, and the search looks through all of them, with the way back still there', async () => {
     twoPages()
     await draw()
-    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
+    await click(filter('Archived'))
     expect(names()).toEqual(['A scoreboard for the quiz', 'The menu'])
     // They come in the order they were archived in, and no other is offered
     expect(host.querySelector('.grid-sort')).toBeNull()
     query = 'chess'
     await draw()
     expect(names()).toEqual(['Evening chess'])
-    expect(host.querySelector('.grid-foot .grid-archived')!.getAttribute('aria-pressed')).toBe('true')
+    expect(filter('Archived').getAttribute('aria-pressed')).toBe('true')
     query = 'a chessboard'
     await draw()
     expect(cards()).toHaveLength(0)
@@ -1524,7 +1596,7 @@ describe('the archived pages', () => {
   test('the keyboard goes to the next one’s button as one is brought back, and to the first of the next few as More brings them', async () => {
     twoPages()
     await draw()
-    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
+    await click(filter('Archived'))
     const back = (title: string) => item(title).querySelector('.card-back') as HTMLButtonElement
     const more = host.querySelector('.grid-more button') as HTMLButtonElement
     more.focus()
@@ -1555,7 +1627,7 @@ describe('the archived pages', () => {
       return answers[cursor === 'b' ? 2 : cursor === 'a' ? 1 : 0]
     }
     await draw()
-    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
+    await click(filter('Archived'))
     await click(host.querySelector('.grid-more button') as HTMLButtonElement)
     expect([...asks]).toEqual(['null: 24', 'a: 24'])
     query = 'page'
@@ -1569,7 +1641,7 @@ describe('the archived pages', () => {
   test('take the arrows as every other card does', async () => {
     twoPages()
     await draw()
-    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
+    await click(filter('Archived'))
     const all = cards()
     for (const [i, el] of all.entries()) el.getBoundingClientRect = () => ({ left: 40 + i * 340, top: 120, width: 320, height: 250 }) as DOMRect
     all[0]!.focus()
@@ -1582,7 +1654,7 @@ describe('the archived pages', () => {
   test('opened while It cannot be reached, it is said when they come, and not shown as if nothing were archived', async () => {
     data['workspaces:archived'] = { count: 1, workspaces: [], next: null }
     await draw()
-    const archived = host.querySelector('.grid-archived') as HTMLButtonElement
+    const archived = filter('Archived')
     delete data['workspaces:archived']
     lost = true
     try {
@@ -1607,7 +1679,7 @@ describe('the archived pages', () => {
     await click(archived)
     expect(names()).toEqual(['A scoreboard for the quiz'])
     // And back, to what someone with no pages is shown, with the way to them still there
-    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
+    await click(filter('Archived'))
     expect(cards()).toHaveLength(0)
     expect(host.querySelector('.grid-archived')).not.toBeNull()
   })

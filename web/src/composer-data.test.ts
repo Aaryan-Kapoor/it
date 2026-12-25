@@ -214,7 +214,7 @@ describe('the folder and the screens', () => {
     expect(folderShort('C:\\Users\\ana\\code')).toBe('…/code')
   })
 
-  test('the screens are this one and the others by name, one that is locked or not paired with that said', () => {
+  test('the screens are this one and the others by name, one that is locked or not paired with that said, and one that is asleep, which can be chosen all the same', () => {
     const screen = (over: Partial<ScreenRow>): ScreenRow => ({
       id: 'd',
       name: 'Desk',
@@ -223,23 +223,30 @@ describe('the folder and the screens', () => {
       viewport: null,
       paired: true,
       lastSeenAt: NOW,
-      awakeUntil: null,
+      awakeUntil: NOW + 60_000,
       shows: null,
       lockedTo: null,
       ...over,
     })
     expect(
-      screenChoices([
-        screen({ id: 'd1', here: true }),
-        screen({ id: 'd2', name: 'TV' }),
-        screen({ id: 'd3', name: 'Tablet', lockedTo: { slug: 'brief', title: 'Brief', workspace: null } }),
-        screen({ id: 'd4', name: 'Old', paired: false }),
-      ]),
+      screenChoices(
+        [
+          screen({ id: 'd1', here: true }),
+          screen({ id: 'd2', name: 'TV' }),
+          screen({ id: 'd3', name: 'Tablet', awakeUntil: null, lockedTo: { slug: 'brief', title: 'Brief', workspace: null } }),
+          screen({ id: 'd4', name: 'Old', paired: false, awakeUntil: null }),
+          screen({ id: 'd5', name: 'Phone', awakeUntil: NOW - 60_000 }),
+          screen({ id: 'd6', name: 'Laptop', awakeUntil: null }),
+        ],
+        NOW,
+      ),
     ).toEqual([
       { id: null, name: 'this screen', usable: true, state: null },
       { id: 'd2', name: 'TV', usable: true, state: null },
       { id: 'd3', name: 'Tablet', usable: false, state: 'locked' },
       { id: 'd4', name: 'Old', usable: false, state: 'not paired' },
+      { id: 'd5', name: 'Phone', usable: true, state: 'asleep' },
+      { id: 'd6', name: 'Laptop', usable: true, state: 'asleep' },
     ])
   })
 })

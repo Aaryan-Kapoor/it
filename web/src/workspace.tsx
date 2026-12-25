@@ -8,7 +8,7 @@ import './workspace.css'
 
 import { NOUN, TAKES, type WorkspaceStatus } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
-import { Component, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Aloud, ChangedAloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark, appName } from './appmark'
 import { changeDraft, draftOf, FilesSent, together } from './attach'
@@ -18,7 +18,7 @@ import { barEdge, noticesEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
 import { showWorking } from './grid'
 import { composing, openInSight } from './keys'
-import { ago, api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, serverNow, stopMade, Titled, useBackendTakes, useTitle } from './lib'
+import { ago, api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, serverNow, stopMade, useBackendTakes, useTitle } from './lib'
 import type { Listening } from './listening'
 import { escapeInBar, ownerOf } from './media'
 import { useMenu } from './menu'
@@ -53,7 +53,7 @@ import { MediaAllowed, MediaBar } from './recording'
 import { useSeat } from './seat'
 import { UpdatedOverPage } from './service'
 import { useSession } from './session'
-import type { MachineRow } from './start-data'
+import { awake, type MachineRow } from './start-data'
 import { used } from './used'
 import {
   type Again,
@@ -122,35 +122,9 @@ const NO_WORKSPACE: Again = { key: '', title: '', harness: '', via: null, machin
 const NO_FAILURE: FailureWords = { headline: '', state: '', mark: '', happened: '', todo: '', step: '', short: '', remedies: [], showsInTerminal: false }
 const STOPPED_EARLY: FailureWords = { ...NO_FAILURE, remedies: ['retry'] }
 
-/** The workspace at `/w/<key>`. */
+/** The workspace at `/w/<key>`. One that is not the person's, or no longer there, is the site's to say so of, as of a page (app.tsx). */
 export function WorkspaceView({ workspaceKey }: { workspaceKey: string }) {
-  return (
-    <NoSuchBoundary key={workspaceKey}>
-      <WorkspaceIn wkey={workspaceKey} />
-    </NoSuchBoundary>
-  )
-}
-
-/** A workspace that is not the person's, or no longer there, is said to be so, with the way back to Pages. Anything else is the site's to handle. */
-class NoSuchBoundary extends Component<{ children: ReactNode }, { gone: boolean }> {
-  override state = { gone: false }
-  static getDerivedStateFromError(err: unknown) {
-    if (refusal(err).code !== 'not_found') throw err
-    return { gone: true }
-  }
-  override render() {
-    if (!this.state.gone) return this.props.children
-    return (
-      <main className="empty" role="alert">
-        <Titled name={`No such ${NOUN.one}`} />
-        <h1>No such {NOUN.one}</h1>
-        <p className="muted">It may have been removed to make room for a new one, since It keeps five hundred workspaces, or the address is wrong.</p>
-        <button type="button" className="primary" onClick={() => navigate('/')}>
-          Back to your {NOUN.many}
-        </button>
-      </main>
-    )
-  }
+  return <WorkspaceIn key={workspaceKey} wkey={workspaceKey} />
 }
 
 type Phase = 'forming' | 'changing' | 'page'
@@ -1097,7 +1071,7 @@ export function OpensOn({ w }: { w: Workspace }) {
               {I.screen()}
               <span>
                 {d.name}
-                {d.lockedTo ? <small> · locked</small> : d.awakeUntil === null || d.awakeUntil < serverNow() ? <small> · asleep</small> : null}
+                {d.lockedTo ? <small> · locked</small> : awake(d, serverNow()) ? null : <small> · asleep</small>}
               </span>
               <span className="ws-mi-k">{chosen?.id === d.id ? I.check() : null}</span>
             </button>

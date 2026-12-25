@@ -14,6 +14,8 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 const shown: string[] = []
 /** Until when the other screen is awake, by It's clock. */
 let awakeUntil: number | null = null
+/** The page the other display is locked to, where it is. */
+let deskLockedTo: { slug: string; title: string } | null = null
 /** The backend's stand-in, one for every drawing as the site's own is. */
 const client = {
   mutation: async (_fn: unknown, args: { call?: string }) => {
@@ -31,7 +33,9 @@ vi.mock('convex/react', () => ({
   useQuery: (fn: unknown, args: unknown) => {
     if (args === 'skip') return undefined
     if (getFunctionName(fn as never) === 'displays:screens')
-      return screensKnown ? [{ id: 'desk', name: 'Desk', paired: true, awakeUntil, shows: { slug: 'map', title: 'Street map' } }] : undefined
+      return screensKnown
+        ? [{ id: 'desk', name: 'Desk', paired: true, awakeUntil, lockedTo: deskLockedTo, shows: { slug: 'map', title: 'Street map' } }]
+        : undefined
     return undefined
   },
 }))
@@ -189,6 +193,27 @@ test('the screen picker names the page on another display without running it', a
     expect(host.querySelector('.ws-scr-shows')?.textContent).toBe('Street map')
     expect(host.querySelector('iframe')).toBeNull()
   } finally {
+    learnTakes([])
+  }
+})
+
+test('a display locked to another page cannot be chosen to show this one, and says why, and one locked to this page can', async () => {
+  const { learnTakes } = await import('./lib')
+  learnTakes([TAKES.screens, TAKES.showOn])
+  const w = { ...W, call: null, waitsOn: null }
+  const row = async () => {
+    await seat({ open: true, menuOpen: true, w })
+    if (!host.querySelector('.ws-scr'))
+      await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent.includes('Show on a screen'))!.click())
+    return host.querySelector<HTMLButtonElement>('.ws-scr')!
+  }
+  try {
+    deskLockedTo = { slug: 'map', title: 'Street map' }
+    expect([(await row()).disabled, (await row()).querySelector('small')!.textContent]).toEqual([true, 'Locked to “Street map”; unlock it under Displays'])
+    deskLockedTo = { slug: w.face.slug, title: w.title }
+    expect((await row()).disabled).toBe(false)
+  } finally {
+    deskLockedTo = null
     learnTakes([])
   }
 })

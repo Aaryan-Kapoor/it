@@ -1493,6 +1493,42 @@ describe('the owner, where It has workspaces', () => {
     expect(document.title).toBe('It')
   })
 
+  test('a page and a workspace that are not there are said so under the site’s bar, as an address that is none of the site’s is, and are asked for again when they are next gone to', async () => {
+    cookie = CODES.ownercode00000000001!
+    const { ConvexError } = await import('convex/values')
+    let there = false
+    const missing = (what: string, is: unknown) => () => {
+      if (there) return is
+      throw new ConvexError({ code: 'not_found', message: `No such ${what}.` })
+    }
+    watched['artifacts:get'] = missing('page', undefined)
+    watched['workspaces:get'] = missing('workspace', undefined)
+    const said = () => {
+      const bars = [...host.querySelectorAll('header')].filter(seen).map((h) => h.classList.contains('grid-header'))
+      const shown = [...host.querySelectorAll('main')].filter(seen)
+      return [bars, shown.map((m) => m.querySelector('h1')?.textContent), shown[0]?.querySelector('.muted')?.textContent]
+    }
+    const deleted = 'It may have been deleted, or the address is wrong.'
+    const removed = 'It may have been removed to make room for a new one, since It keeps five hundred workspaces, or the address is wrong.'
+    // Opened at such an address, with no Pages under it yet
+    await start('/p/none')
+    await settle()
+    expect(said()).toEqual([[true], ['No such page'], deleted])
+    expect(document.title).toBe('No such page · It')
+    await go('/w/wnoneaaaaaaaaaaaaaaaa')
+    expect(said()).toEqual([[true], ['No such page'], removed])
+    await go('/nowhere')
+    expect(said()).toEqual([[true], ['No such page'], 'This address is not one of It’s.'])
+    // And with Pages kept under it, whose own search is not over what is said
+    await go('/')
+    await go('/p/none')
+    expect([...said(), field()]).toEqual([[true], ['No such page'], deleted, null])
+    await go('/')
+    there = true
+    await go('/p/none')
+    expect([...host.querySelectorAll('main')].filter(seen).map((m) => m.className)).toEqual(['page-view'])
+  })
+
   test('Pages is as it was left after Machines, Displays and Settings, as it is after a page: the filter, the order, the search and where it was scrolled to', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/')
@@ -1669,6 +1705,15 @@ describe('the owner, where It has workspaces', () => {
     await start('/')
     expect(host.querySelector('.grid-meta-count')!.textContent).toBe('4 pages')
     expect(names().sort()).toEqual(['A scoreboard', 'Evening chess', 'Kitchen plan', 'Release notes'])
+  })
+
+  test('the bar leaves the count of pages to the notice that It is nearly full, which counts others than have a card', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:list'] = Array.from({ length: 460 }, (_, i) => ({ ...PAGES[0]!, id: `page-${i}`, slug: `page-${i}`, title: `Page ${i}` }))
+    watched['workspaces:list'] = [workspace('wboardaaaaaaaaaaaaa', 'A scoreboard')]
+    await start('/')
+    expect(host.querySelector('.notice')!.textContent).toContain('It holds 460 of the 500 pages it keeps.')
+    expect(host.querySelector('.grid-meta-count')).toBeNull()
   })
 
   test('the search in the bar narrows the grid as it is typed, by a name or an id, and Clear search takes the words away', async () => {
@@ -2694,13 +2739,54 @@ describe('the owner, where It has workspaces', () => {
       { ...face, id: 'page-4', slug: 'plan-b', workspace: 'wmadridaaaaaaaaaaaaa' },
       { ...face, id: 'page-5', slug: 'plan-c', workspace: 'warchivedaaaaaaaaaaa' },
     ]
-    watched['workspaces:list'] = [workspace('wportoaaaaaaaaaaaaaa', 'A weekend in Porto'), workspace('wmadridaaaaaaaaaaaaa', 'Trains to Madrid')]
+    watched['workspaces:list'] = [
+      workspace('wportoaaaaaaaaaaaaaa', 'A weekend in Porto', { face: { slug: 'plan-a', title: 'Trip plan', version: 1 } }),
+      workspace('wmadridaaaaaaaaaaaaa', 'Trains to Madrid', { face: { slug: 'plan-b', title: 'Trip plan', version: 1 } }),
+      // One that has no page yet is there as it is on the owner's Pages, and opens as the workspace it is
+      workspace('wcapitalaaaaaaaaaaaa', 'The capital of Portugal'),
+    ]
     await start('/')
-    const all = ['A weekend in Porto', 'Evening chess', 'Trains to Madrid']
+    const all = ['A weekend in Porto', 'Evening chess', 'The capital of Portugal', 'Trains to Madrid']
     expect(names().sort()).toEqual(all)
-    expect(host.querySelector('.grid-meta-count')!.textContent).toBe('3 pages')
+    expect(host.querySelector('.grid-meta-count')!.textContent).toBe('4 pages')
+    expect([...host.querySelectorAll('.card-preview')].map((c) => c.getAttribute('href')).sort()).toEqual([
+      '/p/chess',
+      '/p/plan-a',
+      '/p/plan-b',
+      '/w/wcapitalaaaaaaaaaaaa',
+    ])
     await finderKeys()
     expect(found().sort()).toEqual(all)
+  })
+
+  test('back from a page a screen’s keys are on the card it was opened from, and an arrow goes on from there, as on the owner’s Pages', async () => {
+    cookie = CODES.screencode0000000002!
+    watched['artifacts:list'] = [...PAGES, { ...PAGES[0]!, id: 'page-3', slug: 'plan-a', title: 'Trip plan', face: true, workspace: 'wportoaaaaaaaaaaaaaa' }]
+    watched['workspaces:list'] = [
+      workspace('wportoaaaaaaaaaaaaaa', 'A weekend in Porto', { face: { slug: 'plan-a', title: 'Trip plan', version: 1 } }),
+      workspace('wcapitalaaaaaaaaaaaa', 'The capital of Portugal'),
+    ]
+    await start('/')
+    const { navigate } = await import('./lib')
+    const at = () => document.activeElement?.closest('.page-card')?.querySelector('.card-title')?.textContent
+    // By a page's own address, by a workspace's, as a notification opens its page, and by that of one with no page yet
+    for (const [to, title] of [
+      ['/p/chess', 'Evening chess'],
+      ['/p/plan-a', 'A weekend in Porto'],
+      ['/w/wportoaaaaaaaaaaaaaa', 'A weekend in Porto'],
+      ['/w/wcapitalaaaaaaaaaaaa', 'The capital of Portugal'],
+    ] as const) {
+      for (const place of [to, '/'])
+        await act(async () => {
+          navigate(place)
+          await tick()
+        })
+      expect(at()).toBe(title)
+    }
+    const before = document.activeElement
+    await act(async () => void before!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })))
+    const all = [...host.querySelectorAll('.card-preview')]
+    expect(all.indexOf(document.activeElement!)).toBe(all.indexOf(before!) - 1)
   })
 
   test('a screen’s pages have their search wherever they are shown: at Machines and Displays, and at the address they had before', async () => {

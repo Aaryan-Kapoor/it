@@ -28,7 +28,7 @@ import { type Asked, useAsk } from './dialog'
 import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { Go } from './go'
-import { Card as GridCard, usePlaces, useSettled } from './grid'
+import { Card as GridCard, useKeysBack, usePlaces, useSettled } from './grid'
 import { found, type PageCardRow, pageCards, SORTS, type Sort, stepFrom, type WorkspaceCardRow } from './grid-data'
 import { composing, openInSight } from './keys'
 import {
@@ -127,8 +127,8 @@ export function hueOf(id: string): number {
 
 /**
  * Every page there is, each as the owner's own grid draws its card (grid.tsx), with how its agent
- * stands: `workspaces` says it of the pages they show. Pinning one and deleting one are the owner's
- * to do, and a screen is not offered them.
+ * stands: `workspaces` says it of the pages they show, and those that show none yet have a card of
+ * their own. Pinning one and deleting one are the owner's to do, and a screen is not offered them.
  */
 export function Grid({
   pages,
@@ -194,6 +194,7 @@ export function Grid({
   const drawnFor = `${filter}\n${query.trim().toLowerCase()}\n${sort}`
   const shown = useSettled(wanted, cards, drawnFor, sort, false)
   usePlaces(grid, shown, drawnFor)
+  useKeysBack(grid, shown)
   // A press anywhere but on the card closes its actions, and so does Escape, which gives the
   // focus back to the button that opened them
   useAway(
@@ -213,7 +214,7 @@ export function Grid({
   }, [menu])
 
   if (pages === undefined) return <main className="grid-view" role="status" />
-  if (pages.length === 0) return owner ? <DeletionStatus empty /> : <Empty owner={false} />
+  if (cards.length === 0) return owner ? <DeletionStatus empty /> : <Empty owner={false} />
   // Closing the actions hides them, and so the focus, where it is on one of them, goes back to
   // the button that opened them rather than to nowhere
   const close = (from: HTMLElement) => {
@@ -377,6 +378,8 @@ export function NoneFound({
 
 /** How many pages It holds before Pages says how near it is to the most it keeps. */
 export const PAGES_NEAR = QUOTA.artifacts - 50
+/** Whether so many are near enough to that for Pages to say so. */
+export const nearFull = (count: number | undefined): count is number => count !== undefined && count >= PAGES_NEAR
 
 /**
  * How near It is to the most pages it keeps, for the owner, since past it every new page an
@@ -385,7 +388,7 @@ export const PAGES_NEAR = QUOTA.artifacts - 50
  * count is of pages, and not of the cards on Pages, which count workspaces too.
  */
 export function PagesKept({ count, onPages }: { count: number | undefined; onPages: boolean }) {
-  if (count === undefined || count < PAGES_NEAR || (count < QUOTA.artifacts && !onPages)) return null
+  if (!nearFull(count) || (count < QUOTA.artifacts && !onPages)) return null
   const full = count >= QUOTA.artifacts
   return (
     <p className="notice" data-tone={full ? 'bad' : 'wait'} role="status">

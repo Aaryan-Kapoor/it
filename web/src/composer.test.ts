@@ -1242,7 +1242,8 @@ describe('the screen it is shown on', () => {
     await click(control('show'))
     expect(rows().map(said)).toEqual([
       ['this screen', null],
-      ['TV', null],
+      // It can be chosen all the same, and shows the page once it wakes
+      ['TV', 'asleep'],
       ['Desk tablet', 'locked'],
       ['Old laptop', 'not paired'],
     ])

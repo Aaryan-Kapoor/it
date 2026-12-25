@@ -109,6 +109,9 @@ export interface ScreenRow {
   lockedTo: { slug: string; title: string; workspace: string | null } | null
 }
 
+/** Whether a screen would show something now. One that sleeps shows it the next time it wakes, and is said to be asleep wherever a screen is chosen. */
+export const awake = (screen: Pick<ScreenRow, 'awakeUntil'>, now: number): boolean => screen.awakeUntil !== null && screen.awakeUntil > now
+
 /** One page as `artifacts.list` gives it. */
 export interface PageRow {
   id: string

@@ -15,7 +15,7 @@ import { FIND_PAGE, Finder } from './finder'
 import { leaveFullscreen } from './fullscreen'
 import { Go } from './go'
 import { noteOpen, PagesGrid } from './grid'
-import { findable, noteSeen, type PageCardRow, pageCard, screenPages, type WorkspaceCardRow, workspaceCard } from './grid-data'
+import { findable, noteSeen, type PageCardRow, pageCard, screenFindable, screenPages, type WorkspaceCardRow, workspaceCard } from './grid-data'
 import { composing, guardTyping, openInSight, stillTyping } from './keys'
 import {
   api,
@@ -75,7 +75,7 @@ import {
   thisPairing,
   watchOutbox,
 } from './outbox'
-import { type Card, dropGoneDrafts, Grid, PagesKept, PageView, sayBroughtOver, sayDeleted, wasShown } from './pages'
+import { type Card, dropGoneDrafts, Grid, nearFull, PagesKept, PageView, sayBroughtOver, sayDeleted, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, turnOffPush } from './push'
@@ -700,7 +700,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   }, [])
   // The tour's first page, put up before this browser was paired, is gone to as the browser first comes to its pages, on a display agents may use
   useTourOpens(pages, path, display, owner)
-  // Where the backend has workspaces, the owner's front screen is the grid of their pages and workspaces, with the pill that starts an agent. A screen's is still its pages
+  // Where the backend has workspaces, the owner's front screen is the grid of their pages and workspaces, with the pill that starts an agent. A screen's is their pages, with the workspaces that have none yet beside them, and no pill
   const workspaces = useBackendTakes(TAKES.workspaces)
   const ownersGrid = workspaces && owner
   // A screen that is locked to a page has no use for them: the lock says the page's name, and neither its pages nor the finder is offered there
@@ -711,10 +711,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     [owner, workspaces, pages, workspaceList],
   )
   // What the grid has a card for, which the bar counts and the finder lists: with workspaces, each of them and every page that is no workspace's face
-  const listed = useMemo(
-    () => (gridPages ? findable(gridPages as PageCardRow[], ownersGrid ? workspaceList : undefined) : undefined),
-    [gridPages, ownersGrid, workspaceList],
-  )
+  const listed = useMemo(() => gridPages && (owner ? findable : screenFindable)(gridPages as PageCardRow[], workspaceList), [gridPages, owner, workspaceList])
+  /** The address of a page or a workspace that is not there, for as long as it is open. That is said under the site's bar, as of an address that is none of the site's: there is no page to have one over it. */
+  const [noneAt, setNoneAt] = useState<string | null>(null)
+  if (noneAt !== null && noneAt !== path) setNoneAt(null)
   const [leaving, setLeaving] = useState(false)
   const [stillIn, setStillIn] = useState(false)
   // What is typed into the search, the finder and the tour's dialog, which the bar opens and the shell shows
@@ -1171,9 +1171,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     [onPage],
   )
 
-  // The card that is open is noted for the grid: as seen, when it is opened and again when it is
-  // left, since what its agent did while the person looked at it they saw; and as the one the keys
-  // go back to. A page that is a workspace's face is that workspace's card too
+  // The card that is open is noted for the grid, as the one the keys go back to, on a screen too,
+  // whose remote has only the arrows. And for the owner's as seen, when it is opened and again when
+  // it is left, since what its agent did while the person looked at it they saw. A page that is a
+  // workspace's face is that workspace's card too
   const openWorkspace = workspaces ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
   const openSlug = openWorkspace ? undefined : safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
   const openPage = openSlug ? (pages?.find((p) => p.slug === openSlug) as { workspace?: string | null; face?: boolean } | undefined) : undefined
@@ -1181,6 +1182,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const openFace = openWorkspace
     ? (pages as { slug: string; workspace?: string | null; face?: boolean }[] | undefined)?.find((p) => p.face && p.workspace === openWorkspace)?.slug
     : undefined
+  useEffect(() => {
+    if (openWorkspace || openSlug) noteOpen(openWorkspace ? { workspace: openWorkspace } : { slug: openSlug })
+  }, [openWorkspace, openSlug])
   useEffect(() => {
     if (!owners || !(openWorkspace || openSlug)) return
     const cards = [
@@ -1192,7 +1196,6 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       for (const card of cards) noteSeen(card, serverNow())
     }
     seen()
-    noteOpen(openWorkspace ? { workspace: openWorkspace } : { slug: openSlug })
     window.addEventListener('pagehide', seen)
     return () => {
       seen()
@@ -1236,15 +1239,17 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       </main>
     )
 
+  /** Whether nothing was found at the address that is open. */
+  const none = noneAt === path
   // Nothing that leads anywhere is drawn before this display is known, since it may be locked to
   // a page: the grid would otherwise come up on a locked screen for a moment.
   // Nor is it drawn at an address a locked display is about to be taken from to its page
   // It is It that is waited for here, as it was while the browser registered, and that is said the same way
   if (display === undefined) return <Splash note="Connecting…" waits />
   if (lockedTo !== undefined && path !== `/p/${encodeURIComponent(lockedTo)}` && path !== '/settings') return <Splash />
-  const slug = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
+  const slug = none ? undefined : safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
   // A workspace has the window to itself, as a page does
-  const workspace = workspaces ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
+  const workspace = workspaces && !none ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
   const onPages = path === '/' || path === '/pages'
   // A screen that was given an address of the owner's is shown its pages, and told why
   const ownersOnly = !owner && (path === '/machines' || path === '/displays')
@@ -1281,15 +1286,17 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
           ) : path === '/settings' ? (
             <Settings user={user} owner={owner} display={display ?? null} onSignOut={signOut} starting={owners} />
           ) : path.endsWith('/') ? null : (
-            // An address that is none of the site's is said to be that, as a page that is not there is
-            <main className="empty" role="alert">
-              <Titled name={`No such ${NOUN.one}`} />
-              <h1>No such {NOUN.one}</h1>
-              <p className="muted">This address is not one of It’s.</p>
-              <button type="button" className="primary" onClick={() => navigate('/')}>
-                Back to your {NOUN.many}
-              </button>
-            </main>
+            // An address that is none of the site's is said to be that, as a page and a workspace that are not there are
+            <NoSuchPage
+              why={
+                !none
+                  ? 'This address is not one of It’s.'
+                  : openWorkspace
+                    ? 'It may have been removed to make room for a new one, since It keeps five hundred workspaces, or the address is wrong.'
+                    : NOT_THERE
+              }
+              onBack={() => navigate('/')}
+            />
           )}
         </Guard>
       )}
@@ -1327,7 +1334,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
             <p className="paper-note">
               Only what fits on one sheet is printed from here. To print all of a longer page, ask its agent for a button that prints the page.
             </p>
-            <Guard key={path} shown={slug}>
+            <Guard key={path} shown={slug} onNone={() => setNoneAt(path)}>
               {workspace && isWorkspaceId(workspace) ? (
                 <WorkspaceView workspaceKey={workspace} />
               ) : slug && holding ? (
@@ -1356,6 +1363,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
               owner={owner}
               locked={lockedTo !== undefined}
               count={listed?.length}
+              counted={owner && nearFull(pages?.length)}
               onSignOut={signOut}
               search={
                 // Wherever the grid is drawn: what was typed goes on narrowing it there
@@ -1431,6 +1439,7 @@ function TopBar({
   owner,
   locked = false,
   count,
+  counted = false,
   search,
   onSignOut,
   onTour,
@@ -1441,6 +1450,8 @@ function TopBar({
   /** Whether this display is locked to a page: the bar then offers no other part of the site. */
   locked?: boolean
   count: number | undefined
+  /** Whether the notice under the bar counts the pages, as It comes near the most it keeps. The bar's own count, which is of cards, would be another number beside that one. */
+  counted?: boolean
   search: Search | null
   onSignOut: () => void
   onTour: () => void
@@ -1517,7 +1528,7 @@ function TopBar({
             </UnlessBarReloads>
           )}
           {display && <Reminders display={display} />}
-          {search && count !== undefined && <span className="grid-meta-count">{`${count} ${count === 1 ? NOUN.one : NOUN.many}`}</span>}
+          {search && count !== undefined && !counted && <span className="grid-meta-count">{`${count} ${count === 1 ? NOUN.one : NOUN.many}`}</span>}
           <span className="grid-meta-live" role="status">
             <span className="live-dot" />
             {/* The word shown is drawn by the stylesheet; this one is there to be said, and changes as the connection does */}
@@ -1829,8 +1840,24 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
   }
 }
 
-/** Catches a refusal thrown while showing a view, such as a page that does not exist. */
-export class Guard extends Component<{ children: ReactNode; shown?: string }, { error: unknown }> {
+/** Why a page may not be there. */
+const NOT_THERE = 'It may have been deleted, or the address is wrong.'
+/** What is said in place of a view where there is nothing to show at the address, and why that may be. */
+function NoSuchPage({ why, onBack }: { why: string; onBack: () => void }) {
+  return (
+    <main className="empty" role="alert">
+      <Titled name={`No such ${NOUN.one}`} />
+      <h1>No such {NOUN.one}</h1>
+      <p className="muted">{why}</p>
+      <button type="button" className="primary" onClick={onBack}>
+        Back to your {NOUN.many}
+      </button>
+    </main>
+  )
+}
+
+/** Catches a refusal thrown while showing a view. That there is no such page, or no such workspace, is told with `onNone` where whoever holds the view says it. */
+export class Guard extends Component<{ children: ReactNode; shown?: string; onNone?: () => void }, { error: unknown }> {
   override state = { error: null as unknown }
   static getDerivedStateFromError(error: unknown) {
     return { error }
@@ -1876,6 +1903,7 @@ export class Guard extends Component<{ children: ReactNode; shown?: string }, { 
   }
   override componentDidCatch(error: unknown) {
     const code = refusal(error).code
+    if (code === 'not_found' && !this.gone()) this.props.onNone?.()
     if (['not_found', 'unauthenticated', 'forbidden', 'invalid', 'conflict'].includes(code)) return
     const wait = [1000, 5000, 15_000, 60_000][this.retries++]
     if (wait === undefined) return
@@ -1909,27 +1937,22 @@ export class Guard extends Component<{ children: ReactNode; shown?: string }, { 
       this.due = true
       this.retry()
     }
+    // Let go of here too: where it was the pages that failed, going to them changes nothing by itself
+    const back = () => {
+      again()
+      navigate('/')
+    }
+    // What is not there is not there the next time either: only what may have passed is offered again
+    if (r.code === 'not_found') return this.props.onNone ? null : <NoSuchPage why={NOT_THERE} onBack={back} />
     return (
       <main className="empty" role="alert">
-        {r.code === 'not_found' && <Titled name={`No such ${NOUN.one}`} />}
-        <h1>{r.code === 'not_found' ? `No such ${NOUN.one}` : 'That did not work'}</h1>
-        <p className="muted">{r.code === 'not_found' ? 'It may have been deleted, or the address is wrong.' : r.message}</p>
+        <h1>That did not work</h1>
+        <p className="muted">{r.message}</p>
         {hasPending() && <p>Waiting for your pending request before trying this view again.</p>}
-        {/* A page that is not there is not there the next time either: only what may have passed is offered again */}
-        {r.code !== 'not_found' && (
-          <button type="button" className="primary" onClick={again} disabled={hasPending()}>
-            Try again
-          </button>
-        )}
-        <button
-          type="button"
-          className={r.code === 'not_found' ? 'primary' : undefined}
-          onClick={() => {
-            // Let go of here too: where it was the pages that failed, going to them changes nothing by itself
-            again()
-            navigate('/')
-          }}
-        >
+        <button type="button" className="primary" onClick={again} disabled={hasPending()}>
+          Try again
+        </button>
+        <button type="button" onClick={back}>
           Back to your {NOUN.many}
         </button>
       </main>
