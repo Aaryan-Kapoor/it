@@ -126,6 +126,8 @@ const aloud = () => host.querySelector('.cp > [role="status"]')!.textContent
 const restSays = () => host.querySelector('.pl-say')?.textContent ?? null
 const restName = () => rest()?.getAttribute('aria-label') ?? null
 const composer = () => host.querySelector('.cp') as HTMLElement | null
+/** An input method's own keys: as most browsers say them, and as Safari says the Enter that ended a word. */
+const INPUT_METHOD: KeyboardEventInit[] = [{ isComposing: true }, { keyCode: 229 }]
 const area = () => host.querySelector('.cp-words') as HTMLTextAreaElement
 const open = async () => {
   await click(rest())
@@ -501,6 +503,36 @@ describe('how it moves', () => {
       Object.defineProperty(HTMLElement.prototype, 'offsetWidth', wide)
     }
   })
+
+  test('where a tablet’s keyboard lies over the window, a menu is in what is left in view, and goes with its control as the keyboard does', async () => {
+    drawn()
+    const tall = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 200 })
+    vi.stubGlobal('innerHeight', 768)
+    // A keyboard 400 tall, which leaves 368 of the window in view
+    const view = Object.assign(new EventTarget(), { height: 368, scale: 1, offsetTop: 0 })
+    vi.stubGlobal('visualViewport', view)
+    try {
+      await shown()
+      await open()
+      const at = (y: number) => vi.spyOn(control('asks') as HTMLElement, 'getBoundingClientRect').mockReturnValue(new DOMRect(500, y, 120, 36))
+      // With no room over its control or under it, it ends over the keyboard and not behind it
+      at(150)
+      await click(control('asks'))
+      expect(pop()!.style.top).toBe(`${368 - 200 - 8}px`)
+      // The keys went to one of its rows, so the keyboard goes, which changes what is in view and not the window
+      at(650)
+      view.height = 768
+      await act(async () => void view.dispatchEvent(new Event('resize')))
+      expect(pop()!.style.top).toBe(`${650 - 200 - 8}px`)
+      // Its control was not scrolled away by that, and a scroll that moves nothing closes nothing
+      await act(async () => void document.body.dispatchEvent(new Event('scroll')))
+      expect(pop()).not.toBeNull()
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', tall)
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 describe('the composer’s keys', () => {
@@ -794,8 +826,13 @@ describe('the model', () => {
     await field('zz')
     expect(rows()).toHaveLength(0)
     expect(pop()!.querySelector('.pop-none')!.textContent).toBe('No match')
-    // Enter takes the first that was found
+    // Enter takes the first that was found, and not where it takes a word from an input method, whose Escape is its own too
     await field('gpt')
+    for (const own of INPUT_METHOD) {
+      await key(f, 'Enter', own)
+      await key(f, 'Escape', own)
+    }
+    expect([pop() !== null, composer() !== null, control('model')!.textContent === 'GPT-6.2-Sol']).toEqual([true, true, false])
     await key(f, 'Enter')
     expect(control('model')!.textContent).toBe('GPT-6.2-Sol')
   })
@@ -1400,6 +1437,21 @@ describe('the words of a start', () => {
 })
 
 describe('a start', () => {
+  test('is not made by the Enter that takes a word from an input method, nor is the composer closed by its Escape', async () => {
+    await shown()
+    await open()
+    await type('ダッシュボード')
+    for (const own of INPUT_METHOD) {
+      await key(area(), 'Enter', own)
+      await key(area(), 'Escape', own)
+    }
+    await settle()
+    expect([starts().length, area().value]).toEqual([0, 'ダッシュボード'])
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts()).toHaveLength(1)
+  })
+
   test('that is refused says why in the composer, which stays open with the words', async () => {
     const { ConvexError } = await import('convex/values')
     answer = async () => {

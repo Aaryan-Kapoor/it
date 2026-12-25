@@ -106,7 +106,8 @@ export function heldBy(facts: WorkspaceFacts | null | undefined, status: Workspa
   if (!facts) return null
   const { seenAt, off } = facts.machine
   if (status === 'waiting' && (queued(facts) || off || seenAt === null || now - seenAt >= ALIVE.onlineMs)) return 'waits'
-  return (status === 'working' || status === 'starting') && facts.run?.stopping === true ? 'stopping' : null
+  // A stop asked in the workspace is noted at once, and it is one that was stopped from then on; the run is there until its machine has ended it
+  return (status === 'working' || status === 'starting' || status === 'stopped') && facts.run?.stopping === true ? 'stopping' : null
 }
 
 /** Whether the workspace's machine has been heard from lately. */
@@ -625,6 +626,8 @@ export function deliverySaid(d: Delivery, named: string | null): string {
 
 /** How long after it was typed a message is said to be on its way, as a click on a page is. */
 export const ON_ITS_WAY_MS = 4_000
+/** How long a stop, or another step, has been on its way to It before that is said. */
+export const SENDING_SAID_MS = 700
 
 /** How long something typed may wait untaken before it is said to wait for the agent to be able to listen. */
 export const LISTEN_MS = 3_000

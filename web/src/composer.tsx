@@ -19,6 +19,7 @@ import type { Choices } from './composer-choices'
 import { folderShort, screenChoices, startBlocked, startsInstead } from './composer-data'
 import { AsksMenu, askGlyph, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, NoAppSaid, PlusMenu, ShowMenu } from './composer-menus'
 import { Glyph } from './glyphs'
+import { composing } from './keys'
 import { displayKey, type Id, navigate, refusal, useBackendTakes, whenLetGo } from './lib'
 import { usePhone } from './pop'
 import { appChoices, newClientId, type ScreenRow, startRefusal } from './start-data'
@@ -272,7 +273,7 @@ export function Composer({
     }
   }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
+    if (e.key !== 'Enter' || e.shiftKey || composing(e)) return
     e.preventDefault()
     void go(e.ctrlKey || e.metaKey)
   }
@@ -359,7 +360,7 @@ export function Composer({
       data-files={takesFiles && att.files.length ? '' : undefined}
       data-busy={busy ? '' : undefined}
       onKeyDown={(e) => {
-        if (e.defaultPrevented) return
+        if (e.defaultPrevented || composing(e)) return
         if (e.key === 'Escape') {
           e.preventDefault()
           onClose()

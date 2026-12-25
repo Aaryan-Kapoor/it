@@ -50,17 +50,25 @@ export const barEdge = measuring(
 )
 
 /**
+ * How much of the window's foot a keyboard lies over now: a phone's or a tablet's may lie over the
+ * window and not make it smaller. A page drawn larger by two fingers shows less of the window with
+ * no keyboard there, so the height in view is counted as it would be at its own size.
+ */
+export function keyboardOver(): number {
+  const view = window.visualViewport
+  return view ? Math.max(0, Math.round(innerHeight - view.height * view.scale - view.offsetTop)) : 0
+}
+
+/**
  * Keeps how much of the window's foot a keyboard lies over as `--kb`, until what it answers is
- * called: a phone's or a tablet's keyboard may lie over the window and not make it smaller, and
- * what is typed in at the foot, the composer, a workspace's box and its open seat, is lifted over
- * it. A page drawn larger by two fingers shows less of the window with no keyboard there, so the
- * height in view is counted as it would be at its own size.
+ * called: what is typed in at the foot, the composer, a workspace's box and its open seat, is
+ * lifted over it.
  */
 export function keepKeyboardEdge(): (() => void) | undefined {
   const view = window.visualViewport
   if (!view) return
   const root = document.documentElement
-  const tell = () => root.style.setProperty('--kb', `${Math.max(0, Math.round(innerHeight - view.height * view.scale - view.offsetTop))}px`)
+  const tell = () => root.style.setProperty('--kb', `${keyboardOver()}px`)
   tell()
   view.addEventListener('resize', tell)
   view.addEventListener('scroll', tell)

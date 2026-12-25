@@ -28,6 +28,18 @@ vi.mock('convex/react', () => ({
   useMutation: (fn: unknown) => async (args: unknown) => void asked.push({ name: getFunctionName(fn as never), args }),
   useQuery: () => undefined,
 }))
+// What is asked now or not at all goes by itself, and not over the connection
+vi.mock('./backend', async (original) => {
+  const real = await original<typeof import('./backend')>()
+  return {
+    ...real,
+    askNow: (async (_client, fn, args, asker) => {
+      asker?.gone()
+      asked.push({ name: getFunctionName(fn as never), args })
+      return null
+    }) as typeof real.askNow,
+  }
+})
 vi.mock('./session', () => ({ useSession: () => ({ service: undefined }) }))
 vi.mock('./mount', () => ({ Mount: () => null, Mounts: () => null }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true

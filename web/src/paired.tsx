@@ -1,10 +1,12 @@
 // The browsers that are paired with It, for the owner to see and to end, and what ending a
 // browser or revoking a machine takes along. A paired browser is shown whether or not it ever
 // registered as a display: one that did not is as much a way in as one that did.
-import { useMutation, useQuery } from 'convex/react'
-import { type Act, handsOn, useAct } from './asked'
+import { useConvex, useQuery } from 'convex/react'
+import { handsOn } from './asked'
+import { askNow } from './backend'
 import { useAsk } from './dialog'
 import { ago, api, type Id, useNow } from './lib'
+import { withCode } from './update'
 
 export interface Paired {
   id: string
@@ -75,10 +77,8 @@ function letInBy(by: Paired['invitedBy']): string {
  */
 export function PairedBrowsers() {
   const paired = useQuery(api.sessions.list, {}) as Paired[] | undefined
-  const end = useMutation(api.sessions.end)
-  const endOthers = useMutation(api.sessions.endOthers)
+  const convex = useConvex()
   const now = useNow()
-  const { act, refused } = useAct()
   const [ask, asking] = useAsk()
   if (paired === undefined) return null
   const others = paired.filter((s) => !s.mine).length
@@ -93,15 +93,20 @@ export function PairedBrowsers() {
             ref={handsOn}
             type="button"
             className="link danger"
-            onClick={async () => {
-              if (await ask({ title: 'End all others?', said: endingOthers(paired), act: 'End all others', danger: true })) void act(endOthers({}))
-            }}
+            onClick={() =>
+              void ask({
+                title: 'End all others?',
+                said: endingOthers(paired),
+                act: 'End all others',
+                danger: true,
+                now: { what: 'every other pairing', was: 'ended', take: (asker) => askNow(convex, api.sessions.endOthers, {}, asker) },
+              })
+            }
           >
             End all others
           </button>
         )}
       </header>
-      {refused()}
       <ul className="rows panel">
         {paired.map((s) => (
           <li key={s.id} ref={handsOn} className="row">
@@ -123,7 +128,7 @@ export function PairedBrowsers() {
                 type="button"
                 className="link danger"
                 aria-label={s.mine ? 'End this browser' : `End ${browserName(s) ?? `the browser paired ${ago(s.pairedAt, now)}, which is no display`}`}
-                onClick={async () => {
+                onClick={() => {
                   const said = [
                     s.mine
                       ? 'This browser is signed out, and has to be paired again before it can be used.'
@@ -136,14 +141,22 @@ export function PairedBrowsers() {
                   ]
                   const name = browserName(s)
                   const title = s.mine ? 'End this browser’s pairing?' : name ? `End “${name}”?` : 'End this paired browser?'
-                  if (await ask({ title, said: said.filter(Boolean).join(' '), act: 'End', danger: true }))
-                    void act(end({ session: s.id as Id<'sessions'> }), s.id)
+                  void ask({
+                    title,
+                    said: said.filter(Boolean).join(' '),
+                    act: 'End',
+                    danger: true,
+                    now: {
+                      what: s.mine ? 'this browser’s pairing' : 'its pairing',
+                      was: 'ended',
+                      take: (asker) => askNow(convex, api.sessions.end, { session: s.id as Id<'sessions'> }, asker),
+                    },
+                  })
                 }}
               >
                 End
               </button>
             </span>
-            {refused(s.id)}
           </li>
         ))}
       </ul>
@@ -161,7 +174,7 @@ interface Revocable {
   descendants?: { browsers: number; mine: boolean; machines: number }
 }
 
-/** What the person is told before a machine is revoked: what ends at once, what goes with it, and how it is used again. */
+/** What the person is told before a machine is revoked: what ends at once, what goes with it, and how it is used again, each command in backticks. */
 function revoking(m: Revocable): string {
   const { browsers = 0, mine = false, machines = 0 } = m.descendants ?? {}
   const said = ['Its agents can ask nothing more of It from this moment, though an upload already begun may still finish.']
@@ -170,18 +183,18 @@ function revoking(m: Revocable): string {
   if (m.runsIt) {
     if (browsers) said.push(`This is the machine It runs on, so that is every browser you have paired${mine ? ', this one too' : ''}.`)
     said.push(
-      'To use It again, run it setup on that machine, which enrols it anew and gives it back the pages it made, and then it site, which pairs a browser.',
+      'To use It again, run `it setup` on that machine, which enrols it anew and gives it back the pages it made, and then `it site`, which pairs a browser.',
     )
   } else {
     if (mine) said.push(browsers === 1 ? 'This browser is that one.' : 'This browser is one of them.')
-    said.push('To use it again, run it logout on it and add it again with “Add a machine”.')
+    said.push('To use it again, run `it logout` on it and add it again with “Add a machine”.')
   }
   return said.join(' ')
 }
 
 /** The Revoke button of a machine on the Machines page. It says, before the person confirms, how many paired browsers and machines go with the machine. */
-export function RevokeMachine({ m, act }: { m: Revocable; act: Act }) {
-  const revoke = useMutation(api.machines.revoke)
+export function RevokeMachine({ m }: { m: Revocable }) {
+  const convex = useConvex()
   const [ask, asking] = useAsk()
   return (
     <>
@@ -189,10 +202,19 @@ export function RevokeMachine({ m, act }: { m: Revocable; act: Act }) {
         type="button"
         className="link danger"
         aria-label={`Revoke ${m.name}`}
-        onClick={async () => {
-          if (await ask({ title: `Revoke “${m.name}”?`, said: revoking(m), act: 'Revoke', danger: true }))
-            void act(revoke({ machineId: m.id as Id<'machines'> }))
-        }}
+        onClick={() =>
+          void ask({
+            title: `Revoke “${m.name}”?`,
+            said: withCode(revoking(m)),
+            act: 'Revoke',
+            danger: true,
+            now: {
+              what: 'this machine',
+              was: 'revoked',
+              take: (asker) => askNow(convex, api.machines.revoke, { machineId: m.id as Id<'machines'> }, asker),
+            },
+          })
+        }
       >
         Revoke
       </button>

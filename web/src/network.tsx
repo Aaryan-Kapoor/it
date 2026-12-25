@@ -4,9 +4,10 @@
 // and tells the backend whether the network is on and at which addresses it is reached; the
 // owner's browser reads that here, and what it shows changes by itself when `it network on` or
 // `it network off` is run.
-import { useMutation, useQuery } from 'convex/react'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { CODE_WAITS, Copyable, NO_CODE_NOW, useAsk } from './dialog'
+import { useConvex, useMutation, useQuery } from 'convex/react'
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { type Asker, askNow, notDone } from './backend'
+import { CODE_WAITS, Copyable, NO_CODE_NOW, type Now, useAsk } from './dialog'
 import { api, pairingAddress, refusal, serverNow, useNow } from './lib'
 import { orWaits } from './notifications'
 import { useUnreachable } from './pages'
@@ -32,9 +33,10 @@ const ownAddress = (): string | null => (pairingAddress('') === null ? null : lo
 /**
  * The addresses another device can open It at. The address this browser itself reached the
  * site by comes first when another device could use it, since it is known to work; then the
- * ones the service gave, in its order.
+ * ones the service gave, in its order. A machine that joins asks It over plain http and refuses
+ * any other address (`it login`), so with `toJoin` those over https are left out.
  */
-export function useWhere(): Where {
+export function useWhere(toJoin = false): Where {
   const said = useQuery(api.network.get, {}) as { on: boolean; addresses: string[] } | undefined
   const [chosen, choose] = useState<string | null>(null)
   const here = ownAddress()
@@ -43,6 +45,7 @@ export function useWhere(): Where {
   const origins = new Map<string, string>()
   for (const address of [...(here ? [here] : []), ...(said?.addresses ?? [])]) {
     const origin = new URL(address).origin
+    if (toJoin && !origin.startsWith('http://')) continue
     if (!origins.has(origin)) origins.set(origin, address)
   }
   const all = [...origins.values()]
@@ -101,6 +104,8 @@ const WHY_NOT: Record<string, string> = {
   no_tailnet: 'That machine is on no tailnet, so there is none to keep It to.',
   too_late: 'It was not running to do that. Try it again.',
 }
+/** What a choice of who can reach It does, for what is said where it was not done. */
+const CHANGED = { what: 'the network', was: 'changed' }
 /** Whether this browser reached the site at a name that only means the machine It runs on. */
 const onThatMachine = () => ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 
@@ -111,7 +116,7 @@ const onThatMachine = () => ['localhost', '127.0.0.1', '[::1]'].includes(locatio
  */
 export function useNetwork() {
   const said = useQuery(api.network.get, {}) as Stands | undefined
-  const asking = useMutation(api.network.ask)
+  const convex = useConvex()
   // Looked at again every second, for the two waits below. The time `useNow` gives is the
   // backend's, and is not what they are counted by: an asking is timed from when this browser
   // made it, by this browser's own clock, and one that is ahead of the backend's would
@@ -151,8 +156,13 @@ export function useNetwork() {
   }, [givenUp])
   const waiting = mine !== null
   const ask = useCallback(
-    async (to: Way, first: (loses: string) => Promise<boolean> = async () => true) => {
+    async (to: Way, first: (loses: string, now: Now) => Promise<boolean>) => {
       if (!said || waiting) return
+      // Now or not at all: done once It was back, it would change who can reach It long after the choice was given up on here
+      const asks = async (asker?: Asker): Promise<number | null> => {
+        const given = (await askNow(convex, api.network.ask, { to }, asker)) as { asked?: number } | null
+        return given?.asked ?? null
+      }
       // What a browser that came over the network loses with the way it came by is said before it is done: with the
       // network off, kept to the tailnet, and, where It answers the internet too, kept to the network the machine is on
       if ((to !== 'on' || said.internet === true) && said.on && !onThatMachine()) {
@@ -162,25 +172,33 @@ export function useNetwork() {
             : to === 'tailscale'
               ? 'Kept to your tailnet, It answers this browser only if it reached It over the tailnet.'
               : 'Kept to the network the machine It runs on is on, It answers this browser only if it reached It there, and not over the internet. If it did not, it loses It, and the internet is opened to again only at that machine.'
-        if (!(await first(loses))) return
+        let id: number | null = null
+        const take = async (asker: Asker) => {
+          id = await asks(asker)
+        }
+        if (!(await first(loses, { ...CHANGED, take }))) return
+        setFailed('')
+        last.current = Date.now()
+        setMine({ to, at: last.current, id })
+        return
       }
       setFailed('')
       const at = Date.now()
       last.current = at
       setMine({ to, at, id: null })
-      asking({ to }).then(
+      asks().then(
         // The name the backend gave it, by which its answer is known
-        (given) => setMine((was) => (was && was.at === at ? { ...was, id: (given as { asked?: number } | null)?.asked ?? null } : was)),
+        (id) => setMine((was) => (was && was.at === at ? { ...was, id } : was)),
         (err) => {
           // Refused only after it was given up on and something else was asked: that asking
           // goes on, and what is said is its own
           if (last.current !== at) return
           setMine(null)
-          setFailed(refusal(err).message)
+          setFailed(notDone(err, CHANGED))
         },
       )
     },
-    [asking, said, waiting],
+    [convex, said, waiting],
   )
   return {
     /** How it stands now: undefined until the backend has said. */
@@ -206,19 +224,45 @@ export function useNetwork() {
 
 const WAYS: Way[] = ['off', 'on', 'tailscale']
 
+/** Which way each arrow goes in a list of ways to choose from. */
+const STEPS: Record<string, 1 | -1 | undefined> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }
+/**
+ * How the keyboard goes through a list of ways to choose from, each of which is done as it is chosen.
+ * Left to the browser, an arrow chooses what it comes to, and so opened It to everyone on the network
+ * on the way to the tailnet. Here the arrows move and choose nothing, and Space or Enter chooses.
+ */
+const movesOnly = (e: KeyboardEvent<HTMLFieldSetElement>) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+  const at = e.target as HTMLInputElement
+  const step = STEPS[e.key]
+  if (e.key !== 'Enter' && !step) return
+  e.preventDefault()
+  if (!step) return at.click()
+  const ways = [...e.currentTarget.querySelectorAll<HTMLInputElement>('input:not(:disabled)')]
+  ways[(ways.indexOf(at) + step + ways.length) % ways.length]?.focus()
+}
+
 /**
  * What a person adding a phone over the network the machine is on is told: who else can open
  * the same pairing screen, that shared Wi-Fi often keeps devices from reaching each other, and
- * that the tailnet is the way for a phone.
+ * that the tailnet is the way for a phone, with what it takes where it cannot be chosen yet.
  */
-export const PHONE_ON_NETWORK =
-  'Anyone on this network can open It’s pairing screen, and on shared Wi-Fi, such as a venue’s, that is everyone there. Shared Wi-Fi also often keeps devices from reaching each other, and then the address does not open at all. For a phone, choose “My tailnet only”.'
+const phoneSaid = ({ internet, canTailnet }: { internet: boolean; canTailnet: boolean }): string =>
+  [
+    internet
+      ? 'Anyone who can reach the machine It runs on, over the internet too, can open It’s pairing screen.'
+      : 'Anyone on this network can open It’s pairing screen, and on shared Wi-Fi, such as a venue’s, that is everyone there.',
+    'Shared Wi-Fi also often keeps devices from reaching each other, and then the address does not open at all.',
+    canTailnet
+      ? 'For a phone, choose “My tailnet only”.'
+      : 'For a phone, set up Tailscale on the machine It runs on and on the phone. “My tailnet only” can then be chosen.',
+  ].join(' ')
 
 /** That, where It answers the network the machine is on or the internet, and nothing where it is kept to the machine or the tailnet. */
 export function PhoneNote({ className = 'modal-sub' }: { className?: string }) {
   const net = useNetwork()
   if (net.way !== 'on' && net.way !== 'internet') return null
-  return <p className={`${className} pair-phone`}>{PHONE_ON_NETWORK}</p>
+  return <p className={`${className} pair-phone`}>{phoneSaid(net)}</p>
 }
 
 /**
@@ -246,8 +290,16 @@ export function NetworkSwitch() {
     on: 'Anyone on this network',
     tailscale: 'My tailnet only',
   }
-  const hint: Record<Way, string> = {
-    off: 'Nothing but the machine It runs on can open It.',
+  // Tailscale goes on handing It what comes to the address over https, whichever of the three is chosen
+  const https = net.addresses.find((address) => address.startsWith('https://'))
+  const hint: Record<Way, ReactNode> = {
+    off: https ? (
+      <>
+        Only the machine It runs on can open It, and devices on your tailnet at {https}, until <code>it https off</code> is run on that machine.
+      </>
+    ) : (
+      'Nothing but the machine It runs on can open It.'
+    ),
     on: 'Any device on the same Wi-Fi or wired network can open It and its pairing screen, over plain http. On shared Wi-Fi that is everyone there. Not the internet.',
     tailscale: net.canTailnet
       ? 'Only your own devices that are signed in to Tailscale, wherever they are. The choice for a phone.'
@@ -273,7 +325,8 @@ export function NetworkSwitch() {
           {net.exposed ? `, and that machine ${net.exposed}` : ''}. Choosing one of these stops that.
         </p>
       )}
-      <fieldset className="net-ways" disabled={net.turning !== null}>
+      {/* Said to be disabled while it turns, and not made so, which would take the keyboard from the way just chosen. Nothing is asked for meanwhile (`ask`) */}
+      <fieldset className="net-ways" aria-disabled={net.turning !== null || undefined} onKeyDown={movesOnly}>
         <legend className="sr-only">Who can reach It</legend>
         {WAYS.map((to) => (
           <label key={to} className="net-way" data-on={shown === to || undefined}>
@@ -283,7 +336,7 @@ export function NetworkSwitch() {
               name={group}
               checked={shown === to}
               disabled={to === 'tailscale' && !net.canTailnet}
-              onChange={() => void net.ask(to, (loses) => askFirst({ ...question[to], said: loses, danger: to === 'off' }))}
+              onChange={() => void net.ask(to, (loses, now) => askFirst({ ...question[to], said: loses, danger: to === 'off', now }))}
             />
             <span>
               <b>{label[to]}</b>
@@ -368,6 +421,7 @@ export function LinkChoice() {
   const ways = LINK_WAYS.filter((to) => offered.includes(to) || to === unreachable)
   const shown = turning ?? said.link
   const choose = (to: LinkWay) => {
+    if (turning) return
     setFailed('')
     setTurning(to)
     orWaits(choosing({ to })).then(
@@ -390,7 +444,7 @@ export function LinkChoice() {
   }
   return (
     <div className="net">
-      <fieldset className="link-ways" disabled={turning !== null}>
+      <fieldset className="link-ways" aria-disabled={turning !== null || undefined} onKeyDown={movesOnly}>
         <legend className="sr-only">Where the links agents give are</legend>
         {ways.map((to) => (
           <label key={to} className="link-way" data-on={shown === to || undefined}>

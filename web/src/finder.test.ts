@@ -25,11 +25,11 @@ const PAGES = Array.from({ length: 16 }, (_, i) => ({
 let done = () => {}
 afterEach(() => done())
 /** Opens the finder over these pages. */
-async function open(pages: Findable[]) {
+async function open(pages: Findable[], onClose = () => {}) {
   const { Finder } = await import('./finder')
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  await act(async () => root.render(createElement(Finder, { pages, onClose: () => {} })))
+  await act(async () => root.render(createElement(Finder, { pages, onClose })))
   done = () => {
     act(() => root.unmount())
     host.remove()
@@ -72,6 +72,19 @@ test('the arrows move the choice one result at a time, though the list scrolls u
   // The pointer moved: it chooses what it is over
   await over(9, 200, 170)
   expect(chosen()).toBe(9)
+})
+
+test('the keys of an input method are its own: the Enter that takes a word opens nothing, the arrows leave the choice, and Escape leaves the finder open', async () => {
+  let closed = 0
+  const host = await open(PAGES, () => closed++)
+  const field = host.querySelector('.finder-input') as HTMLInputElement
+  const key = (named: string, more: KeyboardEventInit = {}) =>
+    act(async () => void field.dispatchEvent(new KeyboardEvent('keydown', { key: named, bubbles: true, cancelable: true, ...more })))
+  // As most browsers say it, and as Safari says the Enter that ended a word
+  for (const own of [{ isComposing: true }, { keyCode: 229 }]) for (const named of ['ArrowDown', 'Enter', 'Escape']) await key(named, own)
+  expect([closed, host.querySelector('.finder-result--active')?.textContent]).toEqual([0, host.querySelector('.finder-result')!.textContent])
+  await key('Enter')
+  expect(closed).toBe(1)
 })
 
 test('a page is found by its name, its id, its agent app or its machine, as the search on Pages finds it', async () => {

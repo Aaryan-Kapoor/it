@@ -454,6 +454,15 @@ describe('a message sent while another is on its way', () => {
   })
   const enter = () => act(async () => void box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
 
+  test('is not sent by the Enter that takes a word from an input method', async () => {
+    await seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } })
+    await type('テスト')
+    // As most browsers say it, and as Safari says the Enter that ended a word
+    for (const own of [{ isComposing: true }, { keyCode: 229 }])
+      await act(async () => void box().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true, ...own })))
+    expect([sent, box().value]).toEqual([[], 'テスト'])
+  })
+
   test('goes at once after it, and the box is free for the next', async () => {
     await seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } })
     await type('Use the staging database')
@@ -750,6 +759,15 @@ describe('renaming the workspace from its bar', () => {
     }
   })
 
+  test('Enter that takes a word from an input method and Escape that puts one away leave the name being typed', async () => {
+    await opened()
+    await type('四半期', field()!)
+    for (const own of [{ isComposing: true }, { keyCode: 229 }])
+      for (const key of ['Enter', 'Escape'])
+        await act(async () => void field()!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...own })))
+    expect([field()?.value, renamed]).toEqual(['四半期', []])
+  })
+
   test('the name asked for by Rename has the keyboard, and Enter keeps it, and nothing goes to the agent', async () => {
     await opened()
     expect(document.activeElement).toBe(field())
@@ -947,7 +965,7 @@ describe('a stop asked while It cannot be reached', () => {
 
   test('is said to be on its way, with the tab to keep open, once it has been for longer than an answer takes, and no longer once It has it', async () => {
     const { useStopSending } = await import('./workspace')
-    const { SENDING_SAID_MS } = await import('./pages')
+    const { SENDING_SAID_MS } = await import('./workspace-words')
     let sending: boolean[] = []
     const Probe = ({ asked, stopping }: { asked: boolean; stopping: boolean }) => {
       sending.push(useStopSending(asked, stopping))

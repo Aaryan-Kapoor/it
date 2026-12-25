@@ -9,7 +9,7 @@ let unavailable = false
 let tourDone = false
 const asked = vi.fn()
 vi.mock('convex/react', () => ({
-  useAction: () => async () => ({ revoked: true }),
+  useConvex: () => ({}),
   // A query asked to be skipped asks nothing of the backend, as Convex's own does
   useQuery: (fn: unknown, args?: unknown) => {
     if (args === 'skip') return undefined

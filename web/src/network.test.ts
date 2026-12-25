@@ -48,6 +48,18 @@ vi.mock('convex/react', () => ({
   useAction: (fn: unknown) => (args: unknown) => client.action(fn, args),
   useQuery: (fn: unknown) => watched[getFunctionName(fn as never)],
 }))
+// What is asked now or not at all goes by itself, and not over the connection: to the same stand-in backend, and to none where it is not there
+vi.mock('./backend', async (original) => {
+  const real = await original<typeof import('./backend')>()
+  return {
+    ...real,
+    askNow: ((from, fn, args, asker) => {
+      if (!online) return real.askNow(from, fn, args, asker)
+      asker?.gone()
+      return ask(fn, args)
+    }) as typeof real.askNow,
+  }
+})
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 /** The stand-in browser itself, for giving the site another address to have been reached by. */
@@ -87,6 +99,12 @@ const choose = (address: string) =>
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, address)
     select.dispatchEvent(new Event('change', { bubbles: true }))
   })
+/** Presses a key where the keyboard is, and says whether the site took it for itself: an arrow left to the browser chooses what it comes to. */
+const arrow = async (key: string, more: KeyboardEventInit = {}) => {
+  const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more })
+  await act(async () => void document.activeElement!.dispatchEvent(e))
+  return e.defaultPrevented
+}
 const text = (selector: string) => document.querySelector(selector)?.textContent ?? null
 
 beforeEach(() => {
@@ -145,7 +163,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(document.querySelector('.pair-code')).toBeNull()
     expect(document.querySelector('.qr')).toBeNull()
     expect(document.querySelector('.pairing [role="status"]')!.textContent).toBe(
-      'Chrome on Android is paired as a screen. Give it a name of its own with Rename, under Displays.',
+      'Chrome on Android is paired as a screen. Give it a name of its own with Rename, under Displays. How long it stays lit is set on the device itself.',
     )
     expect(document.body.textContent).not.toContain('This code pairs one screen')
   })
@@ -181,7 +199,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
   })
 
   test('with the network on, the owner is given the machine’s address on the network to open on the other screen, a QR code of it, and the code in letters', async () => {
-    watched['network:get'] = { on: true, addresses: [LAN] }
+    watched['network:get'] = { on: true, addresses: [LAN], canTailnet: true }
     await displays()
     // Nothing is asked of the backend until the person asks for it
     expect(calls).toEqual([])
@@ -201,6 +219,27 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(text('.pair-phone')).toBe(
       'Anyone on this network can open It’s pairing screen, and on shared Wi-Fi, such as a venue’s, that is everyone there. Shared Wi-Fi also often keeps devices from reaching each other, and then the address does not open at all. For a phone, choose “My tailnet only”.',
     )
+  })
+
+  test('where the tailnet cannot be chosen, a person adding a phone is told what it takes, and where It answers the internet too, that others there can open the pairing screen', async () => {
+    watched['network:get'] = { on: true, addresses: [LAN], canTailnet: false }
+    await displays()
+    await press('Add a display')
+    expect(text('.pair-phone')).toMatch(/For a phone, set up Tailscale on the machine It runs on and on the phone\. “My tailnet only” can then be chosen\.$/)
+    await networkIs({ on: true, addresses: [LAN], internet: true, canTailnet: true } as never)
+    expect(text('.pair-phone')).toMatch(/^Anyone who can reach the machine It runs on, over the internet too, can open It’s pairing screen\./)
+    expect(text('.pair-phone')).not.toContain('on this network')
+  })
+
+  test('the Displays page counts the other addresses there are, one or several', async () => {
+    const line = () => [...document.querySelectorAll('.panel-said')].map((p) => p.textContent).find((t) => t?.startsWith('Another device opens It at'))
+    watched['network:get'] = { on: true, tailnet: false, canTailnet: false, addresses: [LAN] }
+    await displays()
+    expect(line()).toBe(`Another device opens It at ${LAN}.`)
+    await networkIs({ on: true, tailnet: false, canTailnet: false, addresses: [LAN, WIRE] } as never)
+    expect(line()).toBe(`Another device opens It at ${LAN}, or at one more that “Add a display” lists.`)
+    await networkIs({ on: true, tailnet: false, canTailnet: false, addresses: [LAN, WIRE, SIX] } as never)
+    expect(line()).toBe(`Another device opens It at ${LAN}, or at one of 2 more that “Add a display” lists.`)
   })
 
   test('kept to the tailnet, the pairing screen says nothing of who else is on the network, since nobody else can open it', async () => {
@@ -481,6 +520,7 @@ describe('what is said of an agent app on a machine', () => {
     expect(said()).toEqual([
       'It 0.1.1 is in place, and has not been heard from since it was started. Run it service logs on that machine to read why. Try again',
     ])
+    expect([...host.querySelectorAll('.newer code')].map((c) => c.textContent)).toEqual(['it service logs'])
     await showing([{ ...desk, latest: '0.1.1', upgrade: { at: 1, state: 'failed', why: 'The newest release of It could not be fetched (it-linux-x64).' } }])
     expect(said()).toEqual(['The update to It 0.1.1 did not finish: The newest release of It could not be fetched (it-linux-x64). Try again'])
     await showing([
@@ -659,6 +699,8 @@ describe('revoking a machine', () => {
     expect(question()).toBe(
       'Revoke “the desk”? Its agents can ask nothing more of It from this moment, though an upload already begun may still finish. To use it again, run it logout on it and add it again with “Add a machine”.',
     )
+    // A command is drawn as one, since "run it" reads as words
+    expect([...document.querySelectorAll('.modal-panel.asking code')].map((c) => c.textContent)).toEqual(['it logout'])
     // Not confirmed, nothing is asked of the backend
     await answer(false)
     expect(calls).toEqual([])
@@ -747,6 +789,20 @@ describe('adding a machine', () => {
     })
     expect(tab('Has It').getAttribute('aria-selected')).toBe('true')
     expect(document.activeElement).toBe(tab('Has It'))
+  })
+
+  test('It’s address over https, which `it login` refuses, is in no command: another is given, and with none the network is offered as with no address at all', async () => {
+    const SECURE = 'https://studio.tail1234.ts.net:4702'
+    watched['network:get'] = { on: true, addresses: [SECURE, LAN] }
+    await machines()
+    await press('Add a machine')
+    await press('Has It')
+    expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
+    expect(document.querySelector('.pairing')!.textContent).not.toContain('https://studio')
+    // With the network off it is the one address there is, and no machine can join at it
+    await networkIs({ on: false, addresses: [SECURE] })
+    expect(document.querySelector('.pair-command')).toBeNull()
+    expect(document.querySelector('.pairing')!.textContent).toContain('Only the machine It runs on can reach It.')
   })
 
   test('with the network off, it says to run `it network on` first, since another computer cannot reach It, and the command appears once it is on', async () => {
@@ -851,6 +907,8 @@ describe('the network as a switch', () => {
   const ways = () => [...host.querySelectorAll<HTMLInputElement>('.net-way input')]
   const said = () => text('.net-said')
   const pick = (n: number) => act(async () => ways()[n]!.click())
+  /** Whether what was chosen is still being done, and nothing more can be chosen meanwhile. */
+  const turns = () => host.querySelector('.net-ways')!.getAttribute('aria-disabled') === 'true'
   const networkStands = (more: Record<string, unknown>) => networkIs(stands(more) as never)
   async function panel() {
     const { NetworkSwitch } = await import('./network')
@@ -871,13 +929,31 @@ describe('the network as a switch', () => {
     expect(asked).toEqual([{ to: 'on' }])
     // What was chosen is shown as chosen while it is being done, and nothing more can be chosen meanwhile
     expect(ways()[1]!.checked).toBe(true)
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(true)
+    expect(turns()).toBe(true)
     expect(said()).toBe('Turning the network on…')
     // The service opened its door and said so, of this very asking: the switch is as the door is, and says no more
     await networkStands({ on: true, addresses: [LAN], answered: { to: 'on', at: Date.now() + 1000, ok: true, asked: ASKED } })
     expect(ways().map((w) => w.checked)).toEqual([false, true, false])
     expect(said()).toBeNull()
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(turns()).toBe(false)
+  })
+
+  test('the arrows move among the choices and choose none, Space or Enter chooses the one they are on, and the keyboard stays there while it is done', async () => {
+    watched['network:get'] = stands({ canTailnet: true })
+    await panel()
+    ways()[0]!.focus()
+    // On the way to the tailnet It is opened to nobody
+    for (const n of [1, 2, 0]) expect([await arrow('ArrowDown'), document.activeElement === ways()[n]]).toEqual([true, true])
+    // With Shift too, which a browser chooses with all the same
+    expect([await arrow('ArrowUp', { shiftKey: true }), document.activeElement === ways()[2]]).toEqual([true, true])
+    expect([asked, ways().map((w) => w.checked)]).toEqual([[], [true, false, false]])
+    await arrow('Enter')
+    expect(asked).toEqual([{ to: 'tailscale' }])
+    expect([turns(), document.activeElement === ways()[2], ways()[2]!.matches(':disabled')]).toEqual([true, true, false])
+    // Nothing more is asked for until that is done
+    await arrow('ArrowUp')
+    await arrow('Enter')
+    expect([asked.length, ways().map((w) => w.checked)]).toEqual([1, [false, false, true]])
   })
 
   test('says why in a sentence where the service could not do what was asked, and goes back to how the door stands', async () => {
@@ -907,7 +983,7 @@ describe('the network as a switch', () => {
     // And it is over for good: what another tab is refused afterwards is not said here as this one's
     await networkStands({ on: true, addresses: [LAN], answered: { to: 'tailscale', at: Date.now() + 2000, ok: false, why: 'no_tailnet', asked: ASKED + 7 } })
     expect(said()).toBeNull()
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(turns()).toBe(false)
   })
 
   test('an asking that another took the place of before the service came to it is over, with nothing said, and the choice is as the network stands', async () => {
@@ -918,7 +994,7 @@ describe('the network as a switch', () => {
     await networkStands({ asked: { to: 'off', at: ASKED + 3 } })
     expect(said()).toBeNull()
     expect(ways().map((w) => w.checked)).toEqual([true, false, false])
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(turns()).toBe(false)
   })
 
   test('nobody is left at a choice they cannot make: an asking that nothing is heard of gives the choice back, and says so', async () => {
@@ -931,10 +1007,10 @@ describe('the network as a switch', () => {
     // The command it names is shown as a command, and not between backticks
     expect(host.querySelector('.net-said code')!.textContent).toBe('it status')
     expect(said()).not.toContain('`')
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(true)
+    expect(turns()).toBe(true)
     await act(async () => void (await vi.advanceTimersByTimeAsync(GIVEN_UP)))
     expect(said()).toBe('It has not said what became of that. The choice shows how the network stands now.')
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(turns()).toBe(false)
     expect(ways().map((w) => w.checked)).toEqual([true, false, false])
   })
 
@@ -951,7 +1027,7 @@ describe('the network as a switch', () => {
       expect(said()).toContain('It has not taken that yet.')
       await act(async () => void (await vi.advanceTimersByTimeAsync(GIVEN_UP)))
       expect(said()).toBe('It has not said what became of that. The choice shows how the network stands now.')
-      expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+      expect(turns()).toBe(false)
     } finally {
       learnClock(Date.now())
     }
@@ -977,11 +1053,11 @@ describe('the network as a switch', () => {
     // The first asking is refused only now
     await act(async () => refuse(new ConvexError({ code: 'busy', message: 'The first asking was refused.' })))
     expect(said()).toBe('Turning the network on…')
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(true)
+    expect(turns()).toBe(true)
     // And the second is still known by its name when the service answers it
     await networkStands({ answered: { to: 'on', at: Date.now() + 1000, ok: false, why: 'cannot_listen', asked: ASKED } })
     expect(said()).toContain('It could not listen on that machine’s network addresses, so the network is left off.')
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(turns()).toBe(false)
   })
 
   test('an asking the backend refuses is over at once, and what the backend said is shown', async () => {
@@ -991,7 +1067,36 @@ describe('the network as a switch', () => {
     await panel()
     await pick(1)
     expect(said()).toBe('The asking was refused.')
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(turns()).toBe(false)
+  })
+
+  test('a choice made while It cannot be reached is refused at once and never made later, with a question asked before it and without one', async () => {
+    const away = 'Can’t reach It, so nothing was changed. Try again when It is back.'
+    watched['network:get'] = stands()
+    await connectionTo(false)
+    await panel()
+    await pick(1)
+    // The choice is as the network stands, and can be made again
+    expect(said()).toBe(away)
+    expect(ways().map((w) => w.checked)).toEqual([true, false, false])
+    expect(turns()).toBe(false)
+    await act(async () => root.unmount())
+    host.remove()
+    // From a browser that would lose It by it, in the question
+    browser.reconfigure({ url: `${LAN}/displays` })
+    watched['network:get'] = stands({ on: true, addresses: [LAN] })
+    await panel()
+    await pick(0)
+    await answer(true)
+    expect(question()).toContain('Turn the network off?')
+    expect(text('.modal-panel.asking [role="alert"]')).toBe(away)
+    await connectionTo(true)
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+    expect(calls).toEqual([])
+    // Pressed again in the same question, it is made, and followed as any other is
+    await act(async () => document.querySelector<HTMLButtonElement>('.modal-panel.asking .danger')!.click())
+    expect(asked).toEqual([{ to: 'off' }])
+    expect([question(), said()]).toEqual([null, 'Turning the network off…'])
   })
 
   test('the three choices say who each lets in, and the tailnet is offered as the one for a phone', async () => {
@@ -1006,6 +1111,24 @@ describe('the network as a switch', () => {
       ],
       ['My tailnet only', 'Only your own devices that are signed in to Tailscale, wherever they are. The choice for a phone.'],
     ])
+  })
+
+  test('where It answers over https through Tailscale, turning the network off is not said to keep every other device out', async () => {
+    const HTTPS = 'https://laptop.tail1234.ts.net:4702'
+    const off = () => host.querySelector('.net-way small')!
+    for (const on of [false, true]) {
+      watched['network:get'] = stands({ on, canTailnet: true, addresses: [HTTPS, ...(on ? [LAN] : [])] })
+      await panel()
+      expect(off().textContent).toBe(
+        `Only the machine It runs on can open It, and devices on your tailnet at ${HTTPS}, until it https off is run on that machine.`,
+      )
+      expect(off().querySelector('code')!.textContent).toBe('it https off')
+      await act(async () => root.unmount())
+      host.remove()
+    }
+    watched['network:get'] = stands()
+    await panel()
+    expect(off().textContent).toBe('Nothing but the machine It runs on can open It.')
   })
 
   test('on a machine the internet reaches, "on" is still the network the machine is on, and is turned on with nothing asked first', async () => {
@@ -1174,6 +1297,19 @@ describe('where the links agents give are', () => {
     await networkIs(stands({ on: true, addresses: [NAMED], tailnet: true, link: 'tailnet', links: { local: HERE, tailnet: NAMED } }) as never)
     expect(chosen()).toEqual([false, true])
     expect(host.querySelector('.net-said')).toBeNull()
+  })
+
+  test('the arrows move among the places and choose none, and Enter chooses the one they are on, where the keyboard stays', async () => {
+    watched['network:get'] = stands({ on: true, addresses: [NAMED], tailnet: true, links: { local: HERE, tailnet: NAMED } })
+    answers['network:link'] = () => new Promise(() => {})
+    await panel()
+    places()[0]!.focus()
+    expect([await arrow('ArrowDown'), document.activeElement === places()[1], asked]).toEqual([true, true, []])
+    await arrow('Enter')
+    expect([asked, document.activeElement === places()[1], places()[1]!.matches(':disabled')]).toEqual([[{ to: 'tailnet' }], true, false])
+    // Until It has answered, no other is asked for
+    await act(async () => places()[0]!.click())
+    expect(asked).toHaveLength(1)
   })
 
   test('chosen while It cannot be reached, it is said to wait', async () => {

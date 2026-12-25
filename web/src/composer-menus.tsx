@@ -22,6 +22,7 @@ import {
   screenChoices,
 } from './composer-data'
 import { Glyph, type GlyphName } from './glyphs'
+import { composing } from './keys'
 import { Pop, type PopRow, PopRows, usePhone } from './pop'
 import { effortLabel, looksLikePath, type ScreenRow, wholePathLike } from './start-data'
 
@@ -187,7 +188,7 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
             enterKeyHint="search"
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key !== 'Enter' || !typed || !rows[0]) return
+              if (e.key !== 'Enter' || composing(e) || !typed || !rows[0]) return
               e.preventDefault()
               choose(rows[0])
             }}
@@ -344,7 +345,7 @@ export function FolderMenu({ c, anchor, below, onClose }: MenuProps) {
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
           const first = own ?? (typed ? shown[0] : undefined)
-          if (e.key !== 'Enter' || !first) return
+          if (e.key !== 'Enter' || composing(e) || !first) return
           e.preventDefault()
           choose(first)
         }}

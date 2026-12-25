@@ -49,7 +49,7 @@ describe('the end-to-end run', () => {
     expect(titles.length).toBeGreaterThanOrEqual(8)
     expect(machines).toHaveLength(9)
     expect(displays).toHaveLength(2)
-    expect(notes).toHaveLength(2)
+    expect(notes).toHaveLength(3)
     for (const title of titles) expect(title).toMatch(/^marked\('|PRIVATE_MARK/)
     for (const machine of machines) expect(machine).toMatch(/^marked\(['`]|^BOX$|^OTHER$/)
     for (const display of displays) expect(display).toMatch(/^WALL$|^SCREEN$/)

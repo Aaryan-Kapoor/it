@@ -2,14 +2,13 @@
 // backend program, the door, and what shows pages), the site in a real browser, and the
 // connector. It needs the stack running (node e2e/stack.mjs).
 //
-//   node e2e/run.mjs            everything, which takes about eleven minutes
+//   node e2e/run.mjs            everything, which takes about ten minutes
 //   node e2e/run.mjs --quick    skips what takes longest, and says so where it does: turning
 //                               usage reporting off on a machine whose connector is running;
 //                               the checks that wait out a lease, which are the connector
 //                               killed while it holds a click and the one that takes its place
-//                               and listens on a port; the connector of a machine that is
-//                               enrolled anew; and the ten minutes after which a showing that
-//                               nothing keeps alive has ended
+//                               and listens on a port; and the connector of a machine that is
+//                               enrolled anew
 //
 // It opens the stack to this machine's network for a moment, to be reached from there, only
 // where CI is set or IT_E2E_NETWORK=1 says it may.
@@ -511,8 +510,10 @@ async function waitingAgent(folder, words, options) {
  */
 async function codeLastRefusedAt() {
   let last
-  let from = Date.now() - 60_000
-  // What it wrote down is read in pieces, up to where nothing more has been written
+  const asked = Date.now()
+  let from = asked - 60_000
+  // What it wrote down is read in pieces, up to the moment it was asked: the service asks the
+  // backend something every second, so there is always something newer
   for (let piece = 0; piece < 20; piece++) {
     const read = await fetch(`${STACK.api}/api/stream_function_logs?cursor=${from}`, {
       headers: { authorization: `Convex ${adminKey}` },
@@ -524,6 +525,7 @@ async function codeLastRefusedAt() {
       if ((entry.logLines ?? []).some((line) => String(line).includes('"event":"code.refused"'))) last = Math.max(last ?? 0, entry.timestamp * 1000)
     if (!read?.entries?.length || !(read.newCursor > from)) break
     from = read.newCursor
+    if (from >= asked) break
   }
   return last
 }
@@ -2221,8 +2223,8 @@ try {
   toldToWait()
   one.context.off('request', tokenAsked)
   // The last of them is the showing that nothing keeps alive from here on: its tab is closed,
-  // and nothing asks for it again until the run is nearly done
-  const leftAlone = { url: manyShown.at(-1), since: Date.now() }
+  // and nothing asks for it again until the service has been stopped and started
+  const leftAlone = manyShown.at(-1)
 
   // ------------------------------------------------------------------
   section('Fullscreen')
@@ -5902,7 +5904,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // The site keeps that unconfirmed app status until the delivery is acknowledged.
   check(
     'until it is acknowledged the site says the stand-in app connection has not been confirmed',
-    await until(() => page.locator('.status', { hasText: "It has not confirmed Claude Code's connection" }).isVisible()),
+    await until(() => page.locator('.status', { hasText: 'It has not confirmed Claude Code’s connection' }).isVisible()),
   )
   if (!delivered) throw new Error('no click reached the conversation that made the page, so there is nothing for its add-on to acknowledge')
   await mod.ack(delivered.clicks.map((c) => c.id))
@@ -6329,7 +6331,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         lastSaid = await refused(it(C, ['list']))
         return lastSaid === 'unauthenticated'
       }, 25_000)),
-    `the site asked ${asked.length} time(s); the machine's panel then read: ${(await box.innerText().catch(() => '(gone)')).replace(/\s+/g, ' ').slice(0, 300)}; the machine was last told: ${lastSaid}`,
+    // The panel has gone by now where all is well, and is not waited for
+    `the site asked ${asked.length} time(s); the machine's panel then read: ${(await box.innerText({ timeout: 1000 }).catch(() => '(gone)')).replace(/\s+/g, ' ').slice(0, 300)}; the machine was last told: ${lastSaid}`,
   )
   const joinsLate = await join(home('late'), marked('e2e too late'), { invite: async () => itsWaitingCode }).then(
     () => 'joined',
@@ -6658,8 +6661,29 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     keptHere && judged && savedBefore.length === 1 && (await it(B, ['actions', '--id', sslug])).length === 0,
     `said so: ${Boolean(keptHere)}; the bar under the page said: “${barSaid}”; kept: ${JSON.stringify(savedBefore)}`,
   )
+  // And what is pressed on the site itself meanwhile: the page is pinned from the menu of its own bar,
+  // in the tab that stayed open. It is said to wait there, and is done once the connection is back.
+  // One token serves for all that is asked of the backend here, which gives a browser only so many in a minute
+  const itsToken = (await sessionOf(page)).token
+  const pinnedThere = async () => (await ask('query', 'artifacts:list', {}, itsToken)).value?.find((p) => p.slug === sslug)?.pinned
+  const saidToWait = page.locator('.toast', { hasText: 'This waits, and is done' })
+  const beforeThePress = await pinnedThere()
+  // A button that is not there is this check's to say, and does not end the run
+  const press = (button) => button.click({ timeout: 10_000 }).catch(() => {})
+  await press(page.locator('.page-nav button[aria-label="More"]'))
+  await press(page.getByRole('menuitem', { name: 'Pin', exact: true }))
+  const pinWaited = { said: Boolean(await until(() => saidToWait.isVisible(), 20_000)), notYet: (await pinnedThere()) === false }
   const mended = clicksSent.length
   mend()
+  const pinDone = {
+    done: Boolean(await until(async () => (await pinnedThere()) === true, 60_000, 500)),
+    saidNoMore: Boolean(await until(async () => (await saidToWait.count()) === 0, 15_000)),
+  }
+  check(
+    'a page pinned from its own bar with the connection down is said to wait, and is pinned when the connection is back, with nothing said to wait any more',
+    beforeThePress === false && pinWaited.said && pinWaited.notYet && pinDone.done && pinDone.saidNoMore,
+    JSON.stringify({ beforeThePress, ...pinWaited, ...pinDone }),
+  )
   const arrived = await until(
     async () => {
       const all = await it(B, ['actions', '--id', sslug])
@@ -6836,6 +6860,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     Boolean(startedAgain) && !stack()?.forced?.length,
     `the service was ${serviceBefore} and is ${stack()?.service}${stack()?.forced?.length ? `; ${stack().forced.join('; ')}` : ''}`,
   )
+  // A showing is kept in the service's memory. That one ends by itself after ten minutes with
+  // nothing asked under it is content.test.ts's to show, with a clock it moves
+  const givesNow = await servedAt(leftAlone).catch(() => 'nothing answered there')
+  check('a showing whose tab was closed before that has ended with it: its address gives nothing', givesNow === '401,401', givesNow)
   const kept = {
     pages: (await until(() => it(A, ['list']), 30_000, 1000))?.map((p) => p.id) ?? [],
     first: await it(A, ['whoami']).then(
@@ -7615,18 +7643,6 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // Said, and not counted as a check that passed
   else console.log('  skip  turning reporting off on a machine whose connector is running: the quick run does not try it')
 
-  if (!QUICK) {
-    // A showing lasts ten minutes with nothing asked under it. The one whose tab was closed
-    // early in the run has had most of that already, and the rest is waited out.
-    await sleep(Math.max(0, leftAlone.since + 10 * 60_000 + 15_000 - Date.now()))
-    const afterTenMinutes = await until(async () => ((await servedAt(leftAlone.url)) === '401,401' ? '401,401' : undefined), 90_000, 5000)
-    check(
-      'a showing that nothing has kept alive for ten minutes has ended by itself: its address gives nothing',
-      afterTenMinutes === '401,401',
-      await servedAt(leftAlone.url),
-    )
-  } else console.log('  skip  a showing that nothing keeps alive ending by itself: the quick run does not wait ten minutes')
-
   // ------------------------------------------------------------------
   section('The agent at work, above a page and on it')
   // A conversation whose add-on says that a turn of it is running has its page say so, in the bar
@@ -7735,7 +7751,13 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     noteSecret('a connector’s token', connectorTokenIn(W))
     const box = began(await launch())
     await pairAsOwner(box.page)
-    const ownerToken = async () => (await sessionOf(box.page)).token
+    // What follows asks twice a second. A token is good for five minutes, and one serves a minute of
+    // askings here: with a new one for each, the run would hold itself back (`unhurried`)
+    const owners = { token: '', until: 0 }
+    const ownerToken = async () => {
+      if (Date.now() > owners.until) Object.assign(owners, { token: (await sessionOf(box.page)).token, until: Date.now() + 60_000 })
+      return owners.token
+    }
     const displayKey = await box.page.evaluate(() => localStorage.getItem('it.display'))
     const chose = await answerTo('mutation', 'machines:toggle', { machineId: joined.machine, harness: 'codex', on: true }, await ownerToken())
     const machineNow = async () => {
@@ -8029,6 +8051,18 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       )
       if (!came) return undefined
       if (!opens) return /\/w\/(w[a-z0-9]+)$/.exec((await first.getAttribute('href').catch(() => null)) ?? '')?.[1]
+      // From here each frame the browser draws of the workspace is looked at, for one with no bar over it
+      await onPages.evaluate(() => {
+        window.drawn = { frames: 0, bare: 0 }
+        const look = () => {
+          if (location.pathname.startsWith('/w/')) {
+            window.drawn.frames++
+            if (!document.querySelector('.page-view > header.page-nav')) window.drawn.bare++
+          }
+          requestAnimationFrame(look)
+        }
+        look()
+      })
       await onPages.keyboard.press('Enter')
       await until(() => /\/w\/w[a-z0-9]+$/.test(onPages.url()), 20_000, 200)
       return /\/w\/(w[a-z0-9]+)$/.exec(onPages.url())?.[1]
@@ -8049,6 +8083,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         )
       : undefined
     const seated = intoPage ? await until(() => onPages.locator('.ws-seat').first().isVisible(), 20_000, 250) : undefined
+    const fromTheCard = await onPages.evaluate(() => window.drawn).catch(() => undefined)
     check(
       'started from the pill at the foot of the pages, the agent’s card comes up first with the keys on it, and opened, its workspace changes into the page its agent made, with the seat over it',
       Boolean(siteKey) && Boolean(intoPage) && Boolean(seated) && (await workspaceOf(siteKey))?.face?.slug === `plan-${siteKey.slice(1, 13)}`,
@@ -8273,6 +8308,112 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         Boolean(wentOn) &&
         (await calledFor()) === undefined,
       `${JSON.stringify({ called: Boolean(called), counted: Boolean(counted), stayedOnPages, inWindow: Boolean(inWindow), offered: Boolean(offeredInPill), dimmed, saidSent: Boolean(saidSent), answered: Boolean(answeredInPill), wentOn: Boolean(wentOn) })} ${onPages.url().replace(/#.*/, '')}`,
+    )
+    // One bar over every page. An agent's own page has the one that a page made from an agent's app has,
+    // with the way back, the name and what stands at its end in the same places, on a computer and on a phone
+    const beside = `beside-${randomBytes(3).toString('hex')}`
+    await it(W, ['create', marked('e2e beside'), '--id', beside, '--html', '<h1>Beside</h1>'])
+    // Within the site, as a link in it goes, and not by loading it again
+    const goTo = (to) =>
+      onPages.evaluate((path) => {
+        history.pushState(null, '', path)
+        dispatchEvent(new PopStateEvent('popstate'))
+      }, to)
+    const computer = { width: 1280, height: 800 }
+    const phone = { width: 390, height: 844 }
+    const barAt = async (where) => {
+      await goTo(where)
+      await until(async () => (await onPages.locator('.mount iframe[data-shown="true"]').count()) === 1, 20_000)
+      return onPages.evaluate(() => {
+        const bars = [...document.querySelectorAll('header.page-nav')]
+        const at = (el, of) => {
+          const r = el?.getBoundingClientRect()
+          return r?.width ? of.map((side) => Math.round(r[side])).join() : 'not there'
+        }
+        const button = (name) => at(bars[0]?.querySelector(`button[aria-label^="${name}"]`), ['left', 'top', 'width', 'height'])
+        return {
+          bars: bars.length,
+          bar: at(bars[0], ['left', 'top', 'width', 'height']),
+          back: button('Back to your pages'),
+          name: at(bars[0]?.querySelector('.page-nav-title'), ['left']),
+          bell: button('Notifications'),
+          link: button('Copy link'),
+          fullscreen: button('Fullscreen'),
+          more: button('More'),
+        }
+      })
+    }
+    const barsOver = []
+    for (const window_ of [computer, phone]) {
+      await onPages.setViewportSize(window_)
+      barsOver.push({ agents: await barAt(`/w/${siteKey}`), other: await barAt(`/p/${beside}`) })
+    }
+    check(
+      'an agent’s page has the one bar every page has, from the moment its card is opened: the way back, the name, the bell, the link, fullscreen and More stand in the same places as over a page made elsewhere, on a computer and on a phone',
+      Boolean(siteKey) &&
+        fromTheCard?.frames > 0 &&
+        fromTheCard.bare === 0 &&
+        barsOver.every(({ agents, other }) => agents.bars === 1 && JSON.stringify(agents) === JSON.stringify(other)) &&
+        !Object.values(barsOver[0].agents).includes('not there') &&
+        [barsOver[1].agents.back, barsOver[1].agents.name, barsOver[1].agents.bell, barsOver[1].agents.more].every((at) => at !== 'not there'),
+      JSON.stringify({ fromTheCard, barsOver }),
+    )
+    // A notice that comes keeps clear of what the person is using, which the stylesheet alone decides: of
+    // the bar, of the agent's box, which reaches up to the bar in a low window, of the box over a page, and
+    // of the pill, which has the foot of a phone's screen
+    const noticeSays = 'The trains are booked'
+    await it(W, ['notify', `${noticeSays} ${PRIVATE_MARK}notice`, '--sticky'])
+    const notice = onPages.locator('.toast', { hasText: noticeSays })
+    /** How much of each thing in use the notice lies over, in pixels each way, once it has come to rest. */
+    const covered = async (used) => {
+      await until(() => notice.isVisible(), 20_000)
+      let last
+      await until(async () => {
+        const now = JSON.stringify(await notice.boundingBox())
+        const still = now === last
+        last = now
+        return still
+      }, 5000)
+      return onPages.evaluate(
+        ([words, all]) => {
+          const n = [...document.querySelectorAll('.toast')].find((t) => t.textContent.includes(words))?.getBoundingClientRect()
+          if (!n) return ['no notice']
+          const off = n.left < 0 || n.top < 0 || n.right > innerWidth || n.bottom > innerHeight ? ['the window’s edge'] : []
+          return [
+            ...off,
+            ...all.flatMap((what) => {
+              const r = document.querySelector(what)?.getBoundingClientRect()
+              if (!r?.width) return [`${what} is not there`]
+              const [x, y] = [Math.min(n.right, r.right) - Math.max(n.left, r.left), Math.min(n.bottom, r.bottom) - Math.max(n.top, r.top)].map(Math.round)
+              return x > 0 && y > 0 ? [`${what} by ${x}x${y}`] : []
+            }),
+          ]
+        },
+        [noticeSays, used],
+      )
+    }
+    const lay = {}
+    await onPages.setViewportSize({ width: 1024, height: 480 })
+    await barAt(`/w/${siteKey}`)
+    // What does not open is found by the check below not to be there, and does not end the run
+    const opens = async (button, box) => {
+      await button.click({ timeout: 10_000 }).catch(() => {})
+      await until(() => onPages.locator(box).isVisible(), 10_000)
+    }
+    await opens(onPages.locator('.ws-seat').getByRole('button', { name: 'Open the conversation' }).first(), '.ws-seat--open')
+    lay.openSeat = await covered(['.ws-seat--open', 'header.page-nav'])
+    await onPages.setViewportSize(computer)
+    await barAt(`/p/${beside}`)
+    await opens(onPages.locator('.page-nav .talk-btn'), '.page-talk--open')
+    lay.openBox = await covered(['.page-talk--open', 'header.page-nav'])
+    await onPages.setViewportSize(phone)
+    await goTo('/')
+    await until(() => onPages.locator('.pl-dock .pl').isVisible(), 10_000)
+    lay.pill = await covered(['.pl-dock .pl', 'header.bar'])
+    check(
+      'a notice lies over nothing the person is using: not the agent’s open box in a low window, nor the open box over a page, the pill on a phone or the bar',
+      Object.values(lay).every((over) => over.length === 0),
+      JSON.stringify(lay),
     )
     await stopped(connectorW)
     await it(W, ['logout']).catch(() => {})

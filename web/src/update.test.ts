@@ -15,15 +15,26 @@ const NOW = Date.UTC(2026, 11, 16, 12)
 let machines: Updatable[] | undefined
 /** What the backend answers an asking for an update with: nothing, or a refusal. */
 let refuses: Error | null = null
+/** Whether It is there. */
+let online = true
 const asked: unknown[] = []
 vi.mock('convex/react', () => ({
-  useConvex: () => ({}),
-  useMutation: (fn: unknown) => async (args: unknown) => {
-    asked.push({ name: getFunctionName(fn as never), args })
-    if (refuses) throw refuses
-  },
+  useConvex: () => ({ connectionState: () => ({ isWebSocketConnected: online }) }),
   useQuery: (fn: unknown) => (getFunctionName(fn as never) === 'machines:list' ? machines : undefined),
 }))
+// What is asked now or not at all goes by itself, and not over the connection
+vi.mock('./backend', async (original) => {
+  const real = await original<typeof import('./backend')>()
+  return {
+    ...real,
+    askNow: (async (client, fn, args, asker) => {
+      if (!online) return real.askNow(client, fn, args, asker)
+      asked.push({ name: getFunctionName(fn as never), args })
+      if (refuses) throw refuses
+      return null
+    }) as typeof real.askNow,
+  }
+})
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const desk = (over: Partial<Updatable> = {}): Updatable => ({
@@ -138,6 +149,9 @@ describe('the bar over the grid', () => {
     await press('Later')
     expect(bar()).toBeNull()
     expect(top()!.textContent).toBe('Update')
+    // Which has the keys, since what was pressed has gone
+    await act(async () => new Promise((r) => setTimeout(r, 5)))
+    expect(document.activeElement).toBe(top())
     // Opened again it stays put off, until its while is over
     await shown()
     expect(bar()).toBeNull()
@@ -217,6 +231,20 @@ describe('the bar over the grid', () => {
     await press('Update anyway')
     expect(said()).toContain('Update refused. Updating now stops an agent that It started.')
     await press('Later')
+  })
+
+  test('pressed while It cannot be reached, it says so at once, and nothing is updated later, when other agents may be at work', async () => {
+    await shown()
+    online = false
+    await press('Update')
+    expect(said()).toContain('Can’t reach It, so nothing was updated. Try again when It is back.')
+    online = true
+    await act(async () => {})
+    expect(asked).toEqual([])
+    // Pressed again once It is there, it is asked for, and what was said goes
+    await press('Update')
+    expect(asked).toEqual([{ name: 'machines:upgrade', args: { machineId: 'desk' } }])
+    expect(said()).not.toContain('Can’t reach It')
   })
 
   test('a refused update is said in it, also where it was put off', async () => {

@@ -111,6 +111,31 @@ describe('the pill’s first word', () => {
     expect(localStorage.getItem('it.pillHint')).toBe('seen')
   })
 
+  test('closed with the keyboard in it, it leaves the keyboard on the pill, and What’s new opened from it gives it back there', async () => {
+    for (const how of ['Escape', '×', 'What’s new']) {
+      await shown()
+      const b = button(how === 'Escape' ? 'Try it' : how)!
+      b.focus()
+      if (how === 'Escape') await act(async () => b.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+      else await click(b)
+      if (how === 'What’s new') {
+        expect(dialogName()).not.toBeNull()
+        await act(async () => document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+        await settle(50)
+      }
+      expect([how, hint(), document.activeElement?.className]).toEqual([how, null, 'pl-words'])
+      await gone()
+      localStorage.clear()
+    }
+    // Closed by something else, it takes the keyboard from nothing
+    await shown()
+    const elsewhere = document.body.appendChild(document.createElement('input'))
+    elsewhere.focus()
+    await act(async () => void window.dispatchEvent(new StorageEvent('storage', { key: 'it.pillHint', newValue: 'seen' })))
+    expect([hint(), document.activeElement === elsewhere]).toEqual([null, true])
+    elsewhere.remove()
+  })
+
   test('is not drawn while a call waits for the person', async () => {
     open = [
       { id: 'call1', sentence: 'May I go on?', at: Date.now() - 1000, framed: false, name: 'Plan', page: { slug: 'plan', title: 'Plan' }, workspace: null },

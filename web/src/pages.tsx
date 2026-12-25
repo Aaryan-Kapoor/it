@@ -1,20 +1,22 @@
 // The person's pages: the grid of all of them, and one of them shown.
 
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, type MessageFate, NOUN, QUOTA, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
-import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
+import { type ConvexReactClient, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Aloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark } from './appmark'
 import { draftOf, dropDrafts, tooLongSaid, useDraft } from './attach'
+import { askNow, askTillAnswered } from './backend'
 import { IconBack, IconFullscreen, IconLeaveFullscreen, IconLink, IconLock, IconPin, IconSay, IconSend, IconSettings, IconStop, IconX, Mark } from './brand'
 import { type Call, CallCard, SeenCall, useSeen } from './call'
 import { OthersNeed } from './calls'
-import { useAsk } from './dialog'
+import { type Asked, useAsk } from './dialog'
 import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { Go } from './go'
 import { Card as GridCard } from './grid'
 import { found, type PageCardRow, pageCards, SORTS, type Sort, sorted, stepFrom, type WorkspaceCardRow } from './grid-data'
+import { composing, openInSight } from './keys'
 import { agentName, ago, api, dayOf, heardBy, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, useBackendTakes, useNow, useTitle } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
@@ -47,7 +49,7 @@ import { StillPicture } from './stills'
 import { Starters, useTour, Welcome } from './welcome'
 import { NOTHING_TO_STOP, pinnedSaid, useConnected } from './workspace-data'
 import { type MenuProps, MoreButton, useNewest } from './workspace-seat'
-import { allowedFor, type Delivery, deliveryOf, deliverySaid, heldDelivery, type Said } from './workspace-words'
+import { allowedFor, type Delivery, deliveryOf, deliverySaid, heldDelivery, type Said, SENDING_SAID_MS } from './workspace-words'
 
 export interface Card {
   id: string
@@ -117,7 +119,7 @@ export function Grid({
   // The card whose actions are open, on a screen that cannot hover to show them
   const [menu, setMenu] = useState<string | null>(null)
   const organize = useMutation(api.artifacts.organize)
-  const remove = useMutation(api.artifacts.remove)
+  const convex = useConvex()
   const [ask, asking] = useAsk()
   const grid = useRef<HTMLUListElement>(null)
   // The arrows move among the cards as they lie on the screen, as on the owner's grid, and from
@@ -142,7 +144,7 @@ export function Grid({
   }
   useEffect(() => {
     const fromNowhere = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('.modal-overlay, .finder-overlay')) return
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || openInSight()) return
       if (document.activeElement === document.body && step(e.key, document.body)) e.preventDefault()
     }
     document.addEventListener('keydown', fromNowhere)
@@ -276,8 +278,8 @@ export function Grid({
                             aria-label="Delete"
                             onClick={async (e) => {
                               const from = e.currentTarget
-                              if (await ask(deleteAsked(p.title))) act(from, remove({ artifactId: p.id as Id<'artifacts'> }))
-                              else close(from)
+                              await ask(deleteAsked(convex, p))
+                              close(from)
                             }}
                           >
                             <IconX />
@@ -468,11 +470,43 @@ export function sayDeleted(slug: string): void {
   const key = talkDraft(was.user, was.id)
   const typed = [typedIn(was.user, was.id), draftOf(key).text.trim()].filter(Boolean).join('\n\n')
   dropDrafts((k) => k === key)
+  if (takenAway.has(was.id)) return
   say(`“${was.title}” was deleted.`, 'info', typed ? { label: 'Copy what you typed', run: () => void copyAndSay(typed, 'Copied') } : undefined)
 }
 
-/** What is asked before a page is deleted, from its card and from the page itself. */
-export const deleteAsked = (title: string) => ({ title: `Delete “${title}”?`, said: 'It will leave every display.', act: 'Delete', danger: true })
+/** The pages the person deleted in this tab, which are said by nobody to have gone. */
+const takenAway = new Set<string>()
+/**
+ * What is asked before a page is deleted, from its card and from the page itself, and deleting it.
+ * `leaving` is called as It is asked to, while the page is still where it was.
+ */
+export const deleteAsked = (convex: ConvexReactClient, page: { id: string; title: string }, leaving?: () => void): Asked => ({
+  title: `Delete “${page.title}”?`,
+  said: 'It will leave every display.',
+  act: 'Delete',
+  danger: true,
+  now: {
+    what: `this ${NOUN.one}`,
+    was: 'deleted',
+    take: (asker) =>
+      askNow(
+        convex,
+        api.artifacts.remove,
+        { artifactId: page.id as Id<'artifacts'> },
+        {
+          ...asker,
+          gone: () => {
+            takenAway.add(page.id)
+            leaving?.()
+            asker.gone()
+          },
+        },
+      ).catch((err) => {
+        takenAway.delete(page.id)
+        throw err
+      }),
+  },
+})
 
 /** The display a page is shown on, as far as locking it goes: which it is, its sign-out number, and the page it is locked to. */
 export interface LockableDisplay {
@@ -490,7 +524,7 @@ export interface LockableDisplay {
  * whoever stands at the screen.
  */
 export function Lock({ display, page, here }: { display: LockableDisplay; page: { id: string }; here: boolean }) {
-  const lock = useAction(api.displays.lock)
+  const convex = useConvex()
   const unlock = useMutation(api.displays.unlock)
   const failed = (err: unknown) => say(refusal(err).message, 'error')
   if (here)
@@ -518,7 +552,7 @@ export function Lock({ display, page, here }: { display: LockableDisplay; page: 
       title="Lock this display to this page: it keeps to it, and agents show no other page here"
       aria-label="Lock this display to this page"
       onClick={() =>
-        void orWaits(lock({ displayId: display.id as Id<'displays'>, artifactId: page.id as Id<'artifacts'> })).then(
+        void orWaits(askTillAnswered(convex, api.displays.lock, { displayId: display.id as Id<'displays'>, artifactId: page.id as Id<'artifacts'> })).then(
           (r) => r.revoked || say(NOT_YET_REVOKED, 'error'),
           failed,
         )
@@ -623,9 +657,9 @@ export function PageView({
   /** What the page's own script last failed with, and which version of the page that was. */
   const [fault, setFault] = useState<{ of: string; message: string; agentTold: boolean } | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  const convex = useConvex()
   const [ask, asking] = useAsk()
   const organize = useMutation(api.artifacts.organize)
-  const remove = useMutation(api.artifacts.remove)
   const phone = usePhone()
   /** Whether the box to type to the page's agent in is open, and the button that opens it. */
   const [talking, setTalking] = useState(false)
@@ -684,20 +718,14 @@ export function PageView({
   const mayTalk = page != null && page.version !== null && !workspaceOnly
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return
+      if (e.defaultPrevented || composing(e)) return
       if (e.key === 'Escape') {
-        if (
-          !lockedHere &&
-          !escapeLeavesFullscreen() &&
-          !document.querySelector('.modal-overlay, .finder-overlay, .notif-panel, .page-talk--open, .page-talk--peek') &&
-          !putAwayToasts()
-        )
-          navigate('/')
+        if (!lockedHere && !escapeLeavesFullscreen() && !openInSight('[role="dialog"], .page-talk--open, .page-talk--peek') && !putAwayToasts()) navigate('/')
         return
       }
       const t = e.target as HTMLElement | null
       if (e.metaKey || e.ctrlKey || e.altKey || t?.closest?.('input, textarea, select, [contenteditable="true"]')) return
-      if (document.querySelector('[role="dialog"]')) return
+      if (openInSight()) return
       if (e.key === '/' && mayTalk) {
         e.preventDefault()
         setTalking(true)
@@ -749,10 +777,7 @@ export function PageView({
         (err) => say(refusal(err).message, 'error'),
       ),
     onDelete: async () => {
-      if (!(await ask(deleteAsked(page.title)))) return
-      // Gone from first: it is not here to be missed, and Pages says nothing of a page the person took away themselves
-      navigate('/')
-      void orWaits(remove({ artifactId: page.id as Id<'artifacts'> })).catch((err) => say(refusal(err).message, 'error'))
+      if (await ask(deleteAsked(convex, page))) navigate('/')
     },
     faceId: page.id,
     display: display ? { id: display.id, lockedTo: display.lockedTo } : null,
@@ -1343,8 +1368,7 @@ function Talk({
   useEffect(() => {
     if (!open && !out) return
     const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || escapeLeavesFullscreen() || document.querySelector('.modal-overlay, .finder-overlay, .notif-panel'))
-        return
+      if (e.key !== 'Escape' || e.defaultPrevented || composing(e) || escapeLeavesFullscreen() || openInSight()) return
       // Taken here, whichever of the two is heard first: the page's own Escape, which goes back to Pages, leaves one that was taken alone
       e.preventDefault()
       if (open) closing.current()
@@ -1515,7 +1539,7 @@ function Talk({
         aria-label={mayType ? typeTo : `What ${agent ?? 'your agent'} said`}
         // Escape closes it from anywhere in it, and leaves the page where it is
         onKeyDown={(e) => {
-          if (e.key !== 'Escape') return
+          if (e.key !== 'Escape' || composing(e)) return
           e.preventDefault()
           e.nativeEvent.stopImmediatePropagation()
           onClose()
@@ -1566,8 +1590,9 @@ function Talk({
                 setText(e.target.value)
               }}
               onKeyDown={(e) => {
+                if (composing(e)) return
                 // Enter sends, and Shift and Enter starts a new line
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
                   void send()
                   return
@@ -1745,9 +1770,6 @@ function Working({
   )
 }
 
-/** How long a stop has been on its way to It before the bar says so. */
-export const SENDING_SAID_MS = 700
-
 /** That It cannot be reached, over every page alike and whatever its agent was last heard to do, with what becomes of what is done there: `saved` where something waits here to be sent. */
 function OutOfReach({ saved }: { saved: boolean }) {
   return (
@@ -1847,6 +1869,8 @@ export function ActionStatus({
   // Looked at every second: what is said of a click that nobody has taken changes within a few
   // seconds of it, and a person who is not told by then has usually pressed again
   const now = useNow(1_000)
+  // Machines is in the person's own browsers alone, and a paired screen is told so wherever it is sent there
+  const yours = mayWake ? '' : ', in a browser paired as yours'
   /** The time its machine is judged by. */
   const heard = heardBy(now)
   // What is said of a click is said again the moment one is saved here or let go of, and the
@@ -2041,7 +2065,7 @@ export function ActionStatus({
         {machinePaused === 'unchecked'
           ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. ${machine ?? 'Its machine'} is still asking It whether the two work together, and hands it to ${agent ?? 'your agent'} once it knows`
           : // Which of the two is behind is not known here: it may be this machine, or the one It runs on
-            `Sent${waiting > 1 ? ` (${waiting})` : ''}. ${machine ?? 'Its machine'} and It are of versions that do not work together, so ${agent ?? 'your agent'} gets it once the one that is behind is updated. The Machines page says more`}
+            `Sent${waiting > 1 ? ` (${waiting})` : ''}. ${machine ?? 'Its machine'} and It are of versions that do not work together, so ${agent ?? 'your agent'} gets it once the one that is behind is updated. The Machines page says more${yours}`}
       </span>
     )
   // Sent, and not taken for a while: its conversation may be closed. The owner can switch on
@@ -2068,7 +2092,7 @@ export function ActionStatus({
   if (readiness?.state === 'disconnected' && slow)
     return (
       <span className="status" data-tone="wait">
-        {`Sent${waiting > 1 ? ` (${waiting})` : ''}. ${agent ?? 'Its agent app'} is not connected on ${machine ?? 'its machine'}, and gets it once it is connected there, under Machines`}
+        {`Sent${waiting > 1 ? ` (${waiting})` : ''}. ${agent ?? 'Its agent app'} is not connected on ${machine ?? 'its machine'}, and gets it once it is connected there, under Machines${yours}`}
       </span>
     )
   if (readiness && readiness.state !== 'connected' && slow) {
@@ -2080,16 +2104,16 @@ export function ActionStatus({
           ? `${app}’s hooks need approval. Its open conversation can still receive queued clicks. ${CODEX_TRUST}. ${NOTHING_IN_T3}`
           : `${app}’s add-on needs approval. ${readiness.harness === 'codex' ? `${CODEX_TRUST}. ${NOTHING_IN_T3}` : 'Open the app to review it'}`
         : readiness.state === 'disabled'
-          ? `${app}’s It add-on is turned off on ${machine ?? 'its machine'}, so it does not get this by itself. Turn it back on under Machines`
+          ? `${app}’s It add-on is turned off on ${machine ?? 'its machine'}, so it does not get this by itself. Turn it back on under Machines${yours}`
           : readiness.state === 'connecting'
-            ? `${app} is still connecting on ${machine ?? 'its machine'}. Check Machines if it does not finish`
+            ? `${app} is still connecting on ${machine ?? 'its machine'}. Check Machines${yours && `${yours},`} if it does not finish`
             : readiness.state === 'too_old'
-              ? `${app} needs an update before It can connect it. Check Machines`
+              ? `${app} needs an update before It can connect it. Check Machines${yours}`
               : readiness.state === 'unavailable'
-                ? `${app}’s add-on is unavailable on ${machine ?? 'its machine'}. Check Machines`
+                ? `${app}’s add-on is unavailable on ${machine ?? 'its machine'}. Check Machines${yours}`
                 : readiness.state === 'error'
-                  ? `${app}’s add-on could not connect on ${machine ?? 'its machine'}. Check Machines`
-                  : `It has not confirmed ${app}’s connection on ${machine ?? 'its machine'}. Check Machines`
+                  ? `${app}’s add-on could not connect on ${machine ?? 'its machine'}. Check Machines${yours}`
+                  : `It has not confirmed ${app}’s connection on ${machine ?? 'its machine'}. Check Machines${yours}`
     return (
       <span className="status" data-tone="wait">
         {prefix + reason}
@@ -2205,9 +2229,9 @@ export function ActionStatus({
                 ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. It reopens ${agent ?? 'its agent'}’s conversation for this, as it does for what you type`
                 : // The person turned Auto-wake off for this app on that machine: said as that, and not as a fault of the add-on
                   slow && wakes && !wakes.on
-                  ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. Auto-wake is off for ${agent ?? 'its agent app'} on ${machine ?? 'its machine'}, so this waits until its conversation is open. ${mayWake ? 'You can turn Auto-wake on under Machines' : 'It can be turned on under Machines, in a browser paired as yours'}`
+                  ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. Auto-wake is off for ${agent ?? 'its agent app'} on ${machine ?? 'its machine'}, so this waits until its conversation is open. ${mayWake ? 'You can turn Auto-wake on' : 'It can be turned on'} under Machines${yours}`
                   : slow && !wakes?.on
-                    ? `Sent. ${agent ?? 'Your agent'} is not listening${waiting > 1 ? ` (${waiting})` : ''}. Open its conversation and check the add-on under Machines`
+                    ? `Sent. ${agent ?? 'Your agent'} is not listening${waiting > 1 ? ` (${waiting})` : ''}. Open its conversation and check the add-on under Machines${yours}`
                     : `Sent. Waiting for your agent${waiting > 1 ? ` (${waiting})` : ''}`}
       </span>
       {offer && (

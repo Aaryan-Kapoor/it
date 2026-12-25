@@ -2,7 +2,7 @@
 // and erasing everything.
 
 import { QUOTA, TAKES } from '@it/protocol'
-import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
+import { useConvex, useMutation, useQuery } from 'convex/react'
 import { ConvexError } from 'convex/values'
 import qrcode from 'qrcode-generator'
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -10,13 +10,14 @@ import { version } from '../package.json'
 import { About } from './about'
 import { Aloud } from './aloud'
 import { type Act, handsOn, useAct, useChosen } from './asked'
-import { askNow, Unanswered } from './backend'
+import { askNow, askTillAnswered } from './backend'
 import { useChoices } from './composer-choices'
 import { keepStay, stayKept } from './composer-data'
 import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, NoAppSaid } from './composer-menus'
-import { breakable, Copyable, Dialog, useAsk, Why } from './dialog'
+import { breakable, Copyable, Dialog, useAsk, useTaking, Why } from './dialog'
 import { Glyph } from './glyphs'
 import { byCardName, keepLiveFirst, liveFirstNow } from './grid-data'
+import { composing } from './keys'
 import {
   agentName,
   ago,
@@ -37,10 +38,11 @@ import {
   useOpener,
 } from './lib'
 import { Full, LinkChoice, NetworkSwitch, NoAddress, NoCode, OtherAddresses, PhoneNote, useCode, useNetwork, useWhere } from './network'
+import { say } from './notifications'
 import { thisPairing } from './outbox'
 import { NotYetHere } from './pages'
 import { goesAlong, type Paired, PairedBrowsers } from './paired'
-import { pushSupport, turnOffPush, turnOnPush } from './push'
+import { NOT_SECURE, notSecure, pushSupport, turnOffPush, turnOnPush } from './push'
 import { MediaGrants } from './recording'
 import type { MachineRow } from './start-data'
 import './pill.css'
@@ -135,9 +137,7 @@ function DisplayItem({
   const [ask, asking] = useAsk()
   const convex = useConvex()
   const rename = useMutation(api.displays.rename)
-  const forget = useMutation(api.displays.forget)
   const allowAgents = useMutation(api.displays.allowAgents)
-  const lock = useAction(api.displays.lock)
   const unlock = useMutation(api.displays.unlock)
   const lockable = useBackendTakes(TAKES.displayLock)
   // Offered only where the backend has the switch: one whose functions are older has none
@@ -150,6 +150,7 @@ function DisplayItem({
   }, [name, forgetRefusal])
   const support = pushSupport()
   const push = useChosen(d.push)
+  const agents = useChosen(d.agents !== false)
   const lockedTo = useChosen(d.lockedTo?.id ?? '')
   // Its name heads it, as a machine's does: under Displays on its own, and in Settings under the group it is in there
   const Name = owner ? 'h2' : 'h3'
@@ -172,7 +173,7 @@ function DisplayItem({
             maxLength={60}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && setName(null)}
+            onKeyDown={(e) => e.key === 'Escape' && !composing(e) && setName(null)}
           />
           <button type="submit" disabled={!name.trim()}>
             Save
@@ -219,7 +220,7 @@ function DisplayItem({
             type="button"
             className="link danger"
             aria-label={`Forget ${d.name}`}
-            onClick={async () => {
+            onClick={() => {
               // What becomes of its place in the list is said as well: ending its pairing, under Paired browsers, asks nearly the same and leaves it there
               const said = [
                 here
@@ -231,8 +232,17 @@ function DisplayItem({
                 along,
               ]
               const title = here ? 'Forget this display?' : `Forget “${d.name}”?`
-              if (await ask({ title, said: said.filter(Boolean).join(' '), act: 'Forget', danger: true }))
-                void act(forget({ displayId: d.id as Id<'displays'> }))
+              void ask({
+                title,
+                said: said.filter(Boolean).join(' '),
+                act: 'Forget',
+                danger: true,
+                now: {
+                  what: 'this display',
+                  was: 'forgotten',
+                  take: (asker) => askNow(convex, api.displays.forget, { displayId: d.id as Id<'displays'> }, asker),
+                },
+              })
             }}
           >
             Forget
@@ -265,6 +275,15 @@ function DisplayItem({
             />
           </label>
         )}
+        {/* No switch where it could not work, and why in its place: this is where one looks for it */}
+        {here && notSecure() && (
+          <div className="switch">
+            <span className="switch-text">
+              Notifications
+              <small className="switch-sub">{NOT_SECURE}</small>
+            </span>
+          </div>
+        )}
         {switchable && (owner || here) && d.agents !== undefined && (
           <label className="switch">
             <span className="switch-text">
@@ -275,9 +294,9 @@ function DisplayItem({
               type="checkbox"
               role="switch"
               aria-label={`Open to agents, ${d.name}`}
-              aria-checked={d.agents}
-              checked={d.agents}
-              onChange={() => act(allowAgents({ displayId: d.id as Id<'displays'>, allowed: !d.agents }))}
+              aria-checked={agents.shown}
+              checked={agents.shown}
+              onChange={() => agents.choose(!agents.shown, act(allowAgents({ displayId: d.id as Id<'displays'>, allowed: !agents.shown })))}
             />
           </label>
         )}
@@ -295,8 +314,8 @@ function DisplayItem({
                   e.target.value,
                   act(
                     e.target.value
-                      ? lock({ displayId: d.id as Id<'displays'>, artifactId: e.target.value as Id<'artifacts'> }).then((r) =>
-                          r.revoked ? undefined : Promise.reject(new ConvexError({ code: 'unavailable', message: NOT_YET_REVOKED })),
+                      ? askTillAnswered(convex, api.displays.lock, { displayId: d.id as Id<'displays'>, artifactId: e.target.value as Id<'artifacts'> }).then(
+                          (r) => (r.revoked ? undefined : Promise.reject(new ConvexError({ code: 'unavailable', message: NOT_YET_REVOKED }))),
                         )
                       : unlock({ displayId: d.id as Id<'displays'> }),
                   ),
@@ -404,6 +423,7 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
 function Network() {
   const net = useNetwork()
   if (!net.offered) return null
+  const others = net.addresses.length - 1
   return (
     <section>
       <div className="section-head">
@@ -414,7 +434,7 @@ function Network() {
         {net.addresses.length > 0 && (
           <p className="panel-said">
             Another device opens It at <span className="mono">{net.addresses[0]}</span>
-            {net.addresses.length > 1 ? `, or at one of ${net.addresses.length - 1} more that “Add a display” lists.` : '.'}
+            {others > 0 ? `, or at ${others > 1 ? `one of ${others} more` : 'one more'} that “Add a display” lists.` : '.'}
           </p>
         )}
         <PhoneNote className="panel-said" />
@@ -463,7 +483,7 @@ function AddDisplay({ onClose, displays = [] }: { onClose: () => void; displays?
     <Dialog title="Add a display" onClose={onClose} className="pairing">
       {of.letIn ? (
         <p className="modal-lede" role="status">
-          {`${of.letIn.name} is paired as a screen. Give it a name of its own with Rename, under Displays.`}
+          {`${of.letIn.name} is paired as a screen. Give it a name of its own with Rename, under Displays. How long it stays lit is set on the device itself.`}
         </p>
       ) : !of.code ? (
         <NoCode of={of} />
@@ -544,11 +564,12 @@ function Qr({ text }: { text: string }) {
   )
 }
 
-/** One switch on a line of its own, by its name, with what stands in its way under the name where something does. */
-function SwitchRow({ name, on, onChange, sub, refused }: { name: string; on: boolean; onChange: () => void; sub?: string; refused?: ReactNode }) {
+/** One switch on a line of its own, by its name, with what stands in its way under the name where something does. With nothing to change, there is no switch on the line. */
+function SwitchRow({ name, on, onChange, sub, refused }: { name: string; on?: boolean; onChange?: () => void; sub?: string; refused?: ReactNode }) {
+  const Line = onChange ? 'label' : 'div'
   return (
     <li className="row">
-      <label className="switch switch--row">
+      <Line className="switch switch--row">
         {sub ? (
           <span className="switch-text">
             <span className="row-name">{name}</span>
@@ -557,8 +578,8 @@ function SwitchRow({ name, on, onChange, sub, refused }: { name: string; on: boo
         ) : (
           <span className="row-name">{name}</span>
         )}
-        <input type="checkbox" role="switch" aria-checked={on} checked={on} onChange={onChange} />
-      </label>
+        {onChange && <input type="checkbox" role="switch" aria-checked={on} checked={on} onChange={onChange} />}
+      </Line>
       {refused}
     </li>
   )
@@ -600,6 +621,7 @@ function PagesChoices({ display }: { display: DisplayRow | null }) {
             setStay(!stay)
           }}
         />
+        {display && notSecure() && <SwitchRow name="Notifications on this display" sub={NOT_SECURE} />}
         {display && support !== 'unsupported' && (
           <SwitchRow
             name="Notifications on this display"
@@ -712,10 +734,6 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
 
 /** What the person types to confirm, which is also the word the backend asks for with a request of that weight. */
 const PHRASE = 'erase everything'
-/** Said where It could not be reached to erase everything: nothing was asked of it, and nothing will be once it is back. */
-const NOT_ERASED = 'Can’t reach It, so nothing was erased. Try again when It is back.'
-/** Said where It was lost between being asked and answering. Where it did erase everything, this browser is signed out once it is back. */
-const MAYBE_ERASED = 'It stopped answering, so it is not known whether everything was erased. Look again when it is back.'
 
 export function Settings({
   user,
@@ -736,7 +754,6 @@ export function Settings({
   const now = useNow()
   const { act, refused } = useAct()
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const [typed, setTyped] = useState('')
 
   const [downloadNote, setDownloadNote] = useState('')
@@ -785,9 +802,8 @@ export function Settings({
       if (preparing.current === stop) preparing.current = null
     }
   }
+  const { taking, held, take, stop, said } = useTaking()
   const erase = async () => {
-    setBusy(true)
-    setError('')
     try {
       // From here this browser is on its way out by its own doing: the rest of the site must
       // not sign it out from under the steps that follow
@@ -796,7 +812,13 @@ export function Settings({
       // confirmed. The backend refuses a request that names anyone but whoever is asking.
       const began = thisPairing()
       // Now or not at all: it cannot be undone, so it is never kept to be done once It is back
-      await askNow(convex, api.account.requestDeletion, { confirm: PHRASE, user })
+      const erased = await take({
+        what: 'everything',
+        was: 'erased',
+        take: (asker) => askNow(convex, api.account.requestDeletion, { confirm: PHRASE, user }, asker),
+      })
+      // Where it did erase everything, and was lost before it could say so, this browser is signed out once It is back
+      if (!erased) return doneLeaving()
       // Everything It held is being erased. What this browser kept goes at once: which display
       // it is, what was done on a page and not yet sent, and the rest. Nothing that is still
       // under way for the person keeps any of it again, and the browser's other tabs are told.
@@ -820,15 +842,17 @@ export function Settings({
       }
     } catch (err) {
       doneLeaving()
-      setError(!(err instanceof Unanswered) ? refusal(err).message : err.sent ? MAYBE_ERASED : NOT_ERASED)
-      setBusy(false)
+      stop()
+      say(refusal(err).message, 'error')
     }
   }
   const [erasing, setErasing] = useState(false)
   const closeErase = useCallback(() => {
+    // Nothing is erased that It had not been asked to by the time the question was closed
+    stop()
     setErasing(false)
     setTyped('')
-  }, [])
+  }, [stop])
   // Drawn once the machines are known, as Machines and Displays are once their lists are: what new
   // pages start with is at the top, and put in later it moves all that is under it from under the pointer
   if (starting && owner && !machines) return <NotYetHere className="list-view" title="Settings" comes="Your settings are shown" />
@@ -857,7 +881,9 @@ export function Settings({
             ) : (
               <span className="row-main">
                 <span className="row-name">Paired as a screen</span>
-                <span className="row-sub">It can open every page and answer on it.</span>
+                <span className="row-sub">
+                  {display?.lockedTo ? 'Unlocked, it can open every page and answer on it.' : 'It can open every page and answer on it.'}
+                </span>
               </span>
             )}
             <span className="row-actions">
@@ -907,11 +933,6 @@ export function Settings({
           <About />
         </>
       )}
-      {error && !erasing && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
       <p className="list-foot">
         <span>{`It ${version}`}</span>
         <a href="/LICENSE.md" target="_blank" rel="noreferrer">
@@ -922,7 +943,7 @@ export function Settings({
         </a>
       </p>
       {erasing && (
-        <Dialog title="Erase everything" onClose={closeErase} className="asking">
+        <Dialog title="Erase everything" onClose={closeErase} className="asking" held={held}>
           <p className="modal-lede">
             This removes every page, its files and every record of them, and signs out every display and machine. It cannot be undone. Afterwards, run{' '}
             <code>it setup</code> to use It again.
@@ -937,7 +958,7 @@ export function Settings({
             className="inline"
             onSubmit={(e) => {
               e.preventDefault()
-              if (!busy && typed.trim().toLowerCase() === PHRASE) void erase()
+              if (!busy && !taking && typed.trim().toLowerCase() === PHRASE) void erase()
             }}
           >
             <input
@@ -952,16 +973,18 @@ export function Settings({
               spellCheck={false}
             />
           </form>
-          {error && (
-            <p className="error" role="alert">
-              {error}
-            </p>
-          )}
+          {said}
           <div className="modal-actions">
-            <button type="submit" form="erase-confirm" className="danger solid" disabled={busy || typed.trim().toLowerCase() !== PHRASE}>
+            <button
+              type="submit"
+              form="erase-confirm"
+              className="danger solid"
+              disabled={busy || typed.trim().toLowerCase() !== PHRASE}
+              aria-disabled={taking || undefined}
+            >
               Erase everything
             </button>
-            <button type="button" onClick={closeErase}>
+            <button type="button" aria-disabled={held || undefined} onClick={() => held || closeErase()}>
               Cancel
             </button>
           </div>

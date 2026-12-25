@@ -44,6 +44,18 @@ vi.mock('convex/react', () => ({
   useAction: (fn: unknown) => (args: unknown) => client.action(fn, args),
   useQuery: (fn: unknown) => watched[getFunctionName(fn as never)],
 }))
+// Forgetting a display goes by itself, and not over the connection: to the same stand-in backend. Erasing everything is asked for as it really is
+vi.mock('./backend', async (original) => {
+  const real = await original<typeof import('./backend')>()
+  return {
+    ...real,
+    askNow: (async (from, fn, args, asker) => {
+      if (!online || getFunctionName(fn) !== 'displays:forget') return real.askNow(from, fn, args, asker)
+      asker?.gone()
+      return ask(fn, args)
+    }) as typeof real.askNow,
+  }
+})
 /** Whether the stand-in browser can be sent notifications, and what turning them on and off was asked for. */
 let pushes: 'ready' | 'unsupported' | 'denied' = 'unsupported'
 /** What turning them on answers: 'on', or the browser's short word for why not. */
@@ -162,6 +174,21 @@ describe('what each kind of session is offered', () => {
     watched['displays:list'] = [DISPLAYS[0]]
     await act(async () => root.render(createElement(Displays, { thisDisplay: 'display-1' })))
     expect(document.activeElement?.getAttribute('aria-label')).toBe('Rename Chrome on Linux')
+  })
+
+  test('while It cannot be reached, Forget is refused in the question itself, and the display is not forgotten once It is back', async () => {
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    await connectionTo(false)
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Forget Kitchen TV"]')!.click())
+    await answer(true)
+    expect(question()).toMatch(/^Forget “Kitchen TV”\?/)
+    expect(document.querySelector('.modal-panel.asking [role="alert"]')!.textContent).toBe(
+      'Can’t reach It, so nothing was forgotten. Try again when It is back.',
+    )
+    await connectionTo(true)
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+    expect(calls).toEqual([])
   })
 
   test('however the field for a display’s name is left, by Escape, by Cancel or by saving, the keyboard is back on Rename', async () => {
@@ -295,13 +322,21 @@ describe('what each kind of session is offered', () => {
     expect(calls).toEqual([])
   })
 
+  test('a screen that is locked to a page is not said to open every page', async () => {
+    const { Settings } = await import('./settings')
+    const lockedTo = { id: 'page-2', slug: 'board', title: 'Board' }
+    await show(createElement(Settings, { user: 'user-1', owner: false, display: { ...mine, lockedTo }, onSignOut: vi.fn() }))
+    expect(host.textContent).toContain('This display is locked to “Board”: it keeps to that page')
+    expect(host.textContent).toContain('Paired as a screenUnlocked, it can open every page and answer on it.')
+  })
+
   test('a screen may name itself and sign itself out, and is offered nothing of the owner’s', async () => {
     const onSignOut = vi.fn()
     const { Settings } = await import('./settings')
     await show(createElement(Settings, { user: 'user-1', owner: false, display: mine, onSignOut }))
     // What can be pressed to do something; a why button only shows words that are there already
     expect([...host.querySelectorAll('button:not(.why)')].map((b) => b.textContent)).toEqual(['Rename', 'Sign out'])
-    expect(host.textContent).toContain('Paired as a screen')
+    expect(host.textContent).toContain('Paired as a screenIt can open every page and answer on it.')
     for (const theOwners of ['Download my data', 'Erase everything', 'Forget', 'Add a display']) expect(host.textContent).not.toContain(theOwners)
     await press('Rename')
     await type(host.querySelector('input[aria-label="Display name"]') as HTMLInputElement, 'Kitchen TV')
@@ -362,6 +397,24 @@ describe('the switch that opens a display to agents or closes it', () => {
       connectionBy(() => true)
       learnTakes([])
     }
+  })
+
+  test('shows what was pressed until It has answered, and pressed again it is taken back', async () => {
+    const { learnTakes } = await import('./lib')
+    learnTakes(['displays.allowAgents'])
+    const waiting: (() => void)[] = []
+    answers['displays:allowAgents'] = () => new Promise<void>((answer) => waiting.push(answer))
+    watched['displays:list'] = ROWS
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    await act(async () => switches()[0]!.click())
+    expect([switches()[0]!.checked, switches()[0]!.getAttribute('aria-checked')]).toEqual([false, 'false'])
+    await act(async () => switches()[0]!.click())
+    expect(switches()[0]!.checked).toBe(true)
+    expect(calls.filter((c) => c.fn === 'displays:allowAgents').map((c) => c.args.allowed)).toEqual([false, true])
+    for (const answer of waiting) await act(async () => answer())
+    expect(switches()[0]!.checked).toBe(true)
+    learnTakes([])
   })
 
   test('is offered to a screen for itself', async () => {
@@ -668,15 +721,63 @@ describe('erasing everything', () => {
     return document.querySelector('[role="alert"]')?.textContent
   }
 
+  const escapes = () => act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+  const cross = () => act(async () => document.querySelector<HTMLButtonElement>('.modal-close')!.click())
+  const open = () => document.querySelector('.modal-panel') !== null
+  const waits = (ms: number) => act(async () => new Promise((r) => setTimeout(r, ms)))
+
+  test.each([
+    ['Cancel', () => press('Cancel')],
+    ['Escape', escapes],
+    ['the cross', cross],
+  ])('closed by %s while It is still being looked for, nothing is erased, and nothing is said of it', async (_how, close) => {
+    const { isLeaving } = await import('./lib')
+    let found!: (said: Response) => void
+    const asked: string[] = []
+    await eraseWith((path) => {
+      asked.push(path)
+      return path === '/' ? new Promise((r) => (found = r)) : Promise.resolve(Response.json(PAIRED))
+    })
+    // It says what is under way once that has taken a moment, and that it can be stopped
+    await waits(750)
+    expect(document.querySelector('.modal-panel [role="status"]')!.textContent).toBe('Trying to reach It. Cancel still stops this.')
+    await close()
+    expect(open()).toBe(false)
+    await act(async () => found(new Response()))
+    await waits(20)
+    expect(asked).not.toContain('/api/mutation')
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+    expect(isLeaving()).toBe(false)
+  })
+
+  test('once it has gone to It, the dialog says that it can be stopped no more, and is not closed until It has answered', async () => {
+    let lose!: (why: Error) => void
+    await eraseWith((path) => (path === '/api/mutation' ? new Promise((_, reject) => (lose = reject)) : Promise.resolve(Response.json(PAIRED))))
+    await waits(750)
+    expect(document.querySelector('.modal-panel [role="status"]')!.textContent).toBe('Asked of It, which has not answered yet. This can no longer be stopped.')
+    expect(button('Cancel')!.ariaDisabled).toBe('true')
+    await press('Cancel')
+    await escapes()
+    await cross()
+    await act(async () => document.querySelector<HTMLElement>('.modal-overlay')!.click())
+    expect(open()).toBe(true)
+    // Given up on, it is not said that nothing was erased, and the dialog can be closed again
+    await act(async () => lose(new TypeError('Failed to fetch')))
+    expect(document.querySelector('.modal-panel [role="alert"]')!.textContent).toBe(
+      'It stopped answering, so it is not known whether everything was erased. Look again when It is back.',
+    )
+    await press('Cancel')
+    expect(open()).toBe(false)
+  })
+
   test('while It cannot be reached nothing is asked for, the dialog says so at once, and nothing is asked for once It is back', async () => {
     const door = vi.fn(async (_path: string) => Response.json(PAIRED))
     await connectionTo(false)
     expect(await eraseWith(door)).toBe('Can’t reach It, so nothing was erased. Try again when It is back.')
-    // It can be pressed again, and what was said is not lost with the dialog
-    expect((button('Erase everything') as HTMLButtonElement).disabled).toBe(false)
-    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
-    expect(host.querySelector('[role="dialog"]')).toBeNull()
-    expect(host.querySelector('[role="alert"]')!.textContent).toBe('Can’t reach It, so nothing was erased. Try again when It is back.')
+    // It can be pressed again, or closed
+    expect([(button('Erase everything') as HTMLButtonElement).disabled, button('Erase everything')!.ariaDisabled]).toEqual([false, null])
+    await escapes()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
     await connectionTo(true)
     await act(async () => new Promise((r) => setTimeout(r, 20)))
     expect(calls).toEqual([])
@@ -697,7 +798,7 @@ describe('erasing everything', () => {
       if (path === '/api/mutation') throw new TypeError('Failed to fetch')
       return Response.json(PAIRED)
     })
-    expect(await eraseWith(door)).toBe('It stopped answering, so it is not known whether everything was erased. Look again when it is back.')
+    expect(await eraseWith(door)).toBe('It stopped answering, so it is not known whether everything was erased. Look again when It is back.')
     expect(calls).toEqual([])
   })
 })
@@ -952,9 +1053,20 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     expect(pushAsked).toEqual(['on', 'off'])
   })
 
+  test('where It was opened over plain http, both places say why there is no switch for notifications, in the bell’s words', async () => {
+    const { NOT_SECURE } = await import('./push')
+    vi.stubGlobal('isSecureContext', false)
+    await settings()
+    const rows = [...host.querySelectorAll('.switch')].filter((s) => s.textContent!.startsWith('Notifications'))
+    expect(rows.map((s) => [s.tagName, s.textContent, s.querySelector('input')])).toEqual([
+      ['DIV', `Notifications on this display${NOT_SECURE}`, null],
+      ['DIV', `Notifications${NOT_SECURE}`, null],
+    ])
+  })
+
   test('where the browser cannot be notified, that switch is not offered', async () => {
     await settings()
-    expect(switchOf('Notifications on this display')).toBeUndefined()
+    expect(host.textContent).not.toContain('Notifications')
     expect(switchOf('Stay on Pages when something starts')).not.toBeUndefined()
   })
 })

@@ -100,6 +100,19 @@ vi.mock('convex/react', () => ({
         }[name]
   },
 }))
+// What is asked now or not at all goes by itself, and not over the connection: to the same stand-in backend, and to none while the connection is gone
+vi.mock('./backend', async (original) => {
+  const real = await original<typeof import('./backend')>()
+  return {
+    ...real,
+    askNow: (async (client, fn, args, asker) => {
+      if (!connected) return real.askNow(client, fn, args, asker)
+      asker?.gone()
+      changed.push({ name: getFunctionName(fn as never), args })
+      return null
+    }) as typeof real.askNow,
+  }
+})
 // The frame a page is shown in has tests of its own
 /** What the frame was last given: where what was done on the page has got to, as it is to tell the page, and how to say that the page's script failed. */
 const mounted = vi.hoisted(() => ({
@@ -902,7 +915,13 @@ describe('what the page’s bar says of the last thing the person did', () => {
         expect(said()).toContain(message)
         expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Wake it')).toBe(false)
         expect(said()).not.toContain('conversation looks closed')
+        // A screen has no Machines page, and wherever it is sent there it is told where that is
+        if (said()!.includes('Machines')) expect(said()!.includes('Machines, in a browser paired as yours')).toBe(!owner)
       }
+      // Also in the middle of a sentence
+      Object.assign(PAGE, { connection: { harness: 'openclaw', state: 'connecting', queue: false } })
+      await act(async () => root.render(createElement(PageView, { slug: 'plan', user: 'user-1', owner })))
+      expect(said()).toMatch(owner ? /Check Machines if it does not finish$/ : /Check Machines, in a browser paired as yours, if it does not finish$/)
     } finally {
       Object.assign(PAGE, { agent: 'claude-code', pending: 0, connection: undefined })
     }
@@ -2141,6 +2160,12 @@ describe('the page’s More, at the end of its bar', () => {
     expect(location.pathname).toBe('/p/plan')
     await act(async () => more()!.click())
     await choose('Delete')
+    // While It cannot be reached the page is neither deleted nor left, and the question is there to be answered again
+    connected = false
+    await act(async () => box()!.querySelector<HTMLButtonElement>('.danger')!.click())
+    expect(box()!.querySelector('[role="alert"]')!.textContent).toBe('Can’t reach It, so nothing was deleted. Try again when It is back.')
+    expect([location.pathname, changed.length]).toEqual(['/p/plan', 1])
+    connected = true
     await act(async () => box()!.querySelector<HTMLButtonElement>('.danger')!.click())
     await tick()
     expect(changed.at(-1)).toEqual({ name: 'artifacts:remove', args: { artifactId: PAGE.id } })

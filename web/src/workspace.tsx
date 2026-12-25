@@ -16,6 +16,7 @@ import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { barEdge, noticesEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
+import { composing, openInSight } from './keys'
 import { ago, api, displayKey, heardBy, type Id, navigate, refusal, serverNow, Titled, useBackendTakes, useTitle } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
@@ -37,7 +38,6 @@ import {
   RefusedClick,
   RefusedLately,
   SAID_FOR_MS,
-  SENDING_SAID_MS,
   sayDeleted,
   TUCK_MS,
   type Turn,
@@ -79,6 +79,7 @@ import {
   timeOf,
   toldInOrder,
   useNewest,
+  useRestsAsButton,
   Who,
 } from './workspace-seat'
 import {
@@ -95,6 +96,7 @@ import {
   type Remedy,
   resumeCommand,
   type Said,
+  SENDING_SAID_MS,
   seatLine,
   shortened,
   standsSaid,
@@ -313,6 +315,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   // The page is told whether the seat is drawn over it, so that it leaves room for it only then
   const seatDrawn = Boolean(w?.face) && (phase === 'page' || seatShown)
   useEffect(() => seat.spot.show(seatDrawn), [seat.spot, seatDrawn])
+  /** Whether the seat opens as a sheet over the page here, as on a phone. */
+  const sheet = useRestsAsButton()
 
   // ══ What the page knows of its agent, which the bar said, and which the page is told ══
   const recent = useQuery(api.actions.forArtifact, page ? { artifactId: page.id as Id<'artifacts'> } : 'skip')
@@ -345,11 +349,11 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const startSending = useLate(remedies.sending)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return
+      if (e.defaultPrevented || composing(e)) return
       const t = e.target as HTMLElement | null
       const typingHere = t?.closest?.('input, textarea, select, [contenteditable="true"]') != null
       if (e.key === 'Escape') {
-        if (escapeLeavesFullscreen() || document.querySelector('.modal-overlay, .finder-overlay, .notif-panel')) return
+        if (escapeLeavesFullscreen() || openInSight()) return
         if (seatOpen) {
           setSeatOpen(false)
           return
@@ -357,7 +361,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
         // Escape in the box to type in is no way out of the workspace: it leaves the box, as it closes
         // the box above a page, and the next one goes back. What was typed is kept
         if (typingHere) {
-          if (!e.isComposing) t?.blur()
+          t?.blur()
           return
         }
         if (!putAwayToasts()) navigate('/')
@@ -369,6 +373,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
         return
       }
       if (typingHere || e.metaKey || e.ctrlKey || e.altKey) return
+      // As over a page: what is open over the workspace has the keyboard, and nothing under it takes a letter
+      if (openInSight()) return
       if (e.key === '/') {
         e.preventDefault()
         if (phase === 'page') setSeatOpen(true)
@@ -554,7 +560,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       )}
       <div key="ws" className="ws" ref={root} data-phase={phase} data-away={unreachable || undefined}>
         {w.face && phase !== 'forming' && (
-          <div className="ws-face" ref={faceBox}>
+          // Under the seat's sheet the page takes no press, nor the keys or a screen reader that go on past the sheet
+          <div className="ws-face" ref={faceBox} inert={sheet && seatOpen && seatDrawn}>
             {page ? (
               // A new version is not a new showing: the document on the screen becomes it where it
               // stands, or one made ready behind it takes its place (Mounts), under the same seat

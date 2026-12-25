@@ -7,9 +7,10 @@
 import type { MediaKind } from '@it/protocol'
 import { useEffect, useRef, useState } from 'react'
 import { Aloud } from './aloud'
+import { handsOn } from './asked'
 import { IconStop } from './brand'
 import { Why } from './dialog'
-import { ago, useNow } from './lib'
+import { ago, useNow, useOpener } from './lib'
 import {
   cameraFor,
   cannotOpen,
@@ -25,6 +26,7 @@ import {
   useMediaChanges,
   useShooting,
 } from './media'
+import { withCode } from './update'
 
 const IconMic = () => (
   <svg
@@ -320,31 +322,45 @@ export function MediaBar({ page }: { page: string }) {
 export function MediaAllowed({ user, page, title }: { user: string; page: string; title: string }) {
   useMediaChanges()
   const [sure, setSure] = useState(false)
+  const opener = useOpener<HTMLButtonElement>(sure)
   const grant = grantsOf(user).find((g) => g.page === page)
   if (!grant || cameraFor(page) || microphoneFor(page)) return null
   if (sure)
     return (
-      <fieldset className="media-bar media-takeback" aria-label={`Take back ${kindsSaid(grant.kinds)} from “${title}”?`}>
+      <fieldset
+        className="media-bar media-takeback"
+        aria-label={`Take back ${kindsSaid(grant.kinds)} from “${title}”?`}
+        // Escape is Keep, as it is Cancel in any question of the site, and leaves the page where it is
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return
+          e.preventDefault()
+          setSure(false)
+        }}
+      >
         <span className="media-bar-text">
           <span className="media-bar-what">Take back {kindsShort(grant.kinds)}?</span>
         </span>
         <button
           type="button"
           className="media-bar-btn danger"
-          onClick={() => {
+          onClick={(e) => {
+            // The question goes, and the button that opened it with what it takes back: the keyboard goes on to what is beside them
+            handsOn(e.currentTarget.closest('fieldset'))()
             setSure(false)
             takeBack(user, page)
           }}
         >
           Take back
         </button>
-        <button type="button" className="media-bar-btn" onClick={() => setSure(false)}>
+        {/* biome-ignore lint/a11y/noAutofocus: the safe choice has the keyboard as the question opens, as in every question of the site */}
+        <button type="button" className="media-bar-btn" autoFocus onClick={() => setSure(false)}>
           Keep
         </button>
       </fieldset>
     )
   return (
     <button
+      ref={opener}
       type="button"
       className="nav-action media-allowed"
       title={`“${title}” may use ${kindsSaid(grant.kinds)} on this screen. Press to take that back.`}
@@ -390,7 +406,7 @@ export function MediaGrants({ user }: { user: string }) {
         {cannot && (
           <li className="row">
             <span className="row-main">
-              <span className="row-sub">{cannot}</span>
+              <span className="row-sub">{withCode(cannot)}</span>
             </span>
           </li>
         )}
