@@ -9,9 +9,10 @@ import './workspace.css'
 import { NOUN, TAKES, type WorkspaceStatus } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Aloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark, appName } from './appmark'
 import { changeDraft, draftOf, FilesSent } from './attach'
-import { type Call, CallCard, ForWhat, SeenCall, useSeen, useStill } from './call'
+import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { barEdge, noticesEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
@@ -96,11 +97,13 @@ import {
   type Said,
   seatLine,
   shortened,
+  standsSaid,
   startCommand,
   stateWord,
   stepsOf,
   stoppable,
   toneOf,
+  typedSaid,
   typingStartsAgain,
   type Workspace,
   waitsForYou,
@@ -535,6 +538,10 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   return (
     <main className="page-view">
       {bar}
+      {/* All that is said aloud of the agent is said from here, whichever of its views it is in and whatever the seat's look: what it says, as over a page, and how it stands. That It cannot be reached the bar says, once there is a page */}
+      <Aloud>{w.said && now - w.said.at < SAID_FOR_MS ? wordsSaid(app, w.said.text) : ''}</Aloud>
+      <Aloud>{w.call ? needsYouSaid(w.call) : unreachable && !page ? `${OUT_OF_REACH}.` : standsSaid(lineSaid, app)}</Aloud>
+      <Aloud>{typedSaid(conversation, app)}</Aloud>
       {w.archivedAt !== null && (
         <p ref={noticesEdge} className="notice" role="status">
           <span>This {NOUN.one} is archived.</span>
@@ -802,7 +809,6 @@ function Forming(p: FormingProps) {
   useNewest(scroller, p.conversation, true)
 
   const firstSaid = p.conversation.find((m) => m.first)
-  const lastWords = p.conversation.findLast((m) => m.who === 'agent')
   const working = !held && atWork(status)
   // The lines before the one it is on now: the one it is on is said large, and once only, while it
   // works. Once it is not at work, the last of them is done with, and is one of the lines before
@@ -850,18 +856,10 @@ function Forming(p: FormingProps) {
             <div className="ws-agent-col">
               <div className="ws-agent-head">
                 <b>{app}</b>
-                {/* How it stands is said aloud as it changes, as the seat over a page says it */}
-                <span role="status">
-                  {stateWord(status, waits, hasSpoken(w), p.failed, held)}
-                  <ForWhat call={w.call} />
-                </span>
+                <span>{stateWord(status, waits, hasSpoken(w), p.failed, held)}</span>
                 {clockMs !== null && <span className="ws-agent-clock">{clockOf(clockMs)}</span>}
               </div>
-              {p.unreachable && (
-                <p className="ws-note" role="status">
-                  {OUT_OF_REACH}.
-                </p>
-              )}
+              {p.unreachable && <p className="ws-note">{OUT_OF_REACH}.</p>}
               <div className="ws-steps">
                 {steps.map((s) => (
                   <div key={s.text} className={`ws-step is-${s.kind}`}>
@@ -876,7 +874,7 @@ function Forming(p: FormingProps) {
                   <div key={`doing-${t.doing[0]!.at}`} className="ws-doing">
                     {t.doing.map((d) =>
                       d === current ? (
-                        <div key={d.at} className="ws-doing-now" role="status" aria-live="polite">
+                        <div key={d.at} className="ws-doing-now">
                           <i />
                           <span className="ws-shimmer">{d.text}</span>
                         </div>
@@ -903,10 +901,6 @@ function Forming(p: FormingProps) {
                   </div>
                 ),
               )}
-              {/* What it says is said aloud as it comes, with its name, as a page says it */}
-              <span className="sr-only" role="status">
-                {lastWords ? `${app}: ${lastWords.text}` : ''}
-              </span>
               {w.call && <CallCard call={w.call} shows={p.allowed.answer} className="ws-q" />}
               {!w.call && p.seenCall && <SeenCall call={p.seenCall} onPutAway={p.onPutAway} />}
               {status === 'failed' && <FailCard {...p} />}
@@ -939,7 +933,7 @@ function Forming(p: FormingProps) {
           </TypeBox>
           <div className="ws-dock-note">
             {p.stopSending ? (
-              <span role="status">{STOP_SENDING}</span>
+              <span>{STOP_SENDING}</span>
             ) : again === 'retry' ? (
               'Typing here starts it again, with what you type added.'
             ) : again ? (
@@ -1049,7 +1043,7 @@ function FailCard(p: FormingProps) {
       : startCommand(w.harness, w.folderPath, w.mode, p.system, w.harness === 'claude-code' && w.via === null ? p.conversationId : null)
     : null
   return (
-    <div className="ws-fail" role="alert">
+    <div className="ws-fail">
       <h3>
         <span className="ws-sdot" data-s="failed" />
         {words.headline}

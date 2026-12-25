@@ -693,16 +693,10 @@ export function useSeen(call: Call | null | undefined, owner: boolean): { kept: 
   return { kept, putAway: () => setKept(null) }
 }
 
-/**
- * What a call is for, said aloud after the words that say the agent needs the person, where those do
- * not say it: the card that shows its sentence is put in place with it, which is often not said.
- */
-export const ForWhat = ({ call }: { call: Call | null }) => (call ? <span className="sr-only">{`. ${call.sentence}`}</span> : null)
-
-/** A call that was its sentence alone, which ended when the person opened this view: its sentence, in sight until it is put away. `said` is where the view has said it aloud already, as the call came. */
-export function SeenCall({ call, onPutAway, className, said = false }: { call: Call; onPutAway: () => void; className?: string; said?: boolean }) {
+/** A call that was its sentence alone, which ended when the person opened this view: its sentence, in sight until it is put away. It was said aloud as the call came, and is not said again as it is kept. */
+export function SeenCall({ call, onPutAway, className }: { call: Call; onPutAway: () => void; className?: string }) {
   return (
-    <p className={`call-seen${className ? ` ${className}` : ''}`} role={said ? undefined : 'status'}>
+    <p className={`call-seen${className ? ` ${className}` : ''}`}>
       <i className="call-dot" aria-hidden="true" />
       <span>{call.sentence}</span>
       <button type="button" className="call-away" aria-label="Put this away" title="Put this away" onClick={onPutAway}>

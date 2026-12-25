@@ -3,6 +3,7 @@
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, type MessageFate, NOUN, QUOTA, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Aloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark } from './appmark'
 import { draftOf, dropDrafts, tooLongSaid, useDraft } from './attach'
 import { IconBack, IconFullscreen, IconLeaveFullscreen, IconLink, IconLock, IconPin, IconSay, IconSend, IconSettings, IconStop, IconX, Mark } from './brand'
@@ -883,11 +884,9 @@ export function PageView({
       </header>
       {asking}
       {/* The call its agent has open for the page, under the bar: its sentence, and its small page in a frame of its own, as its agent wrote it */}
-      {call ? <CallCard call={call} most={320} className="page-call" /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} said />}
+      {call ? <CallCard call={call} most={320} className="page-call" /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} />}
       {/* It is said aloud as it comes, as a workspace's seat says it, from a region that is there before it */}
-      <span className="sr-only" role="status">
-        {called ? `Needs you. ${called.sentence}` : ''}
-      </span>
+      <Aloud>{called ? needsYouSaid(called) : ''}</Aloud>
       {page.version === null ? (
         <div className="page-frame-unavailable">This {NOUN.one} has nothing published yet.</div>
       ) : (
@@ -1112,9 +1111,10 @@ export const workingSaid = (agent: string | null): string => `${agent ?? 'Your a
  */
 export const MAY_WAIT_MS = 30_000
 export const workingOrWaiting = (agent: string | null): string => `${workingSaid(agent)}, or waiting for you in its own window`
-function WorkingNow({ agent, mayWait = false }: { agent: string | null; mayWait?: boolean }) {
+function WorkingNow({ agent, seated, mayWait = false }: { agent: string | null; seated: boolean; mayWait?: boolean }) {
   return (
-    <span className="working">
+    // In a workspace that it works is said aloud with what it is doing (workspace.tsx), and is not said by the bar as well
+    <span className="working" aria-hidden={(seated && !mayWait) || undefined}>
       <span className="working-dot" />
       <span className="working-long">{mayWait ? workingOrWaiting(agent) : workingSaid(agent)}</span>
       <span className="working-short">Working</span>
@@ -1377,12 +1377,8 @@ function Talk({
   }, [text, open])
   const name = agent ?? 'Your agent'
   const typeTo = `Type to ${agent ?? 'your agent'}`
-  // Each new line is said aloud once, as it comes, from a region that is there before it, to whoever cannot see it
-  const heard = (
-    <span className="sr-only" role="status">
-      {line ? `${name}: ${line.text}` : ''}
-    </span>
-  )
+  // Each new line is said aloud once, as it comes and as a workspace says it, from a region that is there before it, to whoever cannot see it
+  const heard = <Aloud>{line ? wordsSaid(name, line.text) : ''}</Aloud>
   // The region stays where it is as what is beside it comes and goes, so that it is not made afresh with the line already in it
   if (!open && !line)
     return (
@@ -1935,7 +1931,7 @@ export function ActionStatus({
   // (What the bar says beside this of a page's fault and of clicks refused asks something of the person too, and the agent is not said to be working beside it)
   const working =
     !faulted && refusedClick(user, artifactId) === null && refusedLately(user, artifactId) === null && atWorkNow({ turn, machineSeenAt, stoppedAt }, heard)
-  if (!last) return working ? <WorkingNow agent={agent} /> : null
+  if (!last) return working ? <WorkingNow agent={agent} seated={workspace} /> : null
   // Everything among the last things done was dealt with, and something older still waits
   if (last.delivery === 'handed_off' && waiting > 0)
     return (
@@ -1948,7 +1944,8 @@ export function ActionStatus({
   // can be done about it: gone from the bar, it looked done when nothing had come of it.
   // (An agent that is still at work on it is neither: its turn is said for as long as it runs)
   const atWork = turnFor(last, { turn, machineSeenAt, stoppedAt, stoppedSequence }, heard)
-  if (now - last.at > 10 * 60_000 && last.delivery === 'handed_off' && atWork !== 'running') return working ? <WorkingNow agent={agent} /> : null
+  if (now - last.at > 10 * 60_000 && last.delivery === 'handed_off' && atWork !== 'running')
+    return working ? <WorkingNow agent={agent} seated={workspace} /> : null
   // The agent was stopped after the last thing done here: said as that, whatever became of it.
   // What was waiting then went with the stop, and the next thing done reopens the conversation.
   // (Not of something its agent had already said was done, or could not be done: a stop that
@@ -1959,7 +1956,7 @@ export function ActionStatus({
   // (And so is what that very stop dropped as it arrived: something a browser held from before the stop and sent after it)
   const withThatStop = last.route === 'stopped' && stoppedSequence !== null && (last as { stoppedSequence?: number | null }).stoppedSequence === stoppedSequence
   const stopped = stoppedAt !== null && (beforeStop(last, { stoppedAt, stoppedSequence }) || withThatStop)
-  if (stopped && !settled && working) return <WorkingNow agent={agent} />
+  if (stopped && !settled && working) return <WorkingNow agent={agent} seated={workspace} />
   if (stopped && !settled) {
     // Everything of that conversation's that was waiting went with the stop, and is said to have.
     // Each is counted by the stop it went with: what an earlier stop of the same conversation
@@ -1976,7 +1973,7 @@ export function ActionStatus({
   }
   // Dropped by a stop the page no longer says the time of, having changed conversation or machine
   // since. The person stopped it all the same, and it is never said as something the agent could not do
-  if (last.route === 'stopped') return working ? <WorkingNow agent={agent} /> : <span className="status">Stopped</span>
+  if (last.route === 'stopped') return working ? <WorkingNow agent={agent} seated={workspace} /> : <span className="status">Stopped</span>
   if (last.delivery === 'handed_off') {
     // The agent has changed the page since: its answer is on the page, and the bar has nothing to add.
     // Left up, "Your agent has it" read as an agent still at work, minutes after it had answered.
@@ -2009,7 +2006,7 @@ export function ActionStatus({
     const handed = last.handedAt ?? last.at
     const begunByIt = turn !== null && turn.since >= last.at && turn.since <= handed + 10_000
     const mayWait = atWork === 'running' && begunByIt && !changed && (last.outcome === null || last.outcome === 'running') && now - handed > MAY_WAIT_MS
-    if (working && !failed && !failedToo) return <WorkingNow agent={agent} mayWait={mayWait} />
+    if (working && !failed && !failedToo) return <WorkingNow agent={agent} seated={workspace} mayWait={mayWait} />
     if ((last.outcome === null || last.outcome === 'running' || (last.outcome === 'failed' && !failed)) && changed && !failedToo) return null
     // Its turn ended after it was handed over, and the page is as it was: said as that. Left as
     // "Your agent has it", it read as an agent still at work on something it had finished with

@@ -412,6 +412,8 @@ test('more than a message takes is kept whole in the box, said to be too long, a
   expect(host.querySelector('.ws-box-refused')?.textContent).toBe(
     `This is ${log.length.toLocaleString('en')} characters, and a message is at most 4,000. Shorten it to send it.`,
   )
+  // Said aloud too, with no count in it, which would have it all read again with each letter
+  expect(box().form!.querySelector('[role="status"]')!.textContent).toBe('This is too many characters, and a message is at most 4,000. Shorten it to send it.')
   await act(async () => box().form!.requestSubmit())
   expect(sent).toEqual([])
   expect(box().value).toBe(log)
@@ -582,11 +584,11 @@ describe('a call its agent made, in the seat', () => {
     expect(host.querySelector('.call-elsewhere')!.textContent).toBe('This screen shows the question. A browser paired as yours answers it.')
   })
 
-  test('is said aloud with what it is for, by the closed seat and by the open one', async () => {
-    await seat()
-    expect(host.querySelector('.ws-cap-line[role="status"]')!.textContent).toBe(`Needs you. ${CALL.sentence}`)
-    await seat({ open: true })
-    expect(host.querySelector('.ws-p-state [role="status"]')!.textContent).toBe(`Needs you. ${CALL.sentence}`)
+  test('is not said aloud by the seat, in any of its looks: the view says it once for them all (aloud.test.ts)', async () => {
+    for (const look of [{}, { open: true }, { placement: { placed: true, style: {} } }]) {
+      await seat({ ...look, w: { ...W, call: null, waitsOn: null }, seenCall: { ...CALL, framed: false } })
+      expect([...host.querySelectorAll('.ws-seat :is([role="status"], [role="alert"], [aria-live])')].map((r) => r.textContent).join('')).toBe('')
+    }
   })
 
   test('one that ended when the view was opened is kept in sight until it is put away', async () => {
@@ -1325,8 +1327,8 @@ describe('on a phone', () => {
       // The keyboard comes up over the page's own field
       await resize(Math.round(tall * 0.55))
       expect(rest()).toBeNull()
-      // What the agent says is still said aloud meanwhile
-      expect(host.querySelector('.ws-seat--button [role="status"]')!.textContent).toBe('Here is the plan')
+      // How it stands is still there to be read
+      expect(host.querySelector('.ws-seat--button > .sr-only')!.textContent).toBe('Here is the plan')
       // A call to be answered is shown all the same
       await seat({ w: W })
       expect(host.querySelector('.ws-seat--button .call')).not.toBeNull()
