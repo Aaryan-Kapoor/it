@@ -665,3 +665,6 @@ export const agentName = (a: string | null) => (a ? appName(a) : null)
  * It has a name for but OpenClaw, whose add-on setup offers only to someone who asks for it.
  */
 export const SETUP_CONNECTS: string[] = HARNESSES.filter((id) => id !== 'openclaw').map(appName)
+
+/** Whether this browser reached the site at a name that only means the machine It runs on. */
+export const onThatMachine = (): boolean => ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)

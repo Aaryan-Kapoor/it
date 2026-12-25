@@ -4090,14 +4090,19 @@ async function attention(a: Args): Promise<Record<string, unknown>> {
     })
     replaced = confirmed.replaced
   }
+  // The answer to a workspace's own call reopens its conversation. The answer to a page's call
+  // reaches this conversation by itself only where what is done on that page does, so the agent
+  // is told to end its turn only where It knows that, by what `it create` says as `arrives`
+  const wait = begun.id !== undefined && (await arrivalHere(begun.id))?.byItself !== true
+  const ends = small ? 'What they choose on its small page ends the call' : `The call is its sentence, and ends when they open the ${NOUN.one}`
   return {
     call: begun.call,
     ...(begun.id !== undefined ? { id: begun.id } : {}),
     ...(begun.workspace !== undefined ? { workspace: begun.workspace } : {}),
     replaced,
-    next: small
-      ? 'What they choose on its small page reaches this conversation as a message that begins [It], and ends the call. End your turn, and do not wait for it.'
-      : `The call is its sentence, and ends when they open the ${NOUN.one}. End your turn, and do not wait for it.`,
+    next: wait
+      ? `${ends}. It does not know that what they do on that ${NOUN.one} arrives here by itself, so do not end your turn without waiting for it: \`${itForAgent()} wait --id ${begun.id} --timeout 100\`, run again when it prints {"timedOut": true}.`
+      : `${ends}${small ? ', and reaches this conversation as a message that begins [It]' : ''}. End your turn, and do not wait for it.`,
   }
 }
 
@@ -4587,7 +4592,8 @@ async function main(given: string[]): Promise<void> {
         ...columns(
           pages.map((p) => [
             `  ${String(p.id)}`,
-            String(p.title ?? ''),
+            // By the name the person sees it under on the site, where a workspace shows it
+            String(p.shownAs ?? p.title ?? ''),
             [appName(p.agent), p.machine].filter(Boolean).join(' on ') + (p.workspace ? ', in a workspace' : ''),
             ago(p.updatedAt),
             Number(p.pending) > 0 ? `${p.pending} waiting` : '',

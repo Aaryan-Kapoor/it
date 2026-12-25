@@ -26,6 +26,7 @@ import { useChoices } from './composer-choices'
 import { stayKept } from './composer-data'
 import { AppBox, type MenuName } from './composer-menus'
 import { Glyph } from './glyphs'
+import { composing, DIALOG_OR_MENU, openInSight } from './keys'
 import { useBackendTakes, whenLetGo } from './lib'
 import { type Look, lookOf, morph, stillPlease, takeOff } from './morph'
 import { notePillHinted, PillHint, pillHinted } from './pillhint'
@@ -335,8 +336,8 @@ export function Pill({
    * elsewhere on Pages does.
    */
   const typeIn = (e: KeyboardEvent<HTMLButtonElement>) => {
-    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return
-    if (e.key.length !== 1 || !/\S/.test(e.key) || e.key === '/' || document.querySelector('[role="dialog"], [role="menu"]')) return
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || composing(e)) return
+    if (e.key.length !== 1 || !/\S/.test(e.key) || e.key === '/' || openInSight(DIALOG_OR_MENU)) return
     e.preventDefault()
     openPill({ typed: e.key, by: 'keyboard' })
   }
@@ -359,7 +360,15 @@ export function Pill({
       <div className="pl-dock" data-shape={shape}>
         {takesFiles && att.chooser}
         {/* Not before there is an agent to start, which the note says can be done from here: it is kept for when there is */}
-        {who && !hinted && holds === 'rest' && needs === 0 && !typed && <PillHint onTry={() => setHolds('composer')} onGone={() => setHinted(true)} />}
+        {who && !hinted && holds === 'rest' && needs === 0 && !typed && (
+          <PillHint
+            onTry={() => setHolds('composer')}
+            onGone={(keys) => {
+              setHinted(true)
+              if (keys) words.current?.focus({ preventScroll: true })
+            }}
+          />
+        )}
         <div className="pl" ref={shell} data-shape={shape} data-drop={dropping ? '' : undefined}>
           {holds === 'rest' ? (
             <div className="pl-rest">

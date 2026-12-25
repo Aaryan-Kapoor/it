@@ -63,7 +63,7 @@ import { fail } from './lib/errors'
 import { forgetCounts, rateLimit } from './lib/limits'
 import { log } from './lib/log'
 import { bump } from './lib/tally'
-import { faceOf, faceOnBinding, pageSlugOf, showOnDisplay, UNBOUND, workspaceByKey, workspaceOf } from './lib/workspace'
+import { addMessage, faceOf, faceOnBinding, nowOf, pageSlugOf, saidIn, setNow, showOnDisplay, UNBOUND, workspaceByKey, workspaceOf } from './lib/workspace'
 import { RUNS_MOST } from './machines'
 import { session, startModelOffer } from './schema'
 import { turnOf } from './turns'
@@ -100,17 +100,6 @@ async function byKey(ctx: QueryCtx, userId: Id<'users'>, key: string): Promise<D
 }
 async function ownWorkspace(ctx: QueryCtx, userId: Id<'users'>, key: string): Promise<Doc<'workspaces'>> {
   return (await byKey(ctx, userId, key)) ?? fail('not_found', 'No such workspace.')
-}
-async function nowOf(ctx: QueryCtx, workspaceId: Id<'workspaces'>): Promise<Doc<'workspaceNow'> | null> {
-  return ctx.db
-    .query('workspaceNow')
-    .withIndex('by_workspace', (q) => q.eq('workspaceId', workspaceId))
-    .unique()
-}
-/** Writes what changes as a workspace's agent works onto its one record of that, making the record where it has none yet. */
-async function setNow(ctx: MutationCtx, ws: Doc<'workspaces'>, now: Doc<'workspaceNow'> | null, fields: Partial<Doc<'workspaceNow'>>): Promise<void> {
-  if (now) await ctx.db.patch(now._id, fields)
-  else await ctx.db.insert('workspaceNow', { userId: ws.userId, workspaceId: ws._id, ...fields })
 }
 /**
  * The call a workspace shows: the one its agent made for the workspace itself, or else the one it
@@ -275,40 +264,6 @@ async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machi
   }
 }
 
-/** Notes one of a workspace's messages, and lets go of the oldest past what is kept. */
-export async function addMessage(
-  ctx: MutationCtx,
-  ws: Doc<'workspaces'>,
-  who: 'person' | 'agent',
-  text: string,
-  actionId?: Id<'actions'>,
-  answers?: Doc<'workspaceMessages'>['answers'],
-  files?: Doc<'attachments'>['files'],
-) {
-  const at = Date.now()
-  await ctx.db.insert('workspaceMessages', {
-    userId: ws.userId,
-    workspaceId: ws._id,
-    who,
-    text,
-    at,
-    ...(actionId ? { actionId } : {}),
-    ...(answers ? { answers } : {}),
-    ...(files?.length ? { files: files.map((f) => ({ name: f.name, type: f.type, size: f.size })) } : {}),
-  })
-  const now = await nowOf(ctx, ws._id)
-  const count = (now?.messages ?? 0) + 1
-  const over = Math.max(0, count - LIMITS.workspaceMessages)
-  if (over) {
-    const oldest = await ctx.db
-      .query('workspaceMessages')
-      .withIndex('by_workspace', (q) => q.eq('workspaceId', ws._id))
-      .take(over)
-    for (const m of oldest) await ctx.db.delete(m._id)
-  }
-  await setNow(ctx, ws, now, { messages: count - over, ...(who === 'person' ? { heardAt: at } : {}) })
-}
-
 /**
  * The person starts an agent from the site: on one of their machines, in one of the agent apps
  * connected there, in a folder of that machine, in one of the app's modes or its default. The
@@ -407,7 +362,7 @@ export const start = mutation({
     if (args.showOn !== undefined) {
       const d = await ownDisplay(ctx, userId, args.showOn)
       if (!(await stillPaired(ctx, d))) fail('unavailable', 'That screen is not paired now. Pair it again to show pages there.', { notPaired: true })
-      if (d.lockedTo) fail('conflict', 'That screen is locked to another page. Unlock it there first.', { locked: true })
+      if (d.lockedTo) fail('conflict', 'That screen is locked to another page. Unlock it under Displays.', { locked: true })
     }
     const sent = args.files?.length ? args.files : undefined
     const payload: StartPayload = {
@@ -745,13 +700,13 @@ export const showOn = mutation({
     if (face) {
       const came = await showOnDisplay(ctx, d, face)
       if (came === 'notPaired') fail('unavailable', 'That screen is not paired now. Pair it again to show pages there.', { notPaired: true })
-      if (came === 'locked') fail('conflict', 'That screen is locked to another page. Unlock it there first.', { locked: true })
+      if (came === 'locked') fail('conflict', 'That screen is locked to another page. Unlock it under Displays.', { locked: true })
       if (ws.showOn !== undefined) await ctx.db.patch(ws._id, { showOn: undefined })
       log('display.shown_by_person', { userId: user._id, displayId: d._id })
       return { shown: true, waiting: false }
     }
     if (!(await stillPaired(ctx, d))) fail('unavailable', 'That screen is not paired now. Pair it again to show pages there.', { notPaired: true })
-    if (d.lockedTo) fail('conflict', 'That screen is locked to another page. Unlock it there first.', { locked: true })
+    if (d.lockedTo) fail('conflict', 'That screen is locked to another page. Unlock it under Displays.', { locked: true })
     if (ws.showOn !== d._id) await ctx.db.patch(ws._id, { showOn: d._id })
     return { shown: false, waiting: true }
   },
@@ -1177,10 +1132,7 @@ export const say = mutation({
     await rateLimit(ctx, 'workspaceSay', ws._id)
     const words = text.trim()
     if (words.length > LIMITS.workspaceSaid) fail('limit', `What is said is at most ${LIMITS.workspaceSaid} characters. Put anything longer on a page.`)
-    const now = await nowOf(ctx, ws._id)
-    const at = Date.now()
-    await setNow(ctx, ws, now, { said: words ? { text: words, at } : undefined, ...(words && now?.firstHeardAt === undefined ? { firstHeardAt: at } : {}) })
-    if (words) await addMessage(ctx, ws, 'agent', words)
+    await saidIn(ctx, ws, words, Date.now())
     return { said: words !== '' }
   },
 })

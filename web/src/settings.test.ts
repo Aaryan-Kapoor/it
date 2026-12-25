@@ -322,13 +322,21 @@ describe('what each kind of session is offered', () => {
     expect(calls).toEqual([])
   })
 
+  test('a screen that is locked to a page is not said to open every page', async () => {
+    const { Settings } = await import('./settings')
+    const lockedTo = { id: 'page-2', slug: 'board', title: 'Board' }
+    await show(createElement(Settings, { user: 'user-1', owner: false, display: { ...mine, lockedTo }, onSignOut: vi.fn() }))
+    expect(host.textContent).toContain('This display is locked to “Board”: it keeps to that page')
+    expect(host.textContent).toContain('Paired as a screenUnlocked, it can open every page and answer on it.')
+  })
+
   test('a screen may name itself and sign itself out, and is offered nothing of the owner’s', async () => {
     const onSignOut = vi.fn()
     const { Settings } = await import('./settings')
     await show(createElement(Settings, { user: 'user-1', owner: false, display: mine, onSignOut }))
     // What can be pressed to do something; a why button only shows words that are there already
     expect([...host.querySelectorAll('button:not(.why)')].map((b) => b.textContent)).toEqual(['Rename', 'Sign out'])
-    expect(host.textContent).toContain('Paired as a screen')
+    expect(host.textContent).toContain('Paired as a screenIt can open every page and answer on it.')
     for (const theOwners of ['Download my data', 'Erase everything', 'Forget', 'Add a display']) expect(host.textContent).not.toContain(theOwners)
     await press('Rename')
     await type(host.querySelector('input[aria-label="Display name"]') as HTMLInputElement, 'Kitchen TV')
@@ -389,6 +397,24 @@ describe('the switch that opens a display to agents or closes it', () => {
       connectionBy(() => true)
       learnTakes([])
     }
+  })
+
+  test('shows what was pressed until It has answered, and pressed again it is taken back', async () => {
+    const { learnTakes } = await import('./lib')
+    learnTakes(['displays.allowAgents'])
+    const waiting: (() => void)[] = []
+    answers['displays:allowAgents'] = () => new Promise<void>((answer) => waiting.push(answer))
+    watched['displays:list'] = ROWS
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    await act(async () => switches()[0]!.click())
+    expect([switches()[0]!.checked, switches()[0]!.getAttribute('aria-checked')]).toEqual([false, 'false'])
+    await act(async () => switches()[0]!.click())
+    expect(switches()[0]!.checked).toBe(true)
+    expect(calls.filter((c) => c.fn === 'displays:allowAgents').map((c) => c.args.allowed)).toEqual([false, true])
+    for (const answer of waiting) await act(async () => answer())
+    expect(switches()[0]!.checked).toBe(true)
+    learnTakes([])
   })
 
   test('is offered to a screen for itself', async () => {
@@ -1030,9 +1056,20 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     expect(localStorage.getItem('it.pushAsked')).toBe('no')
   })
 
+  test('where It was opened over plain http, both places say why there is no switch for notifications, in the bell’s words', async () => {
+    const { NOT_SECURE } = await import('./push')
+    vi.stubGlobal('isSecureContext', false)
+    await settings()
+    const rows = [...host.querySelectorAll('.switch')].filter((s) => s.textContent!.startsWith('Notifications'))
+    expect(rows.map((s) => [s.tagName, s.textContent, s.querySelector('input')])).toEqual([
+      ['DIV', `Notifications on this display${NOT_SECURE}`, null],
+      ['DIV', `Notifications${NOT_SECURE}`, null],
+    ])
+  })
+
   test('where the browser cannot be notified, that switch is not offered', async () => {
     await settings()
-    expect(switchOf('Notifications on this display')).toBeUndefined()
+    expect(host.textContent).not.toContain('Notifications')
     expect(switchOf('Stay on Pages when something starts')).not.toBeUndefined()
   })
 })

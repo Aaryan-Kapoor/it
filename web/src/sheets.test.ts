@@ -149,6 +149,73 @@ describe('the site’s stylesheets', () => {
     const block = seat.slice(seat.indexOf(`@media ${query} {`))
     expect(seat).toContain(`@media ${query} {`)
     expect(block.slice(0, block.indexOf('\n}\n'))).toMatch(/\.ws-seat--open \{\s*left: 0;\s*right: 0;/)
+    // A tablet held sideways is as low as a phone while its keyboard is up: a phone on its side is told by its width too, as the site's bar tells it
+    expect(query).toMatch(/\(max-width: 1100px\) and \(max-height: 500px\)/)
+    expect(sheets.find((s) => s.file === 'styles.css')!.text).toContain('(max-width: 1100px) and (max-height: 500px) {')
+  })
+
+  test('what stands on a keyboard that lies over the window is held to what is in view over it', () => {
+    /** Each rule of a stylesheet for just that selector, inside a query or out of one. */
+    const rules = (file: string, selector: string) =>
+      [...sheets.find((s) => s.file === file)!.text.matchAll(/([^{}]+)\{([^{}]*)\}/g)].filter((m) => m[1]!.trim() === selector).map((m) => m[2]!)
+    for (const selector of ['.cp', '.cw', '.pop', '.pop-list']) {
+      const held = rules('pill.css', selector).filter((r) => /m(?:ax|in)-height: [^;]*dvh/.test(r))
+      expect(held.length, selector).toBeGreaterThan(0)
+      expect(
+        held.filter((r) => !r.includes('var(--kb, 0px)')),
+        selector,
+      ).toEqual([])
+    }
+    // The small page of a call gives up its room, and its head keeps its own
+    expect(rules('pill.css', '.cw-body')[0]).toMatch(/flex: 0 1 auto;\s*min-height: 0;/)
+    expect(rules('pill.css', '.cw-head')[0]).toContain('flex: none')
+    // Where the composer does not fit at all, on a phone held sideways, Start is scrolled to
+    expect(rules('pill.css', '.cp')[0]).toContain('overflow: hidden auto')
+    expect(rules('pill.css', '.pop--sheet[data-typing]')[0]).toContain('bottom: var(--kb, 0px)')
+    // The seat is held to what it is laid in, which a notice under the bar makes lower, and not to the window
+    expect(rules('workspace.css', '.ws-seat--open').map((r) => /max-height: calc\(100% - \d+px - var\(--kb, 0px\)\)/.test(r))).toEqual([true, true])
+    expect(rules('workspace.css', '.ws-panel').filter((r) => r.includes('--bar-h'))).toEqual([])
+  })
+
+  test('the composer under a sheet that is typed in can take the keyboard back as the sheet closes: it is clear, and not hidden', () => {
+    const rule = /:root\[data-sheet="typing"\] \.pl-dock[^{]*\{([^}]*)\}/.exec(sheets.find((s) => s.file === 'pill.css')!.text)![1]!
+    expect(rule).toContain('opacity: 0')
+    expect(rule).not.toMatch(/visibility|display/)
+  })
+
+  test('on a phone, the chip of an archived card gives way to its button however the card is touched', () => {
+    const grid = sheets.find((s) => s.file === 'grid.css')!.text
+    const phone = grid.slice(grid.indexOf('@media (max-width: 760px) {'))
+    const wide = [...phone.matchAll(/([^{}]+)\{\s*max-width: calc\(100% - 18px\);\s*\}/g)].flatMap((m) => m[1]!.split(',').map((s) => s.trim()))
+    expect(wide.length).toBeGreaterThan(0)
+    expect(wide.filter((s) => !s.includes(':not(:has(.card-back))'))).toEqual([])
+  })
+
+  test('on a very wide screen, the words of a page’s bar, a call, the seat and a card’s state are a size up with the rest', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    const wide = shared.slice(shared.indexOf('@media (min-width: 1800px) {'))
+    expect(shared).toMatch(/--t-up: 0px;/)
+    expect(wide.slice(0, wide.indexOf('\n}\n'))).toMatch(/--t-up: 1px;/)
+    for (const [file, selectors] of Object.entries({
+      'styles.css': ['.page-nav-titlewrap', '.page-nav-meta', '.status', '.need-others', '.call-head', '.call-since', '.call-seen'],
+      'grid.css': ['.card-state'],
+      'workspace.css': [
+        '.ws-seat',
+        '.ws-cap-line',
+        '.ws-cap-line small',
+        '.ws-p-title b',
+        '.ws-p-title small',
+        '.ws-p-state',
+        '.ws-m-you',
+        '.ws-m-agent',
+        '.ws-p-box textarea',
+      ],
+    }))
+      for (const selector of selectors) {
+        const text = sheets.find((s) => s.file === file)!.text
+        const size = new RegExp(`(?:^|\\n)${selector.replaceAll('.', '\\.')} \\{[^}]*?font-size: ([^;]*);`).exec(text)?.[1]
+        expect(size, `${file} ${selector}`).toMatch(/^(?:var\(--t-(?:xs|sm|base)\)|calc\([\d.]+px \+ var\(--t-up\)\))$/)
+      }
   })
 
   test('nothing is measured by 100vh, which on a phone is taller than what is in view', () => {

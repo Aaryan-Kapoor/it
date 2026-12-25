@@ -7,6 +7,7 @@
 // are every menu's of the site, wherever it is drawn (`useMenu`).
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { Glyph } from './glyphs'
+import { composing } from './keys'
 import { hearLeft } from './lib'
 
 /**
@@ -83,6 +84,7 @@ export function useMenu(
     const first = rows()
     ;(first.find((r) => r.getAttribute('aria-checked') === 'true') ?? first[0])?.focus({ preventScroll: true })
     const key = (e: KeyboardEvent) => {
+      if (composing(e)) return
       const at = document.activeElement
       // Escape closes it from wherever the keyboard is. The other keys are a menu's only while nothing else has them
       const has = !at || at === document.body || menu.current?.contains(at) || at === now.current.opener(menu.current)

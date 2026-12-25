@@ -15,6 +15,7 @@ import { leaveFullscreen } from './fullscreen'
 import { Go } from './go'
 import { noteOpen, PagesGrid } from './grid'
 import { findable, noteSeen, type PageCardRow, pageCard, screenPages, type WorkspaceCardRow, workspaceCard } from './grid-data'
+import { composing, openInSight } from './keys'
 import {
   api,
   backendTakes,
@@ -82,7 +83,7 @@ import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
 import { StillsProvider } from './stills'
 import { tabBelongsTo } from './tab'
-import { UpdateBar, UpdateTop } from './update'
+import { UnlessBarReloads, UpdateBar, UpdateTop } from './update'
 import { pageTiming, useUsedSender } from './used'
 import { TourDialog, tourUp, useTourOpens } from './welcome'
 import { openWhatsNew, useWhatsNew, WhatsNew } from './whatsnew'
@@ -636,12 +637,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (!isFindKey(e)) return
-      // Not over a dialog, which keeps the keyboard to itself: Tab in the finder would go to the dialog under it
-      if (document.querySelector('[role="dialog"]')) {
-        e.preventDefault()
-        return
-      }
       e.preventDefault()
+      // Not over a dialog, which keeps the keyboard to itself: Tab in the finder would go to the dialog under it
+      if (openInSight()) return
       // Before it, so that one Escape closes the finder alone, and the keyboard is then on what had opened the menu
       closeMenus()
       setFinding(true)
@@ -1375,7 +1373,11 @@ function TopBar({
       {/* How things stand and the few buttons are one end of the bar, and go to a second row together where the first has no room for them */}
       <div className="grid-end">
         <div className={`grid-meta${live ? ' online' : ''}`}>
-          {newer(service?.version, version) && <Updated to={service?.version as string} />}
+          {newer(service?.version, version) && (
+            <UnlessBarReloads barHere={barHere}>
+              <Updated to={service?.version as string} />
+            </UnlessBarReloads>
+          )}
           {display && <Reminders display={display} />}
           {search && count !== undefined && <span className="grid-meta-count">{`${count} ${count === 1 ? NOUN.one : NOUN.many}`}</span>}
           <span className="grid-meta-live" role="status">
@@ -1482,7 +1484,7 @@ function Reminders({ display }: { display: DisplayView }) {
             maxLength={60}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && setEditing(false)}
+            onKeyDown={(e) => e.key === 'Escape' && !composing(e) && setEditing(false)}
           />
           <button type="submit" disabled={!name.trim()}>
             Save

@@ -35,8 +35,10 @@ export const notePillHinted = (): void => {
  */
 const noteRoom = measuring('--pl-note-h', (el) => el.offsetHeight + 12)
 
-/** The note itself, over the pill. `onTry` opens the composer. */
-export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: () => void }) {
+const hasKeys = (): boolean => document.activeElement?.closest('.pl-hint') != null
+
+/** The note itself, over the pill. `onTry` opens the composer. `onGone` is told whether the keyboard was in the note, which the pill then has. */
+export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: (keys: boolean) => void }) {
   const [going, setGoing] = useState(false)
   // Counted once a day at most, however often it is drawn (used.ts)
   useShown('pill_hint', !going)
@@ -47,7 +49,7 @@ export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: () => v
     const away = (e: StorageEvent) => {
       if (e.key !== SEEN || e.newValue !== 'seen') return
       setGoing(true)
-      gone.current()
+      gone.current(hasKeys())
     }
     addEventListener('storage', away)
     return () => removeEventListener('storage', away)
@@ -55,7 +57,8 @@ export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: () => v
   const done = (then?: () => void) => {
     notePillHinted()
     setGoing(true)
-    onGone()
+    // Before what follows, which gives the keyboard back to what has it now
+    onGone(hasKeys())
     then?.()
   }
   if (going) return null
