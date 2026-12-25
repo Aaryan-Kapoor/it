@@ -4461,7 +4461,7 @@ describe('the backend program, as it is started', () => {
   )
 
   test.skipIf(!program || windows)(
-    'is started with nothing around it that names a proxy, and told to keep the earlier versions of what it holds, and its notes of the jobs it has run, for an hour',
+    'is started with nothing around it that names a proxy, told to keep the earlier versions of what it holds, and its notes of the jobs it has run, for an hour, and told to give a function five seconds',
     async () => {
       const config = makeConfig()
       const around = path.join(scratch, 'around')
@@ -4472,10 +4472,42 @@ describe('the backend program, as it is started', () => {
         expect(given.filter((line) => /^(https?|all|no)_proxy=/i.test(line))).toEqual([])
         expect(given).toContain('DOCUMENT_RETENTION_DELAY=3600')
         expect(given).toContain('SCHEDULED_JOB_RETENTION=3600')
+        expect(given).toContain('DATABASE_UDF_USER_TIMEOUT_SECONDS=5')
         // The rest of what the service has around it is the program's too
         expect(given).toContain(`IT_HOME=${folder}`)
         await backend.stop()
       })
+    },
+    180_000,
+  )
+
+  test.skipIf(!program)(
+    'gives a function longer than the one second it would by itself, so that one on a busy machine is answered',
+    async () => {
+      const config = makeConfig()
+      const backend = await start(config)
+      // A function that only counts, and is not one of It's: the program runs it for whoever has its key
+      const source =
+        'const count = async () => {}; count.isQuery = true; count.isPublic = true; count.exportArgs = () => \'{"type":"any"}\'; ' +
+        'count.invokeQuery = async (given) => { const [{ to }] = JSON.parse(given); let n = 0; for (let i = 0; i < to; i++) n += i % 7; return JSON.stringify(n) }; export default count'
+      const counted = async (to: number) => {
+        const asked = performance.now()
+        const answer = await fetch(`${backendAt(config.port).api}/api/run_test_function`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ adminKey: config.adminKey, args: { to }, format: 'json', bundle: { path: 'testQuery.js', source } }),
+        })
+        return { said: (await answer.json()) as { status?: string }, took: performance.now() - asked }
+      }
+      // It counts twice as far each time, until counting takes longer than a second here
+      let to = 50_000_000
+      let last = await counted(to)
+      while (last.said.status === 'success' && last.took < 1300) {
+        to *= 2
+        last = await counted(to)
+      }
+      expect(last.said).toMatchObject({ status: 'success' })
+      await backend.stop()
     },
     180_000,
   )
