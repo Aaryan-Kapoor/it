@@ -1225,6 +1225,37 @@ describe('on a phone', () => {
     expect(host.querySelector('.ws-rest-said')!.hasAttribute('data-calls')).toBe(true)
   })
 
+  test('that the agent failed is said in words beside the button and not only by its red ring, until it is put away, and a failure that comes after it is said again', async () => {
+    const failed = { ...idle, line: { kind: 'failed' as const, text: 'Claude Code stopped with an error', after: 'its turn ended with code 1' } }
+    const beside = () => host.querySelector('.ws-rest-sentence')?.textContent ?? null
+    const away = () => act(async () => (host.querySelector('.ws-rest-away') as HTMLButtonElement).click())
+    const opened: boolean[] = []
+    await seat({ ...failed, onOpen: (o: boolean) => void opened.push(o) })
+    expect([rest().getAttribute('data-s'), beside()]).toEqual(['failed', 'Claude Code stopped with an error'])
+    expect(host.querySelector('.ws-rest-said')!.hasAttribute('data-calls')).toBe(false)
+    // Pressed, it opens the seat, where the rest of it and Try again are
+    await act(async () => (host.querySelector('.ws-rest-sentence') as HTMLButtonElement).click())
+    expect(opened).toEqual([true])
+    // It comes before the agent's newest words, and after a call that is kept until it is put away
+    const words = { out: 'Both trains are sold out', waiting: false, putAway: () => {} }
+    await seat({ ...failed, words })
+    expect(beside()).toBe('Claude Code stopped with an error')
+    await seat({ ...failed, seenCall: { ...CALL, framed: false } })
+    expect(beside()).toBe(CALL.sentence)
+    await seat({ ...failed, words })
+    await away()
+    expect(beside()).toBe('Both trains are sold out')
+    // Put away, it stays so as the seat is opened and closed
+    await seat({ ...failed, open: true })
+    await seat(failed)
+    expect([rest().getAttribute('data-s'), beside()]).toEqual(['failed', null])
+    // The agent was started again, and failed again
+    await seat({ ...idle, line: { kind: 'working', text: 'Checking train times' } })
+    expect(beside()).toBeNull()
+    await seat(failed)
+    expect(beside()).toBe('Claude Code stopped with an error')
+  })
+
   test('new words are out for a while, then wait to be read, and are read once they were in view, for as long as the tab is open', async () => {
     const { useWords } = await import('./workspace')
     const { SAID_FOR_MS, TUCK_MS } = await import('./pages')

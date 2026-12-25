@@ -294,6 +294,12 @@ export function Seat(p: SeatProps) {
     if (wasOpen.current && !p.open && (document.activeElement === null || document.activeElement === document.body)) opener.current?.focus()
     wasOpen.current = p.open
   }, [p.open])
+  // The words of a failure that a phone's button has beside it are put away for that failure alone: one that comes after it is said again
+  const failed = p.line.kind === 'failed'
+  const [failureRead, setFailureRead] = useState(false)
+  useEffect(() => {
+    if (!failed) setFailureRead(false)
+  }, [failed])
   if (p.open)
     return (
       <>
@@ -304,7 +310,7 @@ export function Seat(p: SeatProps) {
     )
   // A call that carries a small page is shown with it, which the page's own place for the seat has no room for
   if (p.placement.placed && !p.w.call?.framed) return <SeatPlaced {...p} app={app} opener={opener} />
-  if (button) return <SeatButton {...p} app={app} opener={opener} />
+  if (button) return <SeatButton {...p} app={app} opener={opener} failure={failed && !failureRead ? p.line.text : null} onFailureRead={() => setFailureRead(true)} />
   return <SeatCapsule {...p} app={app} opener={opener} />
 }
 
@@ -463,14 +469,14 @@ function useTypingInPage(): boolean {
 /**
  * The seat at rest on a phone: a round button in a corner of the page, which opens the seat when
  * it is tapped, where Stop is. It shows the agent's app with the dot of its state, and a ring that
- * turns while it works. A call is
- * never only a colour on it: one with a small page is shown whole beside it, to be answered there,
- * and one that is its sentence says it beside it, as what the agent says next is said for a while,
- * and then is a dot on the button until it is read. It rests in the bottom right corner until it is
+ * turns while it works. A call or a failure is
+ * never only a colour on it: a call with a small page is shown whole beside it, to be answered there,
+ * one that is its sentence says it beside it, and so is a failure said until it is put away, as what
+ * the agent says next is said for a while, and then is a dot on the button until it is read. It rests in the bottom right corner until it is
  * moved to another by a finger, which this browser keeps; while the person types in the page with
  * the keyboard up it steps aside, unless a call is to be answered.
  */
-function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonElement | null> }) {
+function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonElement | null>; failure: string | null; onFailureRead: () => void }) {
   const { line, w } = p
   const typing = useTypingInPage()
   const [corner, setCorner] = useState(cornerKept)
@@ -483,7 +489,9 @@ function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
   // A call that is its sentence alone says it beside the button, and so does one that ended as
   // the view was opened, until it is put away
   const sentence = w.call && !w.call.framed ? w.call.sentence : (p.seenCall?.sentence ?? null)
-  const words = framed || sentence ? null : p.words.out
+  // Then that the agent failed, before its newest words, in the order the capsule's line has them
+  const failure = framed || sentence ? null : p.failure
+  const words = framed || sentence || failure ? null : p.words.out
   const unsent = useUnsent(p)
   const aside = typing && !framed
   const said = [line.text, line.after].filter(Boolean).join(' · ')
@@ -506,14 +514,20 @@ function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
       </span>
       {!aside && (
         <div className="ws-rest">
-          {(sentence || words) && (
+          {(sentence || failure || words) && (
             <span className="ws-rest-said" data-calls={sentence ? '' : undefined}>
               <button type="button" className="ws-rest-sentence" dir="auto" onClick={() => p.onOpen(true)}>
                 {sentence && <i className="call-dot" aria-hidden="true" />}
-                <span>{sentence ?? words}</span>
+                <span>{sentence ?? failure ?? words}</span>
               </button>
               {(words || !w.call) && (
-                <button type="button" className="ws-rest-away" aria-label="Put this away" title="Put this away" onClick={words ? p.words.putAway : p.onPutAway}>
+                <button
+                  type="button"
+                  className="ws-rest-away"
+                  aria-label="Put this away"
+                  title="Put this away"
+                  onClick={failure ? p.onFailureRead : words ? p.words.putAway : p.onPutAway}
+                >
                   {I.x(11)}
                 </button>
               )}
