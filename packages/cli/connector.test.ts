@@ -313,7 +313,8 @@ vi.mock('./src/setup', async (original) => {
     claudeFolders: () => stand.claudeFolders,
     detectAll: async (brokenOff?: AbortSignal) => {
       stand.detecting++
-      await Promise.race([stand.detectHeld, ...(brokenOff ? [new Promise<void>((resolve) => brokenOff.addEventListener('abort', () => resolve()))] : [])])
+      if (stand.detectHeld)
+        await Promise.race([stand.detectHeld, new Promise<void>((resolve) => brokenOff?.addEventListener('abort', () => resolve(), { once: true }))])
       return stand.found
     },
     newerProgramSeen: () => false,
@@ -525,11 +526,21 @@ async function start(
   if (over === 'port') process.env.IT_CONNECTOR_PORT = '1'
   else delete process.env.IT_CONNECTOR_PORT
   const had = { SIGTERM: new Set(process.listeners('SIGTERM')), SIGINT: new Set(process.listeners('SIGINT')) }
+  const reports = () => stand.calls.filter((c) => c.name === 'machines:report').length
+  const reported = reports()
   const running = runConnector((line) => said.push(line), apps.addonsHeardMs ?? 0)
   ran = running
-  // It is up once it answers, watches the backend, and can be told to stop
+  // It is up once it answers, watches the backend, and has told it of this machine for the first time, which
+  // comes after its first look at the agent apps. It can be told to stop from before that look
   const stopper = () => process.listeners('SIGTERM').find((l) => !had.SIGTERM.has(l)) as ((signal: string) => void) | undefined
-  await until(() => existsSync(infoFile()) && stand.watching.has('delivery:inboxPage') && stand.watching.has('machines:me') && stopper() !== undefined)
+  await until(
+    () =>
+      existsSync(infoFile()) &&
+      stand.watching.has('delivery:inboxPage') &&
+      stand.watching.has('machines:me') &&
+      stopper() !== undefined &&
+      reports() > reported,
+  )
   if (!apps.deferSettings) wants(apps.wanted ?? ['codex', 'pi'])
   stop = async () => {
     stopper()!('SIGTERM')

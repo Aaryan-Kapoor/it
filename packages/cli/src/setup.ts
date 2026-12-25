@@ -145,7 +145,10 @@ function run(bin: string, args: string[], timeoutMs = 60_000, env: NodeJS.Proces
         maxBuffer: 8 * 1024 * 1024,
       },
       (err, out, stderr) => {
+        clearTimeout(killed)
         pass?.brokenOff?.removeEventListener('abort', end)
+        // One that ends well when it is told to has still not said all it had to say
+        if (pass?.brokenOff?.aborted) return resolve(BROKEN_OFF)
         resolve({
           ok: !err,
           out: String(out).trim(),
@@ -154,11 +157,19 @@ function run(bin: string, args: string[], timeoutMs = 60_000, env: NodeJS.Proces
         })
       },
     )
-    // On Windows a shell runs the command, so what the shell started is ended with it
+    let killed: ReturnType<typeof setTimeout> | undefined
+    // On Windows a shell runs the command, so what the shell started is ended with it. Elsewhere the
+    // command may be a wrapper that npm put there: it passes on to the program it started that it is
+    // to end, which it cannot where it is killed itself, and that program holds the output open too
     const end = () => {
-      if (windows && child.pid)
+      if (windows && child.pid) {
         spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => child.kill('SIGKILL'))
-      else child.kill('SIGKILL')
+        return
+      }
+      child.stdout?.destroy()
+      child.stderr?.destroy()
+      child.kill('SIGTERM')
+      killed = setTimeout(() => child.kill('SIGKILL'), 1000)
     }
     pass?.brokenOff?.addEventListener('abort', end, { once: true })
     if (noAnswers) child?.stdin?.end()
