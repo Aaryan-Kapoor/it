@@ -261,3 +261,18 @@ test('a workspace that is opened has the keyboard on its name, where nothing had
   expect(document.activeElement).toBe(field)
   field.remove()
 })
+
+test('a conversation whose page is deleted while it changes into that page is in sight again, with its box', async () => {
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduced-motion'), media: q, addEventListener() {}, removeEventListener() {} }))
+  const conversation = () => host.querySelector<HTMLElement>('.ws-forming')!
+  await has({})
+  backend['artifacts:get'] = PAGE
+  // The page never says that it is ready, so the change goes on once it has waited for it, and hides the conversation
+  await has({ face: FACE })
+  for (let i = 0; i < 200 && conversation().style.opacity !== '0'; i++) await pass(16)
+  expect(conversation().style.opacity).toBe('0')
+  // (The stand-in's timers take no timeout for a frame, as a browser does)
+  vi.stubGlobal('cancelAnimationFrame', () => {})
+  await has({ face: null })
+  expect([conversation().style.opacity, conversation().querySelector('textarea') !== null]).toEqual(['', true])
+})

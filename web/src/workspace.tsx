@@ -324,7 +324,11 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       faceBox.current.style.clipPath = ''
       faceBox.current.style.opacity = ''
     }
-    if (phase === 'forming') setSeatShown(false)
+    if (phase === 'forming') {
+      setSeatShown(false)
+      // The change took the conversation out of sight, and it is back where the page went before the change was over
+      if (forming.current) forming.current.style.opacity = ''
+    }
   }, [phase])
 
   // The page is told whether the seat is drawn over it, so that it leaves room for it only then

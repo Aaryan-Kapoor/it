@@ -221,7 +221,8 @@
   color: var(--danger);
 }
 .ws-delivery.is-waits,
-.ws-delivery.is-saved {
+.ws-delivery.is-saved,
+.ws-delivery.is-notYet {
   color: var(--wait);
 }
 
