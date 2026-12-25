@@ -617,15 +617,7 @@ describe('an answer that was given', () => {
 
   test.each([
     ['goes on to another view', () => act(async () => root.render(null))],
-    [
-      'puts the tab away',
-      async () => {
-        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
-        await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
-        Reflect.deleteProperty(document, 'visibilityState')
-      },
-    ],
-    ['closes it', () => act(async () => void window.dispatchEvent(new Event('pagehide')))],
+    ['closes the tab', () => act(async () => void window.dispatchEvent(new Event('pagehide')))],
   ])(
     'is sent at once where the person %s before that is known, as one that is not known to be theirs, and once',
     async (_what, goes) => {

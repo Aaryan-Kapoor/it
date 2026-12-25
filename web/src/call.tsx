@@ -398,9 +398,7 @@ export function CallFrame({
       for (const go of [...holding]) go()
     }
     letGo.current = goes
-    // A phone may stop a tab that is put away, and a tab that is closed has no other moment
-    const hidden = () => document.visibilityState === 'hidden' && goes()
-    document.addEventListener('visibilitychange', hidden)
+    // A tab that is closed has no other moment. One put behind another goes on waiting, and what it held is still the person's
     window.addEventListener('pagehide', goes)
     // Whether the person was at the small page when it sent its answer (attended.ts). Where the
     // browser says it of the message itself, as Chromium does, that word on the answer alone; and
@@ -597,7 +595,6 @@ export function CallFrame({
       live = false
       goes()
       if (letGo.current === goes) letGo.current = null
-      document.removeEventListener('visibilitychange', hidden)
       window.removeEventListener('pagehide', goes)
       window.removeEventListener('message', onMessage)
       shown?.removeEventListener('load', loaded)
