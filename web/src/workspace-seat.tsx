@@ -16,6 +16,7 @@ import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } 
 import { ageSaid, api, displayKey, FIND_KEY, type Id, NOT_YET_REVOKED, refusal, useBackendTakes } from './lib'
 import { useMenu } from './menu'
 import { say } from './notifications'
+import { SheetHandle } from './pop'
 import {
   type Allowed,
   clockOf,
@@ -278,7 +279,14 @@ export function Seat(p: SeatProps) {
     if (wasOpen.current && !p.open && (document.activeElement === null || document.activeElement === document.body)) opener.current?.focus()
     wasOpen.current = p.open
   }, [p.open])
-  if (p.open) return <SeatPanel {...p} app={app} />
+  if (p.open)
+    return (
+      <>
+        {/* The open seat on a phone is a sheet, as the composer's menus are: what is behind it is dimmed, and a press there closes it */}
+        {button && <div className="pop-ground ws-ground" aria-hidden="true" onClick={() => p.onOpen(false)} />}
+        <SeatPanel {...p} app={app} sheet={button} />
+      </>
+    )
   // A call that carries a small page is shown with it, which the page's own place for the seat has no room for
   if (p.placement.placed && !p.w.call?.framed) return <SeatPlaced {...p} app={app} opener={opener} />
   if (button) return <SeatButton {...p} app={app} opener={opener} />
@@ -335,9 +343,11 @@ function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonE
 // ══ On a phone ══
 
 /**
- * Where the seat rests as a round button rather than as the capsule: a phone's window, held
- * upright or on its side. A computer's and a tablet's have the capsule, which on a phone would lie
- * across the whole foot of the page, over what a page made for a phone keeps there.
+ * Where the seat rests as a round button rather than as the capsule, and opens as a sheet from the
+ * foot of the screen rather than as a box in its corner (workspace.css has the same words): a
+ * phone's window, held upright or on its side. A computer's and a tablet's have the capsule, which
+ * on a phone would lie across the whole foot of the page, over what a page made for a phone keeps
+ * there.
  */
 const RESTS_AS_BUTTON = '(max-width: 760px), (pointer: coarse) and (max-height: 500px)'
 const restsAsButton = (): boolean => typeof matchMedia === 'function' && matchMedia(RESTS_AS_BUTTON).matches
@@ -558,7 +568,7 @@ function SeatPlaced(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
   )
 }
 
-function SeatPanel(p: SeatProps & { app: string }) {
+function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
   const { w, line } = p
   const body = useRef<HTMLDivElement>(null)
   // It starts at the bottom, where the newest is, and stays there as more comes while the person is there
@@ -568,6 +578,7 @@ function SeatPanel(p: SeatProps & { app: string }) {
     <section ref={p.box} className="ws-seat ws-seat--open" aria-label={`${p.app}, in ${w.title}`} {...shielded(p.settling)}>
       <Shield on={p.settling} />
       <div className="ws-panel">
+        {p.sheet && <SheetHandle onClose={() => p.onOpen(false)} />}
         <div className="ws-p-head">
           <span className="ws-p-mark">
             <AppMark harness={w.harness} via={w.via} size={16} />

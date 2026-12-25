@@ -35,6 +35,31 @@ const DRAG_SHUTS = 36
 /** The room kept between a menu and the edge of the window, and between a menu and its control. */
 const EDGE = 8
 
+/** The handle at the top of a sheet: drawn down by a finger, it closes the sheet. */
+export function SheetHandle({ onClose }: { onClose: () => void }) {
+  const from = useRef<number | null>(null)
+  const letGo = () => {
+    from.current = null
+  }
+  return (
+    <div
+      className="pop-handle"
+      onPointerDown={(e) => {
+        from.current = e.clientY
+        e.currentTarget.setPointerCapture?.(e.pointerId)
+      }}
+      onPointerMove={(e) => {
+        if (from.current !== null && e.clientY - from.current > DRAG_SHUTS) {
+          letGo()
+          onClose()
+        }
+      }}
+      onPointerUp={letGo}
+      onPointerCancel={letGo}
+    />
+  )
+}
+
 export interface PopProps {
   /** The control that opened it, which it is placed by, and which gets the keyboard back. */
   anchor: HTMLElement | null
@@ -196,7 +221,6 @@ export function Pop({ anchor, below, right, label, describedBy, className = '', 
     all[to]?.focus()
   }
 
-  const drag = useRef<number | null>(null)
   return createPortal(
     <>
       {phone && (
@@ -221,24 +245,7 @@ export function Pop({ anchor, below, right, label, describedBy, className = '', 
         onFocus={(e) => phone && setTyping((e.target as HTMLElement).matches(FIELD))}
         onBlur={(e) => phone && (e.target as HTMLElement).matches(FIELD) && setTyping(false)}
       >
-        {phone && (
-          <div
-            className="pop-handle"
-            onPointerDown={(e) => {
-              drag.current = e.clientY
-              e.currentTarget.setPointerCapture?.(e.pointerId)
-            }}
-            onPointerMove={(e) => {
-              if (drag.current !== null && e.clientY - drag.current > DRAG_SHUTS) {
-                drag.current = null
-                onClose(true)
-              }
-            }}
-            onPointerUp={() => {
-              drag.current = null
-            }}
-          />
-        )}
+        {phone && <SheetHandle onClose={() => onClose(true)} />}
         {children}
       </div>
     </>,

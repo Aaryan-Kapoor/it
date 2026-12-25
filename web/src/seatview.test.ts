@@ -897,6 +897,30 @@ describe('on a phone', () => {
     expect(host.querySelector('.ws-seat--open .ws-stopb')).not.toBeNull()
   })
 
+  test('the open seat is a sheet, which its handle drawn down closes, and a press on the page behind it', async () => {
+    const opened: boolean[] = []
+    const props = { ...idle, open: true, onOpen: (o: boolean) => void opened.push(o) }
+    await seat(props)
+    const handle = host.querySelector('.ws-panel > .pop-handle')!
+    const finger = (type: string, y: number) => act(async () => void handle.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: 195, clientY: y })))
+    // Hardly drawn, it stays, and a finger that has left the handle draws it no more
+    await finger('pointerdown', 400)
+    await finger('pointermove', 420)
+    await finger('pointerup', 420)
+    await finger('pointermove', 600)
+    expect(opened).toEqual([])
+    await finger('pointerdown', 400)
+    await finger('pointermove', 460)
+    expect(opened).toEqual([false])
+    await act(async () => (host.querySelector('.ws-ground') as HTMLElement).click())
+    expect(opened).toEqual([false, false])
+    // On a computer it is a box in the corner, with the page beside it in use
+    phone(false)
+    await seat({ ...props, key: 'computer' })
+    expect(host.querySelector('.ws-seat--open')).not.toBeNull()
+    expect(host.querySelector('.pop-handle, .ws-ground')).toBeNull()
+  })
+
   test('a page that says where the seat goes has it there, as on a computer', async () => {
     await seat({ ...idle, placement: { placed: true, style: {} } })
     expect(host.querySelector('.ws-seat--placed')).not.toBeNull()

@@ -214,6 +214,10 @@
   background: var(--fg);
   vertical-align: middle;
 }
+/* An archived card's chip gives way to the button that brings it back, which is always there */
+.page-card:has(.card-back) .card-state {
+  max-width: calc(100% - 110px);
+}
 /* The other display a card is shown on, after the line of who made it */
 .card-screen {
   display: inline-flex;
@@ -376,6 +380,10 @@
   .page-card:focus-within .card-state {
     max-width: calc(100% - 18px);
   }
+  /* On a line of its own, it starts where the lines over it do */
+  .card-screen {
+    margin-left: 0;
+  }
   .page-card:not(.is-menu-open):hover .card-words,
   .page-card:not(.is-menu-open):focus-within .card-words {
     padding-bottom: 34px;
@@ -383,6 +391,14 @@
   .menu-pop button {
     height: 48px;
     font-size: 15px;
+  }
+}
+
+/* As tall as a card's own actions where a finger presses, and as the filters over the grid */
+@media (pointer: coarse) {
+  .card-back,
+  .grid-archived {
+    height: 40px;
   }
 }
 

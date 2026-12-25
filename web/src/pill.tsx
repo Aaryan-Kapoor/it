@@ -282,21 +282,6 @@ export function Pill({
     }
   }, [takesFiles])
 
-  // Where a phone's keyboard lies over the window and does not make it smaller, the composer is lifted over it
-  useEffect(() => {
-    const view = window.visualViewport
-    if (!view) return
-    const tell = () => document.documentElement.style.setProperty('--kb', `${Math.max(0, Math.round(innerHeight - view.height - view.offsetTop))}px`)
-    tell()
-    view.addEventListener('resize', tell)
-    view.addEventListener('scroll', tell)
-    return () => {
-      view.removeEventListener('resize', tell)
-      view.removeEventListener('scroll', tell)
-      document.documentElement.style.removeProperty('--kb')
-    }
-  }, [])
-
   const typed = draft.text.trim()
   // The words of a start on its way are no draft: they are kept until it is made, and said to be starting
   const starting = useStarting()

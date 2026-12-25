@@ -109,4 +109,16 @@ describe('the site’s stylesheets', () => {
     expect(says('styles.css', /\n\.page-talk-form \.page-talk-long \{([^}]*)\}/)).toBe('var(--wait)')
     expect(says('workspace.css', /\n\.ws-box-refused \{([^}]*)\}/)).toBe('var(--wait)')
   })
+
+  test('the seat opens as a sheet in the very windows where it rests as a button', () => {
+    const query = /RESTS_AS_BUTTON = '([^']+)'/.exec(readFileSync(path.join(here, 'workspace-seat.tsx'), 'utf8'))![1]!
+    const seat = sheets.find((s) => s.file === 'workspace.css')!.text
+    const block = seat.slice(seat.indexOf(`@media ${query} {`))
+    expect(seat).toContain(`@media ${query} {`)
+    expect(block.slice(0, block.indexOf('\n}\n'))).toMatch(/\.ws-seat--open \{\s*left: 0;\s*right: 0;/)
+  })
+
+  test('nothing is measured by 100vh, which on a phone is taller than what is in view', () => {
+    expect(sheets.filter((s) => /\b100vh\b/.test(s.text)).map((s) => s.file)).toEqual([])
+  })
 })
