@@ -7279,9 +7279,9 @@ describe.skipIf(process.platform !== 'linux' || !python)('a setup that leads a p
   const standing = (shown: string) => shown.split('\n').map((line) => line.slice(line.lastIndexOf('\x1b[2K') + 1).trim())
   // Said last whether It goes on running once setup ends or not: here there is no service manager, and the person is told to start it
   const LOOKED_FOR =
-    'No agent app is connected, because none that It connects to was found on this machine. It looks for Claude Code, Codex, Hermes Agent, OpenCode and Pi: install one, then run `it setup` again to connect it. Any other agent can use It with what `it skill` prints.'
+    'None of the agent apps It connects to was found on this machine. It connects to Claude Code, Codex, Hermes Agent, OpenCode and Pi. Install one, then run `it setup` again. Any other agent can use It with what `it skill` prints.'
 
-  test('ends, where no agent app was found, by naming the apps It looks for and saying what to do', async () => {
+  test('ends, where no agent app was found, by naming the apps It connects to and saying what to do', async () => {
     const here = await setUpHere((asked) => (asked.path === 'machines:choose' ? { wakes: [] } : null))
     try {
       const ran = await atTerminal(here.m, ['setup'], here.env)
@@ -7294,12 +7294,16 @@ describe.skipIf(process.platform !== 'linux' || !python)('a setup that leads a p
     }
   }, 60_000)
 
-  test('ends, where the only agent app is too old to connect, as it does where none was found', async () => {
+  test('ends, where the only agent app is too old to connect, by naming it and saying that it connects once it is updated, and never that none was found', async () => {
     const here = await setUpHere((asked) => (asked.path === 'machines:choose' ? { wakes: [] } : null))
     try {
       writeFileSync(path.join(here.m.bin, 'pi'), '#!/bin/sh\necho 0.81.0\n')
       chmodSync(path.join(here.m.bin, 'pi'), 0o755)
-      expect(standing((await atTerminal(here.m, ['setup'], here.env)).shown)).toContain(LOOKED_FOR)
+      const shown = standing((await atTerminal(here.m, ['setup'], here.env)).shown)
+      expect(shown).toContain(
+        'No agent app is connected yet: Pi is too old. Once it is updated, `it setup` connects it. Any other agent can use It with what `it skill` prints.',
+      )
+      expect(shown.join('\n')).not.toContain('None of the agent apps')
     } finally {
       await here.close()
     }
@@ -7312,10 +7316,8 @@ describe.skipIf(process.platform !== 'linux' || !python)('a setup that leads a p
       chmodSync(path.join(here.m.bin, 'pi'), 0o755)
       const ran = await atTerminal(here.m, ['setup', '--without', 'pi'], here.env)
       const shown = standing(ran.shown)
-      expect(shown).toContain(
-        'No agent app is connected. Pi is on this machine: `it setup` connects it. Any other agent can use It with what `it skill` prints.',
-      )
-      expect(shown.join('\n')).not.toContain('It looks for')
+      expect(shown).toContain('Pi is on this machine and not connected to It. `it setup` connects it. Any other agent can use It with what `it skill` prints.')
+      expect(shown.join('\n')).not.toContain('It connects to')
       expect(ran.shown).not.toContain('Give me the It tour.')
     } finally {
       await here.close()

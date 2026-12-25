@@ -25,6 +25,7 @@ import path from 'node:path'
 import readline from 'node:readline/promises'
 import {
   ATTENTION,
+  appsNotConnected,
   attentionFault,
   contentPort,
   describeClick,
@@ -34,8 +35,10 @@ import {
   httpsPort,
   isSlug,
   LIMITS,
+  listed,
   NOUN,
   newer,
+  noAppFound,
   PROTOCOL_VERSION,
   parseJson,
   sizeSaid,
@@ -2425,18 +2428,23 @@ async function setupApps(a: Args, guided: boolean): Promise<HarnessStatus[]> {
 
 /**
  * How the end of a setup at a terminal says that no agent app is connected. Where apps It can
- * connect were found and left unconnected, it names them and says how to connect them. Where
- * none was found, it names the apps It looks for and says what to do, since an agent can use It
- * only once it knows of it.
+ * connect were found and left unconnected, it names them and says how to connect them. Where the
+ * only ones found are too old, each has been named with what it needs under "Left for you", and
+ * that is what is left to do. Where none was found, it names the apps It connects to and says what
+ * to do, since an agent can use It only once it knows of it.
  */
-function noAppConnected(usable: readonly { id: Harness }[]): string {
+function noAppConnected(usable: readonly { id: Harness }[], old: readonly { id: Harness }[]): string {
   const other = 'Any other agent can use It with what `it skill` prints.'
   if (usable.length) {
     const names = [...new Set(usable.map((h) => KNOWN[h.id].label))]
-    return `No agent app is connected. ${listed(names)} ${names.length > 1 ? 'are' : 'is'} on this machine: \`it setup\` connects ${names.length > 1 ? 'them' : 'it'}. ${other}`
+    return `${appsNotConnected(names, 'this machine')} \`it setup\` connects ${names.length > 1 ? 'them' : 'it'}. ${other}`
+  }
+  if (old.length) {
+    const names = old.map((h) => KNOWN[h.id].label)
+    return `No agent app is connected yet: ${listed(names)} ${names.length > 1 ? 'are' : 'is'} too old. Once ${names.length > 1 ? 'one' : 'it'} is updated, \`it setup\` connects it. ${other}`
   }
   const looked = HARNESSES.filter(supported).map((id) => KNOWN[id].label)
-  return `No agent app is connected, because none that It connects to was found on this machine. It looks for ${listed(looked)}: install one, then run \`it setup\` again to connect it. ${other}`
+  return `${noAppFound('this machine')} It connects to ${listed(looked)}. Install one, then run \`it setup\` again. ${other}`
 }
 
 /** Leads a person through setup, network access and pairing their first screen. */
@@ -2491,6 +2499,7 @@ async function settingUpLed(a: Args, begunAlready = false) {
 
     // ---------- the agent apps
     const usable = found.filter((h) => supported(h.id) && h.addon !== 'too_old')
+    const old = found.filter((h) => supported(h.id) && h.addon === 'too_old')
     let wanted: Harness[]
     const choice = await namedChoice(a, found, quiet)
     if (choice) wanted = choice.wanted
@@ -2669,12 +2678,12 @@ async function settingUpLed(a: Args, begunAlready = false) {
       flow.line(`  1. Start it, and leave it running:      ${flow.green(`${it} serve`)}`)
       flow.line(`  2. In another terminal, open its site:  ${flow.green(`${it} site`)}`)
       flow.line()
-      flow.line(on.length ? `Then say this to your agent:  ${flow.green('Give me the It tour.')}` : noAppConnected(usable))
+      flow.line(on.length ? `Then say this to your agent:  ${flow.green('Give me the It tour.')}` : noAppConnected(usable, old))
     } else if (on.length) {
       flow.line(`${flow.bold('It is ready.')} Say this to your agent:`)
       flow.line()
       flow.line(`  ${flow.green('Give me the It tour.')}`)
-    } else flow.line(`${flow.bold('It is ready.')} ${noAppConnected(usable)}`)
+    } else flow.line(`${flow.bold('It is ready.')} ${noAppConnected(usable, old)}`)
     flow.line()
     // The terminal the install script ran in was open before `it` was on its PATH, and a person
     // who types `it` there next is told that there is no such command. One who was told above
@@ -2746,9 +2755,6 @@ async function joinedInstead(a: Args): Promise<boolean> {
     rl.close()
   }
 }
-
-/** Names as a sentence lists them: "A", "A and B", "A, B and C". */
-const listed = (names: readonly string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? ''))
 
 /**
  * The apps that `--only` and `--without` leave as they are, beside the ones they name: each that
