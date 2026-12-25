@@ -42,7 +42,7 @@ describe('the bar on a phone-sized screen', () => {
   })
 
   test('shows it only while It cannot be reached, which is when the line says offline', () => {
-    expect(rule('.grid-meta.online')).toContain('display: none;')
+    expect(rule('.grid-meta.online .grid-meta-live')).toContain('display: none;')
     // The word itself is the desktop's, from the rules every width shares
     expect(sheet).toMatch(/\n\.grid-meta-live::after \{\n {2}content: "offline";/)
   })

@@ -1,7 +1,8 @@
 // On a screen that a finger is used on, Back closes what is open over the view before it leaves the
 // view, one thing for one Back, as it does in a phone's own apps: the composer, the window of the
-// calls, the tray, a menu, a sheet, the finder, a dialog and the agent's box. On a desk, where Escape
-// does that and nobody expects it of the browser's Back, nothing here happens.
+// calls, the tray, a menu, a sheet, the finder, a dialog, the agent's box and the field a name is
+// changed in. On a desk, where Escape does that and nobody expects it of the browser's Back, nothing
+// here happens.
 //
 // The browser says that its Back was pressed only by going back, so while anything is open there is
 // one step in its history over the view's own, at the same address: Back takes that step, and what

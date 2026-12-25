@@ -464,7 +464,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
   const rename = useMutation(api.machines.rename)
   const { act, actNow, refused, forget } = useAct()
   const [name, setName] = useState<string | null>(null)
-  const renaming = useOpener<HTMLButtonElement>(name !== null)
+  const renaming = useOpener<HTMLButtonElement>(name !== null, () => setName(null))
   // What was said of a name goes with its field, and is said of no other, as for a display (settings.tsx)
   const typing = name !== null
   // biome-ignore lint/correctness/useExhaustiveDependencies: each time the field comes or goes

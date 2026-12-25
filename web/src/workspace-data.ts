@@ -7,6 +7,7 @@ import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { appChoiceName, appName } from './appmark'
 import { changeDraft, type FileSaid, giveBack, together } from './attach'
+import { useBack } from './back'
 import { askTwice } from './backend'
 import { api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { orWaits, say, UNDO } from './notifications'
@@ -205,9 +206,10 @@ export function giveName(rename: (args: { key: string; title: string; over?: str
 /**
  * What a field that a name is changed in holds. A name given meanwhile, by the agent or on another
  * screen, takes the field's place while nothing has been typed in it, and what the person typed is
- * never replaced.
+ * never replaced. `giveUp` is what Escape does in it, and Back on a phone does the same (back.ts).
  */
-export function useNameField(title: string): [string, (text: string) => void] {
+export function useNameField(title: string, giveUp: () => void): [string, (text: string) => void] {
+  useBack(true, giveUp)
   const [text, setText] = useState(title)
   const [from, setFrom] = useState(title)
   if (title !== from) {

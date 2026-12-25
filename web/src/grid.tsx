@@ -1110,7 +1110,7 @@ export function Card({
  */
 function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: (byKey: boolean) => void }) {
   const rename = useMutation(api.workspaces.rename)
-  const [name, setName] = useNameField(w.title)
+  const [name, setName] = useNameField(w.title, () => done(false, true))
   const field = useRef<HTMLInputElement>(null)
   const over = useRef(false)
   useLayoutEffect(() => {

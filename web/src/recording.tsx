@@ -339,7 +339,7 @@ export function MediaBar({ page }: { page: string }) {
 export function MediaAllowed({ user, page, title }: { user: string; page: string; title: string }) {
   useMediaChanges()
   const [sure, setSure] = useState(false)
-  const opener = useOpener<HTMLButtonElement>(sure)
+  const opener = useOpener<HTMLButtonElement>(sure, () => setSure(false))
   const grant = grantsOf(user).find((g) => g.page === page)
   const none = !grant || cameraFor(page) !== undefined || microphoneFor(page) !== undefined
   // A question that goes as the page opens the microphone or the camera is over: it would come back by itself once that is stopped, and take the keyboard
