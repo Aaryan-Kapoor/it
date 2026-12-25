@@ -376,8 +376,9 @@
   .card-words {
     padding: 2px 12px 34px;
   }
-  .page-card:hover .card-state,
-  .page-card:focus-within .card-state {
+  /* No tray comes up over a phone's chip, and an archived card's still gives way to its button */
+  .page-card:not(:has(.card-back)):hover .card-state,
+  .page-card:not(:has(.card-back)):focus-within .card-state {
     max-width: calc(100% - 18px);
   }
   /* On a line of its own, it starts where the lines over it do */

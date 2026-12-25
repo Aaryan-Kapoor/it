@@ -183,6 +183,14 @@ describe('the site’s stylesheets', () => {
     expect(rule).not.toMatch(/visibility|display/)
   })
 
+  test('on a phone, the chip of an archived card gives way to its button however the card is touched', () => {
+    const grid = sheets.find((s) => s.file === 'grid.css')!.text
+    const phone = grid.slice(grid.indexOf('@media (max-width: 760px) {'))
+    const wide = [...phone.matchAll(/([^{}]+)\{\s*max-width: calc\(100% - 18px\);\s*\}/g)].flatMap((m) => m[1]!.split(',').map((s) => s.trim()))
+    expect(wide.length).toBeGreaterThan(0)
+    expect(wide.filter((s) => !s.includes(':not(:has(.card-back))'))).toEqual([])
+  })
+
   test('nothing is measured by 100vh, which on a phone is taller than what is in view', () => {
     expect(sheets.filter((s) => /\b100vh\b/.test(s.text)).map((s) => s.file)).toEqual([])
   })
