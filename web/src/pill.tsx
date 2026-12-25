@@ -358,7 +358,8 @@ export function Pill({
       )}
       <div className="pl-dock" data-shape={shape}>
         {takesFiles && att.chooser}
-        {!hinted && holds === 'rest' && needs === 0 && !typed && <PillHint onTry={() => setHolds('composer')} onGone={() => setHinted(true)} />}
+        {/* Not before there is an agent to start, which the note says can be done from here: it is kept for when there is */}
+        {who && !hinted && holds === 'rest' && needs === 0 && !typed && <PillHint onTry={() => setHolds('composer')} onGone={() => setHinted(true)} />}
         <div className="pl" ref={shell} data-shape={shape} data-drop={dropping ? '' : undefined}>
           {holds === 'rest' ? (
             <div className="pl-rest">

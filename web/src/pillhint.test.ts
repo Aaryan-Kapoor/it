@@ -36,8 +36,18 @@ const dialogName = () => {
 const composer = () => host.querySelector('.cp')
 const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === text)
 
+/** A machine that is there and can start an agent. */
+const studio = () => ({
+  id: 'm1',
+  name: 'studio',
+  lastSeenAt: Date.now(),
+  connectorVersion: '0.1.46',
+  harnesses: [{ id: 'codex', version: '0.167.0', addon: 'connected' }],
+  wanted: ['codex'],
+  starts: ['codex'],
+})
 /** The pill as Pages draws it, with What's new beside it as the app draws it. */
-async function shown() {
+async function shown(machines: unknown[] = [studio()]) {
   const { Pill } = await import('./pill')
   const { useWhatsNew, WhatsNew } = await import('./whatsnew')
   function Pages() {
@@ -45,7 +55,7 @@ async function shown() {
     return createElement(
       Fragment,
       null,
-      createElement(Pill, { machines: [], screens: [], now: Date.now(), onStarted: () => {} }),
+      createElement(Pill, { machines: machines as never, screens: [], now: Date.now(), onStarted: () => {} }),
       news ? createElement(WhatsNew, { onClose: closeNews }) : null,
     )
   }
@@ -81,6 +91,18 @@ describe('the pill’s first word', () => {
     await gone()
     await shown()
     expect(hint()).toBeNull()
+  })
+
+  test('is not drawn while there is no agent app to start, nor taken for seen, and comes once there is one', async () => {
+    for (const machines of [[], [{ ...studio(), wanted: [] }], [{ ...studio(), harnesses: [], wanted: [] }]]) {
+      await shown(machines)
+      expect(hint()).toBeNull()
+      expect(host.querySelector('.pl-words')).not.toBeNull()
+      expect(localStorage.getItem('it.pillHint')).toBeNull()
+      await gone()
+    }
+    await shown()
+    expect(hint()?.textContent).toContain('Start an agent from here')
   })
 
   test('opens the composer with Try it, and is not drawn again once it is closed', async () => {
