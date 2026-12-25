@@ -21,6 +21,18 @@ function rule(selector: string): string | null {
   return at === -1 ? null : block.slice(at, block.indexOf('}', at))
 }
 
+test('on a window too narrow for the search on the bar’s one row, the room under the search is the search’s own, and not the bar’s over a section that has none', () => {
+  const from = sheet.indexOf('@media (max-width: 1100px) {')
+  const block = sheet.slice(from, sheet.indexOf('\n}\n', from))
+  const of = (selector: string) => block.slice(block.indexOf(`\n  ${selector} {`), block.indexOf('}', block.indexOf(`\n  ${selector} {`)))
+  expect(of('.grid-header')).toContain('height: auto;')
+  expect(of('.grid-header')).not.toContain('padding')
+  expect(of('.grid-search-wrap')).toContain('margin-bottom: 10px;')
+  // On a phone the tabs are the last row where there is no search, and have that room under them
+  expect(rule('.grid-header')).toContain('padding-bottom: 10px;')
+  expect(rule('.grid-search-wrap')).toContain('margin-bottom: 0;')
+})
+
 describe('the bar on a phone-sized screen', () => {
   test('keeps the line that says how things stand, beside the name, where the desktop has it on its one row', () => {
     const meta = rule('.grid-meta')

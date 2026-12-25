@@ -15,7 +15,7 @@ import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
-import { ago, api, displayKey, type Id, navigate, refusal, useBackendTakes } from './lib'
+import { ago, api, displayKey, type Id, navigate, refusal, Titled, useBackendTakes, useTitle } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { useMenu } from './menu'
@@ -112,7 +112,8 @@ class NoSuchBoundary extends Component<{ children: ReactNode }, { gone: boolean 
     if (!this.state.gone) return this.props.children
     return (
       <main className="empty" role="alert">
-        <h2>No such {NOUN.one}</h2>
+        <Titled name={`No such ${NOUN.one}`} />
+        <h1>No such {NOUN.one}</h1>
         <p className="muted">It may have been removed to make room for a new one, since It keeps five hundred workspaces, or the address is wrong.</p>
         <button type="button" className="primary" onClick={() => navigate('/')}>
           Back to your {NOUN.many}
@@ -132,7 +133,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const doings = w?.doings ?? []
   const typing = useTyping(user, wkey, w?.messages)
   const controls = useControls(user)
-  // The name its card has, for the bar while the workspace itself is asked for
+  // The name its card has, for the bar and the browser's tab while the workspace itself is asked for
   const listed = useQuery(api.workspaces.list, w ? 'skip' : {}) as { key: string; title: string }[] | undefined
   const phone = usePhone()
   const takesLock = useBackendTakes(TAKES.displayLock)
@@ -209,12 +210,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const seatBox = useRef<HTMLElement>(null)
   const seatHeld = useStill(seatBox, null, seatEdges)
 
-  useEffect(() => {
-    if (w) document.title = `${w.title} · It`
-    return () => {
-      document.title = 'It'
-    }
-  }, [w])
+  useTitle(w ? w.title : listed?.find((x) => x.key === wkey)?.title)
 
   // ══ The change ══
   const ready = useCallback(() => faceBox.current?.querySelector('iframe[data-shown="true"], .mount-note[role="alert"]') != null, [])

@@ -335,7 +335,7 @@ describe('the Machines page', () => {
     machines = [machine(), machine({ id: 'm2', name: 'tower', runsIt: false, lastSeenAt: NOW - 4 * 60_000 })]
     await shown()
     const head = host.querySelector('.list-view > .list-head') as HTMLElement
-    expect(head.querySelector('h2')!.textContent).toBe('Machines')
+    expect(head.querySelector('h1')!.textContent).toBe('Machines')
     expect(head.querySelector('button.primary')!.textContent).toBe('Add a machine')
     expect(host.querySelector('.list-view')!.firstElementChild).toBe(head)
     expect(host.textContent).toContain('Last seen 4 min ago')

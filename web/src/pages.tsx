@@ -11,9 +11,10 @@ import { OthersNeed } from './calls'
 import { useAsk } from './dialog'
 import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
+import { Go } from './go'
 import { Card as GridCard } from './grid'
 import { found, type PageCardRow, pageCards, SORTS, type Sort, sorted, stepFrom, type WorkspaceCardRow } from './grid-data'
-import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
+import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, useBackendTakes, useNow, useTitle } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { useAway } from './menu'
@@ -540,16 +541,9 @@ export function BarWay({ stays = false }: { stays?: boolean }) {
       <button type="button" className="back-btn" aria-label={`Back to your ${NOUN.many}`} title="Back (esc)" onClick={() => navigate('/')}>
         <IconBack />
       </button>
-      <a
-        className="page-nav-mark"
-        href="/"
-        onClick={(e) => {
-          e.preventDefault()
-          navigate('/')
-        }}
-      >
+      <Go className="page-nav-mark" href="/">
         <Mark />
-      </a>
+      </Go>
     </>
   )
 }
@@ -660,12 +654,8 @@ export function PageView({
   const unreachable = useUnreachable()
   const progress = page ? progressFor(recent, unreachable ? undefined : work, now, (page as { listening?: Listening }).listening) : null
   const progressSaid = progress ? JSON.stringify(progress) : null
-  useEffect(() => {
-    if (page) document.title = `${page.title} · It`
-    return () => {
-      document.title = 'It'
-    }
-  }, [page])
+  // The browser's tab is named as the bar is, by the name the grid has until It has said what the page is
+  useTitle(page ? page.title : listed?.find((p) => p.slug === slug)?.title)
   // A display locked to this page keeps to it: there is no way back from it while it is locked
   const lockedHere = display?.lockedTo?.slug === slug
   // A workspace's agent is typed to and stopped from the owner's own browsers alone: above a page

@@ -447,7 +447,8 @@ body.is-grabbing-scrollbar {
   font-size: var(--t-base);
   cursor: pointer;
 }
-.menu-list button:hover {
+.menu-list button:hover,
+.menu-list button[aria-current="page"] {
   background: var(--panel-2);
 }
 
@@ -1452,9 +1453,10 @@ input[role="switch"]:disabled {
   color: var(--fg);
 }
 
-/* The segment that is chosen, and the section that is open */
+/* The segment that is chosen, and the section that is open, which is More where that is Settings */
 .grid-chip--active,
-.grid-chip[aria-current="page"] {
+.grid-chip[aria-current="page"],
+.grid-icon-btn[aria-current="page"] {
   color: var(--fg);
   font-weight: 600;
   background: var(--seg-on);
@@ -3138,6 +3140,10 @@ input.card-title::selection {
 .need-others span {
   margin-left: -3px;
 }
+/* In the site's bar it stands a little apart from the buttons after it */
+.grid-actions .need-others {
+  margin-right: 8px;
+}
 /* On a phone it is the dot and the number */
 @media (max-width: 720px) {
   .need-others span {
@@ -4023,7 +4029,7 @@ iframe.page-frame.is-loaded {
   gap: 12px;
   min-height: 36px;
 }
-.list-head h2 {
+.list-head h1 {
   font-size: 24px;
   font-weight: 600;
   letter-spacing: -0.026em;
@@ -4035,8 +4041,8 @@ iframe.page-frame.is-loaded {
   flex-direction: column;
   gap: 10px;
 }
-/* A group's name, over the panel it names */
-.list-view h3 {
+/* A group's name, over the panel it names. A dialog opened from here is drawn in here too, and its title has a look of its own */
+.list-view h2:where(:not(.modal-title)) {
   font-size: var(--t-base);
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -4083,7 +4089,7 @@ section.panel {
   padding: 14px 18px;
   min-height: 60px;
 }
-.list-view .panel-head h3 {
+.panel-head h2 {
   padding: 0;
   margin-right: 2px;
   font-size: var(--t-md);
@@ -5012,7 +5018,7 @@ form.row-main {
   padding: clamp(56px, 16vh, 140px) 20px;
   text-align: center;
 }
-.empty h2 {
+.empty :is(h1, h2) {
   font-size: var(--t-xl);
   font-weight: 600;
   letter-spacing: -0.024em;
@@ -6421,15 +6427,17 @@ fieldset.media-bar {
     flex-wrap: wrap;
     row-gap: 0;
     height: auto;
-    padding-bottom: 10px;
   }
-  .grid-brand {
+  /* Each row over it is as high as the bar is on a wider window, so that where there is no search, as over Machines, the bar is as it is there */
+  .grid-brand,
+  .grid-end {
     min-height: calc(var(--header-h) - 1px);
   }
   .grid-search-wrap {
     order: 1;
     flex: none;
     width: 100%;
+    margin-bottom: 10px;
   }
 }
 
@@ -6437,6 +6445,16 @@ fieldset.media-bar {
   :root {
     --gutter: max(24px, var(--edge));
     --card-min: 215px;
+  }
+  /* The site's bar, which holds more than a page's, has room for the dot and the number alone sooner */
+  .grid-actions .need-others span {
+    display: none;
+  }
+}
+/* And while it is there, that all is well goes unsaid sooner than on a phone, so that the bar keeps to its one row */
+@media (max-width: 640px) {
+  .grid-end:has(.need-others) .grid-meta.online {
+    display: none;
   }
 }
 
@@ -6507,7 +6525,7 @@ fieldset.media-bar {
     padding-top: 20px;
     gap: 26px;
   }
-  .list-head h2 {
+  .list-head h1 {
     font-size: 22px;
   }
   .toast-stack {
@@ -6607,7 +6625,7 @@ fieldset.media-bar {
     padding: 0 16px 16px;
   }
   /* A machine's name with Rename and Revoke on its line, and how it stands under them */
-  .panel-head h3,
+  .panel-head h2,
   .panel-head > form {
     order: 0;
     flex: 1 1 auto;
@@ -6672,6 +6690,7 @@ fieldset.media-bar {
     grid-template-columns: minmax(0, 1fr) auto;
     gap: 8px;
     padding-top: calc(8px + env(safe-area-inset-top, 0px));
+    padding-bottom: 10px;
   }
   .grid-brand,
   .grid-end {
@@ -6693,6 +6712,7 @@ fieldset.media-bar {
   .grid-search-wrap {
     grid-column: 1 / -1;
     grid-row: 3;
+    margin-bottom: 0;
   }
   /* A phone has no room for how things stand while all is well, but is told, beside the name,
      when It cannot be reached, as a desktop is */
@@ -7161,6 +7181,7 @@ fieldset.media-bar {
   }
   .pair-way[aria-selected="true"],
   .grid-chip[aria-current],
+  .grid-icon-btn[aria-current],
   .grid-chip--active {
     border: 2px solid CanvasText;
   }

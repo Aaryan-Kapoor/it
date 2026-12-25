@@ -513,6 +513,24 @@ export function navigate(path: string, replace = false, state: unknown = null): 
   for (const fn of listeners) fn()
 }
 export const usePath = () => useSyncExternalStore(subscribe, () => location.pathname)
+/**
+ * Names the browser's tab for what is open in it, as "Machines · It", for as long as it is open.
+ * Without a name the tab is left as it is, which is "It" where nothing else names it.
+ */
+export function useTitle(name: string | null | undefined): void {
+  useEffect(() => {
+    if (!name) return
+    document.title = `${name} · It`
+    return () => {
+      document.title = 'It'
+    }
+  }, [name])
+}
+/** The same, for a view that is drawn by no function of its own. */
+export function Titled({ name }: { name: string }): null {
+  useTitle(name)
+  return null
+}
 
 const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '')
 /** The keys that open the finder, as this system writes them. Named here, where nothing is waited for: menus work out their own keys from it as they are loaded. */
