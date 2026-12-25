@@ -1284,14 +1284,6 @@ export const TUCK_MS = 15_000
 /** How many of the last things sent to a page's agent its box keeps showing. */
 const SENT_MOST = 5
 
-/**
- * What passes between a person at a page and the page's agent that needs nothing of the page
- * itself: the line the agent last said above the page, and a box to type to it in. The box is
- * a second way to the agent, beside what the page has for it, and what is typed in it goes as
- * anything done on the page goes: to the conversation the page belongs to, kept until it is
- * taken. So that someone at a display does not have to go to the agent's own window to say a
- * word, or to read one.
- */
 /** Where something typed above a page has got to, from its action's record: what a workspace says of each of its own messages (`fateOf` in convex/workspaces.ts). */
 function fateOf(x: { delivery: string; route: string | null; parked: boolean; heldBack: unknown }): MessageFate {
   if (x.delivery === 'leased') return 'claimed'
@@ -1314,6 +1306,14 @@ function Thread({ typed, children }: { typed: Said[]; children: ReactNode }) {
 /** Said where a file is dropped or pasted on the box above a page. */
 const NO_FILES = 'A file cannot go with what you type here. Start something new on Pages to send one with it.'
 
+/**
+ * What passes between a person at a page and the page's agent that needs nothing of the page
+ * itself: the line the agent last said above the page, and a box to type to it in. The box is
+ * a second way to the agent, beside what the page has for it, and what is typed in it goes as
+ * anything done on the page goes: to the conversation the page belongs to, kept until it is
+ * taken. So that someone at a display does not have to go to the agent's own window to say a
+ * word, or to read one.
+ */
 function Talk({
   user,
   artifactId,

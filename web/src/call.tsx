@@ -9,7 +9,8 @@
 // after another, it also takes from the small page that an arrow or Escape was pressed in it and
 // left alone, while the keyboard is in its frame, and does with the key what it does with its
 // own. A mail, phone or messages link in it, and an address its script asks for, is opened as one in
-// a page is. Nothing else is taken from it: it keeps nothing, opens no device and hosts no player.
+// a page is, and what its script failed with is said to the person. Nothing else is taken from it: it
+// keeps nothing, opens no device and hosts no player.
 //
 // A call with no small page is its sentence alone, and ends when the person opens its page in a
 // browser of their own (`useSeen`).
