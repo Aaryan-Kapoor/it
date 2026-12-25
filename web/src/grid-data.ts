@@ -446,6 +446,13 @@ export function found(c: Sought, typed: string): boolean {
     .every((word) => said.includes(word) || word === c.id)
 }
 
+/** How near one that was found is to what was typed: 0 where that is the whole of its name or its id, 1 where its name begins with it, and 2 for any other. */
+export function nearness(c: Pick<Sought, 'id' | 'title'>, typed: string): 0 | 1 | 2 {
+  const words = typed.trim().toLowerCase().replace(/\s+/g, ' ')
+  const title = c.title.trim().toLowerCase().replace(/\s+/g, ' ')
+  return words !== '' && (title === words || c.id.toLowerCase() === words) ? 0 : title.startsWith(words) ? 1 : 2
+}
+
 // ---------- the order ----------
 
 export type Sort = 'newest' | 'oldest' | 'az' | 'za'
