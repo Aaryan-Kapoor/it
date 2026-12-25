@@ -808,14 +808,16 @@
     inset 0 0 0 1.5px color-mix(in srgb, var(--danger) 60%, var(--line));
 }
 
-/* Open. It ends under the bar however short the window is. A keyboard that lies over the window lifts it, and leaves it less room */
+/* Open. It ends under the bar, and under a notice there, however short the window is: it is measured by what it is laid in. A keyboard that lies over the window lifts it, and leaves it less room */
 .ws-seat--open {
   bottom: max(16px, env(safe-area-inset-bottom, 0px), calc(8px + var(--kb, 0px)));
+  max-height: calc(100% - 32px - var(--kb, 0px));
 }
 .ws-panel {
   position: relative;
   width: 408px;
-  max-height: min(680px, calc(100dvh - var(--bar-h, var(--nav-h)) - 32px - var(--kb, 0px)));
+  min-height: 0;
+  max-height: 680px;
   display: flex;
   flex-direction: column;
   border-radius: 20px;
@@ -1571,6 +1573,7 @@
     left: 0;
     right: 0;
     bottom: var(--kb, 0px);
+    max-height: calc(100% - 8px - var(--kb, 0px));
     align-items: stretch;
   }
   .ws-panel {
@@ -1579,7 +1582,7 @@
        stays in view, and what does not fit is cut off at the sheet's top */
     justify-content: flex-end;
     overflow: hidden;
-    max-height: min(78dvh, calc(100dvh - var(--bar-h, var(--nav-h)) - 8px - var(--kb, 0px)));
+    max-height: 78dvh;
     border-radius: 22px 22px 0 0;
     /* A keyboard under it has the home bar's place */
     padding: 0 var(--edge) max(0px, calc(env(safe-area-inset-bottom, 0px) - var(--kb, 0px)));
