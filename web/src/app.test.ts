@@ -1732,11 +1732,16 @@ describe('the owner, where It has workspaces', () => {
       await again()
       expect(said()!.querySelector('span')!.textContent).toBe('This page is archived.')
       asked.length = 0
+      said()!.querySelector('button')!.focus()
       await act(async () => {
         said()!.querySelector('button')!.click()
         await tick()
       })
       expect(asked.filter((a) => a.what === 'workspaces:unarchive').map((a) => a.args.key)).toEqual([KEY])
+      // Brought back, it goes with its button, and the keyboard goes to the workspace's name
+      watched['workspaces:get'] = open()
+      await again()
+      expect([said(), document.activeElement?.className]).toEqual([null, 'ws-title-btn'])
     })
 
     test('is drawn in the one box from before It has said what it is, which its seat is laid in, whatever comes to stand over it', async () => {

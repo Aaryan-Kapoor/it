@@ -1040,7 +1040,18 @@ describe('the search', () => {
     expect(host.querySelector('.grid-empty-line')!.textContent).toBe('Nothing in this filter matches “lisbon”')
     const buttons = [...host.querySelectorAll<HTMLButtonElement>('.grid-empty button')]
     expect(buttons.map((b) => b.textContent)).toEqual(['Clear search', 'Search all pages'])
+    // Each goes as it is pressed, and the keyboard goes back to the search over the grid
+    const search = document.body.appendChild(document.createElement('input'))
+    search.className = 'grid-search'
+    buttons[0]!.focus()
+    await click(buttons[0]!)
+    expect([queries.splice(0), document.activeElement === search]).toEqual([[''], true])
+    query = 'lisbon'
+    await draw()
+    buttons[1]!.focus()
     await click(buttons[1]!)
+    expect(document.activeElement).toBe(search)
+    search.remove()
     // The words stay, and are looked for in every page
     expect(queries).toEqual([])
     expect(filter('All').getAttribute('aria-pressed')).toBe('true')

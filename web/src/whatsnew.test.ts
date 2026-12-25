@@ -83,3 +83,19 @@ test('a screen is told only what is new for it, and not of the pill or of answer
   await bar(false)
   expect(titles()).toEqual(['1 of 3: A new look', '2 of 3: Smoother scrolling', '3 of 3: More reliable clicks'])
 })
+
+test('gone back to the first thing with the keys, which has no Back, the keyboard is on Next, and the arrows go on from there', async () => {
+  await bar()
+  const first = document.querySelector('.wn-line')!.textContent
+  const press = (what: string) => {
+    const button = document.querySelector<HTMLButtonElement>(what)!
+    button.focus()
+    return act(async () => button.click())
+  }
+  await press('.wn-next')
+  await press('.wn-back')
+  expect([document.querySelector('.wn-line')!.textContent, document.querySelector('.wn-back')]).toEqual([first, null])
+  expect(document.activeElement).toBe(document.querySelector('.wn-next'))
+  await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })))
+  expect(document.querySelector('.wn-line')!.textContent).not.toBe(first)
+})

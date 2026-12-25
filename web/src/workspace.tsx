@@ -11,6 +11,7 @@ import { useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Aloud, ChangedAloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark, appName } from './appmark'
+import { handsOn } from './asked'
 import { changeDraft, draftOf, FilesSent, together } from './attach'
 import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
@@ -593,7 +594,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
         <p ref={noticesEdge} className="notice" role="status">
           <span>This {NOUN.one} is archived.</span>
           {allowed.archive && (
-            <button type="button" onClick={menu.onUnarchive}>
+            <button ref={nameNext} type="button" onClick={menu.onUnarchive}>
               Bring back
             </button>
           )}
@@ -695,6 +696,9 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     </main>
   )
 }
+
+/** Brought back, a workspace is archived no more, and the notice that said so goes with the keyboard on its button: it goes to the workspace's name. */
+const nameNext = (el: HTMLElement | null) => handsOn(el, () => document.querySelector<HTMLElement>('.ws-title-btn'))
 
 /** What is said of a stop that has not reached It yet, as a page's bar says it, short enough for the closed seat's one line. */
 const STOP_SENDING = 'Sending the stop. Keep this tab open'

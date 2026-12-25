@@ -2,7 +2,19 @@
 
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, type MessageFate, NOUN, QUOTA, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { type ConvexReactClient, useConvex, useMutation, useQuery } from 'convex/react'
-import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  Component,
+  type CSSProperties,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { Aloud, ChangedAloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark } from './appmark'
 import { draftOf, dropDrafts, NotSent, pastedFiles, type SentFrom, together, tooLongSaid, useDraft, useDropped } from './attach'
@@ -354,16 +366,34 @@ export function NoneFound({
   children?: ReactNode
 }) {
   const typed = query.trim()
+  // The button goes with what it does, and the keyboard goes back to the search, where the person was typing. Not for a finger, for which a phone would bring its keyboard up
+  const toSearch = (e: ReactMouseEvent) => {
+    if ((e.nativeEvent as PointerEvent).pointerType !== 'touch') document.querySelector<HTMLElement>('.grid-search')?.focus()
+  }
   return (
     <li className="grid-empty">
       <p className="grid-empty-line">{noneSaid(query, filtered)}</p>
       {typed && (
         <span className="grid-empty-acts">
-          <button type="button" className="grid-empty-reset" onClick={onClear}>
+          <button
+            type="button"
+            className="grid-empty-reset"
+            onClick={(e) => {
+              toSearch(e)
+              onClear()
+            }}
+          >
             Clear search
           </button>
           {filtered ? (
-            <button type="button" className="grid-empty-reset" onClick={onAll}>
+            <button
+              type="button"
+              className="grid-empty-reset"
+              onClick={(e) => {
+                toSearch(e)
+                onAll()
+              }}
+            >
               {`Search all ${NOUN.many}`}
             </button>
           ) : (
