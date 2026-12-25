@@ -486,7 +486,8 @@ export function carried(doc: Document, keyboard = false): Carry {
       dialogs.push([wayTo(el), modal])
     }
   if (dialogs.length) carry.dialogs = dialogs
-  for (const el of doc.querySelectorAll<HTMLElement>('body *')) {
+  // The body too: where the document itself cuts or scrolls what does not fit, it is a box that scrolls as any other is
+  for (const el of doc.querySelectorAll<HTMLElement>('body, body *')) {
     if (carry.scrolls.length >= CARRIED_MOST) break
     if (el.scrollTop > 0 || el.scrollLeft > 0) carry.scrolls.push([wayTo(el), el.localName, el.scrollLeft, el.scrollTop])
   }
