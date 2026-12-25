@@ -5,12 +5,12 @@ name: It
 # nothing here needs an account anywhere, so a pull request from a fork runs
 # exactly what a branch of this repository runs.
 on:
-  # On every pull request and push to master, by hand, and every night on
-  # master, so that a change from outside the repository (a runner's image, a
-  # browser, a dependency, the newest Claude Code) shows itself without a commit.
+  # On every pull request, by hand, and every night on master, so that a change
+  # from outside the repository (a runner's image, a browser, a dependency, the
+  # newest Claude Code) shows itself without a commit. A push to master calls it
+  # (master.yml), unless a pull request has passed with the very same files.
   pull_request:
-  push:
-    branches: [master]
+  workflow_call:
   workflow_dispatch:
   schedule:
     - cron: '7 4 * * *'
@@ -584,3 +584,26 @@ jobs:
             passed=$((passed + 1))
           done
           [ "$passed" -eq "$WAITED_FOR" ] || { echo "::error::there are results for $passed of the $WAITED_FOR jobs this one waits for"; exit 1; }
+      # For the push to master that follows (master.yml): a merge that gives master these very
+      # files is not tested again. The note is named for the git tree that the jobs above were
+      # run on, and says nothing else. Not being able to leave one fails nothing: master is
+      # then tested as a whole.
+      - name: Say which files passed
+        id: files
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          echo "$tree" > passed
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: steps.files.outputs.tree != ''
+        continue-on-error: true
+        with:
+          name: passed-${{ steps.files.outputs.tree }}
+          path: ${{ runner.temp }}/passed
+          retention-days: 7
+          overwrite: true
