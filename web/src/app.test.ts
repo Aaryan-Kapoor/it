@@ -2469,6 +2469,25 @@ describe('the owner, where It has workspaces', () => {
       expect(host.querySelector('.ws-copy')!.textContent).toBe('>pushd "C:\\trips"\ncodex Copy')
     })
 
+    test('names the home folder of the machine’s person in that command to the person alone, and on a paired screen writes ~ for it', async () => {
+      sized()
+      const failed = { ...open().facts, bound: false, heard: false, ended: { at: Date.now(), outcome: 'failed', failure: 'exited' } }
+      const workspace = {
+        ...open({ face: null, facts: failed, harness: 'codex', status: 'failed', failure: 'exited', folderPath: '/home/sam/My trips' }),
+        machine: { id: 'm1', name: 'studio', system: 'linux' },
+        bound: false,
+      }
+      watched['workspaces:get'] = workspace
+      cookie = CODES.screencode0000000002!
+      await start(`/w/${KEY}`)
+      expect(host.querySelector('.ws-copy')!.textContent).toBe("$cd ~/'My trips' && codex Copy")
+      expect(host.innerHTML).not.toContain('/home/sam')
+      await act(async () => root.unmount())
+      cookie = CODES.ownercode00000000001!
+      await start(`/w/${KEY}`)
+      expect(host.querySelector('.ws-copy')!.textContent).toBe("$cd '/home/sam/My trips' && codex Copy")
+    })
+
     test('stopped before its agent began, is started again by typing to it, with what is typed added, and by Try again', async () => {
       sized()
       const studio = {
