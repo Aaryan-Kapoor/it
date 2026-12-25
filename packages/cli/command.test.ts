@@ -83,7 +83,8 @@ beforeAll(async () => {
     logLevel: 'silent',
   })
 })
-afterAll(() => rmSync(scratch, { recursive: true, force: true }))
+// Windows keeps a program's files for a moment after it has ended, so a folder it will not let go of is tried again
+afterAll(() => rmSync(scratch, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
 
 /**
  * What each system's own command says of a service that is running, when it is asked how the
