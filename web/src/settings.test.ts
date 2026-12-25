@@ -165,7 +165,7 @@ describe('what each kind of session is offered', () => {
       forget.focus()
       forget.click()
     })
-    expect(question()).toMatch(/^Forget “Kitchen TV”\? It is signed out/)
+    expect(question()).toMatch(/^Forget “Kitchen TV”\? Its browser is signed out, and has to be paired again/)
     expect([...document.querySelectorAll('.modal-panel.asking .modal-actions button')].map((b) => b.textContent)).toEqual(['Forget', 'Cancel'])
     await answer(true)
     expect(question()).toBeNull()
@@ -588,7 +588,7 @@ describe('notifications that this browser blocks for It', () => {
     )
     pushAnswer = 'Could not turn on notifications'
     await act(async () => notify().click())
-    expect(host.querySelector('[role="alert"]')!.textContent).toBe('Could not turn on notifications.')
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe('Notifications could not be turned on. Try again in a moment.')
     // In the row of the switch that was pressed, and not under the whole group
     expect(host.querySelector('[role="alert"]')!.closest('li')).toBe(notify().closest('li'))
   })
@@ -975,7 +975,7 @@ describe('downloading the records', () => {
     await pass(30_000)
     expect([status(), host.querySelector('[role="alert"]')!.textContent, button('Download the records')!.ariaDisabled]).toEqual([
       null,
-      'It did not answer, so the download did not start. Try again shortly.',
+      'It did not answer, so the download did not start. Try again in a moment.',
       null,
     ])
   })

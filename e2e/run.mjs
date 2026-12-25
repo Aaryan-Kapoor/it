@@ -5883,7 +5883,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   if (!delivered) throw new Error('no click reached the conversation that made the page, so there is nothing for its add-on to acknowledge')
   await mod.ack(delivered.clicks.map((c) => c.id))
   const acknowledged = Date.now()
-  check('once the add-on has it, the site says so', await until(() => page.locator('.status', { hasText: 'Your agent has it' }).isVisible()))
+  check('once the add-on has it, the site says so', await until(() => page.locator('.status', { hasText: 'Claude Code has it' }).isVisible()))
   // Both conversations have asked twice more since then, and been answered
   await firstAsks.askedSince(acknowledged)
   await otherAsks.askedSince(acknowledged)
@@ -8159,7 +8159,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     writeFileSync(fromTheSeat, `no museums ${PRIVATE_MARK}`)
     if (canType) {
       // With a file, attached in the seat's own box
-      await attach(onPages.locator('.ws-seat .ws-tool[aria-label="Attach files or pictures"]').first(), fromTheSeat).catch(() => {})
+      await attach(onPages.locator('.ws-seat .ws-tool[aria-label="Attach files"]').first(), fromTheSeat).catch(() => {})
       await typeHere.fill(marked('Make it shorter'))
       await typeHere.press('Enter')
     }

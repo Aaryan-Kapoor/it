@@ -189,7 +189,7 @@ describe('the paired browsers on the Displays page', () => {
     )
     // One that is displays is named by them
     await press(button('End', rows()[1]))
-    expect(asked.at(-1)).toMatch(/^End “Kitchen TV, Safari on iPad”\? It is signed out at once/)
+    expect(asked.at(-1)).toMatch(/^End “Kitchen TV, Safari on iPad”\? That browser is signed out, and has to be paired again/)
     await press(button('End all others'))
     expect(asked[2]).toBe(
       'End all others? The 2 paired browsers besides this one are signed out at once, and each has to be paired again before it can be used. 2 machines that came from them are ended with them. This browser came from one of them, and stays paired.',

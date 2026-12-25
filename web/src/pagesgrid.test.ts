@@ -452,7 +452,7 @@ describe('the cards', () => {
       'Pin Pull request 557',
       'Archive Pull request 557',
     ])
-    expect(more('Pull request 557').getAttribute('aria-label')).toBe('Actions for Pull request 557')
+    expect(more('Pull request 557').getAttribute('aria-label')).toBe('More for Pull request 557')
     // Its picture's name says it to whoever cannot see the edge
     expect(card('Pull request 557').getAttribute('aria-label')).toBe(`Pull request 557, Needs you, ${CALL.sentence}`)
     // Cut to the picture's width, it is told whole to a pointer that rests on the card, as its name is
@@ -553,7 +553,7 @@ describe('a card’s tray', () => {
     ])
     const button = more('Outage note to customers')
     expect([button.getAttribute('aria-label'), button.getAttribute('aria-expanded'), button.getAttribute('aria-controls')]).toEqual([
-      'Actions for Outage note to customers',
+      'More for Outage note to customers',
       'false',
       item('Outage note to customers').querySelector('.card-actions')!.id,
     ])

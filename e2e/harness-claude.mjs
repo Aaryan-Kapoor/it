@@ -212,7 +212,7 @@ try {
   check('and Claude was given the click with that tool’s result', /sent this just after someone used it|approve/i.test(texts(mark)), texts(mark))
   await sleep(4000)
   check('with no extra turn started for it', results_().length === 3, `results: ${results_().length}`)
-  check('the site shows that the agent has it', await one.page.locator('.status', { hasText: 'Your agent has it' }).isVisible())
+  check('the site shows that the agent has it', await one.page.locator('.status', { hasText: 'Claude Code has it' }).isVisible())
   // The add-on told the connector which click started a turn and which joined one, and that is what is counted
   check(
     'and the click that joined a running turn as heard at once',

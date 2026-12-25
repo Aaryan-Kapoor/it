@@ -2280,10 +2280,12 @@ function useStatusSaid({
           : last.outcome === 'unknown'
             ? `${agent ?? 'Your agent'} got it; whether it finished is not known`
             : `${agent ?? 'Your agent'} has it`
+    // Said in the one sentence where that is about the agent already, and not with its name a second time
+    const goesOn = last.outcome === null || last.outcome === 'running'
     const alsoSaid =
       failedToo === 0 || last.outcome === 'failed'
         ? ''
-        : `. ${agent ?? 'Your agent'} could not do ${failedToo === 1 ? 'something else done here just before' : `${failedToo} other things done here just before`}`
+        : `${goesOn ? ', and' : `. ${agent ?? 'Your agent'}`} could not do ${failedToo === 1 ? 'something else done here just before' : `${failedToo} other things done here just before`}`
     return (
       <span className="status" data-tone={last.outcome === 'failed' || failedToo > 0 ? 'bad' : last.outcome === 'unknown' ? 'wait' : 'ok'}>
         {said}
@@ -2349,7 +2351,7 @@ function useStatusSaid({
           ? `${app}’s hooks need approval. A conversation that is open there still gets what you do. ${CODEX_TRUST}. ${NOTHING_IN_T3}`
           : `${app}’s add-on needs approval. ${readiness.harness === 'codex' ? `${CODEX_TRUST}. ${NOTHING_IN_T3}` : 'Open the app to review it'}`
         : readiness.state === 'disabled'
-          ? `It’s add-on is turned off in ${app} on ${machine ?? 'its machine'}, so ${app} does not get this by itself. Turn it back on under Machines${yours}`
+          ? `It’s add-on is turned off in ${agent ?? 'its agent app'} on ${machine ?? 'its machine'}, so this does not reach its conversation by itself. Turn it back on under Machines${yours}`
           : readiness.state === 'connecting'
             ? `${app} is still connecting on ${machine ?? 'its machine'}. Check Machines${yours && `${yours},`} if it does not finish`
             : readiness.state === 'too_old'
@@ -2477,7 +2479,7 @@ function useStatusSaid({
                 ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. It reopens ${agent ?? 'its agent'}’s conversation for this, as it does for what you type`
                 : // The person turned Auto-wake off for this app on that machine: said as that, and not as a fault of the add-on
                   slow && wakes && !wakes.on
-                  ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. Auto-wake is off for ${agent ?? 'its agent app'} on ${machine ?? 'its machine'}, so this waits until its conversation is open. ${mayWake ? 'You can turn Auto-wake on' : 'It can be turned on'} under Machines${yours}`
+                  ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. Auto-wake is off for ${agent ?? 'its agent app'} on ${machine ?? 'its machine'}, so this waits until its conversation is open. ${mayWake ? 'You can turn Auto-wake on' : 'Auto-wake can be turned on'} under Machines${yours}`
                   : slow && !wakes?.on
                     ? `Sent. ${agent ?? 'Your agent'} is not listening${waiting > 1 ? ` (${waiting})` : ''}. Open its conversation and check the add-on under Machines${yours}`
                     : `Sent. Waiting for ${agent ?? 'your agent'}${waiting > 1 ? ` (${waiting})` : ''}`}

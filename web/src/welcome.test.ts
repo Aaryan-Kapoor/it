@@ -145,7 +145,7 @@ describe('the way into the tour, for someone with no pages', () => {
     expect(host.textContent).toContain('off or paused')
     expect(await said({ harnesses: [{ id: 'codex', addon: 'needs_approval' }] })).toBe('It is ready to show pages')
     expect(host.textContent).toContain('needs add-on approval')
-    expect(host.textContent).toContain('can still receive queued clicks')
+    expect(host.textContent).toContain('A conversation that is open in Codex still gets what you do.')
     // What to do, as a person who runs Codex in a terminal does it, and with no app to look for
     expect(host.textContent).toContain('Codex needs add-on approval. Start Codex again, and choose “Trust all and continue” when it asks to review hooks.')
     expect(host.textContent).not.toContain('Open the app')
@@ -154,7 +154,7 @@ describe('the way into the tour, for someone with no pages', () => {
     const t3 =
       'Start Codex again, and choose "Trust all and continue" when it says the hooks need review. In T3 Code, Codex never asks this, and nothing needs approving there: what you do on a page reaches its threads through T3 Code.'
     await said({ harnesses: [{ id: 'codex', addon: 'needs_approval', detail: t3 }] })
-    expect(host.textContent).toContain('open conversation. In T3 Code, Codex never asks this, and nothing needs approving there.')
+    expect(host.textContent).toContain('open in Codex still gets what you do. In T3 Code, Codex never asks this, and nothing needs approving there.')
   })
 
   test('disconnecting an app takes precedence over its last connected inventory report', async () => {

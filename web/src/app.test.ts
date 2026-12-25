@@ -2045,7 +2045,7 @@ describe('the owner, where It has workspaces', () => {
       expect(notice()).toBeNull()
       watched['artifacts:notLoaded'] = deaf('board')
       await again()
-      expect(notice()).toContain('can’t hear this page yet')
+      expect(notice()).toContain('cannot hear this page yet')
       // One with no page yet has none for a chat to hear
       watched['artifacts:list'] = PAGES
       await again()
@@ -2712,7 +2712,7 @@ describe('the owner, where It has workspaces', () => {
     watched['displays:mine'] = { ...DISPLAY, name: 'Desk', named: true }
     await start('/')
     const { ConvexError } = await import('convex/values')
-    const field = () => host.querySelector<HTMLInputElement>('input[aria-label="Name for this display"]')
+    const field = () => host.querySelector<HTMLInputElement>('input[aria-label="Display name"]')
     const named = () => host.querySelector('.reminders > button')
     for (const leave of ['Escape', 'Cancel', 'Save']) {
       await press('Desk')

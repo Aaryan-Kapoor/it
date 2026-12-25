@@ -482,7 +482,7 @@ describe('the agent skill', () => {
     expect(ATTENTION.file).toBe('index.html')
     // In the window on the front screen the head has the page's name and not the sentence, so the small page of the example asks for itself
     expect(attention).toContain('the head is only the name of your page, so the small page says for itself what is asked')
-    expect(source('../../web/src/calls.tsx')).toContain('<span>{shown.name}</span>')
+    expect(source('../../web/src/calls.tsx')).toContain('<span dir="auto">{shown.name}</span>')
     // How much of the sentence a display whose site is closed shows, as of any notification
     expect(source('../../convex/push.ts')).toContain('job.body.slice(0, 180)')
     expect(attention).toContain('of which a screen where It is closed shows the first 180')

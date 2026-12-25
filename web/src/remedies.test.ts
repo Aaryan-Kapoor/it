@@ -237,7 +237,7 @@ describe('a failed start, as its workspace offers to put it right', () => {
       'Claude Code is not connected to It on studio any more. Choose another app, or connect it under Machines.',
     )
     expect(await why({ code: 'unavailable', message: 'That machine is off.', off: true })).toBe('studio is off. Start It there, or choose another machine.')
-    expect(await why({ code: 'limit', message: 'You have 500 workspaces.' })).toBe('You have 500 workspaces.')
+    expect(await why({ code: 'limit', message: 'It has 500 workspaces, the most it keeps.' })).toBe('It has 500 workspaces, the most it keeps.')
   })
 
   test('Try again pressed twice makes one start, and pressed again after a lost answer is the same start, until it is refused for good', async () => {

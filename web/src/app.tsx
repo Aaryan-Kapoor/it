@@ -1958,7 +1958,7 @@ export class Guard extends Component<{ children: ReactNode; shown?: string; onNo
       <main className="empty" role="alert">
         <h1>That did not work</h1>
         <p className="muted">{r.message}</p>
-        {hasPending() && <p>Something you did here has not been sent yet. This is tried again once it has.</p>}
+        {hasPending() && <p>Something you did here has not been sent yet. You can try again once it has.</p>}
         <button type="button" className="primary" onClick={again} disabled={hasPending()}>
           Try again
         </button>

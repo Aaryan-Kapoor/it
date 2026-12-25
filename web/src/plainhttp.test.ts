@@ -502,7 +502,7 @@ describe('the whole site, paired, on plain http', () => {
 
     // This display, named
     await press('Name this display')
-    await type(host.querySelector('input[aria-label="Name for this display"]'), 'Kitchen TV')
+    await type(host.querySelector('input[aria-label="Display name"]'), 'Kitchen TV')
     await press('Save')
     expect(calls).toContain('displays:rename')
 

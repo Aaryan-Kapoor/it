@@ -52,9 +52,9 @@ test('an expired server deadline cannot recreate a handled click after its recei
   vi.setSystemTime(Date.now() + 8 * DAY)
   await t.mutation(internal.retention.sweepActions, {})
   expect(await t.run((ctx) => ctx.db.query('actions').collect())).toEqual([])
-  await expect(browser.mutation(api.actions.submit, sent)).rejects.toThrow(/too old to retry safely/)
+  await expect(browser.mutation(api.actions.submit, sent)).rejects.toThrow(/done too long ago to be sent safely/)
   // Old saved outboxes have no deadline. They cannot silently acquire a new replay horizon.
-  await expect(browser.mutation(api.actions.submit, input)).rejects.toThrow(/Reload It before sending new requests/)
+  await expect(browser.mutation(api.actions.submit, input)).rejects.toThrow(/still has the site of an older It/)
   expect(await t.run((ctx) => ctx.db.query('actions').collect())).toEqual([])
 })
 
@@ -76,7 +76,7 @@ test('replay deadlines are bounded, issued by the server and scoped to the curre
     expect((await t.run((ctx) => ctx.db.get(session)))!.replayUntil!.length).toBeLessThanOrEqual(7)
     vi.setSystemTime(Date.now() + DAY)
   }
-  await expect(browser.mutation(api.actions.submit, { ...input, replayUntil: Date.now() + 100 * DAY })).rejects.toThrow(/too old/)
+  await expect(browser.mutation(api.actions.submit, { ...input, replayUntil: Date.now() + 100 * DAY })).rejects.toThrow(/done too long ago/)
   const { until } = await browser.mutation(api.actions.replayGrant, {})
   await t.run((ctx) => ctx.db.patch(session, { endedAt: Date.now() }))
   await expect(browser.mutation(api.actions.submit, { ...input, replayUntil: until })).rejects.toThrow(/not paired/)
@@ -113,7 +113,7 @@ test('a delayed Stop cannot stop a later run, even when both runs report the sam
 
 test('a fresh request from an older open site asks the person to reload without claiming it was accepted', async () => {
   const { browser, input, t } = await fixture()
-  await expect(browser.mutation(api.actions.submit, input)).rejects.toThrow(/Reload It before sending new requests/)
+  await expect(browser.mutation(api.actions.submit, input)).rejects.toThrow(/still has the site of an older It/)
   await expect(
     browser.mutation(api.actions.message, {
       artifactId: input.artifactId,
@@ -121,7 +121,7 @@ test('a fresh request from an older open site asks the person to reload without 
       clientActionId: 'typed-fresh-legacy',
       text: 'Please continue',
     }),
-  ).rejects.toThrow(/Reload It before sending new requests/)
+  ).rejects.toThrow(/still has the site of an older It/)
   expect(await t.run((ctx) => ctx.db.query('actions').collect())).toEqual([])
 })
 

@@ -1207,7 +1207,7 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
     const b = await backend(m, ({ path: fn, args }) => {
       if (fn === 'publish:begin') return { artifactId: 'artifact-1', slug: args.slug, version: 1, upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
       if (fn === 'publish:finish') return { slug: 'plan', version: 1, url: 'https://site.example/p/plan' }
-      if (fn === 'displays:show') return new Refusal({ code: 'rate_limited', message: 'Too many of those at once. Try again shortly.' })
+      if (fn === 'displays:show') return new Refusal({ code: 'rate_limited', message: 'Too many of those at once. Try again in a moment.' })
       if (fn === 'artifacts:get') return { title: 'Plan' }
       if (fn === 'delivery:waiting') return []
       return null
@@ -8214,7 +8214,8 @@ describe.skipIf(process.platform === 'win32')('a machine that joined an It on an
     const { privateKey } = await generateKeyPair('ES256', { extractable: true })
     return { privateJwk: await exportJWK(privateKey) }
   }
-  const NO_NAME = 'It does not answer to this name. Open it as http://localhost:4700 on the machine it runs on, or by one of that machine’s own addresses.\n'
+  const NO_NAME =
+    'It does not answer to this name. Open It as http://localhost:4700 on the machine It runs on, or by one of that machine’s own addresses once the network is on.\n'
 
   // Each refusal is a test of its own: every one starts the program four times over
   const refusals: [what: string, status: number, body: string, type: string, code: string, message: (at: string) => string][] = [

@@ -806,7 +806,7 @@ export function Welcome({ owner, tour, children }: { owner: boolean; tour: Retur
               {apps.approval.length > 0 && (
                 <p className="hello-hint hello-warn">
                   {`${listed(apps.approval)} needs add-on approval. ${apps.approval.includes('Codex') ? CODEX_TRUST : 'Open the app to review it'}.`}
-                  {apps.approval.includes('Codex') && ' A conversation that is open there still gets what you do.'}
+                  {apps.approval.includes('Codex') && ' A conversation that is open in Codex still gets what you do.'}
                   {apps.approval.includes('Codex') && apps.t3 && ` ${CODEX_IN_T3}.`}
                 </p>
               )}

@@ -106,7 +106,7 @@ describe('the button that opens a card’s actions', () => {
     await grid()
     const button = more('Plan')
     expect(button.getAttribute('type')).toBe('button')
-    expect(button.getAttribute('aria-label')).toBe('Actions for Plan')
+    expect(button.getAttribute('aria-label')).toBe('More for Plan')
     expect(button.getAttribute('aria-expanded')).toBe('false')
     const tray = document.getElementById(button.getAttribute('aria-controls')!)
     expect(tray?.classList.contains('card-actions')).toBe(true)

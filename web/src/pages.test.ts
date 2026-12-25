@@ -225,7 +225,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     recent = [{ at: NOW - 2000, delivery: 'pending', outcome: null }]
     await drawnAgain(owner)
     expect(pageQueries()).toEqual([{ slug: 'plan', history: false }])
-    expect(said()).toBe('Sent. Waiting for your agent')
+    expect(said()).toBe('Sent. Waiting for Claude Code')
   })
 
   test('when It has not been reachable for a few seconds the bar says so, whatever was last done, and stops saying so when It is back', async () => {
@@ -248,7 +248,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     recent = [{ at: NOW - 5000, delivery: 'handed_off', outcome: 'running' }]
     Object.assign(PAGE, { answeredAt: NOW - 9000 })
     await shown()
-    expect(said()).toBe('Your agent has it')
+    expect(said()).toBe('Claude Code has it')
     await act(async () => root.unmount())
     host.remove()
     // The agent wrote the page's state three seconds after the click
@@ -260,7 +260,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     host.remove()
     recent = [{ at: NOW - 5000, delivery: 'handed_off', outcome: 'failed' }]
     await shown()
-    expect(said()).toBe('Your agent could not do that')
+    expect(said()).toBe('Claude Code could not do that')
     Object.assign(PAGE, { answeredAt: 0 })
   })
 
@@ -268,7 +268,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     Object.assign(PAGE, { machineSeenAt: NOW, agent: 'pi' })
     recent = [{ at: NOW - 2000, delivery: 'pending', outcome: null }]
     await shown()
-    expect(said()).toBe('Sent. Waiting for your agent')
+    expect(said()).toBe('Sent. Waiting for Pi')
     await act(async () => root.unmount())
     host.remove()
     recent = [{ at: NOW - 8000, delivery: 'pending', outcome: null }]
@@ -509,7 +509,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
       // Set aside after it could not be reopened for, it is said so, and can be tried again
       recent = [{ ...recent[0]!, parked: true }]
       await drawnAgain()
-      expect(said()).toMatch(/^Couldn’t reopen Pi: its command ended with an error\. It won’t try again/)
+      expect(said()).toMatch(/^Couldn’t reopen Pi: its command ended with an error\. It does not try again/)
       expect(buttons('Try again')).toHaveLength(1)
       // A run of its conversation is working: the bar is about that, with Stop
       Object.assign(PAGE, { run: { stopping: false } })
@@ -580,7 +580,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     // The machine was removed from the person's machines: nothing is waited for there, and what would get it to the agent is said
     Object.assign(PAGE, { machineGone: true })
     await shown()
-    expect(said()).toBe('the laptop was removed from It. Your agent gets this when its conversation is open on one of your machines (2)')
+    expect(said()).toBe('the laptop was removed from It. Pi gets this when its conversation is open on one of your machines (2)')
     Object.assign(PAGE, { machineSeenAt: NOW, machineGone: false, agent: 'claude-code' })
   })
 
@@ -597,7 +597,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     recent = [{ at: NOW, delivery: 'pending' }, ...recent]
     await act(async () => answers[0]!({ actionId: 'action-2' }))
     await tick()
-    expect(said()).toBe('Sent. Waiting for your agent')
+    expect(said()).toBe('Sent. Waiting for Claude Code')
   })
 
   test('a click made with a connection is said to be on its way, and to be saved in this browser the moment the connection is known to have gone', async () => {
@@ -636,7 +636,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     recent = [{ at: Date.now(), delivery: 'pending' }, ...recent]
     await act(async () => answers[0]!({ actionId: 'action-6' }))
     await pass(10)
-    expect(said()).toBe('Sent. Waiting for your agent')
+    expect(said()).toBe('Sent. Waiting for Claude Code')
     Object.assign(PAGE, { machineSeenAt: NOW })
   })
 
@@ -838,8 +838,8 @@ describe('what the page’s bar says of the last thing the person did', () => {
     // On: It is reopening the conversation, or it waits its turn among those being reopened
     Object.assign(PAGE, { wake: { machineId: 'machine-1', harness: 'claude-code', on: true }, pending: 1 })
     expect(await each()).toEqual([
-      ['Sent. Waiting for your agent', false],
-      ['Sent. Waiting for your agent', false],
+      ['Sent. Waiting for Claude Code', false],
+      ['Sent. Waiting for Claude Code', false],
     ])
     await act(async () => root.unmount())
     host.remove()
@@ -849,7 +849,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     const OFF = 'Sent. Auto-wake is off for Claude Code on the laptop, so this waits until its conversation is open.'
     expect(await each()).toEqual([
       [`${OFF} You can turn Auto-wake on under Machines`, true],
-      [`${OFF} It can be turned on under Machines, in a browser paired as yours`, false],
+      [`${OFF} Auto-wake can be turned on under Machines, in a browser paired as yours`, false],
     ])
     Object.assign(PAGE, { wake: null, pending: 0 })
   })
@@ -964,7 +964,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     })
     try {
       await shown()
-      expect(said()).toContain('open conversation can still receive queued clicks')
+      expect(said()).toContain('A conversation that is open there still gets what you do.')
       // What to do, as a person who runs Codex in a terminal does it, and with no app to look for
       expect(said()).toContain('Start Codex again, and choose “Trust all and continue” when it asks to review hooks')
       expect(said()).not.toContain('Open the app')
@@ -1048,7 +1048,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     recent = [{ at: NOW - 60_000, delivery: 'handed_off', outcome: 'failed', route: 'addon', handedAt: NOW - 59_000, settledAt: NOW - 40_000 }]
     Object.assign(PAGE, { answeredAt: NOW - 41_000 })
     await shown()
-    expect(said()).toBe('Your agent could not do that')
+    expect(said()).toBe('Claude Code could not do that')
     await act(async () => root.unmount())
     host.remove()
     // It went on and put an answer on the page: that is later than the failure, and is on the page
@@ -1080,6 +1080,14 @@ describe('what the page’s bar says of the last thing the person did', () => {
     expect(host.querySelector('.page-nav .status')?.getAttribute('data-tone')).toBe('bad')
     await act(async () => root.unmount())
     host.remove()
+    // Where the archive is only with it so far, the two are one sentence, with its name in it once
+    const [archive, pay] = recent
+    recent = [{ ...archive!, outcome: 'running', settledAt: null }, pay!]
+    await shown()
+    expect(said()).toBe('Claude Code has it, and could not do something else done here just before')
+    await act(async () => root.unmount())
+    host.remove()
+    recent = [archive!, pay!]
     // Once the agent has changed the page since, its answer is there
     Object.assign(PAGE, { answeredAt: NOW - 1_000 })
     await shown()
@@ -1097,7 +1105,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     host.remove()
     recent = [{ at: NOW - 60_000, delivery: 'handed_off', outcome: 'failed', route: 'addon', handedAt: NOW - 59_000 }]
     await shown()
-    expect(said()).toBe('Your agent could not do that')
+    expect(said()).toBe('Claude Code could not do that')
     await act(async () => root.unmount())
     host.remove()
     // What its agent had and had not finished when it was stopped is said as stopped, as before
@@ -1585,7 +1593,7 @@ describe('the line that moves under a page’s bar', () => {
       // A turn that ended before the click was handed over says nothing of the click: the agent has it
       Object.assign(PAGE, { agent: 'claude-code', turn: { since: NOW - 5 * 60_000, endedAt: NOW - 2 * 60_000 } })
       await drawnAgain()
-      expect([said(), host.querySelector('.page-progress') !== null]).toEqual(['Your agent has it', true])
+      expect([said(), host.querySelector('.page-progress') !== null]).toEqual(['Claude Code has it', true])
       // And what the agent itself said became of it is said as it was
       recent = [{ at: NOW - 60_000, delivery: 'handed_off', outcome: 'succeeded', handedAt: NOW - 59_000 }]
       Object.assign(PAGE, { turn: { since: NOW - 58_000, endedAt: NOW - 20_000 } })
@@ -1603,7 +1611,7 @@ describe('the line that moves under a page’s bar', () => {
     try {
       await shown()
       expect((PAGE as { turn?: unknown }).turn).toBeUndefined()
-      expect([said(), host.querySelector('.page-progress') !== null]).toEqual(['Your agent has it', true])
+      expect([said(), host.querySelector('.page-progress') !== null]).toEqual(['Claude Code has it', true])
       Object.assign(PAGE, { answeredAt: NOW - 30_000 })
       await drawnAgain()
       expect([said(), host.querySelector('.page-progress')]).toEqual([null, null])
@@ -1665,7 +1673,7 @@ describe('the bar while a turn of the page’s conversation runs, which It did n
     // Still the failure: the agent has not changed the page since it said so
     await withTurn({ turn: RUNNING, answeredAt: NOW - 41_000 }, async () => {
       await shown()
-      expect([working(), allSaid()]).toEqual([null, ['Your agent could not do that']])
+      expect([working(), allSaid()]).toEqual([null, ['Claude Code could not do that']])
     })
     await act(async () => root.unmount())
     host.remove()
@@ -1804,7 +1812,7 @@ describe('the bar while a turn of the page’s conversation runs, which It did n
       for (const [last, words] of [
         [{ at: NOW - 2000, delivery: 'pending', outcome: null, heldBack: CODEX_INTERRUPTED }, `Not handed to Claude Code yet: ${CODEX_INTERRUPTED}`],
         [{ at: NOW - 60_000, delivery: 'leased', outcome: null }, 'Sent. Claude Code is busy, and gets it when it is free'],
-        [{ at: NOW - 40_000, delivery: 'handed_off', outcome: 'failed', handedAt: NOW - 39_000 }, 'Your agent could not do that'],
+        [{ at: NOW - 40_000, delivery: 'handed_off', outcome: 'failed', handedAt: NOW - 39_000 }, 'Claude Code could not do that'],
       ] as const) {
         recent = [last]
         await shown()

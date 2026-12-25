@@ -434,7 +434,7 @@ type Grant = { until: number; asked?: ClockReading }
 function grantFor(convex: ConvexReactClient, key: string): Grant | { pending: Promise<{ until: number }>; asked: ClockReading } {
   const saved = memoryGrants.get(key)
   if (!saved && localStorage.getItem(key) === null && memoryGrants.size >= MAX)
-    throw new Error('Too much done here could not be saved on this browser. Keep this tab open until it is sent, before you do more.')
+    throw new Error('Too much done here could not be saved on this browser. Keep this tab open, and do no more here until it is sent.')
   if (saved?.session === session) return { until: saved.until }
   // The backend gives one deadline to all it is asked for on one day. So one this tab was given
   // a short while ago is as good as another: with quick presses, asking for each was half of
@@ -459,7 +459,7 @@ function keepGrant(e: Entry, key: string, grant: Grant, mine: () => boolean): vo
   if (e.replayUntil !== undefined) return
   if (localStorage.getItem(key) === null) {
     if (!memoryGrants.has(key) && memoryGrants.size >= MAX)
-      throw new Error('Too much done here could not be saved on this browser. Keep this tab open until it is sent, before you do more.')
+      throw new Error('Too much done here could not be saved on this browser. Keep this tab open, and do no more here until it is sent.')
     memoryGrants.set(key, { session, until })
   } else {
     try {

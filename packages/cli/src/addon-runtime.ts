@@ -118,7 +118,7 @@ export class AddonRuntimes {
         ? {
             state: 'incompatible',
             version: v.version,
-            detail: 'The add-on this app has loaded does not work with It on this machine. Update It, then restart the app.',
+            detail: 'The add-on that the agent app has loaded does not work with It on its machine. Update It there, then restart the app.',
           }
         : v.delivery !== true
           ? {
@@ -126,7 +126,7 @@ export class AddonRuntimes {
               version: v.version,
               detail: notAllowed
                 ? NOT_ALLOWED[harness]!
-                : `This app does not let It’s add-on ${missing || 'do what it has to'}. Update the app and It, then restart the app. Until then clicks wait.`,
+                : `The agent app does not let It’s add-on ${missing || 'do what it has to'}. Update the app and It, then restart the app. Until then clicks wait.`,
             }
           : {
               state: 'active',
@@ -177,7 +177,7 @@ export class AddonRuntimes {
         ? {
             state: 'unverified',
             idle: false,
-            detail: 'More windows of this app are open than It can follow. Auto-wake waits until there are fewer.',
+            detail: 'More windows of the agent app are open than It can follow. Auto-wake waits until there are fewer.',
           }
         : undefined) ??
       // And one that is current cannot conceal another that runs an earlier build and wants the app restarted

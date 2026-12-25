@@ -10,9 +10,9 @@ test.each(Object.keys(ADDONS))('%s reports its loaded build and required APIs in
   expect(seen.hear(app, 'one', report, 0)?.outdated).toBeUndefined()
   expect(seen.status(app, 29_000).version).toBe(report.version)
   expect(seen.status(app, 30_000).state).toBe('inactive')
-  expect(seen.hear(app, 'one', { ...report, delivery: false }, 31_000)?.detail).toMatch(/missing a delivery API/)
+  expect(seen.hear(app, 'one', { ...report, delivery: false }, 31_000)?.detail).toMatch(/does not let It’s add-on do what it has to/)
   expect(seen.blocksWake(app, 31_000)).toBe(true)
-  expect(seen.hear(app, 'one', { ...report, api: 999 }, 32_000)?.detail).toMatch(/different delivery APIs/)
+  expect(seen.hear(app, 'one', { ...report, api: 999 }, 32_000)?.detail).toMatch(/has loaded does not work with It on its machine/)
   expect(seen.hear(app, 'two', report, 32_000)?.state).toBe('active')
   expect(seen.status(app, 32_000).state).toBe('incompatible')
 })
@@ -129,7 +129,7 @@ test('a Hermes that refuses what the add-on hands it, because the person has not
   expect(refused).toMatchObject({ state: 'incompatible' })
   expect(refused?.detail).toMatch(/refuses what it hands over, because that has not been allowed/)
   expect(refused?.detail).toContain('`hermes config set plugins.entries.it-bridge.allow_gateway_injection true`')
-  expect(refused?.detail).not.toMatch(/missing a delivery API|Update the app/)
+  expect(refused?.detail).not.toMatch(/does not let It’s add-on|Update the app/)
   expect(seen.status('hermes', 0).state).toBe('incompatible')
   expect(seen.blocksWake('hermes', 0)).toBe(true)
   // The same process, once the person has run the command: its next report says it can deliver
@@ -141,7 +141,7 @@ test('an app with no such setting that says it lacks consent is told what any ap
   const seen = new AddonRuntimes()
   const said = seen.hear('pi', 'one', { api: ADDON_API, version: ADDONS.pi!.build, delivery: false, idle: true, missing: ['consent'] }, 0)
   expect(said).toMatchObject({ state: 'incompatible' })
-  expect(said?.detail).toMatch(/missing a delivery API the add-on needs/)
+  expect(said?.detail).toMatch(/does not let It’s add-on do what it has to/)
 })
 
 test('a Hermes that lacks something besides being allowed is told what it lacks, since allowing it would not be enough', () => {
@@ -153,6 +153,6 @@ test('a Hermes that lacks something besides being allowed is told what it lacks,
     0,
   )
   expect(said).toMatchObject({ state: 'incompatible' })
-  expect(said?.detail).toMatch(/missing a delivery API to submit a message/)
+  expect(said?.detail).toMatch(/does not let It’s add-on submit a message/)
   expect(said?.detail).not.toMatch(/allow_gateway_injection/)
 })

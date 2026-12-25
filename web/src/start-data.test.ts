@@ -103,7 +103,9 @@ describe('the words', () => {
     expect(startRefusal({ code: 'invalid', cannotStart: true }, 'Codex', 'tower')).toContain('too old to start Codex')
     expect(startRefusal({ code: 'unavailable', notPaired: true, message: 'That screen is not paired.' }, 'Codex', 'tower')).toBe('That screen is not paired.')
     expect(startRefusal({ code: 'rate_limited' }, 'Codex', 'tower')).toBe('Starts came too fast. Try again in a moment.')
-    expect(startRefusal({ code: 'limit', message: 'You have 500 workspaces.' }, 'Codex', 'tower')).toBe('You have 500 workspaces.')
+    expect(startRefusal({ code: 'limit', message: 'It has 500 workspaces, the most it keeps.' }, 'Codex', 'tower')).toBe(
+      'It has 500 workspaces, the most it keeps.',
+    )
   })
 })
 

@@ -839,7 +839,7 @@ export function Settings({
       // A request that never reached It is the browser's own words, as "Failed to fetch": said as what it means
       setDownloadError(
         over
-          ? 'It did not answer, so the download did not start. Try again shortly.'
+          ? 'It did not answer, so the download did not start. Try again in a moment.'
           : err instanceof TypeError
             ? 'Can’t reach It, so the download did not start. Try again when It is back.'
             : (err as Error).message,

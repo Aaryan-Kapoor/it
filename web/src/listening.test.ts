@@ -17,7 +17,7 @@ describe('the notice that asks for /reload-plugins', () => {
   })
 
   test('elsewhere on the site, names the one conversation by its page, or says how many there are', () => {
-    expect(reloadWords([one])).toBe('Your Claude Code chat can’t hear “Deploy plan” yet. Type /reload-plugins in that chat.')
+    expect(reloadWords([one])).toBe('Your Claude Code conversation cannot hear “Deploy plan” yet. Type /reload-plugins in that conversation.')
     expect(reloadWords([one, other])).toBe('2 of your Claude Code conversations cannot hear their pages yet. Type /reload-plugins in each of them.')
     expect(reloadWords([])).toBeNull()
   })
