@@ -642,9 +642,27 @@ describe('what docs/add-ons.md says of the agent apps', () => {
   })
 })
 
-// The end-to-end job runs on Linux, and these run its two steps as they are written, with its
-// shell and its signals. A stand-in takes the place of `node`, and so of the stack.
-describe.skipIf(!shell || process.platform === 'win32')('stopping It at the end of an end-to-end run, with the steps run as they are written', () => {
+/** The steps of the job that runs the browser suite on macOS and Windows (.github/workflows/platforms.yml), as `steps` gives them. */
+const flow = (() => {
+  const platforms = readFileSync(path.join(root, '.github', 'workflows', 'platforms.yml'), 'utf8').split('\n')
+  const own = []
+  let inFlow = false
+  for (const line of platforms.slice(platforms.indexOf('jobs:') + 1)) {
+    const id = /^ {2}([a-z][a-z0-9-]*):$/.exec(line)?.[1]
+    if (id) inFlow = id === 'flow'
+    else if (inFlow && !/^\s*#/.test(line)) own.push(line)
+  }
+  const starts = own.flatMap((line, i) => (/^ {6}- /.test(line) ? [i] : []))
+  return starts.map((at, n) => own.slice(at, starts[n + 1]).join('\n'))
+})()
+
+// These run the two steps as they are written, with the runner's shell and its signals: those of
+// the end-to-end job on Linux, and those of the browser suite on macOS and Windows. A stand-in
+// takes the place of `node`, and so of the stack.
+describe.skipIf(!shell || process.platform === 'win32').each([
+  ['an end-to-end run', steps('e2e')],
+  ['a browser run on a Mac', flow],
+])('stopping It at the end of %s, with the steps run as they are written', (_, own) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'it-workflow-test-'))
   const started = []
   afterAll(() => {
@@ -657,8 +675,8 @@ describe.skipIf(!shell || process.platform === 'win32')('stopping It at the end 
     // What the steps started may still be writing into the folder as it is taken away, which a Mac then says is not empty: tried again
     rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
   })
-  const start = scriptOf(steps('e2e')[stepWith('e2e', 'node e2e/stack.mjs')])
-  const stop = scriptOf(steps('e2e')[stepWith('e2e', 'kill "$(cat it-stack.pid)"')])
+  const start = scriptOf(own.find((step) => step.includes('node e2e/stack.mjs')))
+  const stop = scriptOf(own.find((step) => step.includes('kill "$(cat it-stack.pid)"')))
   let made = 0
   /**
    * A runner's folders, with a stack started in them by the workflow's own step. The stand-in
@@ -708,7 +726,9 @@ describe.skipIf(!shell || process.platform === 'win32')('stopping It at the end 
     return {
       temp,
       alive,
-      stops: (waits) => asRunner(stop, { env: { ...env, WAITS: String(waits) }, cwd: temp, stdio: ['ignore', 'pipe', 'pipe'] }),
+      // Where the step says for itself how long it waits, it is run with this in its place
+      stops: (waits) =>
+        asRunner(stop.replace(/seq 1 \d+/, `seq 1 ${waits}`), { env: { ...env, WAITS: String(waits) }, cwd: temp, stdio: ['ignore', 'pipe', 'pipe'] }),
       kept: () => (existsSync(path.join(temp, 'it-kept')) ? readdirSync(path.join(temp, 'it-kept')).sort() : null),
       setAside: () => readFileSync(output, 'utf8'),
     }
@@ -745,7 +765,7 @@ describe.skipIf(!shell || process.platform === 'win32')('stopping It at the end 
     const it = runner('never')
     const ran = it.stops(2)
     expect(ran.status).toBe(1)
-    expect(ran.stdout).toMatch(/::error::The stack had not ended 2 seconds after it was asked to stop/)
+    expect(ran.stdout).toMatch(/::error::The stack had not ended (?:2 seconds|two minutes) after it was asked to stop/)
     expect(it.alive()).toBe(true)
     expect(it.kept()).toBe(null)
     expect(it.setAside()).toBe('')
@@ -758,16 +778,6 @@ describe.skipIf(!shell || process.platform === 'win32')('stopping It at the end 
 // that turns usage reporting off into the folder It lives in, and the stack starts It only in
 // one that is empty. The step is run as it is written, with a stand-in that writes that file.
 describe.skipIf(!shell || process.platform === 'win32')('the browser suite on macOS and Windows', () => {
-  const platforms = readFileSync(path.join(root, '.github', 'workflows', 'platforms.yml'), 'utf8').split('\n')
-  const own = []
-  let inFlow = false
-  for (const line of platforms.slice(platforms.indexOf('jobs:') + 1)) {
-    const id = /^ {2}([a-z][a-z0-9-]*):$/.exec(line)?.[1]
-    if (id) inFlow = id === 'flow'
-    else if (inFlow && !/^\s*#/.test(line)) own.push(line)
-  }
-  const starts = own.flatMap((line, i) => (/^ {6}- /.test(line) ? [i] : []))
-  const flow = starts.map((at, n) => own.slice(at, starts[n + 1]).join('\n'))
   const stackAt = flow.findIndex((step) => step.includes('node e2e/stack.mjs'))
 
   test('leaves the folder It is started in empty until the stack starts It there', () => {
