@@ -289,6 +289,18 @@ describe('the site’s stylesheets', () => {
     expect(foot('workspace-seat.tsx', 'className="ws-p-hint"')).toEqual(['↵', 'esc'])
   })
 
+  test('what is said of a row of a menu and the tick of the one chosen are drawn once, for every menu', () => {
+    for (const what of ['.menu-said', '.menu-tick']) {
+      const told = sheets.flatMap((s) => [...s.text.matchAll(/([^{}]+)\{[^{}]*\}/g)].filter((m) => m[1]!.trim() === what).map(() => s.file))
+      expect(told, what).toEqual(['styles.css'])
+    }
+    // Drawn by the menus themselves, with no check or state of their own beside them
+    const drawn = (file: string) => readFileSync(path.join(here, file), 'utf8')
+    for (const file of ['pop.tsx', 'composer-menus.tsx', 'workspace.tsx']) expect(drawn(file), file).toContain('<RowTick on={')
+    for (const file of ['pop.tsx', 'workspace.tsx', 'workspace-seat.tsx']) expect(drawn(file), file).toContain('<RowSaid>')
+    expect(['pop.tsx', 'composer-menus.tsx'].filter((file) => drawn(file).includes('name="check"'))).toEqual([])
+  })
+
   test('paper has the colours of the light scheme, whatever scheme the screen has', () => {
     expect(sheets.find((s) => s.file === 'styles.css')!.text).toMatch(/@media \(prefers-color-scheme: light\), print \{\s*:root \{\s*color-scheme: light;/)
   })

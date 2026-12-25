@@ -209,7 +209,8 @@ test('a display locked to another page cannot be chosen to show this one, and sa
   }
   try {
     deskLockedTo = { slug: 'map', title: 'Street map' }
-    expect([(await row()).disabled, (await row()).querySelector('small')!.textContent]).toEqual([true, 'Locked to “Street map”; unlock it under Displays'])
+    expect([(await row()).disabled, (await row()).querySelector('small')!.textContent]).toEqual([true, 'Kept to “Street map”; unlock it under Displays'])
+    expect(host.querySelector('.ws-scr > .menu-said:last-child')!.textContent).toBe('locked')
     deskLockedTo = { slug: w.face.slug, title: w.title }
     expect((await row()).disabled).toBe(false)
   } finally {
@@ -1285,16 +1286,19 @@ test('the menu of where a workspace’s page opens says which is chosen, has the
     await act(async () => opener().click())
     expect(said()).toEqual([
       ['Here only', 'true'],
-      ['Desk · asleep', 'false'],
+      ['Deskasleep', 'false'],
     ])
+    // What is said of a screen, and then the tick, are at the end of its row
+    const ends = () => [...host.querySelectorAll('.ws-mi-k')].map((k) => [...k.children].map((e) => e.className + (e.querySelector('svg') ? ' on' : '')))
+    expect(ends()).toEqual([['menu-tick on'], ['menu-said', 'menu-tick']])
     expect(document.activeElement?.textContent).toBe('Here only')
     await press(document.activeElement!, 'ArrowDown')
-    expect(document.activeElement?.textContent).toBe('Desk · asleep')
+    expect(document.activeElement?.textContent).toBe('Deskasleep')
     await act(async () => (document.activeElement as HTMLElement).click())
     expect([host.querySelector('.ws-opens-pop'), document.activeElement === opener()]).toEqual([null, true])
     await drawn('desk')
     await act(async () => opener().click())
-    expect(document.activeElement?.textContent).toBe('Desk · asleep')
+    expect(document.activeElement?.textContent).toBe('Deskasleep')
     await press(document.activeElement!, 'Escape')
     expect([host.querySelector('.ws-opens-pop'), document.activeElement === opener()]).toEqual([null, true])
   } finally {

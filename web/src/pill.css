@@ -986,13 +986,6 @@
 .pop-side-b[aria-disabled="true"] > :not(small) {
   opacity: 0.45;
 }
-.pop-tick {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 14px;
-  color: var(--fg);
-}
 .pop-glyph {
   flex: none;
   color: var(--fg-muted);
@@ -1017,15 +1010,6 @@
   text-align: left;
 }
 /* What is true of a row, at its edge */
-.pop-row small {
-  flex: none;
-  max-width: 55%;
-  color: var(--fg-faint);
-  font-size: 12.5px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .pop-field {
   display: block;
   width: 100%;
@@ -1211,7 +1195,7 @@
   fill: currentColor;
 }
 .pop-none {
-  padding: 20px 10px 20px 36px;
+  padding: 20px 10px;
   color: var(--fg-faint);
   font-size: 13px;
 }

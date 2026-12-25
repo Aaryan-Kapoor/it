@@ -12,6 +12,7 @@ import type { Choices } from './composer-choices'
 import { type Asking, defaultName, favouriteRows, isFavourite, type ModelRow, machineState, modelRows, modelsFound, screenChoices } from './composer-data'
 import { Glyph, type GlyphName } from './glyphs'
 import { composing } from './keys'
+import { RowTick } from './menu'
 import { Pop, type PopRow, PopRows, usePhone } from './pop'
 import { appChoices, effortLabel, looksLikePath, noAppSaid, type ScreenRow, wholePathLike } from './start-data'
 import { theirs } from './theirs'
@@ -205,11 +206,11 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
             <div key={`${x.harness}:${x.id}`} className="pop-mrow">
               {/* biome-ignore lint/a11y/useSemanticElements: a press chooses it and closes the menu, where a radio of the browser's would choose each as the arrows pass it */}
               <button type="button" className="pop-row" data-row="" role="radio" aria-checked={chosen(x)} onClick={() => choose(x)}>
-                <span className="pop-tick">{chosen(x) && <Glyph name="check" size={16} />}</span>
                 {marked && <AppBox harness={x.harness} />}
                 <span className="pop-name" title={x.name}>
                   {x.name}
                 </span>
+                <RowTick on={chosen(x)} />
               </button>
               <button
                 type="button"

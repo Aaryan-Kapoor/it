@@ -13,7 +13,7 @@ import { useBack } from './back'
 import { keyboardOver } from './edges'
 import { Glyph, type GlyphName } from './glyphs'
 import { composing } from './keys'
-import { noteMenu } from './menu'
+import { noteMenu, RowSaid, RowTick } from './menu'
 
 const phoneQuery = '(max-width: 720px)'
 const fits = (query: string): boolean => typeof matchMedia === 'function' && matchMedia(query).matches
@@ -310,7 +310,7 @@ export interface PopRow {
   danger?: boolean
   /** Drawn in the monospaced face, as a path is. */
   mono?: boolean
-  /** A line picture before its name, where the menu's rows have one each: its check is then at the row's end. */
+  /** A line picture before its name, where the menu's rows have one each. */
   glyph?: GlyphName
   run: () => void
 }
@@ -327,7 +327,7 @@ export function PopRows({ rows, inDialog }: { rows: readonly PopRow[]; inDialog?
             <span className={`pop-name${r.mono ? ' pop-mono' : ''}`} dir={r.mono ? undefined : 'auto'} title={r.label}>
               {r.mono ? <bdi>{r.label}</bdi> : r.label}
             </span>
-            {r.state && <small>{r.state}</small>}
+            {r.state && <RowSaid>{r.state}</RowSaid>}
           </>
         )
         const common = {
@@ -338,17 +338,12 @@ export function PopRows({ rows, inDialog }: { rows: readonly PopRow[]; inDialog?
           'data-danger': r.danger ? '' : undefined,
           onClick: () => !r.off && r.run(),
         }
-        const tick = (
-          <span key="tick" className="pop-tick">
-            {r.chosen && <Glyph name="check" size={16} />}
-          </span>
-        )
         return choice ? (
           // biome-ignore lint/a11y/useAriaPropsSupportedByRole: each of the two roles says whether it is chosen
           <button key={r.key} {...common} role={inDialog ? 'radio' : 'menuitemradio'} aria-checked={r.chosen === true}>
-            {r.glyph ? <Glyph name={r.glyph} size={16} className="pop-glyph" /> : tick}
+            {r.glyph && <Glyph name={r.glyph} size={16} className="pop-glyph" />}
             {inner}
-            {r.glyph && tick}
+            <RowTick on={r.chosen === true} />
           </button>
         ) : (
           <button key={r.key} {...common} role="menuitem">

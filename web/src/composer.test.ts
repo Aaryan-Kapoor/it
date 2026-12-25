@@ -1276,6 +1276,9 @@ describe('the screen it is shown on', () => {
       ['Old laptop', 'not paired'],
     ])
     expect(rows().map((r) => r.getAttribute('aria-disabled'))).toEqual([null, null, 'true', 'true'])
+    // The tick is at the right end of the row, after what is said of it, and its place is kept where it is not
+    expect(rows().map((r) => [r.lastElementChild!.className, r.lastElementChild!.childElementCount])).toEqual(rows().map((_, i) => ['menu-tick', i ? 0 : 1]))
+    expect(rows()[1]!.lastElementChild!.previousElementSibling!.className).toBe('menu-said')
     await click(row('Desk tablet'))
     expect(control('show')!.textContent).toBe('this screen')
   })

@@ -1118,10 +1118,27 @@
 .ws-mi:not([data-danger]) svg {
   color: var(--fg-muted);
 }
+.ws-mi .menu-tick svg {
+  color: var(--fg);
+}
+/* The right end of a row: its keys, or the arrow to more, or what is said of it with its tick */
 .ws-mi-k {
   display: flex;
+  align-items: center;
   gap: 3px;
   color: var(--fg-faint);
+}
+.ws-mi-k:has(> .menu-tick) {
+  gap: 10px;
+}
+/* A screen that cannot be chosen is dim, as in the composer, and why it cannot is there to be read */
+:is(.ws-mi, .ws-scr):disabled {
+  opacity: 1;
+}
+.ws-mi:disabled > svg,
+.ws-mi:disabled > .pop-name,
+.ws-scr:disabled .ws-scr-name {
+  opacity: 0.45;
 }
 .ws-mi--boxed {
   grid-template-columns: 18px 1fr;
@@ -1182,7 +1199,7 @@
 }
 .ws-scr {
   display: grid;
-  grid-template-columns: 58px minmax(0, 1fr);
+  grid-template-columns: 58px minmax(0, 1fr) auto;
   gap: 11px;
   align-items: center;
   width: 100%;
@@ -1235,7 +1252,7 @@
   overflow-wrap: anywhere;
   font-weight: 550;
 }
-.ws-scr small {
+.ws-scr b + small {
   display: block;
   font-size: var(--t-xs);
   color: var(--fg-muted);
@@ -1680,9 +1697,11 @@
 .ws-m-files .att-sent-one {
   background: var(--bg);
 }
+/* In one piece where there is room, and over more lines on a phone where the screen's name is long: its menu is laid by its middle, and stays in the window */
 .ws-opens {
   position: relative;
-  white-space: nowrap;
+  display: inline-block;
+  max-width: 100%;
 }
 .ws-opens b {
   font-weight: 550;
@@ -1706,9 +1725,6 @@
   margin-left: -142px;
   text-align: left;
   white-space: normal;
-}
-.ws-opens-pop small {
-  color: var(--fg-faint);
 }
 .ws-scr-mini {
   position: relative;
