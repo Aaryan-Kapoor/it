@@ -10,7 +10,9 @@ afterEach(() => vi.unstubAllGlobals())
 function pressing() {
   let heard: ((e: unknown) => void) | undefined
   vi.stubGlobal('Element', class {})
-  vi.stubGlobal('addEventListener', (_: string, fn: (e: unknown) => void) => void (heard = fn))
+  vi.stubGlobal('addEventListener', (_: string, fn: (e: unknown) => void) => {
+    heard = fn
+  })
   vi.stubGlobal('removeEventListener', () => {})
   const told: PageToSite[] = []
   keysLeft((message) => told.push(message)).opened(true)
