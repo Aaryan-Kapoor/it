@@ -22,6 +22,7 @@ import {
   STORE_KEY,
 } from '@it/protocol'
 import { embeds } from './embeds'
+import { hear, hearAgain } from './hear'
 import { tallness } from './height'
 import { keysLeft } from './keys'
 import { carried, keepsKeyboard, noteAsLoaded, noteShadowRoots, putBack, restyle } from './live'
@@ -149,14 +150,14 @@ const filled = new WeakSet<Element>()
 const written = new WeakMap<Element, { state: unknown; value: string }>()
 const edited = new WeakSet<Element>()
 // Typing may begin before the first state arrives, when there is no value from a binding to compare it with.
-for (const event of ['input', 'change'])
-  document.addEventListener(
-    event,
-    (e) => {
-      if (e.target instanceof Element) edited.add(e.target)
-    },
-    true,
-  )
+hear(
+  document,
+  ['input', 'change'],
+  (e) => {
+    if (e.target instanceof Element) edited.add(e.target)
+  },
+  true,
+)
 function applyBindings(): void {
   for (const el of document.querySelectorAll<HTMLElement>('[data-it-bind]')) {
     const value = get(state, el.getAttribute('data-it-bind') ?? '')
@@ -474,7 +475,7 @@ async function advance(to: Extract<SiteToPage, { type: 'it:version' }>): Promise
 // The key that opens It's finder from anywhere on the site is pressed here, where the site cannot
 // hear it. It is told to a site that says it takes it, heard last, once the page's own listeners
 // have had it and not used it, and the browser is kept from taking it for its own search
-addEventListener('keydown', (e) => {
+hear(window, ['keydown'], (e: KeyboardEvent) => {
   if (!siteDoes?.finds || framesCall || !port || !e.isTrusted || e.defaultPrevented || e.isComposing || !isFindKey(e)) return
   e.preventDefault()
   post(port, { type: 'it:find' })
@@ -815,7 +816,7 @@ function lost(): void {
 // and only while what is in it is the site. The site also asks that window, each time a document
 // has loaded in it, whether this is the document the channel was made for (`it:who`), and says so
 // when it has taken this document to be gone (`it:gone`).
-window.addEventListener('message', (e) => {
+hear(window, ['message'], (e: MessageEvent) => {
   if (e.source !== window.parent || e.origin !== config.app) return
   const type = e.data?.type
   if (type === 'it:who') {
@@ -867,8 +868,7 @@ let actedAt = Number.NEGATIVE_INFINITY
 const heardActing = (e: Event) => {
   if (e.isTrusted) actedAt = performance.now()
 }
-window.addEventListener('pointerdown', heardActing, true)
-window.addEventListener('keydown', heardActing, true)
+hear(window, ['pointerdown', 'keydown'], heardActing, true)
 const acted = (): { acted?: boolean } => (document.activeElement?.localName === 'iframe' ? {} : { acted: performance.now() - actedAt < ACTED_MS })
 // This document's own name. The site answers each document once, however often it asks. It is
 // named afresh only when the site has taken it to be gone, and it asks for a channel again.
@@ -902,8 +902,8 @@ function keep(): void {
 }
 
 setInterval(keep, 180_000)
-document.addEventListener('visibilitychange', keep)
-window.addEventListener('online', keep)
+hear(document, ['visibilitychange'], keep)
+hear(window, ['online'], keep)
 
 // The address a page is shown from holds its showing's token, so nothing of it is to be told to
 // another site. Every answer from the pages' port says so, with `referrer-policy: no-referrer`,
@@ -1425,13 +1425,14 @@ const onItsWayOut = (e: Event) => {
 /** Whatever the page's own markup declares, once it is all parsed. */
 const reachAll = () => reachWithin(document)
 /**
- * What the window hears of links and forms, what each root It reached hears, and what the
- * observer watches. Opening a document again, as `document.open` does, and `document.write` once
- * the page has loaded, takes every listener away from the window and from everything in that
- * document, its roots too: so they are all put back each time, and putting back one that is there
- * already does nothing.
+ * What the window hears of links and forms, what each root It reached hears, what the
+ * observer watches, and what else It hears of the page (hear.ts). Opening a document again, as
+ * `document.open` does, and `document.write` once the page has loaded, takes every listener away
+ * from the window and from everything in that document, its roots too: so they are all put back
+ * each time, and putting back one that is there already does nothing.
  */
 function listen(): void {
+  hearAgain()
   for (const event of FOLLOWING) {
     window.addEventListener(event, followedBefore, true)
     window.addEventListener(event, followedAfter)
@@ -1634,12 +1635,12 @@ function fault(message: unknown): void {
   faults.push(said)
   send(said)
 }
-window.addEventListener('error', (e) => {
+hear(window, ['error'], (e) => {
   // A picture or a stylesheet that did not load raises an event here too, with no message: that is not a script failing
   if (e instanceof ErrorEvent && e.message) fault(e.message)
 })
-window.addEventListener('unhandledrejection', (e) => {
-  const why = (e as PromiseRejectionEvent).reason
+hear(window, ['unhandledrejection'], (e: PromiseRejectionEvent) => {
+  const why = e.reason
   fault(why instanceof Error ? `${why.name}: ${why.message}` : typeof why === 'string' ? why : undefined)
 })
 
@@ -2686,7 +2687,7 @@ function grantedByTheBrowser(): void {
     .then(() => askFullscreen(true, el))
     .catch(() => {})
 }
-for (const kind of ['fullscreenchange', 'webkitfullscreenchange']) document.addEventListener(kind, grantedByTheBrowser, true)
+hear(document, ['fullscreenchange', 'webkitfullscreenchange'], grantedByTheBrowser, true)
 // What a page reads of fullscreen: the browser's own where the browser has something
 // fullscreen in the page, and otherwise It's
 const fullscreenReads: [string, () => unknown][] = [
@@ -2804,5 +2805,6 @@ const api = {
 }
 
 Object.defineProperty(window, 'It', { value: api, writable: false })
-if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', applyBindings)
+// And into each document written in this one's place, whose state may have come long before
+hear(document, ['DOMContentLoaded'], applyBindings)
 hello()

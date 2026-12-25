@@ -19,7 +19,10 @@ const out = await build({
   minify: true,
   target: 'es2020',
   write: false,
-  banner: { js: NOTICE },
+  // Once in a window: a page that writes the whole of itself again, this script in it, has it
+  // already, and a second one would take the first one's channel to the site
+  banner: { js: `${NOTICE}\n"use strict";if(!Object.hasOwn(window,"It")){` },
+  footer: { js: '}' },
 })
 // The still copy of a page: It's own document, which draws a page's picture from what of it runs
 // nothing (still.ts). It is the one script a still copy's document runs, and no page loads it

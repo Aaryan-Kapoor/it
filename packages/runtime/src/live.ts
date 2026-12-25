@@ -20,6 +20,8 @@
 // person had done to the old document is read from it as it leaves (`carried`) and put back in
 // the new one (`putBack`).
 
+import { hear } from './hear'
+
 /** Said where a change was begun and could not be finished: the document is neither version, and has to be replaced. */
 export const HALF_DONE = 'the change could not be finished'
 
@@ -520,10 +522,10 @@ const BACK_MS = 250
 export function keepsKeyboard(win: Window): void {
   const doc = win.document
   let left: { el: Element; at: number } | null = null
-  doc.addEventListener('focusout', (e) => {
+  hear(doc, ['focusout'], (e) => {
     left = { el: e.target as Element, at: Date.now() }
   })
-  win.addEventListener('focus', () => {
+  hear(win, ['focus'], () => {
     if (!left || Date.now() - left.at > BACK_MS || doc.activeElement !== doc.body || !left.el.isConnected) return
     ;(left.el as HTMLElement).focus({ preventScroll: true })
   })

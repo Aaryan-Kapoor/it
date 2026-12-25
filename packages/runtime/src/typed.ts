@@ -3,6 +3,7 @@
 // offered their words to copy. It is never put into a page that is opened afresh. A document that
 // takes an open one's place, as a new version does, is given what that one was carrying by other
 // means (live.ts), and goes on telling from there.
+import { hear } from './hear'
 import { type Field, fieldsOf, itemOf, NOT_CARRIED, rowOf, secret, words } from './live'
 
 interface TypedField {
@@ -146,36 +147,35 @@ export function followTyped(win: Window, tell: (typed: Typed, typing: boolean) =
     const field = el.closest('label')?.control ?? el
     return taken(field) ? field : null
   }
-  for (const kind of ['focusin', 'pointerdown', 'keydown', 'beforeinput'])
-    win.addEventListener(
-      kind,
-      (e) => {
-        const el = fieldOf(e.target)
-        if (el) come(el)
-      },
-      true,
-    )
-  for (const kind of ['input', 'change'])
-    win.addEventListener(
-      kind,
-      (e) => {
-        const el = e.target as Element | null
-        if (el?.nodeType !== 1 || !taken(el)) return
-        const m = made.get(el) ?? { was: el.type === 'checkbox' ? String(!(el as HTMLInputElement).checked) : null, now: null, used: false }
-        // The end of a change that was heard of as it was made
-        if (kind === 'change' && m.now === shows(el)) return
-        // Changed again after it was sent or saved: a change from that
-        if (m.used) m.was = m.now
-        made.set(el, Object.assign(m, { now: shows(el), used: false, fresh: true }))
-        typing = true
-      },
-      true,
-    )
+  hear(
+    win,
+    ['focusin', 'pointerdown', 'keydown', 'beforeinput'],
+    (e) => {
+      const el = fieldOf(e.target)
+      if (el) come(el)
+    },
+    true,
+  )
+  hear(
+    win,
+    ['input', 'change'],
+    (e) => {
+      const el = e.target as Element | null
+      if (el?.nodeType !== 1 || !taken(el)) return
+      const m = made.get(el) ?? { was: el.type === 'checkbox' ? String(!(el as HTMLInputElement).checked) : null, now: null, used: false }
+      // The end of a change that was heard of as it was made
+      if (e.type === 'change' && m.now === shows(el)) return
+      // Changed again after it was sent or saved: a change from that
+      if (m.used) m.was = m.now
+      made.set(el, Object.assign(m, { now: shows(el), used: false, fresh: true }))
+      typing = true
+    },
+    true,
+  )
   // What a script does as it is told of these is seen once it has, and what it does a moment later soon after
-  for (const kind of ['click', 'keydown', 'submit', 'reset', 'input', 'change']) {
-    win.addEventListener(kind, () => soon(), true)
-    win.addEventListener(kind, () => check())
-  }
+  const kinds = ['click', 'keydown', 'submit', 'reset', 'input', 'change']
+  hear(win, kinds, () => soon(), true)
+  hear(win, kinds, () => check())
 
   const nowOf = (el: Field) => `${made.get(el)?.used}\n${shut(el)}\n${shows(el)}`
   /** What stands of what the person made. */
