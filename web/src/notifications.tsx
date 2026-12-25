@@ -11,6 +11,7 @@ import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from '.
 import { useDialogKeys } from './overlay'
 import { NOT_SECURE, notSecure } from './push'
 import { Quietly } from './quietly'
+import { ON_ITS_WAY_MS } from './workspace-words'
 
 interface Note {
   id: string
@@ -77,6 +78,8 @@ export async function copyAndSay(text: string, what: string): Promise<void> {
 }
 /** What a press that It is not there to take is said to do. The connection sends it, from this tab's memory alone, once It is back. */
 export const WAITS = 'Can’t reach It. This waits, and is done when It is back. Keep this tab open.'
+/** And one that It has not answered over a connection that says it is there, which may carry nothing. */
+export const UNANSWERED = 'It has not answered yet. This waits, and is done once it does. Keep this tab open.'
 /** How long something asked of It may go unanswered with no connection before it is said to wait: a connection that drops for a moment comes back sooner. */
 const WAITS_AFTER_MS = 800
 let connected = (): boolean => true
@@ -84,19 +87,32 @@ let connected = (): boolean => true
 export const connectionBy = (is: () => boolean): void => {
   connected = is
 }
+/** How what waits is said to wait (`orWaits`). */
+export interface Waiting {
+  tell?: (words: string) => void
+  asksPerson?: boolean
+}
 /**
  * Says that something pressed waits, where It cannot be reached to do it: nothing else would say
- * so, and it is done later. Said over the screen, or by `tell`, where what was pressed has a place
- * of its own to say it in. Passes on what was asked.
+ * so, and it is done later. A connection can say that it is there and carry nothing, so what is
+ * not answered within a few seconds is said to wait whatever the connection says of itself, as a
+ * click on a page is. Said over the screen, or by `tell`, where what was pressed has a place of its
+ * own to say it in. `asksPerson` is for what the browser asks the person about first, which waits
+ * for their answer and not for It's. Passes on what was asked.
  */
-export function orWaits<T>(asked: Promise<T>, tell: (words: string) => void = (words) => say(words, 'error')): Promise<T> {
+export function orWaits<T>(asked: Promise<T>, { tell = (words) => say(words, 'error'), asksPerson = false }: Waiting = {}): Promise<T> {
   let done = false
   const over = () => {
     done = true
   }
   asked.then(over, over)
   setTimeout(() => {
-    if (!done && !connected()) tell(WAITS)
+    if (done) return
+    if (!connected()) return tell(WAITS)
+    if (asksPerson) return
+    setTimeout(() => {
+      if (!done) tell(connected() ? UNANSWERED : WAITS)
+    }, ON_ITS_WAY_MS - WAITS_AFTER_MS)
   }, WAITS_AFTER_MS)
   return asked
 }
@@ -487,7 +503,7 @@ function BellAndTray({ compact = false }: { compact?: boolean }) {
   const putAway = useCallback(
     (ids: string[]) => {
       setFailed('')
-      void orWaits(dismiss({ key: displayKey(), ids: ids as Id<'notifications'>[] }), setFailed).then(
+      void orWaits(dismiss({ key: displayKey(), ids: ids as Id<'notifications'>[] }), { tell: setFailed }).then(
         () => setFailed(''),
         (err) => setFailed(refusal(err).message),
       )

@@ -485,6 +485,34 @@ describe('a notice over the screen', () => {
     expect(shown()).toEqual(['The words of n1'])
   })
 
+  test('what is pressed is said to wait at once where there is no connection, and within a few seconds over one that says it is there and carries nothing', async () => {
+    const { connectionBy, orWaits, UNANSWERED, WAITS } = await import('./notifications')
+    const own = () => [...host.querySelectorAll('.toast--own .toast-text')].map((t) => t.textContent)
+    const never = () => void orWaits(new Promise(() => {}))
+    await toasts()
+    try {
+      connectionBy(() => false)
+      never()
+      await later(850)
+      expect(own()).toEqual([WAITS])
+      await later(7_000)
+      connectionBy(() => true)
+      never()
+      await later(3_900)
+      expect(own()).toEqual([])
+      await later(200)
+      expect(own()).toEqual([UNANSWERED])
+      await later(7_000)
+      // Answered in time, and what waits for the person's own answer in the browser, are said nothing of
+      await orWaits(Promise.resolve())
+      void orWaits(new Promise(() => {}), { asksPerson: true })
+      await later(7_000)
+      expect(own()).toEqual([])
+    } finally {
+      connectionBy(() => true)
+    }
+  })
+
   test('the site’s own words with something to do stay while the keys or the pointer are on them', async () => {
     const { say } = await import('./notifications')
     await toasts()

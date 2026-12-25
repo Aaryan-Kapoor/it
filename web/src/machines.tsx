@@ -2,7 +2,6 @@
 // each are connected. The site only records the choice; the connector on the machine does the
 // installing.
 import {
-  ALIVE,
   type Harness as AppName,
   HARNESSES,
   INSTALL,
@@ -24,8 +23,9 @@ import { type Act, handsOn, useAct } from './asked'
 import { Copyable, Dialog, Why } from './dialog'
 import { ago, api, type Id, opensChosen, useNow, useOpener } from './lib'
 import { Full, NoAddress, NoCode, OtherAddresses, useCode, useWhere } from './network'
+import { NotYetHere } from './pages'
 import { RevokeMachine } from './paired'
-import { stopWarning, updateOf, withCode } from './update'
+import { isOnline, stopWarning, updateOf, withCode } from './update'
 import { used, useShown } from './used'
 
 const LABEL: Record<string, string> = {
@@ -144,7 +144,7 @@ export function Machines() {
   const now = useNow(15_000)
   const [adding, setAdding] = useState(false)
   const done = useCallback(() => setAdding(false), [])
-  if (machines === undefined) return <main className="list-view" role="status" />
+  if (machines === undefined) return <NotYetHere className="list-view" title="Machines" comes="Your machines are shown" />
   return (
     <main className="list-view">
       <header className="list-head">
@@ -470,7 +470,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
   useEffect(() => {
     if (name === null) forget()
   }, [name, forget])
-  const online = !m.off && now - m.lastSeenAt < ALIVE.onlineMs && m.connectorVersion !== null
+  const online = isOnline(m, now)
   const machineId = m.id as Id<'machines'>
   // An app turned on here that the machine no longer reports finding keeps its row, which says so: left out, it went without a word
   const missing = m.harnesses.length

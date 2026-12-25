@@ -19,12 +19,14 @@ let refuse: unknown
 /** Whether It can be reached, and, while it cannot, what lets an answer through once it can. */
 let online = true
 let through: (() => void) | null = null
+/** Whether the connection says that it is there and carries nothing. */
+let silent = false
 const client = {
   connectionState: () => ({ isWebSocketConnected: online }),
   mutation: vi.fn(async (fn: unknown, args: Record<string, any>) => {
     const name = getFunctionName(fn as never)
     asked.push({ fn: name, args })
-    if ((name === 'attention:answer' || name === 'attention:putAway') && !online) await new Promise<void>((r) => (through = r))
+    if ((name === 'attention:answer' || name === 'attention:putAway') && (!online || silent)) await new Promise<void>((r) => (through = r))
     if ((name === 'attention:answer' || name === 'attention:putAway') && refuse) throw refuse
     if (name === 'attention:putAway') return { putAway: true }
     if (name === 'attention:answer') return { actionId: 'action-1' }
@@ -422,6 +424,42 @@ describe('a call as it is shown', () => {
     await act(async () => through?.())
     await arrived(() => since() === 'Sent')
   })
+
+  test('answered or put away over a connection that says it is there and carries nothing, says within a few seconds that it waits', async () => {
+    const { CallCard, CALL_STILL_MS } = await import('./call')
+    const { ON_ITS_WAY_MS } = await import('./workspace-words')
+    const since = () => host.querySelector('.call-since')!.textContent
+    const draw = async () => {
+      host = document.body.appendChild(document.createElement('div'))
+      root = createRoot(host)
+      await act(async () => root.render(createElement(CallCard, { call: CALL } as never)))
+      await arrived(() => frame() !== null)
+    }
+    const wait = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))))
+    await draw()
+    const { port } = await greeted()
+    silent = true
+    try {
+      await send(port, action('delete'))
+      expect(since()).not.toBe('Waiting for It')
+      await wait(ON_ITS_WAY_MS + 50)
+      expect(since()).toBe('Waiting for It')
+      await act(async () => through?.())
+      await arrived(() => since() === 'Sent')
+      act(() => root.unmount())
+      host.remove()
+      await draw()
+      await wait(CALL_STILL_MS + 50)
+      await act(async () => host.querySelector<HTMLButtonElement>('.call-put-away')!.click())
+      expect(since()).toBe('Put away')
+      await wait(ON_ITS_WAY_MS + 50)
+      expect(since()).toBe('Waiting for It')
+      await act(async () => through?.())
+      await arrived(() => since() === 'Put away')
+    } finally {
+      silent = false
+    }
+  }, 15_000)
 })
 
 describe('putting a call away', () => {

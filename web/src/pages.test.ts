@@ -1203,6 +1203,31 @@ describe('what the page’s bar says of the last thing the person did', () => {
     Object.assign(PAGE, { run: null, machineSeenAt: NOW })
   })
 
+  test('once It has not been reachable for a few seconds the bar says that, as over any page, and nothing of the agent or its machine, however long it lasts', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    recent = []
+    const AWAY = 'Can’t reach It. What you do here is saved on this browser, and sent when It is back'
+    Object.assign(PAGE, { run: { stopping: false }, machineSeenAt: NOW })
+    await shown()
+    const words = () => host.querySelector('.working-words')?.textContent ?? null
+    expect([words(), host.querySelector('.page-progress') !== null]).toEqual(['Working', true])
+    await connection(false)
+    await pass(5500)
+    expect([words(), allSaid(), host.querySelector('.page-progress')]).toEqual([null, [AWAY], null])
+    // Past the time after which a machine that is not heard from is not answering: it is It that is not heard from
+    await pass(200_000)
+    expect(allSaid()).toEqual([AWAY])
+    // A stop can still be asked, and is said to be on its way with the tab to keep open
+    await act(async () => stops()[0]!.click())
+    await pass(800)
+    expect(allSaid()).toEqual([AWAY, 'Sending the stop. Keep this tab open until it is sent'])
+    Object.assign(PAGE, { machineSeenAt: Date.now() })
+    await connection(true)
+    expect(words()).toBe('Working')
+    Object.assign(PAGE, { run: null, machineSeenAt: NOW })
+  })
+
   test('a stop It has not answered is said to be on its way, with the tab to keep open, and to be kept for a quiet machine only once It has answered', async () => {
     Object.assign(PAGE, { run: { stopping: false }, machineSeenAt: NOW - 200_000 })
     await shown()

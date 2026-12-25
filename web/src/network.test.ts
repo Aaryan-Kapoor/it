@@ -26,7 +26,22 @@ const ask = async (fn: unknown, args?: unknown) => {
   asked.push(args)
   return answers[name]?.() ?? null
 }
-const client = { mutation: vi.fn(ask), query: vi.fn(ask), action: vi.fn(ask) }
+/** Whether the stand-in connection to It is there. */
+let online = true
+const hearers = new Set<() => void>()
+const connectionTo = (there: boolean) =>
+  act(async () => {
+    online = there
+    for (const fn of hearers) fn()
+  })
+const connection = {
+  connectionState: () => ({ isWebSocketConnected: online, connectionRetries: online ? 0 : 9 }),
+  subscribeToConnectionState: (fn: () => void) => {
+    hearers.add(fn)
+    return () => void hearers.delete(fn)
+  },
+}
+const client = { mutation: vi.fn(ask), query: vi.fn(ask), action: vi.fn(ask), ...connection }
 vi.mock('convex/react', () => ({
   useConvex: () => client,
   useMutation: (fn: unknown) => (args: unknown) => client.mutation(fn, args),
@@ -75,6 +90,7 @@ const choose = (address: string) =>
 const text = (selector: string) => document.querySelector(selector)?.textContent ?? null
 
 beforeEach(() => {
+  online = true
   calls.length = 0
   asked.length = 0
   for (const name of Object.keys(answers)) delete answers[name]
@@ -97,6 +113,23 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
   }
+
+  test('opened while It cannot be reached, it says that the code is made when It is back, and asks for one only then', async () => {
+    watched['network:get'] = { on: true, addresses: [LAN] }
+    await connectionTo(false)
+    await displays()
+    await press('Add a display')
+    expect(text('.modal-lede')).toBe('It cannot be reached just now. The code is made when it is back.')
+    // Closed again, it leaves nothing to be made that nobody would be shown
+    await press('Close')
+    await connectionTo(true)
+    expect(calls).toEqual([])
+    await connectionTo(false)
+    await press('Add a display')
+    await connectionTo(true)
+    expect(calls).toEqual(['sessions:inviteScreen'])
+    expect(text('.pair-code')).toBe('abcd efgh ij01 2345 6789')
+  })
 
   test('says once the other screen has used the code that it is paired, and shows the spent code no more', async () => {
     watched['network:get'] = { on: true, addresses: [LAN] }
@@ -652,6 +685,18 @@ describe('revoking a machine', () => {
 })
 
 describe('adding a machine', () => {
+  test('opened while It cannot be reached, it says that the code is made when It is back, and asks for one only then', async () => {
+    watched['network:get'] = { on: true, addresses: [LAN] }
+    await connectionTo(false)
+    const { Machines } = await import('./machines')
+    await show(createElement(Machines))
+    await press('Add a machine')
+    expect(text('.modal-panel .modal-lede')).toBe('It cannot be reached just now. The code is made when it is back.')
+    expect(calls).toEqual([])
+    await connectionTo(true)
+    expect(calls).toEqual(['sessions:inviteMachine'])
+  })
+
   const machines = async () => {
     const { Machines } = await import('./machines')
     await show(createElement(Machines))
@@ -1129,6 +1174,22 @@ describe('where the links agents give are', () => {
     await networkIs(stands({ on: true, addresses: [NAMED], tailnet: true, link: 'tailnet', links: { local: HERE, tailnet: NAMED } }) as never)
     expect(chosen()).toEqual([false, true])
     expect(host.querySelector('.net-said')).toBeNull()
+  })
+
+  test('chosen while It cannot be reached, it is said to wait', async () => {
+    const { connectionBy, Toasts, WAITS } = await import('./notifications')
+    const { LinkChoice } = await import('./network')
+    watched['network:get'] = stands({ on: true, addresses: [NAMED], tailnet: true, links: { local: HERE, tailnet: NAMED } })
+    answers['network:link'] = () => new Promise(() => {})
+    connectionBy(() => false)
+    try {
+      await show(createElement('div', null, createElement(LinkChoice), createElement(Toasts)))
+      await act(async () => places()[1]!.click())
+      await act(async () => new Promise((r) => setTimeout(r, 850)))
+      expect(text('.toast')).toBe(WAITS)
+    } finally {
+      connectionBy(() => true)
+    }
   })
 
   test('on for the network the machine is on, the name on the tailnet and the address on the network are both offered, the address as this network’s whatever the machine', async () => {

@@ -81,6 +81,7 @@ async function shown() {
     return createElement(
       'div',
       null,
+      createElement('p', { className: 'sending' }, String(r.sending)),
       createElement('p', { className: 'happened' }, words.happened),
       createElement('p', { className: 'todo' }, `${words.todo}${r.filesNote ? ` ${r.filesNote}` : ''}`),
       ...r.list.map((x) => createElement('button', { key: x.r, type: 'button', disabled: r.busy, onClick: () => void r.run(x.r).catch(() => {}) }, x.label)),
@@ -129,6 +130,22 @@ describe('a failed start, as its workspace offers to put it right', () => {
     expect(went[0]!.to).toBe('/')
     expect((went[0]!.state as { itStart: unknown }).itStart).toMatchObject({ prompt: WHOLE, harness: 'codex', machineId: 'm1', folder: '~/code/it-site' })
     expect(starts()).toHaveLength(0)
+  })
+
+  test('Try again that waited for It is said to be on its way until then, and does not take the person from wherever they have gone since', async () => {
+    let made!: (v: unknown) => void
+    answers['workspaces:start'] = () => new Promise((ok) => (made = ok))
+    const sending = () => host.querySelector('.sending')!.textContent
+    await shown()
+    expect(sending()).toBe('false')
+    await act(async () => button('Try again').click())
+    expect(sending()).toBe('true')
+    history.replaceState(null, '', '/settings')
+    await act(async () => made({ key: 'wagainaaaaaaaaaaaaaa' }))
+    expect(sending()).toBe('false')
+    // It is made all the same, and the one it follows is put away
+    expect(asked.map((a) => a.name)).toEqual(['workspaces:start', 'workspaces:archive'])
+    expect(went).toEqual([])
   })
 
   test('Try again pressed twice makes one start, and pressed again after a lost answer is the same start, until it is refused for good', async () => {

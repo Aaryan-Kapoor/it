@@ -19,6 +19,8 @@ const asked: { name: string; args: Record<string, unknown> }[] = []
 let data: Record<string, unknown> = {}
 /** Whether It is away: what is asked of it is answered by nobody. */
 let away = false
+/** Whether that has gone on for a while, as the connection counts its tries. */
+let lost = false
 vi.mock('convex/react', () => ({
   useAction: () => async () => null,
   useConvex: () => ({
@@ -28,7 +30,7 @@ vi.mock('convex/react', () => ({
       return { key: 'wnewaaaaaaaaaaaaaaaa' }
     },
     subscribeToConnectionState: () => () => {},
-    connectionState: () => ({ isWebSocketConnected: true }),
+    connectionState: () => ({ isWebSocketConnected: !lost, connectionRetries: lost ? 9 : 0 }),
   }),
   useMutation: (fn: unknown) => async (args: Record<string, unknown>) => {
     asked.push({ name: getFunctionName(fn as never), args })
@@ -1063,6 +1065,28 @@ describe('a card’s menu', () => {
   })
 })
 
+describe('while It has been away for longer than a machine may be quiet', () => {
+  test('what was at work is still shown at work, as it was last heard, and is not said to be not answering', async () => {
+    const { connectionIs } = await import('./lib')
+    const states = () => ['Test run time', 'Release notes for version 50'].map((t) => item(t).dataset.state)
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], now: NOW })
+    try {
+      connectionIs(false)
+      vi.setSystemTime(NOW + 10 * MIN)
+      await draw()
+      expect(states()).toEqual(['working', 'working'])
+      expect(host.textContent).not.toContain('Not answering')
+      // Back for a minute, and still nothing heard from the machine: now that is so
+      connectionIs(true)
+      vi.setSystemTime(NOW + 11 * MIN)
+      await act(async () => void vi.advanceTimersByTime(5_000))
+      expect(states()).toEqual(['rest', 'rest'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+})
+
 describe('the archived pages', () => {
   test('are led to from the grid’s foot once there are any, shown as cards, and each can be brought back', async () => {
     await draw()
@@ -1128,6 +1152,20 @@ describe('the archived pages', () => {
     expect(document.activeElement).toBe(all[1])
     await key(all[1]!, 'ArrowLeft')
     expect(document.activeElement).toBe(all[0])
+  })
+
+  test('opened while It cannot be reached, it is said when they come, and not shown as if nothing were archived', async () => {
+    data['workspaces:archived'] = { count: 1, workspaces: [], next: null }
+    await draw()
+    const archived = host.querySelector('.grid-archived') as HTMLButtonElement
+    delete data['workspaces:archived']
+    lost = true
+    try {
+      await click(archived)
+      expect(host.querySelector('.grid')!.textContent).toBe('Can’t reach It. What you archived is shown when It is back.')
+    } finally {
+      lost = false
+    }
   })
 
   test('are still led to where nothing else is left: with every page archived, the way to them is under what is said to someone with no pages', async () => {

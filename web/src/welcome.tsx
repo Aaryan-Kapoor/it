@@ -7,7 +7,7 @@ import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, use
 import { Copyable, Dialog } from './dialog'
 import type { Playing } from './film/play'
 import { Go } from './go'
-import { agentName, api, navigate, refusal, SETUP_CONNECTS, useNow } from './lib'
+import { agentName, api, heardBy, navigate, refusal, SETUP_CONNECTS, useNow } from './lib'
 import { say as toast } from './notifications'
 import { CODEX_IN_T3, CODEX_TRUST } from './readiness'
 
@@ -375,7 +375,7 @@ function useApps(owner: boolean): { connected: string[]; ready: string[]; approv
   const all = machines.flatMap(appsOn)
   const connected = (h: { addon: string }) => h.addon === 'connected' || h.addon === 'needs_approval'
   const on = all.filter(connected).map((h) => h.id)
-  const there = machines.filter((m) => !m.off && !m.paused && m.connectorVersion !== null && now - m.lastSeenAt < ALIVE.onlineMs)
+  const there = machines.filter((m) => !m.off && !m.paused && m.connectorVersion !== null && heardBy(now) - m.lastSeenAt < ALIVE.onlineMs)
   const ready = there.flatMap((m) =>
     appsOn(m)
       .filter((h) => h.addon === 'connected')

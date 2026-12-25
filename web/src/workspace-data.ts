@@ -7,8 +7,8 @@ import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { appChoiceName } from './appmark'
 import { draftOf, type FileSaid, giveBack } from './attach'
-import { api, backendTakes, displayKey, type Id, navigate, refusal, useBackendTakes, useNow } from './lib'
-import { say } from './notifications'
+import { api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, useBackendTakes, useNow } from './lib'
+import { orWaits, say } from './notifications'
 import { dismissMessage, messageWorkspace, outboxChanges, pendingMessages, sendingProgress, thisSession, watchOutbox, workspaceOutbox } from './outbox'
 import { holdPending } from './pending'
 import { alternativesFor, type MachineRow, machineOnline } from './start-data'
@@ -19,7 +19,7 @@ import { type FailureWords, promptAgain, type Remedy, remedyLabel, statusNow, ty
 export function useWorkspace(key: string) {
   const got = useQuery(api.workspaces.get, { key }) as Workspace | undefined
   const now = useNow(1_000)
-  const state = got ? statusNow(got, now) : null
+  const state = got ? statusNow(got, heardBy(now)) : null
   return { w: got, now, status: state?.status ?? null, failure: state?.failure ?? null, stopping: state?.stopping ?? false }
 }
 
@@ -246,6 +246,8 @@ export function useRemedies(
   const start = useMutation(api.workspaces.start)
   const archive = useMutation(api.workspaces.archive)
   const [busy, setBusy] = useState(false)
+  /** Whether a start again asked here is on its way to It, which has not answered. */
+  const [sending, setSending] = useState(false)
   const alt = alternativesFor(w, machines ?? [], now)
   const here = machines?.find((m) => m.id === w.machine.id)
   const canRetry = failure !== 'machine_gone' && here !== undefined && machineOnline(here, now)
@@ -270,11 +272,16 @@ export function useRemedies(
     const full = (await convex.query(api.workspaces.get, { key: w.key })) as { messages: { who: string; text: string }[] }
     return full.messages.find((m) => m.who === 'person')?.text ?? w.title
   }
+  /** Whether the person is still at the workspace. What waited for It may be answered long after they went elsewhere, and does not take them from there. */
+  const stillHere = () => location.pathname === `/w/${w.key}`
   const run = async (r: Remedy, typed?: string, files: File[] = []): Promise<void> => {
     if (r === 'machines') return navigate('/machines')
     // One start again at a time for a workspace, wherever it was asked for
     if (r === 'retry' && againGoing.has(w.key)) return
-    if (r === 'retry') againGoing.add(w.key)
+    if (r === 'retry') {
+      againGoing.add(w.key)
+      setSending(true)
+    }
     setBusy(true)
     try {
       const whole = await prompt()
@@ -293,9 +300,10 @@ export function useRemedies(
         againIds.delete(named)
         // The start that failed has its successor, and goes from Pages; it is still under Archived
         void archive({ key: w.key }).catch(() => {})
-        navigate(`/w/${key}`)
+        if (stillHere()) navigate(`/w/${key}`)
         return
       }
+      if (!stillHere()) return
       const base: StartFill = {
         prompt: promptAgain(whole, typed ?? ''),
         machineId: w.machine.id,
@@ -315,10 +323,11 @@ export function useRemedies(
       else fillComposer({ ...base, ...(r === 'folder' ? { pick: 'folder' as const } : r === 'mode' ? { pick: 'mode' as const } : {}) }, files)
     } finally {
       if (r === 'retry') againGoing.delete(w.key)
+      setSending(false)
       setBusy(false)
     }
   }
-  return { list: unique, run, busy, filesNote }
+  return { list: unique, run, busy, sending, filesNote }
 }
 
 /** What It refused something with, as a sentence for the person. */
@@ -332,7 +341,7 @@ export function sayArchived(title: string, bringBack: () => Promise<unknown>): v
   say(`Archived “${title}”.`, 'info', {
     label: 'Undo',
     run: () =>
-      void bringBack().then(
+      void orWaits(bringBack()).then(
         () => say(backSaid(title)),
         (err) => say(refusal(err).message, 'error'),
       ),

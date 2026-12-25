@@ -17,8 +17,8 @@ function Refused({ said }: { said: string }) {
   )
 }
 
-/** Something asked of It: `at` names the row it was asked in, where a list has several. */
-export type Act = (asked: Promise<unknown>, at?: string) => Promise<void>
+/** Something asked of It: `at` names the row it was asked in, where a list has several, and `asksPerson` is for what the browser asks the person about first. */
+export type Act = (asked: Promise<unknown>, at?: string, asksPerson?: boolean) => Promise<void>
 
 /**
  * Says what went wrong with the last thing asked, until something asked after it works. `refused`
@@ -28,7 +28,7 @@ export type Act = (asked: Promise<unknown>, at?: string) => Promise<void>
 export function useAct(): { act: Act; refused: (at?: string) => ReactNode; forget: () => void } {
   const [error, setError] = useState<{ at: string; said: string } | null>(null)
   const forget = useCallback(() => setError(null), [])
-  const act: Act = (asked, at = '') => orWaits(asked).then(forget, (err) => setError({ at, said: refusal(err).message }))
+  const act: Act = (asked, at = '', asksPerson = false) => orWaits(asked, { asksPerson }).then(forget, (err) => setError({ at, said: refusal(err).message }))
   return { act, refused: (at = '') => error?.at === at && <Refused said={error.said} />, forget }
 }
 

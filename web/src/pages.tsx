@@ -14,7 +14,7 @@ import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFull
 import { Go } from './go'
 import { Card as GridCard } from './grid'
 import { found, type PageCardRow, pageCards, SORTS, type Sort, sorted, stepFrom, type WorkspaceCardRow } from './grid-data'
-import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, useBackendTakes, useNow, useTitle } from './lib'
+import { agentName, ago, api, dayOf, heardBy, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, useBackendTakes, useNow, useTitle } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { useAway } from './menu'
@@ -588,7 +588,7 @@ export function CopyLink({ path }: { path: string }) {
 }
 
 /** Said in the place of what is open while It cannot be reached to give it. */
-export const NotReached = () => <div className="page-frame-unavailable">Can’t reach It. This {NOUN.one} opens when It is back.</div>
+export const NotReached = () => <div className="page-frame-unavailable">{awaySaid(`This ${NOUN.one} opens`)}</div>
 
 export function PageView({
   slug,
@@ -648,11 +648,12 @@ export function PageView({
         stoppedSequence: (page as { stoppedSequence?: number | null }).stoppedSequence ?? null,
       }
     : undefined
-  const underWay = page ? inHand(recent, page.answeredAt ?? null, page.run !== null && page.run !== undefined, now, work) : false
-  // Every page is told what the bar goes by: whether its agent is at work, and where what was done on it has got to. As text, so that it is sent on only when it changes
-  // Not while It cannot be reached: what the page was last told of its agent may be long out of date by then
+  // What is known of the agent may be long out of date while It cannot be reached: nothing moves for it then
   const unreachable = useUnreachable()
-  const progress = page ? progressFor(recent, unreachable ? undefined : work, now, (page as { listening?: Listening }).listening) : null
+  const underWay = page && !unreachable ? inHand(recent, page.answeredAt ?? null, page.run !== null && page.run !== undefined, now, work) : false
+  // Every page is told what the bar goes by: whether its agent is at work, and where what was done on it has got to. As text, so that it is sent on only when it changes
+  // Not while It cannot be reached, for the same reason
+  const progress = page ? progressFor(recent, unreachable ? undefined : work, heardBy(now), (page as { listening?: Listening }).listening) : null
   const progressSaid = progress ? JSON.stringify(progress) : null
   // The browser's tab is named as the bar is, by the name the grid has until It has said what the page is
   useTitle(page ? page.title : listed?.find((p) => p.slug === slug)?.title)
@@ -1636,7 +1637,8 @@ function Working({
   // What else was done on the page while it works: said, so that the person knows it is held and what a stop takes with it
   const recent = useQuery(api.actions.forArtifact, { artifactId })
   const more = Math.max(0, (recent?.filter((a) => a.delivery !== 'handed_off').length ?? 0) - 1)
-  const now = useNow(1_000)
+  const now = heardBy(useNow(1_000))
+  const unreachable = useUnreachable()
   useSyncExternalStore(watchOutbox, outboxChanges)
   // Something done here that this browser would not store is lost with the tab, whatever the agent is doing: said beside the rest
   // How it was reopened, where that is not as the person chose: said for as long as it runs
@@ -1677,20 +1679,34 @@ function Working({
       Sending the stop. Keep this tab open until it is sent
     </span>
   )
-  if (machineSeenAt === null || now - machineSeenAt >= ALIVE.onlineMs)
+  // And as good as It is there to pass it on: what is said first is that It cannot be reached, as
+  // over a page whose agent is at rest
+  const quiet = machineSeenAt === null || now - machineSeenAt >= ALIVE.onlineMs
+  if (unreachable || quiet)
     return (
       <>
-        <span className="status" data-tone="wait">
-          {ending
-            ? `Asked to stop. ${machine ?? 'Its machine'} is not answering, and is told when it is back`
-            : `${machine ?? 'Its machine'} is not answering. Whether ${agent ?? 'your agent'} is still at work there is not known`}
-        </span>
+        {unreachable ? (
+          // Something this browser could not save is said to be so just below
+          !keepOpen && <OutOfReach saved={unsent(user, artifactId) > 0} />
+        ) : (
+          <span className="status" data-tone="wait">
+            {ending
+              ? `Asked to stop. ${machine ?? 'Its machine'} is not answering, and is told when it is back`
+              : `${machine ?? 'Its machine'} is not answering. Whether ${agent ?? 'your agent'} is still at work there is not known`}
+          </span>
+        )}
         {sendingStop}
         {reopenedSo}
         {keepOpen}
         {/* It can still be asked to stop: It keeps the asking, and the machine acts on it the moment it is back. Not a second time while one is on its way */}
         {mayStop && !ending && !sending && (
-          <button type="button" className="working-stop" title="Stop the agent when its machine is back" aria-label="Stop the agent" onClick={askStop}>
+          <button
+            type="button"
+            className="working-stop"
+            title={unreachable ? 'Stop the agent when It is back' : 'Stop the agent when its machine is back'}
+            aria-label="Stop the agent"
+            onClick={askStop}
+          >
             <IconStop />
             Stop
           </button>
@@ -1729,6 +1745,15 @@ function Working({
 
 /** How long a stop has been on its way to It before the bar says so. */
 export const SENDING_SAID_MS = 700
+
+/** That It cannot be reached, over every page alike and whatever its agent was last heard to do, with what becomes of what is done there: `saved` where something waits here to be sent. */
+function OutOfReach({ saved }: { saved: boolean }) {
+  return (
+    <span className="status" data-tone="bad">
+      Can’t reach It. {saved ? 'Saved on this browser, and sent when It is back' : 'What you do here is saved on this browser, and sent when It is back'}
+    </span>
+  )
+}
 
 /** Where the last thing the person did has got to: saved here, accepted, or with the agent. */
 export function ActionStatus({
@@ -1820,6 +1845,8 @@ export function ActionStatus({
   // Looked at every second: what is said of a click that nobody has taken changes within a few
   // seconds of it, and a person who is not told by then has usually pressed again
   const now = useNow(1_000)
+  /** The time its machine is judged by. */
+  const heard = heardBy(now)
   // What is said of a click is said again the moment one is saved here or let go of, and the
   // moment the connection comes or goes: what the backend last said is about the click before it
   useSyncExternalStore(watchOutbox, outboxChanges)
@@ -1880,24 +1907,19 @@ export function ActionStatus({
       <span className="status" data-tone="wait">
         Sending…
       </span>
+    ) : down ? (
+      <OutOfReach saved />
     ) : (
-      <span className="status" data-tone={down ? 'bad' : undefined}>
-        {down ? 'Can’t reach It. Saved on this browser, and sent when It is back' : 'Saved on this browser, not sent yet'}
-      </span>
+      <span className="status">Saved on this browser, not sent yet</span>
     )
-  if (down)
-    return (
-      <span className="status" data-tone="bad">
-        Can’t reach It. What you do here is saved on this browser, and sent when It is back
-      </span>
-    )
+  if (down) return <OutOfReach saved={false} />
   // A turn of the conversation is running, as its machine says: said in place of anything that
   // says the agent has what was done, or that nothing is to be said, and never in place of what
   // asks something of the person or says that something is waiting or went wrong, which is said
   // first. Nothing above this line is about the agent, and what is below is, but for those
   // (What the bar says beside this of a page's fault and of clicks refused asks something of the person too, and the agent is not said to be working beside it)
   const working =
-    !faulted && refusedClick(user, artifactId) === null && refusedLately(user, artifactId) === null && atWorkNow({ turn, machineSeenAt, stoppedAt }, now)
+    !faulted && refusedClick(user, artifactId) === null && refusedLately(user, artifactId) === null && atWorkNow({ turn, machineSeenAt, stoppedAt }, heard)
   if (!last) return working ? <WorkingNow agent={agent} /> : null
   // Everything among the last things done was dealt with, and something older still waits
   if (last.delivery === 'handed_off' && waiting > 0)
@@ -1910,7 +1932,7 @@ export function ActionStatus({
   // still waiting for a machine or for an agent, is said for as long as it waits, with what
   // can be done about it: gone from the bar, it looked done when nothing had come of it.
   // (An agent that is still at work on it is neither: its turn is said for as long as it runs)
-  const atWork = turnFor(last, { turn, machineSeenAt, stoppedAt, stoppedSequence }, now)
+  const atWork = turnFor(last, { turn, machineSeenAt, stoppedAt, stoppedSequence }, heard)
   if (now - last.at > 10 * 60_000 && last.delivery === 'handed_off' && atWork !== 'running') return working ? <WorkingNow agent={agent} /> : null
   // The agent was stopped after the last thing done here: said as that, whatever became of it.
   // What was waiting then went with the stop, and the next thing done reopens the conversation.
@@ -2005,7 +2027,7 @@ export function ActionStatus({
       </span>
     )
   // Judged against the backend's clock, and again every second: a machine that goes quiet changes nothing in the data
-  const online = machineSeenAt !== null && now - machineSeenAt < ALIVE.onlineMs
+  const online = machineSeenAt !== null && heard - machineSeenAt < ALIVE.onlineMs
   if (!online)
     return <span className="status" data-tone="wait">{`Waiting for ${machine ?? 'your machine'} to come online${waiting > 1 ? ` (${waiting})` : ''}`}</span>
   // Its machine is there and hands nothing over for now: said as that, before anything about
@@ -2192,7 +2214,9 @@ export function ActionStatus({
           title="Its conversation may be closed. Reopen it for this click, and from now on."
           onClick={async () => {
             if (await ask({ ...wakeAsked(agent ?? 'your agent', machine ?? 'its machine'), act: 'Turn on Auto-wake' }))
-              setWake({ machineId: wakes.machineId as Id<'machines'>, harness: wakes.harness, on: true }).catch((err) => say(refusal(err).message, 'error'))
+              orWaits(setWake({ machineId: wakes.machineId as Id<'machines'>, harness: wakes.harness, on: true })).catch((err) =>
+                say(refusal(err).message, 'error'),
+              )
           }}
         >
           Wake it
@@ -2219,6 +2243,36 @@ export function useUnreachable(): boolean {
   }, [connected])
   return down
 }
+
+/**
+ * What stands in a view's place until It has said what is in it: nothing, for the moment that
+ * takes, and, where It cannot be reached, the view's name with when it comes, as a page's says.
+ */
+export function NotYetHere({ className, title, comes }: { className: string; title?: string; comes: string }) {
+  const unreachable = useUnreachable()
+  if (!unreachable) return <main className={className} role="status" />
+  // As each of the two says that there is nothing in it: a view with a name in a panel under it, and Pages in the middle
+  return (
+    <main className={className} role="status">
+      {title ? (
+        <>
+          <header className="list-head">
+            <h2>{title}</h2>
+          </header>
+          <div className="panel panel-pad">
+            <p className="modal-lede">{awaySaid(comes)}</p>
+          </div>
+        </>
+      ) : (
+        <div className="grid-empty">
+          <p className="grid-empty-line">{awaySaid(comes)}</p>
+        </div>
+      )}
+    </main>
+  )
+}
+/** That something comes only once It is back, for a view or a part of one that was opened while It cannot be reached. */
+export const awaySaid = (comes: string): string => `Can’t reach It. ${comes} when It is back.`
 
 /** What the person can do where a conversation could not be reopened for them: open it themselves, where what waits is handed to it. */
 export const openItYourself = (agent: string | null): string =>

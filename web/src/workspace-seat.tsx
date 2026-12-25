@@ -14,7 +14,7 @@ import { FIND_PAGE } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { ageSaid, api, displayKey, FIND_KEY, type Id, NOT_YET_REVOKED, refusal, useBackendTakes } from './lib'
 import { useMenu } from './menu'
-import { copyAndSay, say } from './notifications'
+import { copyAndSay, orWaits, say } from './notifications'
 import { SheetHandle } from './pop'
 import {
   type Allowed,
@@ -1298,7 +1298,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                       onClick={() => {
                         done()
                         if (!m.w.face) return
-                        void showOn({ displayId: d.id as Id<'displays'>, slug: m.w.face.slug }).then(
+                        void orWaits(showOn({ displayId: d.id as Id<'displays'>, slug: m.w.face.slug })).then(
                           () => say(awake ? `${m.w.title} is on ${d.name}.` : `${m.w.title} shows on ${d.name} the next time it wakes.`),
                           (err) =>
                             say(
@@ -1397,9 +1397,9 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
               done()
               const display = m.display
               if (!display || !m.faceId) return
-              if (lockedHere) void unlock({ displayId: display.id as Id<'displays'> }).catch((err) => say(refusal(err).message, 'error'))
+              if (lockedHere) void orWaits(unlock({ displayId: display.id as Id<'displays'> })).catch((err) => say(refusal(err).message, 'error'))
               else
-                void lock({ displayId: display.id as Id<'displays'>, artifactId: m.faceId as Id<'artifacts'> }).then(
+                void orWaits(lock({ displayId: display.id as Id<'displays'>, artifactId: m.faceId as Id<'artifacts'> })).then(
                   (r) => r.revoked || say(NOT_YET_REVOKED, 'error'),
                   (err) => say(refusal(err).message, 'error'),
                 )

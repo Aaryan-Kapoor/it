@@ -28,7 +28,7 @@ import {
   START,
   TAKES,
 } from '@it/protocol'
-import { useConvex, useMutation } from 'convex/react'
+import { type ConvexReactClient, useConvex, useMutation } from 'convex/react'
 import { type CSSProperties, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { actedIn, attendance, frameSays } from './attended'
@@ -36,6 +36,7 @@ import { askTwice } from './backend'
 import { ageSaid, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow } from './lib'
 import { say } from './notifications'
 import { thisSession } from './outbox'
+import { ON_ITS_WAY_MS } from './workspace-words'
 
 export type Call = AttentionCall
 
@@ -174,8 +175,8 @@ export function answerOf(envelope: { name?: unknown; payload?: unknown }): { nam
  * be, each time it says so. While `quiet`, the small page is framed and measured and nothing it
  * sends is taken for the call's answer: it is not the one the person is looking at. `onKey` is
  * told of an arrow or Escape that was pressed in the small page and that the page did not use,
- * while the keyboard is in its frame. `onWaiting` is told when an answer was sent while It could
- * not be reached, and waits for it, and again when it no longer waits.
+ * while the keyboard is in its frame. `onWaiting` is told when an answer waits for It, which
+ * could not be reached or has not taken it within a few seconds, and again when it no longer waits.
  */
 export function CallFrame({
   call,
@@ -316,9 +317,7 @@ export function CallFrame({
       // Said by the site, not the page: whether the person was at the small page when it sent this.
       // Sent while It cannot be reached, it waits for It in this tab, and the view says so
       const send = (attended: boolean): Promise<Outcome> => {
-        const down = !convex.connectionState().isWebSocketConnected
-        if (down) waits.current?.(true)
-        const done = () => down && live && waits.current?.(false)
+        const done = unlessAnswered(convex, (waiting) => live && waits.current?.(waiting))
         return convex
           .mutation(api.attention.answer, {
             call: call.id,
@@ -465,6 +464,26 @@ export function CallFrame({
   )
 }
 
+/**
+ * Tells `waits` that what is asked of It now waits for it: at once where It cannot be reached, and
+ * where it has not answered within a few seconds whatever the connection says of itself, since one
+ * can say that it is there and carry nothing. Gives back what is called once It has answered,
+ * which says that it waits no more.
+ */
+function unlessAnswered(convex: ConvexReactClient, waits: (waiting: boolean) => void): () => void {
+  let said = false
+  const say = () => {
+    said = true
+    waits(true)
+  }
+  const late = setTimeout(say, ON_ITS_WAY_MS)
+  if (!convex.connectionState().isWebSocketConnected) say()
+  return () => {
+    clearTimeout(late)
+    if (said) waits(false)
+  }
+}
+
 /** What a screen that is not the person's own browser is told of a call it shows and cannot answer. */
 export const ANSWERED_ELSEWHERE = 'This screen shows the question. A browser paired as yours answers it.'
 
@@ -503,8 +522,7 @@ export function usePutAway(
   const putAway = useCallback(async (): Promise<boolean> => {
     if (away === call.id) return false
     setAway(call.id)
-    const down = !convex.connectionState().isWebSocketConnected
-    if (down) setWaiting(true)
+    const done = unlessAnswered(convex, (waits) => live.current && setWaiting(waits))
     try {
       await convex.mutation(api.attention.putAway, { call: call.id, expectedSession: thisSession() })
       return true
@@ -516,7 +534,7 @@ export function usePutAway(
       refused.current(refusal(err).message)
       return false
     } finally {
-      if (live.current) setWaiting(false)
+      done()
     }
   }, [convex, call.id, away])
   return { offered, away: away === call.id, waiting: away === call.id && waiting, putAway }

@@ -58,6 +58,12 @@ let endFails = false
 /** Set by a test to the seconds left of the minute in which the door has had ten wrong codes from this browser's address: it tries none until then. */
 let wrongCodesFor: number | null = null
 const door = async (path: string, init: RequestInit = {}) => {
+  // What is asked of the backend in a request of its own, which nothing sends again, as an erasing is
+  if (path === '/api/mutation') {
+    const { path: fn, args } = JSON.parse(init.body as string)
+    asked.push({ what: fn, args })
+    return Response.json({ status: 'success', value: (await answers[fn]?.(args)) ?? null })
+  }
   asked.push({ what: path, ...(init.body ? { args: JSON.parse(init.body as string) } : {}) })
   const answer = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status })
   if (path === '/session/token')

@@ -6,8 +6,11 @@
 // `it network off` is run.
 import { useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { Copyable, useAsk } from './dialog'
+import { CODE_WAITS, Copyable, NO_CODE_NOW, useAsk } from './dialog'
 import { api, pairingAddress, refusal, serverNow, useNow } from './lib'
+import { orWaits } from './notifications'
+import { useUnreachable } from './pages'
+import { useConnected } from './workspace-data'
 
 export interface Where {
   /**
@@ -367,7 +370,7 @@ export function LinkChoice() {
   const choose = (to: LinkWay) => {
     setFailed('')
     setTurning(to)
-    choosing({ to }).then(
+    orWaits(choosing({ to })).then(
       () => setTurning(null),
       (err) => {
         setTurning(null)
@@ -452,12 +455,16 @@ export function useCode<T extends { id: string }>(invite: () => Promise<{ code: 
       setError(refusal(err).message)
     }
   }, [])
+  // It is asked for only once It is there, so that a dialog closed again while it was away leaves no
+  // code to be made that nobody is shown
+  const connected = useConnected()
+  const unreachable = useUnreachable()
   const asked = useRef(false)
   useEffect(() => {
-    if (asked.current) return
+    if (asked.current || !connected) return
     asked.current = true
     void make()
-  }, [make])
+  }, [make, connected])
   const letIn = before.current ? there.find((x) => !before.current!.has(x.id)) : undefined
   const ranOut = made !== null && made.expiresAt <= now
   return {
@@ -470,6 +477,9 @@ export function useCode<T extends { id: string }>(invite: () => Promise<{ code: 
     any: made !== null,
     error,
     make,
+    /** Whether It is there to make one now, and whether it has been away long enough to be said so. */
+    connected,
+    unreachable,
   }
 }
 
@@ -483,20 +493,20 @@ export function Full({ children }: { children: string }) {
 }
 
 /** What stands in a code's place while there is none to use: that it is being made, or that it has run out or was refused, with the button that asks for another. */
-export function NoCode({ of }: { of: Pick<ReturnType<typeof useCode>, 'ranOut' | 'error' | 'make'> }) {
+export function NoCode({ of }: { of: Pick<ReturnType<typeof useCode>, 'ranOut' | 'error' | 'make' | 'connected' | 'unreachable'> }) {
   if (of.ranOut)
     return (
       <>
-        <p className="modal-lede">That code has run out.</p>
-        <button type="button" className="primary" onClick={() => void of.make()}>
+        <p className="modal-lede">That code has run out.{of.unreachable && ` ${NO_CODE_NOW}`}</p>
+        <button type="button" className="primary" disabled={!of.connected} onClick={() => void of.make()}>
           Make another
         </button>
       </>
     )
-  if (!of.error) return <p className="modal-lede">Making a code…</p>
+  if (!of.error) return <p className="modal-lede">{of.unreachable ? CODE_WAITS : 'Making a code…'}</p>
   // Refused, it can be asked for again from here, and the dialog is not left with nothing to do in it
   return (
-    <button type="button" className="primary" onClick={() => void of.make()}>
+    <button type="button" className="primary" disabled={!of.connected} onClick={() => void of.make()}>
       Try again
     </button>
   )
