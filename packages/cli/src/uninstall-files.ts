@@ -298,7 +298,16 @@ export function stepOutOf(
   folder: string,
   { program = process.execPath, places = [os.tmpdir(), path.dirname(path.resolve(folder))], ask = reg } = {},
 ): { said: string } | { left: string } | undefined {
-  const inside = path.relative(path.resolve(folder), path.resolve(program))
+  // By where each really is: the folder may be named through a link, or by its short 8.3 name,
+  // while the system names the program by its whole path
+  const really = (at: string) => {
+    try {
+      return realpathSync.native(at)
+    } catch {
+      return path.resolve(at)
+    }
+  }
+  const inside = path.relative(really(folder), really(program))
   // Run as a script, the program is Node's and is not in the folder
   if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) return undefined
   const name = `it-removed-${process.pid}-${Date.now().toString(36)}.exe`
