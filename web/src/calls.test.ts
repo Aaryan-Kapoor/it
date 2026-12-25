@@ -633,6 +633,47 @@ describe('Put away', () => {
     }
   })
 
+  test('says what became of a call on that call alone, where another has come into view before It answered, and leaves the person at the other', async () => {
+    const { PUT_AWAY_WAITS } = await import('./call')
+    await drawn()
+    await opened()
+    const said = () => win()!.querySelector('.cw-head [role="alert"]')?.textContent ?? null
+    const waits = () => win()!.querySelector('.cw-wait')?.textContent ?? null
+    online = false
+    await act(async () => away()!.click())
+    const first = through!
+    await press('ArrowRight')
+    // Another put away meanwhile takes nothing from what is said of the first
+    await act(async () => away()!.click())
+    const second = through!
+    await press('ArrowLeft')
+    expect([name(), waits(), away()]).toEqual(['Page a', PUT_AWAY_WAITS, null])
+    await press('ArrowRight')
+    await press('ArrowRight')
+    online = true
+    refuse = new ConvexError({ code: 'limit', message: 'Too many at once.' })
+    try {
+      await act(async () => first())
+      await act(turn)
+    } finally {
+      refuse = null
+    }
+    expect([name(), said(), away() !== null]).toEqual(['Page c', null, true])
+    await act(async () => second())
+    await act(turn)
+    expect([name(), win()!.dataset.sent, away() !== null]).toEqual(['Page c', undefined, true])
+    await nowOpen(THREE().filter((c) => c.id !== 'b'))
+    await after(900)
+    expect([name(), place()]).toEqual(['Page c', '2 of 2'])
+    await press('ArrowLeft')
+    expect([name(), said()]).toEqual(['Page a', 'Too many at once.'])
+    // Gone on from while its head says that it was put away, the next is not said to be, and stays
+    await act(async () => away()!.click())
+    await arrived(() => win()?.dataset.sent === 'true')
+    await press('ArrowRight')
+    expect([name(), win()!.dataset.sent, away() !== null]).toEqual(['Page c', undefined, true])
+  })
+
   test('is not offered by a backend that puts no call away, where Later is as it was', async () => {
     putsAway = false
     await drawn()

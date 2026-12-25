@@ -176,6 +176,16 @@ export function CallWindow({
   const last = useRef<OpenCall | null>(null)
   if (view) last.current = view
   const shown = view ?? last.current
+  // The call that was answered or put away is the one in view, and not one the person has gone on to since
+  const answered = sent !== null && sent.id === shown?.id
+  const inViewNow = useRef(at)
+  inViewNow.current = at
+  /** Has the head say what became of a call, where it is still the one in view: any other has just left the queue. */
+  const over = (c: OpenCall, putAway: boolean) => {
+    if (inViewNow.current !== c.id) return
+    setSentAway(putAway)
+    setSent(c)
+  }
 
   const now = useRef({ queue, later, onClose, onLater })
   now.current = { queue, later, onClose, onLater }
@@ -226,6 +236,7 @@ export function CallWindow({
       const next = nextUp(now.current.queue, now.current.later, sent.id)
       setSent(null)
       setSentAway(false)
+      if (inViewNow.current !== sent.id) return
       if (next) setAt(next.id)
       else close()
     }, SENT_MS)
@@ -240,7 +251,7 @@ export function CallWindow({
     [at],
   )
   const putOffNow = () => {
-    if (!inQueue || sent) return
+    if (!inQueue || answered) return
     used('call_later')
     const next = nextUp(queue, putOff(later, at, queue))
     onLater(at)
@@ -249,18 +260,14 @@ export function CallWindow({
   }
   // Put away, for good: once It has it, the head says so as it says Sent, and the next call comes.
   // While It cannot be reached the call stays in view and says that it waits for It
-  /** Why the call in view could not be put away, said in the head: the site's own words over the screen wait behind the window. */
+  /** Why a call could not be put away, said while it is in view, in the head: the site's own words over the screen wait behind the window. */
   const [refused, setRefused] = useState<{ of: string; why: string } | null>(null)
-  const away = usePutAway(shown ?? { id: '', sentence: '', at: 0, framed: false }, (why) => shown && setRefused({ of: shown.id, why }))
+  const away = usePutAway(shown ?? { id: '', sentence: '', at: 0, framed: false }, (of, why) => setRefused({ of, why }))
   const putAwayNow = () => {
     const c = inQueue
-    if (!c || sent) return
+    if (!c || answered) return
     setRefused(null)
-    void away.putAway().then((gone) => {
-      if (!gone) return
-      setSentAway(true)
-      setSent(c)
-    })
+    void away.putAway().then((gone) => gone && over(c, true))
   }
 
   // Escape closes the window, from wherever the keys are but a field or a menu of something else.
@@ -309,7 +316,6 @@ export function CallWindow({
 
   if (!shown) return null
   const place = queue.findIndex((c) => c.id === shown.id)
-  const answered = sent !== null
   const open = (c: OpenCall) => navigate(hrefOf(c))
   return (
     <section ref={box} className="cw" tabIndex={-1} aria-label="Needs you" data-sent={answered || undefined} data-fresh={fresh || undefined}>
@@ -376,7 +382,7 @@ export function CallWindow({
                 title={c.sentence}
                 room={room}
                 quiet={!inView}
-                onAnswered={() => setSent(c)}
+                onAnswered={() => over(c, false)}
                 // An arrow or Escape pressed in the small page, which it left alone, does what it does in the window
                 onKey={(key) => (key === 'Escape' ? close(true) : step(key === 'ArrowRight' ? 1 : -1))}
                 onHeight={(tall) => tell(id, tall)}
