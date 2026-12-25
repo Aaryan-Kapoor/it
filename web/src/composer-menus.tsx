@@ -374,19 +374,21 @@ export function FolderMenu({ c, anchor, below, onClose }: MenuProps) {
 
 export function ShowMenu({
   screens,
+  now,
   show,
   onShow,
   anchor,
   onClose,
 }: {
   screens: readonly ScreenRow[]
+  now: number
   /** The screen chosen, or nothing for this one. */
   show: string | null
   onShow: (id: string | null) => void
   anchor: HTMLElement | null
   onClose: (refocus: boolean) => void
 }) {
-  const rows: PopRow[] = screenChoices(screens).map((s) => ({
+  const rows: PopRow[] = screenChoices(screens, now).map((s) => ({
     key: s.id ?? '',
     label: s.name,
     chosen: show === s.id,

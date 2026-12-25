@@ -98,12 +98,46 @@ test('the results keep their places while an agent speaks and as a page comes or
   expect(chosen()).toBe('Page 2')
   await press('Enter')
   expect(went).toEqual(['closed', '/p/page-2'])
-  // Typed anew, the newest are first again
+  // Typed anew, those whose name begins with it are first, and among them the newest
   await act(async () => {
     Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'page')
     field.dispatchEvent(new Event('input', { bubbles: true }))
   })
-  expect([titles(), chosen()]).toEqual([['A new one', 'Page 3', 'Page 1', 'Page 2'], 'A new one'])
+  expect([titles(), chosen()]).toEqual([['Page 3', 'Page 1', 'Page 2', 'A new one'], 'Page 3'])
+})
+
+test('a page typed by its whole name or id comes first among many, then those whose name begins with it, and it is said where more match than are listed', async () => {
+  // Page 1 is the oldest of 120, every one of which has a 1 or is found by the word
+  const many = Array.from({ length: 120 }, (_, i) => ({
+    ...PAGES[0]!,
+    id: `id-n${i + 1}`,
+    slug: `n${i + 1}`,
+    title: `Page ${i + 1}`,
+    updatedAt: 1000 + i,
+    href: `/p/n${i + 1}`,
+  }))
+  const host = await open([...many, { ...PAGES[0]!, id: 'id-notes', slug: 'notes', title: 'Notes on Page 1', updatedAt: 5000, href: '/p/notes' }])
+  const field = host.querySelector('.finder-input') as HTMLInputElement
+  const type = (words: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, words)
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  const titles = () => [...host.querySelectorAll('.finder-result-title')].map((t) => t.textContent)
+  const said = () => [host.querySelector('.finder-more')?.textContent, host.querySelector('[role="status"]')!.textContent]
+  expect([titles().length, ...said()]).toEqual([50, 'The first 50 of 121 pages. Type to narrow them.', 'The first 50 of 121 pages. Type to narrow them.'])
+  // Its whole name, however it is written, though every other is newer, and then the names that begin with it, all 31
+  await type('page  1 ')
+  expect(titles().slice(0, 3)).toEqual(['Page 1', 'Page 120', 'Page 119'])
+  expect(titles().slice(30, 34)).toEqual(['Page 11', 'Page 10', 'Notes on Page 1', 'Page 91'])
+  expect(said()).toEqual([undefined, ''])
+  await type('Page')
+  expect([titles()[0], said()[0]]).toEqual(['Page 120', 'The first 50 of 121 pages. Type more to narrow them.'])
+  // Its id, whole
+  await type('n1')
+  expect(titles()[0]).toBe('Page 1')
+  await act(async () => void field.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
+  expect(went).toEqual(['closed', '/p/n1'])
 })
 
 test('a result pressed with Ctrl, ⌘ or the middle button opens in a tab of its own, as a card does, and the finder stays with the keys in its field', async () => {
@@ -183,7 +217,7 @@ test('it is closed with the cross at the end of its field, which the sheet draws
   const sheet = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'styles.css'), 'utf8')
   expect(/\n\.finder-close \{([^}]*)\}/.exec(sheet)![1]).toContain('display: none')
   const noHover = sheet.slice(sheet.lastIndexOf('@media (hover: none) {'))
-  expect(/ {2}\.finder-footer(?:,[^{}]*)? \{\s*display: none;/.test(noHover)).toBe(true)
+  expect(/ {2}\.finder-footer:not\(\[data-more\]\),\s*\.finder-keys(?:,[^{}]*)? \{\s*display: none;/.test(noHover)).toBe(true)
   expect(/ {2}\.finder-close \{\s*display: flex;/.test(noHover)).toBe(true)
 })
 

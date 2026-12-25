@@ -3809,10 +3809,20 @@ iframe.page-frame.is-loaded {
   border-top: 1px solid var(--line);
   padding: 9px 16px;
   display: flex;
-  gap: 18px;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 4px 18px;
   font-size: var(--t-xs);
   color: var(--fg-faint);
   background: var(--panel);
+}
+.finder-keys {
+  display: flex;
+  gap: 18px;
+}
+/* That more match than are listed is to be read, and not only looked up as the keys are */
+.finder-more {
+  color: var(--fg-muted);
 }
 
 /* ══ Toasts and the tray, which are drawn only while there is something in them ══ */
@@ -7344,7 +7354,8 @@ fieldset.media-bar {
   button.link:hover:not(:disabled) {
     background: none;
   }
-  .finder-footer,
+  .finder-footer:not([data-more]),
+  .finder-keys,
   .grid-kbd {
     display: none;
   }

@@ -304,13 +304,12 @@
   gap: 8px;
 }
 
-/* The way to the archived pages, at the grid's foot */
+/* The way to the archived pages where no page is left to show: the last line of what is said instead, in the column of the rest */
 .grid-foot {
   position: relative;
   z-index: 1;
   padding: 24px var(--gutter) 0;
 }
-/* With no page left to show it is the last line of what is said instead, in the column of the rest */
 .hello .grid-foot,
 .starters .grid-foot {
   padding: 0;
@@ -318,7 +317,7 @@
 .grid-more {
   grid-column: 1 / -1;
 }
-/* Lined up with the grid and drawn as a filter over it is, pressed too */
+/* That way, and More under the archived pages, are lined up with the grid and drawn as a filter over it is */
 .grid-archived {
   padding: 5px 12px;
   border: 1px solid transparent;
@@ -335,14 +334,6 @@
 .grid-archived:hover {
   color: var(--fg);
   background: var(--interactive);
-}
-.grid-archived[aria-pressed="true"] {
-  color: var(--fg);
-  font-weight: 600;
-  background: var(--seg-on);
-  box-shadow:
-    inset 0 0 0 1px var(--seg-on-line),
-    var(--shadow-raised);
 }
 
 /* A menu: a few rows by what opened it, each large enough to choose comfortably */
@@ -425,13 +416,10 @@
 
 /* With the system's own colours forced, as Windows High Contrast does, what is said only in a fill
    or a shadow is not drawn: the row of a card's menu that has the keys is given an outline, a
-   card and Archived while it is pressed their edge, a card that needs the person a thicker one,
-   where its amber is not drawn, and the dots that say a state, and that a card finished unseen, are
-   drawn in the system's colour of text */
+   card its edge, a card that needs the person a thicker one, where its amber is not drawn, and
+   the dots that say a state, and that a card finished unseen, are drawn in the system's colour
+   of text */
 @media (forced-colors: active) {
-  .grid-archived[aria-pressed="true"] {
-    border: 2px solid CanvasText;
-  }
   .menu-pop button:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -2px;

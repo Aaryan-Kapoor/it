@@ -1138,7 +1138,7 @@
   color: var(--danger);
 }
 /* The row that would be chosen now, and one whose own menu is open. What is chosen already has its tick, as in every menu */
-.ws-mi:hover,
+.ws-mi:hover:not(:disabled),
 .ws-mi:focus-visible,
 .ws-mi.is-on {
   background: var(--panel-2);
@@ -1223,7 +1223,7 @@
   border-radius: 9px;
   text-align: left;
 }
-.ws-scr:hover,
+.ws-scr:hover:not(:disabled),
 .ws-scr:focus-visible {
   background: var(--panel-2);
   outline: none;

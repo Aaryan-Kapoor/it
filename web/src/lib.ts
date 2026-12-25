@@ -387,6 +387,7 @@ export const readClocks = (): ClockReading => clock.read()
  * for what is shown as recent and is never used to say when a click was made.
  */
 export const learnClock = (serverNow: number, trip?: { sent: ClockReading; back: ClockReading }) => {
+  for (const heard of [...answered]) heard()
   // It answered, so the connection carries: the machines have from now to be heard from again
   if (lostAt !== null) backAt ??= serverNow
   if (!trip) {
@@ -399,6 +400,13 @@ export const learnClock = (serverNow: number, trip?: { sent: ClockReading; back:
   const took = trip.back.mono - trip.sent.mono
   if (took >= 0 && took <= CLOCK_TRIP_MS) skew = trip.back.wall - (serverNow + took / 2)
   if (clock.learn(serverNow, trip.sent, trip.back)) for (const learned of [...clockLearned]) learned()
+}
+/** What is told each time a heartbeat is answered. */
+const answered = new Set<() => void>()
+/** Tells `then` each time It has answered a heartbeat: everything asked of It is by then as It had it when it took that. Returns what stops it. */
+export const onAnswered = (then: () => void): (() => void) => {
+  answered.add(then)
+  return () => void answered.delete(then)
 }
 /** What is told each time the backend's clock is learned from a heartbeat. */
 const clockLearned = new Set<() => void>()
@@ -482,6 +490,24 @@ export const watchSleep = (): (() => void) => {
   stillAwake()
   const t = setInterval(stillAwake, 1000)
   return () => clearInterval(t)
+}
+/** Tells `then` as the site comes into view after nobody could see it for `awayMs` or longer: its tab was behind another, or the screen it is on slept. Returns what stops it. */
+export const onShownAgain = (awayMs: number, then: () => void): (() => void) => {
+  let seenAt = Date.now()
+  const look = () => {
+    if (document.visibilityState === 'hidden') return
+    const at = Date.now()
+    const away = at - seenAt
+    seenAt = at
+    if (away >= awayMs) then()
+  }
+  // Not every browser says that the screen slept, and then the seconds nobody looked at the time do
+  const t = setInterval(look, 1000)
+  document.addEventListener('visibilitychange', look)
+  return () => {
+    clearInterval(t)
+    document.removeEventListener('visibilitychange', look)
+  }
 }
 /** Tells the site that the connection to It is there, or that it is lost, each time something of the connection changes. */
 export const connectionIs = (there: boolean, now = serverNow()): void => {

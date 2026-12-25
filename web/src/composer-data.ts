@@ -6,7 +6,18 @@
 // on which machine, and why not.
 import { startModes } from '@it/protocol'
 import { appChoiceName, appName } from './appmark'
-import { type AppChoice, appChoices, effortsFor, type MachineRow, machineOnline, modelShort, modelsOffered, type ScreenRow, shortPath } from './start-data'
+import {
+  type AppChoice,
+  appChoices,
+  awake,
+  effortsFor,
+  type MachineRow,
+  machineOnline,
+  modelShort,
+  modelsOffered,
+  type ScreenRow,
+  shortPath,
+} from './start-data'
 import { keptInTab, tabChanged } from './tab'
 import { theirs } from './theirs'
 
@@ -291,15 +302,15 @@ export interface ScreenChoice {
   state: string | null
 }
 
-/** The screen the composer is on, and the person's other screens by name, each that cannot be shown on with why. */
-export function screenChoices(screens: readonly ScreenRow[]): ScreenChoice[] {
+/** The screen the composer is on, and the person's other screens by name, each that cannot be shown on with why, and one that shows it only once it wakes with that. */
+export function screenChoices(screens: readonly ScreenRow[], now: number): ScreenChoice[] {
   return [
     { id: null, name: 'this screen', usable: true, state: null },
     ...screens
       .filter((s) => !s.here)
       .map((s) => {
-        const state = s.lockedTo ? 'locked' : s.paired ? null : 'not paired'
-        return { id: s.id, name: s.name, usable: state === null, state }
+        const barred = s.lockedTo ? 'locked' : s.paired ? null : 'not paired'
+        return { id: s.id, name: s.name, usable: barred === null, state: barred ?? (awake(s, now) ? null : 'asleep') }
       }),
   ]
 }

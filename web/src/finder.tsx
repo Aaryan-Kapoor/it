@@ -4,7 +4,7 @@ import { NOUN } from '@it/protocol'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { IconX } from './brand'
 import { opensApart } from './go'
-import { type Findable, found as finds } from './grid-data'
+import { type Findable, found as finds, nearness } from './grid-data'
 import { composing } from './keys'
 import { ago, navigate, useNow } from './lib'
 import { useDialogKeys } from './overlay'
@@ -12,6 +12,8 @@ import { theirs } from './theirs'
 
 /** What the finder is called, wherever it is opened from. The search over the grid is another field, and goes by another name. */
 export const FIND_PAGE = `Find a ${NOUN.one}`
+/** As many results as are listed: past these a person types on sooner than they look further. That there are more is said under them. */
+const LISTED_MOST = 50
 
 export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => void }) {
   const [typed, setTyped] = useState('')
@@ -28,18 +30,22 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
   const field = useRef<HTMLInputElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   useDialogKeys(panel, onClose)
-  // The results are in order as the words are typed, the newest first, and keep their places from
-  // then on, as the cards on Pages do: an agent that says something moves none of them under the
+  // The results are in order as the words are typed: one whose whole name or id they are, then those
+  // whose name begins with them, then the others, the newest first among each. They keep their places
+  // from then on, as the cards on Pages do: an agent that says something moves none of them under the
   // choice or the pointer, and a page that is new meanwhile comes last
   const held = useRef<{ typed: string; order: string[] }>({ typed, order: [] })
   if (held.current.typed !== typed) held.current = { typed, order: [] }
-  const found = useMemo(() => {
+  const all = useMemo(() => {
     const places = new Map(held.current.order.map((id, i) => [id, i]))
     const place = (p: Findable) => places.get(p.id) ?? places.size
-    const all = pages.filter((p) => finds({ ...p, id: p.slug }, typed)).sort((a, b) => place(a) - place(b) || b.updatedAt - a.updatedAt)
+    const near = (p: Findable) => nearness({ id: p.slug, title: p.title }, typed)
+    const all = pages.filter((p) => finds({ ...p, id: p.slug }, typed)).sort((a, b) => place(a) - place(b) || near(a) - near(b) || b.updatedAt - a.updatedAt)
     held.current.order = all.map((p) => p.id)
-    return all.slice(0, 50)
+    return all
   }, [pages, typed])
+  const found = all.slice(0, LISTED_MOST)
+  const more = all.length > found.length ? `The first ${found.length} of ${all.length} ${NOUN.many}. Type${typed.trim() ? ' more' : ''} to narrow them.` : ''
   // Named beside the app only where there are more than one, as on a card: it is what tells two pages of one name apart
   const machines = useMemo(() => new Set(pages.map((p) => p.machine).filter(Boolean)).size, [pages])
   useEffect(() => {
@@ -117,9 +123,9 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
             <IconX />
           </button>
         </div>
-        {/* That nothing matches is said aloud too. Kept here empty while something does: what is put in place with its words already in it is not always said */}
+        {/* That nothing matches is said aloud too, and that more do than are listed. Kept here empty otherwise: what is put in place with its words already in it is not always said */}
         <span className="sr-only" role="status">
-          {found.length === 0 ? nothing : ''}
+          {found.length === 0 ? nothing : more}
         </span>
         <div className="finder-results" role="listbox" id={`${id}-list`} aria-label={NOUN.Many} ref={list}>
           {found.length === 0 && (
@@ -150,10 +156,17 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
             </div>
           ))}
         </div>
-        <div className="finder-footer">
-          <span>↑↓ navigate</span>
-          <span>↵ open</span>
-          <span>esc close</span>
+        <div className="finder-footer" data-more={more ? '' : undefined}>
+          <span className="finder-keys">
+            <span>↑↓ navigate</span>
+            <span>↵ open</span>
+            <span>esc close</span>
+          </span>
+          {more && (
+            <span className="finder-more" aria-hidden="true">
+              {more}
+            </span>
+          )}
         </div>
       </div>
     </div>

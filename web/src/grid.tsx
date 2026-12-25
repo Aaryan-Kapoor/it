@@ -55,7 +55,7 @@ import {
   workspaceCard,
 } from './grid-data'
 import { composing, DIALOG_OR_MENU, openInSight } from './keys'
-import { ago, api, displayKey, heardBy, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
+import { ago, api, displayKey, heardBy, type Id, navigate, onAnswered, onShownAgain, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { Menu, type MenuAt, type MenuRow, useAway } from './menu'
 import { flightFor } from './morph'
 import { copyLink, orWaits, say } from './notifications'
@@ -76,27 +76,33 @@ export function noteOpen(open: { workspace?: string; slug?: string }): void {
   wasOpen = open
 }
 const isOpen = (c: GridCard, open: { workspace?: string; slug?: string }): boolean =>
-  open.workspace !== undefined ? c.workspace?.key === open.workspace : c.page?.slug === open.slug || c.workspace?.face?.slug === open.slug
+  open.workspace !== undefined
+    ? c.workspace?.key === open.workspace || (c.page?.face === true && c.page.workspace === open.workspace)
+    : c.page?.slug === open.slug || c.workspace?.face?.slug === open.slug
 
 /** How many archived pages one asking brings; and while all of them are looked through, the most It gives at once, so that they are there sooner. */
 const ARCHIVED_PAGE = 24
 const ARCHIVED_MOST = 50
 /** A card changed this lately is marked as live. */
 const LIVE_MS = 60_000
+/** Out of sight for this long, Pages is put in order again as it is shown: a person who looks at something else for a moment finds every card where it was. */
+const AWAY_MS = 5 * 60_000
+/** And for this long after it is shown, what has changed meanwhile may still be on its way. Later than that somebody is looking at the cards, and none is moved. */
+const COMES_MS = 10_000
 
-/** A filter of the grid by state, or the pages that were archived, which the grid's foot leads to. */
+/** A filter of the grid by state, or the pages that were archived, which are the last of the filters. */
 type Showing = Filter | 'archived'
 
 /**
  * The cards of either grid, `cards`, in an order that is settled once and held: as the grid is
  * drawn for `drawnFor`, which is its filters, its search and its order, as one of `all` its cards
- * is pinned or unpinned, and as the person comes back to Pages from another section, where nobody
- * was looking. Until then a card stays where it is, whatever its agent does, and a new one goes
- * first after the pinned. Back from a page every card is where it was, with the keys on the one
- * that was open.
+ * is pinned or unpinned, and as the person comes back to Pages after nobody was looking at it: from
+ * another section, or from a while in which the site was out of sight. Until then a card stays where
+ * it is, whatever its agent does, and a new one goes first after the pinned. Back from a page every
+ * card is where it was, with the keys on the one that was open.
  */
 export function useSettled(cards: readonly GridCard[], all: readonly GridCard[], drawnFor: string, sort: Sort, liveFirst: boolean): GridCard[] {
-  /** How often the person has come back to the grid from another section. */
+  /** How often the person has come back to the grid from another section, or to the site after a while. */
   const [back, setBack] = useState(0)
   const settledFor = `${drawnFor}\n${back}`
   const held = useRef<{ for: string; order: string[] | null }>({ for: settledFor, order: null })
@@ -113,6 +119,24 @@ export function useSettled(cards: readonly GridCard[], all: readonly GridCard[],
       toSection.current = !/^\/[pw]\//.test(location.pathname)
     }
   }, [])
+  useEffect(() => {
+    // A tab that slept, or was put away by the browser, heard nothing meanwhile: its cards are as they were before that until It has answered, and in order of that at first
+    let comes = 0
+    const again = () => setBack((n) => n + 1)
+    const stops = [
+      onShownAgain(AWAY_MS, () => {
+        comes = Date.now() + COMES_MS
+        again()
+      }),
+      onAnswered(() => {
+        if (Date.now() < comes) again()
+        comes = 0
+      }),
+    ]
+    return () => {
+      for (const stop of stops) stop()
+    }
+  }, [])
   // `settledFor` stands for what the held order is let go of with, but for a pin, with which the cards are others too
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   return useMemo(() => {
@@ -120,6 +144,22 @@ export function useSettled(cards: readonly GridCard[], all: readonly GridCard[],
     held.current.order = got.order
     return got.cards
   }, [cards, sort, liveFirst, settledFor])
+}
+
+/** Puts the keys on the card that was open, once either grid is back and has it. */
+export function useKeysBack(grid: RefObject<HTMLElement | null>, shown: readonly GridCard[]): void {
+  const hasCards = shown.length > 0
+  // Once, when the grid first has its cards
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
+  useEffect(() => {
+    if (!hasCards || !wasOpen) return
+    const open = wasOpen
+    wasOpen = null
+    const card = shown.find((c) => isOpen(c, open))
+    // Not from a field that has them, as the search does
+    if (document.activeElement?.closest('input, textarea, select, [contenteditable="true"]')) return
+    if (card) cardEl(grid.current, card.key)?.focus({ preventScroll: true })
+  }, [hasCards])
 }
 
 /** A press on a button of a card, as far as what comes under the pointer after it goes. */
@@ -241,13 +281,16 @@ export function PagesGrid({
   const [renaming, setRenaming] = useState<string | null>(null)
   const grid = useRef<HTMLUListElement>(null)
   const filters = useRef<HTMLDivElement>(null)
+  /** Shows what a filter by state holds, chosen elsewhere than among the filters. On a phone they go on past the edge, and the one that is lit then may be out of sight there. */
+  const showBy = (state: Showing) => {
+    setShowing(state)
+    filters.current?.querySelector(`[data-by="${state}"]`)?.scrollIntoView?.({ inline: 'center', block: 'nearest' })
+  }
   const showWork = () => {
     // It counts the work of every agent app, and shows all it counted
     setBy(null)
-    setShowing('working')
     grid.current?.closest('.site')?.scrollTo?.({ top: 0 })
-    // On a phone the filters go on past the edge, and the one that did this may be out of sight there
-    filters.current?.querySelector('[data-dot="working"]')?.closest('button')?.scrollIntoView?.({ inline: 'center', block: 'nearest' })
+    showBy('working')
   }
   // Asked for from a view that is gone by now, as Pages comes back into view
   useEffect(() => {
@@ -297,19 +340,7 @@ export function PagesGrid({
   const shownNow = useRef(shown)
   shownNow.current = shown
 
-  // The keys are on the card that was open, once the grid is back and has it
-  const hasCards = shown.length > 0
-  // Once, when the grid first has its cards
-  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
-  useEffect(() => {
-    if (!hasCards || !wasOpen) return
-    const open = wasOpen
-    wasOpen = null
-    const card = shown.find((c) => isOpen(c, open))
-    // Not from a field that has them, as the search does
-    if (document.activeElement?.closest('input, textarea, select, [contenteditable="true"]')) return
-    if (card) cardEl(grid.current, card.key)?.focus({ preventScroll: true })
-  }, [hasCards])
+  useKeysBack(grid, shown)
 
   // Typing anywhere on Pages begins a page: the slash opens the composer in the pill's place, and a letter opens it with the letter typed
   useEffect(() => {
@@ -496,7 +527,7 @@ export function PagesGrid({
     <>
       {all.length === 0 && showing !== 'archived' && !typed ? (
         // The way to what was archived is there with nothing else left to show too, under what is said to someone with no pages
-        <DeletionStatus empty>{archivedCount > 0 && <ArchivedWay showing={showing} onShow={setShowing} />}</DeletionStatus>
+        <DeletionStatus empty>{archivedCount > 0 && <ArchivedWay onShow={() => setShowing('archived')} />}</DeletionStatus>
       ) : (
         <main className="grid-view grid-view--pill">
           <PagesHeading />
@@ -531,6 +562,7 @@ export function PagesGrid({
                   <button
                     key={f.id}
                     type="button"
+                    data-by={f.id}
                     className={`grid-chip${showing === f.id ? ' grid-chip--active' : ''}`}
                     aria-pressed={showing === f.id}
                     onClick={() => setShowing(showing === f.id ? 'all' : f.id)}
@@ -539,6 +571,21 @@ export function PagesGrid({
                     {f.name}
                   </button>
                 ))}
+                {/* What was archived, by whichever agent app, once there is any. There for as long as it is shown, though the last of it was brought back */}
+                {(showing === 'archived' || archivedCount > 0) && (
+                  <button
+                    type="button"
+                    data-by="archived"
+                    className={`grid-chip${showing === 'archived' ? ' grid-chip--active' : ''}`}
+                    aria-pressed={showing === 'archived'}
+                    onClick={() => {
+                      setBy(null)
+                      setShowing(showing === 'archived' ? 'all' : 'archived')
+                    }}
+                  >
+                    Archived
+                  </button>
+                )}
               </div>
             </div>
             {/* What was archived has an order of its own, the most lately archived first, and none is offered over it */}
@@ -567,7 +614,7 @@ export function PagesGrid({
               {shown.length === 0 && (
                 <NoneFound query={query} filtered={filtered} onClear={() => onQuery('')} onAll={everything}>
                   {archivedCount > 0 && (
-                    <button type="button" className="grid-empty-reset" onClick={() => setShowing('archived')}>
+                    <button type="button" className="grid-empty-reset" onClick={() => showBy('archived')}>
                       Search Archived
                     </button>
                   )}
@@ -678,8 +725,6 @@ export function PagesGrid({
               )}
             </ul>
           )}
-          {/* The way to what was archived, and back from it, which a search over it leaves there */}
-          {(showing === 'archived' || (archivedCount > 0 && !typed)) && <ArchivedWay showing={showing} onShow={setShowing} />}
         </main>
       )}
       {/* The pill floats over the grid's foot. What it says to someone who has started nothing is the grid's own to say */}
@@ -710,11 +755,11 @@ export function PagesGrid({
 /** The place that a card has just left, kept empty (`usePlaces`). */
 const Gap = () => <li className="grid-gap" aria-hidden="true" />
 
-/** The button at the grid's foot that shows what was archived, and the grid again. */
-function ArchivedWay({ showing, onShow }: { showing: Showing; onShow: (s: Showing) => void }) {
+/** The way to what was archived where nothing else is left on Pages, and so no filters are over it. */
+function ArchivedWay({ onShow }: { onShow: () => void }) {
   return (
     <p className="grid-foot">
-      <button type="button" className="grid-archived" aria-pressed={showing === 'archived'} onClick={() => onShow(showing === 'archived' ? 'all' : 'archived')}>
+      <button type="button" className="grid-archived" onClick={onShow}>
         Archived
       </button>
     </p>
@@ -904,7 +949,7 @@ export function Card({
           )}
           {live && <span className="card-live">live</span>}
           {c.pending > 0 && (
-            <span className="badge card-badge" title="Waiting for your agent">
+            <span className="badge card-badge" title={`${c.pending} waiting for your agent`}>
               {c.pending > 9 ? '9+' : c.pending}
               <span className="offscreen"> waiting</span>
             </span>
