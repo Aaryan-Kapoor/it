@@ -339,8 +339,11 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
   }, 120_000)
   afterAll(async () => {
     await browser?.close()
-    for (const s of servers) await new Promise((resolve) => s.close(resolve))
-  })
+    for (const s of servers) {
+      s.closeAllConnections()
+      await new Promise((resolve) => s.close(resolve))
+    }
+  }, 120_000)
 
   /** The site drawn as the test asks, with the small page of its call shown, as tall as it first says, and settled. */
   async function drawn(draw: keyof typeof FRAME): Promise<Page> {

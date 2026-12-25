@@ -169,7 +169,7 @@ describe.skipIf(!chromiumHere)('the seat over a page, in Chromium', () => {
   })
   afterAll(async () => {
     await browser?.close()
-  })
+  }, 120_000)
 
   test('while it settles, a press on its box lands nowhere, in it or in the page; settled, it lands in the box', async () => {
     const page = await browser.newPage({ viewport: { width: 1000, height: 700 } })

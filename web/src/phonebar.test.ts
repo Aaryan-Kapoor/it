@@ -135,8 +135,9 @@ describe.skipIf(!installed)('the bar over a page on a phone', () => {
   }, 120_000)
   afterAll(async () => {
     await browser?.close()
-    await new Promise((resolve) => server?.close(resolve))
-  })
+    server?.closeAllConnections()
+    await new Promise((resolve) => (server ? server.close(resolve) : resolve(null)))
+  }, 120_000)
 
   /** The bar over a page something was done on, with two other pages that need the person, at a phone's width, once `does` was done there. */
   async function drawn(address: string, does?: string): Promise<Page> {

@@ -145,8 +145,9 @@ describe.skipIf(!installed)('the bar over the site on a narrow window', () => {
   }, 120_000)
   afterAll(async () => {
     await browser?.close()
+    server?.closeAllConnections()
     await new Promise((resolve) => (server ? server.close(resolve) : resolve(null)))
-  })
+  }, 120_000)
 
   /** What is in sight in the bar at each width, what of it is cut off by the window, and which two things in it lie over each other. */
   async function looked(context: BrowserContext, address: string, old = false) {
