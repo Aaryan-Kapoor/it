@@ -5190,6 +5190,22 @@ describe('still pictures of pages', () => {
 })
 
 describe('displays and machines', () => {
+  test('a name that another machine goes by is refused in any letter case, while a machine keeps or recases its own, and a revoked one holds none', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const desk = await machineOf(t, 'alice', 'Desk')
+    const loft = await machineOf(t, 'alice', 'Loft')
+    const name = (id: typeof desk.id, name: string) => code(alice.browser.mutation(api.machines.rename, { machineId: id, name }))
+    expect(await name(loft.id, ' dESK ')).toBe('conflict')
+    // Two that came by one name as they enrolled keep it, each in letters of its own
+    const other = await machineOf(t, 'alice', 'Desk')
+    expect([await name(other.id, 'DESK'), await name(loft.id, 'loft')]).toEqual(['ok', 'ok'])
+    await alice.browser.mutation(api.machines.revoke, { machineId: desk.id })
+    await alice.browser.mutation(api.machines.revoke, { machineId: other.id })
+    expect(await name(loft.id, 'Desk')).toBe('ok')
+    expect((await alice.browser.query(api.machines.list, {})).map((m) => m.name)).toEqual(['Desk'])
+  })
+
   test('a new browser is registered on the spot with a generated name, once', async () => {
     const t = backend()
     const alice = await person(t, 'alice')

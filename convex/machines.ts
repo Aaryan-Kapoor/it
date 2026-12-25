@@ -25,7 +25,7 @@ import {
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc } from './_generated/dataModel'
-import { internalMutation, mutation, query } from './_generated/server'
+import { internalMutation, type MutationCtx, mutation, query } from './_generated/server'
 import { stoppedSince } from './actions'
 import { ownMachine, requireMachine, requireOwner } from './lib/authz'
 import { fail } from './lib/errors'
@@ -106,6 +106,24 @@ export const revoke = mutation({
   },
 })
 
+/**
+ * A name that another machine already goes by, in any letter case, is refused, as a display's is:
+ * the menus that choose a machine, and the cards of what was made on it, tell machines apart by
+ * their names alone. Machines that already share a name keep it, as two computers that gave the
+ * same one as they enrolled do.
+ */
+async function refuseTakenName(ctx: MutationCtx, m: Doc<'machines'>, name: string): Promise<void> {
+  const wanted = name.toLowerCase()
+  // Its own name, said again or in other letters, is kept, even where another machine shares it
+  if (m.name.toLowerCase() === wanted) return
+  const all = await ctx.db
+    .query('machines')
+    .withIndex('by_user', (q) => q.eq('userId', m.userId).eq('revoked', false))
+    .take(QUOTA.machines)
+  if (all.some((other) => other._id !== m._id && other.name.toLowerCase() === wanted))
+    fail('conflict', 'Another machine already has that name. Pick another name.', { nameTaken: true })
+}
+
 export const rename = mutation({
   args: { machineId: v.id('machines'), name: v.string() },
   handler: async (ctx, { machineId, name }) => {
@@ -113,6 +131,7 @@ export const rename = mutation({
     const m = await ownMachine(ctx, user._id, machineId)
     const clean = name.trim()
     if (!clean || clean.length > LIMITS.machineName) fail('invalid', `A machine name is 1 to ${LIMITS.machineName} characters.`)
+    await refuseTakenName(ctx, m, clean)
     await ctx.db.patch(m._id, { name: clean })
     return null
   },

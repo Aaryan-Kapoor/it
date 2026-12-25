@@ -609,7 +609,7 @@ export interface Refusal {
   message: string
   /** Set when a display's key is refused because the person removed that display. */
   forgotten?: boolean
-  /** Set when a display is given a name that another display already has. */
+  /** Set when a display or a machine is given a name that another one already has. */
   nameTaken?: boolean
 }
 /**
@@ -645,13 +645,13 @@ export const wordsOf = (err: unknown): string =>
   err instanceof Error && !('data' in err) && !err.message.startsWith('[CONVEX') ? err.message : refusal(err).message
 
 /**
- * Renaming a display, refused with the name in the person's own words where another display
+ * Renaming a display or a machine, refused with the name in the person's own words where another
  * already has it. The backend says that without the name, since a refusal is kept in its own
  * record of what failed, and the name is the person's.
  */
-export function renaming<T>(asked: Promise<T>, name: string): Promise<T> {
+export function renaming<T>(asked: Promise<T>, name: string, what: 'display' | 'machine' = 'display'): Promise<T> {
   return asked.catch((err) => {
-    if (refusal(err).nameTaken) throw new ConvexError({ code: 'conflict', message: `Another display is already called ${name.trim()}. Pick another name.` })
+    if (refusal(err).nameTaken) throw new ConvexError({ code: 'conflict', message: `Another ${what} is already called ${name.trim()}. Pick another name.` })
     throw err
   })
 }
