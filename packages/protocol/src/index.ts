@@ -464,7 +464,7 @@ export const LIMITS = {
   actionFiles: 10,
   actionFilesBytes: 2 * GB,
   /** A file's name as it is kept with the action, in characters. */
-  actionFileName: 200,
+  actionFileName: 255,
   actionName: 64,
   notificationText: 1000,
   /** What a person types to a page's agent in the box above the page, in characters. */
@@ -1512,20 +1512,6 @@ export function jsonText(value: unknown, max: number, files?: Blob[]): string {
 }
 
 /**
- * How a picture sent with an action is made smaller before it leaves the page: to so many pixels
- * on its longer side, as a JPEG of this quality, which is about what a model reads a picture at.
- * Only these kinds are made smaller. Any other file, and a picture sent with `{ original: true }`,
- * goes as it is.
- */
-export const SHRINK = {
-  side: 1600,
-  quality: 0.85,
-  /** A picture already this small, in bytes and in pixels, is sent as it is. */
-  smallBytes: 1024 * 1024,
-  types: ['image/jpeg', 'image/png', 'image/webp', 'image/bmp', 'image/avif', 'image/heic', 'image/heif'],
-} as const
-
-/**
  * What a page may ask to use of the screen it is shown on: the microphone, the camera, or both.
  * A page asks by calling for them (`It.microphone`, `It.camera`, `It.photo`), and nothing else
  * asks: the site opens one for it only once the person at that screen has said yes to that page,
@@ -1544,19 +1530,24 @@ export const isMediaKind = (kind: unknown): kind is MediaKind => (MEDIA_KINDS as
 /** What a person allows a page on a screen lasts until they take it back, or until it goes this long without being used: each use begins the time again. */
 export const MEDIA_GRANT = { unusedMs: 30 * 24 * 60 * 60_000 } as const
 
-/** A file's name as It keeps it: the last part of a path, with nothing in it that is not to be printed, and not too long. */
+/**
+ * A file's name as It keeps it, which is the name the person's file has. A page may give any text
+ * for one: only its last part is taken where it is a path, nothing that is not to be printed, and
+ * no more than a file on a disk may be called.
+ */
 export function fileName(name: unknown): string {
   const plain = String(typeof name === 'string' ? name : '')
     .split(/[\\/]/)
     .pop()!
     // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what is taken out
     .replace(/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/g, '')
-    .trim()
-  return [...plain].slice(0, LIMITS.actionFileName).join('') || 'file'
+  return plain.trim() ? [...plain].slice(0, LIMITS.actionFileName).join('') : 'file'
 }
-/** A file's kind as It keeps it: a media type in lower case, or what any bytes are where it is not one. */
+/** A file's kind as It keeps it: the media type the browser gives for it, with what it says beside that, such as a recording's codecs, or what any bytes are where it gives none. */
 export const fileType = (type: unknown): string =>
-  typeof type === 'string' && /^[a-z0-9.+-]{1,64}\/[a-z0-9.+-]{1,64}$/i.test(type) ? type.toLowerCase() : 'application/octet-stream'
+  typeof type === 'string' && type.length <= 200 && /^[a-z0-9.+-]{1,64}\/[a-z0-9.+-]{1,64}(?:; ?[a-z0-9-]+=(?:[\w.+,-]+|"[\w.+, -]+"))*$/i.test(type)
+    ? type.toLowerCase()
+    : 'application/octet-stream'
 
 /** A size as a person reads it. */
 const sized = (bytes: number): string =>

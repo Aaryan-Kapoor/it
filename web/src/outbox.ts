@@ -691,20 +691,32 @@ async function attach(
       })
       if (taken.stored) {
         progress.delete(key)
+        furthest.delete(key)
         return taken.id
       }
       if (!mine()) throw new Error('This browser’s pairing has ended.')
       const bytes = inHand.get(key) ?? (await kept_().get(key))
       if (!bytes || bytes.length !== files.length)
         throw new ConvexError({ code: 'invalid', message: 'The files of this action are not kept in this browser any more, so it cannot be sent.' })
+      // Begun again, it gets further only once it is well past where it had got to: one that is cut off
+      // each time gets about as far each time, now a little more and now a little less
+      const most = furthest.get(key) ?? 0
+      let further = most === 0
       // Only those It does not have whole yet
       for (const n of taken.missing ?? files.map((_, i) => i + 1)) {
         if (!mine()) throw new Error('This browser’s pairing has ended.')
         if (!bytes[n - 1] || !files[n - 1]) continue
         const before = files.slice(0, n - 1).reduce((t, f) => t + f.size, 0)
         const total = files.reduce((t, f) => t + f.size, 0)
-        // How far a message's files have got is shown under it while they go; a page's click shows its own
-        const heard = 'workspace' in to ? (sent: number) => noteProgress(key, before + sent, total) : undefined
+        // How far they have got is shown while they go: under a message, and in the bar above a page.
+        // And what was done after waits for them while they do (`waitedNow`)
+        const heard = (sent: number) => {
+          noteProgress(key, before + sent, total)
+          further ||= before + sent > most + total / 10
+          if (!further || before + sent <= (furthest.get(key) ?? 0)) return
+          furthest.set(key, before + sent)
+          bytesAt.set(lineOf(e.user, e.artifactId), Date.now())
+        }
         if ((await upload(n, bytes[n - 1]!, files[n - 1]!, taken.grant!, heard)) === 'again') break
       }
       if (++rounds > 2) throw new ConvexError({ code: 'unavailable', message: 'The files were not all taken.' })
@@ -808,10 +820,10 @@ function putBytes(url: string, headers: Record<string, string>, body: Blob, onSe
 }
 
 /** How far the files of each kept message have got on their way, by its key: what is sent so far, of all of them. */
-const progress = new Map<string, { sent: number; total: number }>()
+const progress = new Map<string, { sent: number; total: number; at: number }>()
 let progressSaid = 0
 function noteProgress(key: string, sent: number, total: number): void {
-  progress.set(key, { sent: Math.min(sent, total), total })
+  progress.set(key, { sent: Math.min(sent, total), total, at: Date.now() })
   // Told a few times a second at most, so that whatever shows it is not drawn for every packet
   const now = Date.now()
   if (now - progressSaid > 200 || sent >= total) {
@@ -823,6 +835,38 @@ function noteProgress(key: string, sent: number, total: number): void {
 export function sendingProgress(user: string, artifactId: string, clientActionId: string): number | undefined {
   const p = progress.get(keyOf(user, artifactId, clientActionId))
   return p && p.total > 0 ? p.sent / p.total : undefined
+}
+
+/** How long files that are being sent may stand still and still be said to be on their way. */
+const STILL_MS = 5000
+/**
+ * How far the files of this person's clicks on a page that are on their way from this tab have
+ * got, all of them together, from 0 to 1. Nothing where none are, or where they stand still, as
+ * where the connection carries nothing.
+ */
+export function filesGoing(user: string, artifactId: string): number | null {
+  const under = keyOf(user, artifactId, '')
+  const going = [...progress].filter(([key, p]) => key.startsWith(under) && p.total > 0).map(([, p]) => p)
+  if (!going.some((p) => Date.now() - p.at < STILL_MS)) return null
+  return going.reduce((n, p) => n + p.sent, 0) / going.reduce((n, p) => n + p.total, 0)
+}
+
+/**
+ * The clicks whose files are being read and kept here, which comes before anything is sent and
+ * takes a while for large ones on a phone, each with since when; and when each was done with that.
+ */
+const readying = new Map<string, number>()
+const readyAt = new Map<string, number>()
+/** How long that goes on before it is said: for a small file it is over before it could be read. */
+const READYING_SAID_MS = 300
+function beginReadying(key: string): void {
+  readying.set(key, Date.now())
+  setTimeout(() => readying.has(key) && changed(), READYING_SAID_MS)
+}
+/** Whether the files of something this person did on a page are being made ready to be sent. */
+export function filesReadying(user: string, artifactId: string): boolean {
+  const under = keyOf(user, artifactId, '')
+  return [...readying].some(([key, since]) => key.startsWith(under) && Date.now() - since >= READYING_SAID_MS)
 }
 
 const cannotSend = () =>
@@ -889,7 +933,8 @@ const LONGEST_WAIT_MS = 60_000
  *
  * One that cannot go holds up those after it for so long and no longer (`IN_FRONT_MS`): once
  * nothing has gone for that time, everything that stands still is passed by at once, and is left
- * to go when it can.
+ * to go when it can. A file that is on its way does not stand still, and is waited for longer
+ * (`FILE_IN_FRONT_MS`): a photo goes as the camera made it, and takes a while over a slow connection.
  */
 interface Line {
   /** When the page may be sent to again, where It said to slow down. */
@@ -911,13 +956,15 @@ interface Place {
   went: boolean
   /** How it was last sent, by the connection or as the tab closed, while no answer has come. */
   asked?: Call
-  /** How long it has waited for what is before it, in milliseconds, with nothing of that going (`waitedNow`). */
-  waited: number
+  /** How long it has waited for what is before it (`waitedNow`). */
+  waited: Waited
   /** It has waited for as long as it may, and is being sent. */
   goes?: boolean
 }
 /** How long a click waits for what was done on its page before it, however much that is, with nothing of it going. */
 export const IN_FRONT_MS = 30_000
+/** And how long for files before it that are on their way all the while: long enough for a set of photos, and not for a film. */
+export const FILE_IN_FRONT_MS = 5 * 60_000
 /** How often it is looked at whether it has waited for that long. */
 const LOOK_MS = 500
 const lines = new Map<string, Line>()
@@ -939,7 +986,7 @@ function joinLine(id: string, clientActionId: string): { line: Line; place: Plac
     lines.set(id, line)
   }
   const at = line
-  const place: Place = { id: clientActionId, went: false, waited: 0 }
+  const place: Place = { id: clientActionId, went: false, waited: notYet() }
   at.places.push(place)
   const leave = () => {
     const i = at.places.indexOf(place)
@@ -960,7 +1007,7 @@ const isHeld = (line: Line, place: Place): boolean => !line.over && before(line,
  * or what was kept for that person was. The clicks waiting in them stop waiting at once.
  */
 function endLines(user?: string): void {
-  for (const id of movedAt.keys()) if (user === undefined || id.startsWith(`${user}.`)) movedAt.delete(id)
+  for (const at of [movedAt, bytesAt]) for (const id of at.keys()) if (user === undefined || id.startsWith(`${user}.`)) at.delete(id)
   for (const [id, line] of lines) {
     if (user !== undefined && !id.startsWith(`${user}.`)) continue
     line.over = true
@@ -976,13 +1023,28 @@ function endLines(user?: string): void {
  */
 const movedAt = new Map<string, number>()
 const hasMoved = (id: string, at = Date.now()): void => void movedAt.set(id, at)
+/** When a file sent with something done on a page last got further than it had, by the page's line. */
+const bytesAt = new Map<string, number>()
+/** The furthest the files of each click have got, in bytes, by its key, however often their sending was begun again: one that fails each time gets no further. */
+const furthest = new Map<string, number>()
+/** How long something has waited for what is before it, in milliseconds, since any of that last went: since a file of it last got further, and in all. */
+interface Waited {
+  still: number
+  all: number
+}
+const notYet = (): Waited => ({ still: 0, all: 0 })
 /**
  * How long something has waited for what is before it, once it has waited since `since`: none at
  * all where something went meanwhile, and no time without a connection, nor any that a sleeping
- * tab did not see go by.
+ * tab did not see go by. A file that goes on arriving is no standing still, however large it is,
+ * and all of the wait for it is counted, however seldom a slow connection says how far it has got.
  */
-const waitedNow = (convex: ConvexReactClient, id: string, waited: number, since: number): number =>
-  (movedAt.get(id) ?? 0) >= since ? 0 : waited + (isConnected(convex) ? Math.min(LOOK_MS, Date.now() - since) : 0)
+function waitedNow(convex: ConvexReactClient, id: string, waited: Waited, since: number): Waited {
+  if ((movedAt.get(id) ?? 0) >= since) return notYet()
+  const ms = isConnected(convex) ? Math.min(LOOK_MS, Date.now() - since) : 0
+  return { still: (bytesAt.get(id) ?? 0) >= since ? 0 : waited.still + ms, all: waited.all + ms }
+}
+const tooLong = (waited: Waited): boolean => waited.still >= IN_FRONT_MS || waited.all >= FILE_IN_FRONT_MS
 /** It said to wait so long before this page is sent to again: all of it, however long, waited a minute at a time. */
 function slowDown(id: string, line: Line, ms: number): void {
   if (line.over) return
@@ -1030,8 +1092,8 @@ function soonerOrLater(ms: number): Promise<void> {
 const troubles = new Map<string, number>()
 /** Forgets what is known so of clicks that are kept here no more. */
 function tidyPassed(): void {
-  for (const [id, at] of movedAt) if (Date.now() - at > IN_FRONT_MS) movedAt.delete(id)
-  for (const key of troubles.keys()) if (localStorage.getItem(key) === null) troubles.delete(key)
+  for (const when of [movedAt, bytesAt]) for (const [id, at] of when) if (Date.now() - at > IN_FRONT_MS) when.delete(id)
+  for (const by of [troubles, furthest]) for (const key of by.keys()) if (localStorage.getItem(key) === null && !sending.has(key)) by.delete(key)
   for (const key of holdsUpNothing) if (localStorage.getItem(key) === null) holdsUpNothing.delete(key)
 }
 /** When a click is made, later than every one made in this tab before it: two made in one millisecond keep their order. */
@@ -1488,6 +1550,7 @@ export async function submit(
     if (!stillPairedFor(user, pairing)) throw new Error('This browser’s pairing has ended.')
     return sendNow(convex, user, artifactId, envelope, key, made, turn, stillThere, judge, undefined, files, which)
   }
+  if (files.length) beginReadying(key)
   // Waiting for another tab's lock remains pending work under the original pairing.
   try {
     return (await (shared ? shared.request(key, {}, work) : work())) as { actionId: string }
@@ -1499,6 +1562,7 @@ export async function submit(
     else accounted(err)
     throw err
   } finally {
+    if (readying.delete(key)) changed()
     turn.leave()
     release()
   }
@@ -1652,6 +1716,11 @@ async function sendNow(
     if (left > 0) admitting.set(admitted, left)
     else admitting.delete(admitted)
   }
+  // Its files are read and kept: from now on it is on its way, however long that took
+  if (readying.delete(key)) {
+    readyAt.set(key, Date.now())
+    changed()
+  }
   const release = holdPending(user)
   let keep = false
   // The hold is kept up for as long as this tab is sending the click, so that the tab beside it
@@ -1680,7 +1749,7 @@ async function sendNow(
       const since = Date.now()
       await (held ? Promise.race([line.moved, sleep(LOOK_MS)]) : soonerOrLater(LOOK_MS))
       place.waited = waitedNow(convex, lineOf(user, artifactId), place.waited, since)
-      if (place.waited < IN_FRONT_MS) continue
+      if (!tooLong(place.waited)) continue
       // Long enough: whatever is before it holds up nothing any more, neither this nor what comes
       // after. But for what has itself waited for as long, and goes this very moment, before this
       for (const other of left()) holdsUpNothing.add(other)
@@ -1807,6 +1876,7 @@ async function sendNow(
     clearInterval(holding)
     sending.delete(key)
     progress.delete(key)
+    readyAt.delete(key)
     // Kept for later only while what is kept here is still kept: let go of meanwhile, the click went with the rest
     const stays = kept && keep && !letGo() && (mine() || entry.session === null)
     if (kept && !stays && !letGo() && (mine() || entry.session === null)) localStorage.removeItem(key)
@@ -1880,7 +1950,7 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
     const going = new Map<string, Promise<void>>()
     let over = false
     // How long the clicks for a page have waited for one that this tab or another is sending
-    const waitedOn = new Map<string, number>()
+    const waitedOn = new Map<string, Waited>()
     for (let rounds = 0; rounds < 500 && mine() && !over; rounds++) {
       const all = entries(user)
       const left = all.filter(([key, e]) => !e.refused && !passedBy(key))
@@ -1895,9 +1965,9 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
           const since = Date.now()
           await Promise.race([...going.values(), behind.length ? soonerOrLater(LOOK_MS) : sleep(LOOK_MS)])
           for (const [page, one] of new Map(behind.map((b) => [b[1].artifactId, b]))) {
-            const waited = waitedNow(convex, lineOf(user, page), waitedOn.get(page) ?? 0, since)
+            const waited = waitedNow(convex, lineOf(user, page), waitedOn.get(page) ?? notYet(), since)
             waitedOn.set(page, waited)
-            if (waited >= IN_FRONT_MS) for (const key of first(one)) holdsUpNothing.add(key)
+            if (tooLong(waited)) for (const key of first(one)) holdsUpNothing.add(key)
           }
           rounds--
           continue
@@ -2086,6 +2156,7 @@ async function replay(convex: ConvexReactClient, user: string, key: string): Pro
     return 'trouble'
   } finally {
     release()
+    progress.delete(key)
   }
 }
 
@@ -2100,13 +2171,13 @@ export const unsent = (user: string, artifactId: string) => entries(user).filter
 const ON_ITS_WAY_MS = 4000
 /**
  * Until when this person's clicks on one page may be said to be on their way: so long after the
- * oldest of them was made, and only while this tab is sending every one of them at this moment.
+ * oldest of them was made, or had its files made ready, and only while this tab is sending every one of them at this moment.
  * Null when there is none, and when one of them is kept here to be sent later: a click made
  * since does not make that one any more sent than it was.
  */
 export function onItsWayUntil(user: string, artifactId: string): number | null {
   const kept = entries(user).filter(([, e]) => e.artifactId === artifactId && !e.refused)
   if (kept.some(([key]) => !sending.has(key))) return null
-  const made = [...kept.map(([, e]) => e.at), ...(unkept.get(unkeptKey(user, artifactId)) ?? [])]
+  const made = [...kept.map(([key, e]) => readyAt.get(key) ?? e.at), ...(unkept.get(unkeptKey(user, artifactId)) ?? [])]
   return made.length ? Math.min(...made) + ON_ITS_WAY_MS : null
 }

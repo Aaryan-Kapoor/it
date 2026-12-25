@@ -1,7 +1,6 @@
-// What the script It puts in every page makes of a photo the page sends, in Chromium and in
-// Firefox themselves: decoding and drawing a picture is the browser's own work, which no
-// stand-in for one does. The page is shown here as a document of its own, and the test stands
-// in for the site at the other end of its channel.
+// That the script It puts in every page sends a photo as the very file it is, in Chromium and in
+// Firefox themselves, which could draw it again, as no stand-in for one can. The page is shown
+// here as a document of its own, and the test stands in for the site at the other end of its channel.
 import { existsSync } from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -24,7 +23,7 @@ const BROWSERS = [
 ] as const
 for (const [name, type] of BROWSERS) {
   const why = 'Bun' in globalThis ? 'Playwright, which runs the browser, does not run under Bun' : `Playwright has no ${name} installed on this machine`
-  if (!here(type)) console.log(`  skip  what ${name} makes of a photo a page sends: ${why}`)
+  if (!here(type)) console.log(`  skip  a photo a page sends in ${name}: ${why}`)
 }
 
 /** A page with It in it, whose channel to the site is the test's: what It sends up is kept in `heard`, and every action is accepted. */
@@ -41,7 +40,7 @@ const PAGE = `<!doctype html><html><head>
   window.postMessage({ type: 'it:port' }, location.origin, [channel.port2])
 </script></head><body></body></html>`
 
-describe.each(BROWSERS)('a photo a page sends, as %s makes it', (_name, type) => {
+describe.each(BROWSERS)('a photo a page sends in %s', (_name, type) => {
   let browser: Browser
   let server: http.Server
   let origin: string
@@ -71,7 +70,7 @@ describe.each(BROWSERS)('a photo a page sends, as %s makes it', (_name, type) =>
   }, 120_000)
 
   test.skipIf(!here(type))(
-    'is made smaller to 1600 pixels as a JPEG, beside a file of another kind that goes as it is; and goes as it is where the page asks for that, or where it is small already',
+    'goes as the very file it is, byte for byte, with its own name and kind, large or small, and in the same way where a page asks for that',
     async () => {
       const context = await browser.newContext()
       onTestFinished(() => context.close())
@@ -97,28 +96,22 @@ describe.each(BROWSERS)('a photo a page sends, as %s makes it', (_name, type) =>
         const camera = new File([await made(4032, 3024, 'image/jpeg', 0.92)], 'IMG_0001.JPG', { type: 'image/jpeg' })
         const small = new File([await made(800, 600, 'image/png')], 'sketch.png', { type: 'image/png' })
         const scan = new File([new Uint8Array(5000).fill(7)], 'scan.pdf', { type: 'application/pdf' })
-        await It.action('receipt', { photo: camera, scan, small })
-        await It.action('original', { photo: camera }, { original: true })
-        const [shrunk, original] = heard.filter((m) => m.type === 'it:action').map((m) => m.envelope.payload)
-        const picture = await createImageBitmap(shrunk!.photo!)
-        return {
-          camera: camera.size,
-          photo: {
-            name: shrunk!.photo!.name,
-            type: shrunk!.photo!.type,
-            smaller: shrunk!.photo!.size < camera.size,
-            width: picture.width,
-            height: picture.height,
-          },
-          scan: { name: shrunk!.scan!.name, type: shrunk!.scan!.type, size: shrunk!.scan!.size },
-          small: { name: shrunk!.small!.name, type: shrunk!.small!.type, same: shrunk!.small!.size === small.size },
-          original: { name: original!.photo!.name, size: original!.photo!.size },
-        }
+        const files = { photo: camera, scan, small }
+        await It.action('receipt', files)
+        await It.action('original', files, { original: true })
+        const bytes = async (file: File) => new Uint8Array(await file.arrayBuffer())
+        const changed: string[] = []
+        const sent = heard.filter((m) => m.type === 'it:action').map((m) => m.envelope.payload)
+        for (const payload of sent)
+          for (const [key, file] of Object.entries(files)) {
+            const [was, is] = [await bytes(file), await bytes(payload[key]!)]
+            if (payload[key]!.name !== file.name || payload[key]!.type !== file.type || was.length !== is.length || was.some((b, at) => b !== is[at]))
+              changed.push(key)
+          }
+        return { camera: camera.size, sent: sent.length, changed }
       })
-      expect(said.photo).toEqual({ name: 'IMG_0001.jpg', type: 'image/jpeg', smaller: true, width: 1600, height: 1200 })
-      expect(said.scan).toEqual({ name: 'scan.pdf', type: 'application/pdf', size: 5000 })
-      expect(said.small).toEqual({ name: 'sketch.png', type: 'image/png', same: true })
-      expect(said.original).toEqual({ name: 'IMG_0001.JPG', size: said.camera })
+      expect([said.sent, said.changed]).toEqual([2, []])
+      // The photo is one that a camera makes: of several megabytes, and larger than a model reads
       expect(said.camera).toBeGreaterThan(1024 * 1024)
     },
     120_000,

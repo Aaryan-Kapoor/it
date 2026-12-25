@@ -33,6 +33,8 @@ import { Mounts, type Opening, typedIn } from './mount'
 import { Bell, orWaits, putAwayToasts, say } from './notifications'
 import {
   dismissMessage,
+  filesGoing,
+  filesReadying,
   message,
   onItsWayUntil,
   outboxChanges,
@@ -1775,17 +1777,28 @@ export function ActionStatus({
   // The bar speaks of the last thing that is still waiting, where anything is: that something
   // done after it was dealt with does not make it so. Otherwise of the last thing done.
   const last = stillWaiting[0] ?? recent?.[0]
+  // Files that are being sent are on their way for as long as they get further, however long that is:
+  // a photo goes as the camera made it, and takes a while over a slow connection
+  const files = connected ? filesGoing(user, artifactId) : null
+  const sending = files === null ? 'Sending' : `Sending, ${Math.floor(files * 100)}%`
   // Sent with no copy kept here, because this browser would not store one: closing the tab now would lose it
   if (unsaved(user, artifactId) > 0)
     return (
       <span className="status" data-tone="wait">
-        {onItsWay ? 'Sending' : 'Not sent yet'}. This browser could not save it, so keep this tab open
+        {onItsWay || files !== null ? sending : 'Not sent yet'}. This browser could not save it, so keep this tab open
+      </span>
+    )
+  // Reading a set of photos takes a phone some seconds, before any of it can be kept or sent
+  if (files === null && filesReadying(user, artifactId))
+    return (
+      <span className="status" data-tone="wait">
+        Getting your files ready…
       </span>
     )
   if (unsent(user, artifactId) > 0)
-    return onItsWay ? (
+    return onItsWay || files !== null ? (
       <span className="status" data-tone="wait">
-        Sending…
+        {files === null ? 'Sending…' : sending}
       </span>
     ) : (
       <span className="status" data-tone={down ? 'bad' : undefined}>

@@ -61,7 +61,7 @@ Make the first version one the user does not send back, and no bigger than the t
 ```
 
 - **`It.action(name, data)`** sends one action to you. Its promise resolves when It has accepted it, and rejects when it was refused.
-- **Files go in the data as they are**: `It.action('receipt', { photo: input.files[0] })` sends a `File` or `Blob` (input, drop, `canvas.toBlob`) whole. Never slice one or write it as text. A photo is shrunk to 1600 px unless a third argument says `{ original: true }`.
+- **Files go in the data as they are**: `It.action('receipt', { photo: input.files[0] })` sends a `File` or `Blob` (input, drop, `canvas.toBlob`) whole. Never slice one or write it as text. It changes no file: a photo comes at full size, with whatever the camera wrote in it.
 - **`It.stage(key, value)` then `It.commit(name)`** are for anything with several choices: one commit sends all that is staged as one action, so you are woken once.
 - **`It.state`** is the page's state, a JSON object you change from the command line: `it set deploy-plan status "Deploying… 3 of 7"`, `it patch deploy-plan '{"steps":{"build":"done"}}'`. A patch merges into what is there; `it set` replaces the whole value at its key. It is empty when the page's scripts first run and arrives a moment later: **`It.onState(fn)`** runs `fn(state)` when it arrives and whenever it changes.
 - **`data-it-bind="path"`** puts a value from the state into an element's text (or the value of an input, a text box, a dropdown or a progress bar, or an image's source). **`data-it-show="path"`** shows an element only while the value is truthy, and `"!path"` reverses it.
