@@ -21,6 +21,7 @@ import {
   STORE_EVERY_MS,
   STORE_KEY,
 } from '@it/protocol'
+import { holdEarly } from './early'
 import { embeds } from './embeds'
 import { tallness } from './height'
 import { keysLeft } from './keys'
@@ -78,6 +79,8 @@ for (const name of ['localStorage', 'sessionStorage'] as const) {
     Object.defineProperty(window, name, { value: standIn(), configurable: true })
   }
 }
+// Before anything else here hears a press, so that one that is held is heard by nothing until it is made
+holdEarly()
 let port: MessagePort | null = null
 /** What the site's channel says it speaks: see CHANNEL_VERSION. */
 let channel = 0
