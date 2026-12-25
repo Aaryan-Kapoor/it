@@ -58,13 +58,9 @@ env:
 
 jobs:
   t3-code:
-    name: T3 Code ${{ matrix.version }}
+    name: T3 Code, latest and nightly
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        version: [latest, nightly]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -81,9 +77,19 @@ jobs:
         run: for n in 1 2 3; do npx playwright install --with-deps chromium && exit 0; sleep 20; done; exit 1
       # T3 Code and Claude Code are installed from npm by the script itself, into folders of the
       # run's own, and run with a home and a T3 Code folder of the run's own
-      - name: It's way to a thread, against the real T3 Code server
-        timeout-minutes: 8
-        env:
-          IT_T3_ROOT: ${{ runner.temp }}
-          IT_PORT: 6300
-        run: node e2e/apps/t3-code.mjs --version ${{ matrix.version }}
+      #
+      # Both versions on one runner, side by side, since a run mostly waits: each has a home, an It and
+      # ports of its own, and one that fails stops no other
+      - parallel:
+          - name: It's way to a thread, against the latest real T3 Code server
+            timeout-minutes: 8
+            env:
+              IT_T3_ROOT: ${{ runner.temp }}
+              IT_PORT: 6300
+            run: node e2e/apps/t3-code.mjs --version latest
+          - name: It's way to a thread, against the nightly real T3 Code server
+            timeout-minutes: 8
+            env:
+              IT_T3_ROOT: ${{ runner.temp }}
+              IT_PORT: 6400
+            run: node e2e/apps/t3-code.mjs --version nightly
