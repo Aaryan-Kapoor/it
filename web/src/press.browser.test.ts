@@ -42,10 +42,17 @@ const SITE = `<!doctype html><html><head><style>
   .ground { inset: 0 }
 </style></head><body><div id="view"></div><div id="over"></div><script src="/press.js"></script><script>
   window.got = []
+  // When each press was made, noted before the guard hears it, and when something was drawn last
+  window.made = []
+  window.came = 0
+  addEventListener('pointerdown', (e) => made.push(e.timeStamp), true)
   itsPress.guardPresses()
   document.addEventListener('click', (e) => e.target.closest('button') && got.push(e.target.textContent))
   /** Draws what is given in the view or over it. */
-  window.draw = (where, html) => { document.getElementById(where).innerHTML = html }
+  window.draw = (where, html) => {
+    document.getElementById(where).innerHTML = html
+    came = performance.now()
+  }
   /** Has the press of a button draw something, at once or later. */
   window.does = (words, then) => addEventListener('click', (e) => e.target.textContent === words && then())
 </script></body></html>`
@@ -54,6 +61,8 @@ const PAGE = `<!doctype html><body style="margin: 0"><button style="width: 100vw
 
 interface Site {
   got: string[]
+  made: number[]
+  came: number
   draw(where: 'view' | 'over', html: string): void
   does(words: string, then: () => void): void
 }
@@ -127,18 +136,51 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
     test.skipIf(!here(type))(
       `does not answer a question that the first has just brought up under it, ${finger ? 'by a finger' : 'with a mouse'}, and answers it once it has been there for a moment`,
       async () => {
-        const pressed = async (apart: number) => {
+        const pressed = async (apart: number, tries = 10): Promise<void> => {
           const { tab, press, got, run } = await come(finger)
           await run((site) => site.does('Forget', () => site.draw('over', '<div class="ground"></div><button class="ask">Yes, forget it</button>')))
           await press()
           await tab.waitForTimeout(apart)
           await press()
+          // On a slow computer the second may come later than it was meant to, when it is a press of its own: tried again then
+          const later = await tab.evaluate(() => (window as unknown as Site).made[1]! - (window as unknown as Site).came)
+          if (later >= CALL_STILL_MS && tries > 1) return pressed(apart, tries - 1)
+          expect(later, 'the computer was too slow to press twice within the moment').toBeLessThan(CALL_STILL_MS)
           expect(await got()).toEqual(['Forget'])
           await tab.waitForTimeout(CALL_STILL_MS + 150)
           await press()
           expect(await got()).toEqual(['Forget', 'Yes, forget it'])
         }
         await Promise.all([100, 200, 300, 500].map(pressed))
+      },
+      60_000,
+    )
+
+  for (const finger of [false, true])
+    test.skipIf(!here(type))(
+      `does not answer a question nobody has seen yet, where the computer stands still as it comes and hears the second press only afterwards, ${finger ? 'by a finger' : 'with a mouse'}`,
+      async () => {
+        const { tab, press, got, run } = await come(finger)
+        await run((site) =>
+          site.does('Forget', () => {
+            site.draw('over', '<div class="ground"></div><button class="ask">Yes, forget it</button>')
+            // Once it is drawn, the computer stands still for longer than what has just come takes no press
+            requestAnimationFrame(() =>
+              setTimeout(() => {
+                const from = performance.now()
+                while (performance.now() - from < 1500);
+              }),
+            )
+          }),
+        )
+        // The second is made while the computer stands still, so neither can be waited for before it
+        const first = press()
+        await new Promise((resolve) => setTimeout(resolve, 200))
+        await Promise.all([first, press()])
+        expect(await got()).toEqual(['Forget'])
+        await tab.waitForTimeout(CALL_STILL_MS + 150)
+        await press()
+        expect(await got()).toEqual(['Forget', 'Yes, forget it'])
       },
       60_000,
     )

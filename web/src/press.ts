@@ -15,6 +15,8 @@ const STEP = 8
 const HELD_MS = 500
 /** How long after a finger is lifted the click that its tap makes may still come. */
 const CLICK_COMES_MS = 400
+/** How long passes from one frame the browser draws to the next at most, before the site is taken to have stood still. */
+const DRAWN_MS = 100
 
 /** What was pressed, or else what was under the pointer. */
 const thingOf = (el: Element): Element => el.closest(PRESSABLE) ?? el
@@ -108,6 +110,14 @@ export function guardPresses(): () => void {
   /** Whether the press the browser speaks of now is the first itself. */
   let its = false
   let frame = 0
+  /** When the site last looked, or what takes no press last came. */
+  let looked = 0
+  /**
+   * For how long the site has stood still since. A computer may stand still for a moment just as
+   * something is drawn, and has the site hear only afterwards of a press made meanwhile, which would
+   * seem to have come long after the first. That time is not counted: nobody could see what came.
+   */
+  const stood = (now: number) => (frame ? Math.max(0, now - looked - DRAWN_MS) : 0)
   // A press in a frame is heard by the frame alone, so what a frame shows is kept from one by a
   // cover: the page that a card opens, or the one under a box that closed. The first press was heard
   // here, and so no frame was there
@@ -147,7 +157,8 @@ export function guardPresses(): () => void {
     if (!under || under === first.under) return
     first.under = under
     if (!isNew(under, first.x, first.y, first)) return
-    first.until = performance.now() + CALL_STILL_MS
+    looked = performance.now()
+    first.until = looked + CALL_STILL_MS
     if (under.tagName === 'IFRAME') cover = coverOver(first.x - first.near, first.y - first.near, 2 * first.near, 2 * first.near)
   }
   // As soon as anything is drawn, so that no press finds a frame that has come and no cover yet, and
@@ -162,10 +173,14 @@ export function guardPresses(): () => void {
   const watch = () => {
     if (frame) return
     drawn.observe(document.body, { subtree: true, childList: true, attributes: true })
-    frame = requestAnimationFrame(function looked() {
-      if (!first || performance.now() >= first.until) return rest()
+    looked = performance.now()
+    frame = requestAnimationFrame(function again() {
+      const now = performance.now()
+      if (first) first.until += stood(now)
+      looked = now
+      if (!first || now >= first.until) return rest()
       look()
-      frame = requestAnimationFrame(looked)
+      frame = requestAnimationFrame(again)
     })
   }
 
@@ -180,13 +195,15 @@ export function guardPresses(): () => void {
     const now = performance.now()
     // What is pressed on a cover is neither a first press nor one on what is under it
     const covered = e.target.matches('.press-cover')
-    const near = first && now < first.until && Math.hypot(e.clientX - first.x, e.clientY - first.y) <= first.near
+    const near = first && now < first.until + stood(now) && Math.hypot(e.clientX - first.x, e.clientY - first.y) <= first.near
     if (first && near && (covered || isNew(e.target, e.clientX, e.clientY, first))) {
       first.at = now
       first.until = now + CALL_STILL_MS
+      looked = now
     } else if (!covered) {
       uncover()
       first = note(e)
+      looked = now
       its = true
       return watch()
     }
@@ -197,7 +214,10 @@ export function guardPresses(): () => void {
   const up = (e: PointerEvent) => {
     if (!e.isPrimary) return
     const now = performance.now()
-    if (first && now - first.at < HELD_MS) first.until = Math.max(first.until, now + CALL_STILL_MS)
+    if (first && now - first.at < HELD_MS) {
+      first.until = Math.max(first.until + stood(now), now + CALL_STILL_MS)
+      looked = now
+    }
     watch()
     if (!taking) return
     taking = now + CLICK_COMES_MS
