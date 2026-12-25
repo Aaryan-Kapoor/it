@@ -1059,6 +1059,30 @@ describe('fullscreen, which a page asks the site for', () => {
     expect(browser.asked).toEqual(['enter'])
   })
 
+  test('where the browser says with the message that the click was in the page, a click on the site just before it holds nothing up, but fullscreen that was just left does', async () => {
+    const page = await connected()
+    const proto = MessageEvent.prototype as { userActivation?: unknown }
+    let isActive = false
+    Object.defineProperty(proto, 'userActivation', { configurable: true, get: () => ({ isActive }) })
+    try {
+      window.dispatchEvent(new Event('pointerdown'))
+      expect(page.ask({ type: 'it:fullscreen', requestId: 'f-1', on: true })).toEqual([])
+      isActive = true
+      expect(page.ask({ type: 'it:fullscreen', requestId: 'f-2', on: true })).toEqual(['enter'])
+      await act(() => tick())
+      page.ask({ type: 'it:fullscreen', requestId: 'f-3', on: false })
+      await act(() => tick())
+      // Left from the bar two seconds ago: the click the browser speaks of may be older than that
+      window.dispatchEvent(new Event('pointerdown'))
+      later += 2000
+      expect(page.ask({ type: 'it:fullscreen', requestId: 'f-4', on: true })).toEqual(['enter', 'leave'])
+      later += 3300
+      expect(page.ask({ type: 'it:fullscreen', requestId: 'f-5', on: true })).toEqual(['enter', 'leave', 'enter'])
+    } finally {
+      delete proto.userActivation
+    }
+  })
+
   test('a page that asks again as soon as the person leaves fullscreen does not come back, and may leave whenever it likes', async () => {
     const page = await connected()
     page.ask({ type: 'it:fullscreen', requestId: 'f-1', on: true })
