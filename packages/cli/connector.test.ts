@@ -8435,6 +8435,258 @@ describe.skipIf(process.platform === 'win32')('a conversation held in a thread o
     noOtherWay()
   }, 60_000)
 
+  /** Seventy of them, of which forty are asked for at once, and the one whose turn comes last. */
+  const seventy = Array.from({ length: 70 }, (_, n) => `conversation-${String(n).padStart(2, '0')}`)
+  const manyHeld = noted(Object.fromEntries(seventy.map((id) => [`claude-code:${id}`, `t3-${id}`])))
+  const last = { harness: 'claude-code', id: 'conversation-69' }
+  /** It names the conversations its newest waiting clicks are for, as it does by itself when one is made. */
+  const names = (...clicks: ReturnType<typeof click>[]) => stand.watching.get('delivery:waitingIn')!(clicks.map((c) => ({ ...c.session, made: c.at })))
+  const heldAsked = () => (asked().held ?? []).map((s) => s.id)
+
+  test('one that It says has a new click is asked for at once, before its turn, and its click goes to its thread once', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    await start('socket', BOTH, manyHeld)
+    backend()
+    expect(heldAsked()).toEqual(seventy.slice(0, 40))
+    const made = click(1, last)
+    names(made)
+    // At once, with no second passing, and still no more than forty: the last of the turn makes room
+    await until(() => heldAsked().includes(last.id))
+    expect(heldAsked()).toEqual([...seventy.slice(0, 39), last.id])
+    backend(made)
+    // Named again meanwhile, and once more after it was handed over
+    names(made)
+    for (let i = 0; i < 10 && !called('delivery:handedOff').includes('click-1'); i++) await pass()
+    names(made)
+    names()
+    backend()
+    await pass(3)
+    expect(stand.t3.sent.map((s) => s.thread)).toEqual([`t3-${last.id}`])
+    expect(called('delivery:handedOff').filter((id) => id === 'click-1')).toHaveLength(1)
+    noOtherWay()
+  }, 60_000)
+
+  test('the turns go on as they would, also for the ones that made room, whatever It names meanwhile', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    /** After how many seconds each of them was first asked for. */
+    const first = async (named: (second: number) => void) => {
+      const at = new Map<string, number>()
+      let before = ''
+      for (let second = 0; second < 40; second++) {
+        named(second)
+        const now = JSON.stringify(asked())
+        for (const id of heldAsked()) if (!at.has(id)) at.set(id, second)
+        expect(listened().length).toBeLessThanOrEqual(40)
+        if (now !== before) backend()
+        before = now
+        await pass()
+      }
+      return at
+    }
+    await start('socket', BOTH, manyHeld)
+    const at = await first((second) => {
+      // A new click for another one every other second, none of which is offered: they were taken by somebody else
+      if (second % 2 === 0) names(click(second, { harness: 'claude-code', id: seventy[40 + (second % 30)]! }))
+    })
+    expect([...at.keys()].sort()).toEqual(seventy)
+    // Two turns of five seconds take in all seventy without a name, and one more is what making room may cost
+    expect(Math.max(...at.values())).toBeLessThanOrEqual(12)
+  }, 60_000)
+
+  test.each<[string, (second: number, ids: string[]) => void]>([
+    ['it names none', () => {}],
+    [
+      'it names others every second, whose clicks are never offered',
+      (second, ids) =>
+        names(...Array.from({ length: 24 }, (_, n) => click(second * 24 + n, { harness: 'claude-code', id: ids[(second * 24 + n * 7) % 200]! }))),
+    ],
+    [
+      'it names the same ones for ever, each time for a newer click',
+      (second, ids) => names(...ids.slice(-24).map((id, n) => click(second * 24 + n, { harness: 'claude-code', id }))),
+    ],
+    [
+      'it answers with nonsense',
+      (second) =>
+        stand.watching.get('delivery:waitingIn')!(
+          [null, 'conversation-001', [{ made: 'soon' }], [null], [{ harness: 'claude-code', id: 7, made: Number.NaN }]][second % 5],
+        ),
+    ],
+  ])(
+    'of 200 conversations, each is asked for no later than in turn alone, where %s',
+    async (_, named) => {
+      vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+      withT3Code()
+      const ids = Array.from({ length: 200 }, (_, n) => `conversation-${String(n).padStart(3, '0')}`)
+      await start('socket', BOTH, noted(Object.fromEntries(ids.map((id) => [`claude-code:${id}`, `t3-${id}`]))))
+      /** When each was last asked for, and the longest any went without. */
+      const last = new Map(ids.map((id) => [id, 0]))
+      let longest = 0
+      for (let second = 0; second < 90; second++) {
+        named(second, ids)
+        backend()
+        for (const id of heldAsked()) last.set(id, second)
+        longest = Math.max(longest, ...[...last.values()].map((at) => second - at))
+        await pass()
+      }
+      // Five turns of forty, five seconds each: twenty seconds after its own, each has its next
+      expect(longest).toBeLessThanOrEqual(20)
+    },
+    60_000,
+  )
+
+  test('nor does the backend begin anew with every name while it owes an answer, so that the turns go on where it is slow', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    await start('socket', BOTH, manyHeld)
+    backend()
+    let asking = JSON.stringify(asked())
+    let changed = 0
+    for (let second = 0; second < 8; second++) {
+      names(click(second, { harness: 'claude-code', id: seventy[40 + second]! }))
+      await pass()
+      const now = JSON.stringify(asked())
+      if (now !== asking) changed++
+      asking = now
+    }
+    expect(changed).toBeLessThanOrEqual(2)
+  }, 60_000)
+
+  test('more of them than half the places are asked for one after another, as the clicks of the first are offered', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    await start('socket', BOTH, manyHeld)
+    backend()
+    const clicks = Array.from({ length: 24 }, (_, n) => click(n, { harness: 'claude-code', id: seventy[46 + n]! }))
+    names(...clicks)
+    await until(() => heldAsked().filter((id) => id >= seventy[46]!).length === 20)
+    const asked = new Set<string>()
+    for (let i = 0; i < 4; i++) {
+      for (const id of heldAsked()) asked.add(id)
+      backend(...clicks)
+      await pass()
+    }
+    expect([...asked].sort()).toEqual(expect.arrayContaining(seventy.slice(46)))
+  }, 60_000)
+
+  test('a second click made within a second after the first was handed over is asked for at once as well', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    // Two hundred, so that its own turn does not come within the seconds this takes
+    const many = Array.from({ length: 200 }, (_, n) => `conversation-${String(n).padStart(3, '0')}`)
+    const last = { harness: 'claude-code', id: many[199]! }
+    await start('socket', BOTH, noted(Object.fromEntries(many.map((id) => [`claude-code:${id}`, `t3-${id}`]))))
+    backend()
+    // One change of the database reaches both that are watched at once, the names first, as Convex's client calls them in the order they were asked in
+    const change = (...waiting: ReturnType<typeof click>[]) => {
+      const inbox = stand.watching.get('delivery:inboxPage')!
+      const then = heldAsked()
+      names(...waiting)
+      inbox(waiting.filter((c) => then.includes(c.session!.id)))
+    }
+    const settle = async (...waiting: ReturnType<typeof click>[]) => {
+      await pause(50)
+      stand.watching.get('delivery:inboxPage')!(waiting.filter((c) => heldAsked().includes(c.session!.id)))
+    }
+    const one = click(1, last)
+    change(one)
+    await until(() => heldAsked().includes(last.id))
+    await settle(one)
+    for (let i = 0; i < 10 && !stand.t3.sent.length; i++) {
+      await pass()
+      if (!stand.t3.sent.length) await settle(one)
+    }
+    expect(stand.t3.sent.length).toBe(1)
+    change()
+    await pause(100)
+    const two = { ...click(2, last), at: Date.now() + 5 }
+    change(two)
+    await settle(two)
+    // Within three seconds, where its turn comes in five and with four hundred in forty-five
+    for (let i = 0; i < 3; i++) {
+      await pass()
+      await settle(two)
+    }
+    expect(heldAsked()).toContain(last.id)
+    expect(stand.t3.sent.length).toBe(2)
+  }, 60_000)
+
+  test('one named keeps its place until the very click it was named for is offered, whatever the inbox says before that: nothing yet, or what it knew from before', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    const many = Array.from({ length: 200 }, (_, n) => `conversation-${String(n).padStart(3, '0')}`)
+    await start('socket', BOTH, noted(Object.fromEntries(many.map((id) => [`claude-code:${id}`, `t3-${id}`]))))
+    backend()
+    // Two changes at once, on a line so slow that nothing is heard of the clicks themselves for three seconds
+    const clicks = [click(1, { harness: 'claude-code', id: many[198]! }), click(2, { harness: 'claude-code', id: many[199]! })]
+    names(clicks[0]!)
+    names(...clicks)
+    await until(() => heldAsked().includes(many[199]!))
+    for (let i = 0; i < 3; i++) {
+      // An answer from before the clicks, as the client gives out what it had where the same was watched a moment ago
+      backend()
+      await pass()
+      expect(heldAsked()).toEqual(expect.arrayContaining([many[198], many[199]]))
+    }
+    backend(...clicks)
+    for (let i = 0; i < 5 && stand.t3.sent.length < 2; i++) await pass()
+    expect(stand.t3.sent.map((s) => s.thread).sort()).toEqual([`t3-${many[198]}`, `t3-${many[199]}`])
+  }, 60_000)
+
+  test('one named whose click is never offered gives its place back after the time of a turn, and takes it again only for a newer click', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    const many = Array.from({ length: 200 }, (_, n) => `conversation-${String(n).padStart(3, '0')}`)
+    await start('socket', BOTH, noted(Object.fromEntries(many.map((id) => [`claude-code:${id}`, `t3-${id}`]))))
+    backend()
+    const never = click(1, { harness: 'claude-code', id: many[199]! })
+    names(never)
+    await until(() => heldAsked().includes(many[199]!))
+    for (let i = 0; i < 7; i++) {
+      backend()
+      await pass()
+    }
+    expect(heldAsked()).not.toContain(many[199])
+    names(never)
+    await pause(100)
+    expect(heldAsked()).not.toContain(many[199])
+    names({ ...never, id: 'click-2', at: never.at + 1 })
+    await until(() => heldAsked().includes(many[199]!))
+  }, 60_000)
+
+  test('those named while T3 Code has ended are tried once each, and all of them go as soon as it is back', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    stand.t3.gone = true
+    await start('socket', BOTH, manyHeld)
+    backend()
+    const clicks = Array.from({ length: 8 }, (_, n) => click(n + 1, { harness: 'claude-code', id: seventy[62 + n]! }))
+    names(...clicks)
+    await until(() => heldAsked().filter((id) => id >= seventy[62]!).length === 8)
+    backend(...clicks)
+    const wait = async () => {
+      await pass()
+      backend(...clicks)
+    }
+    for (let i = 0; i < 12; i++) await wait()
+    expect(stand.t3.sent).toEqual([])
+    expect(stand.t3.whats).toHaveLength(8)
+    stand.t3.gone = false
+    stand.t3.tookAt = performance.now()
+    for (let i = 0; i < 10 && stand.t3.sent.length < 8; i++) {
+      await pass()
+      backend(...clicks.filter((c) => !called('delivery:handedOff').includes(c.id)))
+    }
+    expect(stand.t3.sent.map((s) => s.thread).sort()).toEqual(clicks.map((c) => `t3-${c.session.id}`))
+  }, 60_000)
+
+  test('nothing is asked about new clicks where all of them have a place, or where It does not say that it names them', async () => {
+    await start('socket', BOTH, noted(Object.fromEntries(seventy.slice(0, 40).map((id) => [`claude-code:${id}`, `t3-${id}`]))))
+    expect(heldAsked()).toHaveLength(40)
+    expect(stand.watching.has('delivery:waitingIn')).toBe(false)
+  })
+
   test.each(['claude-code', 'codex'])(
     'a %s conversation is neither put into Codex’s queue nor reopened, though Auto-wake is on for it, while T3 Code is not running',
     async (harness) => {

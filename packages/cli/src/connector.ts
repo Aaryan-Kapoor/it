@@ -6798,8 +6798,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   let nextWorkspaces: string | null = null
   let saidTooMany = false
   let unwatch: (() => void) | null = null
-  /** Whether the backend has answered what is watched now. */
+  /** Whether the backend has answered what is watched now, and since when it has not. */
   let answered = false
+  let unanswered = Date.now()
   /**
    * Whether It takes the conversations held in threads asked for with since when
    * (`TAKES.inboxHeld`), as it says at its door. An older It refuses that whole asking, and
@@ -6835,8 +6836,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     holdBackTaken = door.takes.includes(TAKES.heldBack)
     receiptsTaken = door.takes.includes(TAKES.receipts)
     const takes = door.takes.includes(TAKES.inboxHeld)
-    if (takes === heldTaken) return
+    const names = door.takes.includes(TAKES.waitingIn)
+    if (takes === heldTaken && names === namesTaken) return
     heldTaken = takes
+    namesTaken = names
     watch()
   }
   /**
@@ -6846,6 +6849,72 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    */
   let threadsAfter = ''
   let threadsMoved = 0
+  /**
+   * The conversations the newest waiting clicks are for, as It names them by itself when one is
+   * made (`TAKES.waitingIn`), with when that click was made. With hundreds of conversations held
+   * in threads, a click for one would otherwise wait until its turn comes. This only brings the
+   * turn of the one it names forward: what is asked for it, what it is offered and what becomes
+   * of that are the same as in its own turn, and the turns go on underneath. So a name that comes
+   * late, twice or never leaves a click where it would be without this.
+   *
+   * One that is named keeps its place until the very click it was named for has been offered, or
+   * for as long as a turn (`THREADS_TURN_MS`) where none is, as one made before It was asked for
+   * its clicks this way. An answer without the click says nothing: it may be from before the
+   * click, as where what is watched was watched a moment ago as well and the client gives out
+   * what it had, or where the names come first on a slow line. Taken for the end of it, it would
+   * have the click wait for a whole round of turns.
+   */
+  let newest: { key: string; made: number }[] = []
+  let namesTaken = false
+  let unhear: (() => void) | null = null
+  /** The conversations held in threads that are asked for now. */
+  let heldNow = new Set<string>()
+  /** Up to which click, by when it was made, each one named has been offered its clicks, or has had its time. */
+  const offeredUpTo = new Map<string, number>()
+  const offeredTo = (key: string, made: number) => void offeredUpTo.set(key, Math.max(made, offeredUpTo.get(key) ?? 0))
+  /**
+   * The ones whose turn is brought forward now, each for which click and since when. The turns of
+   * the others are shorter for as long by the share of places these take, so that nobody's turn
+   * comes later for them than it would without, whatever is named. And once the backend has owed
+   * an answer for a second, what is watched is not changed for a name, since each change has it
+   * begin anew, and no turn is over before it has answered.
+   */
+  let toldNow = new Map<string, { made: number; at: number }>()
+  /** Has It name them while there are more held than are asked for at once, and not otherwise. */
+  const hearNames = (wanted: boolean) => {
+    if (!wanted) {
+      unhear?.()
+      unhear = null
+      newest = []
+      offeredUpTo.clear()
+      return
+    }
+    if (unhear) return
+    const stop = client.onUpdate(
+      api.delivery.waitingIn,
+      {},
+      (names: { harness: string; id: string; made: number }[]) => {
+        if (unhear !== stop) return
+        newest = Array.isArray(names) ? names.flatMap((n) => (n && Number.isFinite(n.made) ? [{ key: keyOf(n.harness, n.id), made: n.made }] : [])) : []
+        for (const key of offeredUpTo.keys()) if (!newest.some((n) => n.key === key)) offeredUpTo.delete(key)
+        // The inbox hears of the same change right after this, in the same go: only then is it seen whether a turn has to be brought forward
+        queueMicrotask(() => {
+          if (unhear === stop && !closing && !over) watch()
+        })
+      },
+      (err) => {
+        if (unhear !== stop) return
+        seldom(
+          'waiting-in',
+          `It could not name the conversations with new clicks, so those held in threads of T3 Code are asked for in turn alone: ${why(err)}`,
+        )
+        // It may have been put back to a version that has no such question: asked at its door again within a minute
+        namesTaken = false
+        hearNames(false)
+      },
+    )
+    unhear = stop
+  }
   /**
    * How long the conversations held in threads that are asked for together are asked for
    * before the next ones are. Every turn watches anew, so turns are not taken with every pass.
@@ -6928,16 +6997,33 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     }
     let inTurn = turn()
     // The next ones are taken once the backend has answered for these and they have had their time
-    if (threads.length > room && advance && answered && now - threadsMoved >= THREADS_TURN_MS && inTurn.length) {
-      threadsAfter = inTurn[inTurn.length - 1]!
+    const turnMs = Math.max(1000, Math.floor(((THREADS_TURN_MS / 1000) * Math.max(0, inTurn.length - toldNow.size)) / inTurn.length) * 1000)
+    if (threads.length > room && advance && answered && now - threadsMoved >= turnMs && inTurn.length) {
+      // Past the last one that was asked for: the last of the turn may have made room for one brought forward, and are the next ones then
+      threadsAfter = inTurn.filter((k) => heldNow.has(k)).at(-1) ?? inTurn[inTurn.length - 1]!
       threadsMoved = now
       inTurn = turn()
     }
+    // One whose turn is brought forward stands in for the last of those whose turn it is, in half of their places at the most
+    hearNames(namesTaken && (threads.length > room || (unhear !== null && threads.length > 0)))
+    const waits = new Set(threads.filter((k) => !kept.includes(k) && !inTurn.includes(k)))
+    for (const [key, t] of toldNow) if (answered && now - t.at >= THREADS_TURN_MS) offeredTo(key, t.made)
+    const due = new Map(newest.filter((n) => waits.has(n.key) && n.made > (offeredUpTo.get(n.key) ?? 0)).map((n) => [n.key, n.made]))
+    const owed = !answered && now - unanswered >= 1000
+    const told = (owed ? [...toldNow.keys()].filter((k) => waits.has(k)) : [...due.keys()]).slice(0, Math.floor((room - kept.length) / 2))
+    toldNow = new Map(
+      told.map((k) => {
+        const was = toldNow.get(k)
+        const made = due.get(k)
+        return [k, was && (owed || was.made === made) ? was : { made: made!, at: now }]
+      }),
+    )
+    inTurn = inTurn.slice(0, room - kept.length - told.length)
     const session = (k: string) => ({ harness: k.slice(0, k.indexOf(':')), id: k.slice(k.indexOf(':') + 1) })
     // In a fixed order, so that the same set is not taken for a different one
     const listening = named.slice(0, LISTENING_MOST).sort().map(session)
     // Each with since when it has been asked for this way, which It reads only what came after
-    const held = [...kept, ...inTurn].sort().map((k) => ({ ...session(k), since: t3Asked.get(k)! }))
+    const held = [...kept, ...told, ...inTurn].sort().map((k) => ({ ...session(k), since: t3Asked.get(k)! }))
     // A click is asked for an app's own queue only while that app is connected, and for a
     // conversation that is closed only where it may be reopened
     const scope = {
@@ -6967,7 +7053,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     if (next === watching) return
     watching = next
     const generation = ++watchGeneration
+    if (answered) unanswered = now
     answered = false
+    heldNow = new Set(held.map((s) => keyOf(s.harness, s.id)))
     unwatch?.()
     unwatch = client.onUpdate(
       api.delivery.inboxPage,
@@ -6979,6 +7067,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         nextInbox = page.after
         if (typeof page.workspaces?.after === 'string') nextWorkspaces = page.workspaces.after
         answered = true
+        if (unhear) for (const c of clicks) if (c.session) offeredTo(keyOf(c.session.harness, c.session.id), c.at)
         const here = performance.now()
         for (const click of clicks) {
           // A new owner gets its own window, including when the observation table is full.

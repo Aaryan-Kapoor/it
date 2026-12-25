@@ -5613,6 +5613,7 @@ describe('displays and machines', () => {
         'actions.madeAt',
         'actions.inOrder',
         'delivery.inboxPage.held',
+        'delivery.waitingIn',
         'mounts.picture',
         'mounts.openPage',
         'pictures.still',
@@ -8113,6 +8114,35 @@ describe('cases at the edges', () => {
     for (const s of [...listening, ...held]) clicks.push(...(await insertClicks(t, p.artifactId, 1, { harness: s.harness, sessionId: s.id })))
     const { clicks: offered } = await m.as.query(api.delivery.inboxPage, { listening, held, after: [] })
     expect(offered.map((c) => c.id).sort()).toEqual(clicks.slice(0, 40).sort())
+  })
+
+  test('a machine is told which conversations its newest waiting clicks are for, each once, and nothing of a click or of another machine’s', async () => {
+    const t = backend()
+    await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    const other = await machineOf(t, 'alice', 'other')
+    const p = await publish(m, 'plan', { session: SESSION })
+    const now = Date.now()
+    const put = (id: string, at: number, over: Record<string, unknown> = {}) => insertClicks(t, p.artifactId, 1, { sessionId: id, ...over }, at)
+    await put('older', now - 3000)
+    await put('newer', now - 2000)
+    await put('newer', now - 1000)
+    await put('thread', now - 500, { harness: 'codex' })
+    // None of these is this machine's to be told of: another's, one that has been handed over, and one of an app T3 Code runs no thread of here
+    await put('not-mine', now, { machineId: other.id })
+    await put('done', now, { delivery: 'handed_off' })
+    await put('elsewhere', now, { harness: 'opencode' })
+    const told = () => m.as.query(api.delivery.waitingIn, {})
+    expect(await told()).toEqual([
+      { harness: 'claude-code', id: 'newer', made: now - 1000 },
+      { harness: 'claude-code', id: 'older', made: now - 3000 },
+      { harness: 'codex', id: 'thread', made: now - 500 },
+    ])
+    // Many conversations: the newest twelve, and no more is read
+    for (let n = 0; n < 20; n++) await put(`many-${n}`, now + n)
+    expect((await told()).filter((c) => c.harness === 'claude-code').map((c) => c.id)).toEqual(Array.from({ length: 12 }, (_, n) => `many-${19 - n}`))
+    // Nobody but a machine is told
+    await expect(t.query(api.delivery.waitingIn, {})).rejects.toThrow()
   })
 
   test('an attended click behind eight timer clicks has a place in the first reopening batch', async () => {

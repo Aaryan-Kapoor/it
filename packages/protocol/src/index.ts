@@ -28,6 +28,8 @@ export const TAKES = {
   actionsInOrder: 'actions.inOrder',
   /** The inbox asked for the conversations held in threads of T3 Code, each with since when, and nothing made before that read for them. */
   inboxHeld: 'delivery.inboxPage.held',
+  /** The conversations a machine's newest waiting clicks are for, named by themselves: a connector that asks for its conversations in turn asks for those at once. */
+  waitingIn: 'delivery.waitingIn',
   /**
    * A card's live preview on the grid, asked for as such (`picture` on `mounts.create`): it is
    * counted against the display it is on, apart from opening a page, and is not a page shown. The
