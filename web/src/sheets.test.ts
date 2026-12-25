@@ -395,6 +395,15 @@ describe('the site’s stylesheets', () => {
     expect(coarse).toMatch(/\.grid-actions \.need-others \{\s*height: 40px;/)
   })
 
+  test('the buttons and the search in the site’s bar are as high as every other control, at every width', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    const heights = (selector: string) =>
+      [...shared.slice(0, shared.lastIndexOf('@media (pointer: coarse) {\n  .grid-icon-btn')).matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+        .filter((m) => m[1]!.trim() === selector)
+        .flatMap((m) => [...m[2]!.matchAll(/(?:^|\s)height: ([^;]*);/g)].map((h) => h[1]))
+    expect([heights('.grid-icon-btn'), heights('.grid-search')]).toEqual([['var(--ctl-h)'], ['var(--ctl-h)']])
+  })
+
   test('where a page’s bar has room for one word of a lock, it is the one that says what a press does', () => {
     const shared = sheets.find((s) => s.file === 'styles.css')!.text
     const hidden = [...shared.matchAll(/([^{}]*\.lock-mark[^{}]*)\{\s*display: none;\s*\}/g)].flatMap((m) => m[1]!.split(/,\n/).map((one) => one.trim()))

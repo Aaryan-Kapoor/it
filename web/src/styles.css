@@ -1094,8 +1094,9 @@ div.switch {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 34px;
-  height: 34px;
+  /* As high as everything else in the bar, and the search too */
+  width: var(--ctl-h);
+  height: var(--ctl-h);
   flex: none;
   border: 0;
   border-radius: var(--r-sm);
@@ -1227,7 +1228,7 @@ div.switch {
 .grid-search {
   width: 100%;
   min-width: 0;
-  height: 34px;
+  height: var(--ctl-h);
   background: var(--panel);
   border: 1px solid var(--line-control);
   border-radius: var(--r-sm);
@@ -6939,10 +6940,6 @@ fieldset.media-bar {
   .grid-brand nav .grid-chip {
     padding: 0 10px;
   }
-  .grid-icon-btn {
-    width: 32px;
-    height: 32px;
-  }
   /* The tour keeps its name on a phone too: the one thing in the bar that is asked for by name */
   .grid-icon-btn.grid-tour {
     padding: 0 10px 0 8px;
@@ -6976,7 +6973,6 @@ fieldset.media-bar {
     box-shadow: none;
   }
   .grid-search {
-    height: 38px;
     padding-right: 12px;
     font-size: var(--t-md);
   }
