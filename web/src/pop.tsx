@@ -9,6 +9,7 @@
 // height, and the window's change of size when a keyboard comes or goes closes nothing.
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { keyboardOver } from './edges'
 import { Glyph, type GlyphName } from './glyphs'
 import { noteMenu } from './menu'
 
@@ -106,17 +107,22 @@ export function Pop({ anchor, below, right, label, describedBy, className = '', 
   const close = useRef(onClose)
   close.current = onClose
 
-  // On a desk, placed before it is drawn, and again whenever what is in it changes its size
+  // On a desk and a tablet, placed before it is drawn, and again whenever what is in it changes its
+  // size, or a keyboard comes over the window or goes, which moves its control and not the window
   useLayoutEffect(() => {
     const m = box.current
     if (!m || phone || !anchor) return
+    /** Where its control was as it was placed last. */
+    let at: DOMRect
     const place = () => {
       const r = anchor.getBoundingClientRect()
+      at = r
+      const foot = innerHeight - keyboardOver() - EDGE
       const w = m.offsetWidth
       const h = m.offsetHeight
       // Just above its control, or under it where it is asked to be or there is no room above
       let top = below ? r.bottom + 6 : r.top - h - EDGE
-      if (top < EDGE || top + h > innerHeight - EDGE) top = below ? r.top - h - EDGE : Math.min(r.bottom + 6, innerHeight - h - EDGE)
+      if (top < EDGE || top + h > foot) top = below ? r.top - h - EDGE : Math.min(r.bottom + 6, foot - h)
       m.style.left = `${Math.max(EDGE, Math.min(innerWidth - w - EDGE, right ? r.right - w : r.left))}px`
       m.style.top = `${Math.max(EDGE, top)}px`
     }
@@ -124,7 +130,6 @@ export function Pop({ anchor, below, right, label, describedBy, className = '', 
     // What holds its control was scrolled, and took it away: it closes, as a menu left behind would
     // hang over something else. A box that clips what is in it is scrolled by the browser and by
     // nobody, as the pill's glass is while it grows into the composer: the menu goes with its control
-    const at = anchor.getBoundingClientRect()
     const scrolled = (e: Event) => {
       if (!carries(e.target as Node, anchor)) return
       if (e.target instanceof Element && getComputedStyle(e.target).overflowY === 'hidden') return place()
@@ -133,12 +138,18 @@ export function Pop({ anchor, below, right, label, describedBy, className = '', 
     }
     document.addEventListener('scroll', scrolled, true)
     window.addEventListener('resize', place)
+    // Heard after what lifts the composer over the keyboard has heard it (edges.ts), which is there from the site's start
+    const view = window.visualViewport
+    view?.addEventListener('resize', place)
+    view?.addEventListener('scroll', place)
     const watch = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
     watch?.observe(m)
     return () => {
       watch?.disconnect()
       document.removeEventListener('scroll', scrolled, true)
       window.removeEventListener('resize', place)
+      view?.removeEventListener('resize', place)
+      view?.removeEventListener('scroll', place)
     }
   }, [anchor, below, right, phone])
 

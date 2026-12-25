@@ -1731,6 +1731,25 @@ describe('the owner, where It has workspaces', () => {
       expect(location.pathname).toBe('/')
     })
 
+    test('on a phone, the page under the seat’s sheet is out of reach of Tab and of a screen reader for as long as the sheet is open', async () => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = NOTES
+      watched['workspaces:get'] = opened({ face: { slug: 'notes', title: 'Release notes', version: 1 } })
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('760px'), addEventListener() {}, removeEventListener() {} }))
+      await start('/')
+      await go('/w/wotheraaaaaaaaaaaaa')
+      await settle()
+      const face = () => host.querySelector('.ws-face')!
+      expect(face().hasAttribute('inert')).toBe(false)
+      await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+      await act(async () => host.querySelector<HTMLButtonElement>('.ws-rest-b')!.click())
+      expect(host.querySelector('.ws-ground')).not.toBeNull()
+      expect(face().hasAttribute('inert')).toBe(true)
+      await act(async () => host.querySelector<HTMLButtonElement>('.ws-ground')!.click())
+      expect(face().hasAttribute('inert')).toBe(false)
+    })
+
     test.each([
       ['a display locked to it', 'owner', true, true],
       ['a paired screen', 'screen', false, true],

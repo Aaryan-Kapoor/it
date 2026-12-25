@@ -77,6 +77,7 @@ import {
   timeOf,
   toldInOrder,
   useNewest,
+  useRestsAsButton,
   Who,
 } from './workspace-seat'
 import {
@@ -310,6 +311,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   // The page is told whether the seat is drawn over it, so that it leaves room for it only then
   const seatDrawn = Boolean(w?.face) && (phase === 'page' || seatShown)
   useEffect(() => seat.spot.show(seatDrawn), [seat.spot, seatDrawn])
+  /** Whether the seat opens as a sheet over the page here, as on a phone. */
+  const sheet = useRestsAsButton()
 
   // ══ What the page knows of its agent, which the bar said, and which the page is told ══
   const recent = useQuery(api.actions.forArtifact, page ? { artifactId: page.id as Id<'artifacts'> } : 'skip')
@@ -547,7 +550,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       )}
       <div key="ws" className="ws" ref={root} data-phase={phase} data-away={unreachable || undefined}>
         {w.face && phase !== 'forming' && (
-          <div className="ws-face" ref={faceBox}>
+          // Under the seat's sheet the page takes no press, nor the keys or a screen reader that go on past the sheet
+          <div className="ws-face" ref={faceBox} inert={sheet && seatOpen && seatDrawn}>
             {page ? (
               // A new version is not a new showing: the document on the screen becomes it where it
               // stands, or one made ready behind it takes its place (Mounts), under the same seat
