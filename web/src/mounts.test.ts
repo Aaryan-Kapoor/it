@@ -20,6 +20,8 @@ let newest = 1
 let advance: (mountId: string) => unknown
 /** What it answers when asked whether one showing's document may hand another's what it carries. */
 let handsOn: (args: { from: string; to: string }) => unknown
+/** Whether It cannot make a showing just now. */
+let createFails = false
 const client = {
   query: vi.fn(async (fn: unknown, args: { from: string; to: string }) => {
     const name = getFunctionName(fn as never)
@@ -31,6 +33,7 @@ const client = {
     const name = getFunctionName(fn as never)
     if (name === 'actions:replayGrant') return { until: Date.now() + 6 * 86400_000 }
     calls.push({ fn: name, args })
+    if (name === 'mounts:create' && createFails) throw new ConvexError({ code: 'conflict', message: 'x' })
     if (name === 'actions:submit') return { actionId: 'action-1' }
     if (name === 'mounts:create') return { mountId: `mount-${calls.filter((c) => c.fn === name).length}`, version: newest }
     return null
@@ -48,6 +51,9 @@ vi.mock('convex/react', () => ({
   useQuery: (_fn: unknown, args: { since?: number }) => (args.since === undefined ? state : { revision: args.since }),
 }))
 const reported: [string, string | undefined][] = []
+/** What was said over the screen with words of the person's to copy, and those words. */
+const offered: [string, string][] = []
+vi.mock('./notifications', () => ({ say: () => {}, sayWithWords: (text: string, typed: string) => offered.push([text, typed]) }))
 vi.mock('./presence', () => ({ reportPage: (phase: string, mountId?: string) => reported.push([phase, mountId]) }))
 
 /** A wait of the machine's own, whatever clock a test holds: what is posted between a page and the site arrives in such turns. */
@@ -73,14 +79,25 @@ const asked = (fn: string) => calls.filter((c) => c.fn === fn)
  */
 async function documentIn(
   frame: HTMLIFrameElement,
-  does: { live?: boolean; advanced?: (m: any) => unknown; carry?: unknown | (() => unknown); settles?: boolean } = {},
+  does: {
+    live?: boolean
+    advanced?: (m: any) => unknown
+    carry?: unknown | (() => unknown)
+    settles?: boolean
+    stands?: (given: any) => unknown
+    /** Whether it answers the site's asking which document it is, as one that ended or is busy does not. */
+    answers?: () => boolean
+    /** Told of each such asking. */
+    whoAsked?: () => void
+  } = {},
 ) {
   const inside = frame.contentWindow as Window
   const name = `doc-${Math.random().toString(36).slice(2)}`
   const heard: any[] = []
   let port: MessagePort | null = null
   inside.postMessage = ((data: any, _to: string, ports: MessagePort[] = []) => {
-    if (data?.type === 'it:who')
+    if (data?.type === 'it:who') does.whoAsked?.()
+    if (data?.type === 'it:who' && does.answers?.() !== false)
       queueMicrotask(() =>
         window.dispatchEvent(new MessageEvent('message', { data: { type: 'it:here', nonce: data.nonce, doc: name }, origin: 'null', source: inside })),
       )
@@ -88,6 +105,8 @@ async function documentIn(
     port = ports[0]
     port.onmessage = (m) => {
       heard.push(m.data)
+      // As It's script does it: what stands in its fields is said once what was carried is put back in them
+      if (m.data.type === 'it:arrive' && does.stands) port?.postMessage({ type: 'it:carry', still: true, carry: does.stands(m.data.carry) })
       const answer =
         m.data.type === 'it:version'
           ? does.advanced?.(m.data)
@@ -125,6 +144,8 @@ beforeEach(async () => {
   newest = 1
   advance = () => ({ version: newest, changed: ['index.html'], styles: [['h1 { color: red }', 'h1 { color: green }']] })
   handsOn = () => true
+  createFails = false
+  offered.length = 0
   localStorage.clear()
   localStorage.setItem('it.display', 'a-display-key-000001')
   const lib = await import('./lib')
@@ -304,6 +325,43 @@ describe('a page published again while it is on the screen', () => {
     await settled()
     expect([doc.asks('it:leaving'), asked('mounts:handsOn')]).toEqual([[], []])
     expect(next.asks('it:arrive')).toMatchObject([{ carry: null }])
+  })
+
+  test('what was typed in it is the person’s to copy where the new version is another’s and may not have it, and nothing is said where the new version has it', async () => {
+    offered.length = 0
+    const show = async (agent: string) => {
+      const { Mounts } = await import('./mount')
+      await act(async () => {
+        root.render(
+          createElement(Mounts, {
+            artifactId: 'page1' as never,
+            title: 'Plan',
+            user: 'alice',
+            version: newest,
+            madeBy: { agent, machine: null, owner: agent },
+          }),
+        )
+        await pause()
+      })
+      await settled()
+    }
+    const typed = { type: 'it:carry', carry: { typed: { fields: [{ name: '#a', at: null, was: '', now: 'Two adults', text: true }] } } }
+    await show('Codex')
+    advance = () => ({ fresh: 'it was published by another' })
+    const first = await documentIn(frames()[0]!, { carry: { v: 3, fields: [['#a', 'value', 'Two adults']] } })
+    await first.send(typed)
+    newest = 2
+    await show('Codex')
+    const second = await documentIn(frames()[1]!, { carry: { v: 3, fields: [['#a', 'value', 'Two adults']] } })
+    await settled()
+    expect([frames().length, offered]).toEqual([1, []])
+    await second.send(typed)
+    handsOn = () => false
+    newest = 3
+    await show('Claude Code')
+    await documentIn(frames()[1]!)
+    await settled()
+    expect(offered).toEqual([['Claude Code published a new version of this page.', 'Two adults']])
   })
 
   test('a document that says it could not take the styles is shown afresh, though its showing was moved on', async () => {
@@ -493,7 +551,7 @@ describe('a page published again while it is on the screen', () => {
     let refusals = 2
     const answer = advance
     advance = (mountId) => {
-      if (refusals-- > 0) throw new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again shortly.', retryAfterMs: 30 })
+      if (refusals-- > 0) throw new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again in a moment.', retryAfterMs: 30 })
       return answer(mountId)
     }
     newest = 2
@@ -519,13 +577,14 @@ describe('a page published again while it is on the screen', () => {
     client.action.mockImplementation(ticket)
     expect(host.querySelectorAll('.mounts > .mount').length).toBe(1)
     expect(host.querySelector('.mounts > .mount')?.hasAttribute('data-behind')).toBe(false)
-    expect(host.querySelector('.mount-note[role=alert]')?.textContent).toContain('No ticket is available')
+    expect(host.querySelector('.mount-note[role=alert]')?.textContent).toContain('It could not open this just now.')
   })
 
   test('one that loads and never says it is ready is put in front all the same, once it has had its time', async () => {
     await render(1)
     const old = frames()[0]!
-    await documentIn(old, { advanced: () => ({ type: 'it:advanced', ok: false, why: 'a script in the page changed' }) })
+    const doc = await documentIn(old, { advanced: () => ({ type: 'it:advanced', ok: false, why: 'a script in the page changed' }) })
+    await doc.send({ type: 'it:carry', carry: { typed: { fields: [{ name: '#a', at: null, was: '', now: 'Two adults', text: true }] } } })
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     newest = 2
     const { Mounts } = await import('./mount')
@@ -538,6 +597,8 @@ describe('a page published again while it is on the screen', () => {
     await act(async () => void (await vi.advanceTimersByTimeAsync(13_000)))
     expect(frames().length).toBe(1)
     expect(frames()[0]).not.toBe(old)
+    // It was given nothing of what was typed in the one before, which is offered instead
+    expect(offered).toEqual([['Another agent published a new version of this page.', 'Two adults']])
   })
 })
 
@@ -597,9 +658,295 @@ describe('a page published again in its workspace, under its agent’s seat', ()
   })
 })
 
+describe('a page whose showing is over with nobody having asked for it', () => {
+  const field = (name: string, now: string) => ({ name, at: null, was: '', now, text: true })
+  /** What It's script says a document carries, with these words typed in its fields. */
+  const carrying = (...typed: [string, string][]) => ({
+    v: 3,
+    fields: typed.map(([name, now]) => [name, 'value', now]),
+    typed: { fields: typed.map(([name, now]) => field(name, now)) },
+  })
+  const typedOf = (carry: any) => ({ typed: carry?.typed ?? { fields: [] } })
+  const AGAIN = 'This page was loaded again.'
+  const show = async (epoch?: number) => {
+    const { Mounts } = await import('./mount')
+    await act(async () => {
+      root.render(createElement(Mounts, { artifactId: 'page1' as never, title: 'Plan', user: 'alice', version: newest, epoch }))
+      await pause()
+    })
+    await settled()
+  }
+
+  test('stays in front and in use while it is made ready afresh behind, and what was typed in it is put back in the one that takes its place', async () => {
+    await show()
+    const old = frames()[0]!
+    let typed = 'Two adu'
+    const doc = await documentIn(old, { carry: () => carrying(['#who', typed]) })
+    await doc.send({ type: 'it:carry', carry: typedOf(carrying(['#who', typed])) })
+    await doc.send({ type: 'it:lapsed' })
+    await settled()
+    expect(frames().length).toBe(2)
+    expect(frames()[0]).toBe(old)
+    // The person types on, and what they press is still sent
+    typed = 'Two adults'
+    await doc.send(click('click-0101'))
+    expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0101' })
+    const next = await documentIn(frames()[1]!, { stands: typedOf })
+    await settled()
+    expect(next.asks('it:arrive').at(-1)).toMatchObject({ carry: { fields: [['#who', 'value', 'Two adults']] } })
+    expect(frames().length).toBe(1)
+    expect(frames()[0]).not.toBe(old)
+    expect(reported.at(-1)).toEqual(['shown', 'mount-2'])
+    expect(offered).toEqual([])
+    // One that is over again at once is not shown a third time at once
+    await next.send({ type: 'it:lapsed' })
+    await settled()
+    expect(asked('mounts:create').length).toBe(2)
+  })
+
+  test('is given what was typed in it however long the computer slept, or the page stood open, before that was found out', async () => {
+    await show()
+    let doc = await documentIn(frames()[0]!, { carry: carrying(['#who', 'Two adults']) })
+    // A night, and then the day after which every showing is over
+    for (const hours of [9, 25]) {
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + hours * 3_600_000)
+      await doc.send({ type: 'it:lapsed' })
+      await settled()
+      expect(frames().length).toBe(2)
+      const next = await documentIn(frames()[1]!, { stands: typedOf, carry: carrying(['#who', 'Two adults']) })
+      await settled()
+      expect(next.asks('it:arrive').at(-1)).toMatchObject({ carry: { fields: [['#who', 'value', 'Two adults']] } })
+      expect([frames().length, offered]).toEqual([1, []])
+      doc = next
+    }
+  })
+
+  test('is tried again behind the one in front where It cannot show it yet, and the words are there when it can', async () => {
+    await show()
+    const old = frames()[0]!
+    const doc = await documentIn(old, { carry: carrying(['#who', 'Two adults']) })
+    createFails = true
+    await doc.send({ type: 'it:lapsed' })
+    await act(() => pause(2500))
+    expect(frames()).toEqual([old])
+    expect(host.querySelector('.mount-note')).toBeNull()
+    createFails = false
+    await act(async () => {
+      window.dispatchEvent(new Event('online'))
+      await pause(100)
+    })
+    expect(frames().length).toBe(2)
+    const next = await documentIn(frames()[1]!, { stands: typedOf })
+    await settled()
+    expect(next.asks('it:arrive')).toMatchObject([{ carry: { fields: [['#who', 'value', 'Two adults']] } }])
+    expect([frames().length, offered]).toEqual([1, []])
+  }, 15_000)
+
+  test('what may not be handed on, and what the page has no field for any more, is the person’s to copy', async () => {
+    await show()
+    const first = await documentIn(frames()[0]!, { carry: carrying(['#who', 'Two adults'], ['#note', 'By the window']) })
+    await first.send({ type: 'it:lapsed' })
+    await settled()
+    // Published again meanwhile, without one of the fields
+    const second = await documentIn(frames()[1]!, {
+      stands: () => ({ typed: { fields: [field('#who', 'Two adults')] } }),
+      carry: carrying(['#who', 'Two adults']),
+    })
+    await settled()
+    expect([frames().length, offered]).toEqual([1, [[AGAIN, 'By the window']]])
+    // And one another agent’s page may not have
+    offered.length = 0
+    handsOn = () => false
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000)
+    await second.send({ type: 'it:lapsed' })
+    await settled()
+    const third = await documentIn(frames()[1]!, { stands: typedOf })
+    await settled()
+    expect(second.asks('it:leaving')).toEqual([])
+    expect(third.asks('it:arrive')).toMatchObject([{ carry: null }])
+    expect([frames().length, offered]).toEqual([1, [[AGAIN, 'Two adults']]])
+  })
+
+  test('where its document is gone already, as where the browser put its error page there, the words are offered', async () => {
+    await show()
+    const old = frames()[0]!
+    const doc = await documentIn(old)
+    await doc.send({ type: 'it:carry', carry: typedOf(carrying(['#who', 'Two adults'])) })
+    await act(async () => {
+      document.dispatchEvent(Object.assign(new Event('securitypolicyviolation'), { effectiveDirective: 'frame-src' }))
+      old.dispatchEvent(new Event('load'))
+      await pause(60)
+    })
+    expect(frames().length).toBe(1)
+    expect(frames()[0]).not.toBe(old)
+    expect(offered).toEqual([[AGAIN, 'Two adults']])
+  })
+
+  test('and where this display’s sign-out number was raised, as a lock to the page raises it, but not as that number is first known', async () => {
+    const { takeTyped } = await import('./mount')
+    await show()
+    const doc = await documentIn(frames()[0]!)
+    await doc.send({ type: 'it:carry', carry: typedOf(carrying(['#who', 'Two adults'])) })
+    await show(3)
+    expect(offered).toEqual([])
+    await show(4)
+    expect(offered).toEqual([[AGAIN, 'Two adults']])
+    expect(takeTyped('alice', 'page1')).toBe('')
+  })
+})
+
+describe('a page whose frame the browser ended, as where it had used up its memory', () => {
+  const later = async (ms: number) => {
+    await act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+    await settled(30)
+  }
+  const note = () => host.querySelector('.mount-note')?.textContent ?? null
+  const STOPPED = 'This page stopped working.It will try again by itself.Try again now'
+  beforeEach(() => void vi.useFakeTimers())
+
+  test('is said to have stopped, with what was typed in it to copy, and is shown again by itself', async () => {
+    let there = true
+    await render(1)
+    const doc = await documentIn(frames()[0]!, { answers: () => there })
+    const field = { name: '#who', at: null, was: '', now: 'Two adults', text: true }
+    await doc.send({ type: 'it:carry', carry: { typed: { fields: [field] } } })
+    await later(3_600_000)
+    expect([frames().length, note(), offered]).toEqual([1, null, []])
+    there = false
+    // A minute without an answer may be a page that is busy
+    await later(60_000)
+    expect([frames().length, note()]).toEqual([1, null])
+    await later(90_000)
+    expect([frames().length, note(), offered]).toEqual([0, STOPPED, [['This page stopped working.', 'Two adults']]])
+    expect(reported.at(-1)).toEqual(['failed', 'mount-1'])
+    await later(5000)
+    expect(asked('mounts:create').length).toBe(2)
+    await documentIn(frames()[0]!)
+    expect([frames().length, note(), reported.at(-1)]).toEqual([1, null, ['shown', 'mount-2']])
+    await later(600_000)
+    expect(asked('mounts:create').length).toBe(2)
+  })
+
+  test('is not taken for one that is busy for a while, is out of view, or runs on a computer that has too much to do', async () => {
+    let answers = true
+    let asks = 0
+    await render(1)
+    const doc = await documentIn(frames()[0]!, { answers: () => answers, whoAsked: () => asks++ })
+    // A long script: what it was asked meanwhile it answers as it is done
+    for (let n = 0; n < 5; n++) {
+      answers = false
+      await later(100_000)
+      answers = true
+      await act(async () => {
+        const source = frames()[0]?.contentWindow as Window
+        window.dispatchEvent(new MessageEvent('message', { data: { type: 'it:here', nonce: '', doc: 'busy' }, origin: 'null', source }))
+      })
+      await later(30_000)
+    }
+    expect(frames().length).toBe(1)
+    // Out of view it is not asked, and not judged by what it did not answer
+    const seen = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    answers = false
+    asks = 0
+    await later(3_600_000)
+    expect([frames().length, asks]).toEqual([1, 0])
+    seen.mockReturnValue('visible')
+    answers = true
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+    expect(asks).toBe(1)
+    // Where the site's own asking comes ten seconds late each time, the page has not had its time either
+    answers = false
+    const clock = performance.now.bind(performance)
+    let behind = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => clock() + behind)
+    for (let n = 0; n < 12; n++) {
+      behind += 10_000
+      await later(30_000)
+    }
+    expect([frames().length, note()]).toEqual([1, null])
+    await doc.send(click('click-0201'))
+    expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0201' })
+  })
+
+  test('is not shown again for ever where it ends each time it is, says so, and is shown again at the person’s word or as there is a new version of it', async () => {
+    const EACH_TIME =
+      'This page stopped working each time it was shown, so It does not show it again by itself until there is a new version of it.Try again now'
+    /** Shows it, has it end at once, and waits for as long as it may take to be shown again. */
+    const ends = async () => {
+      await documentIn(frames()[0]!, { answers: () => false })
+      await later(150_000)
+      const said = note()
+      await later(80_000)
+      return said
+    }
+    await render(1)
+    for (let n = 0; n < 5; n++) expect([n, await ends()]).toEqual([n, STOPPED])
+    expect(await ends()).toBe(EACH_TIME)
+    await later(86_400_000)
+    expect([frames().length, asked('mounts:create').length]).toEqual([0, 6])
+    newest = 2
+    await render(2)
+    await settled()
+    expect([frames().length, asked('mounts:create').length]).toEqual([1, 7])
+    // Counted from the first again
+    for (let n = 0; n < 5; n++) expect([n, await ends()]).toEqual([n, STOPPED])
+    expect(await ends()).toBe(EACH_TIME)
+    await act(async () => {
+      ;[...host.querySelectorAll('button')].find((b) => b.textContent === 'Try again now')!.click()
+      await pause()
+    })
+    expect(frames().length).toBe(1)
+    // One that was there for hours before it ended is shown again as at first
+    await documentIn(frames()[0]!)
+    await later(3_600_000)
+    expect(frames().length).toBe(1)
+  }, 30_000)
+})
+
+describe('a page that is open as the site starts again by itself', () => {
+  test('has what was typed in it offered to be copied once the site is there again, once, and only by the same pairing', async () => {
+    /** The site as it is loaded anew in the tab, over what the tab kept. */
+    const loaded = async (session: string) => {
+      vi.resetModules()
+      const lib = await import('./lib')
+      const tab = await import('./tab')
+      const mount = await import('./mount')
+      lib.keepFor('alice')
+      tab.tabBelongsTo('alice', session)
+      return { ...lib, ...mount }
+    }
+    const typedAndGone = async () => {
+      const site = await loaded('session-1')
+      await render(1)
+      const doc = await documentIn(frames()[0]!)
+      await doc.send({ type: 'it:carry', carry: { typed: { fields: [{ name: '#who', at: null, was: '', now: 'Two adults', text: true }] } } })
+      site.reloadComes()
+      window.dispatchEvent(new Event('pagehide'))
+      await act(async () => root.unmount())
+      root = createRoot(host)
+    }
+    await typedAndGone()
+    const site = await loaded('session-1')
+    const seen = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const stop = site.offerThrough()
+    // Not while nobody can see it said
+    expect(offered).toEqual([])
+    seen.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(offered).toEqual([['It had to start again.', 'Two adults']])
+    stop()
+    window.dispatchEvent(new Event('pagehide'))
+    ;(await loaded('session-1')).offerThrough()()
+    expect(offered.length).toBe(1)
+    await typedAndGone()
+    ;(await loaded('session-2')).offerThrough()()
+    expect(offered.length).toBe(1)
+  })
+})
+
 describe('a page shown again in the tab after another took its place', () => {
   test('is given nothing of what was typed in it before, which is there only for the person to copy, until the browser lets go of it', async () => {
-    const { typedIn } = await import('./mount')
+    const { takeTyped, typedIn } = await import('./mount')
     await render(1)
     const doc = await documentIn(frames()[0]!)
     const field = (now: string, more = {}) => ({ name: '#a', at: null, was: '', now, ...more })
@@ -613,6 +960,9 @@ describe('a page shown again in the tab after another took its place', () => {
     expect([again.asks('it:arrive'), asked('mounts:handsOn')]).toEqual([[], []])
     await again.send({ type: 'it:carry', still: true, carry: { typed: { fields: [] } } })
     expect(typedIn('alice', 'page1')).toBe('')
+    await again.send({ type: 'it:carry', carry: { typed: { fields: [field('Bo', { text: true })] } } })
+    // Offered as another page takes this one's place, they are offered once
+    expect([takeTyped('alice', 'page1'), takeTyped('alice', 'page1')]).toEqual(['Bo', ''])
     await again.send({ type: 'it:carry', carry: { typed: { fields: [field('Bo', { text: true })] } } })
     const { forgetAll } = await import('./lib')
     forgetAll('alice')

@@ -6,6 +6,7 @@
 // is stood in for by a stub that answers everything.
 import {
   ALIVE,
+  againId,
   briefClick,
   type Click,
   describeClick,
@@ -388,9 +389,17 @@ describe('starting an agent', () => {
     expect(rows.messages.map((m) => [m.who, m.text])).toEqual([['person', 'Plan the vegetable garden for spring.\nThree beds, mostly tomatoes.']])
     const got = await f.owner.query(api.workspaces.get, { key })
     expect(got).toMatchObject({ title: 'Plan the vegetable garden for spring.', harness: 'claude-code', folder: 'garden', status: 'waiting', bound: false })
+    // With the system of its machine, by which a screen, which is given no machines, is shown a command for its terminal
+    expect(got.machine).toEqual({ id: f.ids.laptop, name: 'laptop', system: 'linux' })
     // The folder is the first the machine offers from now on
     const [laptop] = (await f.owner.query(api.machines.list, {})).filter((m) => m.name === 'laptop')
     expect(laptop!.folders[0]).toMatchObject({ path: '/home/ana/projects/garden', name: 'garden' })
+    // Another start in it leaves the machine's record alone, which every report of the machine writes too
+    const record = () => f.t.run((ctx) => ctx.db.get(f.ids.laptop))
+    const before = await record()
+    vi.advanceTimersByTime(5000)
+    await f.start()
+    expect(await record()).toEqual(before)
   })
 
   test('a workspace’s own record is no page: no list shows it, and nothing that finds a page finds it', async () => {
@@ -777,6 +786,11 @@ describe('the pages of a workspace', () => {
     const listed = new Map((await f.owner.query(api.artifacts.list, {})).map((a) => [a.slug, [a.workspace, a.face ?? false]]))
     expect(listed.get('garden-plan')).toEqual([key, true])
     expect(listed.get('garden-shopping')).toEqual([key, false])
+    // The one it shows goes by the workspace's name on the site, which is said beside its own title
+    await f.owner.mutation(api.workspaces.rename, { key, title: 'Our garden' })
+    const named = new Map((await f.owner.query(api.artifacts.list, {})).map((a) => [a.slug, [a.title, a.shownAs ?? null]]))
+    expect(named.get('garden-plan')).toEqual(['Garden plan', 'Our garden'])
+    expect(named.get('garden-shopping')).toEqual(['Garden shopping', null])
     // What is typed with a page there still goes to the conversation, by the workspace's own record
     await f.message(key, 'Bigger beds', 'typed-with-a-page')
     expect((await f.inbox()).clicks.map((c) => [c.name, c.workspace])).toEqual([['it:message', key]])
@@ -1107,6 +1121,201 @@ describe('stopping a workspace', () => {
     expect((await f.owner.query(api.workspaces.get, { key })).status).toBe('working')
   })
 
+  test('that says which run and turn it was pressed for stops those, and the start’s own work whatever was said of it by then, and nothing that began since', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex' })
+    const seen = async () => {
+      const { run, turn } = await f.owner.query(api.workspaces.get, { key })
+      return { expectedRun: run?.identity ?? null, expectedTurn: turn?.endedAt === null ? turn.since : null }
+    }
+    /** Pressed at a moment, a second and more before It has it. */
+    const stop = async (what: Awaited<ReturnType<typeof seen>>, madeAt = Date.now()) => {
+      vi.advanceTimersByTime(1500)
+      return (await f.owner.mutation(api.workspaces.stop, { key, ...what, madeAt, madeWithin: 10 })).stopping
+    }
+    const of = { harness: 'codex', id: 'thread-7' }
+    const waiting = async () => (await f.inbox()).clicks.map((c) => c.id)
+    // Pressed as the start waited for its machine, and arrived once its run had begun: the person meant that very work
+    const early = await seen()
+    await begin(f, key, 'run-1', of.id)
+    const first = await seen()
+    const pressedFirst = Date.now()
+    expect(await stop(early)).toBe(true)
+    expect((await f.laptop.query(api.machines.me, {})).runs).toMatchObject([{ run: 'run-1', stop: true }])
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'stopped' })
+    // What is typed since sets it going again: a stop of the run before is for nothing that runs or waits now
+    vi.advanceTimersByTime(1000)
+    const { actionId } = await f.message(key, 'Carry on after all', 'typed-after-stop-1')
+    expect([await stop(first, pressedFirst), await waiting()]).toEqual([false, [actionId]])
+    await f.laptop.mutation(api.machines.runBegan, { for: of, run: 'run-2', ids: [actionId], modes: ['codex'] })
+    expect([await stop(first, pressedFirst), await stop(early, pressedFirst)]).toEqual([false, false])
+    expect((await f.laptop.query(api.machines.me, {})).runs).toMatchObject([{ run: 'run-2' }])
+    expect((await f.owner.query(api.workspaces.get, { key })).stopping).toBe(false)
+    expect(await stop(await seen())).toBe(true)
+    await f.laptop.mutation(api.machines.runEnded, { for: of, run: 'run-2', ok: true })
+    // The same of a turn in the person's own window of the app, which is no run of It's
+    await f.laptop.mutation(api.turns.say, { for: of, running: true })
+    const turn = await seen()
+    expect(turn).toEqual({ expectedRun: null, expectedTurn: Date.now() })
+    await f.laptop.mutation(api.turns.say, { for: of, running: false })
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.turns.say, { for: of, running: true })
+    expect([await stop(turn), await stop(await seen())]).toEqual([false, true])
+  })
+
+  test('that waited in a browser keeps what was typed after it was pressed, there or on another screen, and takes what was typed before it, whenever each arrives', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex' })
+    await begin(f, key, 'run-1', 'thread-8')
+    const { run } = await f.owner.query(api.workspaces.get, { key })
+    const type = async (text: string, id: string, at = Date.now()) => {
+      const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+      return f.owner.mutation(api.workspaces.message, { key, text, clientActionId: id, displayKey: DISPLAY, replayUntil: until, madeAt: at, madeWithin: 5 })
+    }
+    vi.advanceTimersByTime(1000)
+    const early = await type('Typed before it, and waiting', 'typed-early')
+    vi.advanceTimersByTime(1000)
+    // The browser loses It: something is typed there, Stop is pressed, and something else is typed
+    const heldBefore = Date.now()
+    vi.advanceTimersByTime(1000)
+    const pressed = Date.now()
+    vi.advanceTimersByTime(1000)
+    const heldAfter = Date.now()
+    vi.advanceTimersByTime(5000)
+    const elsewhere = await type('Typed on the phone meanwhile', 'typed-on-the-phone')
+    vi.advanceTimersByTime(5000)
+    // It is back: one of the browser's messages comes before the stop, and one after it
+    const first = await type('Typed there before Stop', 'typed-there-before', heldBefore)
+    expect(await f.owner.mutation(api.workspaces.stop, { key, expectedRun: run!.identity, expectedTurn: null, madeAt: pressed, madeWithin: 5 })).toEqual({
+      stopping: true,
+    })
+    const second = await type('Do this instead', 'typed-there-after', heldAfter)
+    const third = await type('Typed there before Stop as well', 'typed-there-before-2', heldBefore + 1)
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    const fates = new Map((await f.owner.query(api.workspaces.get, { key })).messages.map((m) => [m.actionId, m.fate]))
+    expect([early, first, third, elsewhere, second].map((m) => fates.get(m.actionId) === 'dropped')).toEqual([true, true, true, false, false])
+    expect((await f.laptop.query(api.machines.me, {})).runs).toMatchObject([{ run: 'run-1', stop: true }])
+    // What is counted as waiting is what is left of it
+    expect((await f.inbox()).clicks.map((c) => c.id)).toEqual([second.actionId, elsewhere.actionId])
+    expect(await f.t.run(async (ctx) => (await ctx.db.query('tallies').first())?.waiting)).toBe(2)
+  })
+
+  test('that waited in a browser takes what was typed before it and came first, also where nothing runs, and before its conversation is known', async () => {
+    const f = await fixture()
+    const type = async (key: string, id: string, at: number) => {
+      const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+      return f.owner.mutation(api.workspaces.message, {
+        key,
+        text: 'Typed',
+        clientActionId: id,
+        displayKey: DISPLAY,
+        replayUntil: until,
+        madeAt: at,
+        madeWithin: 5,
+      })
+    }
+    const fates = async (key: string) => (await f.owner.query(api.workspaces.get, { key })).messages.slice(1).map((m) => m.fate)
+    const late = async (key: string, id: string) => {
+      const typed = Date.now()
+      vi.advanceTimersByTime(1000)
+      const pressed = Date.now()
+      vi.advanceTimersByTime(10_000)
+      await type(key, id, typed)
+      const { run } = await f.owner.query(api.workspaces.get, { key })
+      const { stopping } = await f.owner.mutation(api.workspaces.stop, {
+        key,
+        expectedRun: run?.identity ?? null,
+        expectedTurn: null,
+        madeAt: pressed,
+        madeWithin: 5,
+      })
+      return [stopping, await fates(key)]
+    }
+    const starting = await f.start({ harness: 'pi' })
+    await begin(f, starting.key, 'run-p')
+    expect(await late(starting.key, 'typed-as-it-started')).toEqual([true, ['dropped']])
+    const idle = await f.start({ harness: 'codex' })
+    await begin(f, idle.key, 'run-1', 'thread-9')
+    await f.laptop.mutation(api.workspaces.ended, { key: idle.key, run: 'run-1', outcome: 'ok' })
+    expect(await late(idle.key, 'typed-while-idle')).toEqual([true, ['dropped']])
+  })
+
+  test('that waited in a browser takes what was typed there before it, also of an agent whose conversation It does not know yet', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex' })
+    await begin(f, key, 'run-1')
+    const { run } = await f.owner.query(api.workspaces.get, { key })
+    const type = async (text: string, id: string, at: number) => {
+      const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+      return f.owner.mutation(api.workspaces.message, { key, text, clientActionId: id, displayKey: DISPLAY, replayUntil: until, madeAt: at, madeWithin: 5 })
+    }
+    // The browser loses It: something is typed there, Stop is pressed, and something else is typed
+    const heldBefore = Date.now()
+    vi.advanceTimersByTime(1000)
+    const pressed = Date.now()
+    vi.advanceTimersByTime(1000)
+    const heldAfter = Date.now()
+    vi.advanceTimersByTime(5000)
+    // It is back, and both messages come before the stop does
+    const before = await type('Typed before Stop', 'typed-unbound-before', heldBefore)
+    const after = await type('Typed after Stop', 'typed-unbound-after', heldAfter)
+    await f.owner.mutation(api.workspaces.stop, { key, expectedRun: run!.identity, expectedTurn: null, madeAt: pressed, madeWithin: 5 })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    const fates = new Map((await f.owner.query(api.workspaces.get, { key })).messages.map((m) => [m.actionId, m.fate]))
+    expect([before, after].map((m) => fates.get(m.actionId))).toEqual(['dropped', 'held'])
+    expect(await f.t.run(async (ctx) => (await ctx.db.query('tallies').first())?.waiting)).toBe(1)
+  })
+
+  test('that waited in a browser takes what was typed there before it, where the agent was between turns and that came first', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex' })
+    await begin(f, key, 'run-1', 'thread-9')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'ok' })
+    vi.advanceTimersByTime(1000)
+    // The browser loses It: something is typed there, and then Stop is pressed
+    const typed = Date.now()
+    vi.advanceTimersByTime(1000)
+    const pressed = Date.now()
+    vi.advanceTimersByTime(5000)
+    const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+    await f.owner.mutation(api.workspaces.message, {
+      key,
+      text: 'Typed before Stop',
+      clientActionId: 'typed-idle-before',
+      displayKey: DISPLAY,
+      replayUntil: until,
+      madeAt: typed,
+      madeWithin: 5,
+    })
+    const stop = { key, expectedRun: null, expectedTurn: null, madeAt: pressed, madeWithin: 5 }
+    expect(await f.owner.mutation(api.workspaces.stop, stop)).toEqual({ stopping: true })
+    expect((await f.inbox()).clicks).toEqual([])
+    // What was typed after it was pressed is nothing for it to stop
+    vi.advanceTimersByTime(1000)
+    const { actionId } = await f.message(key, 'Do this instead', 'typed-idle-after')
+    expect(await f.owner.mutation(api.workspaces.stop, stop)).toEqual({ stopping: false })
+    expect((await f.inbox()).clicks.map((c) => c.id)).toEqual([actionId])
+  })
+
+  test('of a thread of T3 Code pressed as it started stops its first turn, and none that the person set going by typing since', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex', via: 't3' })
+    const of = { harness: 'codex', id: 'thread-t3' }
+    await begin(f, key, 'run-t3')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-t3', outcome: 'ok' })
+    await f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: of.id })
+    const stop = () => f.owner.mutation(api.workspaces.stop, { key, expectedRun: null, expectedTurn: null })
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.turns.say, { for: of, running: true })
+    vi.advanceTimersByTime(1000)
+    expect(await stop()).toEqual({ stopping: true })
+    await f.laptop.mutation(api.turns.say, { for: of, running: false })
+    vi.advanceTimersByTime(1000)
+    await f.message(key, 'Carry on after all', 'typed-after-t3-stop')
+    await f.laptop.mutation(api.turns.say, { for: of, running: true })
+    expect(await stop()).toEqual({ stopping: false })
+  })
+
   test('before its conversation is known, the run noted under its id is told to end, and what was typed goes with it', async () => {
     const f = await fixture()
     const { key } = await f.start({ harness: 'pi' })
@@ -1275,6 +1484,73 @@ describe('what its agent says', () => {
     expect(await code(f.laptop.mutation(api.workspaces.doing, { ...as, text: 'x'.repeat(LIMITS.workspaceDoing + 1) }))).toBe('limit')
   })
 
+  /** A workspace in Codex on the laptop whose conversation opened a page, which is the one it shows, and made another it has not opened. */
+  const withPages = async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex' })
+    await begin(f, key, 'run-1', 'thread-say')
+    const session = { harness: 'codex', id: 'thread-say' }
+    for (const slug of ['garden-plan', 'garden-shopping'])
+      await f.t.run((ctx) =>
+        ctx.db.insert('artifacts', {
+          userId: f.ids.user,
+          slug,
+          title: slug,
+          currentVersion: 1,
+          lastVersion: 1,
+          bytes: 1,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          machineId: f.ids.laptop,
+          session,
+        }),
+      )
+    await f.laptop.mutation(api.displays.show, { slug: 'garden-plan', session })
+    const inWorkspace = async () => {
+      const got = await f.owner.query(api.workspaces.get, { key })
+      return { said: got.said?.text ?? null, messages: got.messages.filter((m) => m.who === 'agent').map((m) => m.text) }
+    }
+    const overPage = async (slug: string, as = f.owner) => (await as.query(api.artifacts.get, { slug })).said?.text ?? null
+    return { ...f, key, inWorkspace, overPage }
+  }
+
+  test('what it says above the page the workspace shows is said in the workspace too, and a screen that shows the page goes on having it above the page', async () => {
+    const f = await withPages()
+    expect(await f.laptop.mutation(api.artifacts.say, { slug: 'garden-plan', text: ' The beans moved to the south bed. ' })).toEqual({ said: true })
+    expect(await f.inWorkspace()).toEqual({ said: 'The beans moved to the south bed.', messages: ['The beans moved to the south bed.'] })
+    expect(await f.overPage('garden-plan', f.screen)).toBe('The beans moved to the south bed.')
+    // Taken away again, it is the latest in neither, and stays among the messages, as words said to the workspace do
+    expect(await f.laptop.mutation(api.artifacts.say, { slug: 'garden-plan', text: '' })).toEqual({ said: false })
+    expect(await f.inWorkspace()).toEqual({ said: null, messages: ['The beans moved to the south bed.'] })
+    expect(await f.overPage('garden-plan', f.screen)).toBeNull()
+  })
+
+  test('a page told more lines in a moment than a conversation is kept of has the last of them as its agent’s latest words, and refuses none', async () => {
+    const f = await withPages()
+    for (let n = 1; n <= 80; n++) expect(await f.laptop.mutation(api.artifacts.say, { slug: 'garden-plan', text: `Row ${n} of 80` })).toEqual({ said: true })
+    const { said, messages } = await f.inWorkspace()
+    expect([said, messages.length, messages.at(-1)]).toEqual(['Row 80 of 80', 60, 'Row 60 of 80'])
+  })
+
+  test('taking away what it said above its page leaves what it has said to the workspace since', async () => {
+    const f = await withPages()
+    await f.laptop.mutation(api.artifacts.say, { slug: 'garden-plan', text: 'The beans moved.' })
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.workspaces.say, { key: f.key, text: 'And the peas with them.' })
+    expect(await f.overPage('garden-plan')).toBe('The beans moved.')
+    await f.laptop.mutation(api.artifacts.say, { slug: 'garden-plan', text: '' })
+    expect((await f.inWorkspace()).said).toBe('And the peas with them.')
+  })
+
+  test('what is said above another of its pages stays with that page, and another machine’s agent speaks above the page alone', async () => {
+    const f = await withPages()
+    await f.laptop.mutation(api.artifacts.say, { slug: 'garden-shopping', text: 'Six bags of compost.' })
+    expect(await f.overPage('garden-shopping')).toBe('Six bags of compost.')
+    expect(await f.studio.mutation(api.artifacts.say, { slug: 'garden-plan', text: 'From the other machine.' })).toEqual({ said: true })
+    expect(await f.overPage('garden-plan')).toBe('From the other machine.')
+    expect(await f.inWorkspace()).toEqual({ said: null, messages: [] })
+  })
+
   test('it waits on the person’s words once it has answered since the person last typed, and is at work no longer', async () => {
     const f = await fixture()
     const { key } = await f.start({ harness: 'pi' })
@@ -1311,14 +1587,25 @@ describe('the person’s other doings with a workspace', () => {
   test('naming, archiving and bringing back', async () => {
     const f = await fixture()
     const { key } = await f.start()
+    const { updatedAt } = await f.owner.query(api.workspaces.get, { key })
+    vi.advanceTimersByTime(60_000)
     await f.owner.mutation(api.workspaces.rename, { key, title: '  Spring   plan ' })
-    expect((await f.owner.query(api.workspaces.get, { key })).title).toBe('Spring plan')
+    expect(await f.owner.query(api.workspaces.get, { key })).toMatchObject({ title: 'Spring plan', updatedAt })
     expect(await code(f.owner.mutation(api.workspaces.rename, { key, title: ' ' }))).toBe('invalid')
+    // One that waited for It is not put over the name the person gave on another screen meanwhile, and is over the one it was given over
+    const over = (title: string, was: string) => f.owner.mutation(api.workspaces.rename, { key, title, over: was })
+    await expect(over('Rivers', 'What the agent called it')).rejects.toThrow(
+      'It was named “Spring plan” on another screen meanwhile, and keeps that name and not “Rivers”.',
+    )
+    await over('Rivers', 'Spring  plan')
+    await over('Rivers', 'Spring plan')
+    expect((await f.owner.query(api.workspaces.get, { key })).title).toBe('Rivers')
     await f.owner.mutation(api.workspaces.archive, { key })
     expect(await f.owner.query(api.workspaces.list, {})).toEqual([])
     expect((await f.owner.query(api.workspaces.get, { key })).archivedAt).not.toBeNull()
     await f.owner.mutation(api.workspaces.unarchive, { key })
-    expect((await f.owner.query(api.workspaces.list, {})).map((w) => w.key)).toEqual([key])
+    // None of it is news of its agent: it is as old as it was, as one that was pinned is
+    expect((await f.owner.query(api.workspaces.list, {})).map((w) => [w.key, w.updatedAt])).toEqual([[key, updatedAt]])
   })
 
   test('a machine says which starts it can make and where its conversations ran', async () => {
@@ -1411,6 +1698,29 @@ describe('what is kept, and what goes', () => {
     expect((await f.owner.query(api.workspaces.list, {}))[0]).toMatchObject({ status: 'unreachable', stopping: true })
   })
 
+  test('its machine’s sign of life changes the list only while its start waits for the machine or its agent is at work', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex' })
+    const listed = () => f.owner.query(api.workspaces.list, {})
+    /** Whether the list is another once the machine has said again that it is there, and whether it then says when. */
+    const told = async () => {
+      const before = await listed()
+      vi.advanceTimersByTime(ALIVE.everyMs)
+      await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { lastSeenAt: Date.now() }))
+      const after = await listed()
+      return [after[0]!.status, JSON.stringify(after) !== JSON.stringify(before), after[0]!.facts.machine.seenAt === Date.now()]
+    }
+    expect(await told()).toEqual(['waiting', true, true])
+    await begin(f, key, 'run-1', 'thread-r')
+    await f.laptop.mutation(api.workspaces.say, { key, text: 'Reading the logs' })
+    expect(await told()).toEqual(['working', true, true])
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'ok' })
+    expect(await told()).toEqual(['idle', false, false])
+    // A turn begun in the app's own window has it at work again
+    await f.laptop.mutation(api.turns.say, { for: { harness: 'codex', id: 'thread-r' }, running: true })
+    expect(await told()).toEqual(['working', true, true])
+  })
+
   test('a workspace whose turn was going when It stopped on its machine says it was cut off, until it runs again', async () => {
     const f = await fixture()
     const key = await idle(f, 'thread-c')
@@ -1434,6 +1744,49 @@ describe('what is kept, and what goes', () => {
     expect((await f.owner.query(api.workspaces.get, { key })).status).toBe('idle')
     await f.laptop.mutation(api.turns.say, {})
     expect((await f.owner.query(api.workspaces.get, { key })).status).toBe('idle')
+  })
+
+  test('one whose app tells nothing of its turns says that it was cut off too, by its machine’s own word, until it runs again or its agent speaks', async () => {
+    const f = await fixture()
+    const status = async (key: string) => (await f.owner.query(api.workspaces.get, { key })).status
+    const { key } = await f.start({ harness: 'pi' })
+    await begin(f, key, 'run-1', 'pi-1')
+    await f.laptop.mutation(api.workspaces.say, { key, text: 'Checking train times' })
+    vi.advanceTimersByTime(1000)
+    const session = { harness: 'pi', id: 'pi-1' }
+    await f.laptop.mutation(api.turns.say, { for: session, cut: true })
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'ok' })
+    expect(await f.owner.query(api.workspaces.get, { key })).toMatchObject({ status: 'cut', waitsOn: null })
+    // The connector that starts next knows of no turn, and takes nothing back
+    await f.laptop.mutation(api.turns.say, {})
+    expect(await status(key)).toBe('cut')
+    // Reopened, and that run ends well
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.machines.runBegan, { for: session, run: 'run-2' })
+    expect(await status(key)).toBe('working')
+    await f.laptop.mutation(api.machines.runEnded, { for: session, run: 'run-2', ok: true })
+    expect(await status(key)).toBe('idle')
+    // Cut off again, named by its workspace, and carried on in the app's own window
+    await f.laptop.mutation(api.turns.say, { for: { harness: 'pi', id: key }, cut: true })
+    expect(await status(key)).toBe('cut')
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.workspaces.say, { key, text: 'The 9:14 is the cheapest' })
+    expect(await status(key)).toBe('idle')
+    // One that the person stopped while its machine was away was stopped, and is not said to have been cut off
+    await f.laptop.mutation(api.machines.runBegan, { for: session, run: 'run-3' })
+    vi.advanceTimersByTime(1000)
+    await f.owner.mutation(api.workspaces.stop, { key })
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.turns.say, { for: session, cut: true })
+    await f.laptop.mutation(api.machines.runEnded, { for: session, run: 'run-3', ok: true })
+    expect(await status(key)).toBe('stopped')
+    // A turn that is known to have ended was not cut off
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.turns.say, { for: session })
+    await f.laptop.mutation(api.turns.say, { for: session, running: true })
+    await f.laptop.mutation(api.turns.say, { for: session, running: false })
+    await f.laptop.mutation(api.turns.say, { for: session, cut: true })
+    expect(await status(key)).toBe('idle')
   })
 
   test('a workspace whose machine could not reopen its conversation has failed so, with the machine’s words, until it runs again', async () => {
@@ -1488,6 +1841,32 @@ describe('what is kept, and what goes', () => {
     }
     const { key } = await f.start({ harness: 'codex' })
     expect(await f.owner.query(api.workspaces.get, { key })).toMatchObject({ status: 'waiting', facts: { ahead: STARTS_AT_ONCE } })
+  })
+
+  test('as one of its machine’s runs ends, only the start made first of those that wait is about to begin', async () => {
+    const f = await fixture()
+    const runs: string[] = []
+    for (let i = 0; i < STARTS_AT_ONCE; i++) {
+      const { key } = await f.start({ harness: 'codex' })
+      await begin(f, key, `run-${i}`)
+      runs.push(key)
+    }
+    const waiting: string[] = []
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(1000)
+      waiting.push((await f.start({ harness: 'codex' })).key)
+      // Typed before it begins, which is no start
+      await f.message(waiting[i]!, 'And be quick', `typed-early-${i}`)
+    }
+    const ahead = async () => Promise.all(waiting.map(async (key) => (await f.owner.query(api.workspaces.get, { key })).facts.ahead))
+    expect(await ahead()).toEqual([3, 3, 3])
+    await f.laptop.mutation(api.workspaces.ended, { key: runs[0]!, run: 'run-0', outcome: 'ok' })
+    expect(await ahead()).toEqual([2, 3, 3])
+    // And with two places free, two of them are
+    await f.laptop.mutation(api.workspaces.ended, { key: runs[1]!, run: 'run-1', outcome: 'ok' })
+    expect(await ahead()).toEqual([1, 2, 3])
+    await begin(f, waiting[0]!, 'run-3')
+    expect((await ahead()).slice(1)).toEqual([2, 3])
   })
 
   test('a workspace whose machine is removed says so', async () => {
@@ -1813,6 +2192,27 @@ describe('the screens a workspace can be sent to', () => {
     ])
   })
 
+  test('the page a workspace shows goes by the workspace’s name wherever a display says what it shows, was asked to show or is locked to, and another page by its title', async () => {
+    const f = await fixture()
+    const { key, page, tv } = await room(f)
+    await f.owner.mutation(api.workspaces.rename, { key, title: 'The year’s numbers' })
+    await f.owner.mutation(api.displays.showOn, { displayId: tv, slug: 'q4-numbers' })
+    await f.t.run((ctx) => ctx.db.patch(tv, { lockedTo: { artifactId: page, at: Date.now() } }))
+    const said = async () => {
+      const row = (await f.owner.query(api.displays.screens, {})).find((d) => d.id === tv)!
+      const listed = (await f.owner.query(api.displays.list, {})).find((d) => d.id === tv)!
+      const mine = (await f.screen.query(api.displays.mine, { key: SCREEN }))!
+      return [row.asked!.title, row.lockedTo!.title, listed.lockedTo!.title, mine.lockedTo!.title]
+    }
+    // Not the page the workspace shows yet: it goes by its own title
+    expect(await said()).toEqual(Array(4).fill('Q4 numbers'))
+    await f.t.run(async (ctx) => {
+      const ws = (await ctx.db.query('workspaces').collect()).find((w) => w.key === key)!
+      await ctx.db.patch(ws._id, { face: page })
+    })
+    expect(await said()).toEqual(Array(4).fill('The year’s numbers'))
+  })
+
   test('the owner’s browser sends a workspace’s face to a screen by its slug, and the screen is told to open it as the workspace’s', async () => {
     const f = await fixture()
     const { key, tv } = await room(f)
@@ -1885,8 +2285,11 @@ describe('what the person asked, for starting it again', () => {
   test('is the whole prompt, read from the start while it is kept and from the first message after, by the owner’s browser alone', async () => {
     const f = await fixture()
     const long = `Lay out the garden.\n${'Beds of tomatoes and beans. '.repeat(560)}`.slice(0, LIMITS.startPrompt).trim()
-    const { key } = await f.start({ harness: 'pi', prompt: long })
-    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: long, files: [] })
+    await f.laptop.mutation(api.workspaces.models, { startModels: { codex: { models: [{ id: 'large', label: 'Large' }], efforts: ['low', 'high'] } } })
+    const { key } = await f.start({ harness: 'codex', prompt: long, model: 'large', effort: 'high' })
+    // With the model and the effort that were chosen for it
+    const chosen = { files: [], model: 'large', effort: 'high' }
+    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: long, ...chosen })
     // The list does not carry it
     expect(JSON.stringify(await f.owner.query(api.workspaces.list, {}))).not.toContain('Beds of tomatoes and beans. Beds')
     await begin(f, key, 'run-1', 'pi-1')
@@ -1894,15 +2297,93 @@ describe('what the person asked, for starting it again', () => {
     vi.advanceTimersByTime((RETENTION.handledActionDays + 1) * DAY)
     await f.t.mutation(internal.retention.sweepActions, {})
     expect(await f.t.run(async (ctx) => (await ctx.db.query('actions').collect()).length)).toBe(0)
-    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: long, files: [] })
+    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: long, ...chosen })
     // With neither kept, It says it has it no more
     await f.t.run(async (ctx) => {
       for (const m of await ctx.db.query('workspaceMessages').collect()) await ctx.db.delete(m._id)
     })
-    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: null, files: [] })
+    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: null, ...chosen })
     expect(await code(f.screen.query(api.workspaces.prompt, { key }))).toBe('forbidden')
     expect(await code(f.laptop.query(api.workspaces.prompt, { key }))).toBe('forbidden')
     expect(await code(f.owner.query(api.workspaces.prompt, { key: 'wnosuchworkspace0000' }))).toBe('not_found')
+  })
+})
+
+describe('starting again what failed', () => {
+  /** A start whose agent stopped with an error before it said anything. */
+  async function failed(f: F, key: string, run: string) {
+    await begin(f, key, run)
+    await f.laptop.mutation(api.workspaces.ended, { key, run, outcome: 'failed', failure: 'exited', code: 1 })
+  }
+  const all = (f: F) => f.t.run(async (ctx) => (await ctx.db.query('workspaces').collect()).map((w) => w.key).sort())
+  const said = async (f: F, key: string, as = f.owner) => (await as.query(api.workspaces.get, { key })).again
+
+  test('makes one start however often it is asked and from however many browsers, at once or by one that was cut off, and the one that failed leads to it', async () => {
+    const f = await fixture()
+    const { key } = await f.start()
+    await failed(f, key, 'run-1')
+    expect(await said(f, key)).toBeNull()
+    // The laptop and the phone at the same moment
+    const [a, b] = await Promise.all([f.start({ clientId: againId(key) }), f.start({ clientId: againId(key) })])
+    expect(b).toEqual(a)
+    // And a third browser that was cut off as it was pressed there, long after, with the machine off by then
+    vi.advanceTimersByTime(DAY)
+    expect(await f.start({ clientId: againId(key) })).toEqual(a)
+    expect(await all(f)).toEqual([key, a.key].sort())
+    // Any browser that still shows the one that failed is told what it was started again as, a screen too
+    expect([await said(f, key), await said(f, key, f.screen)]).toEqual([a.key, a.key])
+    expect(await said(f, a.key)).toBeNull()
+  })
+
+  test('is another start where something was added to what is asked, and one that was asked as it was goes to that and makes no second', async () => {
+    const f = await fixture()
+    const { key } = await f.start()
+    await failed(f, key, 'run-1')
+    const more = await f.start({ prompt: 'Plan the vegetable garden.\n\nNo tomatoes.', clientId: againId(key, 'a1b2c3d4') })
+    expect(await f.start({ prompt: 'Plan the vegetable garden.\n\nNo tomatoes.', clientId: againId(key, 'a1b2c3d4') })).toEqual(more)
+    // Pressed before that by a browser that was cut off, with nothing added: the work is under way, and nothing the person wrote is lost
+    expect(await f.start({ clientId: againId(key) })).toEqual(more)
+    // Where that browser had words of its own to add, they are not dropped without a word
+    vi.advanceTimersByTime(1000)
+    const other = await f.start({ prompt: 'Plan the vegetable garden.\n\nWith a pond.', clientId: againId(key, 'e5f6a7b8') })
+    expect(other.key).not.toBe(more.key)
+    expect(await said(f, key)).toBe(other.key)
+  })
+
+  test('that fails too is tried again as a start of its own, and the first leads to the last of them', async () => {
+    const f = await fixture()
+    const { key } = await f.start()
+    await failed(f, key, 'run-1')
+    const second = (await f.start({ clientId: againId(key) })).key
+    await failed(f, second, 'run-2')
+    // Pressed on the first once more, it leads to the second, where it can be tried again
+    expect((await f.start({ clientId: againId(key) })).key).toBe(second)
+    const third = (await f.start({ clientId: againId(second) })).key
+    expect(new Set([key, second, third]).size).toBe(3)
+    expect([await said(f, key), await said(f, second), await said(f, third)]).toEqual([third, third, null])
+    expect((await f.start({ clientId: againId(key) })).key).toBe(third)
+  })
+
+  test('that was refused left nothing behind, and is made under the same id once it can be', async () => {
+    const f = await fixture()
+    const { key } = await f.start()
+    await failed(f, key, 'run-1')
+    await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { paused: 'protocol' }))
+    expect(await code(f.start({ clientId: againId(key) }))).toBe('unavailable')
+    expect(await said(f, key)).toBeNull()
+    await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { paused: undefined }))
+    const { key: made } = await f.start({ clientId: againId(key) })
+    expect(await said(f, key)).toBe(made)
+  })
+
+  test('is made anew where the start that followed it has been removed since', async () => {
+    const f = await fixture()
+    const { key } = await f.start()
+    await failed(f, key, 'run-1')
+    const { key: gone } = await f.start({ clientId: againId(key) })
+    await f.t.run(async (ctx) => ctx.db.delete((await ctx.db.query('workspaces').collect()).find((w) => w.key === gone)!._id))
+    expect(await said(f, key)).toBeNull()
+    expect((await f.start({ clientId: againId(key) })).key).not.toBe(gone)
   })
 })
 

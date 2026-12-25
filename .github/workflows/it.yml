@@ -36,7 +36,7 @@ env:
   NODE_VERSION: 24
   # The Bun inside the standalone programs, which is the one the third-party
   # notices describe. The programs are built with it and with no other.
-  BUN_VERSION: 1.3.11
+  BUN_VERSION: 1.4.5
 
 jobs:
   # Lint, types and a build of everything the program carries: the in-page
@@ -245,9 +245,9 @@ jobs:
           sha256sum -c SHA256SUMS
           ./it-linux-x64 --version
           ./it-linux-x64 --help > /dev/null
-      # A program Bun builds reads a .env and a bunfig.toml from the folder it is started in, and
-      # in a folder it may not list it starts with no environment at all, unless it is built not
-      # to (release.mjs). Started in It's own folder, closed to it, as an account kept out of that
+      # A program Bun builds reads a .env and a bunfig.toml from the folder it is started in,
+      # unless it is built not to (release.mjs), and one an older Bun built could start with no
+      # environment at all in a folder it may not list. Started in It's own folder, closed to it, as an account kept out of that
       # folder starts it, it says it is kept out, which it knows only from the IT_HOME it is given.
       # And started in a project whose bunfig.toml names a script to load first, it runs none.
       - name: The Linux program keeps its environment, and runs no script of the folder it is in
@@ -401,10 +401,8 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       # A child waited for after a quiet stretch longer than its limit, under the same Bun. On
-      # Windows that Bun can count the limit from when it last waited for a child, and so end
-      # such a child at once; every timed child It waits for goes through `runSync`, which runs
-      # one cut short once more, unless its caller says a second run is not safe. It needs
-      # nothing installed, and so is run before anything is.
+      # Windows a Bun before 1.4.0 ended such a child at once. It needs nothing installed, and
+      # so is run before anything is.
       - name: A child waited for after a quiet stretch is given its whole limit, under Bun
         if: runner.os == 'Windows'
         run: bun test ./packages/cli/child.test.ts
@@ -412,9 +410,9 @@ jobs:
       - name: The service runs at the usual priority, and the browser for pictures out of the way, under Bun
         if: runner.os == 'Windows'
         run: bun test ./packages/cli/priority.test.ts
-      - name: A reopened run on Windows says how it went, under Bun
+      - name: A reopened run on Windows says how it went, and a file made once can be replaced, under Bun
         if: runner.os == 'Windows'
-        run: npm ci && npm run generate && bun test ./packages/cli/wake-windows.test.ts
+        run: npm ci && npm run generate && bun test ./packages/cli/wake-windows.test.ts ./packages/cli/two-names.test.ts
       - name: What the standalone program asks Windows itself, under Bun
         if: runner.os == 'Windows'
         run: bun test ./packages/cli/win32.test.ts

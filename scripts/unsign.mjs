@@ -3,7 +3,7 @@
 // A program for a Mac is a Mach-O file, and may carry a code signature, which holds a hash of
 // each of the program's pages and which macOS holds the program to as it runs. Bun builds a
 // program out of a copy of its own runtime for that system, and writes the bundle into it. The
-// runtime for an Intel Mac comes signed by Bun's makers, and Bun 1.3.11 leaves that signature
+// runtime for an Intel Mac comes signed by Bun's makers, and Bun 1.4.5 leaves that signature
 // on the program although it has changed bytes the signature holds hashes of, so that an Intel
 // Mac can be expected to end the program as it starts. Such a Mac does run a program that has
 // no signature at all, and the release is built on Linux with no Mac to sign anything. So the
@@ -191,8 +191,8 @@ export const unsign = within((program) => {
  *   padded     whether the last page, where it is a short one, was hashed with zeros after it
  *
  * The last page of what a signature covers is seldom a whole one. Apple's codesign hashes the
- * bytes there are, and Bun, where it signs a program itself, hashes them with zeros after them
- * to the length of a page. Both are a hash of every byte of the page, and neither is counted
+ * bytes there are, as Bun 1.4.5 does where it signs a program itself, and an older Bun hashed
+ * them with zeros after them to the length of a page. Both are a hash of every byte of the page, and neither is counted
  * as wrong. A program signed in Bun's way is one that a Mac with Apple silicon is seen to run.
  */
 export const signature = within((program) => {

@@ -127,6 +127,20 @@ describe('what the workflow is trusted with', () => {
     expect(lines.filter((line) => /uses: actions\/setup-node@/.test(line))).toHaveLength(versions.filter((line) => line.startsWith('node')).length)
     expect(lines.filter((line) => /uses: oven-sh\/setup-bun@/.test(line))).toHaveLength(versions.filter((line) => line.startsWith('bun')).length)
   })
+
+  // Several workflows name the version themselves. One left behind at an update would test a
+  // program built with another Bun than the one people are given
+  test('every workflow that names a version of Bun names the same one', () => {
+    const folder = path.join(root, '.github', 'workflows')
+    const named = readdirSync(folder)
+      .filter((file) => /\.ya?ml$/.test(file))
+      .flatMap((file) =>
+        [...readFileSync(path.join(folder, file), 'utf8').matchAll(/^\s*(?:BUN_VERSION|bun-version): *([^\s$].*)$/gm)].map((m) => [file, m[1]]),
+      )
+    expect(named.length).toBeGreaterThan(1)
+    const pinned = workflow.match(/^ {2}BUN_VERSION: (\S+)$/m)[1]
+    expect(named.filter(([, version]) => version !== pinned)).toEqual([])
+  })
 })
 
 /** What the first job checks once everything is built, each as the step that runs it says it. */
@@ -727,6 +741,32 @@ describe.skipIf(!shell || process.platform === 'win32').each([
 // one that is empty. The step is run as it is written, with a stand-in that writes that file.
 describe.skipIf(!shell || process.platform === 'win32')('the browser suite on macOS and Windows', () => {
   const stackAt = flow.findIndex((step) => step.includes('node e2e/stack.mjs'))
+
+  test('says that the job was cut off where Windows ended the stack with it, and waits for a stack everywhere else', () => {
+    const stop = flow.find((step) => step.includes('id: stop'))
+    expect(stop).toMatch(/^ {10}JOB: \$\{\{ job\.status \}\}$/m)
+    const temp = mkdtempSync(path.join(os.tmpdir(), 'it-platforms-test-'))
+    try {
+      // The step as it is written, where no stack wrote down how it ended, and it waits for a second only
+      const ran = (system, job) =>
+        asRunner(scriptOf(stop).replace(/seq 1 \d+/, 'seq 1 1'), {
+          env: { ...process.env, RUNNER_OS: system, JOB: job, IT_STACK_LOGS: temp, GITHUB_OUTPUT: path.join(temp, 'output') },
+          cwd: temp,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+      const cut = ran('Windows', 'cancelled')
+      expect([cut.status, cut.stdout]).toEqual([1, expect.stringMatching(/^::error::The job was cut off/)])
+      for (const [system, job] of [
+        ['Windows', 'failure'],
+        ['macOS', 'cancelled'],
+      ]) {
+        const waited = ran(system, job)
+        expect([waited.status, waited.stdout], `${system}, ${job}`).toEqual([1, expect.stringMatching(/^::error::The stack had not ended/)])
+      }
+    } finally {
+      rmSync(temp, { recursive: true, force: true })
+    }
+  })
 
   test('leaves the folder It is started in empty until the stack starts It there', () => {
     const before = flow.slice(0, stackAt).filter((step) => step.includes('it-programs/$PROGRAM'))

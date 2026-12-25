@@ -19,19 +19,23 @@
 import { TAKES } from '@it/protocol'
 import { type KeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { appName } from './appmark'
-import { changeDraft, draftOf, useAttach, useDraft } from './attach'
+import { changeDraft, draftOf, filesSaid, lostSaid, useAttach, useDraft, useDropped } from './attach'
+import { useBack } from './back'
+import { useEndedHere } from './call'
 import { CallCount, CallWindow, useQueue } from './calls'
 import { Composer, type Sent, useStarting } from './composer'
-import { useChoices } from './composer-choices'
+import { useChoices, type Writing } from './composer-choices'
 import { stayKept } from './composer-data'
 import { AppBox, type MenuName } from './composer-menus'
 import { Glyph } from './glyphs'
+import { composing, DIALOG_OR_MENU, openInSight } from './keys'
 import { useBackendTakes, whenLetGo } from './lib'
 import { type Look, lookOf, morph, stillPlease, takeOff } from './morph'
 import { notePillHinted, PillHint, pillHinted } from './pillhint'
 import { pressClosedMenu, usePhone } from './pop'
 import type { MachineRow, ScreenRow } from './start-data'
 import { onStartFill, type StartFill, takeStartFiles, takeStartFill } from './startfill'
+import { theirs } from './theirs'
 import { used } from './used'
 import './pill.css'
 
@@ -62,12 +66,16 @@ export function openPill(what: Asked = {}): void {
 
 /** The screen something new is to be shown on, kept until the next start. Nothing is this screen. */
 let showKept: string | null = null
+/** The screen that was chosen here before one was filled in with a start that failed, which has its place again once that is over. */
+let showAside: { was: string | null } | null = null
 /** Whether the composer has more room, kept from one opening to the next while the tab is open. */
 let bigKept = false
 
 // What was written and not sent is the person's own: it goes when this browser lets go of what it keeps for them
 whenLetGo(() => {
   showKept = null
+  showAside = null
+  filledWith = null
   changeDraft(DRAFT, () => ({ text: '', files: [], failed: null }))
 })
 
@@ -81,6 +89,18 @@ const SAY_MS = 4600
 const SAY_TURN_MS = 460
 /** How long the dim behind the composer takes to come and to go. */
 const VEIL_MS = 260
+
+/** What the composer held as it was filled in from a start that failed, kept as the draft is until that has its place again. */
+const ASIDE = `${DRAFT} aside`
+/** The words it was last filled in with. */
+let filledWith: string | null = null
+const holdsWords = (key: string): boolean => draftOf(key).text.trim() !== '' || draftOf(key).files.length > 0
+
+/** What is left of a draft once `sent` has gone: what was written on after it, and the whole of a draft that only begins with the same letters. */
+const writtenAfter = (text: string, sent: string): string => {
+  const after = text.startsWith(sent) ? text.slice(sent.length) : null
+  return after === null || !/^(\s|$)/.test(after) ? text : after.trimStart()
+}
 
 /** Which menu a failed start's choice to change opens. */
 const PICKS: Record<NonNullable<StartFill['pick']>, MenuName> = { app: 'model', mode: 'asks', machine: 'machine', folder: 'folder' }
@@ -115,9 +135,14 @@ export function Pill({
   const [draft, change] = useDraft(DRAFT)
   const [refusedFiles, setRefusedFiles] = useState<string | null>(null)
   const att = useAttach(setRefusedFiles, [draft.files, (files) => change((d) => ({ ...d, files: files(d.files) }))])
-  const c = useChoices(machines, now)
-  const [show, setShown] = useState<string | null>(showKept)
-  const [dropping, setDropping] = useState(false)
+  // What is being written is held to the choices it was begun with, the screen among them, through a reload of the tab too
+  const writing = draft.text.trim() !== '' || draft.files.length > 0
+  const hold = useCallback<Writing['hold']>((to) => change((d) => ({ ...d, held: to && { ...to, show: showKept } })), [change])
+  const c = useChoices(machines, now, writing ? { writing: { held: draft.held, hold } } : {})
+  const [show, setShown] = useState<string | null>(() => {
+    showKept ??= draftOf(DRAFT).held?.show ?? null
+    return showKept
+  })
   const shell = useRef<HTMLDivElement>(null)
   const words = useRef<HTMLButtonElement>(null)
   const count = useRef<HTMLButtonElement>(null)
@@ -139,10 +164,21 @@ export function Pill({
   const setShow = (id: string | null) => {
     showKept = id
     setShown(id)
+    if (draftOf(DRAFT).held) change((d) => ({ ...d, held: d.held && { ...d.held, show: id } }))
+  }
+  /** What a failed start filled in is over: the choices and the screen it brought go with it, and are none of the next start's. */
+  const unfill = () => {
+    c.unfill()
+    if (showAside) setShow(showAside.was)
+    showAside = null
   }
   /** Whether the pill is to have the keys once it is drawn at rest again, and which of its two buttons. */
   const keysBack = useRef<false | 'words' | 'count'>(false)
   const close = (keys = true) => {
+    if (!holdsWords(DRAFT)) {
+      unfill()
+      bringBack()
+    }
     keysBack.current = keys && 'words'
     setHolds('rest')
     setOpened(null)
@@ -153,6 +189,8 @@ export function Pill({
     keysBack.current = keys && 'count'
     setHolds((was) => (was === 'calls' ? 'rest' : was))
   }
+  // On a phone Back closes either, as Escape does, and Pages stays
+  useBack(holds !== 'rest', () => (holds === 'calls' ? closeCalls(true) : close()))
   // The keys go back to the pill, which is where the composer or the window was, as soon as it is drawn: before the next key is pressed
   useLayoutEffect(() => {
     if (holds !== 'rest' || !keysBack.current) return
@@ -163,10 +201,9 @@ export function Pill({
 
   /**
    * A start was made. What it sent is let go of, from the draft as it stands now: words written
-   * since, and files added since, stay. The composer closes where it is the one that sent the
-   * start, or where nothing else has been written; one opened since, with other words in it, is
-   * left as it is. The start may be answered long after the composer that sent it was drawn, so
-   * everything here is read as it is now.
+   * since, and files added since, stay, and so does the composer they are in, where the person may
+   * still be typing. Else it closes, but for one opened since, with other words in it. The start may
+   * be answered long after the composer that sent it was drawn, so everything here is read as it is now.
    */
   const startedNow = useRef(onStarted)
   startedNow.current = onStarted
@@ -179,11 +216,21 @@ export function Pill({
   }, [])
   const made = (key: string, open: boolean, sent: Sent) => {
     const untouched = draftOf(DRAFT).text === sent.text
-    change((d) => ({ ...d, text: d.text === sent.text ? '' : d.text, files: d.files.filter((p) => !sent.files.includes(p.id)) }))
-    // The screen it is shown on is chosen for one start, and goes back to this one
-    setShow(null)
+    // Put aside as it was on its way, it went all the same
+    for (const key of [DRAFT, ASIDE])
+      changeDraft(key, (d) => ({
+        ...d,
+        text: writtenAfter(d.text, sent.text),
+        files: d.files.filter((p) => !sent.files.includes(p.id)),
+      }))
+    // The screen it is shown on is chosen for one start, and goes back to this one, or to the one chosen for what was put aside
+    const own = untouched && showAside ? showAside.was : null
+    if (untouched) unfill()
+    setShow(own)
+    const more = holdsWords(DRAFT)
+    if (!more) bringBack()
     if (!here.current) return
-    if ((sent.here || untouched) && holdsNow.current === 'composer') {
+    if (!more && (sent.here || untouched) && holdsNow.current === 'composer') {
       // The composer is gone at once, and its glass flies to the card the start made, where the person stays on Pages for it
       const box = shell.current?.getBoundingClientRect()
       if (box && !open && stayKept()) takeOff(key, box)
@@ -211,11 +258,44 @@ export function Pill({
     }
   }, [change])
 
-  // Opened filled in from a start that failed: what was asked, its files, and the choices it was asked with, ready to change
+  // Opened filled in from a start that failed: what was asked, its files, and the choices it was
+  // asked with, ready to change. What was written here before, with its files, is put aside, and is
+  // back once this is started, emptied or changed for it
+  const [aside] = useDraft(ASIDE)
+  const putAside = () => {
+    const { text, files, lost, held } = draftOf(DRAFT)
+    // What it was filled in with and nobody has changed is nobody's words: it is in the start that failed
+    if (!files.length && (!text.trim() || text === filledWith)) return
+    changeDraft(ASIDE, (d) => ({
+      ...d,
+      text: [d.text, text].filter((t) => t.trim()).join('\n\n'),
+      files: [...d.files, ...files],
+      lost: lost ?? d.lost,
+      held: d.held ?? held,
+    }))
+  }
+  const bringBack = () => {
+    const { text, files, lost, held } = draftOf(ASIDE)
+    if (!holdsWords(ASIDE)) return
+    changeDraft(ASIDE, () => ({ text: '', files: [], failed: null }))
+    putAside()
+    unfill()
+    // With the choices it was written with, as it was put aside with them
+    change((d) => ({ ...d, text, files, lost, held }))
+    if (held) setShow(held.show)
+    filledWith = null
+  }
   const fill = (f: StartFill) => {
-    setText(f.prompt)
+    putAside()
+    filledWith = f.prompt
+    change((d) => ({ ...d, text: f.prompt, lost: undefined, held: undefined }))
+    att.clear()
     att.add(takeStartFiles())
     c.fill(f)
+    if (f.showOn !== undefined) {
+      showAside ??= { was: showKept }
+      setShow(f.showOn)
+    }
     setOpened({ ...(f.pick ? { pick: PICKS[f.pick] } : {}), ...(f.note ? { note: f.note } : {}) })
     setHolds('composer')
   }
@@ -231,77 +311,21 @@ export function Pill({
   }, [])
 
   // Files dropped anywhere on Pages are attached, and the composer opens with them
-  const add = useRef(att.add)
-  add.current = att.add
-  useEffect(() => {
-    if (!takesFiles) return
-    let depth = 0
-    const files = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files')
-    const enter = (e: DragEvent) => {
-      if (!files(e)) return
-      e.preventDefault()
-      depth++
-      setDropping(true)
-    }
-    const over = (e: DragEvent) => {
-      if (!files(e)) return
-      e.preventDefault()
-      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
-    }
-    const leave = (e: DragEvent) => {
-      if (!files(e)) return
-      depth = Math.max(0, depth - 1)
-      if (depth === 0) setDropping(false)
-    }
-    const drop = (e: DragEvent) => {
-      if (!files(e) || !e.dataTransfer) return
-      e.preventDefault()
-      depth = 0
-      setDropping(false)
-      const items = Array.from(e.dataTransfer.items ?? [])
-      add.current(
-        Array.from(e.dataTransfer.files).map((f, i) => {
-          if (!isFolder(items[i])) return f
-          const folder = f as File & { folder?: boolean }
-          folder.folder = true
-          return folder
-        }),
-      )
-      if (holdsNow.current !== 'composer') used('composer_other')
-      setHolds('composer')
-    }
-    document.addEventListener('dragenter', enter)
-    document.addEventListener('dragover', over)
-    document.addEventListener('dragleave', leave)
-    document.addEventListener('drop', drop)
-    return () => {
-      document.removeEventListener('dragenter', enter)
-      document.removeEventListener('dragover', over)
-      document.removeEventListener('dragleave', leave)
-      document.removeEventListener('drop', drop)
-    }
-  }, [takesFiles])
-
-  // Where a phone's keyboard lies over the window and does not make it smaller, the composer is lifted over it
-  useEffect(() => {
-    const view = window.visualViewport
-    if (!view) return
-    const tell = () => document.documentElement.style.setProperty('--kb', `${Math.max(0, Math.round(innerHeight - view.height - view.offsetTop))}px`)
-    tell()
-    view.addEventListener('resize', tell)
-    view.addEventListener('scroll', tell)
-    return () => {
-      view.removeEventListener('resize', tell)
-      view.removeEventListener('scroll', tell)
-      document.documentElement.style.removeProperty('--kb')
-    }
-  }, [])
+  const dropping = useDropped(takesFiles, (files) => {
+    att.add(files)
+    if (holdsNow.current !== 'composer') used('composer_other')
+    setHolds('composer')
+  })
 
   const typed = draft.text.trim()
+  /** What was left in the composer, as the pill says it on one line: the words, or how many files where there are no words. Nothing where nothing was. */
+  const left = typed.replace(/\s+/g, ' ') || (takesFiles && draft.files.length ? filesSaid(draft.files.length) : '')
   // The words of a start on its way are no draft: they are kept until it is made, and said to be starting
   const starting = useStarting()
   const draftSaid = typed && starting === draft.text ? 'Starting' : 'Draft'
-  const needs = calls.queue.length
+  // One that was answered or put away here needs the person no more, though It has yet to take that
+  const ended = useEndedHere()
+  const needs = calls.queue.filter((x) => !ended.has(x.id)).length
   // The pill used, by whatever way it was opened, is the first word seen to its end
   useEffect(() => {
     if (holds === 'rest' || hinted) return
@@ -351,7 +375,7 @@ export function Pill({
   const [sayAt, setSayAt] = useState(0)
   const [turning, setTurning] = useState<'out' | 'in' | null>(null)
   useEffect(() => {
-    if (holds !== 'rest' || typed || stillPlease()) return
+    if (holds !== 'rest' || left || stillPlease()) return
     let next: ReturnType<typeof setTimeout> | undefined
     let frame = 0
     const every = setInterval(() => {
@@ -370,7 +394,7 @@ export function Pill({
       cancelAnimationFrame(frame)
       setTurning(null)
     }
-  }, [holds, typed])
+  }, [holds, left])
 
   /** Shakes the pill: Enter was pressed with nothing written, which starts nothing. */
   const nope = () => {
@@ -396,14 +420,13 @@ export function Pill({
    * elsewhere on Pages does.
    */
   const typeIn = (e: KeyboardEvent<HTMLButtonElement>) => {
-    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return
-    if (e.key.length !== 1 || !/\S/.test(e.key) || e.key === '/' || document.querySelector('[role="dialog"], [role="menu"]')) return
+    if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || composing(e)) return
+    if (e.key.length !== 1 || !/\S/.test(e.key) || e.key === '/' || openInSight(DIALOG_OR_MENU)) return
     e.preventDefault()
     openPill({ typed: e.key, by: 'keyboard' })
   }
 
-  const flat = typed.replace(/\s+/g, ' ')
-  const who = c.app && c.machine ? `${c.model?.name ?? appName(c.app.harness)} · ${c.machine.name}` : null
+  const who = c.app && c.machine ? `${c.model?.name ?? appName(c.app.harness)} · ${theirs(c.machine.name)}` : null
   return (
     <>
       {/* What is behind the composer is dimmed. Nothing behind a call is */}
@@ -419,12 +442,21 @@ export function Pill({
       )}
       <div className="pl-dock" data-shape={shape}>
         {takesFiles && att.chooser}
-        {!hinted && holds === 'rest' && needs === 0 && !typed && <PillHint onTry={() => setHolds('composer')} onGone={() => setHinted(true)} />}
+        {/* Not before there is an agent to start, which the note says can be done from here: it is kept for when there is */}
+        {who && !hinted && holds === 'rest' && calls.known && needs === 0 && !left && (
+          <PillHint
+            onTry={() => setHolds('composer')}
+            onGone={(keys) => {
+              setHinted(true)
+              if (keys) words.current?.focus({ preventScroll: true })
+            }}
+          />
+        )}
         <div className="pl" ref={shell} data-shape={shape} data-drop={dropping ? '' : undefined}>
           {holds === 'rest' ? (
             <div className="pl-rest">
               {takesFiles && (
-                <button type="button" className="pl-add" aria-label="Attach files" onClick={attachNow}>
+                <button type="button" className="pl-add" title="Attach files" aria-label="Attach files" onClick={attachNow}>
                   <Glyph name="plus" size={18} />
                 </button>
               )}
@@ -433,17 +465,17 @@ export function Pill({
                 ref={words}
                 type="button"
                 className="pl-words"
-                aria-label={typed ? `${draftSaid}: ${flat}` : 'Make something new'}
+                aria-label={left ? `${draftSaid}: ${theirs(left)}` : 'Make something new'}
                 aria-describedby={who ? whoId : undefined}
                 onClick={() => openComposer('composer_click')}
                 onKeyDown={typeIn}
               />
               <span className="pl-say" aria-hidden="true">
-                <span data-draft={typed ? '' : undefined} data-turning={turning ?? undefined}>
-                  {typed ? (
+                <span className={left ? 'one-line' : undefined} data-draft={left ? '' : undefined} data-turning={turning ?? undefined}>
+                  {left ? (
                     <>
                       <small>{draftSaid}</small>
-                      {flat}
+                      <bdi>{left}</bdi>
                     </>
                   ) : (
                     says[sayAt % says.length]
@@ -464,7 +496,12 @@ export function Pill({
                     />
                   )}
                   {working > 0 && (
-                    <button type="button" className="pl-n pl-working" aria-label={`${working} working. Show them`} onClick={onWorking}>
+                    <button
+                      type="button"
+                      className="pl-n pl-working"
+                      aria-label={`${working} working. Show ${working === 1 ? 'it' : 'them'}`}
+                      onClick={onWorking}
+                    >
                       <i aria-hidden="true" />
                       <b>
                         {working}
@@ -494,13 +531,22 @@ export function Pill({
               text={draft.text}
               onText={setText}
               att={att}
-              refusedFiles={refusedFiles}
-              onRefusedFiles={setRefusedFiles}
-              show={show}
-              onShow={setShow}
+              refusedFiles={refusedFiles ?? lostSaid(draft.lost)}
+              onRefusedFiles={(why) => {
+                setRefusedFiles(why)
+                change((d) => ({ ...d, lost: undefined }))
+              }}
+              // The screen a failed start was for may be the very one this is
+              show={screens.some((s) => s.here && s.id === show) ? null : show}
+              onShow={(id) => {
+                showAside = null
+                setShow(id)
+              }}
               big={big && !phone}
               onBig={setBig}
               opened={opened}
+              aside={aside.text.trim() !== '' || aside.files.length > 0}
+              onBringBack={bringBack}
               onClose={close}
               onNope={nope}
               onStarted={made}
@@ -510,12 +556,4 @@ export function Pill({
       </div>
     </>
   )
-}
-
-const isFolder = (item: DataTransferItem | undefined): boolean => {
-  try {
-    return (item as (DataTransferItem & { webkitGetAsEntry?: () => { isDirectory: boolean } | null }) | undefined)?.webkitGetAsEntry?.()?.isDirectory === true
-  } catch {
-    return false
-  }
 }

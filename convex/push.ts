@@ -16,7 +16,7 @@ import { sha256 } from './lib/hash'
 import { rateLimit } from './lib/limits'
 import { kind, log } from './lib/log'
 import { mint } from './lib/signing'
-import { isFor, shownIn } from './notifications'
+import { fromFor, isFor, rowsOf } from './notifications'
 
 export const subscribe = mutation({
   args: { key: v.string(), endpoint: v.string(), p256dh: v.string(), auth: v.string() },
@@ -72,18 +72,23 @@ async function paired(ctx: QueryCtx, d: Doc<'displays'>): Promise<boolean> {
   return session !== null && session.endedAt === undefined
 }
 
+/** The screens that have seen or dismissed a notification sent to every display, each for itself alone. */
+const doneWithOn = async (ctx: QueryCtx, n: Doc<'notifications'>): Promise<Id<'displays'>[]> =>
+  (await rowsOf(ctx, n)).filter((r) => r.seenAt || r.openedAt || r.dismissedAt).map((r) => r.displayId)
+
 /**
  * Who should be pushed a notification: the displays it is for that are closed at `now`, that
  * agents may use, and that have not been pushed it already. Nobody, once someone has seen or
- * dismissed it. Closed is what `openNow` says it is, as it says which display is in use; `now`
- * is the caller's, since a query's answer is kept and given again while what it read stays as
- * it was, and the push a few minutes on would otherwise be judged by the time of the first.
+ * dismissed it, and not a screen that has done so for itself alone. Closed is what `openNow`
+ * says it is, as it says which display is in use; `now` is the caller's, since a query's answer
+ * is kept and given again while what it read stays as it was, and the push a few minutes on
+ * would otherwise be judged by the time of the first.
  */
 export const _targets = internalQuery({
   args: { notificationId: v.id('notifications'), now: v.number() },
   handler: async (ctx, { notificationId, now }) => {
     const n = await ctx.db.get(notificationId)
-    if (!n || n.seenAt || n.dismissedAt || n.answeredAt) return null
+    if (!n || n.seenAt || n.openedAt || n.dismissedAt || n.answeredAt) return null
     // Nothing is sent for a person whose records are being erased, or are gone
     const owner = await ctx.db.get(n.userId)
     if (!owner || owner.deletedAt) return null
@@ -94,16 +99,18 @@ export const _targets = internalQuery({
       .query('displays')
       .withIndex('by_user', (q) => q.eq('userId', n.userId))
       .take(50)
-    const already = new Set<string>(n.pushedTo ?? [])
+    const already = new Set<string>([...(n.pushedTo ?? []), ...(await doneWithOn(ctx, n))])
     const targets = []
     for (const d of displays) {
       if (!d.push || d.agentsOff || already.has(d._id) || !isFor(n, d) || openNow(d, await seenOf(ctx, d), now)) continue
       if (await paired(ctx, d)) targets.push({ displayId: d._id, push: d.push })
     }
     // Where it is opened, as the tray opens it: the workspace that shows what it speaks of, or else its page
-    const workspace = artifact ? await shownIn(ctx, n, artifact) : null
+    const { workspace, name } = await fromFor(ctx, n, artifact)
     return {
       id: n._id,
+      // Headed by what it is from, as its card is called; one about no page is It's own to head
+      title: name ?? 'It',
       body: n.text,
       // A path, and never a whole address: the display opens it at whatever address it reaches the site by
       url: workspace ? `/w/${workspace}` : artifact ? `/p/${artifact.slug}` : '/',
@@ -122,10 +129,11 @@ export const _still = internalQuery({
   args: { notificationId: v.id('notifications'), displayId: v.id('displays'), endpoint: v.string() },
   handler: async (ctx, { notificationId, displayId, endpoint }) => {
     const n = await ctx.db.get(notificationId)
-    if (!n || n.seenAt || n.dismissedAt || n.answeredAt) return false
+    if (!n || n.seenAt || n.openedAt || n.dismissedAt || n.answeredAt) return false
     const owner = await ctx.db.get(n.userId)
     if (!owner || owner.deletedAt) return false
     if (n.artifactId && !(await ctx.db.get(n.artifactId))) return false
+    if ((await doneWithOn(ctx, n)).includes(displayId)) return false
     const d = await ctx.db.get(displayId)
     return Boolean(d && d.userId === n.userId && d.push?.endpoint === endpoint && !d.agentsOff && isFor(n, d) && (await paired(ctx, d)))
   },
@@ -215,8 +223,8 @@ export const deliver = internalAction({
           'send',
           JSON.stringify({
             subscription: { endpoint: t.push.endpoint, p256dh: t.push.p256dh, auth: t.push.auth },
-            // Kept to a line of text and the address to open. The push service cannot read it.
-            payload: JSON.stringify({ title: 'It', body: job.body.slice(0, 180), url: job.url, id: job.id }),
+            // Kept to a name, a line of text and the address to open. The push service cannot read it.
+            payload: JSON.stringify({ title: job.title.slice(0, 100), body: job.body.slice(0, 180), url: job.url, id: job.id }),
             ttl: 3600,
           }),
           still,

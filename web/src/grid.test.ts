@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getFunctionName } from 'convex/server'
-import { act, createElement } from 'react'
+import { Activity, act, createElement, type FunctionComponent, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -24,16 +24,29 @@ const card = (id: string, title: string, pinned = false) => ({
 const asked: { name: string; args: unknown }[] = []
 vi.mock('convex/react', () => ({
   useAction: () => async () => null,
-  useConvex: () => ({}),
+  // It is there, over a connection that does not change
+  useConvex: () => ({ connectionState: () => ({ isWebSocketConnected: true }), subscribeToConnectionState: () => () => {} }),
   useMutation: (fn: unknown) => async (args: unknown) => void asked.push({ name: getFunctionName(fn as never), args }),
-  useQuery: (fn: unknown, args: unknown) => (args === 'skip' ? undefined : queried[getFunctionName(fn as never)]),
+  useQuery: () => undefined,
 }))
-/** What the queries the grid watches say, by function: nothing, unless a test says. */
-const queried: Record<string, unknown> = {}
+// What is asked now or not at all goes by itself, and not over the connection
+vi.mock('./backend', async (original) => {
+  const real = await original<typeof import('./backend')>()
+  return {
+    ...real,
+    askNow: (async (_client, fn, args, asker) => {
+      asker?.gone()
+      asked.push({ name: getFunctionName(fn as never), args })
+      return null
+    }) as typeof real.askNow,
+  }
+})
 vi.mock('./session', () => ({ useSession: () => ({ service: undefined }) }))
 vi.mock('./mount', () => ({ Mount: () => null, Mounts: () => null }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+/** What keeps the grid drawn and hidden, as the site keeps it (app.tsx). */
+const Kept = Activity as FunctionComponent<{ mode: 'visible' | 'hidden'; children?: ReactNode }>
 let root: Root
 let host: HTMLElement
 async function grid(pages = [card('plan', 'Plan'), card('list', 'List', true)], owner = true) {
@@ -45,7 +58,7 @@ async function grid(pages = [card('plan', 'Plan'), card('list', 'List', true)], 
 const cardOf = (title: string) =>
   [...host.querySelectorAll<HTMLElement>('.page-card')].find((c) => c.querySelector('.card-title')?.textContent === title) as HTMLElement
 const more = (title: string) => cardOf(title).querySelector<HTMLButtonElement>('.card-more') as HTMLButtonElement
-const action = (title: string, name: string) => cardOf(title).querySelector<HTMLButtonElement>(`.card-action[aria-label="${name}"]`) as HTMLButtonElement
+const action = (title: string, name: string) => cardOf(title).querySelector<HTMLButtonElement>(`.card-action[title="${name}"]`) as HTMLButtonElement
 /** A press as a finger or a mouse makes it, which says it was a press. */
 const press = (el: Element) =>
   act(async () => {
@@ -93,9 +106,9 @@ describe('the button that opens a card’s actions', () => {
     await grid()
     const button = more('Plan')
     expect(button.getAttribute('type')).toBe('button')
-    expect(button.getAttribute('aria-label')).toBe('Actions for Plan')
+    expect(button.getAttribute('aria-label')).toBe('More for Plan')
     expect(button.getAttribute('aria-expanded')).toBe('false')
-    const tray = host.querySelector(`#${button.getAttribute('aria-controls')}`)
+    const tray = document.getElementById(button.getAttribute('aria-controls')!)
     expect(tray?.classList.contains('card-actions')).toBe(true)
     expect(cardOf('Plan').contains(tray)).toBe(true)
     // It is not inside the link that opens the page, so a press on it opens nothing
@@ -106,6 +119,116 @@ describe('the button that opens a card’s actions', () => {
     await grid(undefined, false)
     expect(host.querySelectorAll('.card-more')).toHaveLength(0)
     expect(host.querySelectorAll('.card-actions')).toHaveLength(0)
+  })
+
+  test('a screen’s card says how its agent stands, from the workspace that shows its page and from the page', async () => {
+    const call = { id: 'c1', sentence: 'Which week suits you?', at: NOW, framed: false }
+    const facts = {
+      start: 'handed_off',
+      startStopped: false,
+      bound: true,
+      via: null,
+      run: null,
+      turn: { since: NOW - 60_000, endedAt: null },
+      ended: null,
+      stoppedAt: null,
+      machine: { seenAt: NOW, off: false, revoked: false },
+    }
+    const w = {
+      key: 'wtrains',
+      title: 'Trains',
+      harness: 'codex',
+      via: null,
+      machine: { id: 'm1', name: 'the studio' },
+      folder: 'trips',
+      status: 'working',
+      failure: null,
+      stopping: false,
+      facts,
+      said: null,
+      doing: { text: 'Checking train times', at: NOW },
+      face: { slug: 'trains', title: 'Trains', version: 1 },
+      createdAt: NOW,
+      updatedAt: NOW,
+      archivedAt: null,
+      pinned: true,
+    }
+    const { Grid } = await import('./pages')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    const pages = [{ ...card('trains', 'Trains', true), workspace: 'wtrains', face: true }, { ...card('porto', 'Porto'), call }, card('plan', 'Plan')]
+    await act(async () => root.render(createElement(Grid, { pages, workspaces: [w as never], owner: false, query: '', onQuery: () => {} })))
+    expect(['Trains', 'Porto', 'Plan'].map((t) => [cardOf(t).dataset.state, cardOf(t).querySelector('.card-state')?.textContent])).toEqual([
+      ['working', 'Checking train times'],
+      ['needs', 'Which week suits you?'],
+      ['rest', undefined],
+    ])
+    expect(cardOf('Trains').querySelector('.card-pin')).not.toBeNull()
+    expect(cardOf('Trains').querySelector('a.card-preview')!.getAttribute('href')).toBe('/w/wtrains')
+    // While It cannot be reached the agent is said to stand as it was last heard, as on the owner's Pages, however long that is
+    const { connectionIs } = await import('./lib')
+    try {
+      connectionIs(false, NOW)
+      vi.spyOn(Date, 'now').mockReturnValue(NOW + 600_000)
+      const again = createElement(Grid, { pages: [...pages], workspaces: [w as never], owner: false, query: '', onQuery: () => {} })
+      await act(async () => root.unmount())
+      root = createRoot(host)
+      await act(async () => root.render(again))
+      expect([cardOf('Trains').dataset.state, cardOf('Trains').querySelector('.card-state')?.textContent]).toEqual(['working', 'Checking train times'])
+    } finally {
+      connectionIs(true, NOW)
+    }
+  })
+
+  test('a screen’s cards keep their places while their agents speak, as the owner’s do, and are in order again after the screen’s settings', async () => {
+    const { Grid } = await import('./pages')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    /** The grid with what each page's agent last said, so long ago, in minutes. */
+    const said = (ago: Record<string, number>, mode: 'visible' | 'hidden' = 'visible') =>
+      act(async () => {
+        const pages = Object.entries(ago).map(([id, min]) => ({ ...card(id, id), saidAt: NOW - min * 60_000 }))
+        root.render(createElement(Kept, { mode }, createElement(Grid, { pages, owner: false, query: '', onQuery: () => {} })))
+      })
+    const names = () => [...host.querySelectorAll('.card-title')].map((t) => t.textContent)
+    await said({ plan: 1, list: 2, trip: 3 })
+    expect(names()).toEqual(['plan', 'list', 'trip'])
+    // The last one's agent says a line, and then the second's: a finger on its way to a card opens the one it went for
+    await said({ plan: 1, list: 2, trip: 0 })
+    await said({ plan: 1, list: 0, trip: 0.5 })
+    expect(names()).toEqual(['plan', 'list', 'trip'])
+    // A page that was not there goes first, and the others keep their order
+    await said({ plan: 1, list: 0, trip: 0.5, new: 0 })
+    expect(names()).toEqual(['new', 'plan', 'list', 'trip'])
+    try {
+      history.replaceState(null, '', '/settings')
+      await said({ plan: 1, list: 0.2, trip: 0.5, new: 0 }, 'hidden')
+      history.replaceState(null, '', '/')
+      await said({ plan: 1, list: 0.2, trip: 0.5, new: 0 })
+      expect(names()).toEqual(['new', 'list', 'trip', 'plan'])
+    } finally {
+      history.replaceState(null, '', '/')
+    }
+  })
+
+  test('a screen’s card pressed with Ctrl, ⌘ or Shift is left to the browser, as the owner’s is, and one pressed alone opens here', async () => {
+    const opened: string[] = []
+    const { Grid } = await import('./pages')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () =>
+      root.render(createElement(Grid, { pages: [card('plan', 'Plan')], owner: false, query: '', onQuery: () => {}, onOpen: (p) => opened.push(p.slug) })),
+    )
+    const pressed = (el: Element, how: MouseEventInit) => {
+      const e = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...how })
+      act(() => void el.dispatchEvent(e))
+      return e.defaultPrevented
+    }
+    const [picture, title] = [cardOf('Plan').querySelector('.card-preview')!, cardOf('Plan').querySelector('.card-title')!]
+    expect([pressed(picture, { ctrlKey: true }), pressed(picture, { metaKey: true }), pressed(title, { shiftKey: true })]).toEqual([false, false, false])
+    expect(opened).toEqual([])
+    expect(pressed(picture, {})).toBe(true)
+    expect(opened).toEqual(['plan'])
   })
 
   test('opens its card’s actions and closes them again, and opening another card’s closes the first', async () => {
@@ -179,7 +302,13 @@ describe('the actions it opens', () => {
     expect(asked).toEqual([{ name: 'artifacts:organize', args: { artifactId: 'plan', pinned: true } }])
     expect(open('Plan')).toBe(false)
     await press(more('List'))
-    expect(action('List', 'Unpin').getAttribute('aria-pressed')).toBe('true')
+    // Each button names its card, as the button that opens them does, and the card’s link says that it is pinned
+    expect([action('List', 'Unpin').getAttribute('aria-label'), cardOf('List').querySelector('.cover')!.getAttribute('aria-label')]).toEqual([
+      'Unpin List',
+      expect.stringMatching(/^List, Pinned/),
+    ])
+    // Its name says that it is pinned, and a pressed state beside it would say so again, the other way about
+    expect([action('List', 'Unpin').hasAttribute('aria-pressed'), action('List', 'Unpin').hasAttribute('data-on')]).toEqual([false, true])
     await press(action('List', 'Unpin'))
     expect(asked[1]).toEqual({ name: 'artifacts:organize', args: { artifactId: 'list', pinned: false } })
     expect(open('List')).toBe(false)
@@ -233,32 +362,6 @@ describe('the keys on a screen’s grid', () => {
   })
 })
 
-describe('the names on a screen’s grid', () => {
-  test('a page a workspace shows goes by the workspace’s name, and any other page by its own', async () => {
-    const { learnTakes } = await import('./lib')
-    const { TAKES } = await import('@it/protocol')
-    learnTakes([TAKES.workspaces])
-    queried['workspaces:list'] = [
-      { key: 'wkitchen000000000000', title: 'Kitchen plan' },
-      { key: 'wgarden0000000000000', title: 'Garden plan' },
-    ]
-    try {
-      await grid(
-        [
-          { ...card('plan-1', 'The plan'), workspace: 'wkitchen000000000000', face: true },
-          { ...card('plan-2', 'The plan'), workspace: 'wgarden0000000000000', face: true },
-          { ...card('notes', 'Notes'), workspace: 'wgarden0000000000000' },
-        ] as never,
-        false,
-      )
-      expect([...host.querySelectorAll('.card-title')].map((t) => t.textContent).sort()).toEqual(['Garden plan', 'Kitchen plan', 'Notes'])
-    } finally {
-      delete queried['workspaces:list']
-      learnTakes([])
-    }
-  })
-})
-
 describe('the search on a screen’s grid', () => {
   test('finds a page by its name, its id, its agent app or its machine, as the owner’s does', async () => {
     const pages = [card('plan', 'Plan'), { ...card('list', 'List'), agent: 'codex', machine: 'the studio' }]
@@ -274,6 +377,23 @@ describe('the search on a screen’s grid', () => {
     expect(await found('studio')).toEqual(['List'])
     expect(await found('claude')).toEqual(['Plan'])
   })
+
+  test('with an agent app chosen, says that nothing in that filter matches, and looks through every page when asked', async () => {
+    const pages = [card('plan', 'Plan'), { ...card('list', 'List'), agent: 'codex' }]
+    const { Grid } = await import('./pages')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(Grid, { pages, owner: false, query: 'plan', onQuery: () => {} })))
+    const button = (name: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === name) as HTMLButtonElement
+    await act(async () => button('Codex').click())
+    expect(host.querySelector('.grid-empty-line')!.textContent).toBe('Nothing in this filter matches “plan”')
+    await act(async () => button('Search all pages').click())
+    expect([...host.querySelectorAll('.page-card .card-title')].map((t) => t.textContent)).toEqual(['Plan'])
+    // Pressed again, the app chosen lets go, as on the owner's grid
+    await act(async () => button('Codex').click())
+    await act(async () => button('Codex').click())
+    expect(button('All').getAttribute('aria-pressed')).toBe('true')
+  })
 })
 
 describe('the stylesheet', () => {
@@ -284,6 +404,12 @@ describe('the stylesheet', () => {
     const at = block.indexOf(`  ${selector} {`)
     return at === -1 ? '' : block.slice(at, block.indexOf('}', at))
   }
+
+  test('cuts the display a card is shown on short beside its mark, and before the machine and the workspace its page is from', () => {
+    expect(sheet).toMatch(/\n\.card-sub \{\n {2}display: flex;/)
+    expect(sheet).toMatch(/\n\.card-sub > \.card-screen \{\n {2}flex: 0 1000 auto;\n {2}min-width: 48px;/)
+    expect(sheet).toMatch(/\n\.card-sub > :is\(\.card-where, \.card-from\) \{\n {2}flex: 0 1 auto;/)
+  })
 
   test('hides the button where a screen hovers, and shows it where it cannot', () => {
     expect(sheet).toMatch(/\n\.card-more \{\n {2}display: none;/)

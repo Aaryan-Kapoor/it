@@ -22,9 +22,9 @@
  * the one argument the shell spoilt (see `wholeJson`). Everything else on the line is read as before. Where nothing can be
  * taken back, the words are left as they were given, and the command says what it says today.
  */
+import { spawnSync } from 'node:child_process'
 import path from 'node:path'
 import { BOOLEAN, quotesTakenOut, VALUED } from './args'
-import { runSync } from './child'
 
 /** The rules a program on Windows splits its command line by: the C runtime's since 2008, or `CommandLineToArgvW`'s, which read `""` inside quotes differently. */
 type Rules = 'crt' | 'shell32'
@@ -338,7 +338,7 @@ export async function ownCommandLine(): Promise<string | null> {
     }
   }
   // By its whole path, so that no program of that name in the folder It was started in is run in its place
-  const asked = runSync(
+  const asked = spawnSync(
     path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe'),
     [
       '-NoProfile',

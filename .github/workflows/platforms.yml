@@ -40,7 +40,7 @@ defaults:
 env:
   # The same two as the main workflow says once each (it.yml)
   NODE_VERSION: 24
-  BUN_VERSION: 1.3.11
+  BUN_VERSION: 1.4.5
 
 jobs:
   # The programs, built once on Linux as the main workflow builds them. What that workflow
@@ -146,7 +146,16 @@ jobs:
         id: stop
         if: always() && steps.stack.outcome != 'skipped'
         working-directory: ${{ runner.temp }}
+        env:
+          # `cancelled` where a newer push ended the job, or its own time limit did
+          JOB: ${{ job.status }}
         run: |
+          # Windows ends the stack together with a job that is cut off, and nothing writes down how
+          # it ended. That says nothing of whether It stops when it is asked to
+          if [ "$RUNNER_OS" = Windows ] && [ "$JOB" = cancelled ] && [ ! -s it-stack.ended ]; then
+            echo "::error::The job was cut off, by a newer push or by its time limit, and Windows ended the stack with it. So It was not asked to stop, and nothing it wrote is read or kept"
+            exit 1
+          fi
           # Asked as each system can be asked: by a signal, and on Windows, where a signal ends a
           # program at once, by the file the stack looks for
           if [ "$RUNNER_OS" = Windows ]; then : > "$IT_STACK_LOGS/stop"; else [ -f it-stack.pid ] && kill "$(cat it-stack.pid)" 2>/dev/null || true; fi
