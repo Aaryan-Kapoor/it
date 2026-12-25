@@ -1730,7 +1730,7 @@ describe('a start', () => {
     await key(area(), 'Enter')
     const note = host.querySelector('.cp-said') as HTMLElement
     expect(aloud()).toBe(note.querySelector('span')!.textContent)
-    expect(note.textContent).toBe('Can’t reach It. The start goes when It is back.')
+    expect(note.textContent).toBe('Can’t reach It. The start goes when It is back. Keep this tab open.')
     expect(starts()).toHaveLength(1)
     online = true
     await act(async () => held.make())
@@ -1754,7 +1754,9 @@ describe('a start', () => {
         if (there) expect(said()).toBeNull()
         await act(async () => void vi.advanceTimersByTime(4100))
         expect(said()).toBe(
-          there ? 'It has not answered yet. The start is made once it does.' : 'Can’t reach It. The files go when It is back, and the start with them.',
+          there
+            ? 'It has not answered yet. The start is made once it does.'
+            : 'Can’t reach It. The files go when It is back, and the start with them. Keep this tab open.',
         )
       } finally {
         vi.useRealTimers()

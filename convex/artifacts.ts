@@ -11,8 +11,9 @@ import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { addonNotLoaded } from './lib/listening'
 import { log } from './lib/log'
+import { standsOf } from './lib/stands'
 import { bump } from './lib/tally'
-import { faceGoes, followPage, saidOverFace, workspaceOf, workspaceOfPage } from './lib/workspace'
+import { faceGoes, followPage, saidOverFace, shownOver, workspaceOf, workspaceOfPage } from './lib/workspace'
 import { forgetPictures } from './pictures'
 import { session } from './schema'
 import { turnOf } from './turns'
@@ -195,6 +196,8 @@ export const get = query({
           ? { revision: Math.max(noted?.revision ?? 0, read?.revision ?? 0), agentAt: read?.agentAt }
           : null
     const machine = a.machineId ? await ctx.db.get(a.machineId) : null
+    /** The workspace that shows this page, for a browser, which may open the page as itself. */
+    const over = caller.kind === 'browser' ? await shownOver(ctx, a) : null
     return {
       ...card(a, a.waiting ?? 0, machine?.name ?? null),
       // Only this page's app readiness is shared with its readers, including paired screens.
@@ -254,7 +257,9 @@ export const get = query({
       call: await openCall(ctx, a._id).then((c) => (c ? callSaid(c) : null)),
       // And the one it has open for the workspace that shows this page, as the workspace's card
       // says it to every browser: its sentence, which a screen is shown and does not answer
-      workspaceCall: caller.kind === 'browser' ? await callOver(ctx, a, machine) : null,
+      workspaceCall: await callOver(ctx, over, machine),
+      // And how that workspace's agent stands, of which the card's mark is worked out: a screen opens the page with no seat over it to say so
+      workspaceStands: over ? await standsOf(ctx, over, machine) : null,
       stateRevision: state?.revision ?? 0,
       versions: versions.map((x) => ({ n: x.n, bytes: x.bytes, files: x.files.length, status: x.status, createdAt: x.createdAt })),
     }

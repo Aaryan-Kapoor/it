@@ -616,6 +616,9 @@ function SwitchRow({ name, on, onChange, sub, refused }: { name: string; on?: bo
   )
 }
 
+/** Under the name of a group that is this browser's alone: over what is the person's everywhere it would be taken to be so too. */
+const HereAlone = () => <p className="list-here">In this browser</p>
+
 /**
  * What the person chose for Pages, at the top of the owner's Settings: whether the cards whose
  * agent is at work and the cards that need the person come before the rest, whether the person
@@ -635,6 +638,7 @@ function PagesChoices({ display }: { display: DisplayRow | null }) {
     // Named as every other group of Settings is, over the panel it names
     <section>
       <h2>Pages</h2>
+      <HereAlone />
       <ul className="rows panel">
         <SwitchRow
           name="Working and Needs you first"
@@ -678,7 +682,7 @@ function StartsWith({ machines }: { machines: MachineRow[] }) {
   return <StartsRow machines={machines} now={heardBy(now)} />
 }
 function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
-  const c = useChoices(machines, now)
+  const c = useChoices(machines, now, { follows: true })
   const [menu, setMenu] = useState<MenuName | null>(null)
   const anchors = useRef<Partial<Record<MenuName, HTMLElement | null>>>({})
   const close = (refocus: boolean) => {
@@ -717,6 +721,7 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
   return (
     <section className="starts">
       <h2 className="starts-name">New pages start with</h2>
+      <HereAlone />
       <div className="starts-row panel">
         {control('model', 'cp-b', 'Model', <ModelSaid c={c} />, { lit: c.lit === 'model' })}
         {c.asking && control('asks', 'cp-b cp-asks', 'How it asks', <span>{c.asking.name}</span>, { danger: c.asking.never })}

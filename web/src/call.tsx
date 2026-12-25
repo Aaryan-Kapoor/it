@@ -41,6 +41,7 @@ import { stillTyping } from './keys'
 import { ago, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow, whenLetGo } from './lib'
 import { didNotLoad, faultOf, NotShown, Opening, openAsked, READY_MS, SLOW_MS, useTriedAgain, whyNotShown } from './mount'
 import { say } from './notifications'
+import { onWay, useOnWay } from './onway'
 import { thisSession } from './outbox'
 import { theirs } from './theirs'
 
@@ -54,11 +55,15 @@ type Asked = { type?: unknown; requestId?: unknown; envelope?: { clientActionId?
 /** What is said when the small page of a call sends its answer after the call was closed. */
 export const CALL_CLOSED = 'That call is no longer open.'
 /** What is said of an answer sent while It cannot be reached, which waits in this tab until It can be. */
-export const CALL_WAITS = 'Can’t reach It. Sent when It is back'
+export const CALL_WAITS = 'Can’t reach It. Sent when It is back. Keep this tab open'
 /** What is said where a call ended from elsewhere before the person's own answer to it was taken: what the bar then says was sent is another's. */
 export const CALL_OVER = 'Your answer was not sent: the call was answered, put away or taken back elsewhere first.'
 /** The calls the person answered or put away in this tab, each with whether It has taken that. */
-const endedHere = new Map<string, boolean>()
+const endedHere = onWay<boolean>()
+/** Those calls, as whatever counts or shows calls goes by them: one of them needs the person no more, though it is open until It has taken what they did. */
+export const useEndedHere = (): ReadonlyMap<string, boolean> => useOnWay(endedHere)
+/** The calls put away in this tab, each with whether that waits for It. */
+const awayHere = onWay<boolean>()
 /** Whether what the person did to end a call here is on its way to It: what becomes of the call is said once that is known. */
 export const beingEnded = (id: string): boolean => endedHere.get(id) === false
 /**
@@ -665,8 +670,10 @@ export const ANSWERED_UNLOCKED = 'This display is locked to this page. Unlock it
 
 /** What Put away does, as the pointer and a screen reader are told: unlike Later, it ends the call, and its agent hears of it. */
 export const PUT_AWAY_SAYS = 'Close it unanswered. Its agent is told you put it away'
+/** And the whole of it as the title of what does it, after its name. */
+export const PUT_AWAY_TITLE = `Put away: ${PUT_AWAY_SAYS.charAt(0).toLowerCase()}${PUT_AWAY_SAYS.slice(1)}`
 /** What is said of a call put away while It cannot be reached, which is put away once It is back, for as long as the tab is open. */
-export const PUT_AWAY_WAITS = 'Can’t reach It. Put away when It is back'
+export const PUT_AWAY_WAITS = 'Can’t reach It. Put away when It is back. Keep this tab open'
 
 /**
  * Puts a call away without answering it (`attention.putAway`), from the browsers that may answer
@@ -684,24 +691,15 @@ export function usePutAway(
 ): { offered: boolean; away: boolean; waiting: boolean; putAway: () => Promise<boolean> } {
   const convex = useConvex()
   const offered = useBackendTakes(TAKES.putAway)
-  /** The calls put away here, each with whether that waits for It. */
-  const [gone, setGone] = useState<Readonly<Record<string, boolean>>>({})
-  const live = useRef(true)
+  const gone = useOnWay(awayHere)
   const refused = useRef(onRefused)
   refused.current = onRefused
-  useEffect(() => {
-    live.current = true
-    return () => {
-      live.current = false
-    }
-  }, [])
   /** Puts it away, and says once It has whether it is gone: put away here, or gone already. */
   const putAway = useCallback(async (): Promise<boolean> => {
-    if (call.id in gone) return false
-    const tell = (waits: boolean) => live.current && setGone((was) => ({ ...was, [call.id]: waits }))
-    tell(false)
+    if (awayHere.has(call.id)) return false
+    awayHere.set(call.id, false)
     endedHere.set(call.id, false)
-    const done = unlessAnswered(convex, tell)
+    const done = unlessAnswered(convex, (waits) => awayHere.set(call.id, waits))
     const why = await convex.mutation(api.attention.putAway, { call: call.id, expectedSession: thisSession() }).then(() => null, refusal)
     done()
     // Gone already is what was asked: anything else leaves it open, and in view
@@ -710,12 +708,12 @@ export function usePutAway(
       return true
     }
     endedHere.delete(call.id)
-    if (live.current) setGone(({ [call.id]: _, ...was }) => was)
+    awayHere.delete(call.id)
     note('a call could not be put away', why.code)
     refused.current(call.id, why.message)
     return false
-  }, [convex, call.id, gone])
-  return { offered, away: call.id in gone, waiting: gone[call.id] === true, putAway }
+  }, [convex, call.id])
+  return { offered, away: gone.has(call.id), waiting: gone.get(call.id) === true, putAway }
 }
 
 /** The cross that puts a call away, as the one that puts away a sentence that was kept does, said in full to the pointer and a screen reader. */
@@ -726,7 +724,7 @@ function PutAwayButton({ onPress, still }: { onPress: () => unknown; still: bool
       className="call-away call-put-away"
       aria-label="Put away"
       aria-description={PUT_AWAY_SAYS}
-      title={`Put away: ${PUT_AWAY_SAYS.toLowerCase()}`}
+      title={PUT_AWAY_TITLE}
       // As the call's small page does, it takes no press while the call has only just come into view or moved
       aria-disabled={!still || undefined}
       onClick={() => still && onPress()}

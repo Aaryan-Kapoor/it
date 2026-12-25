@@ -1290,7 +1290,16 @@ describe('what the page’s bar says of the last thing the person did', () => {
     ])
     expect(heldStops()).toBe(1)
     expect(stopsAsked.length).toBe(1)
+    // Left and come back to meanwhile, the page says it still, and offers no second
+    act(() => root.unmount())
+    host.remove()
+    await shown()
+    expect(heldStops()).toBe(1)
+    await aWhile()
+    expect(allSaid()).toContain('Sending the stop. Keep this tab open until it is sent')
+    Object.assign(PAGE, { run: { stopping: true } })
     await act(async () => stopsAsked[0]!.answer({ stopping: true }))
+    await drawnAgain()
     expect(allSaid()).toEqual(['Asked to stop. the laptop is not answering, and is told when it is back'])
     expect(stops().length).toBe(0)
     Object.assign(PAGE, { run: null, machineSeenAt: NOW })
@@ -1948,6 +1957,74 @@ describe('the call of the workspace that shows this page', () => {
     await shown(true)
     expect(calls()).toEqual([])
     expect(aloud()).toBe('')
+  })
+})
+
+describe('how the agent of the workspace that shows this page stands', () => {
+  const FACTS = {
+    start: 'handed_off',
+    startStopped: false,
+    bound: true,
+    via: null,
+    run: null,
+    turn: null,
+    ended: { at: NOW - 60_000, outcome: 'failed', failure: 'exited' },
+    stoppedAt: null,
+    machine: { seenAt: NOW, off: false, revoked: false },
+    heard: true,
+    woke: null,
+  }
+  const STANDS = {
+    harness: 'claude-code',
+    via: null,
+    facts: FACTS,
+    milestones: { asked: 1, claimed: 1, began: 1, bound: 1, heard: 1, ended: { at: NOW - 60_000, outcome: 'failed', failure: 'exited', code: 1 } },
+  }
+  const OVER = { id: 'call-over', sentence: 'Which week suits you?', at: NOW - 60_000, framed: true }
+  const tone = () => host.querySelector<HTMLElement>('.page-nav-said .status')?.dataset.tone
+  beforeEach(() => {
+    recent = []
+  })
+  afterEach(() => {
+    delete (PAGE as Record<string, unknown>).workspaceStands
+    delete (PAGE as Record<string, unknown>).workspaceCall
+  })
+
+  test('is said in the bar of a screen in the words of its card, in red where it failed, beside a call too', async () => {
+    Object.assign(PAGE, { workspaceStands: STANDS })
+    await shown(false)
+    expect([allSaid(), tone()]).toEqual([['Stopped with an error'], 'bad'])
+    Object.assign(PAGE, { workspaceCall: OVER })
+    await drawnAgain(false)
+    expect(allSaid()).toEqual(['Stopped with an error'])
+    // What else a card says is left to the call where there is one, as on the card
+    Object.assign(PAGE, { workspaceStands: { ...STANDS, facts: { ...FACTS, ended: null, stoppedAt: NOW - 1000 } } })
+    await drawnAgain(false)
+    expect(allSaid()).toEqual([])
+    delete (PAGE as Record<string, unknown>).workspaceCall
+    await drawnAgain(false)
+    expect([allSaid(), tone()]).toEqual([['Stopped'], undefined])
+  })
+
+  test('is said on a display of the owner’s that is locked to the page, and is not where the seat of the workspace says it', async () => {
+    Object.assign(PAGE, { workspaceStands: STANDS })
+    await shown(true, { display: { id: 'display-1', epoch: 0, lockedTo: { id: 'page-1', slug: 'plan', title: 'Plan' } } })
+    expect(allSaid()).toEqual(['Stopped with an error'])
+    await act(async () => root.unmount())
+    host.remove()
+    await shown(true)
+    expect(allSaid()).toEqual([])
+  })
+
+  test('gives way to what became of something done here, and is nothing where the agent finished', async () => {
+    Object.assign(PAGE, { workspaceStands: STANDS })
+    recent = [{ at: NOW - 5000, delivery: 'handed_off', outcome: 'succeeded' }]
+    await shown(false)
+    expect(allSaid()).toEqual(['Done'])
+    recent = []
+    Object.assign(PAGE, { workspaceStands: { ...STANDS, facts: { ...FACTS, ended: { at: NOW - 60_000, outcome: 'ok', failure: null } } } })
+    await drawnAgain(false)
+    expect(allSaid()).toEqual([])
   })
 })
 

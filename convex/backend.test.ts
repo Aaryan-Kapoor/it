@@ -5190,6 +5190,22 @@ describe('still pictures of pages', () => {
 })
 
 describe('displays and machines', () => {
+  test('a name that another machine goes by is refused in any letter case, while a machine keeps or recases its own, and a revoked one holds none', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const desk = await machineOf(t, 'alice', 'Desk')
+    const loft = await machineOf(t, 'alice', 'Loft')
+    const name = (id: typeof desk.id, name: string) => code(alice.browser.mutation(api.machines.rename, { machineId: id, name }))
+    expect(await name(loft.id, ' dESK ')).toBe('conflict')
+    // Two that came by one name as they enrolled keep it, each in letters of its own
+    const other = await machineOf(t, 'alice', 'Desk')
+    expect([await name(other.id, 'DESK'), await name(loft.id, 'loft')]).toEqual(['ok', 'ok'])
+    await alice.browser.mutation(api.machines.revoke, { machineId: desk.id })
+    await alice.browser.mutation(api.machines.revoke, { machineId: other.id })
+    expect(await name(loft.id, 'Desk')).toBe('ok')
+    expect((await alice.browser.query(api.machines.list, {})).map((m) => m.name)).toEqual(['Desk'])
+  })
+
   test('a new browser is registered on the spot with a generated name, once', async () => {
     const t = backend()
     const alice = await person(t, 'alice')
@@ -6525,9 +6541,9 @@ describe('notifications', () => {
     expect(await t.action(internal.push.deliver, { notificationId: general.id })).toBe(1)
     const [first, second] = sender.asked
     expect(first).toMatchObject({ subscription: { endpoint: PUSH('alive'), p256dh: 'the-p256dh', auth: 'the-auth' }, ttl: 3600 })
-    // What the display is sent is a line of text and where to go, as a path: it opens that at whatever address it reaches the site by
-    expect(JSON.parse(first!.payload)).toEqual({ title: 'It', body: 'x'.repeat(180), url: '/p/plan', id: about.id })
-    expect(JSON.parse(second!.payload)).toMatchObject({ body: 'about no page in particular', url: '/' })
+    // What the display is sent is what it is from, a line of text and where to go, as a path: it opens that at whatever address it reaches the site by
+    expect(JSON.parse(first!.payload)).toEqual({ title: 'Title of plan', body: 'x'.repeat(180), url: '/p/plan', id: about.id })
+    expect(JSON.parse(second!.payload)).toMatchObject({ title: 'It', body: 'about no page in particular', url: '/' })
     const jwks = createLocalJWKSet(await (await t.fetch('/.well-known/jwks.json')).json())
     const { payload } = await jwtVerify(first!.token, jwks, { issuer: SITE, audience: 'it-push' })
     const digest = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(first!.body))).toString('hex')

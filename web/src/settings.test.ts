@@ -1079,6 +1079,34 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     expect(control('show')).toBeNull()
   })
 
+  test('follows a choice made in another tab of this browser, whatever was chosen here before it, since a start goes by the last one', async () => {
+    await settings()
+    const choose = async (name: string) => {
+      await act(async () => control('asks').click())
+      await act(async () =>
+        rows()
+          .find((r) => r.textContent === name)!
+          .click(),
+      )
+    }
+    await choose('Never asks')
+    expect(control('asks').textContent).toBe('Never asks')
+    await act(async () => {
+      localStorage.setItem('it.start.choices', JSON.stringify({ ...kept(), mode: { 'claude-code': 'default' } }))
+      window.dispatchEvent(new StorageEvent('storage', { key: 'it.start.choices' }))
+    })
+    expect(control('asks').textContent).toBe('Asks first')
+  })
+
+  test('says of what new pages start with, and of what was chosen for Pages, that it is so in this browser', async () => {
+    await settings()
+    const under = (h: Element) => h.nextElementSibling!.textContent
+    expect([...host.querySelectorAll('h2')].slice(0, 2).map((h) => [h.textContent, under(h)])).toEqual([
+      ['New pages start with', 'In this browser'],
+      ['Pages', 'In this browser'],
+    ])
+  })
+
   test('with no agent app on, says so under them, as the composer does, and leads to Machines', async () => {
     const { Settings } = await import('./settings')
     watched['machines:list'] = [

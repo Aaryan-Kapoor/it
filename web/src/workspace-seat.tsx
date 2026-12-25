@@ -6,7 +6,18 @@
 
 import { isApple, LIMITS, TAKES } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
-import { type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { Aloud } from './aloud'
 import { AppMark, appChoiceName, appName } from './appmark'
 import { handsOn } from './asked'
@@ -18,6 +29,7 @@ import {
   FilesSent,
   filesSaid,
   giveBack,
+  lostSaid,
   NotSent,
   type Picked,
   tooLongSaid,
@@ -1103,7 +1115,9 @@ export function TypeBox({
   // and what starts the agent again is one start, which the next waits for too
   const [going, setGoing] = useState(0)
   const [ahead, setAhead] = useState(0)
-  const [refused, setRefused] = useState<string | null>(null)
+  const [notAdded, setRefused] = useState<string | null>(null)
+  /** What is said of the files of this box: that some were not added, or that a reload let go of them. */
+  const refused = notAdded ?? lostSaid(draft.lost)
   const att = useAttach(setRefused, [draft.files, (fn) => change((d) => ({ ...d, files: fn(d.files) }))])
   const dropping = useDropped(takesFiles, att.add)
   const box = useRef<HTMLTextAreaElement>(null)
@@ -1211,7 +1225,14 @@ export function TypeBox({
           {takesFiles && refused && (
             <p className="ws-box-refused" role="status">
               <span>{refused}</span>
-              <button type="button" className="ws-box-again" onClick={() => setRefused(null)}>
+              <button
+                type="button"
+                className="ws-box-again"
+                onClick={() => {
+                  setRefused(null)
+                  change((d) => ({ ...d, lost: undefined }))
+                }}
+              >
                 OK
               </button>
             </p>
@@ -1243,7 +1264,17 @@ export function TypeBox({
           className={`ws-box-count${failed || tooLong ? ' is-failed' : ''}`}
           title={tooLong ? tooLongSaid(length) : failed ? 'Something was not sent. Open the conversation to send it again.' : (refused ?? undefined)}
         >
-          {tooLong ? 'Too long' : failed ? 'Not sent' : refused ? (att.files.length ? 'Not all added' : 'Not added') : filesSaid(att.files.length)}
+          {tooLong
+            ? 'Too long'
+            : failed
+              ? 'Not sent'
+              : notAdded
+                ? att.files.length
+                  ? 'Not all added'
+                  : 'Not added'
+                : refused
+                  ? 'File not kept'
+                  : filesSaid(att.files.length)}
         </span>
       )}
       {children}
@@ -1376,6 +1407,8 @@ export interface MenuProps {
   system: string | null
   /** The conversation's id, where it is known here. */
   conversation: string | null
+  /** What the bar says beside the name, its agent app, its machine and how long ago it changed: said at the menu's head where the bar has no room for it, as on a phone. */
+  about?: readonly (string | null | undefined)[]
 }
 
 /** What is in view in the bar already, which the menu does not repeat. */
@@ -1404,6 +1437,7 @@ export function MoreButton({ menu, inView }: { menu: MenuProps; inView?: InView 
 /** The menu at the bar's end: all pages, show on a screen, continue in a terminal, pin and archive, and what the bar has no room for on a phone. There is no Stop in it. */
 export function SeatMenu(m: MenuProps & { inView?: InView }) {
   const box = useRef<HTMLDivElement>(null)
+  const aboutId = useId()
   const [sub, setSub] = useState<'show' | 'terminal' | null>(null)
   const fullscreen = useFullscreen()
   const takesLock = useBackendTakes(TAKES.displayLock)
@@ -1709,8 +1743,15 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
         )
     }
   }
+  // Drawn where the bar has no room for it (workspace.css)
+  const about = (m.about ?? []).filter(Boolean).join(' · ')
   return (
-    <div className="ws-menu" role="menu" aria-label="More" ref={box}>
+    <div className="ws-menu" role="menu" aria-label="More" aria-describedby={about ? aboutId : undefined} ref={box}>
+      {about && (
+        <p id={aboutId} className="ws-menu-about">
+          {about}
+        </p>
+      )}
       {groups.map((g, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: at most two groups, in a fixed order
         <div key={i}>

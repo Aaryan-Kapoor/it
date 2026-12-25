@@ -16,7 +16,7 @@ import { sha256 } from './lib/hash'
 import { rateLimit } from './lib/limits'
 import { kind, log } from './lib/log'
 import { mint } from './lib/signing'
-import { isFor, rowsOf, shownIn } from './notifications'
+import { fromFor, isFor, rowsOf } from './notifications'
 
 export const subscribe = mutation({
   args: { key: v.string(), endpoint: v.string(), p256dh: v.string(), auth: v.string() },
@@ -106,9 +106,11 @@ export const _targets = internalQuery({
       if (await paired(ctx, d)) targets.push({ displayId: d._id, push: d.push })
     }
     // Where it is opened, as the tray opens it: the workspace that shows what it speaks of, or else its page
-    const workspace = artifact ? await shownIn(ctx, n, artifact) : null
+    const { workspace, name } = await fromFor(ctx, n, artifact)
     return {
       id: n._id,
+      // Headed by what it is from, as its card is called; one about no page is It's own to head
+      title: name ?? 'It',
       body: n.text,
       // A path, and never a whole address: the display opens it at whatever address it reaches the site by
       url: workspace ? `/w/${workspace}` : artifact ? `/p/${artifact.slug}` : '/',
@@ -221,8 +223,8 @@ export const deliver = internalAction({
           'send',
           JSON.stringify({
             subscription: { endpoint: t.push.endpoint, p256dh: t.push.p256dh, auth: t.push.auth },
-            // Kept to a line of text and the address to open. The push service cannot read it.
-            payload: JSON.stringify({ title: 'It', body: job.body.slice(0, 180), url: job.url, id: job.id }),
+            // Kept to a name, a line of text and the address to open. The push service cannot read it.
+            payload: JSON.stringify({ title: job.title.slice(0, 100), body: job.body.slice(0, 180), url: job.url, id: job.id }),
             ttl: 3600,
           }),
           still,

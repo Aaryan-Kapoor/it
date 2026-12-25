@@ -645,7 +645,8 @@ describe('one answer, one place', () => {
     expect(menuFor(ws({ face }), allowedFor('owner'), { ...can, pin: false }).flat()).not.toContain('pin')
     expect(menuFor(ws({ face }), allowedFor('owner'), { ...can, pin: true }).flat()).toContain('pin')
     // One that is archived is brought back from its menu, and not archived again
-    expect(menuFor(ws({ face, archivedAt: NOW }), allowedFor('owner'), can).at(-1)).toEqual(['rename', 'pin', 'unarchive'])
+    // And is not pinned meanwhile: it would be under Pinned nowhere, and its card under Archived offers no Pin either
+    expect(menuFor(ws({ face, archivedAt: NOW }), allowedFor('owner'), can).at(-1)).toEqual(['rename', 'unarchive'])
   })
 })
 

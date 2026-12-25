@@ -38,6 +38,36 @@ test('words not sent, and that the person stayed on Pages, are there again after
   expect((await site()).words('page user-1 page-1')).toBe('')
 })
 
+test('a file that a reload let go of is named beside the words it went with, until something is added, or the words are sent, and is kept in name alone', async () => {
+  const file = (name: string) => ({ id: name, file: new File(['its own words'], name) })
+  const before = await site()
+  before.type('it:new', 'Read this', [file('plan.txt'), file('notes.md')])
+  // A file alone, with no word beside it, and one that could not be sent beside what was typed since
+  before.type('w1', '', [file('photo.png')])
+  before.type('w2', 'Since')
+  ;(await import('./attach')).giveBack('w2', 'And this', [file('list.csv')])
+  reload()
+  expect(JSON.stringify({ ...sessionStorage })).not.toContain('its own words')
+  // A second reload keeps saying it
+  await site()
+  reload()
+  await site()
+  const { changeDraft, draftOf, lostSaid } = await import('./attach')
+  const said = (key: string) => lostSaid(draftOf(key).lost)
+  expect([said('it:new'), said('w1'), said('w2'), said('w3')]).toEqual([
+    'plan.txt and notes.md were let go of as this tab was reloaded. Attach them again to send them.',
+    'photo.png was let go of as this tab was reloaded. Attach it again to send it.',
+    'list.csv was let go of as this tab was reloaded. Attach it again to send it.',
+    null,
+  ])
+  // Typing on leaves it there; a file that is added, and words that are sent, end it
+  changeDraft('it:new', (d) => ({ ...d, text: 'Read this now' }))
+  expect(said('it:new')).not.toBeNull()
+  changeDraft('it:new', (d) => ({ ...d, text: '' }))
+  changeDraft('w1', (d) => ({ ...d, files: [file('photo.png')] }))
+  expect([said('it:new'), said('w1'), draftOf('w1').files.length]).toEqual([null, null, 1])
+})
+
 test('text that became a file as it was pasted is there again after a reload with the words beside it, and so is what could not be sent, and one too long to keep takes no typed words with it', async () => {
   const { createElement: h, act } = await import('react')
   const { createRoot } = await import('react-dom/client')
@@ -81,7 +111,7 @@ test('text that became a file as it was pasted is there again after a reload wit
     [[true, true, log]],
   ])
   expect(await as(after.draftOf('w2').files)).toEqual([[true, true, log]])
-  expect(after.draftOf('w3')).toMatchObject({ text: 'Too long a log', files: [] })
+  expect(after.draftOf('w3')).toMatchObject({ text: 'Too long a log', files: [], lost: ['Pasted text 3.txt'] })
   expect(new Set([...one.files, ...one.failed!.files, ...after.draftOf('w2').files].map((p) => p.id)).size).toBe(3)
 })
 

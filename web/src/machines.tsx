@@ -24,7 +24,7 @@ import { type Act, type ActNow, handsOn, useAct, useChosen } from './asked'
 import { askingOf } from './composer-data'
 import { Copyable, Dialog, Why } from './dialog'
 import { composing } from './keys'
-import { ago, api, type Id, opensChosen, useNow, useOpener } from './lib'
+import { ago, api, type Id, opensChosen, renaming as refusedAs, useNow, useOpener } from './lib'
 import { Full, NoAddress, NoCode, OtherAddresses, useCode, useWhere } from './network'
 import { NotYetHere } from './pages'
 import { RevokeMachine } from './paired'
@@ -493,7 +493,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
             onSubmit={(e) => {
               e.preventDefault()
               void act(
-                rename({ machineId, name }).then(() => setName((now) => (now === name ? null : now))),
+                refusedAs(rename({ machineId, name }), name, 'machine').then(() => setName((now) => (now === name ? null : now))),
                 'name',
               )
             }}

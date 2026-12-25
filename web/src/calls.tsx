@@ -27,8 +27,10 @@ import {
   NOT_SENT,
   onItsWay,
   PUT_AWAY_SAYS,
+  PUT_AWAY_TITLE,
   PUT_AWAY_WAITS,
   sayOver,
+  useEndedHere,
   useGiven,
   usePutAway,
   useStill,
@@ -445,13 +447,7 @@ export function CallWindow({
           </button>
         )}
         {!answered && !onItsWay(mine) && !away.away && away.offered && (
-          <button
-            type="button"
-            className="cw-later cw-away"
-            title={`Put away: ${PUT_AWAY_SAYS.toLowerCase()}`}
-            aria-description={PUT_AWAY_SAYS}
-            onClick={putAwayNow}
-          >
+          <button type="button" className="cw-later cw-away" title={PUT_AWAY_TITLE} aria-description={PUT_AWAY_SAYS} onClick={putAwayNow}>
             Put away
           </button>
         )}
@@ -518,7 +514,14 @@ export function useOthersNeed(mine: (c: OpenCall) => boolean): ReturnType<typeof
   const { role } = useSession()
   const open = useOpenCalls(role === 'owner')
   const [later] = useLater()
-  return open ? othersNeed(open, mine, later) : null
+  const ended = useEndedHere()
+  return open
+    ? othersNeed(
+        open.filter((c) => !ended.has(c.id)),
+        mine,
+        later,
+      )
+    : null
 }
 
 /**

@@ -19,8 +19,9 @@
 import { TAKES } from '@it/protocol'
 import { type KeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { appName } from './appmark'
-import { changeDraft, draftOf, filesSaid, useAttach, useDraft, useDropped } from './attach'
+import { changeDraft, draftOf, filesSaid, lostSaid, useAttach, useDraft, useDropped } from './attach'
 import { useBack } from './back'
+import { useEndedHere } from './call'
 import { CallCount, CallWindow, useQueue } from './calls'
 import { Composer, type Sent, useStarting } from './composer'
 import { useChoices } from './composer-choices'
@@ -241,23 +242,23 @@ export function Pill({
   // back once this is started, emptied or changed for it
   const [aside] = useDraft(ASIDE)
   const putAside = () => {
-    const { text, files } = draftOf(DRAFT)
+    const { text, files, lost } = draftOf(DRAFT)
     // What it was filled in with and nobody has changed is nobody's words: it is in the start that failed
     if (!files.length && (!text.trim() || text === filledWith)) return
-    changeDraft(ASIDE, (d) => ({ ...d, text: [d.text, text].filter((t) => t.trim()).join('\n\n'), files: [...d.files, ...files] }))
+    changeDraft(ASIDE, (d) => ({ ...d, text: [d.text, text].filter((t) => t.trim()).join('\n\n'), files: [...d.files, ...files], lost: lost ?? d.lost }))
   }
   const bringBack = () => {
-    const { text, files } = draftOf(ASIDE)
+    const { text, files, lost } = draftOf(ASIDE)
     if (!holdsWords(ASIDE)) return
     changeDraft(ASIDE, () => ({ text: '', files: [], failed: null }))
     putAside()
-    change((d) => ({ ...d, text, files }))
+    change((d) => ({ ...d, text, files, lost }))
     filledWith = null
   }
   const fill = (f: StartFill) => {
     putAside()
     filledWith = f.prompt
-    setText(f.prompt)
+    change((d) => ({ ...d, text: f.prompt, lost: undefined }))
     att.clear()
     att.add(takeStartFiles())
     c.fill(f)
@@ -288,7 +289,9 @@ export function Pill({
   // The words of a start on its way are no draft: they are kept until it is made, and said to be starting
   const starting = useStarting()
   const draftSaid = typed && starting === draft.text ? 'Starting' : 'Draft'
-  const needs = calls.queue.length
+  // One that was answered or put away here needs the person no more, though It has yet to take that
+  const ended = useEndedHere()
+  const needs = calls.queue.filter((x) => !ended.has(x.id)).length
   // The pill used, by whatever way it was opened, is the first word seen to its end
   useEffect(() => {
     if (holds === 'rest' || hinted) return
@@ -489,8 +492,11 @@ export function Pill({
               text={draft.text}
               onText={setText}
               att={att}
-              refusedFiles={refusedFiles}
-              onRefusedFiles={setRefusedFiles}
+              refusedFiles={refusedFiles ?? lostSaid(draft.lost)}
+              onRefusedFiles={(why) => {
+                setRefusedFiles(why)
+                change((d) => ({ ...d, lost: undefined }))
+              }}
               show={show}
               onShow={setShow}
               big={big && !phone}

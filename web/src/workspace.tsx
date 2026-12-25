@@ -141,7 +141,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const heard = heardBy(now)
   const doings = w?.doings ?? []
   const typing = useTyping(user, wkey, w?.messages)
-  const controls = useControls(user)
+  const controls = useControls(user, wkey)
   // The name its card has, for the bar and the browser's tab while the workspace itself is asked for
   const listed = useQuery(api.workspaces.list, w ? 'skip' : {}) as { key: string; title: string }[] | undefined
   const phone = usePhone()
@@ -150,6 +150,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const display = useQuery(api.displays.mine, { key: displayKey() })
   const machines = useQuery(api.machines.list, allowed.retry ? {} : 'skip') as MachineRow[] | undefined
   const machine = machines?.find((m) => m.id === w?.machine.id)
+  // A screen is not given the machines: the workspace says it there. (Functions from before they said it say nothing of it)
+  const system = machine?.system ?? w?.machine.system ?? null
   // What can be done about a start that failed, from the words of its failure
   const failed = status === 'failed' && w ? failureOf(w, failure) : null
   // One that was stopped before its conversation began can be started again too, and nothing went wrong with it
@@ -472,6 +474,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   }
 
   const rename = (title: string) => giveName(controls.rename, w.key, title, w.title)
+  const about = [app, w.machine.name, ago(w.updatedAt, now)]
   const menu: MenuProps = {
     w,
     path: `/w/${w.key}`,
@@ -500,8 +503,9 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       ),
     faceId: page?.id ?? null,
     display: display ? { id: display.id, lockedTo: display.lockedTo ?? null } : null,
-    system: machine?.system ?? null,
+    system,
     conversation: conversationId,
+    about,
   }
 
   // The bar a page has, with the same things in the same places, and More after them for what is the
@@ -516,7 +520,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       <div className="page-nav-mid">
         <div className="page-nav-titlewrap">
           <Title w={w} allowed={allowed} renaming={renaming} setRenaming={setRenaming} onRename={rename} />
-          <BarMeta parts={[app, w.machine.name, ago(w.updatedAt, now)]} />
+          <BarMeta parts={about} />
         </div>
         <span ref={wholeSaid} className="page-nav-said" role="status">
           {page && (
@@ -636,7 +640,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
               onPutAway={seen.putAway}
               focusDock={focusDock}
               startedHere={w.startedOn !== null && w.startedOn === display?.id}
-              system={machine?.system ?? null}
+              system={system}
               conversationId={conversationId}
               changing={phase === 'changing'}
               unreachable={unreachable}

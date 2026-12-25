@@ -36,14 +36,14 @@ import {
   Mark,
   PagesHeading,
 } from './brand'
-import { ANSWERED_ELSEWHERE, ANSWERED_UNLOCKED, type Call, CallCard, SeenCall, useSeen, useStill } from './call'
+import { ANSWERED_ELSEWHERE, ANSWERED_UNLOCKED, type Call, CallCard, SeenCall, useEndedHere, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { type Asked, useAsk } from './dialog'
 import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { Go } from './go'
 import { Card as GridCard, useKeysBack, usePlaces, useSettled } from './grid'
-import { found, type PageCardRow, pageCards, SORTS, type Sort, stepFrom, type WorkspaceCardRow } from './grid-data'
+import { asLeft, found, type PageCardRow, pageCards, SORTS, type Sort, standsSaidOver, stepFrom, type WorkspaceCardRow } from './grid-data'
 import { composing, DIALOG_OR_MENU, openInSight } from './keys'
 import {
   agentName,
@@ -67,6 +67,7 @@ import { escapeInBar, ownerOf } from './media'
 import { useAway } from './menu'
 import { Mounts, type Opening, takeTyped, typedIn } from './mount'
 import { Bell, copyLink, orWaits, putAwayToasts, Settling, say, sayWithWords } from './notifications'
+import { stopsGoing, useOnWay } from './onway'
 import {
   dismissMessage,
   message,
@@ -199,7 +200,9 @@ export function Grid({
   })
   // How an agent stands is said as it was last heard, as on the owner's Pages, for as long as It cannot be reached
   const heard = heardBy(now)
-  const cards = useMemo(() => pageCards(pages ?? [], workspaces, heard), [pages, workspaces, heard])
+  const ended = useEndedHere()
+  const connected = useConnected()
+  const cards = useMemo(() => asLeft(pageCards(pages ?? [], workspaces, heard), ended, connected), [pages, workspaces, heard, ended, connected])
   // The agent apps that made these pages, offered as a filter when there is more than one
   const agents = useMemo(() => [...new Set(cards.map((c) => c.agent).filter((a): a is string => a !== null))].sort(), [cards])
   // A card names the machine its page came from only where the pages come from more than one: the same name on every card says nothing
@@ -814,7 +817,8 @@ export function PageView({
   // The call its agent made for the workspace that shows this page. A screen and a display locked to
   // the page open it as itself, with no seat over it: the call is said here then, as the card says
   // it, and answered in the workspace. Elsewhere the bar leads to the workspace (OthersNeed)
-  const over = !owner || lockedHere ? ((page as { workspaceCall?: Call | null } | null | undefined)?.workspaceCall ?? null) : null
+  const itself = !owner || lockedHere
+  const over = itself ? ((page as { workspaceCall?: Call | null } | null | undefined)?.workspaceCall ?? null) : null
   // Whether something done here is with the page's agent, or on its way to it, and not yet
   // answered: shown as a line that moves under the bar, which is seen where the few words
   // beside the title are not
@@ -895,6 +899,7 @@ export function PageView({
   // open here on a screen, on a display locked to it, and where its workspace came to show it while it
   // was open, and is pinned and archived with its workspace
   const allowed = { ...allowedFor(owner ? 'owner' : 'screen'), ...(face ? { pin: false, archive: false } : {}) }
+  const about = [agentName(page.agent), page.machine, ago(page.updatedAt, now)]
   const menu: MenuProps = {
     w: {
       title: title ?? page.title,
@@ -922,8 +927,15 @@ export function PageView({
     display: display ? { id: display.id, lockedTo: display.lockedTo } : null,
     system: null,
     conversation: null,
+    about,
   }
-  // On a phone, where the name needs the room, More holds the lock, Copy link and Fullscreen. A display
+  // How the agent of the workspace that shows this page stands, as the card says it. With no seat over
+  // the page to say it, one that broke looked as if all were well. A call is said under the bar, and
+  // on the card in the place of all but a failure
+  const facts = itself ? (page as { workspaceStands?: Omit<Parameters<typeof standsSaidOver>[0], 'machine'> | null }).workspaceStands : null
+  const standsNow = facts ? standsSaidOver({ ...facts, machine: { id: '', name: page.machine } }, heardBy(now)) : null
+  const stands = standsNow && (standsNow.failed || !(over || call)) ? standsNow : null
+  // On a phone, where the name needs the room, More holds the lock, Copy link and Fullscreen, and says what is beside the name elsewhere. A display
   // locked to the page has no More, whose other rows lead away from it, and keeps them in the bar
   const inMore = phone && !lockedHere
   return (
@@ -941,7 +953,7 @@ export function PageView({
             <h1 ref={headed} className="page-title page-nav-title" dir="auto" title={title}>
               {title}
             </h1>
-            <BarMeta parts={[agentName(page.agent), page.machine, ago(page.updatedAt, now)]} />
+            <BarMeta parts={about} />
           </div>
           {/* What became of what was done on the page is said aloud too, to whoever cannot see it change */}
           <span ref={wholeSaid} className="page-nav-said" role="status">
@@ -990,6 +1002,7 @@ export function PageView({
                 slug={page.slug}
                 // Backends from before they said a page's conversation say none of any page, and are taken to have one
                 conversation={!('session' in page) || page.session !== null}
+                stands={stands}
               />
             )}
           </span>
@@ -1847,7 +1860,9 @@ function Working({
   const stop = useMutation(api.artifacts.stop)
   // A stop is It's to keep, and It has it only once It has answered. Until then it is in this
   // tab alone: it is said to be on its way, and not to have been asked
-  const [sending, setSending] = useState(false)
+  // It is not this view's, which the person may leave and come back to meanwhile
+  const stopped = `${artifactId} ${expectedRun}`
+  const sending = useOnWay(stopsGoing).has(stopped)
   // It answers within a moment where it can be reached, and a sentence that came and went with
   // the answer would only flicker: the stop is said to be on its way once it has been for a while
   const [late, setLate] = useState(false)
@@ -1883,18 +1898,18 @@ function Working({
   // not, and cannot be told to stop until it is back. Said as that, and not as work going on.
   const askStop = () => {
     if (sending) return
-    setSending(true)
+    stopsGoing.set(stopped, true)
     const release = holdPending(user)
     stop({ artifactId, expectedRun, ...stopMade(), expectedSession: thisSession() })
       .then(
         (said) => {
-          setSending(false)
+          stopsGoing.delete(stopped)
           // It may answer that nothing was running there to stop any more: that is said, and the stop is offered again, until the bar goes with the run
           setAsked(said.stopping)
           if (!said.stopping) say(NOTHING_TO_STOP)
         },
         (err) => {
-          setSending(false)
+          stopsGoing.delete(stopped)
           say(refusal(err).message, 'error')
         },
       )
@@ -1988,18 +2003,26 @@ function OutOfReach({ saved }: { saved: boolean }) {
  * question asked before that is held here, beside whatever is said: that changes as the agent takes
  * the click or the connection is lost, and the question stays until it is answered.
  */
-export function ActionStatus(of: Omit<Parameters<typeof StatusSaid>[0], 'ask'>) {
+export function ActionStatus({ stands = null, ...of }: Omit<Parameters<typeof useStatusSaid>[0], 'ask'> & { stands?: ReturnType<typeof standsSaidOver> }) {
   const [ask, asking] = useAsk()
+  // Where nothing is to be said of what was done here: how the page's agent stands, where its card says that and nothing else over the page does
+  const said =
+    useStatusSaid({ ...of, ask }) ??
+    (stands && (
+      <span className="status" data-tone={stands.failed ? 'bad' : undefined}>
+        {stands.mark}
+      </span>
+    ))
   return (
     <>
-      <StatusSaid {...of} ask={ask} />
+      {said}
       {asking}
     </>
   )
 }
 
-/** Where the last thing the person did has got to: saved here, accepted, or with the agent. */
-function StatusSaid({
+/** Where the last thing the person did has got to: saved here, accepted, or with the agent. Null where there is nothing to say of it. */
+function useStatusSaid({
   ask,
   artifactId,
   user,

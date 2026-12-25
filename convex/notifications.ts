@@ -13,7 +13,7 @@ import { MOST_OPEN, openCall } from './lib/calls'
 import { counted } from './lib/counted'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
-import { keyOfPage, workspaceOf } from './lib/workspace'
+import { keyOfPage, workspaceByKey, workspaceOf } from './lib/workspace'
 import { button } from './schema'
 import { revisionNow } from './state'
 
@@ -154,18 +154,40 @@ async function broadcastsFor(ctx: QueryCtx, userId: Id<'users'>, display: Doc<'d
 }
 
 /**
- * The workspace a notification about a page is opened in, as its key, or null where the page is
- * opened as itself. A notification leads where what it speaks of is shown: to the workspace that
- * shows the page now, and to the workspace whose own call it told of, which the workspace's seat
- * shows whichever page it shows. A page its workspace has moved on from is opened as itself, as
- * the call of such a page is (`attention.open`).
+ * The workspace a notification is opened in, or null where its page is opened as itself, or where it
+ * has none and tells of no call. A notification leads where what it speaks of is shown: to the
+ * workspace that shows its page now, and to the workspace whose own call it told of (`call`), which
+ * the workspace shows whichever page it shows, and before it has any. A page its workspace has moved
+ * on from is opened as itself, as the call of such a page is (`attention.open`).
  */
-export async function shownIn(ctx: QueryCtx, n: Doc<'notifications'>, page: Doc<'artifacts'>): Promise<string | null> {
+async function shownIn(ctx: QueryCtx, n: Doc<'notifications'>, page: Doc<'artifacts'> | null, call: CallShown | null): Promise<Doc<'workspaces'> | null> {
+  if (!page) return call?.workspace ? workspaceByKey(ctx, n.userId, call.workspace) : null
   if (!page.machineId || !page.session) return null
   const ws = await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id)
   if (!ws || ws.held) return null
-  if (ws.face === page._id) return ws.key
-  return (await openCall(ctx, ws.page))?.notificationId === n._id ? ws.key : null
+  return ws.face === page._id || (await openCall(ctx, ws.page))?.notificationId === n._id ? ws : null
+}
+
+/** Where a notification is opened, as its workspace's key where one shows what it speaks of, and what it is from: the name of the card of that workspace, or else of its page. None for one about no page, which says neither. */
+async function from(
+  ctx: QueryCtx,
+  n: Doc<'notifications'>,
+  page: Doc<'artifacts'> | null,
+  call: CallShown | null,
+): Promise<{ workspace: string | null; name: string | null }> {
+  const ws = await shownIn(ctx, n, page, call)
+  return { workspace: ws?.key ?? null, name: ws?.title ?? page?.title ?? null }
+}
+
+/** Where one notification is opened and what it is from, as a push says them. */
+export async function fromFor(
+  ctx: QueryCtx,
+  n: Doc<'notifications'>,
+  page: Doc<'artifacts'> | null,
+): Promise<{ workspace: string | null; name: string | null }> {
+  // The call it told of is looked for only where nothing else says where it leads
+  const call = page ? null : ((await callsTold(ctx, n.userId, [n], () => false)).get(n._id) ?? null)
+  return from(ctx, n, page, call)
 }
 
 /** Where the call a notification told of is shown: the page that has it under its bar, and the workspace whose seat shows it. */
@@ -251,14 +273,15 @@ export const list = query({
       // page puts away its notices in bounded steps. Until those finish, none offers a
       // button that can answer nothing.
       if (n.artifactId && page === null) continue
+      // Where the call it told of is shown, for one that told of a call: such a call is still open, since what told of it goes with it
+      const call = calls.get(n._id) ?? null
       out.push({
         id: n._id,
         text: n.text,
         slug: page?.slug ?? null,
-        // Where it is opened: the workspace that shows what it speaks of, or else its page
-        workspace: page ? await shownIn(ctx, n, page) : null,
-        // Where the call it told of is shown, for one that told of a call: such a call is still open, since what told of it goes with it
-        call: calls.get(n._id) ?? null,
+        // Where it is opened, which is the workspace that shows what it speaks of, or else its page; and what it is from, by the name its card has
+        ...(await from(ctx, n, page, call)),
+        call,
         sticky: n.sticky,
         buttons: n.buttons ?? [],
         at: n.createdAt,

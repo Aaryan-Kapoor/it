@@ -27,12 +27,13 @@ import {
 } from 'react'
 import { handsOn } from './asked'
 import { IconLink, IconMore, IconPin, PagesHeading } from './brand'
-import { CALL_STILL_MS } from './call'
+import { CALL_STILL_MS, useEndedHere } from './call'
 import { noteStayed, stayKept } from './composer-data'
 import { Glyph } from './glyphs'
 import { opensApart } from './go'
 import {
   arranged,
+  asLeft,
   type Box,
   cardOfWorkspace,
   cardsOf,
@@ -64,7 +65,7 @@ import { agentName, awaySaid, DeletionStatus, deletedSaid, NoneAloud, NoneFound,
 import { openPill, Pill } from './pill'
 import type { MachineRow, ScreenRow } from './start-data'
 import { theirs } from './theirs'
-import { backSaid, giveName, pinnedSaid, sayArchived, useNameField } from './workspace-data'
+import { backSaid, giveName, pinnedSaid, sayArchived, useConnected, useNameField } from './workspace-data'
 import './grid.css'
 
 /**
@@ -332,7 +333,12 @@ export function PagesGrid({
   const [askDelete, asking] = useAskDelete(convex, pages)
 
   const ready = pages !== undefined && list !== undefined
-  const all = useMemo(() => (ready ? cardsOf(pages, list, screens, heard, seen) : []), [ready, pages, list, screens, heard, seen])
+  const ended = useEndedHere()
+  const connected = useConnected()
+  const all = useMemo(
+    () => (ready ? asLeft(cardsOf(pages, list, screens, heard, seen), ended, connected) : []),
+    [ready, pages, list, screens, heard, seen, ended, connected],
+  )
   const there = (key: string | null | undefined) => key == null || !ready || all.some((c) => c.key === key)
   const renamed = there(renaming)
   const menuThere = there(cardMenu?.key)

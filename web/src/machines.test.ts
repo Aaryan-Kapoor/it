@@ -15,6 +15,8 @@ let machines: Record<string, unknown>[]
 const asked: { name: string; args: unknown }[] = []
 /** What the stand-in backend refuses everything with, where it does. */
 let refuses = ''
+/** Whether another machine has the name that is given, as It then refuses it. */
+let taken = false
 /** Where a test has It answer only when it says so: what is asked waits here, each to be answered by itself. */
 let waiting: (() => void)[] | null = null
 /** Whether It is there. */
@@ -25,6 +27,7 @@ vi.mock('convex/react', () => ({
     asked.push({ name: getFunctionName(fn as never), args })
     if (waiting) await new Promise<void>((answer) => waiting!.push(answer))
     if (refuses) throw new ConvexError({ code: 'invalid', message: refuses })
+    if (taken) throw new ConvexError({ code: 'conflict', message: 'Another machine already has that name. Pick another name.', nameTaken: true })
   },
   useQuery: (fn: unknown) => (getFunctionName(fn as never) === 'machines:list' ? machines : undefined),
 }))
@@ -84,6 +87,7 @@ beforeEach(() => {
   vi.spyOn(Date, 'now').mockReturnValue(NOW)
   asked.length = 0
   refuses = ''
+  taken = false
   waiting = null
   machines = [machine()]
 })
@@ -118,6 +122,15 @@ test('a new name It refuses is said to be, beside its field, and not once the fi
   expect(said()).toBeNull()
   await act(async () => buttons(host, 'Rename')[0]!.click())
   expect(said()).toBeNull()
+})
+
+test('a name that another machine has is refused with the name that was typed, and the field stays', async () => {
+  await shown()
+  await act(async () => buttons(host, 'Rename')[0]!.click())
+  taken = true
+  await act(async () => buttons(host, 'Save')[0]!.click())
+  expect(host.querySelector('[role="alert"]')!.textContent).toBe('Another machine is already called the laptop. Pick another name.')
+  expect(host.querySelector('input[aria-label="Machine name"]')).not.toBeNull()
 })
 
 describe('an agent app that has It’s add-on turned off', () => {

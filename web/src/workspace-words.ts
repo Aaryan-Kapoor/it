@@ -39,7 +39,8 @@ export interface Workspace {
   title: string
   harness: string
   via: string | null
-  machine: { id: string; name: string | null }
+  /** Its machine, with the system that runs there where the backend says it. */
+  machine: { id: string; name: string | null; system?: string | null }
   folder: string
   folderPath: string
   mode: string | null
@@ -924,7 +925,8 @@ export function menuFor(
   if (can.lock && w.face && !inView.buttons) top.push('lock')
   const edit: MenuItem[] = []
   if (allowed.rename && !inView.title && !can.page) edit.push('rename')
-  if (allowed.pin && can.pin !== false) edit.push('pin')
+  // Pinned while it is archived it would be under Pinned nowhere: its card under Archived offers no Pin either
+  if (allowed.pin && can.pin !== false && !w.archivedAt) edit.push('pin')
   // One that is archived is brought back from where it was put away, as the list of them on Pages does
   if (allowed.archive) edit.push(can.page ? 'delete' : w.archivedAt ? 'unarchive' : 'archive')
   return edit.length ? [top, edit] : [top]

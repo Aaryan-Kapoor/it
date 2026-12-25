@@ -725,6 +725,24 @@ describe('Put away', () => {
     expect(away()).not.toBeNull()
   })
 
+  test('pressed while It cannot be reached and the window closed, the pill counts the others alone, and the window opened again still says that it waits', async () => {
+    const { PUT_AWAY_WAITS } = await import('./call')
+    await drawn()
+    await opened()
+    online = false
+    await act(async () => away()!.click())
+    await act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    expect(count()!.textContent).toBe('2 need you')
+    await opened()
+    expect([name(), win()!.querySelector('.cw-wait')!.textContent, away()]).toEqual(['Page a', PUT_AWAY_WAITS, null])
+    // Taken, it goes from the calls that are open, and the next takes its place
+    online = true
+    await act(async () => through?.())
+    await nowOpen(THREE().filter((c) => c.id !== 'a'))
+    await arrived(() => name() === 'Page b')
+    expect(asked.filter((a) => a.fn === 'attention:putAway')).toHaveLength(1)
+  })
+
   test('pressed while It cannot be reached, says so in the head and to a screen reader until It is, keeps the call in view, and then says Put away', async () => {
     const { PUT_AWAY_WAITS } = await import('./call')
     await drawn()

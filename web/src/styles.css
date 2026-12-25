@@ -4227,8 +4227,24 @@ iframe.page-frame.is-loaded {
   gap: 2px;
   margin: 0 -6px 0 0;
 }
+/* A long name is cut short, and never when it came */
 .note-foot .notif-item-meta {
   flex: 1;
+  display: flex;
+  min-width: 0;
+  white-space: nowrap;
+}
+.note-name {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.note-from {
+  font-size: var(--t-sm);
+  color: var(--fg-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .note-text {
   overflow-wrap: anywhere;
@@ -4297,6 +4313,12 @@ iframe.page-frame.is-loaded {
   font-weight: 600;
   letter-spacing: -0.01em;
   color: var(--fg);
+}
+/* Where a group holds, close under its name */
+.list-here {
+  margin-top: -8px;
+  font-size: var(--t-sm);
+  color: var(--fg-muted);
 }
 .section-head {
   display: flex;

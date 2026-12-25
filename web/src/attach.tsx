@@ -173,6 +173,8 @@ export interface Draft {
   files: Picked[]
   failed: { text: string; files: Picked[] } | null
   sent?: SentFrom[]
+  /** The names of the files that a reload of the tab let go of, until the person adds something or what they wrote is sent. */
+  lost?: string[]
 }
 /** Something sent from the box above a page: the id it was sent under, when, and the action It made of it, once that is known. */
 export interface SentFrom {
@@ -195,40 +197,46 @@ whenLetGo(() => {
   for (const fn of draftHearers) fn()
 })
 // Through a reload of the tab, the words are kept, the pasted ones that became a file and those that
-// could not be sent among them, and a file of the person's own is not: it would have to be added again
+// could not be sent among them, and a file of the person's own is not: it would have to be added again,
+// and its name is kept so that the person is told so (`lostSaid`)
 /** The most of pasted text kept so, of every draft together, which leaves room for the words that were typed (`MOST` in tab.ts). What is past it goes as a file does. */
 const PASTED_KEPT = 300_000
-/** A draft as it is kept: its name, its words, the last things sent, and its pasted texts and what is beside its box where there are any. */
-type Kept = [key: string, text: string, sent: SentFrom[] | null, pasted?: string[], failed?: [text: string, pasted: string[]] | null]
+/** A draft as it is kept: its name, its words, the last things sent, its pasted texts and what is beside its box where there are any, and the names of the files that are not kept. */
+type Kept = [key: string, text: string, sent: SentFrom[] | null, pasted?: string[], failed?: [text: string, pasted: string[]] | null, lost?: string[]]
 const strings = (x: unknown): string[] => (Array.isArray(x) ? x.filter((t): t is string => typeof t === 'string') : [])
 keptInTab('drafts', {
   now: () => {
     let room = PASTED_KEPT
-    const words = (files: readonly Picked[]) =>
+    const words = (files: readonly Picked[], lost: string[]) =>
       files.flatMap((p) => {
         const text = pasted.get(p.file)
         const size = text === undefined ? 0 : JSON.stringify(text).length
-        if (text === undefined || size > room) return []
+        if (text === undefined || size > room) {
+          lost.push(p.file.name)
+          return []
+        }
         room -= size
         return [text]
       })
     return [...drafts].flatMap(([key, d]): Kept[] => {
-      const kept = words(d.files)
-      const beside = d.failed && words(d.failed.files)
+      const lost = [...(d.lost ?? [])]
+      const kept = words(d.files, lost)
+      const beside = d.failed && words(d.failed.files, lost)
       const failed: Kept[4] = d.failed && beside && (d.failed.text || beside.length) ? [d.failed.text, beside] : null
-      return d.text.trim() || d.sent?.length || kept.length || failed ? [[key, d.text, d.sent ?? null, kept, failed]] : []
+      return d.text.trim() || d.sent?.length || kept.length || failed || lost.length ? [[key, d.text, d.sent ?? null, kept, failed, lost]] : []
     })
   },
   drop: () => drafts.clear(),
   take: (was) => {
     if (!Array.isArray(was)) return
-    for (const [key, text, sent, kept, failed] of was as Partial<Kept>[])
+    for (const [key, text, sent, kept, failed, lost] of was as Partial<Kept>[])
       if (typeof key === 'string' && typeof text === 'string' && !drafts.has(key))
         drafts.set(key, {
           text,
           files: strings(kept).map(pickedPaste),
           failed: Array.isArray(failed) ? { text: String(failed[0]), files: strings(failed[1]).map(pickedPaste) } : null,
           ...(Array.isArray(sent) ? { sent } : {}),
+          ...(strings(lost).length ? { lost: strings(lost) } : {}),
         })
     for (const fn of draftHearers) fn()
   },
@@ -242,8 +250,11 @@ export function dropDrafts(gone: (key: string) => boolean): void {
 }
 /** Changes the draft under a name. */
 export function changeDraft(key: string, change: (d: Draft) => Draft): void {
-  const next = change(draftOf(key))
-  if (!next.text && !next.files.length && !next.failed && !next.sent?.length) drafts.delete(key)
+  const was = draftOf(key)
+  let next = change(was)
+  // Something was added, or the words were sent or taken out: which files went with an earlier load of the tab is past
+  if (next.lost && (next.files.some((p) => !was.files.includes(p)) || (was.text.trim() && !next.text.trim()))) next = { ...next, lost: undefined }
+  if (!next.text && !next.files.length && !next.failed && !next.sent?.length && !next.lost) drafts.delete(key)
   else drafts.set(key, next)
   tabChanged()
   for (const fn of draftHearers) fn()
@@ -264,6 +275,14 @@ export function useDraft(key: string): readonly [Draft, (change: (d: Draft) => D
   const draft = useSyncExternalStore(hearDrafts, () => draftOf(key))
   const change = useCallback((fn: (d: Draft) => Draft) => changeDraft(key, fn), [key])
   return [draft, change] as const
+}
+
+/** The sentence that says which files a reload of the tab let go of, for the box they were in, or nothing where there are none. */
+export function lostSaid(lost: readonly string[] | undefined): string | null {
+  if (!lost?.length) return null
+  const [it, was] = lost.length === 1 ? ['it', 'was'] : ['them', 'were']
+  const names = lost.length === 1 ? lost[0] : lost.length > 3 ? `${lost.length} files` : `${lost.slice(0, -1).join(', ')} and ${lost.at(-1)}`
+  return `${names} ${was} let go of as this tab was reloaded. Attach ${it} again to send ${it}.`
 }
 
 /** Whether a file is text that was pasted, which Edit puts back into the words. */

@@ -25,14 +25,12 @@ import {
   fileName,
   fileType,
   HARNESSES,
-  isWorkspaceId,
   LIMITS,
   MESSAGE,
   type MessageFate,
   QUOTA,
   START,
   START_FAILURES,
-  STARTS_AT_ONCE,
   type StartFailure,
   type StartPayload,
   startChoiceOffered,
@@ -43,7 +41,6 @@ import {
   startPayloadOf,
   startRoute,
   timeBand,
-  type WorkspaceFacts,
   type WorkspaceWaitsOn,
   wakeModeOf,
   workspaceStatus,
@@ -63,6 +60,7 @@ import { agentWord, counted } from './lib/counted'
 import { fail } from './lib/errors'
 import { forgetCounts, rateLimit } from './lib/limits'
 import { log } from './lib/log'
+import { factsOf, milestonesOf, noted } from './lib/stands'
 import { bump } from './lib/tally'
 import { addMessage, faceOf, faceOnBinding, nowOf, pageSlugOf, saidIn, setNow, showOnDisplay, UNBOUND, workspaceByKey, workspaceOf } from './lib/workspace'
 import { RUNS_MOST } from './machines'
@@ -124,90 +122,6 @@ const doingsOf = (now: Doc<'workspaceNow'> | null) => now?.doings ?? (now?.doing
 /** Whether a machine is there to take a start now: it has a connector, which has not said it is stopping and has been heard from lately. */
 const isOn = (m: Doc<'machines'>) => !m.revoked && m.connectorVersion !== undefined && m.offAt === undefined && Date.now() - m.lastSeenAt < ALIVE.onlineMs
 
-/** The conversation a workspace's runs are noted under on its machine: its own, or its id until It knows that. */
-const noted = (ws: Doc<'workspaces'>) => ({ harness: ws.harness, sessionId: ws.conversation ?? ws.key })
-
-/** What a workspace's status is worked out from (`workspaceStatus`). */
-async function factsOf(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machines'> | null, now: Doc<'workspaceNow'> | null): Promise<WorkspaceFacts> {
-  const start = ws.start ? await ctx.db.get(ws.start) : null
-  const at = noted(ws)
-  const live = machine && !machine.revoked ? machine : null
-  const run = live ? (live.runs ?? []).find((r) => r.harness === at.harness && r.sessionId === at.sessionId) : undefined
-  const turn = ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }, true) : null
-  // What its machine last said of not being able to reopen it: the page's bar says the same (`artifacts.list`)
-  const woke = live ? (live.fails ?? []).find((f) => f.harness === at.harness && f.sessionId === at.sessionId) : undefined
-  return {
-    ...(start?.delivery === 'pending' && live ? { ahead: await startsAhead(ctx, live, start) } : {}),
-    start: start ? start.delivery : null,
-    startStopped: start?.route === 'stopped',
-    bound: ws.conversation !== undefined,
-    via: ws.via ?? null,
-    run: run ? { since: run.since, stopping: run.stop === true } : null,
-    turn,
-    ended: ws.ended
-      ? {
-          at: ws.ended.at,
-          outcome: ws.ended.outcome,
-          failure: ws.ended.failure
-            ? (START_FAILURES as readonly string[]).includes(ws.ended.failure)
-              ? (ws.ended.failure as StartFailure)
-              : 'unknown'
-            : null,
-        }
-      : null,
-    stoppedAt: ws.stoppedAt ?? null,
-    machine: {
-      seenAt: machine && machine.connectorVersion !== undefined ? machine.lastSeenAt : null,
-      off: machine?.offAt !== undefined,
-      revoked: !machine || machine.revoked,
-    },
-    // Its agent ran `it`: said something or what it was doing, opened a page, or bound its
-    // conversation itself, once its run had begun. A conversation It chose the id of, as Claude
-    // Code's, is bound before its app begins, which says nothing of its agent
-    heard:
-      now?.firstHeardAt !== undefined ||
-      ws.face !== undefined ||
-      (ws.boundAt !== undefined && (ws.beganAt === undefined || ws.boundAt >= ws.beganAt) && ws.via !== 't3'),
-    woke: woke ? { at: woke.at, why: woke.why } : null,
-  }
-}
-
-/**
- * How many workspaces' starts a machine is running now: the runs it noted that are a workspace's
- * start run (`began`), and not a conversation it reopened. A start that comes while
- * `STARTS_AT_ONCE` of them run waits to be taken until one ends.
- */
-async function startsRunning(ctx: QueryCtx, machine: Doc<'machines'>): Promise<number> {
-  let n = 0
-  for (const r of machine.runs ?? []) {
-    if (!r.run) continue
-    const ws = isWorkspaceId(r.sessionId) ? await workspaceByKey(ctx, machine.userId, r.sessionId) : await workspaceOf(ctx, machine._id, r.harness, r.sessionId)
-    if (ws && ws.machineId === machine._id && ws.run?.name === r.run) n++
-  }
-  return n
-}
-
-/**
- * How many starts stand before one that its machine has yet to take: those the machine is running
- * now, and, where that leaves it room for another, those that were made earlier and wait as well,
- * which it takes first. So as one run ends, the next start alone is about to begin and the rest
- * wait on. Counted no further than what leaves no room.
- */
-async function startsAhead(ctx: QueryCtx, machine: Doc<'machines'>, start: Doc<'actions'>): Promise<number> {
-  let n = await startsRunning(ctx, machine)
-  if (n >= STARTS_AT_ONCE) return n
-  const earlier = ctx.db.query('actions').withIndex('by_harness_made', (q) =>
-    q
-      .eq('machineId', machine._id)
-      .eq('delivery', 'pending')
-      .eq('harness', UNBOUND)
-      .lt('madeAt', start.madeAt ?? start.createdAt),
-  )
-  // What was typed to a workspace that has yet to begin is among them, and one its machine put back is not taken now
-  for await (const x of earlier) if (x.name === START && !x.parkedBy && !x.heldBack && ++n >= STARTS_AT_ONCE) break
-  return n
-}
-
 /**
  * What a workspace waits on the person for (`WorkspaceWaitsOn`): a call its agent made that is
  * open, whatever became of its run, since the call can still be answered; or, with no call open
@@ -268,17 +182,7 @@ async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machi
     pinned: ws.pinned === true,
     // The screen the person chose for it to appear on, which is asked to show its page when its agent opens one
     showOn: ws.showOn ?? null,
-    // The steps of its start, each when it first happened: the person asked (the start was made),
-    // its machine took the start, the start's run began, It learned the conversation, its agent
-    // first said something through It, and how the start's run ended, with the app's exit code
-    milestones: {
-      asked: ws.createdAt,
-      claimed: ws.claimedAt ?? null,
-      began: ws.beganAt ?? null,
-      bound: ws.boundAt ?? null,
-      heard: now?.firstHeardAt ?? null,
-      ended: ws.ended ? { at: ws.ended.at, outcome: ws.ended.outcome, failure: ws.ended.failure ?? null, code: ws.ended.code ?? null } : null,
-    },
+    milestones: milestonesOf(ws, now),
     face: face ? { slug: face.slug, title: face.title, version: face.currentVersion! } : null,
     createdAt: ws.createdAt,
     updatedAt: Math.max(ws.updatedAt, now?.said?.at ?? 0, now?.doing?.at ?? 0, call?.at ?? 0),
@@ -783,6 +687,8 @@ export const get = query({
     for (const m of messages) if (m.actionId && !sent.has(m.actionId)) sent.set(m.actionId, await ctx.db.get(m.actionId))
     return {
       ...(await summary(ctx, ws, machine, LIMITS.workspaceDoings)),
+      // With the system it runs on, by which a command for its terminal is written: a screen is not given the machines, and is shown the same command
+      machine: { id: ws.machineId, name: machine?.name ?? null, system: machine?.system ?? null },
       bound: ws.conversation !== undefined,
       // The agent app's own id for the conversation, as a page gives its conversation's: what resumes it in a terminal
       conversation: ws.conversation ?? null,

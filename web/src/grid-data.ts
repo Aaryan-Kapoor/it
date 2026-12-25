@@ -4,7 +4,7 @@
 // person last opened it, which filter it is in, and the order of the grid, which is fixed when the
 // grid is drawn for a filter, a search or an order so that no card moves under the person's eyes
 // because an agent finished. Everything here is worked out from what the backend gave.
-import { type AttentionCall, isWorkspaceId } from '@it/protocol'
+import { type AttentionCall, isWorkspaceId, type WorkspaceFacts, type WorkspaceFailure, workspaceStatus } from '@it/protocol'
 import { appChoiceName } from './appmark'
 import { agentName } from './lib'
 import { atWorkNow, quietAtWork, type Work } from './pages'
@@ -183,16 +183,7 @@ export function cardOfWorkspace(w: WorkspaceCardRow, face: PageCardRow | null, s
   const state: CardState = call ? 'needs' : atWork(status) && !held ? 'working' : 'rest'
   const doing = doingNow(w)?.text.trim() || null
   const sentence = state === 'needs' ? (call?.sentence ?? null) : state === 'working' && face ? doing : null
-  const mark =
-    status === 'failed'
-      ? failureOf({ ...w, folderPath: w.folderPath ?? '', mode: w.mode ?? null }, failure).mark
-      : sentence
-        ? null
-        : state === 'working'
-          ? 'Working'
-          : held
-            ? HELD[held]
-            : (STILL[status] ?? null)
+  const mark = status !== 'failed' && sentence ? null : state === 'working' ? 'Working' : markOf(w, status, failure, held)
   const key = workspaceCard(w.key)
   // What came of it: its agent's words, the end of its run, and its page as its agent last made or spoke over it
   const came = Math.max(w.said?.at ?? 0, w.milestones?.ended?.at ?? 0, face?.updatedAt ?? 0, face?.saidAt ?? 0)
@@ -222,6 +213,26 @@ export function cardOfWorkspace(w: WorkspaceCardRow, face: PageCardRow | null, s
     workspace: w,
     page: null,
   }
+}
+
+/** The corner's words for a workspace that is not at work, or null where there is nothing to say of how it stands. */
+const markOf = (w: Stands, status: ReturnType<typeof standing>['status'], failure: WorkspaceFailure | null, held: Held | null): string | null =>
+  status === 'failed'
+    ? failureOf({ ...w, failure, folderPath: w.folderPath ?? '', mode: w.mode ?? null }, failure).mark
+    : held
+      ? HELD[held]
+      : (STILL[status] ?? null)
+
+/** What of a workspace says how its agent stands, as its page gives it to a browser that opens the page as itself (`artifacts.get`). */
+export type Stands = Pick<WorkspaceRow, 'harness' | 'via' | 'machine' | 'milestones' | 'folderPath' | 'mode'>
+/**
+ * What the bar over a page says of how the agent of the workspace that shows it stands, in the words
+ * of that workspace's card, and whether it failed. Null while it is at work, which the bar says itself.
+ */
+export function standsSaidOver(w: Stands & { facts: WorkspaceFacts }, now: number): { mark: string; failed: boolean } | null {
+  const { status, failure } = workspaceStatus(w.facts, now)
+  const mark = markOf(w, status, failure, heldBy(w.facts, status, now))
+  return mark === null ? null : { mark, failed: status === 'failed' }
 }
 
 /** The corner's words for a workspace at rest that It has something to say of. */
@@ -264,6 +275,14 @@ export function cardOfPage(p: PageCardRow, screens: readonly ScreenRow[], now: n
     page: p,
   }
 }
+
+/**
+ * The cards as the person left them: one whose call they answered or put away in this tab (`ended`)
+ * asks them no more, though the call is open until It has taken that, and says that it waits for It
+ * where it cannot be reached to.
+ */
+export const asLeft = (cards: GridCard[], ended: { has(id: string): boolean }, connected: boolean): GridCard[] =>
+  cards.map((c) => (c.call && ended.has(c.call.id) ? { ...c, state: 'rest', sentence: null, mark: c.mark ?? (connected ? null : 'Waiting for It') } : c))
 
 /** How long an agent has to open the first page it put up before the page is a card of its own. */
 const TO_OPEN_MS = 10_000
