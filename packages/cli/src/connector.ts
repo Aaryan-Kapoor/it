@@ -904,6 +904,14 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   // It has said, no app is taken to be connected.
   let wantedNow: string[] | null = null
   let found: HarnessStatus[] = []
+  /**
+   * Whether the first look at the agent apps is over. It runs beside the rest, so that a click
+   * for an open conversation does not wait for the slowest app, and until it is over `found` has
+   * only the apps it is through with: one that is not among them is not known to be missing.
+   */
+  let firstLookOver = false
+  /** Whether it is known by now how this app stands: what is not known yet is no reason to give anything back, or to call it failed. */
+  const seenYet = (harness: string) => firstLookOver || found.some((h) => h.id === harness)
   const runtimes = new AddonRuntimes()
   /**
    * What has been said in the log of the add-on an app has loaded, by the app, why and the build:
@@ -5208,7 +5216,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * passed over here.
    */
   async function recoverStarts(): Promise<void> {
-    // Which apps the person has connected is known first, once It has said which they chose
+    // Which apps the person has connected is known first, once they have been looked at and It has said which they chose
+    await firstLooked
+    if (brokenOff()) return
     for (const until = Date.now() + 60_000; wantedNow === null && Date.now() < until && !closing; ) await new Promise((r) => setTimeout(r, 200))
     const written = new Set([...unsettled.values(), ...running.values()].flatMap((r) => (r.click ? [r.click] : [])))
     for (const cut of startsCut) if (cut.click) written.add(cut.click)
@@ -5733,7 +5743,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         }
         // The start of a workspace is no click for a conversation: it is taken and run by itself
         if (click.name === START) {
-          if (click.workspace) startOffered(click)
+          if (!click.workspace) continue
+          // One that runs an app's own command waits until that app has been looked at: taken before, it would be ended as one this machine cannot run
+          const start = startHere(click.payload)
+          if (start && start.via !== 't3' && !seenYet(start.harness)) continue
+          startOffered(click)
           continue
         }
         if (!click.session) continue
@@ -5808,6 +5822,12 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         // Codex's queue would keep it behind the turn that is about to wait for it, and a
         // conversation reopened for it would run beside that turn
         if (toThread !== undefined && !(way === 't3' && typeof thread === 'object' && thread.thread === toThread)) continue
+        // Its app has not been looked at yet, so whether it goes into Codex's queue or is reopened
+        // for is not known: nothing is said of it, and what came after it stays behind it
+        if (!forAddOn && way === undefined && !seenYet(session.harness)) {
+          waitingBehind.add(key)
+          continue
+        }
         // A Codex that has the conversation open, and whose last turn the person interrupted,
         // keeps what its queue is given until their next message there, and no hook of that
         // turn is still to come. Put in the queue, the click would be said to be with the
@@ -5975,6 +5995,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if (!harness || !id) return [400, { error: 'say which harness and session' }]
       // The thread of T3 Code the command says it runs in, where it says one: one that is no thread's id is no claim
       const claimed = url.searchParams.get('thread') ?? ''
+      // Not known yet, which is no answer: told that its app is not connected here, an agent would tell the person so
+      if (!seenYet(harness)) return [503, { error: 'the agent apps are still being looked at' }]
       return [200, await wayFor(harness, id, T3_THREAD_CLAIM.test(claimed) ? claimed : undefined)]
     }
     // What the marks put into a conversation stand for: asked by the conversation's own hook
@@ -6918,6 +6940,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     turningNow.add(harness)
     begunHere.add(harness)
     try {
+      // Never beside the first look, which would see the app half way
+      await firstLooked
+      if (brokenOff()) return
       // Only an asking that It answers it has taken this machine's word for is acted on: one It
       // no longer has, or an It that does not answer so, waits. Nothing else has an asking taken
       // up again until It takes it to have been cut short (`TURN_ON_MS`), so one whose answer did
@@ -6986,28 +7011,43 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       stop.abort()
       stopWith(0)
     })
-  const looking0 = performance.now()
-  let first = await detectAll(stop.signal, say)
-  // One that did not answer just now, as on a computer that is busy starting, is said to stand as It last heard of it
-  if (!stop.signal.aborted && first.some((h) => h.addon === 'no_answer')) {
-    const heard = (await call<{ harnesses?: HarnessStatus[] } | null>('query', api.machines.me).catch(() => null))?.harnesses ?? []
-    first = steadied(
-      heard.map(({ runtime: _, ...h }) => h),
-      first,
-      missed,
-    )
-  }
-  const brokenOff = stop.signal.aborted
-  if (brokenOff) closing = true
-  else {
-    found = first
-    tookSaid(say, 'connector_first_look', looking0)
-    countApps()
-    watch()
-  }
+  /** Whether that first look was broken off by a stop: what it was to be followed by is not done then. */
+  const brokenOff = () => stop.signal.aborted && !firstLookOver
   let lookedAt = Date.now()
   let looking = false
+  const looking0 = performance.now()
+  const firstLooked = (async () => {
+    let first = await detectAll(stop.signal, say, (h) => {
+      // What this one app was waited for with goes on now. One that did not answer stands as It last heard of it, which is asked below
+      if (h.addon === 'no_answer') return
+      found = [...found, h]
+      if (h.id === 'opencode') lookForRefusal()
+      watch()
+      void route()
+    })
+    // One that did not answer just now, as on a computer that is busy starting, is said to stand as It last heard of it
+    if (!stop.signal.aborted && first.some((h) => h.addon === 'no_answer')) {
+      const heard = (await call<{ harnesses?: HarnessStatus[] } | null>('query', api.machines.me).catch(() => null))?.harnesses ?? []
+      first = steadied(
+        heard.map(({ runtime: _, ...h }) => h),
+        first,
+        missed,
+      )
+    }
+    if (stop.signal.aborted) return
+    found = first
+    firstLookOver = true
+    lookedAt = Date.now()
+    tookSaid(say, 'connector_first_look', looking0)
+    countApps()
+    lookForRefusal()
+    watch()
+    void route()
+  })()
   const report = async (look = false) => {
+    // Nothing is told of the apps, and none is looked at a second time, before the first look is
+    // over: a report has the whole list of them, and is what the site takes this machine to be on by
+    if (!firstLookOver) return
     if ((look || Date.now() - lookedAt > 30 * 60_000) && !looking) {
       // One look at a time, and the time of it noted before it starts: a harness that is slow
       // to answer must not have look after look queued up behind it
@@ -7095,8 +7135,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       upgrade?: { state: string; version?: string } | null
       turnOn?: { harness: string; state: string; at?: number }[]
     }) => {
-      if (brokenOff) return
-      if (me.upgrade?.state === 'asked') void upgradeAsked(me.upgrade.version)
+      // An update puts add-ons in as well, which is not done beside the first look
+      if (me.upgrade?.state === 'asked') {
+        const { version } = me.upgrade
+        void firstLooked.then(() => (brokenOff() ? undefined : upgradeAsked(version)))
+      }
       for (const t of me.turnOn ?? []) {
         if (t.state === 'asked' && t.at !== undefined && gaveUp.get(t.harness) === t.at) continue
         if (t.state === 'asked' || (t.state === 'working' && !begunHere.has(t.harness))) void turnOnAsked(t.harness, t.at)
@@ -7163,14 +7206,18 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       wanted = next
       wantedNow = me.wanted
       restoreMarks()
-      // What is watched and what is held follow at once, before anything is installed or taken out
+      // What is watched and what is held follow at once, before anything is installed or taken out,
+      // which is never done beside the first look: it would see an app half way
       watch()
       void route()
-      void reconcile(() => wantedNow ?? me.wanted, say, true)
-        .catch((err) => say(`add-ons: ${why(err)}`))
-        .then(() => report(true))
-        .then(makeWay)
-        .then(lookForRefusal)
+      void firstLooked.then(() => {
+        if (brokenOff()) return
+        return reconcile(() => wantedNow ?? me.wanted, say, true)
+          .catch((err) => say(`add-ons: ${why(err)}`))
+          .then(() => report(true))
+          .then(makeWay)
+          .then(lookForRefusal)
+      })
     },
     (err) => say(`settings: ${why(err)}`),
   )
@@ -7226,14 +7273,18 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   }
   // Asked once before anything is handed out, and then every minute
   let step = performance.now()
-  if (!brokenOff) await fitsNow()
+  await Promise.race([fitsNow(), new Promise<void>((resolve) => stop.signal.addEventListener('abort', () => resolve(), { once: true }))])
   tookSaid(say, 'connector_fits', step)
-  // The first report is not waited for: a backend that is slow to answer it held up every pass
-  // that follows, the handing over of clicks among them, for as long as an asking of it may take
-  step = performance.now()
-  if (!brokenOff) void report().finally(() => tookSaid(say, 'connector_first_report', step))
-  // What the connector before this one handed over and never ran is ended now, one way or the other
-  if (!brokenOff) void recoverStarts().catch(() => say('the starts the connector before this one left could not be looked at (other)'))
+  // Neither the first look nor the report that follows it is waited for: an app or a backend that
+  // is slow to answer held up every pass that follows, the handing over of clicks among them, for
+  // as long as an asking of it may take
+  void firstLooked.then(() => {
+    if (brokenOff()) return
+    step = performance.now()
+    return report().finally(() => tookSaid(say, 'connector_first_report', step))
+  })
+  // What the connector before this one handed over and never ran is ended then, one way or the other
+  void recoverStarts().catch(() => say('the starts the connector before this one left could not be looked at (other)'))
   const tick = setInterval(() => {
     void finishRuns()
     void sendStartEnds()
@@ -7278,7 +7329,6 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       void report()
     } catch {}
   }
-  lookForRefusal()
   const looksRefused = setInterval(lookForRefusal, REFUSED_EVERY_MS)
   // Said this often and no less: the site takes a machine that has been quiet for a few of these to be off
   const alive = setInterval(() => void report(), ALIVE.everyMs)
@@ -7336,6 +7386,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   // started: nothing It runs with nobody watching runs on once It has been stopped. What each
   // was reopened for is given back, and is reopened for again when It next starts.
   closing = true
+  // Whatever stops it, a first look that is still under way is broken off, and its commands with it
+  stop.abort()
   await discovery.stop()
   for (const timer of markTimers) clearTimeout(timer)
   for (const timer of followTimers.values()) clearTimeout(timer)
@@ -7379,6 +7431,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       tellCut().catch(() => {}),
       ...queues.values(),
       ...startsGoing,
+      firstLooked,
     ]),
     new Promise((r) => setTimeout(r, 5000)),
   ])

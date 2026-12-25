@@ -36,6 +36,10 @@ const stand = vi.hoisted(() => ({
   /** How often the machine's agent apps were looked at, each of which runs every app's own command, and what holds a look back where a test says. */
   detecting: 0,
   detectHeld: null as Promise<void> | null,
+  /** The apps a look that is held back is already through with. */
+  through: [] as { id: string; version?: string; addon: string }[],
+  /** How many looks were broken off. */
+  brokenOff: 0,
   /** The folders Claude Code keeps its settings in where It's add-on was put. */
   claudeFolders: [] as string[],
   claudeScans: 0,
@@ -313,8 +317,10 @@ vi.mock('./src/setup', async (original) => {
     older,
     steadied,
     claudeFolders: () => stand.claudeFolders,
-    detectAll: async (brokenOff?: AbortSignal) => {
+    detectAll: async (brokenOff?: AbortSignal, _say?: unknown, through?: (h: unknown) => void) => {
       stand.detecting++
+      brokenOff?.addEventListener('abort', () => stand.brokenOff++, { once: true })
+      for (const h of stand.through) through?.(h)
       if (stand.detectHeld)
         await Promise.race([stand.detectHeld, new Promise<void>((resolve) => brokenOff?.addEventListener('abort', () => resolve(), { once: true }))])
       return stand.found
@@ -549,6 +555,8 @@ async function start(
   // The looks for a newer It are among the last things a connector sets going as it starts, all of them
   // in one go. That it can be told to stop, or has told It of this machine, says nothing of that: it can be
   // told to stop from before its first look at the agent apps, and an add-on's word has it report meanwhile
+  const reports = () => stand.calls.filter((c) => c.name === 'machines:report').length
+  const reported = reports()
   const setGoing = vi.spyOn(globalThis, 'setInterval')
   const running = runConnector((line) => said.push(line), apps.addonsHeardMs ?? 0)
   ran = running
@@ -561,7 +569,10 @@ async function start(
         stand.watching.has('delivery:inboxPage') &&
         stand.watching.has('machines:me') &&
         stopper() !== undefined &&
-        setGoing.mock.calls.some(([, every]) => every === LOOKS_EVERY_MS),
+        setGoing.mock.calls.some(([, every]) => every === LOOKS_EVERY_MS) &&
+        // And has told of this machine, which it does once its first look at the agent apps is over. One whose
+        // first look a test holds back tells nothing until then
+        (stand.detectHeld !== null || reports() > reported),
     )
   } finally {
     setGoing.mockRestore()
@@ -649,6 +660,8 @@ afterEach(async () => {
   stand.answer = null
   stand.detecting = 0
   stand.detectHeld = null
+  stand.through = []
+  stand.brokenOff = 0
   stand.fetched = null
   stand.fetchInstead = null
   stand.fetchHeld = null
@@ -4757,6 +4770,142 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     // The conversation was not working, so Codex started a turn with the click at once
     await takenByTheQueue(1)
     expect((await waitingFor(1))?.clicks).toBeUndefined()
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('while the first look at the agent apps is still under way', () => {
+  const click = (harness: string, n: number) => ({
+    id: `click-${n}`,
+    artifact: `page-${n}`,
+    title: 'A page',
+    name: 'approve',
+    payload: '{}',
+    at: Date.now() - 10_000 + n,
+    attended: true,
+    session: { harness, id: `thread-${n}` },
+  })
+  const offered = (...clicks: Record<string, unknown>[]) => stand.watching.get('delivery:inboxPage')!(clicks)
+  const calls = (name: string) => stand.calls.filter((c) => c.name === name).map((c) => c.args)
+  const claimed = () => calls('delivery:claim').flatMap((c) => c.ids)
+  const CODEX = { id: 'codex', version: '1.0.0', addon: 'connected' }
+  const PI = { id: 'pi', version: '1.0.0', addon: 'connected' }
+  let over: () => void = () => {}
+  /** Starts a connector whose first look is through with these apps and then waits for one that is slow. */
+  const looking = async (through: (typeof CODEX)[], apps: { wanted?: string[]; found?: (typeof CODEX)[] } = {}) => {
+    stand.detectHeld = new Promise((resolve) => (over = resolve))
+    stand.through = through
+    await start('socket', apps)
+    // The passes it makes every second have begun, which the look keeps from nothing: with the first it has It forget the turns told before
+    await until(() => calls('turns:say').length > 0)
+  }
+
+  test('a click for a conversation that is open is handed to it, and the site is told nothing of the apps', async () => {
+    await looking([])
+    expect(await local('/session', { method: 'POST', body: { harness: 'pi', session: 'thread-1' } })).toEqual({ ok: true })
+    offered(click('pi', 1))
+    let given: string[] = []
+    await until(async () => {
+      given = ((await local<{ clicks: { id: string }[] }>('/clicks?harness=pi&session=thread-1'))?.clicks ?? []).map((c) => c.id)
+      return given.length > 0
+    })
+    expect(given).toEqual(['click-1'])
+    expect(stand.detecting).toBe(1)
+    // A report has the whole list of the apps, and an add-on put in would change what the look sees
+    expect(calls('machines:report')).toEqual([])
+    expect(stand.reconciled).toEqual([])
+    over()
+    await until(() => calls('machines:report').length > 0)
+    expect(calls('machines:report')[0].harnesses.map((h: { id: string }) => h.id)).toEqual(['codex', 'pi'])
+    await until(() => stand.reconciled.length > 0)
+  })
+
+  test('a click for Codex’s own queue waits for Codex alone, and one of an app that is not looked at yet is neither handed over nor told of', async () => {
+    await looking([CODEX], { wanted: ['codex', 'claude-code'] })
+    offered({ ...click('claude-code', 2), heldBack: T3_CHECKING }, click('codex', 1))
+    await until(() => stand.codex.length === 1)
+    expect(stand.codex[0]!.args).toContain('--thread=thread-1')
+    stand.codex[0]!.end()
+    await until(() => calls('delivery:handedOff').some((c) => c.id === 'click-1'))
+    await pause(1200)
+    expect(claimed()).toEqual(['click-1'])
+    expect(calls('delivery:holdBack')).toEqual([])
+    expect(calls('machines:report')).toEqual([])
+  })
+
+  test('a click for Codex’s own queue waits while Codex has not been looked at, and goes there once it has', async () => {
+    await looking([PI])
+    offered(click('codex', 1))
+    await pause(1500)
+    expect(stand.codex).toEqual([])
+    expect(claimed()).toEqual([])
+    over()
+    await until(() => stand.codex.length === 1)
+  })
+
+  test('a start of an app that is not looked at yet waits, and is not ended as one this machine cannot run', async () => {
+    const start = {
+      id: 'start-1',
+      artifact: '.wtrip0000000000000000',
+      title: '',
+      name: 'it:start',
+      payload: JSON.stringify({ workspace: 'wtrip0000000000000000', harness: 'codex', folder: os.tmpdir(), prompt: 'Plan a week in Lisbon' }),
+      at: Date.now(),
+      attended: true,
+      session: null,
+      workspace: 'wtrip0000000000000000',
+    }
+    await looking([PI])
+    offered(start)
+    await pause(1500)
+    expect(claimed()).toEqual([])
+    expect(calls('workspaces:ended')).toEqual([])
+    over()
+    await until(() => claimed().includes('start-1'))
+    expect(calls('workspaces:ended').filter((c) => c.failure === 'unsupported')).toEqual([])
+  })
+
+  test('how a conversation is reached is not answered for an app that is not looked at yet', async () => {
+    await looking([CODEX])
+    expect(await local('/route?harness=pi&session=thread-1')).toBeNull()
+    expect(await local('/route?harness=codex&session=thread-1')).toMatchObject({ connected: true })
+    over()
+    await until(async () => (await local<{ connected: boolean }>('/route?harness=pi&session=thread-1'))?.connected === true)
+  })
+
+  test('an add-on that the site asks to have turned on, and an update it asks for, wait until it is over', async () => {
+    stand.fetched = null
+    await looking([], { wanted: ['claude-code'], found: [{ id: 'claude-code', version: '2.1.0', addon: 'disabled' }] })
+    stand.watching.get('machines:me')!({
+      wanted: ['claude-code'],
+      turnOn: [{ harness: 'claude-code', at: Date.now(), state: 'asked' }],
+      upgrade: { state: 'asked', version: '9.9.9' },
+    })
+    await pause(1500)
+    expect(stand.turnedOn).toEqual([])
+    expect(calls('machines:turningOn')).toEqual([])
+    expect(calls('machines:upgrading')).toEqual([])
+    over()
+    await until(() => stand.turnedOn.length > 0 && calls('machines:upgrading').length > 0)
+    expect(stand.turnedOn).toEqual(['claude-code'])
+  })
+
+  test('it is broken off by a stop, and nothing of it is done or told', async () => {
+    await looking([CODEX])
+    await stop?.()
+    stop = null
+    expect(said.filter((line) => /^stop/.test(line))).toEqual(['stopping (SIGTERM)', 'stopped'])
+    expect(stand.brokenOff).toBe(1)
+    expect(calls('machines:report')).toEqual([])
+    expect(stand.reconciled).toEqual([])
+  })
+
+  test('it is broken off as well where the connector ends by itself, as one whose machine was revoked does', async () => {
+    await looking([CODEX])
+    stand.notKnown!(saidGone())
+    expect(await ran).toBe(true)
+    expect(stand.brokenOff).toBe(1)
+    expect(calls('machines:report')).toEqual([])
+    expect(stand.reconciled).toEqual([])
   })
 })
 

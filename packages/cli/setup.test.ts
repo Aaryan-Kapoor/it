@@ -1464,6 +1464,28 @@ describe('an app that does not say whether it has the add-on', () => {
     await detectAll(undefined, say)
     expect(said).toEqual(['timing: look_pi_addon 15000ms'])
   })
+
+  test('keeps no other app waiting: each is told of as soon as the look is through with it', async () => {
+    vi.stubEnv('IT_HARNESSES', 'pi,opencode')
+    const answers = fake.execFile.getMockImplementation()!
+    // Pi's command answers only once the look has told of OpenCode, or never, and the test would end there
+    let told!: () => void
+    const opencode = new Promise<void>((resolve) => (told = resolve))
+    fake.execFile.mockImplementation((...args: unknown[]) => {
+      if ((args[1] as string[]).join(' ').includes('list')) {
+        void opencode.then(() => answers(...args))
+        return { on: () => {}, kill: () => {} }
+      }
+      return answers(...args)
+    })
+    const through: string[] = []
+    const all = await detectAll(undefined, undefined, (h) => {
+      through.push(h.id)
+      if (h.id === 'opencode') told()
+    })
+    expect(through).toEqual(['opencode', 'pi'])
+    expect(all.map((h) => h.id).sort()).toEqual(['opencode', 'pi'])
+  })
 })
 
 describe('the file of rules that lets `it` out of Codex’s sandbox', () => {
