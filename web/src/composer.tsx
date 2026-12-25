@@ -205,11 +205,20 @@ export function Composer({
     setBlocked(null)
   }
 
+  /** Whether Enter or Start was pressed with nothing written, which the shake of the composer says to the eye alone. */
+  const [empty, setEmpty] = useState(false)
+  const written = Boolean(typed)
+  useEffect(() => {
+    if (written) setEmpty(false)
+  }, [written])
   // ---------- starting ----------
   const go = async (open: boolean) => {
     // One start at a time, whichever composer sent the one that is on its way
     if (sending.busy) return
-    if (!typed) return onNope()
+    if (!typed) {
+      setEmpty(true)
+      return onNope()
+    }
     if (tooLong) return
     // With no agent app on any machine there is nothing to choose: the composer says how to connect one, and keeps the words and files
     if (!c.app && !c.machines.some((m) => appChoices(m).some((a) => a.startable))) {
@@ -302,6 +311,7 @@ export function Composer({
       tone: 'wait',
       text: goingFiles ? 'Can’t reach It. The files go when It is back, and the start with them.' : 'Can’t reach It. The start goes when It is back.',
     }
+  else if (empty && !typed) note = { tone: 'wait', text: 'Write what you need first.' }
   else if (filled) note = { tone: 'wait', text: filled }
   else if (c.instead && c.app && c.machine)
     note = { tone: 'wait', text: startsInstead(c.instead, c.app, c.machine.name), act: { label: 'Open Machines', run: () => navigate('/machines') } }

@@ -759,6 +759,15 @@ describe('the model', () => {
     expect(region.textContent).toBe('Effort: High')
   })
 
+  test('Enter with nothing written says so, to the eye and aloud, until something is written', async () => {
+    await shown()
+    await open()
+    await key(area(), 'Enter')
+    expect([host.querySelector('.cp-said')!.textContent, aloud()]).toEqual(['Write what you need first.', 'Write what you need first.'])
+    await type('A dashboard')
+    expect([host.querySelector('.cp-said'), aloud()]).toEqual([null, ''])
+  })
+
   test('a model and an effort chosen go with the start, and are remembered for that app alone', async () => {
     await shown()
     await open()
