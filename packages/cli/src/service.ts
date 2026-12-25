@@ -458,7 +458,10 @@ export function windowsScript(folder: string, launcher: string): string {
     `$action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument ${ps(`--headless cmd.exe /d /c .\\${launcher}`)} -WorkingDirectory ${ps(folder)}`,
     '$trigger = New-ScheduledTaskTrigger -AtLogOn -User $sid',
     '$principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited',
-    '$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)',
+    // Task Scheduler runs a task that says nothing of its priority as background work, which stands still while anything else
+    // keeps the processor busy. 4 is what a program a person starts has. The service sees to it as well (`./priority`), for a
+    // task registered before this was said here
+    '$settings = New-ScheduledTaskSettingsSet -Priority 4 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)',
     "Register-ScheduledTask -TaskPath '\\' -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null",
     // Keep the old registration until the account's new one exists. If migration fails,
     // remove the new registration so two launchers are not left for the next sign-in.
