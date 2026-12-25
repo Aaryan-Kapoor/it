@@ -116,6 +116,7 @@ import {
   toneOf,
   typedSaid,
   typingStartsAgain,
+  typedOver,
   type Workspace,
   waitsForYou,
 } from './workspace-words'
@@ -554,6 +555,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       </div>
       {/* The microphone and the camera, in It's own bar, where nothing on the page can cover them */}
       {page && <MediaBar page={page.id} />}
+              typed={typedOver(conversation, app, { changed: page.answeredAt ?? 0, ended: w.turn?.endedAt ?? 0 }, now)}
       <UpdatedOverPage />
       <OthersNeed mine={(c) => c.workspace === w.key} />
       <div className="page-nav-actions">

@@ -882,6 +882,27 @@ export function typedSaid(conversation: Said[], app: string): string {
   return last.delivery.is === 'uploading' ? 'Sending the files' : deliverySaid(last.delivery, app)
 }
 
+/** How long after it was done something that is settled is said in the bar over a page or a workspace. */
+export const SETTLED_SAID_MS = 10 * 60_000
+/**
+ * The same for the bar over the workspace's page, where the eye finds it once the call that was
+ * answered is gone and the seat is closed: that the agent has it, as the bar says it of what was done
+ * on the page (`has`), until the agent says something, changes the page or ends its turn. Nothing of
+ * what a stop or a failure took, which the seat says, nor of what was asked at the start.
+ */
+export function typedOver(
+  conversation: Said[],
+  app: string,
+  since: { changed: number; ended: number },
+  now: number,
+): { at: number; became: string; has: boolean } | null {
+  const last = conversation.at(-1)
+  const became = typedSaid(conversation, app)
+  if (!last || !became || last.first || last.delivery?.is === 'dropped' || last.delivery?.is === 'never') return null
+  if (last.delivery?.is !== 'with') return { at: last.at, became, has: false }
+  return Math.max(since.changed, since.ended) > last.at || now - last.at > SETTLED_SAID_MS ? null : { at: last.at, became: `${app} has it`, has: true }
+}
+
 /** What a screen may do with a workspace. Only the owner's own browsers type to it, stop it, rename, archive or send it elsewhere. */
 export interface Allowed {
   type: boolean

@@ -97,7 +97,17 @@ import { theirs } from './theirs'
 import { Starters, useTour, Welcome } from './welcome'
 import { NOTHING_TO_STOP, pinnedSaid, useConnected } from './workspace-data'
 import { I, type MenuProps, MoreButton, useNewest } from './workspace-seat'
-import { allowedFor, type Delivery, deliveryOf, deliverySaid, heldDelivery, machineOnline, type Said, SENDING_SAID_MS } from './workspace-words'
+import {
+  allowedFor,
+  type Delivery,
+  deliveryOf,
+  deliverySaid,
+  heldDelivery,
+  machineOnline,
+  type Said,
+  SENDING_SAID_MS,
+  SETTLED_SAID_MS,
+} from './workspace-words'
 
 export interface Card {
   id: string
@@ -2058,6 +2068,7 @@ function useStatusSaid({
   /** The machine the page was made on is no longer one of the person's. */
   machineGone: boolean
   /** Why the page's machine, though it is there, hands nothing to an agent for now. Null where it does. */
+  typed = null,
   machinePaused: string | null
   addonRuntime: { state: string; idle?: boolean; detail: string } | null
   /** How many things done on the page are waiting for its agent, as It counts them: all of them, however long ago they were done. */
@@ -2107,6 +2118,8 @@ function useStatusSaid({
   // said to be on its way until then, as a stop is, once it has been for a moment
   const [retrying, setRetrying] = useState(false)
   const [retryLate, setRetryLate] = useState(false)
+  /** Where what was last typed to the workspace's agent, or answered it, has got to (`typedOver`). */
+  typed?: { at: number; became: string; has: boolean } | null
   useEffect(() => {
     if (!retrying) return setRetryLate(false)
     const timer = setTimeout(() => setRetryLate(true), SENDING_SAID_MS)
@@ -2202,10 +2215,17 @@ function useStatusSaid({
     )
   // What has been settled is said for ten minutes and then no more. What has not, something
   // still waiting for a machine or for an agent, is said for as long as it waits, with what
+  // What was typed or answered in the workspace, where that came after all that was done on the page. Said aloud by the workspace, and not here as well (workspace.tsx)
+  if (typed && !(typed.has && working) && (!last || (last.delivery === 'handed_off' && typed.at > last.at)))
+    return (
+      <span className="status" data-tone={typed.has ? 'ok' : 'wait'} aria-hidden="true">
+        {typed.became}
+      </span>
+    )
   // can be done about it: gone from the bar, it looked done when nothing had come of it.
   // (An agent that is still at work on it is neither: its turn is said for as long as it runs)
   const atWork = turnFor(last, { turn, machineSeenAt, stoppedAt, stoppedSequence }, heard)
-  if (now - last.at > 10 * 60_000 && last.delivery === 'handed_off' && atWork !== 'running')
+  if (now - last.at > SETTLED_SAID_MS && last.delivery === 'handed_off' && atWork !== 'running')
     return working ? <WorkingNow agent={agent} seated={workspace} /> : null
   // The agent was stopped after the last thing done here: said as that, whatever became of it.
   // What was waiting then went with the stop, and the next thing done reopens the conversation.

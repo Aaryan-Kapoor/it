@@ -219,6 +219,22 @@ test('where what was typed has got to is read aloud, with no share of its files,
   expect(typedSaid(answered as never, 'Codex')).toBe('')
 })
 
+test('the bar over a workspace says it too, that its agent has it until the agent speaks, changes the page or ends its turn, and nothing of the first words or of what a stop took', async () => {
+  const { typedOver } = await import('./workspace-words')
+  const over = (delivery: object, more: object = {}, since = { changed: 0, ended: 0 }, now = 2000) =>
+    typedOver([{ id: 'm2', who: 'person', text: 'north', at: 1000, delivery, ...more }] as never, 'Codex', since, now)
+  expect(over({ is: 'with' })).toEqual({ at: 1000, became: 'Codex has it', has: true })
+  expect(over({ is: 'waits', machine: 'studio' })).toEqual({ at: 1000, became: 'Waits until studio is on', has: false })
+  expect([over({ is: 'with' }, {}, { changed: 1500, ended: 0 }), over({ is: 'with' }, {}, { changed: 0, ended: 1500 })]).toEqual([null, null])
+  expect(over({ is: 'with' }, {}, undefined, 1000 + 11 * 60_000)).toBeNull()
+  expect([over({ is: 'with' }, { first: true }), over({ is: 'dropped' }), over({ is: 'never' }), over({ is: 'refused', why: 'No.' })]).toEqual([
+    null,
+    null,
+    null,
+    null,
+  ])
+})
+
 test('that a call was put away is read aloud from its card, which keeps the keyboard as the cross goes, and gives it to what it was drawn in as it goes itself', async () => {
   const { CallCard, CALL_STILL_MS } = await import('./call')
   const { learnTakes } = await import('./lib')
