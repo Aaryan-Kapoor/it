@@ -128,10 +128,11 @@ export function Thumb({ file, label }: { file: Blob; label: string }) {
  * Said by a box to an agent that holds more than a message takes, or, in the composer, more than a
  * start does. Nothing typed or pasted is cut to fit, which would send the start of a pasted log
  * without its end, the error usually among it: the person sees how much is there and shortens it,
- * and it is not sent until then.
+ * and it is not sent until then. Said aloud, it is given no length, which changes with each letter
+ * and would have it all read again.
  */
-export const tooLongSaid = (length: number, of: 'message' | 'start' = 'message'): string =>
-  `This is ${length.toLocaleString('en')} characters, and ${
+export const tooLongSaid = (length: number | null, of: 'message' | 'start' = 'message'): string =>
+  `This is ${length === null ? 'too many' : length.toLocaleString('en')} characters, and ${
     of === 'start'
       ? `what you ask is at most ${LIMITS.startPrompt.toLocaleString('en')}. Shorten it to start.`
       : `a message is at most ${LIMITS.messageText.toLocaleString('en')}. Shorten it to send it.`

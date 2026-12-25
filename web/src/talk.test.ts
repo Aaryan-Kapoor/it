@@ -150,6 +150,9 @@ describe('the box a person types to a page’s agent in', () => {
     await type('And something sweet')
     await enter()
     expect(box()!.value).toBe('')
+    // The bar says aloud what becomes of it, as of anything done on the page, and the box does not say it as well, nor that it went before it has
+    expect([...host.querySelectorAll('.page-talk [role="status"]')].map((r) => r.textContent)).toEqual([''])
+    expect(host.querySelector('.page-nav-said')!.textContent).toBe('Sending…')
     // On its way, a message is said to be, as in a workspace, and is not drawn as one that has not gone
     expect(mine()).toEqual([
       ['Add a soup', 'Sending…'],
@@ -170,6 +173,7 @@ describe('the box a person types to a page’s agent in', () => {
       ['Add a soup', 'Sent'],
       ['And something sweet', 'Sent'],
     ])
+    expect([...host.querySelectorAll('.page-talk [role="status"]')].map((r) => r.textContent)).toEqual([''])
   })
 
   test('one It is not there to take is not put back in the box, and is said to wait until it goes by itself', async () => {
@@ -503,7 +507,7 @@ describe('the box a person types to a page’s agent in', () => {
     expect(box()!.value).toBe(log)
     expect(box()!.maxLength).toBe(-1)
     expect(send().disabled).toBe(true)
-    expect(host.querySelector('.page-talk-form [role="alert"]')?.textContent).toBe(
+    expect(host.querySelector('.page-talk-form .page-talk-long')?.textContent).toBe(
       `This is ${log.length.toLocaleString('en')} characters, and a message is at most 4,000. Shorten it to send it.`,
     )
     await act(async () => void box()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))

@@ -1392,9 +1392,7 @@ function Talk({
   const above = kept
     .filter((m) => !m.refused || m.text !== text)
     .map((m) => ({ id: m.id, who: 'person' as const, text: m.text, at: m.at, delivery: heldDelivery(m, Date.now(), connected) }))
-  // One that has not gone yet, and is not only on its way
-  const waits = above.filter((m) => m.delivery.is !== 'sending').at(-1)
-  const last = sent.at(-1)
+  const turnedDown = above.findLast((m) => m.delivery.is === 'refused')
   const answered = (m: Said) => said !== null && said.at > m.at
   const send = async () => {
     const typed = text.trim()
@@ -1584,16 +1582,9 @@ function Talk({
             <button type="submit" className="page-talk-send" disabled={!text.trim() || tooLong} aria-label="Send" title="Send (enter)">
               <IconSend />
             </button>
-            {waits && <span className="sr-only" role="status">{`${deliverySaid(waits.delivery, agent)}: ${waits.text}`}</span>}
-            {/* That it went is said aloud as well as shown, from a region that is there before it */}
-            <span className="sr-only" role="status">
-              {last && !answered(last) && !kept.length ? `Sent: ${last.text}` : ''}
-            </span>
-            {tooLong && (
-              <span className="page-talk-long" role="alert">
-                {tooLongSaid(text.length)}
-              </span>
-            )}
+            {/* That it is on its way, waits here or went the bar says aloud, as of anything done on the page. What was refused is said here, with why, and what is too long to send */}
+            <Aloud>{tooLong ? tooLongSaid(null) : turnedDown ? `${deliverySaid(turnedDown.delivery, agent)}: ${turnedDown.text}` : ''}</Aloud>
+            {tooLong && <span className="page-talk-long">{tooLongSaid(text.length)}</span>}
             {/* Why words It refused were refused, beside them where they are in the box to be mended. Not in it, they are said above it, with why */}
             {(error || (refused && refused.text === text)) && (
               <span className="error" role="alert">
@@ -1734,7 +1725,7 @@ function Working({
   const notSent = unsent(user, artifactId)
   return (
     <>
-      <span className="working" role="status">
+      <span className="working">
         <span className="working-dot" data-ending={ending || undefined} />
         <span className="working-words">
           {ending ? 'Stopping' : more ? `Working, ${more} more waiting` : 'Working'}

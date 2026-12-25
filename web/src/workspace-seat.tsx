@@ -7,6 +7,7 @@
 import { LIMITS, TAKES } from '@it/protocol'
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Aloud } from './aloud'
 import { AppMark, appChoiceName, appName } from './appmark'
 import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, giveBack, type Picked, tooLongSaid, useAttach, useDraft, useDropped } from './attach'
 import { type Call, CallCard, SeenCall } from './call'
@@ -20,8 +21,8 @@ import {
   type Allowed,
   clockOf,
   deliverySaid,
-  foldedSteps,
   finishedSaid,
+  foldedSteps,
   folderSaid,
   type MenuItem,
   menuFor,
@@ -1020,6 +1021,7 @@ export function TypeBox({
       }}
     >
       {takesFiles && <DropHint shown={dropping} text={`Drop to send with what you type to ${app}`} />}
+      <Aloud>{tooLong ? tooLongSaid(null) : ''}</Aloud>
       {failed && !compact && (
         <div className="ws-box-failed" role="alert">
           <span>Not sent: “{failed.text.trim() || `${failed.files.length} ${failed.files.length === 1 ? 'file' : 'files'}`}”</span>
@@ -1070,11 +1072,7 @@ export function TypeBox({
               </button>
             </p>
           )}
-          {tooLong && (
-            <p className="ws-box-refused" role="alert">
-              {tooLongSaid(text.length)}
-            </p>
-          )}
+          {tooLong && <p className="ws-box-refused">{tooLongSaid(text.length)}</p>}
         </div>
       )}
       {takesFiles && !compact && <AttachButton className="ws-tool" onClick={att.choose} />}
