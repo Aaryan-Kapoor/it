@@ -48,6 +48,9 @@ vi.mock('convex/react', () => ({
   useQuery: (_fn: unknown, args: { since?: number }) => (args.since === undefined ? state : { revision: args.since }),
 }))
 const reported: [string, string | undefined][] = []
+/** What was said over the screen with words of the person's to copy, and those words. */
+const offered: [string, string][] = []
+vi.mock('./notifications', () => ({ say: () => {}, sayWithWords: (text: string, typed: string) => offered.push([text, typed]) }))
 vi.mock('./presence', () => ({ reportPage: (phase: string, mountId?: string) => reported.push([phase, mountId]) }))
 
 /** A wait of the machine's own, whatever clock a test holds: what is posted between a page and the site arrives in such turns. */
@@ -304,6 +307,43 @@ describe('a page published again while it is on the screen', () => {
     await settled()
     expect([doc.asks('it:leaving'), asked('mounts:handsOn')]).toEqual([[], []])
     expect(next.asks('it:arrive')).toMatchObject([{ carry: null }])
+  })
+
+  test('what was typed in it is the person’s to copy where the new version is another’s and may not have it, and nothing is said where the new version has it', async () => {
+    offered.length = 0
+    const show = async (agent: string) => {
+      const { Mounts } = await import('./mount')
+      await act(async () => {
+        root.render(
+          createElement(Mounts, {
+            artifactId: 'page1' as never,
+            title: 'Plan',
+            user: 'alice',
+            version: newest,
+            madeBy: { agent, machine: null, owner: agent },
+          }),
+        )
+        await pause()
+      })
+      await settled()
+    }
+    const typed = { type: 'it:carry', carry: { typed: { fields: [{ name: '#a', at: null, was: '', now: 'Two adults', text: true }] } } }
+    await show('Codex')
+    advance = () => ({ fresh: 'it was published by another' })
+    const first = await documentIn(frames()[0]!, { carry: { v: 3, fields: [['#a', 'value', 'Two adults']] } })
+    await first.send(typed)
+    newest = 2
+    await show('Codex')
+    const second = await documentIn(frames()[1]!, { carry: { v: 3, fields: [['#a', 'value', 'Two adults']] } })
+    await settled()
+    expect([frames().length, offered]).toEqual([1, []])
+    await second.send(typed)
+    handsOn = () => false
+    newest = 3
+    await show('Claude Code')
+    await documentIn(frames()[1]!)
+    await settled()
+    expect(offered).toEqual([['Claude Code published a new version of this page.', 'Two adults']])
   })
 
   test('a document that says it could not take the styles is shown afresh, though its showing was moved on', async () => {

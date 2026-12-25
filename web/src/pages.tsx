@@ -28,6 +28,7 @@ import {
   onItsWayUntil,
   outboxChanges,
   outcomeOf,
+  pagesOpen,
   pendingMessages,
   REFUSED_SAID_MS,
   type Refused,
@@ -448,7 +449,14 @@ function Empty({ owner, notice, children }: { owner: boolean; notice?: ReactNode
  * over: the screen then goes back to the person's pages, and is not left saying that there is
  * no such page, which is for an address that never led anywhere.
  */
-export const wasShown = new Map<string, { id: string; title: string; user: string }>()
+export const wasShown = new Map<string, Shown>()
+interface Shown {
+  id: string
+  title: string
+  user: string
+  /** The name of the workspace that showed it, where one did: the person has seen no other. */
+  workspace?: string
+}
 /** What a page's box to its agent keeps what is typed in it under, in this tab. */
 const talkDraft = (user: string, page: string): string => `page ${user} ${page}`
 /** Lets go of what was typed to the agents of pages that are there no more. The page on the screen is `sayDeleted`'s, which offers its words to be copied. */
@@ -460,17 +468,20 @@ export function dropGoneDrafts(user: string, pages: readonly { id: string }[]): 
 /**
  * A page that was on this screen was deleted while it was: said in a word as the screen goes
  * back to the pages, with what the person had typed in it and to its agent, to copy, where they
- * had typed anything.
+ * had typed anything. What they had sent its agent and It has not taken is among that, since it
+ * is sent to nobody now.
  */
 export function sayDeleted(slug: string): void {
   const was = wasShown.get(slug)
   wasShown.delete(slug)
   if (!was) return
   const key = talkDraft(was.user, was.id)
-  const typed = [typedIn(was.user, was.id), draftOf(key).text.trim()].filter(Boolean).join('\n\n')
+  const unsent = pendingMessages(was.user, was.id)
+  const typed = [typedIn(was.user, was.id), ...unsent.map((m) => m.text), draftOf(key).text.trim()].filter(Boolean).join('\n\n')
+  for (const m of unsent) dismissMessage(was.user, was.id, m.id)
   dropDrafts((k) => k === key)
   if (takenAway.has(was.id)) return
-  sayWithWords(`“${was.title}” was deleted.`, typed)
+  sayWithWords(`${was.workspace ? `The page of “${was.workspace}”` : `“${was.title}”`} was deleted.`, typed)
 }
 /** Another page was brought up here over one that the person had typed in, whose fields are empty when they come back to it: what they typed is there to copy. */
 export function sayBroughtOver(slug: string): void {
@@ -659,6 +670,12 @@ export function PageView({
   useEffect(() => {
     if (page) wasShown.set(slug, { id: page.id, title: page.title, user })
   }, [page, slug, user])
+  const pageId = page?.id
+  useEffect(() => {
+    if (!pageId) return
+    pagesOpen.add(pageId)
+    return () => void pagesOpen.delete(pageId)
+  }, [pageId])
   /** What the page's own script last failed with, and which version of the page that was. */
   const [fault, setFault] = useState<{ of: string; message: string; agentTold: boolean } | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)

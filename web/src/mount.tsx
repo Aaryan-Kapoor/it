@@ -65,6 +65,7 @@ import {
   usedNow,
   whileTheBrowserAsks,
 } from './media'
+import { sayWithWords } from './notifications'
 import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
 import { reportPage } from './presence'
 import type { SeatSpot } from './seat'
@@ -1496,13 +1497,19 @@ export function Mount({
               }
             }
             const carry = await take()
+            // What was typed in the page of one agent is never handed to the page another published in its
+            // place, and is the person's to copy. Read before this document says that its own fields are empty
+            const nothing = (carried: string | null) => carried === null || carried === 'null'
+            const typed = nothing(carry) ? typedIn(user, artifactId) : ''
             await askPage.current?.({ type: 'it:arrive', carry: carry === null ? null : JSON.parse(carry) }, SETTLE_MS)
             // The document in front was in use all the while this one made itself ready. What it
             // carries is asked for once more, at the very last, and this one is put in front in
             // the same breath: its document puts that back as it is seen, and nothing waits on it
             const since = live ? await take() : null
             if (live && since !== null && since !== carry) void askPage.current?.({ type: 'it:arrive', carry: JSON.parse(since) }, SETTLE_AGAIN_MS)
+            const words = live && nothing(carry) && nothing(since) ? takeTyped(user, artifactId) || typed : ''
             if (live) whenSettled.current?.()
+            if (words) sayWithWords(`${maker.current?.agent ?? 'Another agent'} published a new version of this page.`, words)
           })()
       }
     }

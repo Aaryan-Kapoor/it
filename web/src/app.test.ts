@@ -1620,7 +1620,8 @@ describe('the owner, where It has workspaces', () => {
       watched['workspaces:get'] = open({ face: null })
       await again()
       await settle()
-      expect(toast()).toBe('“The board” was deleted.')
+      // By the name the person has seen, which is the workspace's
+      expect(toast()).toBe('The page of “A scoreboard” was deleted.')
       expect(location.pathname).toBe(`/w/${KEY}`)
     })
   })

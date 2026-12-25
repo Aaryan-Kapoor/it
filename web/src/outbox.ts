@@ -164,6 +164,11 @@ function givenUp(e: Entry): void {
   const now = e.operation?.kind === 'message' ? { ...so, messages: so.messages + 1 } : { ...so, clicks: so.clicks + 1 }
   keepGivenUp(e.user, [...counts.filter((c) => c.session !== under), now])
 }
+/** The pages open in this tab. One of them that is deleted offers what was typed to its agent and never sent to be copied (`sayDeleted`), so that is kept until then. */
+export const pagesOpen = new Set<string>()
+/** Whether something typed to a page's agent is refused because the page is there no more, with nothing left of the page to show it refused in. It is given up then, as a click is. */
+const wentWithPage = (e: Entry, err: unknown): boolean =>
+  e.operation?.kind === 'message' && e.operation.workspace === undefined && refusal(err).code === 'not_found' && !pagesOpen.has(e.artifactId)
 /** Lets go of every count of what was given up but the one of the person and pairing named, which is the only one that may still be said. */
 function tidyGivenUp(keep?: { user: string; session: string | null }): void {
   for (const user of givenUpHeld.keys()) if (user !== keep?.user) givenUpHeld.delete(user)
@@ -1784,13 +1789,14 @@ async function sendNow(
           keep = true
           throw err
         }
-        if (kept && operation?.kind === 'message' && settled(err)) {
+        const lost = wentWithPage(entry, err)
+        if (kept && operation?.kind === 'message' && settled(err) && !lost) {
           entry.refused = refusal(err).message
           keep = true
           throw err
         }
         // Refused for good once the page that sent it had gone: nobody was told, so the person is told now
-        if (!stillThere() && settled(err) && !letGo()) givenUp(entry)
+        if ((lost || !stillThere()) && settled(err) && !letGo()) givenUp(entry)
         // Told it came too fast, while the page that sent it is there: it waits its turn and
         // goes as It takes it, however many come before it. The person did click, and the
         // page and the browser between them never keep more waiting than they may
@@ -2070,7 +2076,7 @@ async function replay(convex: ConvexReactClient, user: string, key: string): Pro
     if (!mine()) return 'stop'
     if (settled(err)) {
       note('a saved request was refused for good', refusal(err).code)
-      if (entry.operation?.kind === 'message' || (entry.format !== 2 && refusal(err).code === 'conflict')) {
+      if ((entry.operation?.kind === 'message' && !wentWithPage(entry, err)) || (entry.format !== 2 && refusal(err).code === 'conflict')) {
         put(key, JSON.stringify({ ...entry, refused: refusal(err).message, held: undefined }))
         ended(key, { refused: refusal(err).message }, entry.sending)
       } else {
