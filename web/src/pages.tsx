@@ -848,6 +848,8 @@ export function PageView({
         {unreachable && <NotReached />}
       </main>
     )
+  /** The machine its agent runs on, while that is not there to be handed anything, or to say whether the agent is still at work. */
+  const off = page.machineGone || machineOnline(page, heardBy(now)) ? null : (page.machine ?? 'its machine')
   const talkSaid = workspaceOnly ? `What ${agentName(page.agent) ?? 'your agent'} said` : `Type to ${agentName(page.agent) ?? 'your agent'}`
   // What a card's menu does for the page is done from the page itself too. The page a workspace shows is
   // open here on a screen, on a display locked to it, and where its workspace came to show it while it
@@ -990,8 +992,8 @@ export function PageView({
             user={user}
             artifactId={page.id as Id<'artifacts'>}
             harness={page.agent}
-            atWork={Boolean(page.run) || atWorkNow(work, heardBy(now))}
-            off={page.machineGone || machineOnline(page, heardBy(now)) ? null : (page.machine ?? 'its machine')}
+            atWork={off === null && (Boolean(page.run) || atWorkNow(work, heardBy(now)))}
+            off={off}
             said={page.said ?? null}
             open={talking}
             onOpen={() => setTalking(true)}

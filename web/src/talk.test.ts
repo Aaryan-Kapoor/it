@@ -616,6 +616,11 @@ describe('the box a person types to a page’s agent in', () => {
     await act(async () => opener().click())
     expect(host.querySelector('.page-nav-said')!.textContent).toBe('Waiting for the laptop to come online')
     expect(mine()).toEqual([['No fish, please', 'Waits until the laptop is on']])
+    // Whether the agent It reopened there is still at work is not known then, and it is not said to be busy
+    page = { ...page, run: { identity: 'r1', stopping: false, note: null } }
+    await drawnAgain()
+    expect(host.querySelector('.page-nav-said')!.textContent).toContain('the laptop is not answering')
+    expect(mine()).toEqual([['No fish, please', 'Waits until the laptop is on']])
   })
 
   test('a page a workspace shows is said to have changed, and to have been deleted, by the name its bar has for it, which is the workspace’s', async () => {
