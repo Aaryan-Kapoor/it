@@ -1008,6 +1008,54 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
     60_000,
   )
 
+  for (const ms of [450, 900])
+    test.skipIf(!installed(type))(
+      `a call that takes the place of one just answered is not answered by the presses that follow at once where the computer stands still for ${ms} ms before it is drawn`,
+      async () => {
+        for (let tries = 10; ; tries--) {
+          const page = await drawn('window', '&rule')
+          try {
+            await page.evaluate((ms) => {
+              const w = window as unknown as { drawnAt: number }
+              const shown = () => document.querySelector('.cw-page[data-in] iframe')
+              const first = shown()
+              // As soon as the next is in its place, and before the browser has drawn it
+              const seen = new MutationObserver(() => {
+                if (!shown() || shown() === first) return
+                seen.disconnect()
+                const from = performance.now()
+                while (performance.now() - from < ms);
+                requestAnimationFrame(() => (w.drawnAt = performance.now()))
+              })
+              seen.observe(document.body, { subtree: true, childList: true, attributes: true })
+            }, ms)
+            const at = await middle(page, FRAME.window)
+            await page.mouse.click(at.x, at.y)
+            await page.waitForFunction(() => (window as unknown as { drawnAt?: number }).drawnAt)
+            const now = await middle(page, FRAME.window)
+            await page.mouse.click(now.x, now.y)
+            await page.waitForTimeout(120)
+            await page.mouse.click(now.x, now.y)
+            const since = await page.evaluate(() => performance.now() - (window as unknown as { drawnAt: number }).drawnAt)
+            if (since >= CALL_STILL_MS - 150 && tries > 1) continue
+            expect(since).toBeLessThan(CALL_STILL_MS - 150)
+            await page.waitForTimeout(300)
+            const yes = page.frameLocator(FRAME.window).locator('#yes')
+            expect(await yes.textContent()).toBe('Yes')
+            // Drawn for a moment, it is there to be answered
+            await page.waitForFunction(() => document.querySelector('.cw-shield') === null)
+            await page.mouse.click(now.x, now.y)
+            await page.waitForTimeout(200)
+            expect(await yes.textContent()).toBe('Pressed')
+            return
+          } finally {
+            await page.close()
+          }
+        }
+      },
+      60_000,
+    )
+
   // Only Chromium can be told to hold a finger down
   for (const place of ['window', 'card', 'seat'] as const)
     test.skipIf(!installed(type) || type !== chromium)(

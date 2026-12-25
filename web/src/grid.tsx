@@ -67,6 +67,7 @@ import { openPill, Pill } from './pill'
 import { byFinger } from './pointer'
 import { useKept } from './quietly'
 import type { MachineRow, ScreenRow } from './start-data'
+import { onceDrawnFor } from './still'
 import { theirs } from './theirs'
 import { backSaid, giveName, pinnedSaid, sayArchived, useConnected, useNameField } from './workspace-data'
 import './grid.css'
@@ -237,7 +238,7 @@ export function usePlaces(
   const laid = useMemo(() => (hole < 0 ? shown : [...shown.slice(0, hole), null, ...shown.slice(hole)]), [shown, hole])
 
   const lay = useRef({ laid, hole, for: drawnFor })
-  const settling = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const settling = useRef<() => void>(() => {})
   useLayoutEffect(() => {
     const was = lay.current
     lay.current = { laid, hole, for: drawnFor }
@@ -247,8 +248,8 @@ export function usePlaces(
     const el = grid.current
     if (!el || !laid.some((c, i) => c && place.has(c.key) && place.get(c.key) !== i)) return
     el.dataset.moved = ''
-    clearTimeout(settling.current)
-    settling.current = setTimeout(() => delete el.dataset.moved, CALL_STILL_MS)
+    settling.current()
+    settling.current = onceDrawnFor(CALL_STILL_MS, () => delete el.dataset.moved)
   }, [grid, laid, hole, drawnFor])
   return { laid, keepPlace }
 }

@@ -60,6 +60,7 @@ import { onWay, useOnWay } from './onway'
 import { thisSession } from './outbox'
 import { onUsed, usedSince } from './presence'
 import { coverWhereItWas } from './press'
+import { onceDrawnFor } from './still'
 import { theirs } from './theirs'
 
 export type Call = AttentionCall
@@ -187,20 +188,21 @@ export const hold = (e: { preventDefault(): void }): void => e.preventDefault()
  * is taller, a call that comes above it, the window being made smaller. What the view itself
  * changes, it says in `look`: a change there takes the stillness away before that drawing is
  * painted, and not on the frame after. While it is not still, the view lays a shield of the
- * site's own over it, or has its small page take no press. The box is whatever element `box`
+ * site's own over it. The box is whatever element `box`
  * holds at each look, which may come to be drawn, or be drawn anew, after this began: whichever it
  * is, its size and its holder's are watched from the moment it is there, and one that is no longer
  * held is watched no longer.
  */
 export function useStill(box: RefObject<Element | null>, look: unknown, of: (r: DOMRect) => string = whole): boolean {
   const [still, setStill] = useState(false)
-  const settling = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  /** Calls off the settling that goes on. */
+  const settling = useRef<() => void>(() => {})
   /** Watches the element `box` holds now, where it is not the one watched already. */
   const watch = useRef<() => void>(() => {})
   const unsettle = useCallback(() => {
     setStill(false)
-    clearTimeout(settling.current)
-    settling.current = setTimeout(() => setStill(true), CALL_STILL_MS)
+    settling.current()
+    settling.current = onceDrawnFor(CALL_STILL_MS, () => setStill(true))
   }, [])
   // biome-ignore lint/correctness/useExhaustiveDependencies: begun again each time it is drawn otherwise
   useLayoutEffect(() => unsettle(), [look, unsettle])
@@ -244,7 +246,7 @@ export function useStill(box: RefObject<Element | null>, look: unknown, of: (r: 
       cancelAnimationFrame(frame)
       sized?.disconnect()
       watch.current = () => {}
-      clearTimeout(settling.current)
+      settling.current()
     }
   }, [box, unsettle, of])
   return still

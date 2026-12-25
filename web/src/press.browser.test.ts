@@ -892,6 +892,64 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
       60_000,
     )
 
+  test.skipIf(!here(type))(
+    'does not answer a question that was uncovered just after a mouse was let go of over the page of a call, whose shield it had been held on for long',
+    async () => {
+      for (let tries = 10; ; tries--) {
+        const { tab, press, got } = await come()
+        await tab.evaluate(
+          ([question, call]) => {
+            const site = window as unknown as Site
+            site.draw('view', question)
+            site.draw('over', call)
+          },
+          [QUESTION, PLAYER] as const,
+        )
+        await tab.frameLocator('iframe').locator('button').waitFor()
+        await tab.mouse.move(200, 322)
+        await tab.mouse.down()
+        await tab.waitForTimeout(150)
+        await lower(tab)
+        await tab.waitForTimeout(600)
+        await tab.mouse.up()
+        await tab.evaluate(() => (window as unknown as Site).draw('over', ''))
+        await tab.waitForTimeout(60)
+        await press()
+        if ((await later(tab)) >= CALL_STILL_MS - 100 && tries > 1) continue
+        expect(await got()).toEqual([])
+        expect(await reached(tab)).toBe(0)
+        await rested(tab)
+        await press()
+        expect(await got()).toEqual(['Yes, forget it'])
+        return
+      }
+    },
+    60_000,
+  )
+
+  test.skipIf(!here(type))(
+    'leaves no cover over the page of a call where a mouse that was held on its shield is let go of outside the window',
+    async () => {
+      const { tab, press } = await player()
+      await tab.mouse.move(200, 322)
+      await tab.mouse.down()
+      await lower(tab)
+      await expect.poll(() => tab.locator('.press-cover').count()).toBe(1)
+      // It comes back with no button down, which is all the site hears of it
+      await tab.evaluate(() =>
+        document.body.dispatchEvent(
+          new PointerEvent('pointermove', { bubbles: true, isPrimary: true, pointerType: 'mouse', buttons: 0, clientX: 20, clientY: 20 }),
+        ),
+      )
+      await expect.poll(() => tab.locator('.press-cover').count()).toBe(0)
+      await tab.mouse.up()
+      await tab.waitForTimeout(50)
+      await press()
+      await expect.poll(() => reached(tab)).toBe(1)
+    },
+    60_000,
+  )
+
   for (const [end, name] of [
     ['touchEnd', 'was tapped'],
     ['touchCancel', 'was touched, which became a scroll'],
