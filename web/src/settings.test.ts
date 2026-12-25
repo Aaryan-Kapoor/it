@@ -1045,9 +1045,20 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     expect(pushAsked).toEqual(['on', 'off'])
   })
 
+  test('where It was opened over plain http, both places say why there is no switch for notifications, in the bell’s words', async () => {
+    const { NOT_SECURE } = await import('./push')
+    vi.stubGlobal('isSecureContext', false)
+    await settings()
+    const rows = [...host.querySelectorAll('.switch')].filter((s) => s.textContent!.startsWith('Notifications'))
+    expect(rows.map((s) => [s.tagName, s.textContent, s.querySelector('input')])).toEqual([
+      ['DIV', `Notifications on this display${NOT_SECURE}`, null],
+      ['DIV', `Notifications${NOT_SECURE}`, null],
+    ])
+  })
+
   test('where the browser cannot be notified, that switch is not offered', async () => {
     await settings()
-    expect(switchOf('Notifications on this display')).toBeUndefined()
+    expect(host.textContent).not.toContain('Notifications')
     expect(switchOf('Stay on Pages when something starts')).not.toBeUndefined()
   })
 })

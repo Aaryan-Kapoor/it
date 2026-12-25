@@ -689,6 +689,10 @@ input[role="switch"]:disabled {
   color: var(--fg-muted);
   cursor: pointer;
 }
+/* A line that says why there is no switch on it has nothing to press */
+div.switch {
+  cursor: default;
+}
 /* A switch that is the whole of its row: what it switches at the left, the switch at the right */
 .switch--row {
   flex: 1;
