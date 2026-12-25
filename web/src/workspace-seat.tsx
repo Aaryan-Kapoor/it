@@ -32,6 +32,7 @@ import { ago, api, displayKey, FIND_KEY, headed, type Id, NOT_YET_REVOKED, refus
 import { useMenu } from './menu'
 import { copyAndSay, copyLink, orWaits, say } from './notifications'
 import { SheetHandle } from './pop'
+import { awake } from './start-data'
 import { useNameField } from './workspace-data'
 import {
   type Allowed,
@@ -1441,20 +1442,23 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                 {screens === undefined && <p className="ws-term-note">Looking for your screens…</p>}
                 {screens !== undefined && others.length === 0 && <p className="ws-term-note">You have no other screen. Add one under Displays.</p>}
                 {others.map((d) => {
-                  const awake = d.awakeUntil !== null && d.awakeUntil > serverNow()
+                  const wakes = awake(d, serverNow())
                   const shows = d.shows ?? d.asked
                   const here = shows?.slug === m.w.face?.slug
+                  // One locked to this page shows it, and is refused no asking for it
+                  const barred = d.lockedTo && d.lockedTo.slug !== m.w.face?.slug ? d.lockedTo : null
                   return (
                     <button
                       key={d.id}
                       type="button"
                       role="menuitem"
                       className="ws-scr"
+                      disabled={barred !== null}
                       onClick={() => {
                         done()
                         if (!m.w.face) return
                         void orWaits(showOn({ displayId: d.id as Id<'displays'>, slug: m.w.face.slug })).then(
-                          () => say(awake ? `“${m.w.title}” is on ${d.name}.` : `“${m.w.title}” shows on ${d.name} the next time it wakes.`),
+                          () => say(wakes ? `“${m.w.title}” is on ${d.name}.` : `“${m.w.title}” shows on ${d.name} the next time it wakes.`),
                           (err) =>
                             say(
                               refusal(err).code === 'conflict' ? `${d.name} is locked to another page. Unlock it under Displays.` : refusal(err).message,
@@ -1464,7 +1468,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                       }}
                     >
                       {/* A picture of what the line under the name says */}
-                      <span className="ws-scr-mini" aria-hidden="true" data-kind={d.kind ?? 'computer'} data-awake={awake || undefined}>
+                      <span className="ws-scr-mini" aria-hidden="true" data-kind={d.kind ?? 'computer'} data-awake={wakes || undefined}>
                         {shows && <span className="ws-scr-shows">{shows.title}</span>}
                       </span>
                       <span>
@@ -1472,9 +1476,9 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                         <small>
                           {here
                             ? 'Showing it now'
-                            : d.lockedTo
-                              ? `Locked to “${d.lockedTo.title}”; unlock it under Displays`
-                              : !awake
+                            : barred
+                              ? `Locked to “${barred.title}”; unlock it under Displays`
+                              : !wakes
                                 ? 'Asleep; it shows the next time it wakes'
                                 : d.shows
                                   ? `Showing “${d.shows.title}”`

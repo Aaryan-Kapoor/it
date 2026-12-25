@@ -53,7 +53,7 @@ import { MediaAllowed, MediaBar } from './recording'
 import { useSeat } from './seat'
 import { UpdatedOverPage } from './service'
 import { useSession } from './session'
-import type { MachineRow } from './start-data'
+import { awake, type MachineRow } from './start-data'
 import { used } from './used'
 import {
   type Again,
@@ -1097,7 +1097,7 @@ export function OpensOn({ w }: { w: Workspace }) {
               {I.screen()}
               <span>
                 {d.name}
-                {d.lockedTo ? <small> · locked</small> : d.awakeUntil === null || d.awakeUntil < serverNow() ? <small> · asleep</small> : null}
+                {d.lockedTo ? <small> · locked</small> : awake(d, serverNow()) ? null : <small> · asleep</small>}
               </span>
               <span className="ws-mi-k">{chosen?.id === d.id ? I.check() : null}</span>
             </button>

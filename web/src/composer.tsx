@@ -167,7 +167,7 @@ export function Composer({
   const typed = text.trim()
   // More than a start takes is not cut to fit, and not started until it is shortened (attach.tsx)
   const tooLong = typed.length > LIMITS.startPrompt
-  const chosenScreen = screenChoices(screens).find((s) => s.id === show)
+  const chosenScreen = screenChoices(screens, now).find((s) => s.id === show)
   const shown = chosenScreen?.usable ? chosenScreen : null
   const showId = shown?.id ?? null
 
@@ -566,7 +566,7 @@ export function Composer({
       {menu === 'asks' && <AsksMenu {...menuProps} />}
       {menu === 'machine' && <MachineMenu {...menuProps} />}
       {menu === 'folder' && <FolderMenu {...menuProps} />}
-      {menu === 'show' && <ShowMenu screens={screens} show={showId} onShow={onShow} anchor={menuProps.anchor} onClose={closeMenu} />}
+      {menu === 'show' && <ShowMenu screens={screens} now={now} show={showId} onShow={onShow} anchor={menuProps.anchor} onClose={closeMenu} />}
       {menu === 'plus' && <PlusMenu onFiles={att.choose} anchor={menuProps.anchor} onClose={closeMenu} />}
     </div>
   )
