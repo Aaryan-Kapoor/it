@@ -301,6 +301,9 @@ export const Toasts = () => (
 )
 const Listed = () => <Stack notes={useQuery(api.notifications.list, { key: displayKey() }) as Note[] | undefined} />
 
+/** What was seen by opening this tab's own tray, which puts nothing away: one with buttons, or marked to stay, is there still once the tray is closed. */
+const seenHere = new Set<string>()
+
 function Stack({ notes }: { notes: Note[] | undefined }) {
   const own = useSyncExternalStore(watchSaid, () => said)
   const opened = useOpened()
@@ -312,8 +315,11 @@ function Stack({ notes }: { notes: Note[] | undefined }) {
   const since = useRef<number | null>(null)
   if (notes !== undefined && since.current === null) since.current = notes.reduce((newest, n) => Math.max(newest, n.at), 0)
   const [gone, setGone] = useState<Set<string>>(new Set())
-  // One that tells of the call the person has in front of them is not shown over it, nor once they leave it
-  const waiting = (notes ?? []).filter((n) => since.current !== null && n.at > since.current && !gone.has(n.id) && !n.answer && !shownAt(n, path))
+  // One that tells of the call the person has in front of them is not shown over it, nor once they leave
+  // it. One seen in another tab or on another screen, where it was put away, goes from here with the bell's count of it
+  const waiting = (notes ?? []).filter(
+    (n) => since.current !== null && n.at > since.current && !gone.has(n.id) && !n.answer && (!n.seen || seenHere.has(n.id)) && !shownAt(n, path),
+  )
   const fresh = waiting.slice(0, AT_ONCE)
   const hide = (id: string) => setGone((g) => new Set(g).add(id))
   // Pressed, or put away with its cross or Escape, it has been seen, as in the tray: the bell no
@@ -542,7 +548,10 @@ function BellAndTray({ compact = false }: { compact?: boolean }) {
     .map((n) => n.id)
     .join(',')
   useEffect(() => {
-    if (open && unseenIds) void seen({ key: displayKey(), ids: unseenIds.split(',') as Id<'notifications'>[] }).catch(() => {})
+    if (!open || !unseenIds) return
+    const ids = unseenIds.split(',')
+    for (const id of ids) seenHere.add(id)
+    void seen({ key: displayKey(), ids: ids as Id<'notifications'>[] }).catch(() => {})
   }, [open, unseenIds, seen])
   /**
    * Why what was last put away here is still there, said at the head of the tray for as long as it

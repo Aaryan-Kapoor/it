@@ -230,7 +230,7 @@ test('one about a page that a workspace shows is opened in the workspace, from t
   const { Toasts } = await import('./notifications')
   notes = []
   await act(async () => root.render(createElement(Toasts)))
-  notes = [{ ...note('note-4', 'plan', 'wkey0000aaaaaaaaaaaa'), at: Date.now() + 1000 }]
+  notes = [{ ...note('note-4', 'plan', 'wkey0000aaaaaaaaaaaa'), at: Date.now() + 1000, seen: false }]
   await act(async () => root.render(createElement(Toasts)))
   await act(async () => host.querySelector<HTMLElement>('.toast')!.click())
   expect(location.pathname).toBe('/w/wkey0000aaaaaaaaaaaa')
@@ -504,6 +504,23 @@ describe('a notice over the screen', () => {
     await later(8_100)
     expect(shown()).toEqual([])
     expect(seen()).toHaveLength(3)
+  })
+
+  test('one put away in another tab or on another screen goes from here too, and one seen in this tab’s own tray is there still once that is closed', async () => {
+    const { Bell, Toasts } = await import('./notifications')
+    const both = () => act(async () => root.render(createElement('div', null, createElement(Bell), createElement(Toasts))))
+    await both()
+    notes = [arriving('n2', 2, { sticky: true }), arriving('n1', 1, { sticky: true })]
+    await both()
+    expect(shown()).toEqual(['The words of n2', 'The words of n1'])
+    notes = notes.map((n) => (n.id === 'n2' ? { ...n, seen: true } : n))
+    await both()
+    expect(shown()).toEqual(['The words of n1'])
+    await act(async () => bell().click())
+    notes = notes.map((n) => ({ ...n, seen: true }))
+    await both()
+    await act(async () => bell().click())
+    expect(shown()).toEqual(['The words of n1'])
   })
 
   test('one that goes with the keyboard in it hands it to the cross of the next, never to a button an agent wrote, and the last to the bell', async () => {
