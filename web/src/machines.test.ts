@@ -475,6 +475,14 @@ describe('a switch or a choice of an app, from when it is pressed', () => {
     expect(line()).toContain(says)
   })
 
+  test('an app that did not answer is said to be that, with why, and can be turned off', async () => {
+    machines = [ready({ harnesses: [{ id: 'codex', addon: 'no_answer', detail: 'Codex did not answer.' }], wanted: ['codex'] })]
+    await shown()
+    expect(row('Codex').textContent).toContain('Did not answer')
+    expect(row('Codex').textContent).toContain('Codex did not answer.')
+    expect([switches()[0]!.checked, switches()[0]!.disabled]).toEqual([true, false])
+  })
+
   test('an app that is on and too old can be turned off, and only then has a switch that does nothing', async () => {
     const old = (wanted: string[]) =>
       ready({ harnesses: [{ id: 'codex', version: '0.1.0', addon: 'too_old', detail: 'It needs Codex 0.160.0 or newer, and this one is 0.1.0.' }], wanted })

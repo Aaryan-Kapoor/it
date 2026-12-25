@@ -33,7 +33,7 @@ import type { AddonRuntime } from './addon-runtime'
 import { ADDONS, LICENSE } from './addons.generated'
 import { claudeDefaultFolder } from './claude-open'
 import { CODEX_RULES, CODEX_RULES_REL, codexConfig, codexRulesWarning } from './codex-settings'
-import { harnessEnv, home, inHome, Problem, readJson, rename, VERSION, writePrivate } from './lib'
+import { harnessEnv, home, inHome, Problem, readJson, rename, tookSaid, VERSION, writePrivate } from './lib'
 import { checkHardLinks, keepOriginal, putAbsent, removeOriginal, removeOwnOriginals, restoreAbsent, withoutFileWait } from './preserve'
 import { alone as oneAtATime } from './serve/backend'
 
@@ -42,7 +42,12 @@ import { alone as oneAtATime } from './serve/backend'
  * turned off, which the person may have done on purpose. It is not turned on again but by the
  * person: with Turn back on on the site, or by running `it setup` themselves.
  */
-export type AddonState = 'connected' | 'not_connected' | 'needs_approval' | 'disabled' | 'too_old' | 'unavailable' | 'error'
+/**
+ * How It's add-on stands in an app. `no_answer`: the app did not say when it was asked, as one
+ * does that is slow or hangs. That is not the same as not having the add-on: nothing is put in,
+ * taken out or said to be gone for it.
+ */
+export type AddonState = 'connected' | 'not_connected' | 'needs_approval' | 'disabled' | 'too_old' | 'unavailable' | 'error' | 'no_answer'
 export interface HarnessStatus {
   id: Harness
   version?: string
@@ -114,7 +119,9 @@ const UNSAFE: Ran = {
   err: 'A path on this machine has a character that cannot be passed safely to a command on Windows, so the command was not run and nothing was changed.',
 }
 /** Read-only discovery shares answers, including failures, only until that pass ends. One that is broken off runs no further command. */
-const detection = new AsyncLocalStorage<{ answers: Map<string, Promise<Ran>>; brokenOff?: AbortSignal }>()
+const detection = new AsyncLocalStorage<{ answers: Map<string, Promise<Ran>>; brokenOff?: AbortSignal; say?: (line: string) => void }>()
+/** What an app is asked in a look, in a word for the log, which gets no more of a command than that. */
+const question = (args: string[]) => (args[0] === '--version' ? 'version' : args[0] === 'debug' ? 'settings' : 'addon')
 const BROKEN_OFF: Ran = { ok: false, out: '', err: 'The look at the agent apps was broken off.' }
 /**
  * Runs a harness's own command, outside any agent session this program may itself be inside.
@@ -132,6 +139,7 @@ function run(bin: string, args: string[], timeoutMs = 60_000, env: NodeJS.Proces
   const previous = pass?.answers.get(key)
   if (previous) return previous
   if (pass?.brokenOff?.aborted) return Promise.resolve(BROKEN_OFF)
+  const began = performance.now()
   const result = new Promise<Ran>((resolve) => {
     let killed: ReturnType<typeof setTimeout> | undefined
     const child = execFile(
@@ -150,6 +158,8 @@ function run(bin: string, args: string[], timeoutMs = 60_000, env: NodeJS.Proces
         pass?.brokenOff?.removeEventListener('abort', end)
         // One that ends well when it is told to has still not said all it had to say
         if (pass?.brokenOff?.aborted) return resolve(BROKEN_OFF)
+        // Which app was slow, and at what: one that is cut off has taken all of its fifteen seconds
+        if (pass?.say) tookSaid(pass.say, `look_${bin}_${question(args)}`, began)
         resolve({
           ok: !err,
           out: String(out).trim(),
@@ -280,6 +290,8 @@ function unreadInstallations(id: Harness): string | undefined {
     return `The installation record for ${KNOWN[id].label} could not be read. Restore its addons/${id}.json file from a backup, then run \`it setup\` again. No add-on was changed and the record is kept.`
   return undefined
 }
+/** Whether an app did not answer, and this folder has a note of putting It's add-on into it: it stays among the connected until the app says otherwise. */
+export const mayBeConnected = (h: Pick<HarnessStatus, 'id' | 'addon'>): boolean => h.addon === 'no_answer' && installations(h.id).length > 0
 /** Whether this folder has a note of an add-on that it put into an agent app and has not seen gone. */
 export const holdsAddons = (): boolean => HARNESSES.some((id) => unreadInstallations(id) !== undefined || installations(id).length > 0)
 function keep(id: string, installs: Installation[]): void {
@@ -705,8 +717,11 @@ interface Adapter {
   single?: boolean
   /** For an add-on whose files this program copies in itself: the harness's folder they go into, as things stand now. */
   folder?(): Promise<string>
-  /** Whether our add-on is installed in the harness right now, and switched on. `was` is what this program noted when it installed one there. */
-  installed(at: Place, was?: Installation): Promise<boolean>
+  /**
+   * Whether our add-on is installed in the harness right now, and switched on. Null when the
+   * harness could not be asked. `was` is what this program noted when it installed one there.
+   */
+  installed(at: Place, was?: Installation): Promise<boolean | null>
   /**
    * Whether our add-on is in the harness and the harness has it turned off. Only what the
    * harness says counts: one that could not be asked is not taken to have it off.
@@ -1095,7 +1110,10 @@ const ADAPTERS: Partial<Record<Harness, Adapter>> = {
   'claude-code': {
     profile: ['CLAUDE_CONFIG_DIR'],
     preflight: (at, was) => marketplacePreflight('claude-code', at, was),
-    installed: async (at) => Boolean((await claudeHas(at))?.enabled),
+    async installed(at) {
+      const ours = await claudeHas(at)
+      return ours === null ? null : Boolean(ours?.enabled)
+    },
     // Listed, and said to be off: the person turned it off, or Claude Code's settings no longer name it among the plugins it loads
     off: async (at) => (await claudeHas(at))?.enabled === false,
     async enable(at) {
@@ -1158,7 +1176,10 @@ const ADAPTERS: Partial<Record<Harness, Adapter>> = {
   codex: {
     profile: ['CODEX_HOME'],
     preflight: (at, was) => marketplacePreflight('codex', at, was),
-    installed: async (at) => /^installed, enabled/.test((await codexHas(at)) ?? ''),
+    async installed(at) {
+      const ours = await codexHas(at)
+      return ours === null ? null : /^installed, enabled/.test(ours ?? '')
+    },
     off: async (at) => /^installed, disabled/.test((await codexHas(at)) ?? ''),
     // Codex has no command of its own that only turns a plugin on. Its command for adding one
     // turns it on as it adds it, from the marketplace in this It folder, and keeps the approval
@@ -1439,9 +1460,12 @@ export const CODEX_APPROVE =
 /** What is said beside it where T3 Code is on this machine, so that nobody looks there for a review that never comes. */
 export const CODEX_IN_T3 = 'In T3 Code, Codex never asks this, and nothing needs approving there: what you do on a page reaches its threads through T3 Code.'
 
+/** An app whose word on where it keeps its settings was waited for in vain: whether it has It's add-on is then not known either. */
+class NoAnswer extends Error {}
 /** OpenCode's own settings folder, as OpenCode itself reports it. */
 async function opencodeConfig(): Promise<string> {
   const r = await run('opencode', ['debug', 'paths'], 15_000)
+  if (r.failed === 'timeout') throw new NoAnswer('OpenCode did not say in time where it keeps its settings')
   const line = r.ok ? r.out.split('\n').find((l) => /^config\s/.test(l)) : undefined
   const said = line?.replace(/^config\s+/, '').trim()
   return said && path.isAbsolute(said) ? said : path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), '.config'), 'opencode')
@@ -1457,8 +1481,8 @@ interface Copied {
   main: string
   /** Folders that are the add-on's alone. One is taken away only when nothing is left in it; the harness's own folders never are. */
   own: readonly string[]
-  /** The harness's own word on whether the add-on is switched on, where it has one. */
-  on?(at: Place): Promise<boolean>
+  /** The harness's own word on whether the add-on is switched on, where it has one. Null when it could not be asked. */
+  on?(at: Place): Promise<boolean | null>
   /** The harness's own word that it has the add-on and has it switched off, where it has one. */
   off?(at: Place): Promise<boolean>
   /** The harness's own command for switching it on again. */
@@ -1755,7 +1779,7 @@ Object.assign(ADAPTERS, {
     profile: ['PI_CODING_AGENT_DIR'],
     async installed(at) {
       const r = await run('pi', ['list'], 60_000, envAt(this.profile, at))
-      return r.ok && piListed(r.out) && !piOff(r.out, at)
+      return r.ok ? piListed(r.out) && !piOff(r.out, at) : null
     },
     // Pi has no command that turns a package's extension on or off: `pi config` does it, in a
     // terminal, by a filter in Pi's settings, and the package is then listed as filtered
@@ -1807,7 +1831,7 @@ Object.assign(ADAPTERS, {
     },
     async installed(at) {
       const ours = await openclawHas(at)
-      return ours?.enabled === true && ours.status !== 'error'
+      return ours === null ? null : ours?.enabled === true && ours.status !== 'error'
     },
     off: async (at) => (await openclawHas(at))?.enabled === false,
     async enable(at) {
@@ -1850,7 +1874,8 @@ Object.assign(ADAPTERS, {
     main: `plugins/${PLUGIN}/__init__.py`,
     own: [`plugins/${PLUGIN}`, 'skills/it'],
     async on(at) {
-      return (await hermesStatus(envAt(this.profile, at))) === 'enabled'
+      const status = await hermesStatus(envAt(this.profile, at))
+      return status === null ? null : status === 'enabled'
     },
     // Listed with any other word than enabled: Hermes loads it only once it is enabled
     async off(at) {
@@ -1985,7 +2010,8 @@ export const whyHeldBack = (id: string): string | undefined => ((HARNESSES as re
 /** Which add-ons this build carries and offers. */
 export const supported = (id: string): id is Harness => id in ADAPTERS && id in ADDONS && !heldBack(id as Harness)
 
-async function versionOf(id: Harness): Promise<string | undefined> {
+/** The version an app says it is. Undefined where it is not there, and null where it is and did not say in time. */
+async function versionOf(id: Harness): Promise<string | undefined | null> {
   // Codex makes its own folder the moment it is run, even to say its version. Asked on a
   // machine whose person does not use Codex (it is installed for everyone, say), that left a
   // `~/.codex` in their home. Where they have none, it is asked with a folder of its own that
@@ -2000,7 +2026,7 @@ async function versionOf(id: Harness): Promise<string | undefined> {
   }
   try {
     const r = await run(KNOWN[id].bin, ['--version'], 15_000, env)
-    if (!r.ok) return undefined
+    if (!r.ok) return r.failed === 'timeout' ? null : undefined
     return semver(r.out)?.join('.') ?? r.out.split('\n')[0]!.slice(0, 40)
   } finally {
     if (scratch) rmSync(scratch, { recursive: true, force: true })
@@ -2140,10 +2166,18 @@ interface Seen {
   /** That folder, when it is another than this one. */
   other: Other | null
 }
+/** How an app stands that did not say whether it has It's add-on. */
+const noAnswer = (id: Harness, version?: string): HarnessStatus => ({
+  id,
+  ...(version ? { version } : {}),
+  addon: 'no_answer',
+  detail: `${KNOWN[id].label} did not answer when It asked about its add-on, so whether it is connected is not known just now. Nothing was changed.`,
+})
 async function look(id: Harness): Promise<Seen | HarnessStatus | null> {
   const unread = unreadInstallations(id)
   if (unread) return { id, addon: 'error', detail: unread }
   const version = await versionOf(id)
+  if (version === null) return noAnswer(id)
   if (!version) return null
   found[id] = version
   const adapter = ADAPTERS[id]
@@ -2158,7 +2192,11 @@ async function look(id: Harness): Promise<Seen | HarnessStatus | null> {
       addon: 'too_old',
       detail: `It needs ${KNOWN[id].label} ${min} or newer, and this one is ${version}. Update ${KNOWN[id].label}, then run \`it setup\` again.`,
     }
-  const at = await whereNow(adapter)
+  const at = await whereNow(adapter).catch((err) => {
+    if (err instanceof NoAnswer) return null
+    throw err
+  })
+  if (!at) return noAnswer(id, version)
   const all = installations(id)
   let was = all.find((i) => samePlace(placed(i) ?? at, at))
   // Connected in one folder only, and that folder is another than this one
@@ -2194,7 +2232,9 @@ async function look(id: Harness): Promise<Seen | HarnessStatus | null> {
       },
     }
   if (other) return { ...seen, status: { id, version, addon: 'not_connected' } }
-  if (!(await adapter.installed(at, was))) {
+  const installed = await adapter.installed(at, was)
+  if (installed === null) return { ...seen, status: noAnswer(id, version) }
+  if (!installed) {
     // Turned off in the app, where this folder has the add-on on record there and not half put
     // in. One that is half put in is put in again whole, as asked. One with no record here is
     // not shown to be this folder's, and is not turned on either: it is put in again, which
@@ -2234,16 +2274,35 @@ const statusOf = async (id: Harness): Promise<HarnessStatus | null> => {
 
 /**
  * Every harness found on this machine, and whether It is connected to it. Once `brokenOff` says
- * so, the commands that run are ended, no other is run, and what it gives says nothing.
+ * so, the commands that run are ended, no other is run, and what it gives says nothing. `say` is
+ * told of each question that took an app long.
  */
-export async function detectAll(brokenOff?: AbortSignal): Promise<HarnessStatus[]> {
+export async function detectAll(brokenOff?: AbortSignal, say?: (line: string) => void): Promise<HarnessStatus[]> {
   // IT_HARNESSES limits which harnesses are looked for at all: for tests, and for a machine
   // where one of them should be left entirely alone
   const only = process.env.IT_HARNESSES?.split(',').map((x) => x.trim())
-  const found = await detection.run({ answers: new Map(), brokenOff }, () =>
+  const found = await detection.run({ answers: new Map(), brokenOff, say }, () =>
     Promise.all(HARNESSES.filter((id) => !only || only.includes(id)).map((id) => statusOf(id).catch(() => null))),
   )
   return found.filter((s): s is HarnessStatus => s !== null)
+}
+
+/**
+ * What a look gives, where an app that did not answer once goes on standing as it did before
+ * (`before`): a computer that is busy at that moment is no news of the app, and the site would
+ * have it change to and fro. Not answering twice in a row, it is said not to have. `missed` holds
+ * the apps that did not answer at the last look, and is brought up to date.
+ */
+export function steadied(before: readonly HarnessStatus[], now: readonly HarnessStatus[], missed: Set<string>): HarnessStatus[] {
+  return now.map((h) => {
+    if (h.addon !== 'no_answer') {
+      missed.delete(h.id)
+      return h
+    }
+    const again = missed.has(h.id)
+    missed.add(h.id)
+    return again ? h : (before.find((was) => was.id === h.id) ?? h)
+  })
 }
 
 /** When this program started: what was installed after that was installed by another copy of it. */
@@ -2261,6 +2320,8 @@ export const newerProgramSeen = (): boolean => newer
  *    inside the harness. That is theirs to decide, and is not undone, by a newer version either.
  *  - connected at another version that was installed after this program started: a newer copy of
  *    the program put it there, and this one leaves it alone
+ *  - noted as installed by this program, and the app could not say whether it is still there:
+ *    left as it is, since what is not known to be gone is not put in again
  *  - anything else: installed
  */
 export async function whatToDo(
@@ -2274,7 +2335,7 @@ export async function whatToDo(
   /** The version of It that installed it, where that was written down, and this program's own. */
   installedBy?: string,
   version = VERSION,
-): Promise<'nothing' | 'leave switched off' | 'install' | 'leave to the newer program'> {
+): Promise<'nothing' | 'leave switched off' | 'install' | 'leave to the newer program' | 'leave unasked'> {
   // Turned off in the app: theirs to decide whatever this program carries, since putting it in
   // again turns it on in some apps (Codex, OpenClaw and Hermes) and in others leaves it off
   if (addon === 'disabled') return 'leave switched off'
@@ -2288,7 +2349,11 @@ export async function whatToDo(
   const byNewer = installedBy !== undefined && installedBy !== version ? newerVersion(installedBy, version) : installedAt > startedAt
   if (addon !== 'not_connected' && stamp !== carried && stamp !== undefined && stamp !== 'installing' && byNewer) return 'leave to the newer program'
   if (addon !== 'not_connected') return stamp === carried ? 'nothing' : 'install'
-  if (stamp && stamp !== 'installing' && (await present()) === true) return 'leave switched off'
+  if (stamp && stamp !== 'installing') {
+    const there = await present()
+    if (there === true) return 'leave switched off'
+    if (there === null) return 'leave unasked'
+  }
   return 'install'
 }
 
@@ -2311,8 +2376,20 @@ export async function connect(
   const label = KNOWN[id].label
   const seen = await look(id)
   if (!seen) return { id, addon: 'error', detail: `${label} was not found on this machine.` }
-  if (!('status' in seen)) return seen
+  /** Left as it is where the app did not say how its add-on stands. */
+  const unasked = (status: HarnessStatus): HarnessStatus => {
+    say(forLog ? `${label}: it did not answer when asked about its add-on, which was left as it is (no_answer)` : `${label}: ${status.detail}`)
+    return status
+  }
+  if (!('status' in seen)) return seen.addon === 'no_answer' ? unasked(seen) : seen
   const { status: before, adapter, at, other } = seen
+  if (before.addon === 'no_answer') {
+    // A person who runs setup is told what to look at, where the app has a check for that. Nothing is changed by it
+    const refused = forLog ? undefined : await adapter.preflight?.(at, seen.was)
+    if (!refused) return unasked(before)
+    told({ id, did: 'failed', detail: refused })
+    return { id, version: before.version, addon: 'error', detail: refused }
+  }
   let { all, was } = seen
   if (adapter.single) {
     // Confirmed absence needs no folder comparison. Keep unknown places and failed
@@ -2414,6 +2491,7 @@ export async function connect(
     }
     return before
   }
+  if (doing === 'leave unasked') return unasked(noAnswer(id, before.version))
   if (doing === 'leave to the newer program') {
     newer = true
     return before
@@ -2726,6 +2804,12 @@ async function turnOnNow(id: Harness): Promise<TurnedOn> {
   if (!seen) return { ok: false, why: `${label} was not found on that machine, so nothing was changed.`, code: 'not_found' }
   const status = 'status' in seen ? seen.status : seen
   if (status.addon === 'connected' || status.addon === 'needs_approval') return { ok: true }
+  if (status.addon === 'no_answer')
+    return {
+      ok: false,
+      why: `${label} did not answer on that machine when It asked about its add-on, so nothing was changed. Try again in a moment.`,
+      code: 'no_answer',
+    }
   if (status.addon !== 'disabled' || !('status' in seen))
     return { ok: false, why: `${label} does not have It’s add-on turned off on that machine, so nothing was changed.`, code: 'not_disabled' }
   const command = ENABLE_COMMAND[id]
@@ -2787,8 +2871,8 @@ export function refresh(say: (line: string) => void, forLog = false): Promise<Ad
         // What is on record could not be gone by, as where the record itself cannot be read: the
         // add-on was not brought up to date, and that is said. It is not an app whose add-on was
         // taken out or turned off, which is left as it is and has nothing said of it
-        if (now?.addon === 'error' && !repairable) {
-          told({ id, did: 'failed', detail: forLog ? (unread ? 'record_unread' : 'error') : now.detail })
+        if ((now?.addon === 'error' || now?.addon === 'no_answer') && !repairable) {
+          told({ id, did: 'failed', detail: forLog ? (unread ? 'record_unread' : now.addon) : now.detail })
           say(
             forLog
               ? `${KNOWN[id].label}: ${unread ? 'its installation record could not be read, so the add-on and record were kept' : 'its add-on could not be brought up to date'}`

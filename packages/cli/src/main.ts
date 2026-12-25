@@ -188,6 +188,7 @@ import {
   holdsAddons,
   KNOWN,
   type LoadedStatus,
+  mayBeConnected,
   reconcile,
   refresh,
   shim,
@@ -343,6 +344,7 @@ function appsSaid(found: LoadedStatus[], advise = true, withCodex = true, codexR
     if (inApp(h)) return h.runtime ? `${app}: ${h.runtime.detail}` : `${app}'s add-on is installed. Its loaded code has not been verified.`
     if (h.addon === 'needs_approval') return `${app} is connected, and one thing is left for you to do: ${h.detail}`
     if (h.addon === 'disabled') return h.detail ?? `${app} has It’s add-on turned off.`
+    if (h.addon === 'no_answer') return h.detail ?? `${app} did not answer, so whether it is connected is not known.`
     return `${app} is not connected${h.detail && h.addon !== 'not_connected' ? `: ${h.detail}` : '.'}`
   })
   // Said each time it is asked for as long as it is so: the first thing a Codex user would otherwise learn of it is a page that never appears
@@ -2517,7 +2519,7 @@ async function settingUpLed(a: Args, begunAlready = false) {
         found.map((h) => ({
           value: h.id,
           label: `${KNOWN[h.id].label}${h.version ? ` ${h.version}` : ''}`,
-          on: before === null || before.includes(h.id) || h.addon === 'connected' || h.addon === 'needs_approval',
+          on: before === null || before.includes(h.id) || h.addon === 'connected' || h.addon === 'needs_approval' || mayBeConnected(h),
           no: !supported(h.id) ? 'not available yet' : h.addon === 'too_old' ? `too old: It needs ${KNOWN[h.id].min} or newer` : undefined,
         })),
       )
@@ -2543,6 +2545,11 @@ async function settingUpLed(a: Args, begunAlready = false) {
       // Why, as the connecting itself said it: looked at afresh, an app that could not be connected only says that it is not
       const said = kept.findLast((line) => line.startsWith(`${KNOWN[h.id].label}: `))?.slice(KNOWN[h.id].label.length + 2)
       const why = h.detail ?? said
+      // One that did not answer is not said to be unconnected: it may have the add-on
+      if (h.addon === 'no_answer' && h.detail) {
+        left.push(h.detail)
+        continue
+      }
       left.push(`${KNOWN[h.id].label} could not be connected${why ? `: ${why.replace(/\.$/, '')}.` : '.'}`)
     }
     // What `--only` and `--without` left as it was, and an app that `--without` took out, said as what it means for the person
@@ -2771,7 +2778,7 @@ async function joinedInstead(a: Args): Promise<boolean> {
  */
 async function keptConnected(found: readonly HarnessStatus[], named: readonly Harness[]): Promise<Harness[]> {
   const chosen = (await call<{ wanted?: string[] } | null>('query', api.machines.me))?.wanted ?? []
-  const here = found.filter((h) => h.addon === 'connected' || h.addon === 'needs_approval' || h.addon === 'disabled').map((h) => h.id)
+  const here = found.filter((h) => h.addon === 'connected' || h.addon === 'needs_approval' || h.addon === 'disabled' || mayBeConnected(h)).map((h) => h.id)
   return [...new Set([...here, ...chosen])].filter((id): id is Harness => (HARNESSES as readonly string[]).includes(id) && !named.includes(id as Harness))
 }
 
@@ -2926,7 +2933,7 @@ async function settingUp(a: Args, joined: boolean) {
       // Nobody is here to be asked. What the person chose before stays chosen, and what is
       // connected stays connected: It is asked first, so that nothing is changed where it cannot be
       const chosen = (await call<{ wanted?: string[] } | null>('query', api.machines.me))?.wanted ?? []
-      const connected = found.filter((h) => h.addon === 'connected' || h.addon === 'needs_approval').map((h) => h.id)
+      const connected = found.filter((h) => h.addon === 'connected' || h.addon === 'needs_approval' || mayBeConnected(h)).map((h) => h.id)
       wanted = [...new Set([...chosen, ...connected])].filter((id): id is Harness => (HARNESSES as readonly string[]).includes(id))
       const left = usable.filter((h) => !wanted.includes(h.id))
       if (left.length) {

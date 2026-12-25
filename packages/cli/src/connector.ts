@@ -95,7 +95,7 @@ import { claudeFolder, profileEnvironment, profileOf, readProfile } from './prof
 import { addonMarks, conversationFolder, conversationProfile, forgetAddonMark, noteConversation, publishedWithoutAddon } from './publish'
 import { alone, lockHeld } from './serve/backend'
 import * as service from './service'
-import { claudeFolders, codexHooksPending, detectAll, type HarnessStatus, KNOWN, newerProgramSeen, reconcile, turnBackOn } from './setup'
+import { claudeFolders, codexHooksPending, detectAll, type HarnessStatus, KNOWN, newerProgramSeen, reconcile, steadied, turnBackOn } from './setup'
 import {
   CLAUDE_MODELS,
   claudeSessionFor,
@@ -6523,7 +6523,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       record('app.seen', {
         agent: agentOf(h.id),
         // A published field, whose words do not change here: an add-on the app has turned off is counted as it was before It told the two apart
-        addon: h.addon === 'disabled' ? 'not_connected' : h.addon,
+        // And one that did not answer as one that could not be looked at
+        addon: h.addon === 'disabled' ? 'not_connected' : h.addon === 'no_answer' ? 'error' : h.addon,
         version: /^\d{1,4}\.\d{1,4}\.\d{1,4}/.exec(h.version ?? '')?.[0] ?? 'unknown',
         wake: wakesOn(process.platform, true) && wakesNow.has(h.id),
       })
@@ -6899,6 +6900,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       )
     }
   }
+  /** The apps that did not answer at the last look. */
+  const missed = new Set<string>()
+  /** The machine looked at again, with an app that did not answer this once left as it was. */
+  const looked = async () => steadied(found, await detectAll(undefined, say), missed)
   // Turning an add-on back on, as the person asked on the site: with the app's own command,
   // for an app the person connected here whose add-on this machine finds turned off, and with
   // nothing from the site but which app. What became of it goes back to the site in a sentence.
@@ -6954,7 +6959,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       say(answer.ok ? `${label}: It’s add-on was turned back on, as asked on the site` : `${label}: turn_on_failed: ${answer.code}`)
       // Looked at afresh, so that the site has the app as it is now before it is told this is over
       if (!closing) {
-        found = await detectAll()
+        found = await looked()
         watch()
         sayOff()
         await report()
@@ -6985,7 +6990,16 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       stopWith(0)
     })
   const looking0 = performance.now()
-  const first = await detectAll(stop.signal)
+  let first = await detectAll(stop.signal, say)
+  // One that did not answer just now, as on a computer that is busy starting, is said to stand as It last heard of it
+  if (!stop.signal.aborted && first.some((h) => h.addon === 'no_answer')) {
+    const heard = (await call<{ harnesses?: HarnessStatus[] } | null>('query', api.machines.me).catch(() => null))?.harnesses ?? []
+    first = steadied(
+      heard.map(({ runtime: _, ...h }) => h),
+      first,
+      missed,
+    )
+  }
   const brokenOff = stop.signal.aborted
   if (brokenOff) closing = true
   else {
@@ -7009,7 +7023,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         // Not once this machine has left: what `it logout` took out stays out
         if (!look && wantedNow && enrolledHere()) await reconcile(() => wantedNow ?? [], say, true).catch((err) => say(`add-ons: ${why(err)}`))
         makeWay()
-        found = await detectAll()
+        found = await looked()
         watch()
         sayOff()
       } finally {
