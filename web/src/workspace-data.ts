@@ -6,7 +6,7 @@ import { startChoiceOffered, startRoute, TAKES, type WorkspaceFailure } from '@i
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { appChoiceName, appName } from './appmark'
-import { draftOf, type FileSaid, giveBack } from './attach'
+import { changeDraft, type FileSaid, giveBack, together } from './attach'
 import { askTwice } from './backend'
 import { api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, useBackendTakes, useNow } from './lib'
 import { orWaits, say } from './notifications'
@@ -64,14 +64,12 @@ export function useTyping(user: string, key: string, kept: Workspace['messages']
   /** What is being sent from here, by its id: the files that go with its words, and whether it was refused and given back. */
   const going = useRef(new Map<string, { files: File[]; back?: true }>())
   // Words It refused go back into the box to be mended, with their files, as they do above a page
-  // (`Talk`). Not where there is no room for them, with others beside the box already, nor where
-  // this tab has their files no more: the message then says itself that it was not sent
-  const refused = held.find((h) => h.refused)
+  // (`Talk`), or beside it where something is in it, after what is there already. Not where this tab
+  // has their files no more: the message then says itself that it was not sent
+  const refused = held.find((h) => h.refused && (!h.files || going.current.has(h.id)))
   useEffect(() => {
     if (!refused?.refused || !pendingMessages(user, outbox).some((h) => h.id === refused.id)) return
     const was = going.current.get(refused.id)
-    const { text, files, failed } = draftOf(key)
-    if ((refused.files && !was) || (failed && (text.trim() || files.length))) return
     if (was) was.back = true
     going.current.delete(refused.id)
     dismissMessage(user, outbox, refused.id)
@@ -92,8 +90,13 @@ export function useTyping(user: string, key: string, kept: Workspace['messages']
     async (text: string, files: File[] = []): Promise<boolean> => {
       const typed = text.trim()
       if (!typed && !files.length) return false
-      // A message refused for good that could not be given back stays shown until the person sends another, which takes its place
-      for (const h of pendingMessages(user, outbox)) if (h.refused) dismissMessage(user, outbox, h.id)
+      // A message refused for good that could not be given back stays shown until the person sends
+      // another. Its words are kept beside the box then, and are not gone with what is sent
+      for (const h of pendingMessages(user, outbox)) {
+        if (!h.refused) continue
+        dismissMessage(user, outbox, h.id)
+        if (h.text) changeDraft(key, (d) => ({ ...d, failed: together(d.failed, { text: h.text, files: [] }) }))
+      }
       const id = fresh()
       const at = Date.now()
       const own: { files: File[]; back?: true } = { files }

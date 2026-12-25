@@ -98,3 +98,18 @@ test('words that waited here and were refused once It was back are put back as w
   await refuse('Not from this browser.')
   expect([box().value, held]).toEqual(['typed while it was away', []])
 })
+
+test('of two messages refused one after the other while a third is typed, neither is gone with the next that is sent', async () => {
+  await say('first words')
+  await enter()
+  await say('second words')
+  await enter()
+  await say('third words')
+  await refuse('Not from this browser.')
+  await refuse('Not from this browser.')
+  await enter()
+  await tick()
+  const { draftOf } = await import('./attach')
+  expect(sent).toEqual(['first words', 'second words', 'third words'])
+  expect(draftOf(KEY).failed?.text).toBe('first words\nsecond words')
+})
