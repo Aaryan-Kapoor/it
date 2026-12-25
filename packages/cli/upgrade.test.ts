@@ -426,6 +426,89 @@ describe.skipIf(process.platform === 'win32')('a newer release', () => {
     }
   })
 
+  test.each([
+    ['the old program is moved aside', 'aside'],
+    ['the new one is given its name', 'fresh'],
+    ['the old one is put back after a failure', 'back'],
+  ] as const)('Windows replacement tries again where a file is held for a moment as %s', async (_, held) => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    const rename = fs.renameSync
+    const identity = vi.spyOn(backend, 'startOf').mockReturnValue('134365824000000001')
+    const refused: string[] = []
+    const move = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      const step = from === here() ? 'aside' : to !== here() ? null : path.basename(String(from)).startsWith('it.old.') ? 'back' : 'fresh'
+      // The old program is put back only where the new one could not be put in place for good
+      if (held === 'back' && step === 'fresh') throw Object.assign(new Error('the disk is full'), { code: 'ENOSPC' })
+      if (step === held && refused.push(held) === 1) throw Object.assign(new Error('EBUSY: resource busy or locked, rename'), { code: 'EBUSY' })
+      return rename(from, to)
+    })
+    try {
+      const result = await fetchNewer({
+        program: here(),
+        say: (line) => {
+          if (line.startsWith('Downloaded')) Object.defineProperty(process, 'platform', { value: 'win32' })
+        },
+      }).catch((err) => err)
+      if (held === 'back') expect(result).toMatchObject({ code: 'ENOSPC' })
+      else expect(result).toEqual({ from: VERSION, to: '9.9.9', program: here() })
+      expect(refused).toEqual([held, held])
+      expect(readFileSync(here(), 'utf8')).toBe(says(held === 'back' ? VERSION : '9.9.9'))
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+      move.mockRestore()
+      identity.mockRestore()
+    }
+  })
+
+  test.each([
+    ['before the old one is moved aside', 'aside'],
+    ['before the new one is given its name', 'fresh'],
+  ] as const)('Windows replacement leaves a program that was installed meanwhile where it is, %s', async (_, held) => {
+    const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+    const rename = fs.renameSync
+    const identity = vi.spyOn(backend, 'startOf').mockReturnValue('134365824000000001')
+    let refused = false
+    const move = vi.spyOn(fs, 'renameSync').mockImplementation((from, to) => {
+      const step = from === here() ? 'aside' : to === here() ? 'fresh' : null
+      if (step === held && !refused) {
+        refused = true
+        rmSync(here(), { force: true })
+        writeFileSync(here(), 'what the install script put there')
+        throw Object.assign(new Error('EBUSY: resource busy or locked, rename'), { code: 'EBUSY' })
+      }
+      return rename(from, to)
+    })
+    try {
+      const result = await fetchNewer({
+        program: here(),
+        say: (line) => {
+          if (line.startsWith('Downloaded')) Object.defineProperty(process, 'platform', { value: 'win32' })
+        },
+      }).catch((err) => err)
+      expect(result).toMatchObject({ code: 'upgrade_program', message: 'Another program was installed meanwhile, so this update was given up.' })
+      expect(readFileSync(here(), 'utf8')).toBe('what the install script put there')
+    } finally {
+      Object.defineProperty(process, 'platform', platform)
+      move.mockRestore()
+      identity.mockRestore()
+    }
+  })
+
+  test('says why it failed where what was fetched cannot be removed either', async () => {
+    release('9.9.9', says(null))
+    const real = fs.rmSync
+    const remove = vi.spyOn(fs, 'rmSync').mockImplementation((file, how) => {
+      if (path.basename(String(file)) === `.it-upgrade-${process.pid}`)
+        throw Object.assign(new Error('EBUSY: resource busy or locked, unlink'), { code: 'EBUSY' })
+      real(file, how)
+    })
+    try {
+      expect((await refused()).message).toBe('The program that was fetched does not start on this system, so the one that is here stays.')
+    } finally {
+      remove.mockRestore()
+    }
+  })
+
   test.each([false, true])(
     'standalone setup checks its installed version and holds the program lock through its writes, through a linked folder too (%s)',
     async (linked) => {

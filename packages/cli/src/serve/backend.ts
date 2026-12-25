@@ -20,7 +20,6 @@ import {
   readFileSync,
   readlinkSync,
   realpathSync,
-  renameSync,
   rmdirSync,
   rmSync,
   statSync,
@@ -259,9 +258,12 @@ export async function fetchProgram(
     await unpack(pieces, path.basename(file), part)
     // The program is the person's alone, to run as well as to read, whatever the file was made as
     chmodSync(part, 0o700)
-    renameSync(part, file)
+    rename(part, file)
   } finally {
-    rmSync(part, { force: true })
+    // Windows may refuse this as well, which is not to hide why the program was not put in place
+    try {
+      rmSync(part, { force: true })
+    } catch {}
   }
 }
 
@@ -505,6 +507,14 @@ function where(): string {
 const lockFile = () => path.join(backendFolder(), 'lock')
 const BEAT_MS = 5_000 // how often whoever holds a lock touches it
 const STALE_MS = 30_000 // and how long a lock from elsewhere is watched, untouched, before it is nobody's
+const AGAIN_MS = 1_000 // how soon a holder looks again at a lock it could not read
+/**
+ * How long after it last touched a lock it knew for its own a holder goes on without being able
+ * to read it. A lock it still has stays its own, since it goes on touching it. One that another
+ * took while this program stood still it would only learn of by reading, so this is as short as
+ * it can be with a few looks after the one that failed, which is `BEAT_MS` after the touch.
+ */
+const UNREAD_MS = 8_000
 /**
  * Who holds a lock: a process, by its number, when it was started and where, and by a word of
  * its own for this one time. The backend's lock says as well where the backend program is to
@@ -523,12 +533,12 @@ interface Lock {
 interface Held {
   /** Notes beside the holder what the lock is to say of the backend program. Refused when the lock has come to be another's. */
   note(more: Pick<Lock, 'api' | 'program' | 'programStarted'>): void
-  /** Lets the lock go. */
+  /** Lets the lock go: at once, or as soon as it can be read to be this holder's. */
   release(): void
   /** Leaves the lock where it is and stops looking after it: a program is still running on the folder, and the next service has to find it. */
   abandon(): void
-  /** Called if the lock turns out to be another's while this one has it. */
-  lost: () => void
+  /** Called once if the lock turns out to be another's while this one has it, or, with `unread`, if it could not be read for so long that it may be. It is touched all the same until it is let go. */
+  lost: (unread: boolean) => void
 }
 /** A lock as it was found: what it says, the word that names it, and when it was last touched. One that is not whole says nothing, and is named by the file it is. */
 interface Seen {
@@ -558,6 +568,22 @@ function see(file: string): Seen | undefined {
       ? read
       : null
   return { lock, word: lock ? lock.holder : `unread-${inode}-${Math.floor(touched)}`, touched }
+}
+
+const lockUnread = () =>
+  new Problem('It could not read its lock on this folder, so it does not know whether another It has the folder by now.', 'lock_unread', 'Start it again.')
+
+/**
+ * Whether a lock is still this holder's. One that is gone, or that says anything else, is not.
+ * `unread` is said only where the system would not let it be read just now, and may the next
+ * time: another program has it open on Windows, no more files can be opened, or the disk failed.
+ */
+function standsFor(file: string, holder: string): 'mine' | 'lost' | 'unread' {
+  try {
+    return (JSON.parse(readFileSync(file, 'utf8')) as Lock | null)?.holder === holder ? 'mine' : 'lost'
+  } catch (err) {
+    return ['EBUSY', 'EPERM', 'EACCES', 'EMFILE', 'ENFILE', 'EIO'].includes((err as NodeJS.ErrnoException).code ?? '') ? 'unread' : 'lost'
+  }
 }
 
 /**
@@ -713,34 +739,96 @@ async function takeLock(
       if (lstatSync(beside).isFile() && see(beside)?.lock) rmSync(beside, { force: true })
     } catch {}
   }
-  const mine = () => readJson<Lock>(file)?.holder === me.holder
+  const stands = () => standsFor(file, me.holder)
+  /** Whether the lock is this program's to take away, if it still names this holder. */
   let kept = true
+  /** Whether this program goes on by it. It does not by one that was lost, whatever that says later. */
+  let tended = true
+  let again: NodeJS.Timeout | undefined
+  const leave = () => {
+    tended = false
+    clearInterval(beat)
+    clearTimeout(again)
+  }
+  // Until it is gone the lock names this program, so no other takes it while this one runs
+  const letGoLater = () => {
+    setTimeout(() => {
+      const now = stands()
+      try {
+        if (now === 'mine') rmSync(file, { force: true })
+      } catch {
+        return letGoLater()
+      }
+      if (now === 'unread') letGoLater()
+    }, AGAIN_MS).unref()
+  }
   const held: Held = {
     note: (more) => {
-      if (!mine()) throw opts.taken(readJson<Lock>(file))
+      let now = stands()
+      for (let tries = 0; now === 'unread' && tries < 10; tries++) {
+        Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
+        now = stands()
+      }
+      if (now === 'lost') throw opts.taken(readJson<Lock>(file))
+      if (now === 'unread' || !tended) throw lockUnread()
       put(file, { ...me, ...more })
     },
     release: () => {
-      if (kept && mine()) rmSync(file, { force: true })
+      let now = kept ? stands() : 'lost'
       held.abandon()
+      try {
+        if (now === 'mine') rmSync(file, { force: true })
+      } catch {
+        // Held by another program for a moment: what was done under the lock is done all the same
+        now = 'unread'
+      }
+      if (now === 'unread') letGoLater()
     },
     abandon: () => {
       kept = false
-      clearInterval(beat)
+      leave()
     },
     lost: () => {},
   }
-  const beat = setInterval(() => {
-    if (!mine()) {
-      // Said once: the lock has stopped being this program's to look after
-      held.abandon()
-      return held.lost()
+  // When the lock was last touched, by the time this program has run and by the calendar: the
+  // first may stand still while the computer sleeps, and the second may be set anew
+  let touched = performance.now()
+  let touchedOn = Date.now()
+  const lose = (unread: boolean) => {
+    // Said once
+    if (!tended) return
+    tended = false
+    held.lost(unread)
+  }
+  const look = () => {
+    clearTimeout(again)
+    const found = stands()
+    if (found === 'lost') {
+      // Another's, or gone: nothing of it is this program's to touch or to take away
+      kept = false
+      clearInterval(beat)
+      return lose(false)
     }
+    // Touched also where it cannot be read, until it is let go. While this program runs, or the
+    // backend program it is stopping, no other is to take the folder. A touch changes nothing
+    // of what a lock says. Where it is another's by now, a third is kept from it for as long as
+    // this program has not stopped, which is as it should be.
+    const [at, on] = [performance.now(), Date.now()]
     try {
-      const now = new Date()
-      utimesSync(file, now, now)
+      utimesSync(file, new Date(on), new Date(on))
+      if (found === 'mine') {
+        touched = at
+        touchedOn = on
+      }
     } catch {}
-  }, BEAT_MS)
+    if (found === 'mine') return
+    const left = UNREAD_MS - Math.max(at - touched, Math.abs(on - touchedOn))
+    again = setTimeout(look, left > 0 ? Math.min(AGAIN_MS, left) : AGAIN_MS)
+    again.unref()
+    // It may still be this program's, and is then taken away as it is let go
+    if (left <= 0) lose(true)
+  }
+  const beat = setInterval(look, BEAT_MS)
   beat.unref()
   return held
 }
@@ -1283,7 +1371,7 @@ async function stopLeft(pid: number, say: (line: string) => void, signal?: Abort
     }
     return true
   }
-  const unasked = interrupt(pid)
+  const unasked = await interrupt(pid)
   if (process.platform === 'win32') {
     // One that was asked, or may have been, is given a while to go before it is ended
     if ((!mayHaveHeard(unasked) || !(await gone(HEARD_MS))) && there()) {
@@ -2060,8 +2148,11 @@ const goneSaid = (pid: number, unasked: Unasked): string => `though the helper t
  * only a program that has a console, and one started with its window hidden may have been
  * given none: the helper then says `no_console`. Whoever asks on Windows therefore never
  * depends on the answer, and ends the program where it could not be asked (see `halt`).
+ *
+ * `gone` settles when the program has gone, where that can be told at once. Nothing is then
+ * left to ask, whether it went for being asked or by itself.
  */
-function interrupt(pid: number): Unasked | undefined {
+async function interrupt(pid: number, gone?: Promise<void>): Promise<Unasked | undefined> {
   // A number that is no process's own would mean every process in this program's group
   if (!Number.isInteger(pid) || pid <= 1) return { code: 'no_process', maybe: false }
   if (process.platform !== 'win32') {
@@ -2082,17 +2173,47 @@ function interrupt(pid: number): Unasked | undefined {
     'Start-Sleep -Milliseconds 500',
     'exit 0',
   ].join('\n')
-  // A helper whose limit ended it is not run again. It may have raised the event already, and
-  // the program may have stopped on it since and its number gone to another program, whose
-  // console a second helper would then reach; and nothing it printed can be counted on to say
-  // how far it got, since what a child printed is not always all read once it is ended. So it is taken for a helper that failed and may have asked: the program is given
-  // its while to go, and is then ended (see `halt`).
+  // A helper that failed is not run again. It may have raised the event already, and the program
+  // may have stopped on it since and its number gone to another program, whose console a second
+  // helper would then reach. So it is taken for a helper that failed and may have asked: the
+  // program is given its while to go, and is then ended (see `halt`). The service goes on
+  // meanwhile, and above all goes on touching its lock on the folder. So Windows may give the
+  // program's number to another as soon as the program has gone, and the helper is ended then.
   const began = performance.now()
-  const ran = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
-    windowsHide: true,
-    timeout: HELPER_MS,
+  const ran = await new Promise<Ended | undefined>((resolve) => {
+    let helper: ChildProcess
+    try {
+      helper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+        windowsHide: true,
+        stdio: 'ignore',
+      })
+    } catch (error) {
+      // A few of the reasons a program cannot be started for are told of later, and the others are thrown here
+      return resolve({ status: null, error: error as Error })
+    }
+    const over = (how?: Ended) => {
+      clearTimeout(limit)
+      resolve(how)
+    }
+    const end = () => {
+      try {
+        helper.kill()
+      } catch {}
+      // Nothing waits for one that Windows would not end
+      helper.unref()
+    }
+    const limit = setTimeout(() => {
+      over({ status: null, signal: 'SIGTERM', error: Object.assign(new Error('the helper ran out of time'), { code: 'ETIMEDOUT' }) })
+      end()
+    }, HELPER_MS)
+    helper.on('error', (error) => over({ status: null, error }))
+    helper.once('exit', (status, signal) => over({ status, signal }))
+    void gone?.then(() => {
+      over()
+      end()
+    })
   })
-  return helped(ran, performance.now() - began, HELPER_MS)
+  return ran && helped(ran, performance.now() - began, HELPER_MS)
 }
 
 /**
@@ -2119,6 +2240,8 @@ interface Child {
   pid: number
   /** Settles when the program has ended. */
   ended: Promise<End>
+  /** Settles as soon as it has gone, which may be before everything it wrote has been read. */
+  gone: Promise<void>
   over: () => boolean
   /** The last of what the program wrote. It names folders and may quote what a page stored, so it is kept in memory only, for a person at a terminal. */
   said: () => string[]
@@ -2247,6 +2370,7 @@ function launch(file: string, config: ServiceConfig): Child {
     })
   }
   let over = false
+  const gone = new Promise<void>((resolve) => void child.once('exit', () => resolve()))
   const ended = new Promise<End>((resolve) => {
     // It has ended when it has gone and everything it wrote has been read, which is a moment
     // after it is gone. Whatever holds its output open past that is not waited for.
@@ -2270,7 +2394,7 @@ function launch(file: string, config: ServiceConfig): Child {
       resolve({ code: null, signal: null })
     })
   })
-  return { pid: child.pid ?? 0, ended, over: () => over, said: () => said, why: () => why, end: () => void child.kill() }
+  return { pid: child.pid ?? 0, ended, gone, over: () => over, said: () => said, why: () => why, end: () => void child.kill() }
 }
 
 /** Waits until a program has ended or the time given is up, whichever comes first. Nothing is left waiting once either has come. */
@@ -2319,7 +2443,7 @@ async function halt(child: Child, lock: Held, say: (line: string) => void): Prom
   if (child.over()) return true
   if (process.platform === 'win32') {
     await endedWithin(child, IN_FLIGHT_MS)
-    const unasked = child.over() ? undefined : interrupt(child.pid)
+    const unasked = child.over() ? undefined : await interrupt(child.pid, child.gone)
     // One that was asked, or may have been, is given a while to go before it is ended
     if (mayHaveHeard(unasked)) await endedWithin(child, HEARD_MS)
     if (!child.over()) {
@@ -2339,7 +2463,7 @@ async function halt(child: Child, lock: Held, say: (line: string) => void): Prom
     lock.abandon()
     return false
   }
-  const unasked = interrupt(child.pid)
+  const unasked = await interrupt(child.pid)
   if (unasked) {
     // It may have ended by itself in this very moment, which is as good
     await endedWithin(child, 5000)
@@ -2590,6 +2714,24 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
     watching: () => say('backend: the lock on the folder is from elsewhere, and is watched for half a minute in case its holder lives'),
     signal,
   })
+  // The lock comes to be another's only from a holder that could not be told to be alive. Two
+  // programs must not write the same data, so this one's stops, also where the lock could not
+  // be read for so long that another may come to have it. A start that is under way ends, as it
+  // does when it is asked to stop.
+  let lost: Problem | undefined
+  let stop: (() => Promise<void>) | undefined
+  const losing = new AbortController()
+  signal = signal ? AbortSignal.any([signal, losing.signal]) : losing.signal
+  lock.lost = (unread) => {
+    say(
+      unread
+        ? 'backend: the lock on the folder cannot be read, so another service may have taken the folder; stopping'
+        : 'backend: another service has taken this folder; stopping',
+    )
+    lost = unread ? lockUnread() : new Problem('Another It has taken this folder.', 'already_running')
+    losing.abort()
+    void stop?.()
+  }
   const at = backendAt(config.port)
   const folder = backendFolder()
   let child: Child | undefined
@@ -2729,10 +2871,11 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
       config.functions = wanted
       config.backend = RELEASE
     }
+    if (lost) throw lost
   } catch (err) {
     if (child) await halt(child, lock, say)
     lock.release()
-    throw err
+    throw lost ?? err
   }
   const running = child
   // While the program runs, its running is counted toward the time in which the database's
@@ -2757,7 +2900,7 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
   const counting = setInterval(count, ERASED_COUNTED_MS)
   counting.unref()
   let stopping: Promise<void> | undefined
-  const stop = () => {
+  stop = () => {
     stopping ??= (async () => {
       clearInterval(counting)
       count()
@@ -2765,12 +2908,6 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
       lock.release()
     })()
     return stopping
-  }
-  // The lock is another's, which it comes to be only from a holder that could not be told to
-  // be alive. Two programs must not write the same data, so this one's stops.
-  lock.lost = () => {
-    say('backend: another service has taken this folder; stopping')
-    void stop()
   }
   return { ...at, adminKey: config.adminKey, stop, ended: running.ended, ...(behind ? { behind } : {}) }
 }

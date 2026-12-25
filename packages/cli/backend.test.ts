@@ -873,6 +873,8 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
                 export * from 'node:child_process'
                 export { default } from 'node:child_process'
                 export const spawn = (file, args, options) => {
+                  // The helper that asks a program on Windows to stop: the program has no console
+                  if (file === 'powershell.exe') return real.spawn('/bin/sh', ['-c', 'exit 3'], options)
                   const child = real.spawn(file, args, options)
                   if (args?.includes('--local-storage')) {
                     globalThis.programStarted = true
@@ -1720,11 +1722,13 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
   test('a stop on Windows whose helper fails says how the helper ended, in a code and a number, and gives a program that may have been asked the while to go that one that was asked is given (#404)', async () => {
     makeConfig()
     // On this system the helper that asks a program on Windows to stop is what `HELPER` says:
-    // `exit`, it ends with a code of its own, having printed why; `cut`, its limit ends it at
-    // once, as the runtime's fault on Windows does; `limit`, its limit ends it when the thirty
-    // seconds are up, which the clock is put on by; `asked`, the same, having raised the event
-    // first; `missing`, it cannot be started. It writes down each time it is started. Whatever
-    // else PowerShell is asked there, it says nothing.
+    // `exit`, it ends with a code of its own, having printed why; `asked`, the same, and the
+    // program goes once it has; `late`, the same, once the program has gone; `ended`, something
+    // else ends it at once; `limit`, its limit ends it when the thirty seconds are up, which the
+    // clock is put on by; `stuck`, it raises the event and never ends; `missing`, it cannot be
+    // started, which is told of later; `throws`, the same, which is thrown at once; `slow`, it
+    // takes seven seconds to find no console, and says whether the lock was touched meanwhile.
+    // It writes down each time it is started. Whatever else PowerShell is asked there, it says nothing.
     const helper: Plugin = {
       name: 'helper',
       setup(b) {
@@ -1733,24 +1737,49 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
           loader: 'js',
           contents: `
             import * as real from 'node:child_process'
+            import { statSync, utimesSync } from 'node:fs'
             export * from 'node:child_process'
             export { default } from 'node:child_process'
-            const none = { pid: 0, output: [], stdout: Buffer.alloc(0), stderr: Buffer.alloc(0) }
-            const failed = (code) => ({ ...none, status: null, signal: code === 'ETIMEDOUT' ? 'SIGTERM' : null, error: Object.assign(new Error('spawnSync powershell.exe ' + code + ' at C:\\\\Users\\\\a person'), { code }) })
-            export const spawnSync = (file, args, ...rest) => {
-              if (file !== 'powershell.exe') return real.spawnSync(file, args, ...rest)
-              const [, pid] = /AttachConsole\\((\\d+)\\)/.exec(Buffer.from(args.at(-1), 'base64').toString('utf16le')) ?? []
-              if (!pid) return { ...none, status: 3, signal: null }
+            export const spawnSync = (file, args, ...rest) =>
+              file === 'powershell.exe'
+                ? { pid: 0, output: [], stdout: Buffer.alloc(0), stderr: Buffer.alloc(0), status: 3, signal: null }
+                : real.spawnSync(file, args, ...rest)
+            export const spawn = (file, args, options) => {
+              if (file !== 'powershell.exe') return real.spawn(file, args, options)
+              const [, pid] = /AttachConsole\\((\\d+)\\)/.exec(Buffer.from(args.at(-1), 'base64').toString('utf16le'))
               console.log('HELPER STARTED')
               const how = process.env.HELPER
-              if (how === 'exit')
-                return { ...none, status: 1, signal: null, stdout: Buffer.from('Add-Type : Access is denied at C:\\\\Users\\\\a person\\\\it'), stderr: Buffer.from('Access is denied') }
-              if (how === 'missing') return failed('ENOENT')
-              if (how === 'cut') return failed('ETIMEDOUT')
-              const now = performance.now.bind(performance)
-              performance.now = () => now() + 30_000
-              if (how === 'asked') process.kill(Number(pid), 'SIGINT')
-              return failed('ETIMEDOUT')
+              const as = (script) => real.spawn('/bin/sh', ['-c', script], options)
+              // It is seen to have failed first, and the program goes after that
+              if (how === 'asked') return as('exit 5').once('exit', () => process.kill(Number(pid), 'SIGINT'))
+              if (how === 'late' || how === 'stuck') process.kill(Number(pid), 'SIGINT')
+              // The program's number is in use until the service has seen that it has gone
+              if (how === 'late') return as('while kill -0 ' + pid + '; do sleep 0.1; done; exit 5')
+              if (how === 'stuck') {
+                const stuck = as('exec sleep 60')
+                console.log('HELPER IS ' + stuck.pid)
+                return stuck
+              }
+              // A path that goes through a file, which is none of the reasons that are told of later
+              if (how === 'throws') return real.spawn('/etc/passwd/powershell.exe', [], options)
+              if (how === 'exit') return as("echo 'Add-Type : Access is denied at C:/Users/a person/it' >&2; exit 1")
+              if (how === 'missing') return real.spawn('/nowhere/Users/a person/powershell.exe', [], options)
+              if (how === 'ended') return as('kill -TERM $$')
+              if (how === 'slow') {
+                const lock = process.env.IT_HOME + '/backend/lock'
+                utimesSync(lock, 1, 1)
+                const slow = as('sleep 7; exit 3')
+                slow.once('exit', () => console.log('LOCK TOUCHED MEANWHILE ' + (statSync(lock).mtimeMs > 1000)))
+                return slow
+              }
+              // Its thirty seconds are over at once, by the timer that ends it and by the clock
+              const [now, wait] = [performance.now.bind(performance), globalThis.setTimeout]
+              globalThis.setTimeout = (run) => {
+                globalThis.setTimeout = wait
+                performance.now = () => now() + 30_000
+                return wait(run, 100)
+              }
+              return as('exec sleep 60')
             }
           `,
         }))
@@ -1760,6 +1789,7 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     await bundled(
       'helped.mjs',
       `
+        import fs from 'node:fs'
         import { startBackend } from './src/serve/backend'
         import { readConfig } from './src/serve/config'
         const idle = setInterval(() => {}, 1000)
@@ -1767,6 +1797,10 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
         process.on('SIGTERM', async () => {
           Object.defineProperty(process, 'platform', { value: 'win32' })
           const began = Date.now()
+          if (process.env.THEIRS) {
+            fs.writeFileSync(process.env.IT_HOME + '/backend/lock', process.env.THEIRS)
+            await backend.ended
+          }
           await backend.stop()
           console.log('STOPPED IN ' + (Date.now() - began))
           clearInterval(idle)
@@ -1776,8 +1810,9 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
       `,
       [helper],
     )
-    const stopped = async (how: string) => {
-      const service = serve(Number(process.env.IT_PORT), undefined, undefined, { HELPER: how }, path.join(scratch, 'helped.mjs'))
+    /** Stops a service: because it is asked to, or because its lock says `theirs`. */
+    const stopped = async (how: string, theirs = '') => {
+      const service = serve(Number(process.env.IT_PORT), undefined, undefined, { HELPER: how, THEIRS: theirs }, path.join(scratch, 'helped.mjs'))
       await comes(() => service.out().includes('READY'), service.lines)
       const pid = lock()!.program!
       service.child.kill('SIGTERM')
@@ -1786,7 +1821,9 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
       await comes(() => ended !== undefined, service.lines)
       const lines = service.lines()
       const after = lines.slice(lines.indexOf('READY') + 1)
-      expect([how, ended, startOf(pid), existsSync(inBackend('lock'))]).toEqual([how, 0, null, false])
+      const left = existsSync(inBackend('lock')) ? readFileSync(inBackend('lock'), 'utf8') : ''
+      rmSync(inBackend('lock'), { force: true })
+      expect([how, ended, startOf(pid), left], lines.join('\n')).toEqual([how, 0, null, theirs])
       // Nothing the helper printed is written down, nor the words of the error it failed with
       expect(after.join('\n')).not.toMatch(/Access|denied|Users|person|spawnSync/)
       return { pid, said: after.slice(0, -1), took: Number(after.at(-1)!.replace('STOPPED IN ', '')) }
@@ -1804,13 +1841,13 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     ])
     expect(exit.took).toBeGreaterThanOrEqual(HEARD)
 
-    // Its limit ended it before its time: it is not started a second time, and the log says how soon it was ended
-    const cut = await stopped('cut')
+    // Something else ended it before its time: it is not started a second time, and the log says how soon it was ended
+    const cut = await stopped('ended')
     expect(cut.said).toEqual([
       'HELPER STARTED',
       expect.stringMatching(
         new RegExp(
-          `^backend: may not have been asked to stop, and Windows is asked to end it \\(pid ${cut.pid}, no_helper, cut_short after \\d{1,3} of 30000 ms\\)$`,
+          `^backend: may not have been asked to stop, and Windows is asked to end it \\(pid ${cut.pid}, no_helper, ended_by SIGTERM after \\d{1,4} ms\\)$`,
         ),
       ),
       `backend: has ended (pid ${cut.pid})`,
@@ -1830,15 +1867,28 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     ])
     expect(limit.took).toBeGreaterThanOrEqual(HEARD)
 
-    // The same, where it had raised the event before it was ended: the program goes in the while it is given, and is not ended
+    // It failed after it had raised the event: the program goes in the while it is given, and is not ended
     const asked = await stopped('asked')
     expect(asked.said).toEqual([
       'HELPER STARTED',
-      expect.stringMatching(
-        new RegExp(`^backend: has gone, though the helper that asks it to stop failed \\(pid ${asked.pid}, no_helper, timed_out after 30\\d{3} ms\\)$`),
-      ),
+      `backend: has gone, though the helper that asks it to stop failed (pid ${asked.pid}, no_helper, exit_5)`,
       'backend: stopped',
     ])
+
+    // It fails only after the program has gone: there is nothing left to say of it, since the program did stop
+    const late = await stopped('late')
+    expect(late.said).toEqual(['HELPER STARTED', 'backend: stopped'])
+
+    // It raised the event and never ends: it is ended as soon as the program has gone, whose number may be another's from then on
+    const stuck = await stopped('stuck')
+    expect(stuck.said).toEqual(['HELPER STARTED', expect.stringMatching(/^HELPER IS \d+$/), 'backend: stopped'])
+    // Long before the thirty seconds it is given
+    expect(stuck.took).toBeLessThan(20_000)
+    const itself = Number(stuck.said[1]!.replace('HELPER IS ', ''))
+    await comes(
+      () => startOf(itself) === null,
+      () => stuck.said,
+    )
 
     // It could not be started, so the program was not asked: it is ended at once, with the system's code for why
     const missing = await stopped('missing')
@@ -1846,6 +1896,35 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
       'HELPER STARTED',
       `backend: could not be asked to stop, and Windows is asked to end it (pid ${missing.pid}, no_helper, not_started ENOENT)`,
       `backend: has ended (pid ${missing.pid})`,
+      'backend: stopped',
+    ])
+
+    // The same, where the runtime throws the reason at once
+    const throws = await stopped('throws')
+    expect(throws.said).toEqual([
+      'HELPER STARTED',
+      `backend: could not be asked to stop, and Windows is asked to end it (pid ${throws.pid}, no_helper, not_started ENOTDIR)`,
+      `backend: has ended (pid ${throws.pid})`,
+      'backend: stopped',
+    ])
+    // And where the service stops because another has its folder, whose lock is left alone
+    const theirs = JSON.stringify({ pid: process.pid, holder: 'another-service' })
+    const lost = await stopped('throws', theirs)
+    expect(lost.said).toEqual([
+      'backend: another service has taken this folder; stopping',
+      'HELPER STARTED',
+      `backend: could not be asked to stop, and Windows is asked to end it (pid ${lost.pid}, no_helper, not_started ENOTDIR)`,
+      `backend: has ended (pid ${lost.pid})`,
+      'backend: stopped',
+    ])
+
+    // It takes a while: the service goes on touching its lock, so that no other takes the folder before the program has gone
+    const slow = await stopped('slow')
+    expect(slow.said).toEqual([
+      'HELPER STARTED',
+      'LOCK TOUCHED MEANWHILE true',
+      `backend: could not be asked to stop, and Windows is asked to end it (pid ${slow.pid}, no_console)`,
+      `backend: has ended (pid ${slow.pid})`,
       'backend: stopped',
     ])
   }, 300_000)
