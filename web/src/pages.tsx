@@ -81,7 +81,7 @@ import { StillPicture } from './stills'
 import { Starters, useTour, Welcome } from './welcome'
 import { NOTHING_TO_STOP, pinnedSaid, useConnected } from './workspace-data'
 import { I, type MenuProps, MoreButton, useNewest } from './workspace-seat'
-import { allowedFor, type Delivery, deliveryOf, deliverySaid, heldDelivery, type Said, SENDING_SAID_MS } from './workspace-words'
+import { allowedFor, type Delivery, deliveryOf, deliverySaid, heldDelivery, machineOnline, type Said, SENDING_SAID_MS } from './workspace-words'
 
 export interface Card {
   id: string
@@ -990,6 +990,7 @@ export function PageView({
             artifactId={page.id as Id<'artifacts'>}
             harness={page.agent}
             atWork={Boolean(page.run) || atWorkNow(work, heardBy(now))}
+            off={page.machineGone || machineOnline(page, heardBy(now)) ? null : (page.machine ?? 'its machine')}
             said={page.said ?? null}
             open={talking}
             onOpen={() => setTalking(true)}
@@ -1317,6 +1318,7 @@ function Talk({
   artifactId,
   harness,
   atWork,
+  off,
   said,
   open,
   onOpen,
@@ -1333,6 +1335,8 @@ function Talk({
   harness: string | null
   /** Whether the agent is at work now, which what is typed to it then waits for. */
   atWork: boolean
+  /** The machine the agent runs on, by its name, while it is off: what is typed then waits for that, as the bar says of anything done on the page. */
+  off: string | null
   said: { text: string; at: number } | null
   open: boolean
   onOpen: () => void
@@ -1411,11 +1415,12 @@ function Talk({
       const how = m.actionId ? { actionId: m.actionId } : outcomeOf(user, artifactId, m.id)
       const actionId = how && 'actionId' in how ? how.actionId : undefined
       const x = recent?.find((a) => a.id === actionId)
-      const delivery: Delivery | undefined = x
+      const got: Delivery | undefined = x
         ? deliveryOf(fateOf(x), { bound: true }, atWork ? 'working' : 'idle', x.at, now)
         : actionId
           ? { is: 'sent' }
           : undefined
+      const delivery: Delivery | undefined = off && got?.is === 'waits' ? { is: 'waits', machine: off } : got
       return { id: m.id, who: 'person' as const, text: m.text, at: x?.at ?? m.at, ...(delivery ? { delivery } : {}) }
     })
   // One that went by itself after the tab was loaded again, or from another tab, is known by the id it

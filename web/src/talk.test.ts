@@ -607,6 +607,17 @@ describe('the box a person types to a page’s agent in', () => {
     expect(mine()).toEqual([['hello', 'Sent']])
   })
 
+  test('what waits for a machine that is off says so, as the bar does', async () => {
+    page = { ...page, machineSeenAt: NOW - 3_600_000, wakeFailed: null, stoppedAt: null, pending: 1 }
+    const { changeDraft } = await import('./attach')
+    changeDraft('page user-1 page-1', (d) => ({ ...d, sent: [{ id: 'typed-1', text: 'No fish, please', at: NOW - 60_000, actionId: 'a1' }] }))
+    recent = [action('a1', { at: NOW - 60_000 })]
+    await shown()
+    await act(async () => opener().click())
+    expect(host.querySelector('.page-nav-said')!.textContent).toBe('Waiting for the laptop to come online')
+    expect(mine()).toEqual([['No fish, please', 'Waits until the laptop is on']])
+  })
+
   test('what was typed to the agent of a page that is there no more is kept in the tab no longer, but for the page on the screen, which offers it to be copied', async () => {
     const { changeDraft, draftOf } = await import('./attach')
     const { dropGoneDrafts, wasShown } = await import('./pages')
