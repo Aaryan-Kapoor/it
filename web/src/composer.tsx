@@ -15,12 +15,12 @@ import { useConvex } from 'convex/react'
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { isPasted, type Picked, Thumb, tooLongSaid, type useAttach } from './attach'
 import type { Choices } from './composer-choices'
-import { folderShort, screenChoices, startBlocked, startsInstead } from './composer-data'
+import { anyStarts, folderShort, screenChoices, startBlocked, startsInstead } from './composer-data'
 import { AsksMenu, askGlyph, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, NoAppSaid, PlusMenu, ShowMenu } from './composer-menus'
 import { Glyph } from './glyphs'
 import { displayKey, type Id, navigate, refusal, useBackendTakes, whenLetGo } from './lib'
 import { usePhone } from './pop'
-import { appChoices, newClientId, type ScreenRow, startRefusal } from './start-data'
+import { newClientId, type ScreenRow, startRefusal } from './start-data'
 import { type StartGoing, startWith } from './startfiles'
 import { used } from './used'
 
@@ -210,7 +210,7 @@ export function Composer({
     if (!typed) return onNope()
     if (tooLong) return
     // With no agent app on any machine there is nothing to choose: the composer says how to connect one, and keeps the words and files
-    if (!c.app && !c.machines.some((m) => appChoices(m).some((a) => a.startable))) {
+    if (!c.app && !anyStarts(c.machines)) {
       used('start_no_app')
       return setNoApp(true)
     }

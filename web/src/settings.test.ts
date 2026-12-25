@@ -960,6 +960,15 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     host.remove()
     await settings()
     expect(host.querySelector('.starts .notice')).toBeNull()
+    await act(async () => root.unmount())
+    host.remove()
+    // Another machine has one: what is in the way is said of the machine chosen, as the composer says it
+    localStorage.setItem('it.start.choices', JSON.stringify({ machine: 'm2' }))
+    watched['machines:list'] = [studio, { ...studio, id: 'm2', name: 'laptop', starts: [] }]
+    await show(createElement(Settings, { user: 'user-1', owner: true, display: mine, onSignOut: () => {}, starting: true }))
+    expect(host.querySelector('.starts .notice span')!.textContent).toBe(
+      'It on laptop is too old to start its agent apps. Update It there, or choose an app on another machine.',
+    )
   })
 
   test('is drawn once the machines are known, and nothing in it is put in later over what is there', async () => {
@@ -1045,15 +1054,6 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     expect(pushAsked).toEqual(['on', 'off'])
   })
 
-  test('where It was opened over plain http, both places say why there is no switch for notifications, in the bell’s words', async () => {
-    const { NOT_SECURE } = await import('./push')
-    vi.stubGlobal('isSecureContext', false)
-    await settings()
-    const rows = [...host.querySelectorAll('.switch')].filter((s) => s.textContent!.startsWith('Notifications'))
-    expect(rows.map((s) => [s.tagName, s.textContent, s.querySelector('input')])).toEqual([
-      ['DIV', `Notifications on this display${NOT_SECURE}`, null],
-      ['DIV', `Notifications${NOT_SECURE}`, null],
-    ])
   test('and turned on, and off again before that was done, says nothing under either switch: the person took back what they had asked', async () => {
     const { OVERTAKEN } = await import('./push')
     pushes = 'ready'
@@ -1068,6 +1068,15 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     }
   })
 
+  test('where It was opened over plain http, both places say why there is no switch for notifications, in the bell’s words', async () => {
+    const { NOT_SECURE } = await import('./push')
+    vi.stubGlobal('isSecureContext', false)
+    await settings()
+    const rows = [...host.querySelectorAll('.switch')].filter((s) => s.textContent!.startsWith('Notifications'))
+    expect(rows.map((s) => [s.tagName, s.textContent, s.querySelector('input')])).toEqual([
+      ['DIV', `Notifications on this display${NOT_SECURE}`, null],
+      ['DIV', `Notifications${NOT_SECURE}`, null],
+    ])
   })
 
   test('where the browser cannot be notified, that switch is not offered', async () => {

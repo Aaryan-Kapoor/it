@@ -257,6 +257,9 @@ export function machineChoices(machines: readonly MachineRow[], harness: string 
   })
 }
 
+/** Whether any of the machines has an agent app that can be started, whichever is chosen. */
+export const anyStarts = (machines: readonly MachineRow[]): boolean => machines.some((m) => appChoices(m).some((a) => a.startable))
+
 /**
  * Why a start cannot be made on the chosen machine, said in the menu that Start opens to put it
  * right: the machine's where it is not there to take a start, and else the model's where no agent

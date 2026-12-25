@@ -11,7 +11,7 @@ import { About } from './about'
 import { type Act, handsOn, useAct, useChosen } from './asked'
 import { askNow, askTillAnswered } from './backend'
 import { useChoices } from './composer-choices'
-import { keepStay, stayKept } from './composer-data'
+import { anyStarts, keepStay, startBlocked, stayKept } from './composer-data'
 import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, NoAppSaid } from './composer-menus'
 import { breakable, Copyable, Dialog, useAsk, useTaking, Why } from './dialog'
 import { Glyph } from './glyphs'
@@ -709,12 +709,10 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
           </span>,
         )}
       </div>
-      {/* The composer says this once Start is pressed, and there is no Start here */}
+      {/* The composer says this once Start is pressed, and there is no Start here: what is in the way on the machine chosen, where another has an app to start */}
       {!c.app && (
         <p className="notice" role="status">
-          <span>
-            <NoAppSaid machine={c.machine} />
-          </span>
+          <span>{anyStarts(c.machines) ? startBlocked(c.machine, c.app, now)?.text : <NoAppSaid machine={c.machine} />}</span>
           <button type="button" onClick={() => navigate('/machines')}>
             Open Machines
           </button>
