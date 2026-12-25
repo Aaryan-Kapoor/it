@@ -9651,6 +9651,53 @@ describe('whether what the person does arrives by itself, as a page’s command 
     }
   })
 
+  test('an agent that calls for the person on a page is told to end its turn only where what is done there arrives by itself, and otherwise to wait', async () => {
+    const m = machine()
+    b = await backend(m, ({ path: fn, args }) =>
+      fn === 'attention:call'
+        ? {
+            call: 'call-1',
+            open: !args.html,
+            replaced: false,
+            id: args.slug,
+            ...(args.html ? { upload: { url: `${b.url}/upload/`, grant: 'a-grant' } } : {}),
+          }
+        : fn === 'attention:finish'
+          ? { call: 'call-1', open: true, replaced: false }
+          : null,
+    )
+    b.config.answer = () => ({ protocol: 1, issuer: 'http://127.0.0.1:23001', takes: Object.values(TAKES) })
+    const next = async (words: string[], env: Record<string, string>) =>
+      printed(await run(m, ['attention', 'May I delete them?', '--id', 'plan', ...words], { ...b.env, ...env })).next
+    const small = ['--html', '<button>Yes</button>']
+    const waits = `${itForAgent()} wait --id plan --timeout 100`
+    const inClaude = { CLAUDE_CODE_SESSION_ID: claude }
+    try {
+      // In no conversation It can tell, where `it create` says nothing of how things arrive
+      for (const words of [small, []]) {
+        const said = await next(words, {})
+        expect(said).toContain(waits)
+        expect(said).not.toContain('End your turn')
+      }
+      let c = await connectorSaying(m, { connected: true, listening: false, runtime: 'inactive', thread: 'none' })
+      try {
+        expect(await next(small, inClaude)).toContain(waits)
+      } finally {
+        await c.close()
+      }
+      c = await connectorSaying(m, { connected: true, listening: true, runtime: 'active', thread: 'none' })
+      try {
+        const said = await next(small, { ...inClaude, IT_HARNESS: 'claude-code', IT_SESSION: claude })
+        expect(said).toContain('reaches this conversation as a message that begins [It]. End your turn, and do not wait for it.')
+        expect(said).not.toContain(waits)
+      } finally {
+        await c.close()
+      }
+    } finally {
+      await b.close()
+    }
+  })
+
   test('a Pi conversation that has not loaded It’s add-on is told that nothing arrives by itself, with the words for the person to type /reload, and one that has is not', async () => {
     const m = machine()
     b = await publishing(m)
@@ -10064,7 +10111,7 @@ describe('a conversation It started from a workspace', () => {
       const small = '<button onclick="It.action(\'run\')">Run it</button>'
       const framed = await run(m, ['attention', 'Run the migration?', '--id', 'plan', '--html', small], { ...b.env, ...started })
       expect([framed.code, framed.err]).toEqual([0, ''])
-      expect(printed(framed)).toMatchObject({ call: 'call-1', id: 'plan', replaced: true, next: expect.stringContaining('End your turn') })
+      expect(printed(framed)).toMatchObject({ call: 'call-1', id: 'plan', replaced: true, next: expect.stringContaining('ends the call') })
       expect(b.asked.find((x) => x.path === 'attention:call')!.args).toEqual({
         slug: 'plan',
         conversation,
