@@ -996,6 +996,50 @@ describe('something that failed while the site was being shown', () => {
     },
   )
 
+  test.each([
+    ['how the page stands', 'artifacts:get'],
+    ['what changed of what it keeps', 'state:live'],
+    ['what became of what was done on it', 'actions:forArtifact'],
+  ])(
+    'a page that is open stays as it is, with what is typed in it, while the backend fails to say %s, and what it cannot be told of it is said to be so',
+    async (_what, name) => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = [PAGE]
+      watched['artifacts:get'] = PAGE
+      watched['actions:forArtifact'] = []
+      await start(`/p/${PAGE.slug}`)
+      await settle()
+      const mounts = host.querySelector('.mounts')!
+      const bar = () => host.querySelector('.page-nav-said')!.textContent
+      expect([mounts !== null, bar()]).toEqual([true, ''])
+      const answered = watched[name]
+      watched[name] = () => {
+        throw new Error('[CONVEX Q] Function execution timed out (maximum duration: 1s)')
+      }
+      const own = name === 'artifacts:get'
+      vi.useFakeTimers()
+      try {
+        await drawnAgain()
+        expect([mounts.isConnected, host.textContent?.includes('That did not work'), bar()]).toEqual([true, false, ''])
+        for (let n = 0; n < 6; n++) await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+        expect([mounts.isConnected, bar()]).toEqual([true, own ? 'May be out of date' : ''])
+        watched[name] = answered
+        for (let n = 0; n < 7; n++) await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+        expect([mounts.isConnected, bar()]).toEqual([true, ''])
+        // What asking again does not change is told as it is
+        if (!own) return
+        const { ConvexError } = await import('convex/values')
+        watched[name] = () => {
+          throw new ConvexError({ code: 'forbidden', message: 'Only the owner can do this.' })
+        }
+        await drawnAgain()
+        expect([mounts.isConnected, host.textContent?.includes('Only the owner can do this.')]).toEqual([false, true])
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
   test('a page opened while the lists have not been said once is shown all the same, with what is typed in it, and stays as it is once they are', async () => {
     cookie = CODES.ownercode00000000001!
     const fails = () => {
@@ -2137,6 +2181,35 @@ describe('the owner, where It has workspaces', () => {
       watched['artifacts:list'] = [...PAGES, FACE]
       watched['artifacts:get'] = FACE
       watched['workspaces:get'] = open()
+    })
+
+    test.each([
+      ['it', 'workspaces:get'],
+      ['its page', 'artifacts:get'],
+    ])('stays as it is, with its page in it, while the backend fails to say how %s stands, and says that it may be out of date', async (_what, name) => {
+      await start(`/w/${KEY}`)
+      await settle()
+      const mounts = host.querySelector('.mounts')!
+      const said = () => host.querySelector('.page-nav-said')!.textContent
+      expect([mounts !== null, said()]).toEqual([true, ''])
+      const answered = watched[name]
+      watched[name] = () => {
+        throw new Error('[CONVEX Q] Function execution timed out (maximum duration: 1s)')
+      }
+      vi.useFakeTimers()
+      try {
+        const react = await import('react')
+        const { App } = await import('./app')
+        await act(async () => root.render(react.createElement(App)))
+        expect([mounts.isConnected, host.textContent?.includes('That did not work')]).toEqual([true, false])
+        for (let n = 0; n < 6; n++) await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+        expect([mounts.isConnected, said()]).toEqual([true, 'May be out of date'])
+        watched[name] = answered
+        for (let n = 0; n < 7; n++) await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+        expect([mounts.isConnected, said()]).toEqual([true, ''])
+      } finally {
+        vi.useRealTimers()
+      }
     })
 
     test('is told of a chat that cannot hear its own page, as that page is, and of no other’s', async () => {

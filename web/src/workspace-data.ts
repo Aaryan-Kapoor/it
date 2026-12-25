@@ -3,7 +3,7 @@
 // browser until It has it, as a click is), and the person's own controls over it.
 
 import { againId, startChoiceOffered, startRoute, TAKES, type WorkspaceFailure } from '@it/protocol'
-import { useConvex, useMutation, useQuery } from 'convex/react'
+import { useConvex, useMutation } from 'convex/react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { appChoiceName, appName } from './appmark'
 import { changeDraft, type FileSaid, giveBack, together } from './attach'
@@ -14,6 +14,7 @@ import { orWaits, say, UNDO } from './notifications'
 import { stopsGoing, useOnWay } from './onway'
 import { dismissMessage, messageWorkspace, outboxChanges, pendingMessages, sendingProgress, thisSession, watchOutbox, workspaceOutbox } from './outbox'
 import { holdPending } from './pending'
+import { useKept } from './quietly'
 import { Sha256 } from './sha256'
 import { alternativesFor, type MachineRow, machineOnline, startRefused } from './start-data'
 import { fillComposer, type StartFill } from './startfill'
@@ -22,7 +23,8 @@ import { type FailureWords, promptAgain, type Remedy, remedyLabel, statusNow, ty
 
 /** The workspace as the backend gives it, with its status as it stands by this browser's clock, looked at every second. */
 export function useWorkspace(key: string) {
-  const got = useQuery(api.workspaces.get, { key }) as Workspace | undefined
+  // Where It fails to say how it stands, the workspace stays as it was last said to, with what is typed in it and in its page
+  const got = useKept(api.workspaces.get, { key }) as Workspace | undefined
   const now = useNow(1_000)
   const state = got ? statusNow(got, heardBy(now)) : null
   return { w: got, now, status: state?.status ?? null, failure: state?.failure ?? null, stopping: state?.stopping ?? false }
@@ -304,7 +306,7 @@ export function useRemedies(
   const convex = useConvex()
   const takesPrompt = useBackendTakes(TAKES.startPrompt)
   // (Functions from before they said the model and the effort say neither)
-  const asked = useQuery(api.workspaces.prompt, owner && takesPrompt ? { key: w.key } : 'skip') as
+  const asked = useKept(api.workspaces.prompt, owner && takesPrompt ? { key: w.key } : 'skip', true) as
     | { prompt: string | null; files: FileSaid[]; model?: string | null; effort?: string | null }
     | undefined
   const archive = useMutation(api.workspaces.archive)

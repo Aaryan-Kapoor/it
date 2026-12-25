@@ -1,6 +1,6 @@
 // What must never take the rest of the site down with it: what stands beside it, which is left out
-// while the backend fails to answer for it, and the lists that every view stands on, which stay as
-// they were last answered.
+// while the backend fails to answer for it, and the lists that every view stands on and the page or
+// workspace that is open, which stay as they were last answered.
 import { type ConvexReactClient, useQuery } from 'convex/react'
 import { type FunctionArgs, type FunctionReference, type FunctionReturnType, getFunctionName } from 'convex/server'
 import { Component, type ReactNode, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
@@ -142,9 +142,15 @@ export function useUnanswered(query: FunctionReference<'query'>, args: unknown):
   })
 }
 
-/** Whether what is shown may be old, since the backend has failed for longer than a moment to answer something it stands on. */
-export function useOld(): boolean {
-  const since = useSyncExternalStore(hear, () => [...questions.values()].reduce((s, q) => Math.min(s, q.failed?.since ?? s), Number.POSITIVE_INFINITY))
+/** Whether what is shown may be old, since the backend has failed for longer than a moment to answer something it stands on: any question here, or one of those given in `of`. */
+export function useOld(of?: readonly FunctionReference<'query'>[]): boolean {
+  const names = of?.map((query) => `${getFunctionName(query)} `)
+  const since = useSyncExternalStore(hear, () =>
+    [...questions].reduce(
+      (s, [name, q]) => (names && !names.some((n) => name.startsWith(n)) ? s : Math.min(s, q.failed?.since ?? s)),
+      Number.POSITIVE_INFINITY,
+    ),
+  )
   const [old, setOld] = useState(false)
   useEffect(() => {
     if (since === Number.POSITIVE_INFINITY) return setOld(false)

@@ -5,7 +5,7 @@
 // the site, never by the page.
 
 import { isApple, LIMITS, TAKES } from '@it/protocol'
-import { useMutation, useQuery } from 'convex/react'
+import { useMutation } from 'convex/react'
 import {
   type CSSProperties,
   type ReactNode,
@@ -47,6 +47,7 @@ import { RowSaid, useMenu } from './menu'
 import { stillPlease } from './morph'
 import { copyAndSay, copyLink, orWaits, say } from './notifications'
 import { SheetHandle } from './pop'
+import { useKept } from './quietly'
 import { awake } from './start-data'
 import { theirs } from './theirs'
 import { useNameField } from './workspace-data'
@@ -1444,7 +1445,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
   const takesShowOn = useBackendTakes(TAKES.showOn)
   const takesPins = useBackendTakes(TAKES.pins)
   const takesScreens = takesScreenList && takesShowOn
-  const screens = useQuery(api.displays.screens, m.open && m.allowed.send && takesScreens ? { key: displayKey() } : 'skip') as Screen[] | undefined
+  const screens = useKept(api.displays.screens, m.open && m.allowed.send && takesScreens ? { key: displayKey() } : 'skip', true) as Screen[] | undefined
   const showOn = useMutation(api.displays.showOn)
   const lock = useLock(m.display)
   const { onOpen, open } = m

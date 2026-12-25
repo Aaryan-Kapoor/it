@@ -7,7 +7,7 @@
 import './workspace.css'
 
 import { TAKES, type WorkspaceStatus } from '@it/protocol'
-import { useConvex, useMutation, useQuery } from 'convex/react'
+import { useConvex, useMutation } from 'convex/react'
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Aloud, ChangedAloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark, appName } from './appmark'
@@ -39,6 +39,7 @@ import {
   inHand,
   Lock,
   type LockableDisplay,
+  MayBeOld,
   NotReached,
   RefusedClick,
   RefusedLately,
@@ -152,7 +153,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const user = who ?? ''
   const { w: got, now, status, failure } = useWorkspace(wkey)
   const slug = got?.face?.slug
-  const page = useQuery(api.artifacts.get, slug ? (service?.functions === 'current' ? { slug, history: false } : { slug }) : 'skip')
+  const page = useKept(api.artifacts.get, slug ? (service?.functions === 'current' ? { slug, history: false } : { slug }) : 'skip', true)
   // A call made for the page itself is answered wherever the page may be acted on, on a screen too, as
   // where the page is open by itself. The workspace's own a screen only shows, and it comes after that one
   const pageCall = (role !== 'owner' && got?.call && (page as { call?: Call | null } | undefined)?.call) || null
@@ -360,7 +361,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const sheet = useRestsAsButton()
 
   // ══ What the page knows of its agent, which the bar said, and which the page is told ══
-  const recent = useQuery(api.actions.forArtifact, page ? { artifactId: page.id as Id<'artifacts'> } : 'skip')
+  const recent = useKept(api.actions.forArtifact, page ? { artifactId: page.id as Id<'artifacts'> } : 'skip', true)
   const unreachable = useUnreachable()
   const work = page
     ? {
@@ -544,6 +545,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
           <BarMeta parts={about} />
         </div>
         <span ref={wholeSaid} className="page-nav-said" role="status">
+          <MayBeOld />
           {page && (
             <ActionStatus
               artifactId={page.id as Id<'artifacts'>}
@@ -1065,7 +1067,7 @@ export function OpensOn({ w }: { w: Workspace }) {
   const takesShowOn = useBackendTakes(TAKES.startShowOn)
   const takesScreens = useBackendTakes(TAKES.screens)
   const takes = takesShowOn && takesScreens
-  const screens = useQuery(api.displays.screens, takes ? { key: displayKey() } : 'skip') as
+  const screens = useKept(api.displays.screens, takes ? { key: displayKey() } : 'skip', true) as
     | { id: string; name: string; here: boolean; paired: boolean; awakeUntil: number | null; lockedTo: { title: string } | null }[]
     | undefined
   const choose = useMutation(api.workspaces.showOn)
