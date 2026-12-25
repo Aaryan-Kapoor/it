@@ -49,6 +49,10 @@ test('a question asked from the bar over a page is drawn in the body, over the w
   expect(document.activeElement).toBe(wake)
 })
 
+/** A dialog with something in it. */
+const drawnDialog = (title: string, onClose: () => void, what: ReactNode) => createElement(Dialog, { title, onClose } as Parameters<typeof Dialog>[0], what)
+const Tour = ({ onClose }: { onClose: () => void }) => drawnDialog('The tour', onClose, createElement('p', null, 'Welcome'))
+
 test('a dialog gives the keyboard back to the button that was pressed for it, also where the browser gives no button the keyboard as it is pressed, as Safari does', async () => {
   let open!: (is: boolean) => void
   function Opens() {
@@ -58,7 +62,7 @@ test('a dialog gives the keyboard back to the button that was pressed for it, al
       'span',
       null,
       createElement('button', { type: 'button', onClick: () => set(true) }, 'Take the tour'),
-      is && createElement(Dialog, { title: 'The tour', onClose: () => set(false), children: createElement('p', null, 'Welcome') }),
+      is && createElement(Tour, { onClose: () => set(false) }),
     )
   }
   const host = await inABar(createElement(Opens))
@@ -81,7 +85,7 @@ test('a dialog gives the keyboard back to the button that was pressed for it, al
 
 test('Tab goes round what is in a dialog by the dialog’s own steps, so that a browser that passes over buttons does not leave it', async () => {
   const fields = createElement('span', null, createElement('input', { defaultValue: 'plan' }), createElement('button', { type: 'button' }, 'Save'))
-  await inABar(createElement(Dialog, { title: 'Name it', onClose: () => {}, children: fields }))
+  await inABar(drawnDialog('Name it', () => {}, fields))
   const seen: string[] = []
   for (const shiftKey of [false, false, false, false, true, true]) {
     const tab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true })
