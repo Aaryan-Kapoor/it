@@ -9,8 +9,11 @@ import { ago, api, displayKey, type Id, navigate, refusal, useNow, usePath } fro
 import { useAway } from './menu'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
+import { unusedFor } from './presence'
 import { NOT_SECURE, notSecure } from './push'
 import { Quietly } from './quietly'
+import { useSession } from './session'
+import { useVisible } from './stills'
 import { ON_ITS_WAY_MS } from './workspace-words'
 
 interface Note {
@@ -28,6 +31,8 @@ interface Note {
   answer: string | null
 }
 const TOAST_MS = 8_000
+/** For how long one that waits for the person stays over a paired screen that nobody uses, before it is left to the bell. */
+const NOBODY_MS = 5 * 60_000
 /** Where a notification is opened: in the workspace that shows what it speaks of, and else at its page. */
 const openNote = (n: Note) => navigate(n.workspace ? `/w/${n.workspace}` : `/p/${n.slug}`)
 /** Whether a notification told of a call that is shown at this address: where the person is there, the call is told once, by itself. */
@@ -258,9 +263,11 @@ function useOpened(): boolean {
 
 /**
  * Calls `go` once `ms` have gone by while `running`, where `ms` is not null. The time it is held
- * does not count: what goes by itself is given all of its time to be read once it can be.
+ * does not count, and neither does the time the tab is hidden, as behind another: what goes by
+ * itself is given all of its time to be read once it can be.
  */
-function useTimeToGo(ms: number | null, running: boolean, go: () => void): void {
+function useTimeToGo(ms: number | null, held: boolean, go: () => void): void {
+  const running = useVisible() && !held
   const left = useRef(ms)
   const going = useRef(go)
   going.current = go
@@ -274,6 +281,18 @@ function useTimeToGo(ms: number | null, running: boolean, go: () => void): void 
       left.current = Math.max(0, now - (Date.now() - from))
     }
   }, [running])
+}
+
+/** Calls `go` once this has been shown, `on` a screen that nobody has used meanwhile, for as long as `NOBODY_MS`. */
+function useNobodyThere(on: boolean, go: () => void): void {
+  const going = useRef(go)
+  going.current = go
+  useEffect(() => {
+    if (!on) return
+    const from = performance.now()
+    const look = setInterval(() => Math.min(unusedFor(), performance.now() - from) >= NOBODY_MS && going.current(), 5_000)
+    return () => clearInterval(look)
+  }, [on])
 }
 
 /** Whether the pointer or the keys are on a notice, which holds it where it is until they leave. */
@@ -369,7 +388,7 @@ function Stack({ notes }: { notes: Note[] | undefined }) {
 /** The site's own few words, which go by themselves once they have been there to be read. */
 function Own({ s, waiting }: { s: Said; waiting: boolean }) {
   const { held, on } = useHeld()
-  useTimeToGo(s.ms, !waiting && !held, () => unsay(s.id))
+  useTimeToGo(s.ms, waiting || held, () => unsay(s.id))
   return (
     <div
       className={`toast toast--own${s.tone === 'error' ? ' toast--error' : ''}${s.action ? ' toast--act' : ''}`}
@@ -427,9 +446,14 @@ function Toast({ n, place, waiting, onHide, onPutAway }: { n: Note; place: strin
   const box = useRef<HTMLDivElement>(null)
   const settling = !useStill(box, `${n.id} ${place}`)
   const leads = useLeads()(n)
-  // One that asks nothing goes away by itself, its time its own; one with buttons, or marked to stay, waits
+  // One that asks nothing goes away by itself, its time its own; one with buttons, or marked to
+  // stay, waits for whoever is there. On a paired screen that may be nobody, as on a television,
+  // where it lay over every page after it: there it goes to the bell once nobody has used the screen for a while
   const { held, on } = useHeld()
-  useTimeToGo(n.sticky || n.buttons.length > 0 ? null : TOAST_MS, !waiting && !held, onHide)
+  const { role } = useSession()
+  const stays = n.sticky || n.buttons.length > 0
+  useTimeToGo(stays ? null : TOAST_MS, waiting || held, onHide)
+  useNobodyThere(stays && !waiting && role === 'screen', onHide)
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: the same notification is reachable from the tray
     // biome-ignore lint/a11y/noStaticElementInteractions: see above

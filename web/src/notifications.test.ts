@@ -48,6 +48,9 @@ vi.mock('convex/react', () => ({
     return notes
   },
 }))
+/** What this browser is paired as. */
+let role: 'owner' | 'screen' = 'owner'
+vi.mock('./session', async (original) => ({ ...(await original<typeof import('./session')>()), useSession: () => ({ role }) }))
 /** This display, as the backend says it is. */
 let mine: { lockedTo: { slug: string } | null } | undefined
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -460,6 +463,70 @@ describe('a notice over the screen', () => {
     } finally {
       dialog.remove()
       history.pushState(null, '', '/')
+    }
+  })
+
+  test('that comes while the tab is behind another has its time once the person is back at it', async () => {
+    let seen: DocumentVisibilityState = 'hidden'
+    const spy = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => seen)
+    const see = (is: DocumentVisibilityState) =>
+      act(async () => {
+        seen = is
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+    try {
+      await toasts()
+      notes = [arriving('n1', 10)]
+      await toasts()
+      await later(60_000)
+      expect(shown()).toEqual(['The words of n1'])
+      await see('visible')
+      await later(5_000)
+      // Behind another once more, what is left of its time waits
+      await see('hidden')
+      await later(60_000)
+      await see('visible')
+      await later(2_900)
+      expect(shown()).toEqual(['The words of n1'])
+      await later(200)
+      expect(shown()).toEqual([])
+    } finally {
+      spy.mockRestore()
+    }
+  })
+
+  test('with buttons, or marked to stay, is left to the bell on a paired screen nobody has used for a while, and waits in the owner’s own browser', async () => {
+    vi.useRealTimers()
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] })
+    const { startReports } = await import('./presence')
+    const stop = startReports(
+      async () => ({}),
+      () => false,
+    )
+    const stays = { ...arriving('n1', 10), sticky: true }
+    try {
+      role = 'screen'
+      notes = []
+      await toasts()
+      notes = [stays]
+      await toasts()
+      await later(4 * 60_000)
+      // Somebody is at it after all, and has as long again
+      window.dispatchEvent(new Event('pointerdown'))
+      await later(4 * 60_000)
+      expect(shown()).toEqual(['The words of n1'])
+      await later(70_000)
+      expect(shown()).toEqual([])
+      // Not as one that anybody has seen
+      expect(asked).not.toContain('notifications:seen')
+      role = 'owner'
+      notes = [{ ...stays, id: 'n2', text: 'The words of n2', at: stays.at + 10 }]
+      await toasts()
+      await later(60 * 60_000)
+      expect(shown()).toEqual(['The words of n2'])
+    } finally {
+      role = 'owner'
+      stop()
     }
   })
 

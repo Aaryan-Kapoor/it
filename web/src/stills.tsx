@@ -61,7 +61,8 @@ const hearVisibility = (hear: () => void) => {
   document.addEventListener('visibilitychange', hear)
   return () => document.removeEventListener('visibilitychange', hear)
 }
-const useVisible = (): boolean => useSyncExternalStore(hearVisibility, () => document.visibilityState === 'visible')
+/** Whether this tab can be seen, as it is now and as that changes. */
+export const useVisible = (): boolean => useSyncExternalStore(hearVisibility, () => document.visibilityState === 'visible')
 
 /**
  * Of a page's pictures, the one of the page as it is now, drawn in the scheme this screen shows or
