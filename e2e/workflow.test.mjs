@@ -290,6 +290,42 @@ describe('what the jobs are held to running', () => {
     expect(stepWith('e2e', 'node e2e/stack.mjs')).toBeGreaterThan(Math.max(stepWith('e2e', 'IT_CLI='), stepWith('e2e', 'IT_BIN=')))
   })
 
+  test('every part of the end-to-end run is made by a job of its own, with each command, and no section of it is in no part', () => {
+    const run = readFileSync(path.join(root, 'e2e', 'run.mjs'), 'utf8')
+    const parts = /^const PARTS = \{ (.+) \}$/m.exec(run)?.[1].split(', ')
+    expect(parts?.length).toBeGreaterThan(1)
+    // The whole of what the job is run for is held to, so that nothing takes a part away from either command
+    const own = jobs.e2e.filter((line) => !/^\s*#/.test(line))
+    expect(own.slice(own.indexOf('    strategy:'), own.indexOf('    steps:'))).toEqual([
+      '    strategy:',
+      '      fail-fast: false',
+      '      matrix:',
+      '        cli: [node bundle, standalone program]',
+      `        part: [${parts.join(', ')}]`,
+      '        include:',
+      '          - cli: node bundle',
+      '            suite: ""',
+      '          - cli: standalone program',
+      '            suite: --quick',
+    ])
+    const step = steps('e2e')[stepWith('e2e', 'node e2e/run.mjs')]
+    expect(step).toMatch(/PART: \$\{\{ matrix\.part \}\}\n\s+run: node e2e\/run\.mjs \$SUITE --part=\$PART$/m)
+    expect(step).not.toMatch(/^ {8}if:/m)
+    // Each section is in what every run makes, or in one of the parts
+    const inside = new Set()
+    let at
+    for (const line of run.split('\n')) {
+      at = /^async function (\w+)\(/.exec(line)?.[1] ?? (line === '}' ? undefined : at)
+      if (/^\s*section\('/.test(line)) inside.add(at)
+    }
+    expect([...inside]).toEqual(['begin', ...parts, 'writtenDown'])
+    // What is checked beside the run is checked in one part's job, and that is a part there is
+    for (const text of ['node e2e/push.mjs', 'node e2e/https.mjs']) {
+      const only = /matrix\.part == '(\w+)'/.exec(steps('e2e')[stepWith('e2e', text)])?.[1]
+      expect(parts, text).toContain(only)
+    }
+  })
+
   test('It is asked to stop and waited for, and no step of the workflow ends a program by force or looks for one by name', () => {
     expect(workflow).not.toMatch(/kill -9|kill -KILL|kill -s KILL|pkill|killall/)
     const start = steps('e2e')[stepWith('e2e', 'node e2e/stack.mjs')]
@@ -386,7 +422,9 @@ describe('what the jobs are held to running', () => {
 
   test('the notifications are checked whatever became of the suite before them, where It was started', () => {
     const push = steps('e2e')[stepWith('e2e', 'node e2e/push.mjs')]
-    expect(push).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && matrix\.cli == 'node bundle' && steps\.stack\.outcome == 'success' \}\}$/m)
+    expect(push).toMatch(
+      /^ {8}if: \$\{\{ !cancelled\(\) && matrix\.cli == 'node bundle' && matrix\.part == 'agents' && steps\.stack\.outcome == 'success' \}\}$/m,
+    )
     expect(push).not.toMatch(/continue-on-error/)
   })
 
