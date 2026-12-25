@@ -2718,10 +2718,12 @@ input.card-title::selection {
   font-size: var(--t-xs);
   color: var(--fg-muted);
 }
+/* What is longer than the small card is cut through a line and not between two, which shows that there
+   is more to scroll to where no scroll bar is drawn. In a low window the card stays under the bar */
 .page-talk-said .page-talk-text {
   display: block;
   margin-top: 3px;
-  max-height: 9em;
+  max-height: min(9.75em, calc(100dvh - var(--bar-h, var(--nav-h)) - 120px));
   overflow-y: auto;
   line-height: 1.5;
   white-space: pre-wrap;
@@ -2854,6 +2856,8 @@ input.card-title::selection {
 }
 .page-talk-thread .page-talk-said .page-talk-text {
   margin-top: 0;
+  /* Whole, as in a workspace's seat: the conversation is what scrolls */
+  max-height: none;
   padding: 8px 12px;
   border-radius: 14px 14px 14px 4px;
   background: transparent;
