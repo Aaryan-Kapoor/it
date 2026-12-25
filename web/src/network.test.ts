@@ -145,7 +145,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(document.querySelector('.pair-code')).toBeNull()
     expect(document.querySelector('.qr')).toBeNull()
     expect(document.querySelector('.pairing [role="status"]')!.textContent).toBe(
-      'Chrome on Android is paired as a screen. Give it a name of its own with Rename, under Displays.',
+      'Chrome on Android is paired as a screen. Give it a name of its own with Rename, under Displays. How long it stays lit is set on the device itself.',
     )
     expect(document.body.textContent).not.toContain('This code pairs one screen')
   })
@@ -773,6 +773,20 @@ describe('adding a machine', () => {
     expect(document.activeElement).toBe(tab('Has It'))
   })
 
+  test('It’s address over https, which `it login` refuses, is in no command: another is given, and with none the network is offered as with no address at all', async () => {
+    const SECURE = 'https://studio.tail1234.ts.net:4702'
+    watched['network:get'] = { on: true, addresses: [SECURE, LAN] }
+    await machines()
+    await press('Add a machine')
+    await press('Has It')
+    expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
+    expect(document.querySelector('.pairing')!.textContent).not.toContain('https://studio')
+    // With the network off it is the one address there is, and no machine can join at it
+    await networkIs({ on: false, addresses: [SECURE] })
+    expect(document.querySelector('.pair-command')).toBeNull()
+    expect(document.querySelector('.pairing')!.textContent).toContain('Only the machine It runs on can reach It.')
+  })
+
   test('with the network off, it says to run `it network on` first, since another computer cannot reach It, and the command appears once it is on', async () => {
     await machines()
     await press('Add a machine')
@@ -797,20 +811,6 @@ describe('adding a machine', () => {
     })
     expect(document.querySelector('.pair-command')).toBeNull()
     expect(document.body.textContent).toContain('That code has run out.')
-  test('It’s address over https, which `it login` refuses, is in no command: another is given, and with none the network is offered as with no address at all', async () => {
-    const SECURE = 'https://studio.tail1234.ts.net:4702'
-    watched['network:get'] = { on: true, addresses: [SECURE, LAN] }
-    await machines()
-    await press('Add a machine')
-    await press('Has It')
-    expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
-    expect(document.querySelector('.pairing')!.textContent).not.toContain('https://studio')
-    // With the network off it is the one address there is, and no machine can join at it
-    await networkIs({ on: false, addresses: [SECURE] })
-    expect(document.querySelector('.pair-command')).toBeNull()
-    expect(document.querySelector('.pairing')!.textContent).toContain('Only the machine It runs on can reach It.')
-  })
-
     const { ConvexError } = await import('convex/values')
     answers['sessions:inviteMachine'] = () => Promise.reject(new ConvexError({ code: 'rate_limited', message: 'Too many at once. Try again in a moment.' }))
     await press('Make another')

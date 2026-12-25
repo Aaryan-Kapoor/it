@@ -463,7 +463,7 @@ function AddDisplay({ onClose, displays = [] }: { onClose: () => void; displays?
     <Dialog title="Add a display" onClose={onClose} className="pairing">
       {of.letIn ? (
         <p className="modal-lede" role="status">
-          {`${of.letIn.name} is paired as a screen. Give it a name of its own with Rename, under Displays.`}
+          {`${of.letIn.name} is paired as a screen. Give it a name of its own with Rename, under Displays. How long it stays lit is set on the device itself.`}
         </p>
       ) : !of.code ? (
         <NoCode of={of} />
@@ -856,7 +856,9 @@ export function Settings({
             ) : (
               <span className="row-main">
                 <span className="row-name">Paired as a screen</span>
-                <span className="row-sub">It can open every page and answer on it.</span>
+                <span className="row-sub">
+                  {display?.lockedTo ? 'Unlocked, it can open every page and answer on it.' : 'It can open every page and answer on it.'}
+                </span>
               </span>
             )}
             <span className="row-actions">
