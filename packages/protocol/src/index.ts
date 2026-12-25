@@ -43,6 +43,8 @@ export const TAKES = {
   gridStills: 'pictures.grid',
   /** What pictures are kept of one page (`pictures.ofPage`), for a site that has it open, in the place of the pictures of every page. */
   picturesOfPage: 'pictures.ofPage',
+  /** The pictures of the pages of a few cards (`pictures.ofCards`), which the cards on the screen or a few screens from it ask for, in the place of those of every page. */
+  picturesOfCards: 'pictures.ofCards',
   /**
    * A page shown on one display named by its id (`--on-id`). An older It refuses the whole call
    * with nothing said of why, so the command asks whether It names this before it sends anything,
@@ -466,6 +468,8 @@ export const PICTURE = {
   quietMs: 2500,
   everyMs: 15_000,
   filesAtOnce: 8,
+  /** How many cards ask for the pictures of their pages in one question: few, since a change to one of the pages has all of them read again. */
+  cardsAtOnce: 8,
   comesInMs: 3000,
 } as const
 

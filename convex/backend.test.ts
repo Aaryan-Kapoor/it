@@ -5025,6 +5025,57 @@ describe('still pictures of pages', () => {
     expect(await alice.browser.query(api.pictures.files, { displayKey: key, files: [one!.file] })).toEqual([])
   })
 
+  test('cards are told of their pages what the list of every page says of them, and of nobody else’s', async () => {
+    const { t, alice, m, p, key, index, keep, revision } = await opened()
+    const id = p.artifactId as Id<'artifacts'>
+    const mine = () => alice.browser.query(api.pictures.ofCards, { artifactIds: [id] })
+    const machine = async (extra = {}) =>
+      t.mutation(internal.pictures._keepOffline, { artifactId: id, version: 1, revision: await revision(), scheme: 'light', bytes: PNG, ...extra })
+    const other = (await publish(m, 'other')).artifactId as Id<'artifacts'>
+    await t.mutation(internal.pictures._keepOffline, { artifactId: other, version: 1, revision: 0, scheme: 'dark', bytes: PNG })
+    /** How many pictures the card is told of and how many are of the page as it is now, once it is seen that the list says the same. */
+    const told = async () => {
+      const said = await mine()
+      expect(said).toEqual((await index.older())!.filter((k) => k.artifactId === id))
+      return [said.length, said.filter((k) => k.current).length]
+    }
+    expect(await told()).toEqual([0, 0])
+    await keep()
+    expect(await told()).toEqual([1, 1])
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":2}' })
+    expect(await told()).toEqual([1, 0])
+    // One in each scheme, of which one is of the page as it is now, and then the one for both
+    await machine()
+    expect(await told()).toEqual([2, 1])
+    await machine({ both: true })
+    expect(await told()).toEqual([2, 2])
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":3}' })
+    expect(await told()).toEqual([2, 0])
+    // Another conversation has the page now: what was drawn before is not told of
+    await t.run((ctx) => ctx.db.patch(id, { session: { harness: 'codex', id: 'another' } }))
+    expect(await told()).toEqual([0, 0])
+    // Nor one an earlier It kept, but while the page is as it was drawn
+    await machine()
+    await t.run(async (ctx) => {
+      for (const k of await ctx.db.query('pictures').collect()) if (k.artifactId === id) await ctx.db.patch(k._id, { by: undefined, owner: undefined })
+    })
+    expect(await told()).toEqual([1, 1])
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":4}' })
+    expect(await told()).toEqual([0, 0])
+    // Several at once, in the order they were asked for, and no more than a few
+    await machine()
+    const two = await alice.browser.query(api.pictures.ofCards, { artifactIds: [other, id] })
+    expect(two.map((k) => k.artifactId)).toEqual([other, id])
+    expect(await code(alice.browser.query(api.pictures.ofCards, { artifactIds: Array(9).fill(id) }))).toBe('invalid')
+    const bob = await person(t, 'bob')
+    expect(await bob.browser.query(api.pictures.ofCards, { artifactIds: [other] })).toEqual([])
+    expect(await code(t.query(api.pictures.ofCards, { artifactIds: [other] }))).toBe('unauthenticated')
+    // A display that is locked is given no picture, whatever a card there is told
+    const [one] = await alice.browser.query(api.pictures.ofCards, { artifactIds: [other] })
+    await alice.browser.action(api.displays.lock, { displayId: alice.display.id, artifactId: id })
+    expect(await alice.browser.query(api.pictures.files, { displayKey: key, files: [one!.file] })).toEqual([])
+  })
+
   test('a screen that asks for older pictures too is told of the newest there is, until a newer one is drawn', async () => {
     const { m, index, keep, revision } = await opened()
     const older = async () => ((await index.older()) ?? []).map((k) => [k.file, k.current])
@@ -5389,7 +5440,7 @@ describe('still pictures of pages', () => {
       Object.keys(pictures)
         .filter((name) => pictures[name]?.isPublic === true)
         .sort(),
-    ).toEqual(['files', 'grid', 'index', 'keep', 'keepGrid', 'ofPage', 'still', 'wanted'])
+    ).toEqual(['files', 'grid', 'index', 'keep', 'keepGrid', 'ofCards', 'ofPage', 'still', 'wanted'])
     for (const name of ['_offlineWanted', '_keepOffline', '_offlineDraws', '_offlineCouldNot'])
       expect([name, pictures[name]?.isPublic]).toEqual([name, undefined])
   })
@@ -5676,6 +5727,7 @@ describe('displays and machines', () => {
         'pictures.still',
         'pictures.grid',
         'pictures.ofPage',
+        'pictures.ofCards',
         'displays.show.displayId',
         'notifications.send.displayId',
         'displays.report',

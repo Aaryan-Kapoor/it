@@ -557,6 +557,45 @@ export const ofPage = query({
   },
 })
 
+/**
+ * The pictures of a few pages, for their cards, each just as `index` gives it to a site that asks
+ * for older ones too. The cards that come to within a few screens together ask this together.
+ * `index` is worked out and sent whole again at every change to any page, and once more when that
+ * page is drawn after it: this reads of the few pages, and only their cards are told anything. It
+ * reads nothing of the display that asks, whose record changes while it is open, which would have
+ * every card told again: a site whose display is locked asks nothing. What is told is that a page
+ * has a picture, of the pages any paired browser is given, and a locked display is given no
+ * picture itself (`files`).
+ */
+export const ofCards = query({
+  args: { artifactIds: v.array(v.id('artifacts')) },
+  handler: async (ctx, { artifactIds }) => {
+    const c = await requireBrowser(ctx)
+    if (artifactIds.length > PICTURE.cardsAtOnce) fail('invalid', `At most ${PICTURE.cardsAtOnce} cards are answered at once.`)
+    const each = await Promise.all(
+      artifactIds.map(async (artifactId) => {
+        const artifact = await ctx.db.get(artifactId)
+        if (!artifact || artifact.userId !== c.user._id || artifact.currentVersion === undefined) return []
+        const revision = await revisionNow(ctx, artifactId)
+        const all = await ctx.db
+          .query('pictures')
+          .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
+          .take(4)
+        const out: { artifactId: Id<'artifacts'>; scheme: 'light' | 'dark'; file: Id<'pictureFiles'>; type: string; current: boolean }[] = []
+        for (const p of all) {
+          const current = artifact.currentVersion === p.version && revision === p.revision
+          if (!current && (p.by === undefined || p.owner !== ownerOf(artifact))) continue
+          const other: 'light' | 'dark' = p.scheme === 'dark' ? 'light' : 'dark'
+          const schemes = p.both && !all.some((k) => k.scheme === other) ? [p.scheme, other] : [p.scheme]
+          for (const scheme of schemes) out.push({ artifactId, scheme, file: p.file, type: p.type, current })
+        }
+        return out
+      }),
+    )
+    return each.flat()
+  },
+})
+
 /** The files of the person's pictures that are asked for, a few at a time. One that is not theirs, or no longer kept, is left out. */
 export const files = query({
   args: { displayKey: v.string(), files: v.array(v.id('pictureFiles')) },
