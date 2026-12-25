@@ -100,6 +100,12 @@ import {
 
 printCleanly()
 const QUICK = process.argv.includes('--quick')
+// On Windows, on a processor with AVX-512, the Chromium 149 of Playwright 1.61 crashes a tab that
+// records a stream drawn in the page, which is what It.camera gives it. Some of GitHub's runners
+// have such a processor and some do not. It is a fault of that Chromium: Chrome and Edge 159
+// record the same on the same machines. So where a page records the camera, the run on Windows
+// is made in the machine's own Chrome.
+const RECORDS_IN_CHROME = process.platform === 'win32' && /^chromium/.test(BROWSER)
 /** The parts of the run, in the order a run of everything makes them. Each begins from what `begin` leaves, and needs nothing of the others. */
 const PARTS = { pages, pairing, agents }
 const askedFor = process.argv.find((arg) => arg.startsWith('--part='))?.slice('--part='.length)
@@ -8335,7 +8341,7 @@ async function agents({ page }) {
   // whole. It still ends at once when what was allowed is taken back or another conversation takes
   // the page over, and nothing new is opened for the page while its tab is behind. Playwright keeps
   // every tab of a browser it starts shown, so this is a Chromium of the run's own, which Playwright
-  // is attached to without that, and whose tabs are hidden as a person's are.
+  // is attached to without that, and whose tabs are hidden as a person's are. On Windows it is Chrome.
   if (!/^chrom/.test(BROWSER))
     console.log('  skip  a page’s camera and microphone in a tab behind another: Playwright’s Firefox shows a tab behind another all the same')
   else {
@@ -8343,7 +8349,7 @@ async function agents({ page }) {
     const bslug = `${slug}-behind`
     const profile = mkdtempSync(path.join(tmp, 'behind-'))
     const behindBrowser = spawn(
-      chromium.executablePath(),
+      RECORDS_IN_CHROME ? path.join(process.env.PROGRAMFILES, 'Google', 'Chrome', 'Application', 'chrome.exe') : chromium.executablePath(),
       [
         '--headless=new',
         '--no-sandbox',
@@ -8399,10 +8405,7 @@ async function agents({ page }) {
       const visibility = () => tab.evaluate(() => document.visibilityState)
       behind.camera = await pressed('#camera', /^(camera live|refused)/)
       behind.microphone = await pressed('#mic', /^(microphone live|refused)/)
-      // GitHub's Windows runner crashes a tab that records the browser's fake camera and microphone
-      // (see the last check of the run), so there the page records nothing, and the rest is held
-      const records = process.platform !== 'win32'
-      if (records) behind.recording = await pressed('#record', /^(recording|refused)/, false)
+      behind.recording = await pressed('#record', /^(recording|refused)/, false)
       const shownFrom = Date.now()
       await sleep(3000)
       // The person looks at another tab of the same window for six seconds, and comes back
@@ -8443,30 +8446,25 @@ async function agents({ page }) {
           behind.bar.join() === 'Camera liveStop,Mic liveStop',
         JSON.stringify(behind),
       )
-      if (records) {
-        const recording = {
-          said: behind.recording,
-          behind: Object.fromEntries(
-            Object.entries(s.chunks).map(([name, chunks]) => [name, chunks.filter((c) => c.bytes > 0 && c.at >= hiddenAt + 500 && c.at < shownAt).length]),
-          ),
-          errors: s.errors,
-          made: await shown.evaluate(() => window.stopRecording()),
-        }
-        const whole = (made) => typeof made?.seconds === 'number' && made.bytes > 1000 && Math.abs(made.seconds - recording.made.recordedFor) < 2
-        check(
-          'what the page records of each meanwhile, with a recorder of its own, goes on while its tab is behind, and plays for the whole time',
-          /^recording/.test(recording.said) &&
-            recording.behind.cam >= 10 &&
-            recording.behind.mic >= 10 &&
-            recording.errors.length === 0 &&
-            whole(recording.made.cam) &&
-            whole(recording.made.mic),
-          JSON.stringify(recording),
-        )
-      } else
-        console.log(
-          '  skip  what the page records while its tab is behind another: GitHub’s Windows runner crashes a tab that records the browser’s fake camera and microphone',
-        )
+      const recording = {
+        said: behind.recording,
+        behind: Object.fromEntries(
+          Object.entries(s.chunks).map(([name, chunks]) => [name, chunks.filter((c) => c.bytes > 0 && c.at >= hiddenAt + 500 && c.at < shownAt).length]),
+        ),
+        errors: s.errors,
+        made: await shown.evaluate(() => window.stopRecording()),
+      }
+      const whole = (made) => typeof made?.seconds === 'number' && made.bytes > 1000 && Math.abs(made.seconds - recording.made.recordedFor) < 2
+      check(
+        'what the page records of each meanwhile, with a recorder of its own, goes on while its tab is behind, and plays for the whole time',
+        /^recording/.test(recording.said) &&
+          recording.behind.cam >= 10 &&
+          recording.behind.mic >= 10 &&
+          recording.errors.length === 0 &&
+          whole(recording.made.cam) &&
+          whole(recording.made.mic),
+        JSON.stringify(recording),
+      )
 
       // With the page's tab behind again, the person takes back what it was allowed, from the other tab
       await other.bringToFront()
@@ -8544,20 +8542,14 @@ async function agents({ page }) {
 
   // ------------------------------------------------------------------
   section('The camera with its sound, recorded')
-  // This check runs last of everything the run does in a browser, and in a tab that nothing else
-  // uses. On GitHub's Windows runner the browser's tab crashes while a page records the stream of
-  // the browser's fake camera and fake microphone together, and a crashed tab ends every check
-  // that would have come after it in the same tab. Edge and Chrome on a real Windows machine,
-  // with a real camera and microphone, record the same page without fault, so the crash is the
-  // fake devices' and not It's. Run here, alone, a crash takes nothing else with it: every other
-  // check has already said what it found, and only the checks that read back what was written
-  // come after it. On Windows a crash of this tab while it records is said, and is not counted
-  // as a failure. Anything else that goes wrong here fails the run on every system, and a crash
-  // fails it everywhere but Windows.
+  // In a tab that nothing else uses, last of everything the run does in a browser: a crashed tab
+  // ends every check that would have come after it in the same tab. On Windows it is a tab of
+  // the machine's own Chrome (see RECORDS_IN_CHROME), and a crash fails the run there as anywhere.
   {
     const callSlug = `${recSlug}-call`
     await it(A, ['create', marked('Camera with sound'), '--id', callSlug, '--dir', recorderDir])
-    const callTab = await page.context().newPage()
+    const inChrome = RECORDS_IN_CHROME ? began(await open('owner', { kind: BROWSER.replace('chromium', 'chrome') })) : null
+    const callTab = inChrome?.page ?? (await page.context().newPage())
     // What the tab was doing when it crashed, if it did: opening the camera, recording, or what came after
     let phase = 'opening'
     let crashed = ''
@@ -8588,8 +8580,6 @@ async function agents({ page }) {
         .then(() => recOut(callTab).textContent())
       // The page records the camera's stream itself, picture and sound together, and sends the take
       call.recording = await recPressed(callTab, '#record', /^(recording|refused)/)
-      // The crash on Windows comes in the moments the page records, after it has said it does and
-      // before it is asked to stop, and only a crash in that window is the one it is known for
       if (/^recording/.test(call.recording)) phase = 'recording'
       await callTab.waitForTimeout(2000)
       phase = 'stopping'
@@ -8606,33 +8596,24 @@ async function agents({ page }) {
     }
     const callName = 'what the page records of the camera’s stream, picture and sound together, reaches the agent as a video file, while the camera stays live'
     const callSaid = JSON.stringify({ crashed, ...call, take: undefined, files: call.take?.files, head: callTakeBytes.subarray(0, 8).toString('hex') })
-    // Only a crash in Chromium on Windows, once the camera was live with its sound, the page said
-    // it was recording, and before it was asked to stop, is the one the fake devices cause
-    if (crashed === 'recording' && process.platform === 'win32' && /^chrom/.test(BROWSER) && /^live with sound/.test(call.live)) {
-      console.log(`  skip  ${callName}: the tab crashed while it recorded, as it does on Windows with the browser’s fake camera and microphone`)
-      if (process.env.GITHUB_ACTIONS === 'true')
-        console.log(
-          '::warning title=The camera with its sound, recorded::The tab crashed while it recorded the fake camera and microphone, as it does on this runner. It is not counted as a failure on Windows.',
-        )
-    } else
-      check(
-        callName,
-        // A recorder may not name the kind of file it makes until its first piece: the file itself says what it is
-        !crashed &&
-          !call.stoppedBy &&
-          /^live with sound/.test(call.live) &&
-          /^recording/.test(call.recording) &&
-          /^accepted /.test(call.sent) &&
-          /^video\/(webm|mp4)$/.test(call.take?.files?.[0]?.type ?? '') &&
-          call.take.files[0].bytes > 1000 &&
-          call.saved?.bytes === call.take.files[0].bytes &&
-          isRecordingFile(callTakeBytes) &&
-          call.cameraChip === 1,
-        callSaid,
-      )
+    check(
+      callName,
+      // A recorder may not name the kind of file it makes until its first piece: the file itself says what it is
+      !crashed &&
+        !call.stoppedBy &&
+        /^live with sound/.test(call.live) &&
+        /^recording/.test(call.recording) &&
+        /^accepted /.test(call.sent) &&
+        /^video\/(webm|mp4)$/.test(call.take?.files?.[0]?.type ?? '') &&
+        call.take.files[0].bytes > 1000 &&
+        call.saved?.bytes === call.take.files[0].bytes &&
+        isRecordingFile(callTakeBytes) &&
+        call.cameraChip === 1,
+      callSaid,
+    )
     if (call.take) await it(A, ['ack', call.take.id]).catch(() => {})
     rmSync(callTakeAt, { force: true })
-    await callTab.close().catch(() => {})
+    await (inChrome?.context ?? callTab).close().catch(() => {})
     await it(A, ['delete', callSlug]).catch(() => {})
   }
 }
