@@ -73,6 +73,10 @@ jobs:
       - name: The version is the same everywhere it is written
         if: ${{ !cancelled() }}
         run: npm run check:version
+      # The backend refuses a version's functions for one stored row that does not fit its schema
+      - name: The schema takes everything an earlier release could have stored
+        if: ${{ !cancelled() }}
+        run: npm run check:schema
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Nothing that git tracks was changed by the build
