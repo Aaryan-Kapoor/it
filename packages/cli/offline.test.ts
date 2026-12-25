@@ -1499,15 +1499,70 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
       const [, below] = await colours((came as { picture: Buffer }).picture, [[700, 400]], browser)
       expect(near(below, [0, 200, 255])).toBe(true)
     }
-    // A fault of It's that is not mended yet: on a busy computer the picture can stay behind the page, or be missing. The tries go once it is
     test.each([
       { whole: 2, held: 1200, after: false, heading: true },
       { whole: 2.8, held: 200, after: false, heading: true },
       { whole: 2.8, held: 1200, after: false, heading: true },
       { whole: 2.8, held: 900, after: true, heading: false },
       { whole: 2, held: 900, after: true, heading: true },
-    ])(name, { retry: 2, timeout: 60_000 }, atRest)
+    ])(name, atRest, 60_000)
   })
+
+  test.each([
+    ['is not laid out anew, which it could notice, where nothing comes in', '', [0, 0, 255]],
+    ['is laid out anew, in the size it had, where something was put at its end', 'animation: in 1s forwards', [0, 200, 255]],
+  ] as const)(
+    '%s',
+    async (_, moves, colour) => {
+      const came = await draw(browser, {
+        read: filesOf({
+          'index.html': `<!doctype html><style>@keyframes in { from { opacity: 0 } to { opacity: 1 } } body { margin: 0; background: rgb(0, 0, 255) }
+            p { margin: 0; height: 60px; background: rgb(250, 120, 0); ${moves} }</style><body><p></p>
+            <script>const from = innerHeight; let other = false
+              addEventListener('resize', () => { if (innerHeight !== from) other = true; else if (other) document.body.style.background = 'rgb(0, 200, 255)' })</script>`,
+        }),
+        version: 1,
+        revision: 0,
+        state: {},
+      })
+      const [size, below] = await colours((came as { picture: Buffer }).picture, [[700, 400]], browser)
+      expect(size).toEqual([800, 500])
+      expect(near(below, [...colour])).toBe(true)
+    },
+    60_000,
+  )
+
+  test.each([
+    ['at once', 'again()'],
+    ['a moment later', 'clearTimeout(soon); soon = setTimeout(again, 600)'],
+  ])(
+    'is drawn with what it clears and draws again %s when its window changes size, beside what fades in',
+    async (_, then) => {
+      const came = await draw(browser, {
+        read: filesOf({
+          'index.html': `<!doctype html><style>@keyframes in { from { opacity: 0 } to { opacity: 1 } } body { margin: 0 } canvas { display: block }
+            p { margin: 0; height: 60px; background: rgb(250, 120, 0); animation: in 1s forwards }</style><body><p></p><canvas></canvas>
+            <script>const on = document.querySelector('canvas'); let soon
+              const again = () => { const to = on.getContext('2d'); to.fillStyle = 'rgb(0, 200, 255)'; to.fillRect(0, 0, on.width, on.height) }
+              const clear = () => { on.width = innerWidth; on.height = innerHeight }
+              clear(); again(); addEventListener('resize', () => { clear(); ${then} })</script>`,
+        }),
+        version: 1,
+        revision: 0,
+        state: {},
+      })
+      const [, below, top] = await colours(
+        (came as { picture: Buffer }).picture,
+        [
+          [700, 400],
+          [700, 15],
+        ],
+        browser,
+      )
+      expect([near(below, [0, 200, 255]), near(top, [250, 120, 0])]).toEqual([true, true])
+    },
+    60_000,
+  )
 
   // Red as each stands, and blue at its end: a card that is turned with a tap, which is paused until then; a quiz with half a
   // minute to answer in, whose bar says so as it ends; and a show whose next slide comes as the one before it ends
