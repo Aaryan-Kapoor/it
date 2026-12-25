@@ -97,8 +97,24 @@ createRoot(document.getElementById('root')).render(h(PageView, { slug: 'plan', u
 const PHONES = [320, 360, 390, 430, 520, 600, 720]
 /** The bar's height while it has one row. */
 const ROW = 36
+/**
+ * The letters the bar is drawn in: those of the system the test is run on, as the bar is in each
+ * system's own, and the site's typeface, which is about as wide as an iPhone's and a Mac's and is
+ * the same everywhere. So a bar that would not hold their words is found on every computer.
+ */
+const LETTERS = [
+  ['in the letters of the system here', (css: string) => css],
+  [
+    'in letters as wide as those of an iPhone',
+    (css: string) => {
+      const own = '-apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif;'
+      if (!css.includes(`font-family: ${own}`)) throw new Error('The bar is not in the letters this test takes the place of.')
+      return css.replaceAll(`font-family: ${own}`, 'font-family: "It Text", sans-serif;')
+    },
+  ],
+] as const
 
-describe.skipIf(!installed)('the bar over a page on a phone', () => {
+describe.skipIf(!installed).each(LETTERS)('the bar over a page on a phone, %s', (_letters, inLetters) => {
   let browser: Browser
   let server: http.Server
   let origin = ''
@@ -126,9 +142,13 @@ describe.skipIf(!installed)('the bar over a page on a phone', () => {
       ],
     })
     const script = built.outputFiles[0]!.text.replace(/<\/script/gi, '<\\/script')
-    const css = ['styles.css', 'pill.css', 'workspace.css'].map((f) => readFileSync(join(here, f), 'utf8')).join('\n')
+    const css = inLetters(['styles.css', 'pill.css', 'workspace.css'].map((f) => readFileSync(join(here, f), 'utf8')).join('\n'))
     const site = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><style>${css}</style></head><body><div id="root"></div><script>${script}</script></body></html>`
-    server = http.createServer((_req, res) => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(site))
+    server = http.createServer((req, res) => {
+      const font = /^\/fonts\/([\w-]+\.woff2)$/.exec(req.url ?? '')
+      if (font) return res.writeHead(200, { 'content-type': 'font/woff2' }).end(readFileSync(join(here, '../public/fonts', font[1]!)))
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(site)
+    })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
     browser = await chromium.launch({ timeout: 0, args: ['--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream'] })
@@ -152,6 +172,8 @@ describe.skipIf(!installed)('the bar over a page on a phone', () => {
     const seen = []
     for (const width of PHONES) {
       await page.setViewportSize({ width, height: 800 })
+      // Words are measured in the letters they are to be in, and not in what stands in until those have come
+      expect(await page.evaluate(() => document.fonts.ready.then((all) => [...all].filter((f) => f.status === 'error').map((f) => f.family)))).toEqual([])
       seen.push({
         width,
         ...(await page.evaluate(() => {

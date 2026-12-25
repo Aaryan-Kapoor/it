@@ -6871,6 +6871,26 @@ fieldset.media-bar {
     font-size: 12px;
   }
 }
+/* This bar is in the system's own letters, and an iPhone's are the widest. So that a question fits
+   beside what is live there too, its picture steps aside, as the red dot of what is live says as much */
+@media (max-width: 430px) {
+  .page-nav:has(.media-live) :is(.media-ask, .media-waiting) .media-bar-icon {
+    display: none;
+  }
+}
+/* And on the narrowest phones what is in a question stands closer together, before any of it is pushed out of sight */
+@media (max-width: 380px) {
+  :is(.media-ask, .media-photo, .media-takeback) {
+    gap: 4px;
+  }
+  :is(.media-ask, .media-photo, .media-takeback) .media-bar-btn {
+    padding: 0 6px;
+  }
+  .media-live[data-sound] {
+    gap: 5px;
+    padding-left: 7px;
+  }
+}
 
 /* ══ Narrower screens ══ */
 
