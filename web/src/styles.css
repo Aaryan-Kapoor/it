@@ -149,7 +149,8 @@
   }
 }
 
-@media (prefers-color-scheme: light) {
+/* On paper too, which is white whatever the screen is */
+@media (prefers-color-scheme: light), print {
   :root {
     color-scheme: light;
     /* The light round the tour's card ends in green, where the colour of the words would be a dark smudge */
@@ -2140,7 +2141,7 @@ input.card-title::selection {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif;
   letter-spacing: normal;
 }
-@media (prefers-color-scheme: light) {
+@media (prefers-color-scheme: light), print {
   .page-nav {
     --interactive: #ffffff;
     --line: rgba(0, 0, 0, 0.1);
@@ -7302,6 +7303,43 @@ fieldset.media-bar {
   .hello-thing.on,
   .hello-step[data-state="now"] .hello-step-n {
     border: 2px solid CanvasText;
+  }
+}
+
+/* That a page is printed as far as one sheet goes, which is said on the paper and in the preview of it */
+.paper-note {
+  display: none;
+}
+/* On paper a list is as long as all it holds, over as many sheets as that takes, without what floats
+   over it. A page of an agent's is a window of its own, which the site cannot make as tall as what is
+   in it: it is printed as far as one sheet goes, with a line over it that says so */
+@media print {
+  .pl-dock,
+  .toast-stack {
+    display: none;
+  }
+  :root:has(.shell[data-view="site"]),
+  :root:has(.shell[data-view="site"]) :is(body, #root, .shell, .site) {
+    position: static;
+    height: auto;
+    overflow: visible;
+  }
+  .grid-header {
+    position: static;
+  }
+  .page-container:has(.mount) {
+    display: flex;
+    flex-direction: column;
+  }
+  .page-container:has(.mount) > .paper-note {
+    display: block;
+    padding: 8px 12px;
+    font-size: var(--t-sm);
+  }
+  .page-container > .page-view {
+    position: relative;
+    flex: 1;
+    min-height: 0;
   }
 }
 
