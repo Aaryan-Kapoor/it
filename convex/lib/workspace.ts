@@ -29,12 +29,14 @@ export async function faceOf(ctx: QueryCtx, ws: Doc<'workspaces'>): Promise<Doc<
   return face.session?.harness === ws.harness && face.session.id === ws.conversation ? face : null
 }
 
-/** The workspace that shows a page, and has a card on Pages by which it goes: none that is archived, or whose start waits for its files. */
-export async function shownOver(ctx: QueryCtx, page: Doc<'artifacts'>): Promise<Doc<'workspaces'> | null> {
+/** The workspace that shows a page, archived or not. */
+export async function showing(ctx: QueryCtx, page: Doc<'artifacts'>): Promise<Doc<'workspaces'> | null> {
   if (!page.machineId || !page.session) return null
   const ws = await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id)
-  return ws && !ws.held && ws.archivedAt === undefined && ws.face === page._id ? ws : null
+  return ws?.face === page._id ? ws : null
 }
+/** Whether a workspace has a card on Pages by which it goes: none that is archived, or whose start waits for its files. */
+export const hasCard = (ws: Doc<'workspaces'>): boolean => !ws.held && ws.archivedAt === undefined
 
 /** The workspace a conversation on a machine is bound to, where it is one's. */
 export async function workspaceOf(ctx: QueryCtx, machineId: Id<'machines'>, harness: string, conversation: string): Promise<Doc<'workspaces'> | null> {
@@ -202,9 +204,7 @@ export async function workspaceOfPage(ctx: QueryCtx, page: Doc<'artifacts'>): Pr
 
 /** What a page goes by on the site: the page a workspace shows by the workspace's own name, as its card has it, and any other by its title. */
 export async function nameOfPage(ctx: QueryCtx, page: Doc<'artifacts'>): Promise<string> {
-  if (!page.machineId || !page.session) return page.title
-  const ws = await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id)
-  return ws?.face === page._id ? ws.title : page.title
+  return (await showing(ctx, page))?.title ?? page.title
 }
 
 /** A workspace of the person's by its id, whatever it stands at, or nothing. */

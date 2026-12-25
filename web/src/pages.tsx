@@ -43,7 +43,7 @@ import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { Go } from './go'
 import { Card as GridCard, useKeysBack, usePlaces, useSettled } from './grid'
-import { asLeft, found, type PageCardRow, pageCards, SORTS, type Sort, standsSaidOver, stepFrom, type WorkspaceCardRow } from './grid-data'
+import { asLeft, found, newsOf, type PageCardRow, pageCards, SORTS, type Sort, standsSaidOver, stepFrom, type WorkspaceCardRow } from './grid-data'
 import { composing, DIALOG_OR_MENU, openInSight } from './keys'
 import {
   agentName,
@@ -905,11 +905,13 @@ export function PageView({
   /** The machine its agent runs on, while that is not there to be handed anything, or to say whether the agent is still at work. */
   const off = page.machineGone || machineOnline(page, heardBy(now)) ? null : (page.machine ?? 'its machine')
   const talkSaid = workspaceOnly ? `What ${agentName(page.agent) ?? 'your agent'} said` : `Type to ${agentName(page.agent) ?? 'your agent'}`
+  /** The workspace that shows the page: when something last came of it, and whether it is archived. Functions from before they said it say nothing of one. */
+  const shownBy = (page as { shownBy?: { updatedAt: number; archived: boolean } | null }).shownBy
   // What a card's menu does for the page is done from the page itself too. The page a workspace shows is
   // open here on a screen, on a display locked to it, and where its workspace came to show it while it
   // was open, and is pinned and archived with its workspace
   const allowed = { ...allowedFor(owner ? 'owner' : 'screen'), ...(face ? { pin: false, archive: false } : {}) }
-  const about = [agentName(page.agent), page.machine, ago(page.updatedAt, now)]
+  const about = [agentName(page.agent), page.machine, ago(newsOf(page, shownBy), now)]
   const menu: MenuProps = {
     w: {
       title: title ?? page.title,

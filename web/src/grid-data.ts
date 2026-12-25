@@ -45,7 +45,7 @@ export interface GridCard {
   harness: string | null
   via: string | null
   machine: string | null
-  /** When it last changed or its agent last said something, which its age counts from and the order goes by. */
+  /** When it last changed or its agent last said something (`newsOf`), which its age counts from and the order goes by. */
   at: number
   pinned: boolean
   state: CardState
@@ -198,7 +198,7 @@ export function cardOfWorkspace(w: WorkspaceCardRow, face: PageCardRow | null, s
     harness: w.harness,
     via: w.via,
     machine: w.machine.name,
-    at: Math.max(w.updatedAt, face ? newsOf(face) : 0),
+    at: newsOf(face, w),
     pinned: w.pinned === true,
     state,
     sentence,
@@ -420,10 +420,6 @@ export function findable(pages: readonly PageCardRow[], workspaces: readonly Wor
   const faces = new Set(listed.map((w) => w.face?.slug).filter((s): s is string => Boolean(s)))
   const keys = new Set(listed.map((w) => w.key))
   const bySlug = new Map(pages.map((p) => [p.slug, p]))
-  const news = (slug: string | undefined) => {
-    const p = slug === undefined ? undefined : bySlug.get(slug)
-    return p ? newsOf(p) : 0
-  }
   return [
     ...listed.map((w) => ({
       id: w.key,
@@ -431,7 +427,7 @@ export function findable(pages: readonly PageCardRow[], workspaces: readonly Wor
       title: w.title,
       app: appChoiceName(w.harness, w.via),
       machine: w.machine.name,
-      updatedAt: Math.max(w.updatedAt, news(w.face?.slug)),
+      updatedAt: newsOf(w.face && bySlug.get(w.face.slug), w),
       href: `/w/${w.key}`,
     })),
     ...pages

@@ -11,9 +11,9 @@ import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { addonNotLoaded } from './lib/listening'
 import { log } from './lib/log'
-import { standsOf } from './lib/stands'
+import { lastOf, standsOf } from './lib/stands'
 import { bump } from './lib/tally'
-import { faceGoes, followPage, saidOverFace, shownOver, workspaceOf, workspaceOfPage } from './lib/workspace'
+import { faceGoes, followPage, hasCard, nowOf, saidOverFace, showing, workspaceOf, workspaceOfPage } from './lib/workspace'
 import { forgetPictures } from './pictures'
 import { session } from './schema'
 import { turnOf } from './turns'
@@ -196,8 +196,12 @@ export const get = query({
           ? { revision: Math.max(noted?.revision ?? 0, read?.revision ?? 0), agentAt: read?.agentAt }
           : null
     const machine = a.machineId ? await ctx.db.get(a.machineId) : null
-    /** The workspace that shows this page, for a browser, which may open the page as itself. */
-    const over = caller.kind === 'browser' ? await shownOver(ctx, a) : null
+    /** The workspace that shows this page, for a browser, which may open the page as itself; and the same where it has a card. */
+    const shows = caller.kind === 'browser' ? await showing(ctx, a) : null
+    const over = shows && hasCard(shows) ? shows : null
+    const open = await openCall(ctx, a._id)
+    const call = open ? callSaid(open) : null
+    const workspaceCall = await callOver(ctx, over, machine)
     return {
       ...card(a, a.waiting ?? 0, machine?.name ?? null),
       // Only this page's app readiness is shared with its readers, including paired screens.
@@ -254,12 +258,17 @@ export const get = query({
       // The workspace the page's conversation runs, by its id, where it was started from It
       workspace: await workspaceOfPage(ctx, a),
       // The call its agent has open for it, where it has one (attention.ts)
-      call: await openCall(ctx, a._id).then((c) => (c ? callSaid(c) : null)),
+      call,
       // And the one it has open for the workspace that shows this page, as the workspace's card
       // says it to every browser: its sentence, which a screen is shown and does not answer
-      workspaceCall: await callOver(ctx, over, machine),
+      workspaceCall,
       // And how that workspace's agent stands, of which the card's mark is worked out: a screen opens the page with no seat over it to say so
       workspaceStands: over ? await standsOf(ctx, over, machine) : null,
+      // And when something last came of that workspace, which its card and the bar over it go by with the
+      // page's own changes, and whether the person archived it, which is said wherever its page is open
+      shownBy: shows
+        ? { updatedAt: lastOf(shows, await nowOf(ctx, shows._id), workspaceCall ?? (over ? call : null)), archived: shows.archivedAt !== undefined }
+        : null,
       stateRevision: state?.revision ?? 0,
       versions: versions.map((x) => ({ n: x.n, bytes: x.bytes, files: x.files.length, status: x.status, createdAt: x.createdAt })),
     }

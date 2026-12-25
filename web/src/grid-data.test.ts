@@ -16,6 +16,7 @@ import {
   type GridCard,
   inFilter,
   liveFirstKept,
+  newsOf,
   noteSeen,
   type PageCardRow,
   pageCard,
@@ -396,6 +397,24 @@ describe('the cards', () => {
     ]
     const got = screenPages(pages, [ws('wkitchen', { title: 'Kitchen plan' }), ws('wgarden', { title: 'Garden plan' })])
     expect(got.map((p) => p.title)).toEqual(['Kitchen plan', 'Garden plan', 'Notes', 'Mine'])
+  })
+
+  test('a page and its workspace have one moment, by which their card, the finder and the bar go: when either changed or its agent said something', () => {
+    const at = (p: Partial<PageCardRow>, w: Partial<WorkspaceCardRow>) => {
+      const pages = [page('plan', { workspace: 'wa', face: true, ...p })]
+      const listed = [ws('wa', { face: { slug: 'plan', title: 'Page plan', version: 1 }, ...w })]
+      // The bar has the page as it is open, which holds its agent's words and not only when they came
+      const { saidAt, ...open } = pages[0]!
+      const bar = newsOf({ ...open, said: saidAt ? { at: saidAt } : null }, listed[0])
+      return [cards(pages, listed)[0]!.at, findable(pages, listed)[0]!.updatedAt, bar]
+    }
+    const old = NOW - HOUR
+    for (const [p, w] of [
+      [{ updatedAt: NOW }, { updatedAt: old }],
+      [{ updatedAt: old, saidAt: NOW }, { updatedAt: old }],
+      [{ updatedAt: old }, { updatedAt: NOW }],
+    ])
+      expect(at(p!, w!)).toEqual([NOW, NOW, NOW])
   })
 
   test('the line under a card names the other screen that shows it, or that it is to be shown on', () => {

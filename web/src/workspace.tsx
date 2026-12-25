@@ -19,6 +19,7 @@ import { OthersNeed } from './calls'
 import { barEdge, noticesEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
 import { showWorking } from './grid'
+import { newsOf } from './grid-data'
 import { composing, DIALOG_OR_MENU, openInSight } from './keys'
 import { ago, api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, serverNow, stopMade, useBackendTakes, useTitle } from './lib'
 import type { Listening } from './listening'
@@ -475,7 +476,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   }
 
   const rename = (title: string) => giveName(controls.rename, w.key, title, w.title)
-  const about = [app, w.machine.name, ago(w.updatedAt, now)]
+  const about = [app, w.machine.name, ago(newsOf(page, w), now)]
   const menu: MenuProps = {
     w,
     path: `/w/${w.key}`,

@@ -994,9 +994,14 @@ describe('what a call tells the person', () => {
     expect(await stands('plan')).toEqual({ harness: 'codex', via: null, facts: card.facts, milestones: card.milestones })
     // Another page is no workspace's, and a machine is not told
     expect([await stands('bills'), await stands('plan', f.laptop)]).toEqual([null, null])
-    // An archived workspace has no card, and its page says nothing of it
+    // The page is as new as the workspace, as that has it on its card
+    const shownBy = async (as: typeof f.owner = f.screen) => (await as.query(api.artifacts.get, { slug: 'plan' })).shownBy
+    expect(await shownBy()).toEqual({ updatedAt: card.updatedAt, archived: false })
+    expect([(await f.screen.query(api.artifacts.get, { slug: 'bills' })).shownBy, await shownBy(f.laptop)]).toEqual([null, null])
+    // An archived workspace has no card, and its page says nothing of how it stands, but that it was archived
     await f.owner.mutation(api.workspaces.archive, { key: f.key })
     expect(await stands('plan')).toBeNull()
+    expect(await shownBy()).toMatchObject({ archived: true })
     vi.clearAllTimers()
   })
 
