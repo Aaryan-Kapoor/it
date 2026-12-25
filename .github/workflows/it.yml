@@ -506,7 +506,7 @@ jobs:
       # Search, sort, pin, delete, the finder, a display's own settings and the tour's first
       # page, pressed as a person presses them. In the job of the quick suite, which ends first
       - name: The site's own controls, and the tour's first page
-        if: ${{ !cancelled() && matrix.cli == 'standalone program' && steps.stack.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.cli == 'standalone program' && matrix.part == 'agents' && steps.stack.outcome == 'success' }}
         run: node e2e/controls.mjs
       # It as it answers its tailnet over https with `it https on`: a stand-in for Tailscale's own
       # server hands each request to the door over plain http, saying that it came over https,

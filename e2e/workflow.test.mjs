@@ -321,7 +321,7 @@ describe('what the jobs are held to running', () => {
     }
     expect([...inside]).toEqual(['begin', ...parts, 'writtenDown'])
     // What is checked beside the run is checked in one part's job, and that is a part there is
-    for (const text of ['node e2e/push.mjs', 'node e2e/https.mjs']) {
+    for (const text of ['node e2e/push.mjs', 'node e2e/controls.mjs', 'node e2e/https.mjs']) {
       const only = /matrix\.part == '(\w+)'/.exec(steps('e2e')[stepWith('e2e', text)])?.[1]
       expect(parts, text).toContain(only)
     }
@@ -431,7 +431,9 @@ describe('what the jobs are held to running', () => {
 
   test('the site’s own controls are checked with the standalone program, whatever became of the suite before them', () => {
     const controls = steps('e2e')[stepWith('e2e', 'node e2e/controls.mjs')]
-    expect(controls).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && matrix\.cli == 'standalone program' && steps\.stack\.outcome == 'success' \}\}$/m)
+    expect(controls).toMatch(
+      /^ {8}if: \$\{\{ !cancelled\(\) && matrix\.cli == 'standalone program' && matrix\.part == 'agents' && steps\.stack\.outcome == 'success' \}\}$/m,
+    )
     expect(controls).not.toMatch(/continue-on-error/)
   })
 
