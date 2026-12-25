@@ -998,7 +998,7 @@ export function OpensOn({ w }: { w: Workspace }) {
       () => say(id ? `It opens on ${others.find((d) => d.id === id)?.name ?? 'that screen'} as well, once its page is ready.` : 'It opens here only.'),
       (err) => {
         const r = refusal(err) as ReturnType<typeof refusal> & { locked?: unknown; notPaired?: unknown }
-        say(r.locked ? 'That screen is locked to another page. Unlock it there first.' : r.message, 'error')
+        say(r.locked ? 'That screen is locked to another page. Unlock it under Displays.' : r.message, 'error')
       },
     )
   }
@@ -1027,7 +1027,7 @@ export function OpensOn({ w }: { w: Workspace }) {
               key={d.id}
               className="ws-mi"
               disabled={Boolean(d.lockedTo)}
-              title={d.lockedTo ? `Locked to “${d.lockedTo.title}”. Unlock it there first.` : undefined}
+              title={d.lockedTo ? `Locked to “${d.lockedTo.title}”. Unlock it under Displays.` : undefined}
               onClick={() => pick(d.id)}
             >
               {I.screen()}

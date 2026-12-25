@@ -16,7 +16,7 @@ import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } 
 import { composing } from './keys'
 import { ago, api, displayKey, FIND_KEY, type Id, NOT_YET_REVOKED, refusal, serverNow, useBackendTakes } from './lib'
 import { useMenu } from './menu'
-import { copyAndSay, orWaits, say } from './notifications'
+import { copyAndSay, copyLink, orWaits, say } from './notifications'
 import { SheetHandle } from './pop'
 import {
   type Allowed,
@@ -1395,7 +1395,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                           () => say(awake ? `“${m.w.title}” is on ${d.name}.` : `“${m.w.title}” shows on ${d.name} the next time it wakes.`),
                           (err) =>
                             say(
-                              refusal(err).code === 'conflict' ? `${d.name} is locked to another page. Unlock it there first.` : refusal(err).message,
+                              refusal(err).code === 'conflict' ? `${d.name} is locked to another page. Unlock it under Displays.` : refusal(err).message,
                               'error',
                             ),
                         )
@@ -1410,7 +1410,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                           {here
                             ? 'Showing it now'
                             : d.lockedTo
-                              ? `Locked to “${d.lockedTo.title}”; unlock it there first`
+                              ? `Locked to “${d.lockedTo.title}”; unlock it under Displays`
                               : !awake
                                 ? 'Asleep; it shows the next time it wakes'
                                 : d.shows
@@ -1444,7 +1444,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
         )
       case 'link':
         return (
-          <Row key={it} icon={I.link()} onClick={() => void copyAndSay(`${location.origin}${m.path}`, 'Link copied').then(done)}>
+          <Row key={it} icon={I.link()} onClick={() => void copyLink(m.path).then(done)}>
             Copy link
           </Row>
         )

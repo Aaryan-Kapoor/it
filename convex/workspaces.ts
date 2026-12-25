@@ -362,7 +362,7 @@ export const start = mutation({
     if (args.showOn !== undefined) {
       const d = await ownDisplay(ctx, userId, args.showOn)
       if (!(await stillPaired(ctx, d))) fail('unavailable', 'That screen is not paired now. Pair it again to show pages there.', { notPaired: true })
-      if (d.lockedTo) fail('conflict', 'That screen is locked to another page. Unlock it there first.', { locked: true })
+      if (d.lockedTo) fail('conflict', 'That screen is locked to another page. Unlock it under Displays.', { locked: true })
     }
     const sent = args.files?.length ? args.files : undefined
     const payload: StartPayload = {
@@ -700,13 +700,13 @@ export const showOn = mutation({
     if (face) {
       const came = await showOnDisplay(ctx, d, face)
       if (came === 'notPaired') fail('unavailable', 'That screen is not paired now. Pair it again to show pages there.', { notPaired: true })
-      if (came === 'locked') fail('conflict', 'That screen is locked to another page. Unlock it there first.', { locked: true })
+      if (came === 'locked') fail('conflict', 'That screen is locked to another page. Unlock it under Displays.', { locked: true })
       if (ws.showOn !== undefined) await ctx.db.patch(ws._id, { showOn: undefined })
       log('display.shown_by_person', { userId: user._id, displayId: d._id })
       return { shown: true, waiting: false }
     }
     if (!(await stillPaired(ctx, d))) fail('unavailable', 'That screen is not paired now. Pair it again to show pages there.', { notPaired: true })
-    if (d.lockedTo) fail('conflict', 'That screen is locked to another page. Unlock it there first.', { locked: true })
+    if (d.lockedTo) fail('conflict', 'That screen is locked to another page. Unlock it under Displays.', { locked: true })
     if (ws.showOn !== d._id) await ctx.db.patch(ws._id, { showOn: d._id })
     return { shown: false, waiting: true }
   },

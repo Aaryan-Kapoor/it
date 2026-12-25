@@ -1459,7 +1459,7 @@ describe('a start', () => {
   test('for a screen that cannot show it is refused in the backend’s own words', async () => {
     const { ConvexError } = await import('convex/values')
     answer = async () => {
-      throw new ConvexError({ code: 'conflict', message: 'That screen is locked to another page. Unlock it there first.', locked: true })
+      throw new ConvexError({ code: 'conflict', message: 'That screen is locked to another page. Unlock it under Displays.', locked: true })
     }
     await shown()
     await open()
@@ -1468,7 +1468,7 @@ describe('a start', () => {
     await type('A scoreboard')
     await key(area(), 'Enter')
     await settle()
-    expect(host.querySelector('.cp [role="alert"]')!.textContent).toBe('That screen is locked to another page. Unlock it there first.')
+    expect(host.querySelector('.cp [role="alert"]')!.textContent).toBe('That screen is locked to another page. Unlock it under Displays.')
     // Not started, the screen stays chosen
     expect(control('show')!.textContent).toBe('TV')
   })

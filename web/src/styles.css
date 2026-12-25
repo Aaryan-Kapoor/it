@@ -5023,6 +5023,8 @@ form.row-main {
 .page-view > .notice {
   flex: none;
   margin: 8px 12px;
+  /* Under the bar's own, whose menu and notifications open over it */
+  z-index: 1;
 }
 .door-card .offer {
   flex-direction: column;

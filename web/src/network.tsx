@@ -8,7 +8,7 @@ import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { type Asker, askNow, notDone } from './backend'
 import { CODE_WAITS, Copyable, NO_CODE_NOW, type Now, useAsk } from './dialog'
-import { api, pairingAddress, refusal, serverNow, useNow } from './lib'
+import { api, onThatMachine, pairingAddress, refusal, serverNow, useNow } from './lib'
 import { orWaits } from './notifications'
 import { useUnreachable } from './pages'
 import { useConnected } from './workspace-data'
@@ -106,8 +106,6 @@ const WHY_NOT: Record<string, string> = {
 }
 /** What a choice of who can reach It does, for what is said where it was not done. */
 const CHANGED = { what: 'the network', was: 'changed' }
-/** Whether this browser reached the site at a name that only means the machine It runs on. */
-const onThatMachine = () => ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 
 /**
  * The network as the owner turns it on and off from the site. Nothing is changed by the
