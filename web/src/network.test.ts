@@ -1049,6 +1049,24 @@ describe('the network as a switch', () => {
     ])
   })
 
+  test('where It answers over https through Tailscale, turning the network off is not said to keep every other device out', async () => {
+    const HTTPS = 'https://laptop.tail1234.ts.net:4702'
+    const off = () => host.querySelector('.net-way small')!
+    for (const on of [false, true]) {
+      watched['network:get'] = stands({ on, canTailnet: true, addresses: [HTTPS, ...(on ? [LAN] : [])] })
+      await panel()
+      expect(off().textContent).toBe(
+        `Only the machine It runs on can open It, and devices on your tailnet at ${HTTPS}, until it https off is run on that machine.`,
+      )
+      expect(off().querySelector('code')!.textContent).toBe('it https off')
+      await act(async () => root.unmount())
+      host.remove()
+    }
+    watched['network:get'] = stands()
+    await panel()
+    expect(off().textContent).toBe('Nothing but the machine It runs on can open It.')
+  })
+
   test('on a machine the internet reaches, "on" is still the network the machine is on, and is turned on with nothing asked first', async () => {
     watched['network:get'] = stands({ exposed: 'has a public address (203.0.113.7)' })
     await panel()
