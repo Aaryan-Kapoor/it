@@ -358,7 +358,9 @@ body = (async () => {
     )
     let list = await piList()
     check('Pi itself lists It’s package, from It’s folder, with nothing of it filtered out', list.code === 0 && listed(list.out) && !filtered(list.out), list)
-    check('`it status` agrees that Pi is connected', (await piStatus())?.addon === 'connected', await piStatus())
+    // `it status` takes long on Windows, so each answer is read once, and shown where it was not the one expected
+    const connected = await piStatus()
+    check('`it status` agrees that Pi is connected', connected?.addon === 'connected', connected)
 
     // ---------- It running, and the add-on loaded by Pi ----------
     guard()
@@ -371,7 +373,8 @@ body = (async () => {
     const up = await untilTrue(() => coming.up(), patience(90_000))
     if (!check('It runs, with its connector', up, coming.said(readFileSync(path.join(logs, 'serve.log'), 'utf8')))) throw new Error('It did not start')
     if (slowSteps(readFileSync(path.join(logs, 'serve.log'), 'utf8'))) console.log(slowSteps(readFileSync(path.join(logs, 'serve.log'), 'utf8')))
-    check('and has heard from no add-on of Pi’s yet', (await loaded())?.state !== 'active', await loaded())
+    const unheard = await loaded()
+    check('and has heard from no add-on of Pi’s yet', unheard?.state !== 'active', unheard)
 
     // With no model at all, as Pi first starts for someone who has not chosen one
     guard()
@@ -601,7 +604,8 @@ body = (async () => {
     writeFileSync(settingsFile, `${JSON.stringify(parsed, null, 2)}\n`)
     list = await piList()
     check('turned off as `pi config` turns it off, Pi lists It’s package as filtered', listed(list.out) && filtered(list.out), list.out)
-    check('and `it status` says the add-on is turned off in Pi', (await piStatus())?.addon === 'disabled', await piStatus())
+    const turnedOff = await piStatus()
+    check('and `it status` says the add-on is turned off in Pi', turnedOff?.addon === 'disabled', turnedOff)
     guard()
     const off = startPi(PI, ['--no-session'], { cwd: work, env })
     pis.push(off)
@@ -613,7 +617,8 @@ body = (async () => {
     )
     await off.close()
     writeFileSync(settingsFile, settings)
-    check('turned on again, `it status` says Pi is connected', (await piStatus())?.addon === 'connected', await piStatus())
+    const turnedOn = await piStatus()
+    check('turned on again, `it status` says Pi is connected', turnedOn?.addon === 'connected', turnedOn)
 
     const none = await it(['setup', '--none', '--no-service'], { ms: 300_000 })
     list = await piList()
@@ -622,11 +627,13 @@ body = (async () => {
       setup: none.addons,
     })
     await it(['setup', '--only', 'pi', '--no-service'], { ms: 300_000 })
-    check('`it setup --only pi` puts it back', listed((await piList()).out) && (await piStatus())?.addon === 'connected', await piStatus())
+    const back = { list: (await piList()).out, status: await piStatus() }
+    check('`it setup --only pi` puts it back', listed(back.list) && back.status?.addon === 'connected', back)
     const removed = await piRan(['remove', path.join(itHome, 'addons', 'pi')])
     list = await piList()
     check('taken away with Pi’s own `pi remove`, Pi no longer lists it', removed.code === 0 && list.code === 0 && !listed(list.out), { removed, list })
-    check('and `it status` says Pi is no longer connected', (await piStatus())?.addon === 'not_connected', await piStatus())
+    const gone = await piStatus()
+    check('and `it status` says Pi is no longer connected', gone?.addon === 'not_connected', gone)
   } catch (err) {
     check(`the run finished (${err.message})`, false, err.stack)
   }
