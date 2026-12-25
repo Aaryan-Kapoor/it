@@ -6,7 +6,7 @@
 // the agent from the site, never from the page.
 import './workspace.css'
 
-import { NOUN, TAKES, type WorkspaceStatus } from '@it/protocol'
+import { TAKES, type WorkspaceStatus } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Aloud, ChangedAloud, needsYouSaid, wordsSaid } from './aloud'
@@ -30,6 +30,7 @@ import { Bell, copyAndSay, orWaits, putAwayToasts, say } from './notifications'
 import { thisSession } from './outbox'
 import {
   ActionStatus,
+  ARCHIVED,
   BarFault,
   BarMeta,
   BarWay,
@@ -115,9 +116,9 @@ import {
   stepsOf,
   stoppable,
   toneOf,
+  typedOver,
   typedSaid,
   typingStartsAgain,
-  typedOver,
   type Workspace,
   waitsForYou,
 } from './workspace-words'
@@ -137,8 +138,14 @@ type Phase = 'forming' | 'changing' | 'page'
 function WorkspaceIn({ wkey }: { wkey: string }) {
   const { user: who, role, service } = useSession()
   const user = who ?? ''
-  const allowed = allowedFor(role)
-  const { w, now, status, failure } = useWorkspace(wkey)
+  const { w: got, now, status, failure } = useWorkspace(wkey)
+  const slug = got?.face?.slug
+  const page = useQuery(api.artifacts.get, slug ? (service?.functions === 'current' ? { slug, history: false } : { slug }) : 'skip')
+  // A call made for the page itself is answered wherever the page may be acted on, on a screen too, as
+  // where the page is open by itself. The workspace's own a screen only shows, and it comes after that one
+  const pageCall = (role !== 'owner' && got?.call && (page as { call?: Call | null } | undefined)?.call) || null
+  const w = useMemo(() => (got && pageCall ? { ...got, call: pageCall } : got), [got, pageCall])
+  const allowed = { ...allowedFor(role), ...(pageCall ? { answer: true } : {}) }
   /** The time its machine is judged by, which stands still while It cannot be reached. */
   const heard = heardBy(now)
   const doings = w?.doings ?? []
@@ -166,8 +173,6 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     heard,
     allowed.retry && (failed !== null || early),
   )
-  const slug = w?.face?.slug
-  const page = useQuery(api.artifacts.get, slug ? (service?.functions === 'current' ? { slug, history: false } : { slug }) : 'skip')
   // A call that is its sentence alone ends when the person opens the workspace, and is kept in sight here
   const seen = useSeen(w?.call, role === 'owner')
 
@@ -550,13 +555,13 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
               slug={page.slug}
               conversation={!('session' in page) || page.session !== null}
               workspace
+              typed={typedOver(conversation, app, { changed: page.answeredAt ?? 0, ended: w.turn?.endedAt ?? 0 }, now)}
             />
           )}
         </span>
       </div>
       {/* The microphone and the camera, in It's own bar, where nothing on the page can cover them */}
       {page && <MediaBar page={page.id} />}
-              typed={typedOver(conversation, app, { changed: page.answeredAt ?? 0, ended: w.turn?.endedAt ?? 0 }, now)}
       <UpdatedOverPage />
       <OthersNeed mine={(c) => c.workspace === w.key} />
       <div className="page-nav-actions">
@@ -583,7 +588,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       {page && <ChangedAloud of={page.id} version={page.version} title={w.title} />}
       {w.archivedAt !== null && (
         <p ref={noticesEdge} className="notice" role="status">
-          <span>This {NOUN.one} is archived.</span>
+          <span>{ARCHIVED}</span>
           {allowed.archive && (
             <button ref={nameNext} type="button" onClick={menu.onUnarchive}>
               Bring back

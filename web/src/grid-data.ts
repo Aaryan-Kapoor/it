@@ -21,8 +21,6 @@ export interface PageCardRow extends PageRow {
   saidAt?: number | null
   /** Whether it is the page its workspace shows, where it is a workspace's. */
   face?: boolean
-  /** How its workspace runs its agent app, where that is said of it (`screenPages`). */
-  via?: string | null
 }
 
 /** How a card stands: its agent called for the person, its agent is at work, or neither. */
@@ -45,10 +43,10 @@ export interface GridCard {
   harness: string | null
   via: string | null
   machine: string | null
-  /** The workspace its page was made in, by its name, for a page that is not the one that workspace shows. */
-  from: string | null
   /** When it last changed or its agent last said something (`newsOf`), which its age counts from and the order goes by. */
   at: number
+  /** The workspace its page was made in, by its name, for a page that is not the one that workspace shows. */
+  from: string | null
   pinned: boolean
   state: CardState
   /** The agent's own sentence at the picture's foot: its call's words, or what it is doing. */
@@ -199,9 +197,9 @@ export function cardOfWorkspace(w: WorkspaceCardRow, face: PageCardRow | null, s
     agent: w.harness,
     harness: w.harness,
     via: w.via,
-    from: null,
     machine: w.machine.name,
     at: newsOf(face, w),
+    from: null,
     pinned: w.pinned === true,
     state,
     sentence,
@@ -243,8 +241,16 @@ const STILL: Partial<Record<ReturnType<typeof standing>['status'], string>> = { 
 /** The corner's words for one that is not over and not at work. */
 const HELD: Record<Held, string> = { waits: 'Waiting to start', stopping: 'Stopping' }
 
-/** When something last came of a page: it changed, or its agent said something above it, which is news of it as an agent's words are news of its workspace. */
-const newsOf = (p: Pick<PageCardRow, 'updatedAt' | 'saidAt'>): number => Math.max(p.updatedAt, p.saidAt ?? 0)
+/**
+ * When something last came of a page, and of the workspace that shows it where one does: it changed,
+ * or its agent said something, above the page or in the workspace. It is the one moment its card, its
+ * place on Pages, the finder and the bar over it all go by, on every screen. A page says its agent's
+ * words by when they came in the list of pages (`saidAt`), and by the words themselves where it is open.
+ */
+export const newsOf = (
+  p: { updatedAt: number; saidAt?: number | null; said?: { at: number } | null } | null | undefined,
+  w?: { updatedAt: number } | null,
+): number => Math.max(p?.updatedAt ?? 0, p?.saidAt ?? 0, p?.said?.at ?? 0, w?.updatedAt ?? 0)
 
 /**
  * The card of a page that is no workspace's face. Its agent says nothing to It of what it is doing, so
@@ -267,13 +273,13 @@ export function cardOfPage(p: PageCardRow, screens: readonly ScreenRow[], now: n
     via: null,
     machine: p.machine,
     at: newsOf(p),
+    from: from?.title ?? null,
     pinned: p.pinned,
     state,
     sentence: call?.sentence ?? null,
     mark: state === 'working' ? 'Working' : quiet ? STILL.unreachable! : null,
     failed: false,
     unseen: state === 'rest' && !quiet && newsOf(p) > seenAt(seen, key),
-    from: from?.title ?? null,
     picture: { id: p.id, title: p.title, version: p.version },
     pending: p.pending,
     words: [],
@@ -317,18 +323,12 @@ export function cardsOf(
     if (!w.archivedAt) cards.push(cardOfWorkspace(w, face, screens, now, seen))
   }
   const listed = new Map(workspaces.filter((w) => !w.archivedAt).map((w) => [w.key, w]))
-  for (const p of pages) if (!faces.has(p.slug) && !staged(p) && !putAway(p, listed) && !toOpen(p, listed, now)) cards.push(cardOfPage(p, screens, now, seen))
+  for (const p of pages)
+    if (!faces.has(p.slug) && !staged(p) && !putAway(p, listed) && !toOpen(p, listed, now))
+      cards.push(cardOfPage(p, screens, now, seen, p.workspace ? listed.get(p.workspace) : null))
   return cards
 }
 
-/**
- * Whether a page is about to be opened: an agent puts its first page up and opens it a moment
- * later, and until then its workspace shows none. The page would be a second card for that moment,
- * and move every other card along and back. One that it does not open is a card once that moment is
- * over.
- */
-function toOpen(p: PageCardRow, listed: ReadonlyMap<string, WorkspaceCardRow>, now: number): boolean {
-  const w = p.workspace && !p.face && p.version === 1 && now - p.updatedAt < TO_OPEN_MS ? listed.get(p.workspace) : undefined
 /**
  * How many agents are at work, of the cards: an agent is one conversation, and is counted once
  * however many pages of it have a card. A page made in a workspace is of the workspace's agent, whose
@@ -342,6 +342,14 @@ export function agentsAtWork(cards: readonly GridCard[]): number {
   return new Set(agents).size
 }
 
+/**
+ * Whether a page is about to be opened: an agent puts its first page up and opens it a moment
+ * later, and until then its workspace shows none. The page would be a second card for that moment,
+ * and move every other card along and back. One that it does not open is a card once that moment is
+ * over.
+ */
+function toOpen(p: PageCardRow, listed: ReadonlyMap<string, WorkspaceCardRow>, now: number): boolean {
+  const w = p.workspace && !p.face && p.version === 1 && now - p.updatedAt < TO_OPEN_MS ? listed.get(p.workspace) : undefined
   return w !== undefined && !w.face && atWork(standing(w, now).status)
 }
 
@@ -359,36 +367,9 @@ const putAway = (p: PageCardRow, listed: { has(key: string): boolean }): boolean
  */
 const staged = (p: PageCardRow): boolean => p.version === null && Boolean(p.workspace)
 
-/**
- * The pages as a paired screen has them, in its grid, its count and its finder alike: a page a
- * workspace shows is the workspace's there too, and goes by the workspace's own name, as the owner's
- * grid names its card, so that two workspaces whose pages share a title are told apart and a renamed
- * one goes by that name here too. It is pinned where the workspace is, and as new as it. What is no
- * card of the owner's grid is left out here as well: the page an archived workspace shows, and one
- * that its agent is still putting up. The workspaces that have no page yet are beside them
- * (`pageless`).
- */
-export function screenPages(
-  pages: readonly PageCardRow[],
-  workspaces: readonly Pick<WorkspaceCardRow, 'key' | 'title' | 'pinned' | 'via' | 'updatedAt'>[],
-): PageCardRow[] {
-  const listed = new Map(workspaces.map((w) => [w.key, w]))
-  return pages
-    .filter((p) => !staged(p) && !putAway(p, listed))
-    .map((p) => {
-      const w = shownBy(p, listed)
-      return w ? { ...p, title: w.title, pinned: w.pinned === true, via: w.via, updatedAt: Math.max(w.updatedAt, p.updatedAt) } : p
-    })
-}
 /** The workspace a page is the face of, of those listed. */
 const shownBy = <W>(p: Pick<PageCardRow, 'face' | 'workspace'>, listed: ReadonlyMap<string, W>): W | undefined =>
   p.face && p.workspace ? listed.get(p.workspace) : undefined
-
-/** The workspaces that no page stands for on a paired screen: those whose agent has opened none yet. */
-function pageless(pages: readonly PageCardRow[], workspaces: readonly WorkspaceCardRow[] | undefined): WorkspaceCardRow[] {
-  const shown = new Set(pages.filter((p) => p.face).map((p) => p.workspace))
-  return (workspaces ?? []).filter((w) => !w.archivedAt && !w.face && !shown.has(w.key))
-}
 
 /** Pages by what their cards are called: the page a workspace shows by the workspace's own name, and any other by its title. */
 export function byCardName<P extends Pick<PageCardRow, 'title' | 'face' | 'workspace'>>(
@@ -400,28 +381,14 @@ export function byCardName<P extends Pick<PageCardRow, 'title' | 'face' | 'works
 }
 
 /**
- * The cards of a paired screen's grid, of the pages `screenPages` gave: one for each page, which
- * opens the page, and which says how its agent stands as the owner's card says it, from the
- * workspace that shows it where one does; and one for each workspace that has no page yet, which
- * opens the workspace. A workspace's card is one and the same before and after its page comes, and
- * keeps its place. A screen keeps nothing of what was opened there, so no card of its is marked as
- * unseen.
+ * The cards of a paired screen's grid: the owner's own, each of which opens what it opens there, and
+ * the pages alone where the backend has no workspaces. A screen keeps nothing of what was opened
+ * there, so no card of its is marked as unseen, and none says which screen shows it.
  */
-export function pageCards(pages: readonly PageCardRow[], workspaces: readonly WorkspaceCardRow[] | undefined, now: number): GridCard[] {
-  const listed = new Map((workspaces ?? []).map((w) => [w.key, w]))
+export function screenCards(pages: readonly PageCardRow[], workspaces: readonly WorkspaceCardRow[] | undefined, now: number): GridCard[] {
   const seen: SeenKept = { since: now, at: {} }
-  return [
-    ...pages
-      .filter((p) => !toOpen(p, listed, now))
-      .map((p) => {
-        const own = cardOfPage(p, NO_SCREENS, now, seen)
-        const w = shownBy(p, listed)
-        return w
-          ? { ...cardOfWorkspace(w, p, NO_SCREENS, now, seen), href: own.href, id: own.id, workspace: null, page: p, unseen: false }
-          : { ...own, unseen: false }
-      }),
-    ...pageless(pages, workspaces).map((w) => ({ ...cardOfWorkspace(w, null, NO_SCREENS, now, seen), unseen: false })),
-  ]
+  const cards = workspaces ? cardsOf(pages, workspaces, NO_SCREENS, now, seen) : pages.map((p) => cardOfPage(p, NO_SCREENS, now, seen))
+  return cards.map((c) => ({ ...c, unseen: false }))
 }
 const NO_SCREENS: readonly ScreenRow[] = []
 
@@ -457,19 +424,13 @@ export function findable(pages: readonly PageCardRow[], workspaces: readonly Wor
         id: p.id,
         slug: p.slug,
         title: p.title,
-        app: p.via ? appChoiceName(p.agent, p.via) : agentName(p.agent),
+        app: agentName(p.agent),
         machine: p.machine,
         updatedAt: newsOf(p),
         href: `/p/${encodeURIComponent(p.slug)}`,
       })),
   ]
 }
-
-/** What a paired screen's grid has a card for, as its finder lists it and its bar counts it, of the pages `screenPages` gave: each opens as its card does. */
-export const screenFindable = (pages: readonly PageCardRow[], workspaces: readonly WorkspaceCardRow[] | undefined): Findable[] => [
-  ...findable(pages, undefined),
-  ...findable([], pageless(pages, workspaces)),
-]
 
 // ---------- filters and search ----------
 

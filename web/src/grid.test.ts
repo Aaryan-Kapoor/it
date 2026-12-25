@@ -164,7 +164,7 @@ describe('the button that opens a card’s actions', () => {
       ['rest', undefined],
     ])
     expect(cardOf('Trains').querySelector('.card-pin')).not.toBeNull()
-    expect(cardOf('Trains').querySelector('a.card-preview')!.getAttribute('href')).toBe('/p/trains')
+    expect(cardOf('Trains').querySelector('a.card-preview')!.getAttribute('href')).toBe('/w/wtrains')
     // While It cannot be reached the agent is said to stand as it was last heard, as on the owner's Pages, however long that is
     const { connectionIs } = await import('./lib')
     try {
@@ -405,7 +405,7 @@ describe('the stylesheet', () => {
     return at === -1 ? '' : block.slice(at, block.indexOf('}', at))
   }
 
-  test('cuts the display a card is shown on short beside its mark, and before the machine', () => {
+  test('cuts the display a card is shown on short beside its mark, and before the machine and the workspace its page is from', () => {
     expect(sheet).toMatch(/\n\.card-sub \{\n {2}display: flex;/)
     expect(sheet).toMatch(/\n\.card-sub > \.card-screen \{\n {2}flex: 0 1000 auto;\n {2}min-width: 48px;/)
     expect(sheet).toMatch(/\n\.card-sub > :is\(\.card-where, \.card-from\) \{\n {2}flex: 0 1 auto;/)

@@ -15,7 +15,7 @@ import { FIND_PAGE, Finder } from './finder'
 import { leaveFullscreen } from './fullscreen'
 import { Go } from './go'
 import { noteOpen, PagesGrid } from './grid'
-import { findable, noteSeen, type PageCardRow, pageCard, screenFindable, screenPages, type WorkspaceCardRow, workspaceCard } from './grid-data'
+import { findable, noteSeen, type PageCardRow, pageCard, type WorkspaceCardRow, workspaceCard } from './grid-data'
 import { composing, guardTyping, openInSight, scrollByKeys, stillTyping } from './keys'
 import {
   api,
@@ -706,13 +706,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const ownersGrid = workspaces && owner
   // A screen that is locked to a page has no use for them: the lock says the page's name, and neither its pages nor the finder is offered there
   const workspaceList = useQuery(api.workspaces.list, workspaces && (owner || !display?.lockedTo) ? {} : 'skip') as WorkspaceCardRow[] | undefined
-  // A screen's pages wait for the workspaces, which say what each goes by there and which were put away, as the owner's grid waits for them
-  const gridPages = useMemo(
-    () => (owner || !workspaces ? pages : pages && workspaceList && screenPages(pages as PageCardRow[], workspaceList)),
-    [owner, workspaces, pages, workspaceList],
-  )
+  // A screen's pages wait for the workspaces, which say which of them have a card and which were put away, as the owner's grid waits for them
+  const gridPages = owner || !workspaces || workspaceList ? pages : undefined
   // What the grid has a card for, which the bar counts and the finder lists: with workspaces, each of them and every page that is no workspace's face
-  const listed = useMemo(() => gridPages && (owner ? findable : screenFindable)(gridPages as PageCardRow[], workspaceList), [gridPages, owner, workspaceList])
+  const listed = useMemo(() => gridPages && findable(gridPages as PageCardRow[], workspaceList), [gridPages, workspaceList])
   /** The address of a page or a workspace that is not there, for as long as it is open. That is said under the site's bar, as of an address that is none of the site's: there is no page to have one over it. One that comes to be there is shown, as where an agent makes the page it gave the link of: `listed` says that It named one there all the while, which is asked for no second time. */
   const [noneAt, setNoneAt] = useState<{ path: string; listed: boolean } | null>(null)
   const slugAt = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
@@ -1180,7 +1177,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // workspace's face is that workspace's card too
   const openWorkspace = workspaces ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
   const openSlug = openWorkspace ? undefined : safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
-  const openPage = openSlug ? (pages?.find((p) => p.slug === openSlug) as { workspace?: string | null; face?: boolean } | undefined) : undefined
+  const openPage = openSlug
+    ? (pages?.find((p) => p.slug === openSlug) as { title: string; workspace?: string | null; face?: boolean; shownAs?: string } | undefined)
+    : undefined
   const openFaceOf = openPage?.face ? (openPage.workspace ?? undefined) : undefined
   const openFace = openWorkspace
     ? (pages as { slug: string; workspace?: string | null; face?: boolean }[] | undefined)?.find((p) => p.face && p.workspace === openWorkspace)?.slug
@@ -1347,7 +1346,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
                 <PageView
                   opening={takeOpening}
                   slug={slug}
-                  name={listed?.find((x) => x.slug === slug)?.title}
+                  // The workspace's own name, for the page one shows, though it is archived and has no card
+                  name={openPage?.shownAs ?? openPage?.title}
                   face={openFaceOf !== undefined}
                   user={user}
                   owner={owner}
