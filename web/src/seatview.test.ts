@@ -754,6 +754,24 @@ describe('what is given to a workspace’s box', () => {
     expect(host.querySelector('.att-edit')).toBeNull()
   })
 
+  test('cells copied from a spreadsheet are pasted as their words, though a picture of them comes along, and a picture or a file copied by itself is added', async () => {
+    await seat({ ...over, open: true })
+    const paste = async (files: File[], text: Record<string, string>) => {
+      const e = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(e, 'clipboardData', { value: { files, getData: (kind: string) => text[kind] ?? '' } })
+      await act(async () => void box().dispatchEvent(e))
+      return e.defaultPrevented
+    }
+    const picture = new File(['x'], 'image.png', { type: 'image/png' })
+    // Left to the box, which puts the words in as it does any
+    expect(await paste([picture], { 'text/plain': 'Item\tPrice', 'text/html': '<table>' })).toBe(false)
+    expect(chips()).toEqual([])
+    expect(await paste([picture], { 'text/html': '<img src="x">' })).toBe(true)
+    // Copied in the system's own window, a file has its name beside it
+    expect(await paste([new File(['x'], 'notes.pdf', { type: 'application/pdf' })], { 'text/plain': 'notes.pdf' })).toBe(true)
+    expect(chips()).toEqual(['image.png', 'notes.pdf'])
+  })
+
   test('files that are left out are said to have been in a word where the page placed the seat, with why as its title', async () => {
     await seat({ ...over, placement: { placed: true, style: {} } })
     const count = () => host.querySelector('.ws-box-count')

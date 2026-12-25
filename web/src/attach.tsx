@@ -267,6 +267,17 @@ export function useDraft(key: string): readonly [Draft, (change: (d: Draft) => D
 /** Whether a file is text that was pasted, which Edit puts back into the words. */
 export const isPasted = (file: File): boolean => pasted.has(file)
 
+/**
+ * The files a paste is of. Cells copied from a spreadsheet, and words from some word processors,
+ * bring a picture of themselves beside the words, and it is the words that are pasted. (A file
+ * copied in the system's own window has its name beside it as words too, and nothing written as a
+ * page is)
+ */
+export function pastedFiles(e: ClipboardEvent): File[] {
+  const files = Array.from(e.clipboardData?.files ?? [])
+  const written = files.length > 0 && files.every((f) => f.type.startsWith('image/')) && Boolean(e.clipboardData.getData('text/html'))
+  return written && e.clipboardData.getData('text/plain').trim() ? [] : files
+}
 const isFolder = (item: DataTransferItem | undefined): boolean => {
   try {
     return (item as DataTransferItem & { webkitGetAsEntry?: () => { isDirectory: boolean } | null })?.webkitGetAsEntry?.()?.isDirectory === true
@@ -382,9 +393,9 @@ export function useAttach(onRefused: (why: string | null) => void, held?: FilesH
   /** Puts back files that were taken off to be sent, where sending them did not begin. */
   const restore = useCallback((picked: Picked[]) => setFiles((was) => [...picked, ...was.filter((p) => !picked.some((q) => q.id === p.id))]), [setFiles])
 
-  /** Pasting a picture or a file adds it. Long text becomes a file of its own, which Edit puts back into the words. Other words are left to the box. */
+  /** Pasting a picture or a file adds it (`pastedFiles`). Long text becomes a file of its own, which Edit puts back into the words. Other words are left to the box. */
   const onPaste = (e: ClipboardEvent) => {
-    const files = Array.from(e.clipboardData?.files ?? [])
+    const files = pastedFiles(e)
     const words = files.length ? '' : (e.clipboardData?.getData('text/plain') ?? '')
     if (!files.length && words.length < PASTE_AS_FILE) return
     e.preventDefault()
