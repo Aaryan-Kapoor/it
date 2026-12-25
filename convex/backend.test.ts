@@ -917,6 +917,59 @@ describe('what a paired screen may do, and what it may not', () => {
       expect(await code(c)).toBe('ok')
   })
 
+  test('what a screen puts away or has seen of a notification sent to every display goes from its own tray, and stays new in the owner’s and is still pushed', async () => {
+    const { t, alice, m, s } = await household()
+    const other = await paired(t, 'alice', 'screen', 'alice-screen-key-002')
+    const laptop = { key: displayKey('alice') }
+    const wall = { key: 'alice-screen-key-002' }
+    const trays = async () =>
+      Promise.all(
+        [alice.browser.query(api.notifications.list, laptop), s.query(api.notifications.list, { key }), other.browser.query(api.notifications.list, wall)].map(
+          async (l) => (await l).map((n) => [n.text, n.seen]),
+        ),
+      )
+    await alice.browser.mutation(api.push.subscribe, { ...laptop, endpoint: PUSH('alive'), p256dh: 'p', auth: 'a' })
+    const { id } = await m.as.mutation(api.notifications.send, { text: 'Dinner is at eight', everywhere: true })
+    // The guest opens the tray, and the owner's bell still counts it
+    await s.mutation(api.notifications.seen, { key, ids: [id] })
+    expect(await trays()).toEqual([[['Dinner is at eight', false]], [['Dinner is at eight', true]], [['Dinner is at eight', false]]])
+    // And presses Clear all
+    await s.mutation(api.notifications.dismiss, { key, ids: [id] })
+    expect(await trays()).toEqual([[['Dinner is at eight', false]], [], [['Dinner is at eight', false]]])
+    // The owner, whose browser has closed since, has it pushed as one that nobody of theirs has seen
+    await vi.advanceTimersByTimeAsync(200_000)
+    await t.finishInProgressScheduledFunctions()
+    expect(sender.asked.map((a) => a.subscription.endpoint)).toEqual([PUSH('alive')])
+    // What the owner has seen or puts away is seen and put away on every screen, as before
+    await alice.browser.mutation(api.notifications.seen, { ...laptop, ids: [id] })
+    expect(await trays()).toEqual([[['Dinner is at eight', true]], [], [['Dinner is at eight', true]]])
+    await alice.browser.mutation(api.notifications.dismiss, { ...laptop, ids: [id] })
+    expect(await trays()).toEqual([[], [], []])
+  })
+
+  test('a notification that every display it went to has put away by itself has ended, and is pushed to none of them', async () => {
+    const { t, alice, m, s } = await household()
+    await alice.browser.mutation(api.displays.allowAgents, { displayId: alice.display.id, allowed: false })
+    await s.mutation(api.push.subscribe, { key, endpoint: PUSH('kitchen'), p256dh: 'p', auth: 'a' })
+    const { id } = await m.as.mutation(api.notifications.send, { text: 'Dinner is at eight', everywhere: true })
+    await s.mutation(api.notifications.dismiss, { key, ids: [id] })
+    expect((await t.run((ctx) => ctx.db.get(id)))?.dismissedAt).toBe(Date.now())
+    await vi.advanceTimersByTimeAsync(200_000)
+    await t.finishInProgressScheduledFunctions()
+    expect(sender.asked).toEqual([])
+  })
+
+  test('a screen that has seen a notification is not pushed it, where the owner still is', async () => {
+    const { t, alice, m, s } = await household()
+    await alice.browser.mutation(api.push.subscribe, { key: displayKey('alice'), endpoint: PUSH('laptop'), p256dh: 'p', auth: 'a' })
+    await s.mutation(api.push.subscribe, { key, endpoint: PUSH('kitchen'), p256dh: 'p', auth: 'a' })
+    const { id } = await m.as.mutation(api.notifications.send, { text: 'Dinner is at eight', everywhere: true })
+    await s.mutation(api.notifications.seen, { key, ids: [id] })
+    await vi.advanceTimersByTimeAsync(200_000)
+    await t.finishInProgressScheduledFunctions()
+    expect(sender.asked.map((a) => a.subscription.endpoint)).toEqual([PUSH('laptop')])
+  })
+
   test('a screen is only ever the display it registered itself: naming another display’s key gets it nowhere', async () => {
     const { t, alice, m, p, screen, s } = await household()
     const theirs = displayKey('alice')

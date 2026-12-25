@@ -1031,9 +1031,11 @@ export default defineSchema({
     .index('by_created', ['createdAt']),
 
   // One row for each display a notification sent to every display was for, so that a display's
-  // tray reads its own rows and nothing that went to other displays. What is done with the
-  // notification (seen, answered, dismissed) is kept on the notification, for every display at
-  // once. Its dismissal is copied here as well, so that the tray's index leaves out what was dismissed.
+  // tray reads its own rows and nothing that went to other displays. What the person does with the
+  // notification in a browser of their own (seen, dismissed), and its answer, are kept on the
+  // notification, for every display at once. Its dismissal is copied here as well, so that the
+  // tray's index leaves out what was dismissed. What was seen or dismissed on a paired screen is
+  // kept here alone, for that screen.
   recipients: defineTable({
     userId: v.id('users'),
     notificationId: v.id('notifications'),
@@ -1041,6 +1043,8 @@ export default defineSchema({
     /** The page it is about, so that a page's rows go with the page. */
     artifactId: v.optional(v.id('artifacts')),
     createdAt: v.number(),
+    /** When this screen's tray was opened with it, where the display is a paired screen. */
+    seenAt: v.optional(v.number()),
     dismissedAt: v.optional(v.number()),
   })
     .index('by_display_time', ['displayId', 'dismissedAt', 'createdAt'])
