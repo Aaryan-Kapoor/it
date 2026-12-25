@@ -321,7 +321,7 @@ try {
     }
   }
   if (gone && process.env.IT_E2E_PICTURES) {
-    if (macDefinition)
+    if (macDefinition && !process.env.IT_E2E_NO_WEBKIT_CANVAS)
       await byHand('with no other browser, the Mac’s own WebKit draws both', { IT_OFFLINE_BROWSER: '/usr/bin/osascript' }, { by: 'service', name: 'webkit-' })
     await byHand(
       'with no browser on the machine, a phone-sized grid draws the page its markup makes and runs the scripts of neither',

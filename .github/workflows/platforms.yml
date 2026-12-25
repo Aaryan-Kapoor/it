@@ -241,16 +241,13 @@ jobs:
     needs: programs
     strategy:
       fail-fast: false
+      # xcode-27 is GitHub's name for its Mac with macOS 27. That one and macOS 26 on Intel are left
+      # out on a push: they are for the nightly run, and for one started by hand before a release
       matrix:
-        include:
-          - os: ubuntu-latest
-            program: it-linux-x64
-          - os: macos-latest
-            program: it-darwin-arm64
-          - os: macos-15-intel
-            program: it-darwin-x64
-          - os: windows-latest
-            program: it-windows-x64.exe
+        os: [ubuntu-latest, macos-latest, macos-15-intel, windows-latest, xcode-27, macos-26-intel]
+        exclude:
+          - os: ${{ github.event_name == 'push' && 'xcode-27' }}
+          - os: ${{ github.event_name == 'push' && 'macos-26-intel' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -316,17 +313,21 @@ jobs:
           }
       - name: Set It up as a person does, and have the system keep it
         env:
-          PROGRAM: ${{ matrix.program }}
+          PROGRAM: it-${{ runner.os == 'macOS' && 'darwin' || runner.os == 'Windows' && 'windows' || 'linux' }}-${{ runner.arch == 'ARM64' && 'arm64' || 'x64' }}${{ runner.os == 'Windows' && '.exe' || '' }}
+          # GitHub's Mac with macOS 27 shows nothing that WebKit draws on a canvas (actions/runner-images#15474),
+          # so what needs that is left out there, here and in the step below
+          IT_E2E_NO_WEBKIT_CANVAS: ${{ matrix.os == 'xcode-27' && '1' || '' }}
         run: |
           chmod +x "$RUNNER_TEMP/it-programs/$PROGRAM"
           IT_BIN="$RUNNER_TEMP/it-programs/$PROGRAM" node e2e/service.mjs
 
       # The unit tests run on one kind of Mac. What WebKit lets a page do is its version's, so it is tried on both
+      # On Intel with macOS 26 an app of the test's own, which has to open within half a minute, takes one or two
       - name: Try every way out of a Mac's own WebKit
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.os != 'macos-26-intel'
         run: |
           npm run -s generate
-          npx vitest run packages/cli/offline.test.ts -t "own WebKit"
+          npx vitest run packages/cli/offline.test.ts -t "own WebKit${{ matrix.os == 'xcode-27' && ' (?!is drawn on an animation frame)' || '' }}"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         if: ${{ !cancelled() }}
