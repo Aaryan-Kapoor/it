@@ -18,8 +18,13 @@ const CLICK_COMES_MS = 400
 /** How long passes from one frame the browser draws to the next at most, before the site is taken to have stood still. */
 const DRAWN_MS = 100
 
-/** What was pressed, or else what was under the pointer. */
-const thingOf = (el: Element): Element => el.closest(PRESSABLE) ?? el
+/**
+ * What was pressed, or else what was under the pointer. The shield that lies over a player for a
+ * moment as it moves (embeds.ts) is the player: with it down, nothing has come up there that was not
+ * in sight before, and a press that the shield took is not followed by a while in which the player
+ * takes none either.
+ */
+const thingOf = (el: Element): Element => (el.matches('.embed-shield') ? el.previousElementSibling : el.closest(PRESSABLE)) ?? el
 /** What it says it does. A field says what is typed in it, which is no part of that. */
 const wordsOf = (el: Element): string =>
   el.matches(PRESSABLE) && !el.matches('input, select, textarea') ? (el.getAttribute('aria-label') ?? el.textContent ?? '') : ''

@@ -40,11 +40,17 @@ const SITE = `<!doctype html><html><head><style>
   .beside { left: 304px; top: 300px; width: 60px; height: 44px }
   .far { left: 100px; top: 200px; width: 200px; height: 44px }
   .ground { inset: 0 }
+  /* A player over a page, and the shield over it (embeds.ts) */
+  .player { left: 100px; top: 300px; width: 200px; height: 44px }
+  .player > * { position: absolute; inset: 0; width: 100%; height: 100%; border: 0 }
+  .embed-shield[hidden] { display: none }
 </style></head><body><div id="view"></div><div id="over"></div><script src="/press.js"></script><script>
   window.got = []
   // When each press was made, noted before the guard hears it, and when something was drawn last
   window.made = []
   window.came = 0
+  window.reached = 0
+  addEventListener('message', (e) => e.data === 'pressed' && reached++)
   addEventListener('pointerdown', (e) => made.push(e.timeStamp), true)
   itsPress.guardPresses()
   document.addEventListener('click', (e) => e.target.closest('button') && got.push(e.target.textContent))
@@ -63,6 +69,8 @@ interface Site {
   got: string[]
   made: number[]
   came: number
+  /** How many presses reached a page in a frame. */
+  reached: number
   draw(where: 'view' | 'over', html: string): void
   does(words: string, then: () => void): void
 }
@@ -184,6 +192,109 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
       },
       60_000,
     )
+
+  const PLAYER = '<div class="player"><iframe src="/page"></iframe><div class="embed-shield"></div></div>'
+  const QUESTION = '<div class="ground"></div><button class="ask">Yes, forget it</button>'
+  /** The site with a player of a page's in it, its shield up. `reached` says how many presses came to the player, and `lower` takes the shield down. */
+  async function player(finger = false) {
+    const site = await come(finger)
+    await site.tab.evaluate((html) => (window as unknown as Site).draw('view', html), PLAYER)
+    await site.tab.frameLocator('iframe').locator('button').waitFor()
+    return site
+  }
+  const reached = (tab: Page) => tab.evaluate(() => (window as unknown as Site).reached)
+  const lower = (tab: Page) => tab.evaluate(() => document.querySelector('.embed-shield')!.setAttribute('hidden', ''))
+  /** How long after something was drawn last the last press was made. */
+  const later = (tab: Page) => tab.evaluate(() => (window as unknown as Site).made.at(-1)! - (window as unknown as Site).came)
+
+  for (const finger of [false, true])
+    test.skipIf(!here(type))(
+      `reaches a player whose shield took the first as soon as the shield is down, ${finger ? 'by a finger' : 'with a mouse'}, since nothing has come up there`,
+      async () => {
+        const { tab, press } = await player(finger)
+        await press()
+        await lower(tab)
+        await tab.waitForTimeout(60)
+        await press()
+        await expect.poll(() => reached(tab)).toBe(1)
+      },
+      60_000,
+    )
+
+  test.skipIf(!here(type))(
+    'does not answer a question that comes up over a player whose shield took the first, and answers it once it has been there for a moment',
+    async () => {
+      const pressed = async (tries = 10): Promise<void> => {
+        const { tab, press, got } = await player()
+        await press()
+        await tab.evaluate((html) => (window as unknown as Site).draw('over', html), QUESTION)
+        await tab.waitForTimeout(100)
+        await press()
+        // As above: on a slow computer it may come too late to be the second of two
+        if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return pressed(tries - 1)
+        expect(await got()).toEqual([])
+        await tab.waitForTimeout(CALL_STILL_MS + 150)
+        await press()
+        expect(await got()).toEqual(['Yes, forget it'])
+        expect(await reached(tab)).toBe(0)
+      }
+      await pressed()
+    },
+    60_000,
+  )
+
+  for (const shield of ['up', 'down'] as const) {
+    test.skipIf(!here(type))(
+      `does not reach a player that a question lay over which the first answered, with its shield ${shield}`,
+      async () => {
+        const pressed = async (tries = 10): Promise<void> => {
+          const { tab, press, got, run } = await player()
+          if (shield === 'down') await lower(tab)
+          await tab.evaluate((html) => (window as unknown as Site).draw('over', html), QUESTION)
+          await run((site) => site.does('Yes, forget it', () => site.draw('over', '')))
+          await press()
+          // The shield goes meanwhile, as it does by itself: the player is as new under the pointer as it was
+          if (shield === 'up') await lower(tab)
+          await tab.waitForTimeout(100)
+          await press()
+          if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return pressed(tries - 1)
+          await tab.waitForTimeout(100)
+          expect(await got()).toEqual(['Yes, forget it'])
+          expect(await reached(tab)).toBe(0)
+          await tab.waitForTimeout(CALL_STILL_MS + 150)
+          await press()
+          await expect.poll(() => reached(tab)).toBe(1)
+        }
+        await pressed()
+      },
+      60_000,
+    )
+
+    test.skipIf(!here(type))(
+      `does not reach a player that the first has just brought up, with its shield ${shield}`,
+      async () => {
+        const pressed = async (tries = 10): Promise<void> => {
+          const { tab, press } = await come()
+          await tab.evaluate(
+            (html) => (window as unknown as Site).does('Forget', () => (window as unknown as Site).draw('over', html)),
+            shield === 'up' ? PLAYER : PLAYER.replace('embed-shield"', 'embed-shield" hidden'),
+          )
+          await press()
+          await tab.frameLocator('iframe').locator('button').waitFor()
+          await press()
+          if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return pressed(tries - 1)
+          await tab.waitForTimeout(100)
+          expect(await reached(tab)).toBe(0)
+          await lower(tab)
+          await tab.waitForTimeout(CALL_STILL_MS + 150)
+          await press()
+          await expect.poll(() => reached(tab)).toBe(1)
+        }
+        await pressed()
+      },
+      60_000,
+    )
+  }
 
   test.skipIf(!here(type))(
     'falls neither on what lay under a box that has just closed, nor on the ground of a sheet that has just opened',
