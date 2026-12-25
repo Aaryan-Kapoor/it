@@ -3838,8 +3838,10 @@ iframe.page-frame.is-loaded {
 
 .toast-stack {
   position: fixed;
-  /* Under the bar as it is drawn, however many rows it takes, and under the notices below the site's (edges.ts) */
-  top: calc(var(--bar-h, calc(var(--header-h) + env(safe-area-inset-top, 0px))) + var(--notices-h, 0px) + 10px);
+  /* Under the bar as it is drawn, however many rows it takes, and under the notices below the site's (edges.ts),
+     but for a window so low that they would leave no notice room to be read and pressed in */
+  --from: min(calc(var(--bar-h, calc(var(--header-h) + env(safe-area-inset-top, 0px))) + var(--notices-h, 0px) + 10px), calc(100dvh - 220px));
+  top: var(--from);
   right: 16px;
   z-index: 1000;
   display: flex;
@@ -3848,32 +3850,46 @@ iframe.page-frame.is-loaded {
   align-items: flex-end;
   pointer-events: none;
   width: min(380px, calc(100vw - 32px));
-  margin-right: calc(var(--gutter) - 16px);
+  /* It ends in the window, whichever edge it is measured from, and scrolls where it holds more. What scrolls
+     cuts off what is drawn past it: it is wider and longer than its notices by the room of their shadows */
+  box-sizing: content-box;
+  max-height: calc(100dvh - var(--from) - 24px);
+  padding: 4px 24px 24px;
+  margin: -4px calc(var(--gutter) - 40px) -24px -24px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+}
+.toast-stack > * {
+  flex: none;
 }
 .shell[data-view="page"] .toast-stack {
-  top: calc(var(--bar-h, calc(var(--nav-h) + env(safe-area-inset-top, 0px))) + 10px);
+  --from: calc(var(--bar-h, calc(var(--nav-h) + env(safe-area-inset-top, 0px))) + 10px);
 }
 /* The agent's new line hangs under a page's bar at its right, where notices come: they come under it */
 .shell[data-view="page"]:has(.page-talk--peek) .toast-stack {
-  top: calc(var(--bar-h, calc(var(--nav-h) + env(safe-area-inset-top, 0px))) + var(--peek-h, 140px) + 16px);
+  --from: calc(var(--bar-h, calc(var(--nav-h) + env(safe-area-inset-top, 0px))) + var(--peek-h, 140px) + 16px);
 }
 /* Calls come before notices. Over a page with a call under the bar, open or as the sentence it
    left, a notice goes to the foot of the screen, where it does not cover the call */
 .shell[data-view="page"]:has(.page-call, .page-view > .call-seen) .toast-stack {
+  --from: calc(16px + env(safe-area-inset-bottom, 0px));
   top: auto;
-  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+  bottom: var(--from);
 }
 /* Under the bar of an archived workspace is the line that says so, with Bring back: a notice comes under
    that, and not to the foot of the screen, where the agent's seat is or the box to type in */
 .shell[data-view="page"]:has(.page-view > .notice) .toast-stack {
-  top: calc(var(--bar-h, calc(var(--nav-h) + env(safe-area-inset-top, 0px))) + var(--notices-h, 0px) + 18px);
+  --from: calc(var(--bar-h, calc(var(--nav-h) + env(safe-area-inset-top, 0px))) + var(--notices-h, 0px) + 18px);
+  top: var(--from);
   bottom: auto;
 }
 /* Where the button of a workspace's seat rests at the top of the page, a notice rises from the foot
    instead, and does not cover it: under the line of an archived workspace too, so this comes after that */
 .shell[data-view="page"]:has(.ws-seat--button[data-corner^="t"]) .toast-stack {
+  --from: calc(12px + env(safe-area-inset-bottom, 0px));
   top: auto;
-  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  bottom: var(--from);
 }
 /* The box the person opened to type to the agent, over a page or as a workspace's seat, stands at
    the right for as long as they talk, and so does a workspace's call over its closed seat: a
@@ -3893,8 +3909,9 @@ iframe.page-frame.is-loaded {
    the box, and where the window is low too, into what little there is beside it */
 @media (max-width: 720px) {
   .shell[data-view="page"]:has(.page-talk--open) .toast-stack {
+    --from: calc(12px + env(safe-area-inset-bottom, 0px));
     top: auto;
-    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    bottom: var(--from);
   }
 }
 @media (min-width: 521px) and (max-width: 720px) and (max-height: 500px) {
@@ -6939,7 +6956,7 @@ fieldset.media-bar {
     left: max(12px, var(--edge));
     right: max(12px, var(--edge));
     width: auto;
-    margin-right: 0;
+    margin-right: -24px;
     align-items: stretch;
   }
   .notif-panel {
@@ -7169,21 +7186,24 @@ fieldset.media-bar {
   /* What arrives, and the tray of what has, rise from the foot of the screen, clear of the bar */
   .toast-stack,
   .shell[data-view="page"] .toast-stack {
+    --from: calc(12px + env(safe-area-inset-bottom, 0px));
     top: auto;
-    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+    bottom: var(--from);
   }
   /* On a phone, where the pill, a workspace's box or its seat has the foot of the screen, a notice
      comes from the top instead, under the bar where there is one, and covers none of them */
   .shell:has(.pl-dock) .toast-stack,
   .shell:has(.ws-dock) .toast-stack,
   .shell:has(.ws-seat) .toast-stack {
-    top: calc(var(--bar-h, env(safe-area-inset-top, 0px)) + var(--notices-h, 0px) + 10px);
+    --from: min(calc(var(--bar-h, env(safe-area-inset-top, 0px)) + var(--notices-h, 0px) + 10px), calc(100dvh - 220px));
+    top: var(--from);
     bottom: auto;
   }
   /* Over a page, a notice rises above the agent's new line, which has the foot of the screen, and does not cover it */
   .shell[data-view="page"]:has(.page-talk--peek) .toast-stack {
+    --from: calc(var(--peek-h, 140px) + 20px + env(safe-area-inset-bottom, 0px));
     top: auto;
-    bottom: calc(var(--peek-h, 140px) + 20px + env(safe-area-inset-bottom, 0px));
+    bottom: var(--from);
   }
   .notif-panel,
   .notif-panel--low {
