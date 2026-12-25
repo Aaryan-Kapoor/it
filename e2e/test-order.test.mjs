@@ -63,7 +63,7 @@ test('the first part is given fewer files, for what it runs beside them', () => 
   const [first, second] = parts(
     files.map((file) => run(file)),
     2,
-    'linux',
+    'darwin',
   ).map((part) => part.reduce((sum, one) => sum + one.seconds, 0))
-  expect(second - first).toBeGreaterThan(300)
+  expect(second - first).toBeGreaterThan(100)
 })

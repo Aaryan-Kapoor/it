@@ -45,11 +45,10 @@ const SHORT = 4
 /** About how many files run at a time: what runs alone at the end of a part counts for as many. */
 const AT_ONCE = 3
 /**
- * The seconds of what the first part runs once vitest has ended, under Bun and in Python
- * (.github/workflows/it.yml). The first part is given that much less of the files, counted three
- * times over because about three files are run at a time.
+ * The seconds of what the first part runs once vitest has ended, under Bun (.github/workflows/it.yml).
+ * The first part is given that much less of the files. On Linux a job of its own runs it.
  */
-const BESIDE = { linux: 300, darwin: 60, win32: 60 }
+const BESIDE = { linux: 0, darwin: 50, win32: 50 }
 
 export const seconds = (file, platform = process.platform) => SECONDS[file]?.[platform === 'win32' ? 1 : 0] ?? SHORT
 
