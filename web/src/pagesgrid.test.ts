@@ -1070,6 +1070,29 @@ describe('a card’s menu', () => {
     expect(calls('workspaces:rename')).toEqual([{ key: LISBON.key, title: 'Holiday in Rome with the kids' }])
   })
 
+  test('a card whose name is being changed stays until that is over, though it is no longer in the filter, and nothing typed is lost or goes elsewhere', async () => {
+    data['workspaces:list'] = [LISBON, NOTES, { ...PR, call: { ...CALL, id: 'c2' } }, { ...RUNS, call: CALL }]
+    await draw()
+    await click(filter('Needs you'))
+    await ask(card('Pull request 557'))
+    await click(row('Rename'))
+    const input = host.querySelector('input.card-title') as HTMLInputElement
+    await typeIn(input, 'The fix for the long li')
+    // The call is put away in another browser: the card would leave this filter, and its field with it
+    data['workspaces:list'] = [LISBON, NOTES, { ...PR, call: null }, { ...RUNS, call: CALL }]
+    await draw()
+    expect([host.querySelector('input.card-title'), document.activeElement]).toEqual([input, input])
+    await typeIn(input, 'The fix for the long list')
+    await key(input, 'Enter')
+    expect(calls('workspaces:rename')).toEqual([{ key: PR.key, title: 'The fix for the long list' }])
+    expect(names()).toEqual(['Test run time'])
+    await act(async () => {
+      await new Promise((r) => requestAnimationFrame(r))
+    })
+    expect(document.activeElement).toBe(card('Test run time'))
+    expect(box()).toBeNull()
+  })
+
   test('a name kept by pressing something else leaves the keyboard there, and one kept by Enter gives it to the card', async () => {
     await draw()
     const frame = () =>

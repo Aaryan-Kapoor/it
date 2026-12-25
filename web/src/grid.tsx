@@ -180,7 +180,11 @@ export function PagesGrid({
   const app = by !== null && agents.includes(by) ? by : null
 
   const drawnFor = `${showing}\n${app}\n${query.trim().toLowerCase()}\n${sort}\n${liveFirst}`
-  const wanted = useMemo(() => all.filter((c) => inFilter(c, filter) && (app === null || c.agent === app) && found(c, query)), [all, filter, app, query])
+  // A card whose name is being changed stays until that is over, whatever becomes of its agent meanwhile: its field goes with it, and with the field what was typed and where the next letters go
+  const wanted = useMemo(
+    () => all.filter((c) => c.key === renaming || (inFilter(c, filter) && (app === null || c.agent === app) && found(c, query))),
+    [all, filter, app, query, renaming],
+  )
   const shown = useSettled(wanted, all, drawnFor, sort, liveFirst)
   /** The cards as they lie now, for what goes on once a question asked over them is answered. */
   const laidNow = useRef({ shown, drawnFor })
@@ -479,8 +483,10 @@ export function PagesGrid({
                     machines={machineCount}
                     renaming={renaming === c.key}
                     onRenamed={(byKey) => {
+                      const next = besideIt(c)
                       setRenaming(null)
-                      if (byKey) requestAnimationFrame(() => cardEl(grid.current, c.key)?.focus())
+                      // Where the card stayed only for its name, it is gone now, and the keys go to the one beside it
+                      if (byKey) requestAnimationFrame(() => (cardEl(grid.current, c.key) ?? (next && cardEl(grid.current, next.key)))?.focus())
                     }}
                     onMenu={(at, keys) => setCardMenu({ key: c.key, at, keys })}
                     tray={{
