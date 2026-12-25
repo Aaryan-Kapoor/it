@@ -942,8 +942,12 @@
 .pop-row[aria-disabled="true"] {
   background: none;
   color: var(--fg-muted);
-  opacity: 0.45;
   cursor: default;
+}
+/* What cannot be chosen is dim, and why it cannot, at its edge, is there to be read */
+.pop-row[aria-disabled="true"] > :not(small),
+.pop-side-b[aria-disabled="true"] > :not(small) {
+  opacity: 0.45;
 }
 .pop-tick {
   flex: none;
@@ -1080,7 +1084,6 @@
 }
 .pop-side-b[aria-disabled="true"] {
   background: none;
-  opacity: 0.45;
   cursor: default;
 }
 /* What is true of an app at its edge gives up its room before the app's name does */
