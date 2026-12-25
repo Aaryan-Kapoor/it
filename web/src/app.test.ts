@@ -2497,11 +2497,22 @@ describe('the owner, where It has workspaces', () => {
       { ...face, id: 'page-4', slug: 'plan-b', workspace: 'wmadridaaaaaaaaaaaaa' },
       { ...face, id: 'page-5', slug: 'plan-c', workspace: 'warchivedaaaaaaaaaaa' },
     ]
-    watched['workspaces:list'] = [workspace('wportoaaaaaaaaaaaaaa', 'A weekend in Porto'), workspace('wmadridaaaaaaaaaaaaa', 'Trains to Madrid')]
+    watched['workspaces:list'] = [
+      workspace('wportoaaaaaaaaaaaaaa', 'A weekend in Porto', { face: { slug: 'plan-a', title: 'Trip plan', version: 1 } }),
+      workspace('wmadridaaaaaaaaaaaaa', 'Trains to Madrid', { face: { slug: 'plan-b', title: 'Trip plan', version: 1 } }),
+      // One that has no page yet is there as it is on the owner's Pages, and opens as the workspace it is
+      workspace('wcapitalaaaaaaaaaaaa', 'The capital of Portugal'),
+    ]
     await start('/')
-    const all = ['A weekend in Porto', 'Evening chess', 'Trains to Madrid']
+    const all = ['A weekend in Porto', 'Evening chess', 'The capital of Portugal', 'Trains to Madrid']
     expect(names().sort()).toEqual(all)
-    expect(host.querySelector('.grid-meta-count')!.textContent).toBe('3 pages')
+    expect(host.querySelector('.grid-meta-count')!.textContent).toBe('4 pages')
+    expect([...host.querySelectorAll('.card-preview')].map((c) => c.getAttribute('href')).sort()).toEqual([
+      '/p/chess',
+      '/p/plan-a',
+      '/p/plan-b',
+      '/w/wcapitalaaaaaaaaaaaa',
+    ])
     await finderKeys()
     expect(found().sort()).toEqual(all)
   })

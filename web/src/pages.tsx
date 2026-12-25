@@ -127,8 +127,8 @@ export function hueOf(id: string): number {
 
 /**
  * Every page there is, each as the owner's own grid draws its card (grid.tsx), with how its agent
- * stands: `workspaces` says it of the pages they show. Pinning one and deleting one are the owner's
- * to do, and a screen is not offered them.
+ * stands: `workspaces` says it of the pages they show, and those that show none yet have a card of
+ * their own. Pinning one and deleting one are the owner's to do, and a screen is not offered them.
  */
 export function Grid({
   pages,
@@ -213,7 +213,7 @@ export function Grid({
   }, [menu])
 
   if (pages === undefined) return <main className="grid-view" role="status" />
-  if (pages.length === 0) return owner ? <DeletionStatus empty /> : <Empty owner={false} />
+  if (cards.length === 0) return owner ? <DeletionStatus empty /> : <Empty owner={false} />
   // Closing the actions hides them, and so the focus, where it is on one of them, goes back to
   // the button that opened them rather than to nowhere
   const close = (from: HTMLElement) => {

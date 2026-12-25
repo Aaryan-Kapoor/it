@@ -290,15 +290,19 @@ export function cardsOf(
     if (!w.archivedAt) cards.push(cardOfWorkspace(w, face, screens, now, seen))
   }
   const listed = new Map(workspaces.filter((w) => !w.archivedAt).map((w) => [w.key, w]))
-  // An agent puts its first page up and opens it a moment later, and until then its workspace shows
-  // none: the page would be a second card for that moment, and move every other card along and back.
-  // One that it does not open is a card once that moment is over
-  const toOpen = (p: PageCardRow) => {
-    const w = p.workspace && p.version === 1 && now - p.updatedAt < TO_OPEN_MS ? listed.get(p.workspace) : undefined
-    return w !== undefined && !w.face && atWork(standing(w, now).status)
-  }
-  for (const p of pages) if (!faces.has(p.slug) && !staged(p) && !putAway(p, listed) && !toOpen(p)) cards.push(cardOfPage(p, screens, now, seen))
+  for (const p of pages) if (!faces.has(p.slug) && !staged(p) && !putAway(p, listed) && !toOpen(p, listed, now)) cards.push(cardOfPage(p, screens, now, seen))
   return cards
+}
+
+/**
+ * Whether a page is about to be opened: an agent puts its first page up and opens it a moment
+ * later, and until then its workspace shows none. The page would be a second card for that moment,
+ * and move every other card along and back. One that it does not open is a card once that moment is
+ * over.
+ */
+function toOpen(p: PageCardRow, listed: ReadonlyMap<string, WorkspaceCardRow>, now: number): boolean {
+  const w = p.workspace && !p.face && p.version === 1 && now - p.updatedAt < TO_OPEN_MS ? listed.get(p.workspace) : undefined
+  return w !== undefined && !w.face && atWork(standing(w, now).status)
 }
 
 /**
@@ -316,12 +320,13 @@ const putAway = (p: PageCardRow, listed: { has(key: string): boolean }): boolean
 const staged = (p: PageCardRow): boolean => p.version === null && Boolean(p.workspace)
 
 /**
- * The pages as a paired screen has them, in its grid, its count and its finder alike, which lists
- * no workspaces: a page a workspace shows goes by the workspace's own name, as the owner's grid
- * names its card, so that two workspaces whose pages share a title are told apart and a renamed
+ * The pages as a paired screen has them, in its grid, its count and its finder alike: a page a
+ * workspace shows is the workspace's there too, and goes by the workspace's own name, as the owner's
+ * grid names its card, so that two workspaces whose pages share a title are told apart and a renamed
  * one goes by that name here too. It is pinned where the workspace is, and as new as it. What is no
  * card of the owner's grid is left out here as well: the page an archived workspace shows, and one
- * that its agent is still putting up.
+ * that its agent is still putting up. The workspaces that have no page yet are beside them
+ * (`pageless`).
  */
 export function screenPages(
   pages: readonly PageCardRow[],
@@ -339,6 +344,12 @@ export function screenPages(
 const shownBy = <W>(p: Pick<PageCardRow, 'face' | 'workspace'>, listed: ReadonlyMap<string, W>): W | undefined =>
   p.face && p.workspace ? listed.get(p.workspace) : undefined
 
+/** The workspaces that no page stands for on a paired screen: those whose agent has opened none yet. */
+function pageless(pages: readonly PageCardRow[], workspaces: readonly WorkspaceCardRow[] | undefined): WorkspaceCardRow[] {
+  const shown = new Set(pages.filter((p) => p.face).map((p) => p.workspace))
+  return (workspaces ?? []).filter((w) => !w.archivedAt && !w.face && !shown.has(w.key))
+}
+
 /** Pages by what their cards are called: the page a workspace shows by the workspace's own name, and any other by its title. */
 export function byCardName<P extends Pick<PageCardRow, 'title' | 'face' | 'workspace'>>(
   pages: readonly P[],
@@ -349,19 +360,28 @@ export function byCardName<P extends Pick<PageCardRow, 'title' | 'face' | 'works
 }
 
 /**
- * The cards of a grid of pages alone, as a paired screen has it: one for each page, which opens
- * the page, and which says how its agent stands as the owner's card says it, from the workspace
- * that shows it where one does. A screen keeps nothing of what was opened there, so no card of
- * its is marked as unseen.
+ * The cards of a paired screen's grid, of the pages `screenPages` gave: one for each page, which
+ * opens the page, and which says how its agent stands as the owner's card says it, from the
+ * workspace that shows it where one does; and one for each workspace that has no page yet, which
+ * opens the workspace. A workspace's card is one and the same before and after its page comes, and
+ * keeps its place. A screen keeps nothing of what was opened there, so no card of its is marked as
+ * unseen.
  */
 export function pageCards(pages: readonly PageCardRow[], workspaces: readonly WorkspaceCardRow[] | undefined, now: number): GridCard[] {
   const listed = new Map((workspaces ?? []).map((w) => [w.key, w]))
   const seen: SeenKept = { since: now, at: {} }
-  return pages.map((p) => {
-    const own = cardOfPage(p, NO_SCREENS, now, seen)
-    const w = shownBy(p, listed)
-    return { ...(w ? cardOfWorkspace(w, p, NO_SCREENS, now, seen) : own), key: own.key, href: own.href, id: own.id, workspace: null, page: p, unseen: false }
-  })
+  return [
+    ...pages
+      .filter((p) => !toOpen(p, listed, now))
+      .map((p) => {
+        const own = cardOfPage(p, NO_SCREENS, now, seen)
+        const w = shownBy(p, listed)
+        return w
+          ? { ...cardOfWorkspace(w, p, NO_SCREENS, now, seen), href: own.href, id: own.id, workspace: null, page: p, unseen: false }
+          : { ...own, unseen: false }
+      }),
+    ...pageless(pages, workspaces).map((w) => ({ ...cardOfWorkspace(w, null, NO_SCREENS, now, seen), unseen: false })),
+  ]
 }
 const NO_SCREENS: readonly ScreenRow[] = []
 
@@ -408,6 +428,12 @@ export function findable(pages: readonly PageCardRow[], workspaces: readonly Wor
       })),
   ]
 }
+
+/** What a paired screen's grid has a card for, as its finder lists it and its bar counts it, of the pages `screenPages` gave: each opens as its card does. */
+export const screenFindable = (pages: readonly PageCardRow[], workspaces: readonly WorkspaceCardRow[] | undefined): Findable[] => [
+  ...findable(pages, undefined),
+  ...findable([], pageless(pages, workspaces)),
+]
 
 // ---------- filters and search ----------
 

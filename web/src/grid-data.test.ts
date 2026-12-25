@@ -18,6 +18,7 @@ import {
   pageCard,
   pageCards,
   type SeenKept,
+  screenFindable,
   screenPages,
   seenAt,
   seenKept,
@@ -324,9 +325,39 @@ describe('the cards', () => {
       ['/p/alone', 'rest', null, false],
     ])
     // Pinned as the workspace is, as new as its agent's words, and opened and found as the page it is
-    expect(drawn[0]).toMatchObject({ key: 'p:trains', id: 'trains', title: 'Trains', pinned: true, at: NOW - 1000, workspace: null, page: { slug: 'trains' } })
+    expect(drawn[0]).toMatchObject({ key: 'w:wtrains', id: 'trains', title: 'Trains', pinned: true, at: NOW - 1000, workspace: null, page: { slug: 'trains' } })
     // A backend from before workspaces lists none, and its pages are cards all the same
     expect(pageCards(pages, undefined, NOW)).toHaveLength(4)
+  })
+
+  test('on a screen a workspace with no page yet has a card too, which says how its agent stands and opens the workspace, and which stays the same card once it has its page', () => {
+    const listed = [
+      ws('wnone', { title: 'The capital', said: { text: 'It is Lisbon.', at: NOW - MIN } }),
+      ws('wfails', { status: 'failed', facts: facts({ ended: { at: NOW - 5 * MIN, outcome: 'failed', failure: 'exited' } }) }),
+      ws('wmaking', { facts: working }),
+      ws('wold', { archivedAt: NOW - DAY }),
+    ]
+    // The page its agent has put up and is about to open is no second card beside it
+    const coming = page('making', { workspace: 'wmaking', updatedAt: NOW - 1000 })
+    const drawn = pageCards(screenPages([coming, page('mine')], listed), listed, NOW)
+    expect(drawn.map((c) => [c.key, c.href, c.mark, c.unseen])).toEqual([
+      ['p:mine', '/p/mine', null, false],
+      ['w:wnone', '/w/wnone', null, false],
+      ['w:wfails', '/w/wfails', 'Could not start', false],
+      ['w:wmaking', '/w/wmaking', 'Working', false],
+    ])
+    expect(drawn[1]!.words).toEqual(['It is Lisbon.'])
+    // The count and the finder have the same
+    expect(screenFindable(screenPages([page('mine')], listed), listed).map((x) => x.href)).toEqual(['/p/mine', '/w/wnone', '/w/wfails', '/w/wmaking'])
+    // Opened, the page stands for the workspace, in the card that was there
+    const opened = [listed[0]!, listed[1]!, { ...listed[2]!, face: { slug: 'making', title: 'Page making', version: 1 } }]
+    const later = pageCards(screenPages([{ ...coming, face: true }, page('mine')], opened), opened, NOW)
+    expect(later.map((c) => [c.key, c.href])).toEqual([
+      ['w:wmaking', '/p/making'],
+      ['p:mine', '/p/mine'],
+      ['w:wnone', '/w/wnone'],
+      ['w:wfails', '/w/wfails'],
+    ])
   })
 
   test('the page an archived workspace shows is put away with it, and is no card or finding of its own', () => {
@@ -337,8 +368,8 @@ describe('the cards', () => {
     expect(findable(pages, listed).map((x) => x.href)).toEqual(['/w/wa', '/p/notes'])
     // Without the workspaces, as a backend from before them has it, the pages are what there is
     expect(findable(pages, undefined).map((x) => x.href)).toEqual(['/p/plan', '/p/notes', '/p/mine'])
-    // A screen lists no workspaces, and is given their pages without that one all the same
-    expect(findable(screenPages(pages, listed), undefined).map((x) => x.href)).toEqual(['/p/notes', '/p/mine'])
+    // A screen is given the workspaces' pages without that one all the same
+    expect(screenFindable(screenPages(pages, listed), listed).map((x) => x.href)).toEqual(['/p/notes', '/p/mine'])
   })
 
   test('on a screen a page a workspace shows goes by the workspace’s name, and any other page by its own', () => {

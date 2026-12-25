@@ -15,7 +15,7 @@ import { FIND_PAGE, Finder } from './finder'
 import { leaveFullscreen } from './fullscreen'
 import { Go } from './go'
 import { noteOpen, PagesGrid } from './grid'
-import { findable, noteSeen, type PageCardRow, pageCard, screenPages, type WorkspaceCardRow, workspaceCard } from './grid-data'
+import { findable, noteSeen, type PageCardRow, pageCard, screenFindable, screenPages, type WorkspaceCardRow, workspaceCard } from './grid-data'
 import { composing, guardTyping, openInSight, stillTyping } from './keys'
 import {
   api,
@@ -657,7 +657,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   }, [])
   // The tour's first page, put up before this browser was paired, is gone to as the browser first comes to its pages, on a display agents may use
   useTourOpens(pages, path, display)
-  // Where the backend has workspaces, the owner's front screen is the grid of their pages and workspaces, with the pill that starts an agent. A screen's is still its pages
+  // Where the backend has workspaces, the owner's front screen is the grid of their pages and workspaces, with the pill that starts an agent. A screen's is their pages, with the workspaces that have none yet beside them, and no pill
   const workspaces = useBackendTakes(TAKES.workspaces)
   const ownersGrid = workspaces && owner
   // A screen that is locked to a page has no use for them: the lock says the page's name, and neither its pages nor the finder is offered there
@@ -668,10 +668,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     [owner, workspaces, pages, workspaceList],
   )
   // What the grid has a card for, which the bar counts and the finder lists: with workspaces, each of them and every page that is no workspace's face
-  const listed = useMemo(
-    () => (gridPages ? findable(gridPages as PageCardRow[], ownersGrid ? workspaceList : undefined) : undefined),
-    [gridPages, ownersGrid, workspaceList],
-  )
+  const listed = useMemo(() => gridPages && (owner ? findable : screenFindable)(gridPages as PageCardRow[], workspaceList), [gridPages, owner, workspaceList])
   const [leaving, setLeaving] = useState(false)
   const [stillIn, setStillIn] = useState(false)
   // What is typed into the search, the finder and the tour's dialog, which the bar opens and the shell shows
