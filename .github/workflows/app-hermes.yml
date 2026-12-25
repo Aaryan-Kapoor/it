@@ -105,8 +105,10 @@ jobs:
             curl -fsSL --retry 3 https://hermes-agent.nousresearch.com/install.sh -o "$RUNNER_TEMP/install-hermes.sh"
             args=()
           else
-            # That release's own installer, told to install that release
-            curl -fsSL --retry 3 "https://raw.githubusercontent.com/NousResearch/hermes-agent/$tag/scripts/install.sh" -o "$RUNNER_TEMP/install-hermes.sh"
+            # That release's own installer, told to install that release. It is read through git, as the
+            # installer itself fetches Hermes: raw.githubusercontent.com refuses a shared runner now and then
+            git clone -q --depth 1 --filter=blob:none --no-checkout --branch "$tag" https://github.com/NousResearch/hermes-agent "$RUNNER_TEMP/hermes-source"
+            git -C "$RUNNER_TEMP/hermes-source" show HEAD:scripts/install.sh > "$RUNNER_TEMP/install-hermes.sh"
             args=(--branch "$tag")
           fi
           if grep -q -- '--skip-computer-use' "$RUNNER_TEMP/install-hermes.sh"; then args+=(--skip-computer-use); fi
