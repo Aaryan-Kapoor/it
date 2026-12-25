@@ -10,7 +10,7 @@ import { useMutation, useQuery } from 'convex/react'
 import { Component, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
 import { changeDraft, draftOf, FilesSent } from './attach'
-import { copy, Mark } from './brand'
+import { Mark } from './brand'
 import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { FIND_KEY } from './finder'
@@ -19,7 +19,7 @@ import { api, displayKey, type Id, navigate, refusal, useBackendTakes } from './
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { Mounts } from './mount'
-import { say } from './notifications'
+import { copyAndSay, say } from './notifications'
 import { refusedClick, refusedLately, thisSession } from './outbox'
 import { ActionStatus, RefusedClick, RefusedLately, SENDING_SAID_MS, type Turn, useUnreachable } from './pages'
 import { progressFor } from './progress'
@@ -977,7 +977,7 @@ function FailCard(p: FormingProps) {
         <div className="ws-copy">
           <span>{p.system === 'win32' ? '>' : '$'}</span>
           <code title={command}>{shortened(command)}</code>
-          <button type="button" onClick={async () => say((await copy(command)) ? 'Command copied' : 'Copy failed')}>
+          <button type="button" onClick={() => void copyAndSay(command, 'Command copied')}>
             {I.copy(12)} Copy
           </button>
         </div>

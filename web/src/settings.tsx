@@ -916,7 +916,7 @@ export function Settings({
         </a>
       </p>
       {erasing && (
-        <Dialog title="Erase everything" onClose={closeErase}>
+        <Dialog title="Erase everything" onClose={closeErase} className="asking">
           <p className="modal-lede">
             This removes every page, its files and every record of them, and signs out every display and machine. It cannot be undone. Afterwards, run{' '}
             <code>it setup</code> to use It again.
@@ -927,7 +927,8 @@ export function Settings({
           </p>
           {/* Enter erases once the words are right, so that a phone's keyboard need not be put away to reach the button */}
           <form
-            className="inline erase-confirm"
+            id="erase-confirm"
+            className="inline"
             onSubmit={(e) => {
               e.preventDefault()
               if (!busy && typed.trim().toLowerCase() === PHRASE) void erase()
@@ -944,15 +945,20 @@ export function Settings({
               autoComplete="off"
               spellCheck={false}
             />
-            <button type="submit" className="danger solid" disabled={busy || typed.trim().toLowerCase() !== PHRASE}>
-              Erase everything
-            </button>
           </form>
           {error && (
             <p className="error" role="alert">
               {error}
             </p>
           )}
+          <div className="modal-actions">
+            <button type="submit" form="erase-confirm" className="danger solid" disabled={busy || typed.trim().toLowerCase() !== PHRASE}>
+              Erase everything
+            </button>
+            <button type="button" onClick={closeErase}>
+              Cancel
+            </button>
+          </div>
         </Dialog>
       )}
     </main>

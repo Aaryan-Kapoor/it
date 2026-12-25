@@ -13,7 +13,7 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
 })
-const titles = () => [...host.querySelectorAll('.wn-dot')].map((d) => d.getAttribute('aria-label'))
+const titles = () => [...document.querySelectorAll('.wn-dot')].map((d) => d.getAttribute('aria-label'))
 const frame = () => act(() => new Promise((r) => requestAnimationFrame(() => r(undefined))))
 
 /** The bar's More menu and What's new beside it, as the site draws them. */
@@ -54,17 +54,17 @@ async function bar(owner = true) {
 test('closed with Escape or its own button, it gives the keys back to the More button, the menu row that opened it being gone', async () => {
   const more = await bar()
   expect(host.querySelector('[role="menu"]')).toBeNull()
-  expect(host.querySelector('[role="dialog"]')).not.toBeNull()
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull()
   await act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
   await frame()
-  expect(host.querySelector('[role="dialog"]')).toBeNull()
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
   expect(document.activeElement).toBe(more)
   // And again, closed with its Close
   await act(async () => more.click())
   const item = host.querySelector('[role="menuitem"]') as HTMLButtonElement
   item.focus()
   await act(async () => item.click())
-  await act(async () => (host.querySelector('.modal-close') as HTMLButtonElement).click())
+  await act(async () => (document.querySelector('.modal-close') as HTMLButtonElement).click())
   await frame()
   expect(document.activeElement).toBe(more)
 })

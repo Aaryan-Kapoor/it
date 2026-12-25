@@ -1,12 +1,17 @@
 // The one box every dialog of the site is built to, the question asked in it before a step that
 // cannot be taken back, and a button that copies what is beside it.
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { copy, IconCopy, IconX } from './brand'
 import { useDialogKeys } from './overlay'
 
 /**
  * A dialog over whatever is on screen, named by its title. Escape closes it, and so does a click
  * outside the box. `eyebrow`, where a dialog has one, says over the title what kind of thing it is.
+ *
+ * It is drawn in the body, whatever opened it, as a menu of the composer's is (pop.tsx). Drawn where
+ * it was opened, it was laid in the bar over a page, whose blur holds what is fixed inside it, or in
+ * the open seat, and not over the window; and from the first screen it lay under the pill.
  */
 export function Dialog({
   title,
@@ -30,7 +35,12 @@ export function Dialog({
     const timer = requestAnimationFrame(() => setShown(true))
     return () => cancelAnimationFrame(timer)
   }, [])
-  return (
+  // It opens at its top, with its title and its cross in sight, whatever in it has the keyboard:
+  // on a short screen the browser had scrolled to the button at its foot that does
+  useLayoutEffect(() => {
+    if (panel.current) panel.current.scrollTop = 0
+  }, [])
+  return createPortal(
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes it, wherever the keyboard is
     // biome-ignore lint/a11y/noStaticElementInteractions: the box itself is the dialog
     <div className={`modal-overlay${shown ? ' modal-overlay--visible' : ''}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
@@ -44,7 +54,8 @@ export function Dialog({
         </h2>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 

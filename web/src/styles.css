@@ -3277,12 +3277,6 @@ iframe.page-frame.is-loaded {
   transition: opacity 0.2s var(--ease-swift);
 }
 
-/* The view a dialog was opened from is drawn over the site's bar for as long as the dialog is
-   open, so that the dialog covers the bar as it covers everything else */
-main:has(.modal-overlay) {
-  z-index: 30;
-}
-
 .modal-overlay--visible {
   opacity: 1;
   pointer-events: auto;
@@ -3536,6 +3530,14 @@ main:has(.modal-overlay) {
 }
 .finder-input:focus-visible {
   outline: none;
+}
+
+/* The cross every dialog has, at the end of the field, where nothing else says how it is closed */
+.finder-close {
+  position: static;
+  flex: none;
+  display: none;
+  margin-right: -8px;
 }
 
 .finder-input::placeholder {
@@ -3928,6 +3930,10 @@ main:has(.modal-overlay) {
   padding: 0 10px 10px;
   font-size: var(--t-sm);
   color: var(--fg-muted);
+}
+/* What was pressed in the tray and did not work, under its head, from the tray's left edge */
+.notif-failed {
+  padding: 0 12px 8px;
 }
 .notif-empty {
   padding: 22px 12px 26px;
@@ -4707,11 +4713,20 @@ form.row-main {
   display: flex;
   flex-direction: column;
   align-items: center;
-  justify-content: center;
   gap: 14px;
   padding: 24px;
   overflow-y: auto;
   text-align: center;
+}
+/* In the middle by the room above and below, which gives way where there is none: centred by the
+   box, what was taller than the screen began above it, where nothing can be scrolled to */
+.door > :first-child,
+.splash > :first-child {
+  margin-top: auto;
+}
+.door > :last-child,
+.splash > :last-child {
+  margin-bottom: auto;
 }
 .splash .mark {
   font-size: 44px;
@@ -6622,13 +6637,6 @@ fieldset.media-bar {
   .row-detail:not(.wake, .why-said) {
     padding-left: 48px;
   }
-  /* The phrase and the button that erases each have the width */
-  .modal-panel .inline.erase-confirm {
-    flex-wrap: wrap;
-  }
-  .modal-panel .inline.erase-confirm > * {
-    flex: 1 0 100%;
-  }
 }
 
 @media (max-width: 520px) {
@@ -6901,6 +6909,9 @@ fieldset.media-bar {
   }
   .finder-footer {
     display: none;
+  }
+  .finder-close {
+    display: flex;
   }
 }
 

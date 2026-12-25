@@ -11,6 +11,7 @@
 // person, and leads to the first.
 import { CALL_FRAME } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
+import { ConvexError } from 'convex/values'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -22,6 +23,8 @@ const asked: { fn: string; args: Record<string, any> }[] = []
 /** Whether It can be reached, and, while it cannot, what lets an answer through once it can. */
 let online = true
 let through: (() => void) | null = null
+/** What the backend refuses to put a call away with, where it does. */
+let refuse: unknown = null
 const client = {
   connectionState: () => ({ isWebSocketConnected: online }),
   query: vi.fn(async () => undefined),
@@ -29,6 +32,7 @@ const client = {
     const name = getFunctionName(fn as never)
     asked.push({ fn: name, args })
     if ((name === 'attention:answer' || name === 'attention:putAway') && !online) await new Promise<void>((r) => (through = r))
+    if (name === 'attention:putAway' && refuse) throw refuse
     if (name === 'attention:putAway') return { putAway: true }
     if (name === 'attention:answer') return { actionId: 'action-1' }
     return { mountId: `mount-of-${args.call}`, version: 3 }
@@ -612,6 +616,23 @@ describe('Put away', () => {
     expect(win()!.querySelector('.cw-sent')!.textContent).toBe('Put away')
   })
 
+  test('refused, keeps the call in view and says why in the head, until it is pressed again or another call is in view', async () => {
+    refuse = new ConvexError({ code: 'limit', message: 'Too many at once.' })
+    try {
+      await drawn()
+      await opened()
+      const said = () => win()!.querySelector('.cw-head [role="alert"]')?.textContent ?? null
+      await act(async () => away()!.click())
+      await arrived(() => said() !== null)
+      expect([said(), name(), win()!.dataset.sent]).toEqual(['Too many at once.', 'Page a', undefined])
+      expect(away()).not.toBeNull()
+      await act(async () => win()!.querySelector<HTMLButtonElement>('[aria-label="The next"]')!.click())
+      expect([said(), name()]).toEqual([null, 'Page b'])
+    } finally {
+      refuse = null
+    }
+  })
+
   test('is not offered by a backend that puts no call away, where Later is as it was', async () => {
     putsAway = false
     await drawn()
@@ -863,6 +884,25 @@ describe('the bar of an opened page', () => {
     expect(said!.getAttribute('aria-label')).toBe('1 more needs you')
     await act(async () => said!.click())
     expect(went).toEqual(['/p/older'])
+  })
+
+  test('is left out where the backend fails to say which calls are open, and the page beside it stays', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    calls = new Proxy([], {
+      get: () => {
+        throw new Error('Server Error')
+      },
+    })
+    try {
+      const { OthersNeed } = await import('./calls')
+      host = document.body.appendChild(document.createElement('div'))
+      root = createRoot(host)
+      await act(async () => root.render(createElement('main', null, 'The page', createElement(OthersNeed, { mine: () => false }))))
+      expect(host.querySelector('main')!.textContent).toBe('The page')
+    } finally {
+      calls = THREE()
+      quiet.mockRestore()
+    }
   })
 
   test('says nothing where no other page needs the person, and nothing on a screen, which is told of no calls', async () => {
