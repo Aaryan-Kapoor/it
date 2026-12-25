@@ -472,6 +472,23 @@ const settled = async () => {
     await new Promise((r) => reallyNext(r))
   } while (stand.saving.size)
 }
+/**
+ * How much longer each of the connector's passes takes, in milliseconds, where IT_TEST_SLOW_PASS
+ * says so, as a pass takes longer on a busy machine. It is for finding the tests here that hold
+ * only where a pass is quick: one that waits until a pass is over (`settled`) waits for this too.
+ *   IT_TEST_SLOW_PASS=12 npx vitest run packages/cli/connector.test.ts
+ */
+const SLOW_PASS_MS = Number(process.env.IT_TEST_SLOW_PASS) || 0
+if (SLOW_PASS_MS) {
+  // Every pass begins with this, whatever else it does
+  const { pruneWaiters } = DeliveryRecovery.prototype
+  DeliveryRecovery.prototype.pruneWaiters = function (...args) {
+    const slow = new Promise<void>((r) => really(r, SLOW_PASS_MS))
+    stand.saving.add(slow)
+    void slow.then(() => stand.saving.delete(slow))
+    return slow.then(() => pruneWaiters.apply(this, args))
+  }
+}
 /** The connector's once-a-second timer is a stand-in, and its other waits too when asked: its passes run when a test says. To be called before it starts. */
 const standIn = (waits = false) => vi.useFakeTimers({ toFake: [...(waits ? (['setTimeout', 'clearTimeout'] as const) : []), 'setInterval', 'clearInterval'] })
 /** A second passes for the connector whose timer is a stand-in: it makes the pass it makes every second, and that pass is over. */
