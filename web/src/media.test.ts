@@ -1684,6 +1684,23 @@ describe('the microphone, live to a page', () => {
     host.remove()
   })
 
+  test('ends the question whether to take back what was allowed, which does not come back with the keyboard once it is stopped', async () => {
+    const { MediaAllowed } = await import('./recording')
+    allow('person-1', { page: 'page-1', title: 'Page page-1', agent: 'Claude Code', machine: 'studio', owner: OWNER, kinds: ['mic'] })
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    await act(async () => root.render(createElement(MediaAllowed, { user: 'person-1', page: 'page-1', title: 'Page page-1' })))
+    await act(async () => (host.querySelector('.media-allowed') as HTMLButtonElement).click())
+    expect(host.querySelector('.media-takeback')).not.toBeNull()
+    await act(async () => void (await opened()))
+    expect(host.innerHTML).toBe('')
+    await act(async () => microphoneFor('page-1')!.end('person'))
+    expect([host.querySelector('.media-takeback'), host.querySelector('.media-allowed') !== null]).toEqual([null, true])
+    await act(async () => root.unmount())
+    host.remove()
+  })
+
   test('is asked every second whether the page may still have it, whatever the page took, so that a page that took nothing is let go of too', async () => {
     vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
     const { device, sound, pieces, told, refuse } = await opened()

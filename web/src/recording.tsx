@@ -329,7 +329,12 @@ export function MediaAllowed({ user, page, title }: { user: string; page: string
   const [sure, setSure] = useState(false)
   const opener = useOpener<HTMLButtonElement>(sure)
   const grant = grantsOf(user).find((g) => g.page === page)
-  if (!grant || cameraFor(page) || microphoneFor(page)) return null
+  const none = !grant || cameraFor(page) !== undefined || microphoneFor(page) !== undefined
+  // A question that goes as the page opens the microphone or the camera is over: it would come back by itself once that is stopped, and take the keyboard
+  useEffect(() => {
+    if (none) setSure(false)
+  }, [none])
+  if (none) return null
   if (sure)
     return (
       <fieldset
