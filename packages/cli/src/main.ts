@@ -1626,10 +1626,10 @@ type Answers = 'it' | 'another program' | 'nothing' | 'not let ask'
  * It. What is said by It's own door when it cannot or will not pass the question on is no other
  * program, and no running It either.
  */
-async function asked(at: string): Promise<Answers> {
+async function asked(at: string, within = 3000): Promise<Answers> {
   let answer: Response
   try {
-    answer = await direct(`${at}/health`, { signal: AbortSignal.timeout(3000) })
+    answer = await direct(`${at}/health`, { signal: AbortSignal.timeout(within) })
   } catch (err) {
     if (await keptFromIt(err)) return 'not let ask'
     // What answered otherwise than as It answers anything, or at more length than is read, is a program all the same
@@ -1648,11 +1648,16 @@ const healthy = async (at: string): Promise<boolean> => (await asked(at)) === 'i
  * machine can reach it. The backend program answering at its own port is not It running. `it
  * setup` runs that program by itself for as long as it takes, with no site in front of it and
  * nothing to get a click to an agent.
+ *
+ * It's own door is waited for a good while, since a machine that is busy may take some seconds
+ * over it, and an It that is only slow is not to be called stopped. Where nothing listens at the
+ * port the system says so at once. An address elsewhere may be of a machine that is switched
+ * off, of which nothing says so, and is given only the usual few seconds.
  */
 async function answers(): Promise<Answers> {
   try {
     const port = elsewhere() ? undefined : basePort()
-    return await asked(port === undefined ? backend().site : `http://127.0.0.1:${port}`)
+    return port === undefined ? await asked(backend().site) : await asked(`http://127.0.0.1:${port}`, 15_000)
   } catch {
     return 'nothing'
   }
