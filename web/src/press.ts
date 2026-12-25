@@ -42,6 +42,33 @@ interface Press {
   under: Element | null
 }
 
+/** The site's cover over a part of the window, which takes a press and does nothing with it. */
+function coverOver(left: number, top: number, width: number, height: number): HTMLElement {
+  const cover = document.createElement('div')
+  cover.className = 'press-cover'
+  cover.setAttribute('aria-hidden', 'true')
+  cover.style.cssText = `left: ${left}px; top: ${top}px; width: ${width}px; height: ${height}px`
+  document.body.append(cover)
+  return cover
+}
+
+/**
+ * Keeps a press from what lay under something with a frame in it, for `CALL_STILL_MS` from when it
+ * goes: a call that is answered in its small page goes by that press, which its frame alone heard, and
+ * the second press of two would be one on the page that it lay over. Told as it is about to go. Where
+ * the view it was in goes with it, nothing is kept.
+ */
+export function coverWhereItWas(el: Element | null): void {
+  const holder = el?.parentElement
+  const r = el?.getBoundingClientRect()
+  if (!holder || !r?.width) return
+  queueMicrotask(() => {
+    if (!holder.isConnected || el?.isConnected) return
+    const cover = coverOver(r.left, r.top, r.width, r.height)
+    setTimeout(() => cover.remove(), CALL_STILL_MS)
+  })
+}
+
 /** Whether what lies at a point now was not there, or not as it is, when it was pressed first. */
 function isNew(el: Element, x: number, y: number, first: Press): boolean {
   // Another view: what looks the same there leads on from it
@@ -82,9 +109,11 @@ export function guardPresses(): () => void {
   // A press in a frame is heard by the frame alone, so what a frame shows is kept from one by a
   // cover: the page that a card opens, or the one under a box that closed. The first press was heard
   // here, and so no frame was there
-  const cover = document.createElement('div')
-  cover.className = 'press-cover'
-  cover.setAttribute('aria-hidden', 'true')
+  let cover: HTMLElement | null = null
+  const uncover = () => {
+    cover?.remove()
+    cover = null
+  }
 
   const note = (e: PointerEvent): Press => {
     const near = e.pointerType === 'mouse' ? NEAR.mouse : NEAR.finger
@@ -111,18 +140,15 @@ export function guardPresses(): () => void {
   /** Looks at what lies there on each frame the browser draws: what comes later than at once, and what is still on its way up, counts from when it came. */
   const look = () => {
     frame = 0
-    if (!first || performance.now() >= first.until) return cover.remove()
-    if (!cover.isConnected) {
+    if (!first || performance.now() >= first.until) return uncover()
+    if (!cover) {
       const el = document.elementFromPoint(first.x, first.y)
       const under = el && thingOf(el)
       if (under && under !== first.under) {
         first.under = under
         if (isNew(under, first.x, first.y, first)) {
           first.until = performance.now() + CALL_STILL_MS
-          if (under.tagName === 'IFRAME') {
-            cover.style.cssText = `left: ${first.x - first.near}px; top: ${first.y - first.near}px; width: ${2 * first.near}px; height: ${2 * first.near}px`
-            document.body.append(cover)
-          }
+          if (under.tagName === 'IFRAME') cover = coverOver(first.x - first.near, first.y - first.near, 2 * first.near, 2 * first.near)
         }
       }
     }
@@ -140,21 +166,25 @@ export function guardPresses(): () => void {
     taking = 0
     if (!e.isPrimary || e.button !== 0 || !(e.target instanceof Element)) return
     const now = performance.now()
-    if (first && now < first.until && Math.hypot(e.clientX - first.x, e.clientY - first.y) <= first.near && isNew(e.target, e.clientX, e.clientY, first)) {
-      taking = Number.POSITIVE_INFINITY
+    // What is pressed on a cover is neither a first press nor one on what is under it
+    const covered = e.target.matches('.press-cover')
+    const near = first && now < first.until && Math.hypot(e.clientX - first.x, e.clientY - first.y) <= first.near
+    if (first && near && (covered || isNew(e.target, e.clientX, e.clientY, first))) {
       first.at = now
       first.until = now + CALL_STILL_MS
-      take(e)
-    } else {
-      cover.remove()
+    } else if (!covered) {
+      uncover()
       first = note(e)
+      return watch()
     }
+    taking = Number.POSITIVE_INFINITY
+    take(e)
     watch()
   }
   const up = (e: PointerEvent) => {
-    if (!e.isPrimary || !first) return
+    if (!e.isPrimary) return
     const now = performance.now()
-    if (now - first.at < HELD_MS) first.until = Math.max(first.until, now + CALL_STILL_MS)
+    if (first && now - first.at < HELD_MS) first.until = Math.max(first.until, now + CALL_STILL_MS)
     watch()
     if (!taking) return
     taking = now + CLICK_COMES_MS
@@ -175,6 +205,6 @@ export function guardPresses(): () => void {
   return () => {
     for (const [kind, then] of heard) window.removeEventListener(kind, then as EventListener, true)
     cancelAnimationFrame(frame)
-    cover.remove()
+    uncover()
   }
 }

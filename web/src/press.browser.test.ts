@@ -213,6 +213,37 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
   )
 
   test.skipIf(!here(type))(
+    'never reaches the page that lay under a call which goes as it is answered in its own frame, and the page is free at once where the whole view goes',
+    async () => {
+      const { tab, press, got, run } = await come()
+      const frame = '<iframe class="ground" src="/page" style="width: 100%; height: 100%; border: 0"></iframe>'
+      await run((site) => addEventListener('message', () => site.got.push('the page')))
+      for (const view of [false, true]) {
+        await tab.evaluate((frame) => {
+          const site = window as unknown as Site & { itsPress: { coverWhereItWas(el: Element | null): void } }
+          site.got.length = 0
+          site.draw('view', `${frame}<div class="holder"><section class="ask" style="position: absolute">Which week?</section></div>`)
+        }, frame)
+        await tab.frameLocator('iframe').locator('button').waitFor()
+        await tab.waitForTimeout(200)
+        await tab.evaluate((view) => {
+          const site = window as unknown as { itsPress: { coverWhereItWas(el: Element | null): void } }
+          const call = document.querySelector('.ask')!
+          site.itsPress.coverWhereItWas(call)
+          ;(view ? call.parentElement! : call).remove()
+        }, view)
+        await tab.waitForTimeout(100)
+        await press()
+        await tab.waitForTimeout(100)
+        expect(await got()).toEqual(view ? ['the page'] : [])
+        await tab.waitForTimeout(CALL_STILL_MS)
+        expect(await tab.locator('.press-cover').count()).toBe(0)
+      }
+    },
+    60_000,
+  )
+
+  test.skipIf(!here(type))(
     'is taken at once where it holds nobody up: on what was there all along, further off, or with the keys',
     async () => {
       const { tab, press, got, run } = await come()
