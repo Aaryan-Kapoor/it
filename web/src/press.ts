@@ -1,0 +1,180 @@
+// What every press of a pointer is asked before anything of the site hears it: whether it is the
+// second of two, and falls on what the first has just brought up, moved or uncovered. A dialog, a
+// sheet, a menu, another view and a card that comes back all lie where something else was pressed a
+// moment before, and the second press was aimed at that.
+import { CALL_STILL_MS } from './call'
+
+/** What a press is for, whatever part of it is under the pointer. */
+const PRESSABLE =
+  'a[href], button, input, select, textarea, label, summary, [role="button"], [role^="menuitem"], [role="radio"], [role="option"], [role="slider"]'
+/** How far from the first press the second may fall and still be its second: a finger comes down less surely than a mouse. */
+const NEAR = { finger: 40, mouse: 16 }
+/** How close together what lies about a press is looked at, and how far something may move and be taken to have stayed. */
+const STEP = 8
+/** A press held for as long as this is not the first of two: it asks for a menu, which is under the finger as it lifts. */
+const HELD_MS = 500
+/** How long after a finger is lifted the click that its tap makes may still come. */
+const CLICK_COMES_MS = 400
+
+/** What was pressed, or else what was under the pointer. */
+const thingOf = (el: Element): Element => el.closest(PRESSABLE) ?? el
+/** What it says it does. A field says what is typed in it, which is no part of that. */
+const wordsOf = (el: Element): string =>
+  el.matches(PRESSABLE) && !el.matches('input, select, textarea') ? (el.getAttribute('aria-label') ?? el.textContent ?? '') : ''
+
+/** Where a press fell and what was there then, as it was: whatever is not there as it was has come, gone or moved since. */
+interface Press {
+  x: number
+  y: number
+  near: number
+  at: number
+  /** Until when what is new there takes no press. */
+  until: number
+  address: string
+  on: Element
+  /** All that it fell in, from what was under the pointer itself outwards. */
+  in: Set<Element>
+  /** What was under each point about it, every `STEP` pixels. */
+  there: { x: number; y: number; thing: Element }[]
+  /** Each of those things as it was. */
+  was: Map<Element, { left: number; top: number; words: string }>
+  /** What lies there now. */
+  under: Element | null
+}
+
+/** Whether what lies at a point now was not there, or not as it is, when it was pressed first. */
+function isNew(el: Element, x: number, y: number, first: Press): boolean {
+  // Another view: what looks the same there leads on from it
+  if (location.pathname !== first.address) return true
+  const thing = thingOf(el)
+  const was = first.was.get(thing)
+  // The arrow that was pressed may move a little as the number beside it grows, and is the same arrow
+  if (thing === first.on) return was?.words !== wordsOf(thing)
+  const about = first.there.filter((p) => Math.hypot(p.x - x, p.y - y) <= STEP).map((p) => p.thing)
+  const r = thing.getBoundingClientRect()
+  if (was && about.includes(thing)) return was.words !== wordsOf(thing) || Math.hypot(r.left - was.left, r.top - was.top) > STEP
+  if (thing.matches(PRESSABLE)) return true
+  // Ground that lies where the press was, and was not under it, such as what a sheet is drawn over
+  if (r.left <= first.x && first.x <= r.right && r.top <= first.y && first.y <= r.bottom) return !first.in.has(thing)
+  // Words or room beside it, in what was there already
+  return !about.some((t) => t !== document.body && t.contains(thing))
+}
+
+/**
+ * Keeps the second of two presses, or one more a moment after, from what the first has just brought
+ * up, moved or uncovered. It lands nowhere: it chooses nothing, closes nothing, and takes the
+ * keyboard from nothing. What came up less than `CALL_STILL_MS` ago where a press was takes none
+ * there. This is one rule for everything the site draws, so nothing that opens or closes has a cover
+ * of its own for it. What comes or moves by itself, with no press before it, has (`useStill` in call.tsx).
+ *
+ * What was there all along, as it is, takes a press as soon as it comes: the same arrow or Next
+ * pressed fast, and the button beside the one just pressed. So does what came up further off than a
+ * second press falls, such as a row of a menu that the pointer went to. The keyboard, and what
+ * presses for a person who uses neither, are held up by none of it. Answers what stops it.
+ */
+export function guardPresses(): () => void {
+  // Where nothing is laid out, nothing is under a pointer
+  if (typeof document.elementFromPoint !== 'function') return () => {}
+  let first: Press | null = null
+  /** Until when what the browser makes of the press that was taken is taken with it. */
+  let taking = 0
+  let frame = 0
+  // A press in a frame is heard by the frame alone, so what a frame shows is kept from one by a
+  // cover: the page that a card opens, or the one under a box that closed. The first press was heard
+  // here, and so no frame was there
+  const cover = document.createElement('div')
+  cover.className = 'press-cover'
+  cover.setAttribute('aria-hidden', 'true')
+
+  const note = (e: PointerEvent): Press => {
+    const near = e.pointerType === 'mouse' ? NEAR.mouse : NEAR.finger
+    const there: Press['there'] = []
+    const was: Press['was'] = new Map()
+    const on = thingOf(e.target as Element)
+    const add = (thing: Element, x: number, y: number) => {
+      there.push({ x, y, thing })
+      if (was.has(thing)) return
+      const { left, top } = thing.getBoundingClientRect()
+      was.set(thing, { left, top, words: wordsOf(thing) })
+    }
+    add(on, e.clientX, e.clientY)
+    for (let dx = -near; dx <= near; dx += STEP)
+      for (let dy = -near; dy <= near; dy += STEP) {
+        const el = document.elementFromPoint(e.clientX + dx, e.clientY + dy)
+        if (el) add(thingOf(el), e.clientX + dx, e.clientY + dy)
+      }
+    const holds = new Set<Element>()
+    for (let el: Element | null = e.target as Element; el; el = el.parentElement) holds.add(el)
+    const at = performance.now()
+    return { x: e.clientX, y: e.clientY, near, at, until: at + CALL_STILL_MS, address: location.pathname, on, in: holds, there, was, under: on }
+  }
+  /** Looks at what lies there on each frame the browser draws: what comes later than at once, and what is still on its way up, counts from when it came. */
+  const look = () => {
+    frame = 0
+    if (!first || performance.now() >= first.until) return cover.remove()
+    if (!cover.isConnected) {
+      const el = document.elementFromPoint(first.x, first.y)
+      const under = el && thingOf(el)
+      if (under && under !== first.under) {
+        first.under = under
+        if (isNew(under, first.x, first.y, first)) {
+          first.until = performance.now() + CALL_STILL_MS
+          if (under.tagName === 'IFRAME') {
+            cover.style.cssText = `left: ${first.x - first.near}px; top: ${first.y - first.near}px; width: ${2 * first.near}px; height: ${2 * first.near}px`
+            document.body.append(cover)
+          }
+        }
+      }
+    }
+    frame = requestAnimationFrame(look)
+  }
+  const watch = () => {
+    if (!frame) frame = requestAnimationFrame(look)
+  }
+
+  const take = (e: Event) => {
+    e.preventDefault()
+    e.stopImmediatePropagation()
+  }
+  const down = (e: PointerEvent) => {
+    taking = 0
+    if (!e.isPrimary || e.button !== 0 || !(e.target instanceof Element)) return
+    const now = performance.now()
+    if (first && now < first.until && Math.hypot(e.clientX - first.x, e.clientY - first.y) <= first.near && isNew(e.target, e.clientX, e.clientY, first)) {
+      taking = Number.POSITIVE_INFINITY
+      first.at = now
+      first.until = now + CALL_STILL_MS
+      take(e)
+    } else {
+      cover.remove()
+      first = note(e)
+    }
+    watch()
+  }
+  const up = (e: PointerEvent) => {
+    if (!e.isPrimary || !first) return
+    const now = performance.now()
+    if (now - first.at < HELD_MS) first.until = Math.max(first.until, now + CALL_STILL_MS)
+    watch()
+    if (!taking) return
+    taking = now + CLICK_COMES_MS
+    if (e.type === 'pointerup') take(e)
+  }
+  const rest = (e: MouseEvent) => {
+    // A click that no pointer made is the keyboard's, or a script's
+    if (performance.now() < taking && !(e.type === 'click' && e.detail === 0)) take(e)
+  }
+  const heard = [
+    ['pointerdown', down],
+    ['pointerup', up],
+    ['pointercancel', up],
+    ...(['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu'] as const).map((kind) => [kind, rest] as const),
+  ] as const
+  // Before anything else of the site hears them
+  for (const [kind, then] of heard) window.addEventListener(kind, then as EventListener, true)
+  return () => {
+    for (const [kind, then] of heard) window.removeEventListener(kind, then as EventListener, true)
+    cancelAnimationFrame(frame)
+    cover.remove()
+  }
+}

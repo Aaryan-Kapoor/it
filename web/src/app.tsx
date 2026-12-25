@@ -80,6 +80,7 @@ import { type Card, dropGoneDrafts, Grid, nearFull, PagesKept, PageView, sayBrou
 import { hasPending, watchPending } from './pending'
 import { useFits } from './pop'
 import { backendClock, lastWord, startReports } from './presence'
+import { guardPresses } from './press'
 import { dropPushHere, mendPush, turnOffPush } from './push'
 import { ReloadNotice } from './reload'
 import { ServiceNotice, Updated } from './service'
@@ -647,6 +648,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // The site's own controls say they were used under what this display was told of the counts (used.ts)
   useUsedSender(convex, display?.counting)
   useEffect(keepKeyboardEdge, [])
+  useEffect(guardPresses, [])
   useEffect(guardTyping, [])
   useEffect(scrollByKeys, [])
   const pages = useQuery(api.artifacts.list, {})
