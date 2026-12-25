@@ -4,6 +4,7 @@ import { ALIVE, BackendClock, CLOCK_TRIP_MS, type ClockReading, HARNESSES, TAKES
 import { ConvexError } from 'convex/values'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { appName } from './appmark'
+import { onceThere, takesStep } from './back'
 import { hasPending, watchPending } from './pending'
 import { theirs } from './theirs'
 
@@ -597,13 +598,17 @@ window.addEventListener('popstate', () => {
 })
 /**
  * Goes to another address of the site. `state` goes with the address in the browser's history,
- * for the view there to read, as the composer reads what it is to be opened filled in with.
+ * for the view there to read, as the composer reads what it is to be opened filled in with. From
+ * something open over the view it takes the place of the step made for that (back.ts), so that Back
+ * from there is the view that was left.
  */
 export function navigate(path: string, replace = false, state: unknown = null): void {
   const to = leaves(path) ? keptTo! : path
   if (to === location.pathname) return
-  history[replace ? 'replaceState' : 'pushState'](to === path ? state : null, '', to)
-  for (const fn of listeners) fn()
+  onceThere(() => {
+    history[replace || takesStep() ? 'replaceState' : 'pushState'](to === path ? state : null, '', to)
+    for (const fn of listeners) fn()
+  })
 }
 export const usePath = () => useSyncExternalStore(subscribe, () => location.pathname)
 /**

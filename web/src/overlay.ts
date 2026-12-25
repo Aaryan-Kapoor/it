@@ -1,5 +1,6 @@
 import type { RefObject } from 'react'
 import { useEffect, useRef, useState } from 'react'
+import { useBack } from './back'
 import { composing } from './keys'
 import { hearLeft } from './lib'
 
@@ -40,13 +41,14 @@ export const givesBackTo = (at: Element | null, next: HTMLElement): void => {
   const box = boxOf(at)
   if (box) askedBy.set(box, next)
 }
-/** `held` keeps Escape from closing it, for as long as what was asked in it can be called back no more and is not answered. */
+/** `held` keeps Escape, and Back on a phone, from closing it, for as long as what was asked in it can be called back no more and is not answered. */
 export function useDialogKeys(panel: RefObject<HTMLElement | null>, close: () => void, open = true, opener?: RefObject<HTMLElement | null>, held = false) {
   const [before] = useState(asking)
   const closing = useRef(close)
   closing.current = close
   const heldNow = useRef(held)
   heldNow.current = held
+  useBack(open, () => closing.current(), held)
   useEffect(() => {
     const box = panel.current
     if (!open || !box) return

@@ -879,6 +879,8 @@ export function Card({
   }
   /** What asks for its menu, on the picture and on the name alike: the right button, the menu key, or a finger that rests there. */
   const asks = onMenu && {
+    // Safari on an iPhone shows a menu of its own for a link that a finger rests on, unless it is told not to: this one opens alone
+    style: { WebkitTouchCallout: 'none' as const },
     onContextMenu: (e: ReactMouseEvent<HTMLElement>) => {
       e.preventDefault()
       // Asked for with the keys, it opens at the card. A browser gives that a place too, the middle

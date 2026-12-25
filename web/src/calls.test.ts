@@ -790,6 +790,18 @@ describe('the cross in the head', () => {
   })
 })
 
+test('where a finger is used, Back closes the window as its cross does, and Pages stays', async () => {
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(pointer: coarse)', addEventListener() {}, removeEventListener() {} }))
+  await drawn()
+  await opened()
+  const at = location.pathname
+  await act(async () => {
+    history.back()
+    await new Promise((r) => setTimeout(r, 40))
+  })
+  expect([win(), location.pathname, count()!.textContent]).toEqual([null, at, '3 need you'])
+})
+
 describe('Later', () => {
   test('goes on from where the person is, past the calls they had passed over', async () => {
     calls = [...THREE(), call('d', NOW)]

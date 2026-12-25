@@ -15,6 +15,8 @@ import { useConvex } from 'convex/react'
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Aloud } from './aloud'
 import { isPasted, type Picked, Thumb, tooLongSaid, type useAttach } from './attach'
+import { fingers } from './back'
+import { CALL_STILL_MS } from './call'
 import type { Choices } from './composer-choices'
 import { anyStarts, defaultInstead, folderShort, screenChoices, shownHereInstead, startBlocked, startsInstead } from './composer-data'
 import {
@@ -34,6 +36,7 @@ import {
 import { Glyph } from './glyphs'
 import { composing } from './keys'
 import { displayKey, type Id, navigate, refusal, useBackendTakes, whenLetGo } from './lib'
+import { Settling } from './notifications'
 import { POP_ID, usePhone } from './pop'
 import { newClientId, type ScreenRow, startRefusal } from './start-data'
 import { type StartGoing, startWith } from './startfiles'
@@ -158,6 +161,12 @@ export function Composer({
     return () => {
       alive.current = false
     }
+  }, [])
+  // It grows up from under the finger that opened it: the second tap of two would choose a folder or a machine that nobody asked for
+  const [grows, setGrows] = useState(fingers)
+  useEffect(() => {
+    const grown = setTimeout(() => setGrows(false), CALL_STILL_MS)
+    return () => clearTimeout(grown)
   }, [])
   /** Why the words as they stand were refused, where they were. */
   const said = refused?.of === text ? refused.text : null
@@ -432,6 +441,7 @@ export function Composer({
         }
       }}
     >
+      <Settling on={grows} />
       <div className="cp-marks">
         {!phone && (
           <button

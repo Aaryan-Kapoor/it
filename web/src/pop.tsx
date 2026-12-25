@@ -9,6 +9,7 @@
 // height, and the window's change of size when a keyboard comes or goes closes nothing.
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { useBack } from './back'
 import { keyboardOver } from './edges'
 import { Glyph, type GlyphName } from './glyphs'
 import { composing } from './keys'
@@ -32,31 +33,43 @@ let shutAt = 0
 /** Whether a press that is being handled now has just closed a menu. */
 export const pressClosedMenu = (): boolean => performance.now() - shutAt < 400
 
-/** How far a sheet's handle is drawn down before the sheet closes. */
+/** How far down a sheet is drawn for it to close as the finger lets go of it. */
 const DRAG_SHUTS = 36
 /** The room kept between a menu and the edge of the window, and between a menu and its control. */
 const EDGE = 8
 
-/** The handle at the top of a sheet: drawn down by a finger, it closes the sheet. */
+/**
+ * The handle at the top of a sheet, which is what holds it: the sheet goes down with the finger that
+ * draws it, and closes as the finger lets go of it far enough down. Brought back up first, it stays.
+ */
 export function SheetHandle({ onClose }: { onClose: () => void }) {
-  const from = useRef<number | null>(null)
-  const letGo = () => {
-    from.current = null
+  const drawn = useRef<{ from: number; down: number; sheet: HTMLElement } | null>(null)
+  /** Lets go of the sheet, which goes back up where it stays. Answers whether it was drawn far enough to close. */
+  const letGo = (): boolean => {
+    const d = drawn.current
+    drawn.current = null
+    if (!d) return false
+    d.sheet.style.transition = 'translate 0.2s var(--ease-out)'
+    d.sheet.style.translate = ''
+    return d.down > DRAG_SHUTS
   }
   return (
     <div
       className="pop-handle"
       onPointerDown={(e) => {
-        from.current = e.clientY
+        const sheet = e.currentTarget.parentElement
+        if (!sheet) return
+        drawn.current = { from: e.clientY, down: 0, sheet }
+        sheet.style.transition = 'none'
         e.currentTarget.setPointerCapture?.(e.pointerId)
       }}
       onPointerMove={(e) => {
-        if (from.current !== null && e.clientY - from.current > DRAG_SHUTS) {
-          letGo()
-          onClose()
-        }
+        const d = drawn.current
+        if (!d) return
+        d.down = Math.max(0, e.clientY - d.from)
+        d.sheet.style.translate = `0 ${d.down}px`
       }}
-      onPointerUp={letGo}
+      onPointerUp={() => letGo() && onClose()}
       onPointerCancel={letGo}
     />
   )
@@ -202,6 +215,9 @@ export function Pop({ anchor, below, right, label, describedBy, dialog, classNam
     document.addEventListener('pointerdown', away, true)
     return () => document.removeEventListener('pointerdown', away, true)
   }, [phone, anchor])
+
+  // On a phone Back closes it, as Escape does
+  useBack(true, () => onClose(true))
 
   // It closes before the finder opens over it, as every menu does
   useEffect(() => noteMenu(() => close.current(true)), [])

@@ -597,6 +597,28 @@ describe('the box a person types to a page’s agent in', () => {
     expect(messageMutation.mock.calls.map((c) => c[1].text)).toEqual([log.slice(-3000)])
   })
 
+  test('where a finger is used, closes on Back, which leaves the page only once it is closed', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(pointer: coarse)', addEventListener() {}, removeEventListener() {} }))
+    const back = () =>
+      act(async () => {
+        history.back()
+        await new Promise((r) => setTimeout(r, 40))
+      })
+    try {
+      history.replaceState(null, '', '/')
+      history.pushState(null, '', '/p/plan')
+      await shown()
+      await act(async () => opener().click())
+      expect(box()).not.toBeNull()
+      await back()
+      expect([box(), location.pathname]).toEqual([null, '/p/plan'])
+      await back()
+      expect(location.pathname).toBe('/')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   test('what was sent stays above the answer the agent says next, one under the other', async () => {
     await shown()
     await act(async () => opener().click())
@@ -661,6 +683,19 @@ describe('what a page’s agent said above the page', () => {
     expect(box()).not.toBeNull()
     expect(document.activeElement).toBe(box())
     expect(line()).toBe('Bigger now.')
+  })
+
+  test('has the site’s cover over it as it comes, which takes a press meant for the page that was there, and goes once it has stayed a moment', async () => {
+    page = { ...page, said: { text: 'Bigger now.', at: NOW - 60_000 } }
+    await shown()
+    const cover = () => host.querySelector('.page-talk--peek .note-shield')
+    expect(cover()).not.toBeNull()
+    // The keyboard stays where it was
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    await act(async () => void cover()!.dispatchEvent(press))
+    expect([press.defaultPrevented, box()]).toEqual([true, null])
+    await vi.waitFor(() => expect(cover()).toBeNull(), 3000)
+    expect(host.querySelector('.page-talk-reply')).not.toBeNull()
   })
 
   test('goes back into the bubble on Escape with the keyboard on the bar, as from within it, and the page stays; the next Escape goes back', async () => {

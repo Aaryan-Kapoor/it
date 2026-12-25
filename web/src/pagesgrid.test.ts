@@ -1253,6 +1253,48 @@ describe('a card’s menu', () => {
     }
   })
 
+  test('a tap beside it closes it and opens no card, and the next tap opens one; a press of the mouse does both at once', async () => {
+    await draw()
+    /** What a browser makes of a tap, or of a press of the mouse, at a card. */
+    const tap = (el: Element, pointerType = 'touch') =>
+      act(async () => {
+        const e = (type: string) => new PointerEvent(type, { bubbles: true, cancelable: true, pointerType })
+        for (const type of ['pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click']) el.dispatchEvent(e(type))
+      })
+    const more = (title: string) => card(title).closest('.page-card')!.querySelector<HTMLElement>('.card-more')!
+    await ask(card('Three days in Lisbon'))
+    await tap(card('Outage note to customers'))
+    expect([menu(), went]).toEqual([null, []])
+    // A card's marks, which its three dots open, the same
+    await click(more('Three days in Lisbon'))
+    expect(host.querySelector('.is-menu-open')).not.toBeNull()
+    await tap(card('Outage note to customers'))
+    expect([host.querySelector('.is-menu-open'), went]).toEqual([null, []])
+    await tap(card('Outage note to customers'))
+    expect(went.splice(0)).toEqual(['/p/outage'])
+    await ask(card('Three days in Lisbon'))
+    await tap(card('Outage note to customers'), 'mouse')
+    expect([menu(), went.splice(0)]).toEqual([null, ['/p/outage']])
+  })
+
+  test('a finger that closes it by scrolling the grid takes nothing from the next tap', async () => {
+    await draw()
+    await ask(card('Three days in Lisbon'))
+    const finger = (type: string) =>
+      act(async () => void card('Outage note to customers').dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType: 'touch' })))
+    await finger('pointerdown')
+    await finger('pointercancel')
+    expect(menu()).toBeNull()
+    await click(card('Outage note to customers'))
+    expect(went.splice(0)).toEqual(['/p/outage'])
+  })
+
+  test('is the one menu that a finger resting on a card opens: Safari is told to show none of its own for the link', async () => {
+    await draw()
+    for (const link of [card('Three days in Lisbon'), titleOf(card('Three days in Lisbon'))!])
+      expect((link as unknown as { style: { WebkitTouchCallout?: string } }).style.WebkitTouchCallout).toBe('none')
+  })
+
   test('closes when the person scrolls the grid under it, rather than come to lie over another card, and not when the browser moves the grid by itself as a card comes', async () => {
     await draw()
     await ask(card('Three days in Lisbon'))

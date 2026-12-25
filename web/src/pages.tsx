@@ -2,10 +2,23 @@
 
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, type MessageFate, NOUN, QUOTA, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { type ConvexReactClient, useConvex, useMutation, useQuery } from 'convex/react'
-import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import {
+  Component,
+  type CSSProperties,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react'
 import { Aloud, ChangedAloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark } from './appmark'
 import { draftOf, dropDrafts, NotSent, pastedFiles, type SentFrom, together, tooLongSaid, useDraft, useDropped } from './attach'
+import { useBack } from './back'
 import { askNow, askTillAnswered } from './backend'
 import {
   IconBack,
@@ -22,7 +35,7 @@ import {
   Mark,
   PagesHeading,
 } from './brand'
-import { ANSWERED_ELSEWHERE, ANSWERED_UNLOCKED, type Call, CallCard, SeenCall, useSeen } from './call'
+import { ANSWERED_ELSEWHERE, ANSWERED_UNLOCKED, type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { type Asked, useAsk } from './dialog'
 import { barEdge } from './edges'
@@ -52,7 +65,7 @@ import type { Listening } from './listening'
 import { escapeInBar, ownerOf } from './media'
 import { useAway } from './menu'
 import { Mounts, type Opening, takeTyped, typedIn } from './mount'
-import { Bell, copyLink, orWaits, putAwayToasts, say, sayWithWords } from './notifications'
+import { Bell, copyLink, orWaits, putAwayToasts, Settling, say, sayWithWords } from './notifications'
 import {
   dismissMessage,
   message,
@@ -622,9 +635,7 @@ export function Lock({ display, page, here }: { display: LockableDisplay; page: 
           onClick={() => void orWaits(unlock({ displayId: display.id as Id<'displays'> })).catch(failed)}
         >
           <IconLock />
-          <span className="lock-mark-said">
-            Locked<span className="lock-mark-here"> here</span>
-          </span>
+          <span className="lock-mark-said">Locked here</span>
           <span className="lock-mark-how">Unlock</span>
         </button>
         <button type="button" className="nav-action" title="This display’s settings" aria-label="This display’s settings" onClick={() => navigate('/settings')}>
@@ -756,6 +767,12 @@ export function PageView({
   const [typedTo] = useDraft(talkDraft(user, page?.id ?? ''))
   const talkKept = typedTo.text.trim() !== '' || typedTo.failed !== null
   const talkButton = useRef<HTMLButtonElement>(null)
+  const closeTalk = () => {
+    setTalking(false)
+    talkButton.current?.focus()
+  }
+  // On a phone Back closes the box, as Escape does, and the page stays
+  useBack(talking, closeTalk)
   // Who hears that the person has just typed in the page: the agent's line, which then goes back into the bubble
   const typers = useRef(new Set<() => void>())
   const typed = useCallback(() => {
@@ -1001,10 +1018,7 @@ export function PageView({
             calling={called !== null || over !== null}
             mayType={!workspaceOnly}
             // Closed from the box, with Escape: the keyboard goes back to the button that opened it
-            onClose={() => {
-              setTalking(false)
-              talkButton.current?.focus()
-            }}
+            onClose={closeTalk}
           />
         )}
       </header>
@@ -1639,6 +1653,7 @@ function Talk({
             onAway()
           }}
         >
+          <JustCome line={peek} />
           {bubble(true)}
           {mayType && (
             <button type="button" className="page-talk-reply" onClick={onOpen}>
@@ -1763,6 +1778,9 @@ function Talk({
     </>
   )
 }
+
+/** The cover over a line of the agent's that has only just come: on a phone it comes over the foot of the page, where a press aimed at the page was Reply. */
+const JustCome = ({ line }: { line: RefObject<HTMLElement | null> }) => <Settling on={!useStill(line, null)} />
 
 /**
  * The page's agent is at work because It reopened its conversation, with nobody at the machine

@@ -1434,7 +1434,8 @@
   flex: none;
   display: grid;
   place-items: center;
-  height: 24px;
+  /* As tall as a finger */
+  height: 40px;
   touch-action: none;
 }
 .pop-handle::before {

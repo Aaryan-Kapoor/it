@@ -156,6 +156,23 @@ test('Escape from inside the tray closes it and leaves the keyboard on the bell,
   }
 })
 
+test('where a finger is used, Back closes the tray and goes nowhere', async () => {
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(pointer: coarse)', addEventListener() {}, removeEventListener() {} }))
+  try {
+    history.pushState(null, '', '/machines')
+    await drawn()
+    await act(async () => bell().click())
+    expect(host.querySelector('.notif-panel')).not.toBeNull()
+    await act(async () => {
+      history.back()
+      await new Promise((r) => setTimeout(r, 40))
+    })
+    expect([host.querySelector('.notif-panel'), location.pathname]).toEqual([null, '/machines'])
+  } finally {
+    vi.unstubAllGlobals()
+  }
+})
+
 test('putting one away leaves the keyboard on the next one, and putting the last away leaves it in the tray, and each x is named for its own', async () => {
   notes = [notes[0]!, { ...notes[0], id: 'note-2', text: 'The tests passed', buttons: [] }]
   await drawn()

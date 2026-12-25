@@ -481,8 +481,10 @@ const placeOf = (before: number, notes: readonly Note[], i: number): string =>
  * does when another comes above it: a press aimed at what was there a moment before lands
  * nowhere, and never on one of its buttons, which an agent wrote and whose press reaches the
  * agent as the person's own. It goes once the notification has stayed where it is for a moment.
+ * What an agent says over a page has the same, and so has the composer that a finger opened: on a
+ * phone each comes under the thumb.
  */
-function Settling({ on }: { on: boolean }) {
+export function Settling({ on }: { on: boolean }) {
   if (!on) return null
   return (
     <div

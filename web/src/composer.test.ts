@@ -1884,6 +1884,72 @@ describe('on a phone', () => {
     expect(document.activeElement).toBe(area())
   })
 
+  test('a sheet goes down with the finger that draws it, and closes as it is let go far enough down; brought back up first, it stays', async () => {
+    await shown()
+    await open()
+    await click(control('model'))
+    const sheet = pop()!
+    const finger = (type: string, y: number) =>
+      act(async () => void sheet.querySelector('.pop-handle')!.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: 195, clientY: y })))
+    await finger('pointerdown', 500)
+    await finger('pointermove', 620)
+    // It is still there under the finger, as far down as that is
+    expect([pop(), sheet.style.translate]).toEqual([sheet, '0 120px'])
+    await finger('pointermove', 510)
+    await finger('pointerup', 510)
+    expect([pop(), sheet.style.translate]).toEqual([sheet, ''])
+    // Drawn up it goes nowhere
+    await finger('pointerdown', 500)
+    await finger('pointermove', 400)
+    expect(sheet.style.translate).toBe('0 0px')
+    await finger('pointermove', 560)
+    await finger('pointerup', 560)
+    expect(pop()).toBeNull()
+  })
+
+  test('Back closes the sheet, and then the composer with what is written in it kept, and only then leaves Pages', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: /720px|pointer: coarse/.test(q), addEventListener() {}, removeEventListener() {} }))
+    history.replaceState(null, '', '/machines')
+    history.pushState(null, '', '/')
+    const back = () =>
+      act(async () => {
+        history.back()
+        await new Promise((r) => setTimeout(r, 40))
+      })
+    await shown()
+    await open()
+    await type('Plan the week')
+    await click(control('folder'))
+    await back()
+    expect([pop(), area()?.value, location.pathname]).toEqual([null, 'Plan the week', '/'])
+    await back()
+    expect([composer(), restName(), location.pathname]).toEqual([null, 'Draft: Plan the week', '/'])
+    await back()
+    expect(location.pathname).toBe('/machines')
+  })
+
+  test('opened by a finger, it takes no press while it grows up from under it, so that a second tap chooses nothing', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: /720px|pointer: coarse/.test(q), addEventListener() {}, removeEventListener() {} }))
+    await shown()
+    await open()
+    const cover = () => composer()!.querySelector('.note-shield')
+    expect(cover()).not.toBeNull()
+    // The words have the keyboard meanwhile, and keep it
+    expect(document.activeElement).toBe(area())
+    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+    await act(async () => void cover()!.dispatchEvent(press))
+    expect(press.defaultPrevented).toBe(true)
+    await act(() => new Promise<void>((r) => setTimeout(r, 650)))
+    expect(cover()).toBeNull()
+    act(() => root.unmount())
+    host.remove()
+    // With a pointer, or the keys, there is nothing under a finger to keep from
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+    await shown()
+    await open()
+    expect(cover()).toBeNull()
+  })
+
   test('a sheet whose field is typed in takes the whole height, and the window’s change of size closes nothing', async () => {
     await shown()
     await open()
