@@ -154,6 +154,8 @@ describe('what each kind of session is offered', () => {
     for (const leave of ['Escape', 'Cancel', 'Save']) {
       await act(async () => inRow('Rename').click())
       expect([leave, document.activeElement === field()]).toEqual([leave, true])
+      // The name is chosen, so that what is typed takes its place
+      expect([field()!.selectionStart, field()!.selectionEnd]).toEqual([0, 'Kitchen TV'.length])
       if (leave === 'Escape') await act(async () => void field()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
       else await act(async () => inRow(leave).click())
       expect([leave, field(), document.activeElement === inRow('Rename')]).toEqual([leave, null, true])

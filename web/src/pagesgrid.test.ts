@@ -917,6 +917,43 @@ describe('a card’s menu', () => {
     expect(calls('workspaces:rename')).toEqual([{ key: LISBON.key, title: 'Holiday in Rome with the kids' }])
   })
 
+  test('a name kept by pressing something else leaves the keyboard there, and one kept by Enter gives it to the card', async () => {
+    await draw()
+    const frame = () =>
+      act(async () => {
+        await new Promise((r) => requestAnimationFrame(r))
+      })
+    const renamed = async (to: string) => {
+      await ask(card('Three days in Lisbon'))
+      await click(row('Rename'))
+      const input = host.querySelector('input.card-title') as HTMLInputElement
+      await typeIn(input, to)
+      return input
+    }
+    const other = document.body.appendChild(document.createElement('input'))
+    try {
+      await renamed('Lisbon, in May')
+      await act(async () => other.focus())
+      await frame()
+      expect(document.activeElement).toBe(other)
+      // The Enter that takes a word from an input method, and the Escape that puts one away, are not the field's
+      const input = await renamed('リスボン')
+      await key(input, 'Enter', { isComposing: true })
+      await key(input, 'Escape', { isComposing: true })
+      expect(host.querySelector('input.card-title')).toBe(input)
+      expect(calls('workspaces:rename')).toHaveLength(1)
+      await key(input, 'Enter')
+      await frame()
+      expect(document.activeElement).toBe(card('Three days in Lisbon'))
+      expect(calls('workspaces:rename')).toEqual([
+        { key: LISBON.key, title: 'Lisbon, in May' },
+        { key: LISBON.key, title: 'リスボン' },
+      ])
+    } finally {
+      other.remove()
+    }
+  })
+
   test('Escape in the field leaves a workspace’s name as it was', async () => {
     await draw()
     await ask(card('Three days in Lisbon'))

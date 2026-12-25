@@ -749,8 +749,6 @@ test('the seat’s menu is moved through with the arrows, Home and End', async (
   const rows = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
   const key = (k: string) =>
     act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })))
-  // The keyboard goes into the menu a frame after it opens
-  await act(async () => void (await new Promise((r) => requestAnimationFrame(r))))
   expect(document.activeElement).toBe(rows[0])
   await key('ArrowDown')
   expect(document.activeElement).toBe(rows[1])
@@ -762,6 +760,64 @@ test('the seat’s menu is moved through with the arrows, Home and End', async (
   expect(document.activeElement).toBe(rows.at(-1))
   await key('Home')
   expect(document.activeElement).toBe(rows[0])
+})
+
+test('Escape, Tab and a choice in the seat’s menu close it with the keyboard back on the three dots, wherever the seat is', async () => {
+  const { allowedFor } = await import('./workspace-words')
+  const w = { ...W, call: null, waitsOn: null }
+  const places: Record<string, unknown>[] = [{}, { open: true }, { placement: { placed: true, style: {} } }]
+  for (const [i, place] of places.entries()) {
+    for (const how of ['Escape', 'Tab', 'Pin to the top']) {
+      let open = true
+      const onOpen = (o: boolean) => {
+        open = o
+      }
+      const menu = () => ({ w, allowed: allowedFor('owner'), open, onOpen, onPin: () => {} })
+      const { learnTakes } = await import('./lib')
+      learnTakes([TAKES.pins])
+      try {
+        await seat({ w, line: { kind: 'idle', text: 'Done' }, ...place, menu: { ...menu(), open: false } })
+        await seat({ w, line: { kind: 'idle', text: 'Done' }, ...place, menu: menu() })
+        const row = [...host.querySelectorAll<HTMLElement>('.ws-menu [role="menuitem"]')]
+        expect([i, how, document.activeElement === row[0]]).toEqual([i, how, true])
+        if (how === 'Escape' || how === 'Tab') await press(document.activeElement!, how)
+        else await act(async () => row.find((r) => r.textContent === how)!.click())
+        await seat({ w, line: { kind: 'idle', text: 'Done' }, ...place, menu: menu() })
+        expect([i, how, host.querySelector('.ws-menu'), document.activeElement?.getAttribute('aria-label')]).toEqual([i, how, null, 'More'])
+      } finally {
+        learnTakes([])
+      }
+    }
+  }
+})
+
+test('the menu of where a workspace’s page opens says which is chosen, has the keyboard on it, and gives the keyboard back', async () => {
+  const { learnTakes } = await import('./lib')
+  const { OpensOn } = await import('./workspace')
+  learnTakes([TAKES.screens, TAKES.startShowOn])
+  try {
+    const drawn = (showOn: string | null) => act(async () => root.render(createElement(OpensOn, { w: { ...W, call: null, waitsOn: null, showOn } as never })))
+    const said = () => [...host.querySelectorAll('[role="menuitemradio"]')].map((r) => [r.textContent, r.getAttribute('aria-checked')])
+    const opener = () => host.querySelector<HTMLButtonElement>('.ws-opens-b')!
+    await drawn(null)
+    await act(async () => opener().click())
+    expect(said()).toEqual([
+      ['Here only', 'true'],
+      ['Desk', 'false'],
+    ])
+    expect(document.activeElement?.textContent).toBe('Here only')
+    await press(document.activeElement!, 'ArrowDown')
+    expect(document.activeElement?.textContent).toBe('Desk')
+    await act(async () => (document.activeElement as HTMLElement).click())
+    expect([host.querySelector('.ws-opens-pop'), document.activeElement === opener()]).toEqual([null, true])
+    await drawn('desk')
+    await act(async () => opener().click())
+    expect(document.activeElement?.textContent).toBe('Desk')
+    await press(document.activeElement!, 'Escape')
+    expect([host.querySelector('.ws-opens-pop'), document.activeElement === opener()]).toEqual([null, true])
+  } finally {
+    learnTakes([])
+  }
 })
 
 test('the open seat’s box takes the keyboard at the end of what was typed already, so that typing goes on from there', async () => {

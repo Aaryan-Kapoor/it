@@ -18,7 +18,7 @@ import {
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Copyable, Dialog, Why } from './dialog'
-import { ago, api, type Id, refusal, serverNow, useNow, useOpener } from './lib'
+import { ago, api, type Id, opensChosen, refusal, serverNow, useNow, useOpener } from './lib'
 import { NoAddress, OtherAddresses, useWhere } from './network'
 import { orWaits } from './notifications'
 import { RevokeMachine } from './paired'
@@ -508,6 +508,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
             <input
               // biome-ignore lint/a11y/noAutofocus: opened by the person a moment ago
               autoFocus
+              ref={opensChosen}
               aria-label="Machine name"
               maxLength={80}
               value={name}

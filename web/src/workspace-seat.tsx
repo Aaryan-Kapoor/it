@@ -6,17 +6,7 @@
 
 import { LIMITS, TAKES } from '@it/protocol'
 import { useAction, useMutation, useQuery } from 'convex/react'
-import {
-  type CSSProperties,
-  type KeyboardEvent as KeyEvent,
-  type ReactNode,
-  type RefObject,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react'
+import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
 import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, giveBack, type Picked, tooLongSaid, useAttach, useDraft } from './attach'
 import { copy } from './brand'
@@ -24,6 +14,7 @@ import { type Call, CallCard, SeenCall } from './call'
 import { FIND_KEY } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { ageSaid, api, displayKey, type Id, NOT_YET_REVOKED, refusal, useBackendTakes } from './lib'
+import { useMenu } from './menu'
 import { say } from './notifications'
 import {
   type Allowed,
@@ -1199,26 +1190,10 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
   const lock = useAction(api.displays.lock)
   const unlock = useMutation(api.displays.unlock)
   const { onOpen, open } = m
+  const shut = useMenu(box, open, () => onOpen(false))
   useEffect(() => {
-    if (!open) return setSub(null)
-    const away = (e: PointerEvent) => {
-      if (!(e.target instanceof Element && e.target.closest('.ws-menu, .ws-more'))) onOpen(false)
-    }
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.preventDefault()
-      e.stopImmediatePropagation()
-      onOpen(false)
-    }
-    document.addEventListener('pointerdown', away)
-    document.addEventListener('keydown', key, true)
-    // The keyboard goes into the menu as it opens
-    requestAnimationFrame(() => box.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus())
-    return () => {
-      document.removeEventListener('pointerdown', away)
-      document.removeEventListener('keydown', key, true)
-    }
-  }, [open, onOpen])
+    if (!open) setSub(null)
+  }, [open])
   // It opens the way the seat's look lays it, or the other way where the window has room for it
   // only there (`menuFit`), and is laid again as what is in it changes
   // biome-ignore lint/correctness/useExhaustiveDependencies: laid again as what is in it changes
@@ -1272,7 +1247,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
   const app = appName(m.w.harness)
   const lockedHere = m.display?.lockedTo !== null && m.display?.lockedTo !== undefined && m.display.lockedTo.slug === m.w.face?.slug
   const done = (said?: string) => {
-    m.onOpen(false)
+    shut()
     if (said) say(said)
   }
   const item = (it: MenuItem): ReactNode => {
@@ -1500,7 +1475,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
     }
   }
   return (
-    <div className="ws-menu" role="menu" aria-label="More" ref={box} onKeyDown={menuKeys}>
+    <div className="ws-menu" role="menu" aria-label="More" ref={box}>
       {groups.map((g, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: at most two groups, in a fixed order
         <div key={i}>
@@ -1510,17 +1485,6 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
       ))}
     </div>
   )
-}
-
-/** The arrows move among a menu's rows, round from the last to the first, and Home and End go to the first and the last, as in the site's other menus. */
-export function menuKeys(e: KeyEvent<HTMLElement>) {
-  const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')]
-  const at = rows.indexOf(document.activeElement as HTMLElement)
-  const n = rows.length
-  const to = e.key === 'ArrowDown' ? (at + 1) % n : e.key === 'ArrowUp' ? (at - 1 + n) % n : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : null
-  if (to === null || !n) return
-  e.preventDefault()
-  rows[to]?.focus()
 }
 
 /** How far a menu is laid from what it hangs from, and from the window's edges. */

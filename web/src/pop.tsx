@@ -10,6 +10,7 @@
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
 import { Glyph, type GlyphName } from './glyphs'
+import { noteMenu } from './menu'
 
 const phoneQuery = '(max-width: 720px)'
 /** Whether the window is a phone's now. */
@@ -159,6 +160,9 @@ export function Pop({ anchor, below, right, label, describedBy, className = '', 
     document.addEventListener('pointerdown', away, true)
     return () => document.removeEventListener('pointerdown', away, true)
   }, [phone, anchor])
+
+  // It closes before the finder opens over it, as every menu does
+  useEffect(() => noteMenu(() => close.current(true)), [])
 
   const keys = (e: KeyboardEvent) => {
     const m = box.current

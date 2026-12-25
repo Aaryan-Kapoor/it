@@ -19,6 +19,7 @@ import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFull
 import { ago, api, displayKey, type Id, navigate, refusal, useBackendTakes } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
+import { useMenu } from './menu'
 import { Mounts } from './mount'
 import { Bell, putAwayToasts, say } from './notifications'
 import { thisSession } from './outbox'
@@ -61,7 +62,7 @@ import {
   useWorkspace,
 } from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
-import { I, type MenuProps, MoreButton, menuKeys, Seat, STOP_KEY, seatClock, Title, TypeBox, timeOf, toldInOrder, useNewest, Who } from './workspace-seat'
+import { I, type MenuProps, MoreButton, Seat, STOP_KEY, seatClock, Title, TypeBox, timeOf, toldInOrder, useNewest, Who } from './workspace-seat'
 import {
   allowedFor,
   clockOf,
@@ -850,7 +851,7 @@ function Forming(p: FormingProps) {
  * The screen the workspace's page is to open on as well, while that choice still waits: chosen
  * with its start or here, and changed here until the agent opens its page.
  */
-function OpensOn({ w }: { w: Workspace }) {
+export function OpensOn({ w }: { w: Workspace }) {
   const takesShowOn = useBackendTakes(TAKES.startShowOn)
   const takesScreens = useBackendTakes(TAKES.screens)
   const takes = takesShowOn && takesScreens
@@ -860,27 +861,12 @@ function OpensOn({ w }: { w: Workspace }) {
   const choose = useMutation(api.workspaces.showOn)
   const [open, setOpen] = useState(false)
   const box = useRef<HTMLSpanElement>(null)
-  useEffect(() => {
-    if (!open) return
-    const away = (e: PointerEvent) => !(e.target instanceof Node && box.current?.contains(e.target)) && setOpen(false)
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.preventDefault()
-      e.stopImmediatePropagation()
-      setOpen(false)
-    }
-    document.addEventListener('pointerdown', away)
-    document.addEventListener('keydown', key, true)
-    return () => {
-      document.removeEventListener('pointerdown', away)
-      document.removeEventListener('keydown', key, true)
-    }
-  }, [open])
+  const shut = useMenu(box, open, () => setOpen(false))
   const others = (screens ?? []).filter((d) => d.paired && !d.here)
   if (!takes || !others.length) return null
   const chosen = others.find((d) => d.id === w.showOn) ?? null
   const pick = (id: string | null) => {
-    setOpen(false)
+    shut()
     void choose({ key: w.key, displayId: id as Id<'displays'> | null, expectedSession: thisSession() }).then(
       () => say(id ? `It opens on ${others.find((d) => d.id === id)?.name ?? 'that screen'} as well, once its page is ready.` : 'It opens here only.'),
       (err) => {
@@ -890,7 +876,7 @@ function OpensOn({ w }: { w: Workspace }) {
     )
   }
   return (
-    <span className="ws-opens" ref={box}>
+    <span className="ws-opens">
       {chosen && (
         <>
           It opens on <b>{chosen.name}</b> as well.{' '}
@@ -900,8 +886,8 @@ function OpensOn({ w }: { w: Workspace }) {
         {chosen ? 'Change' : 'Open it on a screen as well'}
       </button>
       {open && (
-        <span className="ws-menu ws-opens-pop" role="menu" aria-label="Where its page opens" onKeyDown={menuKeys}>
-          <button type="button" role="menuitem" className="ws-mi" onClick={() => pick(null)}>
+        <span className="ws-menu ws-opens-pop" role="menu" aria-label="Where its page opens" ref={box}>
+          <button type="button" role="menuitemradio" aria-checked={!chosen} className="ws-mi" onClick={() => pick(null)}>
             {I.screen()}
             <span>Here only</span>
             <span className="ws-mi-k">{chosen ? null : I.check()}</span>
@@ -909,7 +895,8 @@ function OpensOn({ w }: { w: Workspace }) {
           {others.map((d) => (
             <button
               type="button"
-              role="menuitem"
+              role="menuitemradio"
+              aria-checked={chosen?.id === d.id}
               key={d.id}
               className="ws-mi"
               disabled={Boolean(d.lockedTo)}

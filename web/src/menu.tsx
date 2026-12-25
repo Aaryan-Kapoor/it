@@ -3,9 +3,110 @@
 // gives the keyboard back to whoever opened it. It stays where it opened, and so closes when the
 // person scrolls what is under it, as a system's own menus do, rather than come to lie over
 // something else. A browser also scrolls by itself, to hold its place as another card comes into
-// the grid: nobody asked for that, and it closes nothing.
-import { type KeyboardEvent, useEffect, useLayoutEffect, useRef } from 'react'
+// the grid: nobody asked for that, and it closes nothing. How it takes the keyboard and how it closes
+// are every menu's of the site, wherever it is drawn (`useMenu`).
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { Glyph } from './glyphs'
+import { hearLeft } from './lib'
+
+/**
+ * What the person opened over the screen, and may turn from without closing, as a menu and the
+ * notifications are, closes the same way wherever it is, while it is `open`: on a press anywhere but
+ * in what is `its` own; on a press in the page under it, which the page's frame has for itself, so
+ * that all the site hears is its window losing the keyboard to the frame; and as another address is
+ * gone to, where it would be left open out of sight, and be there still on coming back.
+ */
+export function useAway(open: boolean, its: (at: Element) => boolean, away: () => void): void {
+  const now = useRef({ its, away })
+  now.current = { its, away }
+  useEffect(() => {
+    if (!open) return
+    const pressed = (e: Event) => !(e.target instanceof Element && now.current.its(e.target)) && now.current.away()
+    // In some browsers the window is left for the frame a moment before the frame has the keyboard
+    let soon: ReturnType<typeof setTimeout> | undefined
+    const left = () => {
+      soon = setTimeout(() => document.activeElement?.tagName === 'IFRAME' && now.current.away())
+    }
+    document.addEventListener('pointerdown', pressed, true)
+    window.addEventListener('blur', left)
+    const deaf = hearLeft(() => now.current.away())
+    return () => {
+      clearTimeout(soon)
+      document.removeEventListener('pointerdown', pressed, true)
+      window.removeEventListener('blur', left)
+      deaf()
+    }
+  }, [open])
+}
+
+/** What closes each menu that is open. */
+const opened = new Set<() => void>()
+/** Counts a menu among those that are open, by what closes it and gives the keyboard back. Answers what takes it out again. */
+export function noteMenu(shut: () => void): () => void {
+  opened.add(shut)
+  return () => void opened.delete(shut)
+}
+/** Closes the menus that are open, for the finder, which opens over the whole site: left open, one would lie under it and be in the way of its Escape. */
+export function closeMenus(): void {
+  for (const shut of [...opened]) shut()
+}
+
+/** The button beside a menu that says it has it open. */
+const beside = (menu: HTMLElement | null): HTMLElement | null =>
+  menu?.parentElement?.querySelector<HTMLElement>('[aria-haspopup="menu"][aria-expanded="true"]') ?? null
+
+/**
+ * How a menu of the site takes the keyboard and gives it back. As it opens, the keyboard goes to the
+ * row that is chosen, or to its first. The arrows move among its rows, round from the last to the
+ * first, and Home and End go to the first and the last. Escape and Tab close it, and so does what
+ * closes anything of the kind (`useAway`). What is returned closes it and gives the keyboard back to
+ * its `opener`, which is the button beside it unless said otherwise, where the keyboard was in the
+ * menu or nowhere: at once, so that what a row opens gives it back there in its turn.
+ */
+export function useMenu(
+  menu: RefObject<HTMLElement | null>,
+  open: boolean,
+  close: () => void,
+  opener: (menu: HTMLElement | null) => HTMLElement | null = beside,
+): () => void {
+  const now = useRef({ close, opener })
+  now.current = { close, opener }
+  const shut = useCallback(() => {
+    const at = document.activeElement
+    if (!at || at === document.body || menu.current?.contains(at)) now.current.opener(menu.current)?.focus({ preventScroll: true })
+    now.current.close()
+  }, [menu])
+  useAway(open, (at) => Boolean(menu.current?.contains(at) || opener(menu.current)?.contains(at)), shut)
+  useEffect(() => {
+    if (!open) return
+    const rows = () => [...(menu.current?.querySelectorAll<HTMLElement>('[role^="menuitem"]:not(:disabled)') ?? [])]
+    const first = rows()
+    ;(first.find((r) => r.getAttribute('aria-checked') === 'true') ?? first[0])?.focus({ preventScroll: true })
+    const key = (e: KeyboardEvent) => {
+      const at = document.activeElement
+      // Escape closes it from wherever the keyboard is. The other keys are a menu's only while nothing else has them
+      const has = !at || at === document.body || menu.current?.contains(at) || at === now.current.opener(menu.current)
+      if (e.key === 'Escape' || (e.key === 'Tab' && has)) {
+        e.preventDefault()
+        e.stopImmediatePropagation()
+        return shut()
+      }
+      const all = rows()
+      if (!has || !all.length || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+      e.preventDefault()
+      const n = all.indexOf(at as HTMLElement)
+      const to = e.key === 'Home' ? 0 : e.key === 'End' ? -1 : e.key === 'ArrowDown' ? (n + 1) % all.length : Math.max(n, 0) - 1
+      all.at(to)?.focus()
+    }
+    document.addEventListener('keydown', key, true)
+    const gone = noteMenu(shut)
+    return () => {
+      document.removeEventListener('keydown', key, true)
+      gone()
+    }
+  }, [open, menu, shut])
+  return shut
+}
 
 export interface MenuRow {
   label: string
@@ -26,11 +127,20 @@ export interface MenuAt {
 /** How long after a wheel or a finger moved a scroll is still that one's. */
 const HAND_MS = 1000
 
-/**
- * `onClose` is told whether a row was chosen: closed with nothing chosen, the keyboard goes back
- * to whoever opened the menu, and after a choice it goes where what was chosen puts it.
- */
-export function Menu({ at, rows, onClose, label }: { at: MenuAt; rows: MenuRow[]; onClose: (chose: boolean) => void; label: string }) {
+/** Closed, it gives the keyboard back to its `opener`, from where what was chosen may take it elsewhere. */
+export function Menu({
+  at,
+  rows,
+  onClose,
+  label,
+  opener,
+}: {
+  at: MenuAt
+  rows: MenuRow[]
+  onClose: () => void
+  label: string
+  opener: () => HTMLElement | null
+}) {
   const box = useRef<HTMLDivElement>(null)
   const choice = rows.some((r) => r.chosen !== undefined)
   // Kept inside the window, measured before it is drawn
@@ -41,49 +151,30 @@ export function Menu({ at, rows, onClose, label }: { at: MenuAt; rows: MenuRow[]
     const h = m.offsetHeight
     m.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, at.right ? at.x - w : at.x))}px`
     m.style.top = `${Math.max(8, Math.min(innerHeight - h - 8, at.y))}px`
-    ;(m.querySelector<HTMLElement>('[aria-checked="true"]') ?? m.querySelector<HTMLElement>('button'))?.focus({ preventScroll: true })
   }, [at])
+  const shut = useMenu(box, true, onClose, opener)
   useEffect(() => {
-    const away = (e: Event) => box.current && !box.current.contains(e.target as Node) && onClose(false)
-    const left = () => onClose(false)
-    document.addEventListener('pointerdown', away, true)
-    window.addEventListener('blur', left)
+    window.addEventListener('blur', shut)
     let byHand = Number.NEGATIVE_INFINITY
     const hand = () => {
       byHand = performance.now()
     }
-    const scrolled = () => performance.now() - byHand < HAND_MS && onClose(false)
+    const scrolled = () => performance.now() - byHand < HAND_MS && shut()
     document.addEventListener('wheel', hand, { capture: true, passive: true })
     document.addEventListener('touchmove', hand, { capture: true, passive: true })
     document.addEventListener('scroll', scrolled, true)
     return () => {
-      document.removeEventListener('pointerdown', away, true)
-      window.removeEventListener('blur', left)
+      window.removeEventListener('blur', shut)
       document.removeEventListener('wheel', hand, true)
       document.removeEventListener('touchmove', hand, true)
       document.removeEventListener('scroll', scrolled, true)
     }
-  }, [onClose])
-  const keys = (e: KeyboardEvent) => {
-    const all = [...(box.current?.querySelectorAll<HTMLElement>('button') ?? [])]
-    const n = all.indexOf(document.activeElement as HTMLElement)
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault()
-      all[(n + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus()
-    } else if (e.key === 'Home' || e.key === 'End') {
-      e.preventDefault()
-      all[e.key === 'Home' ? 0 : all.length - 1]?.focus()
-    } else if (e.key === 'Escape' || e.key === 'Tab') {
-      e.preventDefault()
-      e.stopPropagation()
-      onClose(false)
-    }
-  }
+  }, [shut])
   return (
-    <div className="menu-pop" role="menu" aria-label={label} ref={box} onKeyDown={keys}>
+    <div className="menu-pop" role="menu" aria-label={label} ref={box}>
       {rows.map((r) => {
         const choose = () => {
-          onClose(true)
+          shut()
           r.run()
         }
         return choice ? (

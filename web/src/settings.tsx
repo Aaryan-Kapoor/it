@@ -24,6 +24,7 @@ import {
   NOT_YET_REVOKED,
   navigate,
   noteErased,
+  opensChosen,
   refusal,
   renaming as refusedAs,
   serverNow,
@@ -151,6 +152,7 @@ function DisplayItem({
           <input
             // biome-ignore lint/a11y/noAutofocus: opened by the person a moment ago
             autoFocus
+            ref={opensChosen}
             aria-label="Display name"
             placeholder="Kitchen TV"
             maxLength={60}

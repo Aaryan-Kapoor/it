@@ -140,6 +140,28 @@ test('putting one away leaves the keyboard on the next one, and putting the last
   expect(document.activeElement).toBe(host.querySelector('.notif-panel'))
 })
 
+test('a press anywhere else closes the tray, and so does one in the page under it, which has the keyboard from then on', async () => {
+  await drawn()
+  const page = document.body.appendChild(document.createElement('iframe'))
+  try {
+    await act(async () => bell().click())
+    await act(async () => void host.querySelector('.notif-head')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })))
+    expect(host.querySelector('.notif-panel')).not.toBeNull()
+    await act(async () => void document.body.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true })))
+    expect(host.querySelector('.notif-panel')).toBeNull()
+    await act(async () => bell().click())
+    await act(async () => {
+      page.focus()
+      window.dispatchEvent(new Event('blur'))
+      await new Promise((r) => setTimeout(r, 5))
+    })
+    expect(host.querySelector('.notif-panel')).toBeNull()
+    expect(document.activeElement).toBe(page)
+  } finally {
+    page.remove()
+  }
+})
+
 test('on a phone the dimmed screen round the tray closes it, and takes the tap, which goes to nothing under it', async () => {
   await drawn()
   await act(async () => bell().click())
