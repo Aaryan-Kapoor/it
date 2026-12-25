@@ -661,6 +661,8 @@ export const forArtifact = query({
       // What the person typed above the page, by the id their browser sent it under: a tab that was
       // loaded again since, or did not send it itself, finds by it what became of what it says was sent
       ...(x.name === MESSAGE ? { typedAs: x.clientActionId } : {}),
+      // Which call it answered: a tab in which that call was being answered as well does not say of it that theirs was sent
+      ...(x.call ? { answersCall: x.call.id } : {}),
       // What a click carried is for the agent; the site only needs to show where it got to
       ...(c.kind === 'machine' ? { payload: x.payload } : {}),
     }))

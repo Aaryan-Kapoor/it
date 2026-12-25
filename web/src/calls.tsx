@@ -13,22 +13,25 @@
 // call is. An answer says Sent for most of a second and brings the next call, and the keys stay in
 // the window as it does; one sent while It cannot be reached says so until It is. Later puts a call at the back of the queue, in this browser alone.
 // Put away ends a call unanswered, for every browser, and its agent is told: it says so as Sent does.
+// One that ended elsewhere with words of the person's in it stays long enough to say so, with those words to copy.
 // Nothing behind the window is dimmed, and Escape closes it with every call still counted.
 import { TAKES } from '@it/protocol'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { IconX } from './brand'
+import { copy, IconX } from './brand'
 import {
   ANSWER_SENDING,
   beingEnded,
   CALL_OVER,
   CALL_WAITS,
   CallFrame,
+  endedElsewhere,
   NOT_SENT,
   onItsWay,
   PUT_AWAY_SAYS,
   PUT_AWAY_TITLE,
   PUT_AWAY_WAITS,
   sayOver,
+  sayOverIfTyped,
   useEndedHere,
   useGiven,
   usePutAway,
@@ -56,7 +59,7 @@ import { Glyph } from './glyphs'
 import { composing, DIALOG_OR_MENU, openInSight, stillTyping } from './keys'
 import { api, navigate, useBackendTakes, whenLetGo } from './lib'
 import { type Look, lookOf, morph } from './morph'
-import { useHeld, useTimeToGo } from './notifications'
+import { COPY_TYPED, useHeld, useTimeToGo } from './notifications'
 import { Quietly, useKept } from './quietly'
 import { useSession } from './session'
 import { theirs } from './theirs'
@@ -118,6 +121,14 @@ export function useQueue(on = true): { queue: OpenCall[]; known: boolean; later:
   const [kept, put] = useLater()
   const queue = useMemo(() => queued(open ?? [], kept), [open, kept])
   const off = useCallback((id: string) => put(id, open ?? []), [put, open])
+  // One the person typed in, and left for another or closed the window on, may end from elsewhere: it is
+  // said over the screen. The window says it itself of the one in view, and has said it before this is asked
+  const had = useRef(open)
+  useEffect(() => {
+    if (!open) return
+    for (const c of had.current ?? []) if (!open.some((o) => o.id === c.id)) sayOverIfTyped(c.id)
+    had.current = open
+  }, [open])
   return { queue, known: open !== undefined || !takes, later: kept, putOff: off }
 }
 
@@ -162,6 +173,35 @@ function AsksToOpen({ words, onOpen, onGone }: { words: string; onOpen: () => vo
   )
 }
 
+/**
+ * That a call in view ended from elsewhere before the person's answer to it was taken: there for as
+ * long as it takes to read, with what they had typed in it to copy where they had typed anything, and
+ * held then as a notice is. That it was copied is said on the button, since a notice waits behind the window.
+ */
+function CallOver({ typed, may, onGone }: { typed: string; may: boolean; onGone: () => void }) {
+  const { held, on } = useHeld()
+  const [copied, setCopied] = useState<boolean | null>(null)
+  useTimeToGo(typed ? FAULT_MS : OVER_MS, held, onGone)
+  // Copied, there is nothing left to stay for, wherever the pointer and the keys are
+  useEffect(() => {
+    if (!copied) return
+    const then = setTimeout(onGone, SENT_MS)
+    return () => clearTimeout(then)
+  }, [copied, onGone])
+  return (
+    <>
+      <span className="cw-wait" data-tone="bad" data-over={typed ? '' : undefined} title={CALL_OVER} {...on}>
+        {CALL_OVER}
+      </span>
+      {typed && (
+        <button type="button" className="cw-later cw-again" onClick={() => may && !copied && void copy(typed).then(setCopied)} {...on}>
+          <span role="status">{copied === null ? COPY_TYPED : copied ? 'Copied' : 'Copy failed'}</span>
+        </button>
+      )}
+    </>
+  )
+}
+
 // ── The window ──────────────────────────────────────────────────────────────────────────────────
 
 /** The height of the browser's window, kept as it changes. */
@@ -202,6 +242,8 @@ export function CallWindow({
   const [sentAway, setSentAway] = useState(false)
   /** Or its having ended from elsewhere before the person's answer to it was taken. */
   const [notSent, setNotSent] = useState(false)
+  /** And what they had typed in it. */
+  const [overTyped, setOverTyped] = useState('')
   const [heights, setHeights] = useState<Record<string, number>>({})
   const tell = useCallback((id: string, tall: number) => setHeights((was) => (was[id] === tall ? was : { ...was, [id]: tall })), [])
   /** How tall what is said in the place of each small page that has not come is, which the window has room for until it does, and no longer. */
@@ -273,10 +315,11 @@ export function CallWindow({
 
   // The call in view ended from elsewhere, its agent having taken it back or another browser having
   // answered it: the next takes its place, at the same height, or the window closes. Where the person
-  // was at its small page, the head says first that their answer was not sent
+  // was at its small page, or had typed in it, the head says first that their answer was not sent
   const wasOver = useCallback((c: OpenCall) => {
     // The person has gone on to another: it is said over the screen, once the window is closed
-    if (now.current.at !== c.id) return sayOver()
+    if (now.current.at !== c.id) return sayOver(c.id)
+    setOverTyped(endedElsewhere(c.id))
     setNotSent(true)
     setSent(c)
   }, [])
@@ -293,27 +336,27 @@ export function CallWindow({
     else close()
   }, [sent, view, under, kept, away.away, wasOver, queue, later, close])
 
-  // Answered: the head says so for most of a second, and then the next call takes its place. That an
-  // answer was not sent is there for as long as it takes to read
-  useEffect(() => {
+  /** Goes on from the call that was answered, put away or over, to the next. */
+  const goOn = useCallback(() => {
     if (!sent) return
-    const then = setTimeout(
-      () => {
-        const next = nextUp(now.current.queue, now.current.later, sent)
-        // What is typed in its small page is none of the next one's
-        if (notSent) stillTyping()
-        setSent(null)
-        setSentAway(false)
-        setNotSent(false)
-        // The person has gone on to another meanwhile, and stays there
-        if (now.current.at !== sent.id) return
-        if (next) setAt(next.id)
-        else close()
-      },
-      notSent ? OVER_MS : SENT_MS,
-    )
-    return () => clearTimeout(then)
+    const next = nextUp(now.current.queue, now.current.later, sent)
+    // What is typed in its small page is none of the next one's
+    if (notSent) stillTyping()
+    setSent(null)
+    setSentAway(false)
+    setNotSent(false)
+    // The person has gone on to another meanwhile, and stays there
+    if (now.current.at !== sent.id) return
+    if (next) setAt(next.id)
+    else close()
   }, [sent, notSent, close])
+  // Answered: the head says so for most of a second, and then the next call takes its place. That an
+  // answer was not sent is there for as long as it takes to read (CallOver)
+  useEffect(() => {
+    if (!sent || notSent) return
+    const then = setTimeout(goOn, SENT_MS)
+    return () => clearTimeout(then)
+  }, [sent, notSent, goOn])
 
   // An answer that is taken from its being sent again, or once the window was opened again on its call
   useEffect(() => {
@@ -414,11 +457,7 @@ export function CallWindow({
         <button type="button" className="cw-name" title={shown.name} onClick={() => open(shown)}>
           <span dir="auto">{shown.name}</span>
         </button>
-        {answered && notSent && (
-          <span className="cw-wait" data-tone="bad" title={CALL_OVER}>
-            {CALL_OVER}
-          </span>
-        )}
+        {answered && notSent && <CallOver key={shown.id} typed={overTyped} may={!fresh} onGone={goOn} />}
         {answered && !notSent && (
           <span className="cw-sent">
             <Glyph name="check" size={13} />

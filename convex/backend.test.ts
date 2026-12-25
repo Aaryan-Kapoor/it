@@ -978,6 +978,9 @@ describe('what a paired screen may do, and what it may not', () => {
     // Put away on one, or answered, it is new on none
     await alice.browser.mutation(api.notifications.seen, { ...laptop, ids: [stays.id] })
     await alice.browser.mutation(api.notifications.answer, { id: asks.id, action: 'yes', displayKey: laptop.key })
+    // Answered otherwise from the other, which was out of reach meanwhile: told which answer stands
+    const { stands, actionId } = (await s.mutation(api.notifications.answer, { id: asks.id, action: 'no', displayKey: key })) as Record<string, unknown>
+    expect([actionId, stands]).toEqual([null, { action: 'yes', label: 'Yes' }])
     const done = { 'Dinner is at eight': true, 'Bring a coat': true, 'Ship it?': true }
     expect(await trays()).toEqual([done, done])
   })

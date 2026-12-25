@@ -93,7 +93,7 @@ const ADVANCE_TRIES = 3
 const HELD_BEHIND_MOST = 1000
 const ADVANCE_WAIT_MS = 5000
 /** The most a document may hand to the one that takes its place, written out. */
-const CARRIED_MOST = 512 * 1024
+export const CARRIED_MOST = 512 * 1024
 const REMOUNT_EVERY_MS = 10_000
 /** A page that asks for more than this is told to slow down, without the backend hearing of it. */
 const BURST = 20
@@ -300,11 +300,11 @@ export function openFromCard(convex: ReturnType<typeof useConvex>, artifactId: I
  * browser lets go of what it keeps for the person.
  */
 const kept = new Map<string, string>()
-const KEPT_MOST = 16
+export const KEPT_MOST = 16
 whenLetGo(() => kept.clear())
 const keptKey = (user: string, artifactId: string) => `${user} ${artifactId}`
 /** The words typed in a page's fields, of what its document said it carries: those of each field by themselves. */
-function typedWords(carry: string | null | undefined): string[] {
+export function typedWords(carry: string | null | undefined): string[] {
   if (!carry) return []
   try {
     const fields = (JSON.parse(carry) as { typed?: { fields?: unknown } } | null)?.typed?.fields

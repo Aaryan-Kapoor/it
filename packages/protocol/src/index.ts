@@ -1337,7 +1337,7 @@ const unseenIn = (text: string): boolean => [...text].some((c) => c.charCodeAt(0
  * written. One call is open for a page at a time: another takes its place, `it attention --off`
  * takes it back, a stop ends it, and so does the first action its small page sends, which reaches
  * the agent as an action of that page, marked as the call's answer. A call with no small page is
- * its sentence alone, and ends when the person opens its page.
+ * its sentence alone, and ends once the person has seen it with its page open.
  *
  * The small page is kept as one file, `ATTENTION.file`, in a folder of its own beside its page's
  * versions, and is served as a page is: by the content service, from the pages' port, as a
@@ -1366,7 +1366,7 @@ export interface AttentionCall {
   sentence: string
   /** Since when it has been open. */
   at: number
-  /** Whether it carries a small page, to be shown in a frame. One that carries none is its sentence alone, and ends when the person opens its page. */
+  /** Whether it carries a small page, to be shown in a frame. One that carries none is its sentence alone, and ends once the person has seen it with its page open. */
   framed: boolean
 }
 /**
@@ -2360,7 +2360,8 @@ export type PageToSite =
   | { type: 'it:carry'; requestId: string; carry: unknown }
   /**
    * The same, unasked, as the person types or chooses something there, and as that no longer
-   * stands, for the site to keep in its tab for them to copy where the page is deleted. A document
+   * stands, for the site to keep in its tab for them to copy where the page is deleted, or, of the
+   * small page of a call, where the call ends. A document
    * that is given what another carried says it too, before it says that it has settled, and the
    * site offers them what of theirs it has no field for.
    * `still` says that the person has not just typed. A site from before it was said lets it go by,

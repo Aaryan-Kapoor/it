@@ -335,6 +335,14 @@ export function dropOld(): void {
   void tidyBytes()
 }
 
+/** The answer to a notification that stands, where it had one already: its action, and the words on its button. Nothing where an older backend does not say which that is. */
+export type Stands = { action: string; label: string } | undefined
+let otherStands: (stands: Stands) => void = () => {}
+/** Sets what is told that an answer given here was not taken, another having been given first, or that it may not have been. It may be long after it was given, and in another tab. */
+export const whenOtherStands = (told: (stands: Stands) => void): void => {
+  otherStands = told
+}
+
 /**
  * Sends one kept click. `waiting` says whether to wait out trouble on the way to It, such as no
  * connection, for as long as it says so: a click is waited for in that way while its page is
@@ -347,14 +355,20 @@ async function send(convex: ConvexReactClient, e: Entry, key: string, waiting: (
   const began = thisPairing()
   const mine = () => stillPairedFor(e.user, began)
   if (!mine()) throw new Error('This browser’s pairing has ended.')
-  if (e.operation?.kind === 'answer')
-    return convex.mutation(api.notifications.answer, {
-      id: e.operation.id as Id<'notifications'>,
-      action: e.operation.action,
-      displayKey: e.operation.display,
+  if (e.operation?.kind === 'answer') {
+    const { id, action, display } = e.operation
+    const said = await convex.mutation(api.notifications.answer, {
+      id: id as Id<'notifications'>,
+      action,
+      displayKey: display,
       ...(e.session ? { expectedSession: e.session } : {}),
       ...madeOf(e),
     })
+    const stands = (said as { stands?: Stands | null } | null)?.stands ?? undefined
+    // Taken now, or the very answer that stands: there is nothing to say of it
+    if (mine() && said?.actionId === null && stands?.action !== action) otherStands(stands)
+    return said
+  }
   // A legacy entry is never given a fresh deadline. The backend can confirm its old receipt,
   // but cannot safely treat an unknown old identity as a new click.
   if (e.format === 2 && e.replayUntil === undefined) {

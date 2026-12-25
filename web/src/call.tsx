@@ -9,11 +9,12 @@
 // after another, it also takes from the small page that an arrow or Escape was pressed in it and
 // left alone, while the keyboard is in its frame, and does with the key what it does with its
 // own. A mail, phone or messages link in it, and an address its script asks for, is opened as one in
-// a page is, and what its script failed with is said to the person. Nothing else is taken from it: it
+// a page is, and what its script failed with is said to the person. What the person typed in it is
+// kept in this tab, for them to copy where the call goes with it. Nothing else is taken from it: it
 // keeps nothing, opens no device and hosts no player.
 //
-// A call with no small page is its sentence alone, and ends when the person opens its page in a
-// browser of their own (`useSeen`).
+// A call with no small page is its sentence alone, and ends once the person has had it in front of
+// them, with its page open in a browser of their own that they are at (`useSeen`).
 import {
   type AttentionCall,
   CALL_FRAME,
@@ -38,11 +39,26 @@ import { handsOn } from './asked'
 import { actedIn, attendance, frameSays } from './attended'
 import { askTwice, unlessAnswered } from './backend'
 import { stillTyping } from './keys'
-import { ago, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow, whenLetGo } from './lib'
-import { type AskToOpen, didNotLoad, faultOf, NotShown, Opening, openAsked, READY_MS, SLOW_MS, useTriedAgain, whyNotShown } from './mount'
-import { say } from './notifications'
+import { ago, api, backendNow, displayKey, note, onClockLearned, refusal, useBackendTakes, useNow, whenLetGo } from './lib'
+import {
+  type AskToOpen,
+  CARRIED_MOST,
+  didNotLoad,
+  faultOf,
+  KEPT_MOST,
+  NotShown,
+  Opening,
+  openAsked,
+  READY_MS,
+  SLOW_MS,
+  typedWords,
+  useTriedAgain,
+  whyNotShown,
+} from './mount'
+import { say, sayWithWords } from './notifications'
 import { onWay, useOnWay } from './onway'
 import { thisSession } from './outbox'
+import { onUsed, usedSince } from './presence'
 import { theirs } from './theirs'
 
 export type Call = AttentionCall
@@ -58,6 +74,23 @@ export const CALL_CLOSED = 'That call is no longer open.'
 export const CALL_WAITS = 'Can’t reach It. Sent when It is back. Keep this tab open'
 /** What is said where a call ended from elsewhere before the person's own answer to it was taken: what the bar then says was sent is another's. */
 export const CALL_OVER = 'Your answer was not sent: the call was answered, put away or taken back elsewhere first.'
+/**
+ * What the person typed in the small page of each call, by the call's id, as its document last said
+ * it stands there (`it:carry`), in this tab alone: the last few calls only, and none of it once the
+ * browser lets go of what it keeps for the person. It is never put into a small page.
+ */
+const typedIn = new Map<string, string>()
+whenLetGo(() => typedIn.clear())
+/**
+ * The words typed in the small page of a call, one field to a paragraph, and nothing where there are
+ * none. They are taken from what is kept, where the call goes from the screen with them in it, so that
+ * they are offered to be copied once and no more.
+ */
+export function takeTypedInCall(id: string): string {
+  const carry = typedIn.get(id)
+  typedIn.delete(id)
+  return carry === undefined ? '' : typedWords(carry).join('\n\n')
+}
 /** The calls the person answered or put away in this tab, each with whether It has taken that. */
 const endedHere = onWay<boolean>()
 /** Those calls, as whatever counts or shows calls goes by them: one of them needs the person no more, though it is open until It has taken what they did. */
@@ -68,9 +101,13 @@ const awayHere = onWay<boolean>()
 export const beingEnded = (id: string): boolean => endedHere.get(id) === false
 /**
  * Whether a call that is open no more has gone from under the person, who did not end it and has the
- * keyboard in its small page. Asked as the view is drawn anew, while its frame is still there.
+ * keyboard in its small page, or words of theirs in it, wherever the keyboard is. Asked as the view is
+ * drawn anew, while its frame is still there.
  */
-export const wentFromUnder = (id: string): boolean => !endedHere.has(id) && document.activeElement?.closest('.call-frame') != null
+export const wentFromUnder = (id: string): boolean => !endedHere.has(id) && (document.activeElement?.closest('.call-frame') != null || typedIn.has(id))
+/** The calls that ended from elsewhere before the person's own answer was taken, or with words of theirs in the small page: what is on its way to the agent since is another's answer. */
+const overHere = onWay<true>()
+export const useOverHere = (): ReadonlyMap<string, true> => useOnWay(overHere)
 /**
  * What became of the answer the person gave a call: on its way, waiting for It, taken, or refused,
  * with why and, where the same answer can be sent again, what sends it. It is this tab's and not the
@@ -261,7 +298,7 @@ export function CallFrame({
   onHeight,
   onWord,
   onKey,
-  onOver = sayOver,
+  onOver = () => sayOver(call.id),
   onFault = (words) => say(words, 'error'),
   onAsksToOpen,
 }: {
@@ -481,6 +518,7 @@ export function CallFrame({
           ({ actionId }) => {
             done()
             endedHere.set(call.id, true)
+            typedIn.delete(call.id)
             tells({ is: 'sent' })
             if (live) answered.current?.()
             if (left && !heads.has(call.id)) say(ANSWER_SENT)
@@ -493,8 +531,8 @@ export function CallFrame({
             endedHere.delete(call.id)
             if (closed) {
               tells(null)
-              // Said whether or not the call is still in view, where a person answered it: it goes as It says that it is over
-              if (theirs) (live ? over.current : sayOver)()
+              // Said whether or not the call is still in view, where a person answered it or had typed in it: it goes as It says that it is over
+              if (theirs || typedIn.has(call.id)) (live ? over.current : () => sayOver(call.id))()
               return { ok: false as const, error: CALL_CLOSED }
             }
             // It is there to be sent again, as it was given, for as long as the tab is open
@@ -545,7 +583,7 @@ export function CallFrame({
       const told = (message: SiteToPage) => mine.postMessage(message)
       tell = told
       mine.onmessage = (m) => {
-        const asked = m.data as (Asked & { height?: unknown; key?: unknown; message?: unknown }) | null
+        const asked = m.data as (Asked & { height?: unknown; key?: unknown; message?: unknown; carry?: unknown }) | null
         if (asked?.type === 'it:height') {
           const tall = frameHeight(asked.height)
           if (tall === null || tall === tallNow || !follows) return
@@ -578,6 +616,20 @@ export function CallFrame({
           const wait = Math.min(lapsedAt.current + AFRESH_EVERY_MS - Date.now(), AFRESH_EVERY_MS)
           if (wait < 0) afresh()
           else later ??= setTimeout(afresh, wait)
+          return
+        }
+        if (asked?.type === 'it:carry') {
+          // Of one the person cannot see, only that what they typed while they could is otherwise now
+          if (hushed.current && !typedIn.has(call.id)) return
+          let carry: string
+          try {
+            carry = jsonText(asked.carry ?? null, CARRIED_MOST)
+          } catch {
+            return
+          }
+          typedIn.delete(call.id)
+          if (typedWords(carry).length) typedIn.set(call.id, carry)
+          for (const old of typedIn.keys()) if (typedIn.size > KEPT_MOST) typedIn.delete(old)
           return
         }
         if (asked?.type === 'it:fault') {
@@ -666,8 +718,17 @@ export function CallFrame({
   )
 }
 
-/** Says over the screen that the person's answer to a call was not taken. */
-export const sayOver = (): void => say(CALL_OVER, 'error')
+/** Takes note that a call ended from elsewhere before the person's answer to it was taken, and gives what they had typed in it, to be offered with the word that says so. */
+export function endedElsewhere(id: string): string {
+  overHere.set(id, true)
+  return takeTypedInCall(id)
+}
+/** Says that over the screen, with what they had typed in it to copy, where they had typed anything. */
+export const sayOver = (id: string): void => sayWithWords(CALL_OVER, endedElsewhere(id), 'error')
+/** Says it of a call that was not in view as it ended, where words of theirs went with it. */
+export const sayOverIfTyped = (id: string): void => {
+  if (!endedHere.has(id) && typedIn.has(id)) sayOver(id)
+}
 
 /** What a screen that is not the person's own browser is told of a call it shows and cannot answer. */
 export const ANSWERED_ELSEWHERE = 'This screen shows the question. A browser paired as yours answers it.'
@@ -711,6 +772,7 @@ export function usePutAway(
     // Gone already is what was asked: anything else leaves it open, and in view
     if (!why || (why as { closed?: boolean }).closed) {
       endedHere.set(call.id, true)
+      typedIn.delete(call.id)
       return true
     }
     endedHere.delete(call.id)
@@ -868,48 +930,95 @@ export function CallCard({
   )
 }
 
+/** How long a sentence is in front of somebody before it counts as seen: as long as it takes to notice it. One passed on the way to something else was not. */
+export const SEEN_MS = 1500
 /**
- * A call that is its sentence alone ends when the person opens its page: this tells It so, once
- * for each such call, from the owner's own browser, while the tab is showing. The sentence it
- * ended is kept here for as long as the view is open, so that the person who came for it can
- * still read it, until they put it away or another call takes its place.
+ * A call that is its sentence alone ends once the person has seen it with its page open: this tells
+ * It so, once for each such call, from the owner's own browser. A tab that is showing is not a person
+ * looking at it. So the sentence has to have been in sight for `SEEN_MS` in a tab that somebody has
+ * been at since the call was made: that they opened the view for it, or used the tab since. Until then
+ * it stands there, on a display that nobody is at for as long as nobody comes, and the call is open
+ * everywhere. Somebody who only reads, and touches nothing, cannot be told from nobody: it ends with
+ * the next thing they do.
+ *
+ * The sentence is kept here for as long as the view is open, so that the person who came for it can
+ * still read it, until they put it away or another call takes its place. One that ended before it was
+ * seen here, taken back by its agent or seen on another screen, goes.
  */
 export function useSeen(call: Call | null | undefined, owner: boolean): { kept: Call | null; putAway: () => void } {
   const seen = useMutation(api.attention.seen)
-  // One that ended from elsewhere while the person was at its small page took with it what they had
-  // begun there, and the bar goes on to say that the other's answer was sent: this one was not
+  // One that ended from elsewhere while the person was at its small page, or had typed in it, took with
+  // it what they had begun there, and the bar goes on to say what becomes of the other's answer: this
+  // one was not sent
   const had = useRef(call)
   const under = call !== undefined && had.current != null && had.current.id !== call?.id && wentFromUnder(had.current.id)
   useLayoutEffect(() => {
+    const was = had.current
     if (call !== undefined) had.current = call
-    if (!under) return
+    if (!under || !was) return
     stillTyping()
-    sayOver()
+    sayOver(was.id)
   }, [call, under])
   const [kept, setKept] = useState<Call | null>(null)
+  /** The call It was last told was seen here. */
   const told = useRef('')
+  const plain = call && !call.framed && owner ? call : null
+  const now = useRef({ call, plain, seen })
+  now.current = { call, plain, seen }
+  const tell = useCallback(() => {
+    const { plain: c, seen } = now.current
+    // Not of one the person has just put away, which is told its agent as that
+    if (!c || told.current === c.id || endedHere.has(c.id)) return
+    told.current = c.id
+    seen({ call: c.id, expectedSession: thisSession() }).catch(() => {
+      // Not told: it is told again once the person has been at it for as long again
+      if (told.current === c.id) told.current = ''
+    })
+  }, [])
+  const known = call === undefined ? undefined : (call?.id ?? null)
   useEffect(() => {
-    if (!call) return
+    if (known === undefined) return
     // A call with a small page takes the place of a sentence that was kept
-    if (call.framed) return setKept(null)
-    if (!owner || told.current === call.id) return
-    const tell = () => {
-      if (document.visibilityState !== 'visible' || told.current === call.id) return
-      told.current = call.id
-      setKept(call)
-      seen({ call: call.id, expectedSession: thisSession() }).catch(() => {
-        // Not told: it is told again when the view is next shown
-        told.current = ''
-      })
+    if (known !== null) return setKept(now.current.plain)
+    setKept((was) => (was && told.current === was.id && !awayHere.has(was.id) ? was : null))
+  }, [known])
+  const id = plain?.id
+  const at = plain?.at ?? 0
+  useEffect(() => {
+    if (!id) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const look = () => {
+      if (document.visibilityState !== 'visible') {
+        clearTimeout(timer)
+        timer = undefined
+        return
+      }
+      if (timer !== undefined || told.current === id || !usedSince(at)) return
+      timer = setTimeout(() => {
+        timer = undefined
+        tell()
+      }, SEEN_MS)
     }
-    tell()
-    document.addEventListener('visibilitychange', tell)
-    return () => document.removeEventListener('visibilitychange', tell)
-  }, [call, owner, seen])
-  return { kept, putAway: () => setKept(null) }
+    look()
+    const stops = [onUsed(look), onClockLearned(look)]
+    document.addEventListener('visibilitychange', look)
+    return () => {
+      clearTimeout(timer)
+      for (const stop of stops) stop()
+      document.removeEventListener('visibilitychange', look)
+    }
+  }, [id, at, tell])
+  return {
+    kept,
+    putAway: () => {
+      // Put away by hand while It still has it open: it was seen, whatever else is known
+      tell()
+      setKept(null)
+    },
+  }
 }
 
-/** A call that was its sentence alone, which ended when the person opened this view: its sentence, in sight until it is put away. It was said aloud as the call came, and is not said again as it is kept. */
+/** A call that was its sentence alone, which ended once the person had seen it in this view: its sentence, in sight until it is put away. It was said aloud as the call came, and is not said again as it is kept. */
 export function SeenCall({ call, onPutAway, className, next }: { call: Call; onPutAway: () => void; className?: string; next?: GoesOn }) {
   const box = useRef<HTMLParagraphElement>(null)
   useGoesOn(box, next)

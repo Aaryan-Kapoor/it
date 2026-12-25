@@ -625,6 +625,46 @@ describe('a call that ends from elsewhere', () => {
     }
   })
 
+  const typed = (now: string) => ({ type: 'it:carry', carry: { typed: { fields: [{ name: '#f', at: null, was: '', now, text: true }] } } })
+  /** What copies the person's words, in the head of the window. */
+  const copies = () => win()?.querySelector<HTMLButtonElement>('.cw-again') ?? null
+
+  test('with words of the person’s in it stays for the head to say so, wherever the keyboard is, with those words to copy, and goes once they are', async () => {
+    const { CALL_OVER } = await import('./call')
+    const { SENT_MS } = await import('./calls')
+    const written: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void written.push(t) }, configurable: true })
+    await drawn()
+    await opened()
+    await send(await tall('a', 180), typed('Only the ones from 2019'))
+    expect(document.activeElement).toBe(win())
+    await nowOpen(THREE().filter((c) => c.id !== 'a'))
+    expect([name(), win()!.querySelector('.cw-wait')!.textContent, copies()?.textContent]).toEqual(['Page a', CALL_OVER, 'Copy what you typed'])
+    await arrived(() => !win()!.hasAttribute('data-fresh'))
+    await act(async () => copies()!.click())
+    expect([written, copies()?.textContent]).toEqual([['Only the ones from 2019'], 'Copied'])
+    await after(SENT_MS + 50)
+    expect([name(), copies()]).toEqual(['Page b', null])
+  })
+
+  test('while another is in view, or once the window is closed, is said over the screen where the person had typed in it, and not where they had not', async () => {
+    const { CALL_OVER } = await import('./call')
+    const over = vi.spyOn(await import('./notifications'), 'sayWithWords').mockImplementation(() => {})
+    await drawn()
+    await opened()
+    await send(await tall('a', 180), typed('Only the ones from 2019'))
+    await act(async () => arrows()[1]!.click())
+    await send(await tall('b', 180), typed('The second one'))
+    await nowOpen(THREE().filter((c) => c.id !== 'a'))
+    expect([name(), over.mock.calls]).toEqual(['Page b', [[CALL_OVER, 'Only the ones from 2019', 'error']]])
+    await act(async () => void win()!.querySelector<HTMLButtonElement>('.cw-close')!.click())
+    await arrived(() => win() === null)
+    await nowOpen(THREE().filter((c) => c.id === 'c'))
+    await nowOpen([])
+    expect(over.mock.calls.slice(1)).toEqual([[CALL_OVER, 'The second one', 'error']])
+    vi.restoreAllMocks()
+  })
+
   test('answered here while It could not be reached, waits for word of that answer, and says that it was not sent where another screen’s was taken first', async () => {
     const { CALL_OVER, CALL_WAITS } = await import('./call')
     await drawn()

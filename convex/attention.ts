@@ -20,7 +20,7 @@
 // What the small page sends with `It.action` is recorded as an action of the call's page
 // (`answer`), marked with the call it answers, and reaches the agent by the delivery every
 // action takes. The first one ends the call. A call with no small page is its sentence alone, and
-// ends when the person opens its page (`seen`).
+// ends once the person has seen it with its page open (`seen`).
 //
 // A machine makes a call and takes it back, and only for a workspace begun on that machine or a
 // page whose conversation is on it. Any paired browser may be shown the call of a page, and
@@ -537,8 +537,8 @@ export const putAway = mutation({
 })
 
 /**
- * The person opened the page of a call that is its sentence alone, in a browser of their own:
- * the call ends. One that carries a small page ends only by its answer, and is left as it is.
+ * The person has seen a call that is its sentence alone with its page open, in a browser of their
+ * own that they were at, which that browser judges (`useSeen` in call.tsx): the call ends. One that carries a small page ends only by its answer, and is left as it is.
  */
 export const seen = mutation({
   args: { call: v.string(), expectedSession: v.optional(v.string()) },

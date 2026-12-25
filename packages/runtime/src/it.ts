@@ -482,10 +482,11 @@ addEventListener('keydown', (e) => {
 
 // What the person types and chooses is told to the site at once, unasked, and again as it stands
 // no longer (typed.ts). The site keeps the last of it in its tab, for the person to copy where the
-// page is deleted under them: by then this document is gone, and cannot be asked. Not in the small
-// page of a call, which is shown afresh for each call.
+// page is deleted under them: by then this document is gone, and cannot be asked. So is the small
+// page of a call as the call ends, on whichever screen that was. A site from before it took this of a
+// call lets it go by.
 const typed = followTyped(window, (stands, typing) => {
-  if (!port || framesCall) return
+  if (!port) return
   try {
     post(port, { type: 'it:carry', carry: { typed: stands }, ...(typing ? {} : { still: true }) })
   } catch {}

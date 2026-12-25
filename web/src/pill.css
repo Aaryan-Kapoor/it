@@ -1794,6 +1794,14 @@
   .cw-head > .cw-wait[data-tone="bad"] {
     flex-basis: calc(100% - 136px);
   }
+  /* What copies the person's words is longer than Send again: it is beside why their answer was not sent, and on the smallest phones, where that would be cut off, in a row of its own under it */
+  .cw-head > .cw-wait[data-over] {
+    flex-basis: max(180px, calc(100% - 156px));
+  }
+  .cw-head:has(> .cw-close):has(> .cw-wait[data-over]) {
+    height: auto;
+    min-height: 98px;
+  }
   .cw-head:has(> .cw-close):has(> .cw-wait) > .cw-name {
     display: block;
   }

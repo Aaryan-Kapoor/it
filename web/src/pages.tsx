@@ -37,7 +37,7 @@ import {
   Mark,
   PagesHeading,
 } from './brand'
-import { ANSWERED_ELSEWHERE, ANSWERED_UNLOCKED, type Call, CallCard, SeenCall, useEndedHere, useSeen, useStill } from './call'
+import { ANSWERED_ELSEWHERE, ANSWERED_UNLOCKED, type Call, CallCard, SeenCall, takeTypedInCall, useEndedHere, useOverHere, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { type Asked, useAsk } from './dialog'
 import { barEdge, noticesEdge } from './edges'
@@ -546,6 +546,8 @@ interface Shown {
   tour?: string | null
   /** The name of the workspace that showed it, where one did: the person has seen no other. */
   workspace?: string
+  /** The call that is open for it, by its id, whose small page the person may have typed in. */
+  call?: string
 }
 /** That a page was deleted, by its name. */
 export const deletedSaid = (title: string): string => `“${theirs(title)}” was deleted.`
@@ -559,11 +561,11 @@ export function dropGoneDrafts(user: string, pages: readonly { id: string }[]): 
 }
 /**
  * A page that was on this screen was deleted while it was: said in a word as the screen goes
- * back to the pages, with what the person had typed in it and to its agent, to copy, where they
- * had typed anything. What they had sent its agent and It has not taken is among that, since it
- * is sent to nobody now. Not of a page of the tour, which goes because the person is done with it:
- * that it was deleted would be the first thing It says to someone who has just met it. Only words of
- * theirs in it are worth a notice then.
+ * back to the pages, with what the person had typed in it, in the small page of its call and to its
+ * agent, to copy, where they had typed anything. What they had sent its agent and It has not taken is
+ * among that, since it is sent to nobody now. Not of a page of the tour, which goes because the
+ * person is done with it: that it was deleted would be the first thing It says to someone who has
+ * just met it. Only words of theirs in it are worth a notice then.
  */
 export function sayDeleted(slug: string): void {
   const was = wasShown.get(slug)
@@ -573,16 +575,17 @@ export function sayDeleted(slug: string): void {
   const unsent = pendingMessages(was.user, was.id)
   // What could not be sent is among it, also where it was kept beside the box. Put back in the box to be mended, it is there twice, and is offered once
   const { text, failed } = draftOf(key)
-  const typed = [...new Set([typedIn(was.user, was.id), ...unsent.map((m) => m.text), failed?.text.trim(), text.trim()])].filter(Boolean).join('\n\n')
+  const inCall = was.call === undefined ? '' : takeTypedInCall(was.call)
+  const typed = [...new Set([typedIn(was.user, was.id), inCall, ...unsent.map((m) => m.text), failed?.text.trim(), text.trim()])].filter(Boolean).join('\n\n')
   for (const m of unsent) dismissMessage(was.user, was.id, m.id)
   dropDrafts((k) => k === key)
   if (takenAway.has(was.id) || (was.tour && !typed)) return
   sayWithWords(was.workspace ? `The page of ${deletedSaid(was.workspace)}` : deletedSaid(was.title), typed)
 }
-/** Another page was brought up here over one that the person had typed in, whose fields are empty when they come back to it: what they typed is there to copy. */
+/** Another page was brought up here over one that the person had typed in, or in the small page of its call, whose fields are empty when they come back to it: what they typed is there to copy. */
 export function sayBroughtOver(slug: string): void {
   const was = wasShown.get(slug)
-  const typed = was ? takeTyped(was.user, was.id) : ''
+  const typed = was ? [takeTyped(was.user, was.id), was.call === undefined ? '' : takeTypedInCall(was.call)].filter(Boolean).join('\n\n') : ''
   if (typed) sayWithWords('Another page was brought up here.', typed)
 }
 
@@ -779,7 +782,16 @@ export function PageView({
   const now = useNow()
   useEffect(() => {
     // The page a workspace shows is known here by the workspace's name alone, as it is where the workspace itself is open
-    if (page) wasShown.set(slug, { id: page.id, title: page.title, user, tour: page.tour, ...(face && title ? { workspace: title } : {}) })
+    if (!page) return
+    const call = (page as { call?: Call | null }).call
+    wasShown.set(slug, {
+      id: page.id,
+      title: page.title,
+      user,
+      tour: page.tour,
+      ...(face && title ? { workspace: title } : {}),
+      ...(call ? { call: call.id } : {}),
+    })
   }, [page, slug, user, face, title])
   const pageId = page?.id
   useEffect(() => {
@@ -817,8 +829,9 @@ export function PageView({
     typers.current.add(fn)
     return () => void typers.current.delete(fn)
   }, [])
-  // A call its agent made for this page: one that is its sentence alone ends as the owner opens the page, and is kept in sight here
-  const call = (page as { call?: Call | null } | null | undefined)?.call ?? null
+  // A call its agent made for this page: one that is its sentence alone ends once the owner has seen it with the page open, and is kept in sight here
+  // Not known yet, or gone with its page, it is no call that has ended (`useSeen`)
+  const call = page ? ((page as { call?: Call | null }).call ?? null) : undefined
   const seen = useSeen(call, owner)
   /** The call that is under the bar: the one that is open, or the sentence of one that ended as the person came for it. */
   const called = call ?? seen.kept
@@ -2186,6 +2199,11 @@ function useStatusSaid({
   // The bar speaks of the last thing that is still waiting, where anything is: that something
   // done after it was dealt with does not make it so. Otherwise of the last thing done.
   const last = stillWaiting[0] ?? recent?.[0]
+  // An answer to a call that ended under what the person was writing in it is another's, given
+  // elsewhere: said to be that, since "Sent" would be read of theirs, which was not
+  const over = useOverHere()
+  const by = (last as { answersCall?: string } | undefined)?.answersCall
+  const sent = by !== undefined && over.has(by) ? 'Answered elsewhere' : 'Sent'
   // Sent with no copy kept here, because this browser would not store one: closing the tab now would lose it
   if (unsaved(user, artifactId) > 0)
     return (
@@ -2337,9 +2355,9 @@ function useStatusSaid({
     return (
       <span className="status" data-tone="wait">
         {machinePaused === 'unchecked'
-          ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. ${machine ?? 'Its machine'} is still asking It whether the two work together, and hands it to ${agent ?? 'your agent'} once it knows`
+          ? `${sent}${waiting > 1 ? ` (${waiting})` : ''}. ${machine ?? 'Its machine'} is still asking It whether the two work together, and hands it to ${agent ?? 'your agent'} once it knows`
           : // Which of the two is behind is not known here: it may be this machine, or the one It runs on
-            `Sent${waiting > 1 ? ` (${waiting})` : ''}. ${machine ?? 'Its machine'} and It are of versions that do not work together, so ${agent ?? 'your agent'} gets it once the one that is behind is updated. Machines says more${yours}`}
+            `${sent}${waiting > 1 ? ` (${waiting})` : ''}. ${machine ?? 'Its machine'} and It are of versions that do not work together, so ${agent ?? 'your agent'} gets it once the one that is behind is updated. Machines says more${yours}`}
       </span>
     )
   // Sent, and not taken for a while: its conversation may be closed. The owner can switch on
@@ -2356,7 +2374,7 @@ function useStatusSaid({
   if (slow && !busy && addonBlocked)
     return (
       <span className="status" data-tone="wait">
-        Sent. {addonRuntime?.detail}
+        {sent}. {addonRuntime?.detail}
       </span>
     )
   const offer = !workspace && mayWake && wakes && readiness?.state === 'connected' && !wakes.on && slow && !busy && !tooOld
@@ -2366,12 +2384,12 @@ function useStatusSaid({
   if (readiness?.state === 'disconnected' && slow)
     return (
       <span className="status" data-tone="wait">
-        {`Sent${waiting > 1 ? ` (${waiting})` : ''}. ${agent ?? 'Its agent app'} is not connected on ${machine ?? 'its machine'}, and gets it once it is connected there, under Machines${yours}`}
+        {`${sent}${waiting > 1 ? ` (${waiting})` : ''}. ${agent ?? 'Its agent app'} is not connected on ${machine ?? 'its machine'}, and gets it once it is connected there, under Machines${yours}`}
       </span>
     )
   if (readiness && readiness.state !== 'connected' && slow) {
     const app = agent ?? 'Its agent app'
-    const prefix = `Sent${waiting > 1 ? ` (${waiting})` : ''}. `
+    const prefix = `${sent}${waiting > 1 ? ` (${waiting})` : ''}. `
     const reason =
       readiness.state === 'needs_approval'
         ? readiness.queue
@@ -2494,22 +2512,22 @@ function useStatusSaid({
             // known to run; otherwise it may as well have just been closed, which looks the same
             // here for the few seconds until its machine stops trusting what it last heard
             working
-            ? `Sent. ${agent ?? 'Your agent'} is busy, and gets it when it is free${waiting > 1 ? ` (${waiting})` : ''}`
-            : `Sent. ${agent ?? 'Your agent'} has not taken it yet${waiting > 1 ? ` (${waiting})` : ''}. The agent may be busy, or its conversation may have just closed`
+            ? `${sent}. ${agent ?? 'Your agent'} is busy, and gets it when it is free${waiting > 1 ? ` (${waiting})` : ''}`
+            : `${sent}. ${agent ?? 'Your agent'} has not taken it yet${waiting > 1 ? ` (${waiting})` : ''}. The agent may be busy, or its conversation may have just closed`
           : // No conversation of an app It knows has the page, so no add-on is there to check: it reaches an agent that waits on it, however long ago it was done
             slow && !conversation
-            ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. Your agent gets this when it next waits on this page: it wait --id ${slug}`
+            ? `${sent}${waiting > 1 ? ` (${waiting})` : ''}. Your agent gets this when it next waits on this page: it wait --id ${slug}`
             : slow && tooOld
               ? `Done more than a day ago${waiting > 1 ? ` (${waiting})` : ''}. ${agent ?? 'Your agent'} gets it when its conversation is next open`
               : // A workspace's conversation is reopened for it whatever Auto-wake is set to: it is on its way there
                 slow && workspace
-                ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. It reopens ${agent ?? 'its agent'}’s conversation for this, as it does for what you type`
+                ? `${sent}${waiting > 1 ? ` (${waiting})` : ''}. It reopens ${agent ?? 'its agent'}’s conversation for this, as it does for what you type`
                 : // The person turned Auto-wake off for this app on that machine: said as that, and not as a fault of the add-on
                   slow && wakes && !wakes.on
-                  ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. Auto-wake is off for ${agent ?? 'its agent app'} on ${machine ?? 'its machine'}, so this waits until its conversation is open. ${mayWake ? 'You can turn Auto-wake on' : 'Auto-wake can be turned on'} under Machines${yours}`
+                  ? `${sent}${waiting > 1 ? ` (${waiting})` : ''}. Auto-wake is off for ${agent ?? 'its agent app'} on ${machine ?? 'its machine'}, so this waits until its conversation is open. ${mayWake ? 'You can turn Auto-wake on' : 'Auto-wake can be turned on'} under Machines${yours}`
                   : slow && !wakes?.on
-                    ? `Sent. ${agent ?? 'Your agent'} is not listening${waiting > 1 ? ` (${waiting})` : ''}. Open its conversation and check the add-on under Machines${yours}`
-                    : `Sent. Waiting for ${agent ?? 'your agent'}${waiting > 1 ? ` (${waiting})` : ''}`}
+                    ? `${sent}. ${agent ?? 'Your agent'} is not listening${waiting > 1 ? ` (${waiting})` : ''}. Open its conversation and check the add-on under Machines${yours}`
+                    : `${sent}. Waiting for ${agent ?? 'your agent'}${waiting > 1 ? ` (${waiting})` : ''}`}
       </span>
       {offer && (
         <button

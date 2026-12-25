@@ -3,8 +3,8 @@
 // framed from the pages' port, sandboxed; its channel says the site frames a call; the frame is
 // as tall as the small page says, within the site's own bounds; what it sends is sent as the
 // call's answer, with the site's own word for whether anyone was there, and nothing else it asks
-// is done; and a call that is its sentence alone is ended once, by the owner's browser, when its
-// page is opened in a tab that is showing.
+// is done; and a call that is its sentence alone is ended once, by the owner's browser, when it has
+// been in sight for a moment in a tab that somebody is at.
 import { CALL_FRAME, MESSAGE, SANDBOX, START } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
@@ -818,6 +818,65 @@ describe('putting a call away', () => {
   })
 })
 
+/** What the small page of a call says that the person has typed in its fields, each a field of its own. */
+const typed = (...words: string[]) => ({
+  type: 'it:carry',
+  carry: { typed: { fields: words.map((now, n) => ({ name: `#f${n}`, at: null, was: '', now, text: true })) } },
+})
+
+describe('what the person typed in the small page of a call', () => {
+  test('is kept in the tab as it stands there, is taken once, and goes as the browser lets go of what it keeps', async () => {
+    const { takeTypedInCall } = await import('./call')
+    await framed()
+    const { port } = await greeted()
+    await send(port, typed('Only the ones from 2019', ' And ask Ana '))
+    await send(port, { type: 'it:carry', carry: 'nonsense' })
+    expect(takeTypedInCall(CALL.id)).toBe('')
+    await send(port, typed('Only the ones from 2019', ' And ask Ana '))
+    expect([takeTypedInCall(CALL.id), takeTypedInCall(CALL.id)]).toEqual(['Only the ones from 2019\n\nAnd ask Ana', ''])
+    // It has cleared its fields: there is nothing of theirs in it
+    await send(port, typed('Only the ones from 2019'))
+    await send(port, { ...typed(), still: true })
+    expect(takeTypedInCall(CALL.id)).toBe('')
+    await send(port, typed('Only the ones from 2019'))
+    const { forgetAll } = await import('./lib')
+    await act(async () => forgetAll('user-1'))
+    expect(takeTypedInCall(CALL.id)).toBe('')
+    expect(answers()).toEqual([])
+  })
+
+  test('is taken of none that is framed where the person cannot see it', async () => {
+    const { takeTypedInCall } = await import('./call')
+    await framed({ quiet: true })
+    const { port } = await greeted()
+    await send(port, typed('Words of its own'))
+    expect(takeTypedInCall(CALL.id)).toBe('')
+  })
+
+  test.each([
+    ['the page the call is for is deleted', 'sayDeleted', '“Plan” was deleted.'],
+    ['another page is brought up over it', 'sayBroughtOver', 'Another page was brought up here.'],
+  ] as const)('is offered to copy with the rest as %s', async (_when, says, word) => {
+    const { [says]: say, wasShown } = await import('./pages')
+    const { Toasts } = await import('./notifications')
+    await framed()
+    const { port } = await greeted()
+    await send(port, typed('Only the ones from 2019'))
+    wasShown.set('plan', { id: 'page-1', title: 'Plan', user: 'user-1', call: CALL.id })
+    const over = document.body.appendChild(document.createElement('div'))
+    const words = createRoot(over)
+    await act(async () => words.render(createElement(Toasts)))
+    const written: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void written.push(t) }, configurable: true })
+    await act(async () => say('plan'))
+    expect(over.querySelector('.toast-text')?.textContent).toBe(word)
+    await act(async () => over.querySelector<HTMLButtonElement>('.toast-own-act')!.click())
+    expect(written).toEqual(['Only the ones from 2019'])
+    act(() => words.unmount())
+    over.remove()
+  })
+})
+
 describe('a call that ended from elsewhere', () => {
   const CLOSED = { code: 'conflict', message: 'That call is no longer open.', closed: true }
   /** A page with a call under its bar, and what is said over the screen. */
@@ -833,8 +892,59 @@ describe('a call that ended from elsewhere', () => {
     const draw = (call: unknown) => act(async () => root.render(createElement(View, { call: call as never })))
     await draw(CALL)
     await arrived(() => frame() !== null)
-    return { draw, over: CALL_OVER, said: () => host.querySelector('.toast-text')?.textContent ?? null }
+    const copies = () => host.querySelector<HTMLButtonElement>('.toast-own-act')
+    return { draw, over: CALL_OVER, said: () => host.querySelector('.toast-text')?.textContent ?? null, copies }
   }
+
+  test('with words of the person’s in its small page is said to have, wherever the keyboard is, with those words to copy, once', async () => {
+    const written: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void written.push(t) }, configurable: true })
+    const { draw, over, said, copies } = await page()
+    const { port } = await greeted()
+    await send(port, typed('Only the ones from 2019', 'And ask Ana'))
+    // The keyboard is on the page under it, or nowhere. Not known for a moment, the call has not ended
+    expect(document.activeElement).toBe(document.body)
+    await draw(undefined)
+    expect(said()).toBeNull()
+    await draw(null)
+    expect([said(), copies()?.textContent]).toEqual([over, 'Copy what you typed'])
+    await act(async () => copies()!.click())
+    expect(written).toEqual(['Only the ones from 2019\n\nAnd ask Ana'])
+    const { takeTypedInCall } = await import('./call')
+    expect(takeTypedInCall(CALL.id)).toBe('')
+  })
+
+  test('is not said to have where the person put it away or answered it themselves with words in it, which are kept no longer', async () => {
+    const { draw, said } = await page()
+    const { takeTypedInCall, CALL_STILL_MS } = await import('./call')
+    const first = await greeted()
+    await send(first.port, typed('Only the ones from 2019'))
+    await send(first.port, action('delete'))
+    await draw({ ...CALL, id: 'call2' })
+    expect([said(), takeTypedInCall(CALL.id)]).toEqual([null, ''])
+    await act(turn)
+    await arrived(() => frame() !== null)
+    const second = await greeted('doc-2')
+    await send(second.port, typed('No, wait'))
+    await act(() => new Promise<void>((r) => realTimeout(r, CALL_STILL_MS + 50)))
+    await act(async () => host.querySelector<HTMLButtonElement>('.call-put-away')!.click())
+    await draw(null)
+    expect([said(), takeTypedInCall('call2')]).toEqual([null, ''])
+  })
+
+  test('before an answer that waited for It was taken has the words it was given with to copy', async () => {
+    const { draw, over, said, copies } = await page()
+    const { port } = await greeted()
+    await send(port, typed('Only the ones from 2019'))
+    online = false
+    await send(port, action('delete'))
+    await draw(null)
+    expect(said()).toBeNull()
+    refuse = new ConvexError(CLOSED)
+    await act(async () => through?.())
+    await arrived(() => said() !== null)
+    expect([said(), copies()?.textContent]).toEqual([over, 'Copy what you typed'])
+  })
 
   test('while the person was at its small page is said to have, with their answer not sent, and nothing is said where they were not, or ended it themselves', async () => {
     const { draw, over, said } = await page()
@@ -887,28 +997,61 @@ describe('a call that is its sentence alone', () => {
     visibility = 'visible'
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility })
   })
+  let stop = () => {}
+  /** The site as it stands: the backend's clock learned, and what the person does in the tab looked at. */
+  beforeEach(async () => {
+    vi.useFakeTimers({ now: Date.now() })
+    // The browser says that nobody has just acted, which it says of a press alone
+    Object.defineProperty(navigator, 'userActivation', { value: { isActive: false }, configurable: true })
+    const { learnClock, readClocks } = await import('./lib')
+    const { startReports } = await import('./presence')
+    const asked = readClocks()
+    learnClock(Date.now(), { sent: asked, back: asked })
+    stop = startReports(
+      async () => ({}),
+      () => false,
+    )
+  })
+  afterEach(() => {
+    stop()
+    Reflect.deleteProperty(navigator, 'userActivation')
+    vi.useRealTimers()
+  })
+  const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+  const press = () => act(async () => void window.dispatchEvent(new Event('pointerdown')))
+  const mouseTo = (screenX: number) =>
+    act(async () => void window.dispatchEvent(Object.assign(new Event('pointermove'), { pointerType: 'mouse', screenX, screenY: 5 })))
+  /** The same call, made this moment. */
+  const madeNow = (id = 'call1') => ({ ...plain, id, at: Date.now() })
   /** A view that opens a page with this call, as the owner's browser or a screen's, and says what it keeps in sight. */
   async function opened(call: unknown, owner: boolean) {
-    const { useSeen } = await import('./call')
+    const { SEEN_MS, useSeen } = await import('./call')
     const kept: (string | null)[] = []
+    let putAway = () => {}
     const View = ({ call, owner }: { call: never; owner: boolean }) => {
       const seen = useSeen(call, owner)
       kept.push(seen.kept?.sentence ?? null)
+      putAway = seen.putAway
       return null
     }
     host = document.body.appendChild(document.createElement('div'))
     root = createRoot(host)
     const draw = (c: unknown, o = owner) => act(async () => root.render(createElement(View, { call: c as never, owner: o })))
     await draw(call)
-    return { kept, draw }
+    return { kept, draw, SEEN_MS, putAway: () => act(async () => putAway()) }
   }
 
-  test('is ended once when the owner opens its page, and its sentence stays in sight after it has gone', async () => {
+  test('is ended once when the owner has opened its page and had it in sight for a moment, and its sentence stays there after it has gone', async () => {
     const view = await opened(plain, true)
-    expect(seenAsked).toEqual([{ call: 'call1', expectedSession: undefined }])
     expect(view.kept.at(-1)).toBe(CALL.sentence)
+    await pass(view.SEEN_MS - 100)
+    expect(seenAsked).toEqual([])
+    await pass(200)
+    expect(seenAsked).toEqual([{ call: 'call1', expectedSession: undefined }])
     // Drawn again with the same call, and then with none once It has ended it, it is told nothing more
-    await view.draw(plain)
+    await view.draw({ ...plain })
+    await press()
+    await pass(view.SEEN_MS * 2)
     await view.draw(null)
     expect(seenAsked).toHaveLength(1)
     expect(view.kept.at(-1)).toBe(CALL.sentence)
@@ -918,18 +1061,89 @@ describe('a call that is its sentence alone', () => {
     expect(seenAsked).toHaveLength(1)
   })
 
+  test('that was only passed on the way to another view is not ended', async () => {
+    const view = await opened(plain, true)
+    await pass(250)
+    act(() => root.unmount())
+    await pass(view.SEEN_MS * 4)
+    expect(seenAsked).toEqual([])
+  })
+
+  test('stands where it is, and is open, for as long as nobody is at the tab it came in, and ends once somebody is', async () => {
+    const view = await opened(null, true)
+    await press()
+    await pass(3000)
+    await view.draw(madeNow())
+    await pass(60 * 60_000)
+    expect([seenAsked, view.kept.at(-1)]).toEqual([[], CALL.sentence])
+    // The browser says that the mouse moved where only what is under it did
+    await mouseTo(400)
+    await mouseTo(400)
+    await pass(view.SEEN_MS + 50)
+    expect(seenAsked).toEqual([])
+    await mouseTo(420)
+    await pass(view.SEEN_MS + 50)
+    expect(seenAsked).toHaveLength(1)
+    // The next one comes as they have gone again, and a press ends it
+    await pass(60_000)
+    await view.draw(madeNow('call2'))
+    await pass(60_000)
+    expect(seenAsked).toHaveLength(1)
+    await press()
+    await pass(view.SEEN_MS + 50)
+    expect(seenAsked.map((s) => s.call)).toEqual(['call1', 'call2'])
+  })
+
+  test('is not ended by an agent that brings its page up where nobody is, nor by a page that takes the keyboard there by itself', async () => {
+    await pass(60_000)
+    const view = await opened(madeNow(), true)
+    const page = document.body.appendChild(document.createElement('iframe'))
+    page.focus()
+    await act(async () => void window.dispatchEvent(new Event('blur')))
+    await pass(view.SEEN_MS * 4)
+    expect(seenAsked).toEqual([])
+    page.remove()
+  })
+
+  test('that ends elsewhere before it was seen here goes with its sentence, and one put away here by hand is seen', async () => {
+    await pass(60_000)
+    const view = await opened(madeNow(), true)
+    await view.draw(null)
+    expect([view.kept.at(-1), seenAsked]).toEqual([null, []])
+    await view.draw(madeNow('call2'))
+    await view.putAway()
+    expect([view.kept.at(-1), seenAsked.map((s) => s.call)]).toEqual([null, ['call2']])
+  })
+
+  test('is told again with the next thing the person does, where It could not be told', async () => {
+    seenFails = true
+    const view = await opened(plain, true)
+    await pass(view.SEEN_MS + 50)
+    expect(seenAsked).toHaveLength(1)
+    seenFails = false
+    await press()
+    await pass(view.SEEN_MS + 50)
+    expect(seenAsked).toHaveLength(2)
+    await view.draw(null)
+    expect(view.kept.at(-1)).toBe(CALL.sentence)
+  })
+
   test('is ended by no screen, by no call that carries a small page, and by no tab that is not showing until it is', async () => {
-    await opened(plain, false)
+    const { SEEN_MS } = await opened(plain, false)
+    await pass(SEEN_MS + 50)
     expect(seenAsked).toEqual([])
     act(() => root.unmount())
     await opened(CALL, true)
+    await pass(SEEN_MS + 50)
     expect(seenAsked).toEqual([])
     act(() => root.unmount())
     visibility = 'hidden'
     await opened(plain, true)
+    await pass(SEEN_MS + 50)
     expect(seenAsked).toEqual([])
     visibility = 'visible'
     await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+    await pass(SEEN_MS + 50)
     expect(seenAsked).toHaveLength(1)
   })
 })

@@ -25,6 +25,7 @@ let recent: {
   heldBack?: string | null
   sequence?: number | null
   stoppedSequence?: number | null
+  answersCall?: string
 }[]
 /** The person's machines as the backend gives them to the owner's browser, with the agent apps chosen on each. */
 let machines: { id: string; name?: string; wanted: string[]; harnesses?: { id: string; addon: string; version?: string }[] }[] | undefined
@@ -209,6 +210,14 @@ afterEach(async () => {
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
+/** The sentence of a call is in front of the person for as long as it takes to be seen, on a site that knows the backend's clock. */
+async function sentenceSeen(): Promise<void> {
+  const { learnClock, readClocks } = await import('./lib')
+  const { SEEN_MS } = await import('./call')
+  const asked = readClocks()
+  await act(async () => void learnClock(Date.now(), { sent: asked, back: asked }))
+  await act(() => new Promise<void>((r) => setTimeout(r, SEEN_MS + 100)))
+}
 /** Lets so much time pass, on a clock the test holds. */
 const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
 /** The connection says that it has gone, or that it is there again, to whatever asked to be told. */
@@ -228,6 +237,18 @@ describe('what the page’s bar says of the last thing the person did', () => {
     recent = [{ at: NOW - 2000, delivery: 'pending', outcome: null }]
     await drawnAgain(owner)
     expect(pageQueries()).toEqual([{ slug: 'plan', history: false }])
+    expect(said()).toBe('Sent. Waiting for Claude Code')
+  })
+
+  test('an answer given elsewhere to a call that the person was answering here is said to be that, and one given here is said to be sent', async () => {
+    const { endedElsewhere } = await import('./call')
+    recent = [{ at: NOW - 2000, delivery: 'pending', outcome: null, answersCall: 'call1' }]
+    await shown()
+    expect(said()).toBe('Sent. Waiting for Claude Code')
+    await act(async () => void endedElsewhere('call1'))
+    expect(said()).toBe('Answered elsewhere. Waiting for Claude Code')
+    recent = [{ at: NOW - 1000, delivery: 'pending', outcome: null }]
+    await drawnAgain()
     expect(said()).toBe('Sent. Waiting for Claude Code')
   })
 
@@ -1934,6 +1955,7 @@ describe('the call of the workspace that shows this page', () => {
   test('answered or put away with the keyboard in it, the page’s own hands the keyboard to the button that opens the box to its agent, as a sentence that was kept does', async () => {
     Object.assign(PAGE, { call: OWN })
     await shown()
+    await sentenceSeen()
     const talk = host.querySelector('.talk-btn')
     host.querySelector<HTMLElement>('.page-call')!.focus()
     Object.assign(PAGE, { call: null })

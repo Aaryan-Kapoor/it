@@ -185,7 +185,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     heard,
     allowed.retry && (failed !== null || early),
   )
-  // A call that is its sentence alone ends when the person opens the workspace, and is kept in sight here
+  // A call that is its sentence alone ends once the person has seen it with the workspace open, and is kept in sight here
   const seen = useSeen(w?.call, role === 'owner')
 
   // ══ Which of its views it is in: the conversation, the change into the page, or the page ══
@@ -253,9 +253,10 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   // there, and nothing is said of it
   const convex = useConvex()
   const facing = useRef<string | null>(null)
+  const callId = w?.call?.id
   useEffect(() => {
-    if (page) wasShown.set(page.slug, { id: page.id, title: page.title, user, workspace: w?.title })
-  }, [page, user, w?.title])
+    if (page) wasShown.set(page.slug, { id: page.id, title: page.title, user, workspace: w?.title, ...(callId ? { call: callId } : {}) })
+  }, [page, user, w?.title, callId])
   useEffect(() => {
     const was = facing.current
     if (w) facing.current = slug ?? null

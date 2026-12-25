@@ -68,6 +68,14 @@ const mine = () =>
   [...host.querySelectorAll('.page-talk-mine')].map((p) => [p.querySelector('.page-talk-text')!.textContent, p.querySelector('small')?.textContent])
 const escapeOn = (on: Element) => act(async () => void on.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
 const tick = () => act(async () => new Promise<void>((r) => setTimeout(r, 0)))
+/** The sentence of a call is in front of the person for as long as it takes to be seen, on a site that knows the backend's clock. */
+async function sentenceSeen(): Promise<void> {
+  const { learnClock, readClocks } = await import('./lib')
+  const { SEEN_MS } = await import('./call')
+  const asked = readClocks()
+  await act(async () => void learnClock(Date.now(), { sent: asked, back: asked }))
+  await act(() => new Promise<void>((r) => setTimeout(r, SEEN_MS + 100)))
+}
 /** Types into the box as a person does, so that the site hears of it. */
 async function type(text: string) {
   const input = box()!
@@ -817,6 +825,7 @@ describe('what a page’s agent said above the page', () => {
     expect(aloud()).toEqual([''])
     page = { ...page, call: { id: 'call1', sentence: 'The report is ready', at: NOW, framed: false } }
     await drawnAgain()
+    await sentenceSeen()
     page = { ...page, call: null }
     await drawnAgain()
     expect(host.querySelector('.call-seen')!.textContent).toBe('The report is ready')
