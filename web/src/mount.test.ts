@@ -1738,8 +1738,9 @@ describe('players and maps the site hosts over a page', () => {
 
   test('a document of It’s that answers keeps its players and its channel, and a click reaches its player once the answer has come and it has been still for a moment', async () => {
     const page = await show()
-    // The asking takes seconds: the site's clock is held, and moved on by the test
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    // The asking takes seconds: the site's clock is held, and moved on by the test, with what the
+    // browser draws meanwhile, by which a shield counts how long its player has been there
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
     await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
     const port = page.ports()[0]!
     await page.send(port, { type: 'it:embed', id: 'e1', url: 'https://www.youtube.com/embed/a' })
