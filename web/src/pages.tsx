@@ -733,8 +733,9 @@ export function PageView({
   const title = (display?.lockedTo?.slug === slug ? display.lockedTo.title : name) ?? page?.title
   const now = useNow()
   useEffect(() => {
-    if (page) wasShown.set(slug, { id: page.id, title: page.title, user, tour: page.tour })
-  }, [page, slug, user])
+    // The page a workspace shows is known here by the workspace's name alone, as it is where the workspace itself is open
+    if (page) wasShown.set(slug, { id: page.id, title: page.title, user, tour: page.tour, ...(face && title ? { workspace: title } : {}) })
+  }, [page, slug, user, face, title])
   const pageId = page?.id
   useEffect(() => {
     if (!pageId) return
