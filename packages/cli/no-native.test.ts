@@ -63,5 +63,6 @@ test('the program loads no native code from the folder it was built in', () => {
 })
 
 test('a setting of `ws` that is there already is left as it is, and with the lookup turned back on the file is found', () => {
-  expect(loadedBy({ WS_NO_BUFFER_UTIL: '' })).toEqual([planted])
+  // On Windows Node writes the path in its long form, which begins with `\\?\`
+  expect(loadedBy({ WS_NO_BUFFER_UTIL: '' })).toEqual([path.toNamespacedPath(planted)])
 })
