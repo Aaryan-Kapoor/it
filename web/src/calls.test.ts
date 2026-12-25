@@ -646,6 +646,20 @@ describe('Put away', () => {
   })
 })
 
+describe('the cross in the head', () => {
+  test('closes the window, as Escape does, with every call still counted and the keys back on the count', async () => {
+    await drawn()
+    await opened()
+    const cross = win()!.querySelector<HTMLButtonElement>('.cw-close')!
+    expect(cross.getAttribute('aria-label')).toBe('Close')
+    await act(async () => cross.click())
+    expect(win()).toBeNull()
+    expect(count()!.textContent).toBe('3 need you')
+    expect(document.activeElement).toBe(count())
+    expect(asked.filter((a) => a.fn === 'attention:putAway')).toEqual([])
+  })
+})
+
 describe('Later', () => {
   test('goes on from where the person is, past the calls they had passed over', async () => {
     calls = [...THREE(), call('d', NOW)]

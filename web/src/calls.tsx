@@ -17,6 +17,7 @@
 import { TAKES } from '@it/protocol'
 import { useQuery } from 'convex/react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { IconX } from './brand'
 import { CALL_WAITS, CallFrame, PUT_AWAY_SAYS, PUT_AWAY_WAITS, usePutAway, useStill } from './call'
 import {
   framedOf,
@@ -364,6 +365,10 @@ export function CallWindow({
             Put away
           </button>
         )}
+        {/* On a screen that has no keys, where nothing else in the window closes it */}
+        <button type="button" className="modal-close cw-close" title="Close (esc)" aria-label="Close" onClick={() => close(true)}>
+          <IconX />
+        </button>
       </header>
       <div className="cw-body" style={{ height: room }}>
         {framed.map((id) => {
