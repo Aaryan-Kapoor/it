@@ -6381,6 +6381,19 @@ describe('whether a turn of a page’s conversation is running, as its machine s
     await vi.advanceTimersByTimeAsync(4000)
     await m.as.mutation(api.turns.say, { for: SESSION, running: false })
     expect((await work()).plan?.turn).toEqual({ since: began, endedAt: began + 4000 })
+    // With no turn running a sign of life of the machine changes nothing in the list, which is not sent again for it
+    const rests = await alice.browser.query(api.artifacts.list, {})
+    expect(rests.map((p) => p.work.machineSeenAt)).toEqual([null, null, null, null])
+    const report = () => m.as.mutation(api.machines.report, { connectorVersion: '0.1.0', harnesses: [] })
+    await vi.advanceTimersByTimeAsync(ALIVE.everyMs)
+    await report()
+    expect(await alice.browser.query(api.artifacts.list, {})).toEqual(rests)
+    // While one runs it says of the agent whether its machine is there still
+    await m.as.mutation(api.turns.say, { for: SESSION, running: true })
+    await vi.advanceTimersByTimeAsync(ALIVE.everyMs)
+    await report()
+    const seen = await work()
+    expect([seen.plan?.machineSeenAt, seen.second?.machineSeenAt, seen.other?.machineSeenAt]).toEqual([Date.now(), Date.now(), null])
     // What its agent said above a page is told with when, since that is no change to the page
     expect((await alice.browser.query(api.artifacts.list, {})).find((p) => p.slug === 'plan')?.saidAt).toBeNull()
   })

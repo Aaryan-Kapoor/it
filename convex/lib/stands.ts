@@ -42,7 +42,10 @@ export async function factsOf(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc
       : null,
     stoppedAt: ws.stoppedAt ?? null,
     machine: {
-      seenAt: machine && machine.connectorVersion !== undefined ? machine.lastSeenAt : null,
+      // Said only while it decides anything (`workspaceStatus`, `heldBy`): its start waits for the
+      // machine, or a run or a turn of it is not over. It changes twice a minute, and with it said of
+      // one at rest the whole list of workspaces would be sent again to every open tab each time
+      seenAt: machine && machine.connectorVersion !== undefined && (start?.delivery === 'pending' || run || turn?.endedAt === null) ? machine.lastSeenAt : null,
       off: machine?.offAt !== undefined,
       revoked: !machine || machine.revoked,
     },

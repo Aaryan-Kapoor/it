@@ -1697,6 +1697,29 @@ describe('what is kept, and what goes', () => {
     expect((await f.owner.query(api.workspaces.list, {}))[0]).toMatchObject({ status: 'unreachable', stopping: true })
   })
 
+  test('its machine’s sign of life changes the list only while its start waits for the machine or its agent is at work', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex' })
+    const listed = () => f.owner.query(api.workspaces.list, {})
+    /** Whether the list is another once the machine has said again that it is there, and whether it then says when. */
+    const told = async () => {
+      const before = await listed()
+      vi.advanceTimersByTime(ALIVE.everyMs)
+      await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { lastSeenAt: Date.now() }))
+      const after = await listed()
+      return [after[0]!.status, JSON.stringify(after) !== JSON.stringify(before), after[0]!.facts.machine.seenAt === Date.now()]
+    }
+    expect(await told()).toEqual(['waiting', true, true])
+    await begin(f, key, 'run-1', 'thread-r')
+    await f.laptop.mutation(api.workspaces.say, { key, text: 'Reading the logs' })
+    expect(await told()).toEqual(['working', true, true])
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'ok' })
+    expect(await told()).toEqual(['idle', false, false])
+    // A turn begun in the app's own window has it at work again
+    await f.laptop.mutation(api.turns.say, { for: { harness: 'codex', id: 'thread-r' }, running: true })
+    expect(await told()).toEqual(['working', true, true])
+  })
+
   test('a workspace whose turn was going when It stopped on its machine says it was cut off, until it runs again', async () => {
     const f = await fixture()
     const key = await idle(f, 'thread-c')
