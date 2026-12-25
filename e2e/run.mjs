@@ -8566,7 +8566,23 @@ async function agents({ page }) {
       // The person looks at another tab of the same window for six seconds, and comes back
       const other = await context.newPage()
       await other.goto(`${APP}/settings`)
-      await other.bringToFront()
+      const windowOf = async (one) => (await (await context.newCDPSession(one)).send('Browser.getWindowForTarget').catch(() => ({}))).windowId
+      /**
+       * Brings the other tab to the front, and once more where the page's tab does not come to say
+       * that it is hidden. Everything here is about a tab that is behind: where the browser will not
+       * put it there, that is said and the rest of the section is not run.
+       */
+      const putBehind = async () => {
+        for (let tries = 0; tries < 2; tries++) {
+          await other.bringToFront()
+          if (await until(async () => (await visibility()) === 'hidden', 5000, 50)) return
+        }
+        const [its, others] = [await windowOf(tab), await windowOf(other)]
+        throw new Error(
+          `the browser did not put the page’s tab behind the other, which was brought to the front twice: the page’s tab says it is ${await visibility()}, and the two are in ${its === others ? 'one window' : `two windows (${its} and ${others})`}`,
+        )
+      }
+      await putBehind()
       const hiddenAt = Date.now()
       behind.hidden = [await visibility()]
       await sleep(6000)
@@ -8627,7 +8643,7 @@ async function agents({ page }) {
         )
 
       // With the page's tab behind again, the person takes back what it was allowed, from the other tab
-      await other.bringToFront()
+      await putBehind()
       const row = other.locator('.row', { hasText: marked('Background') })
       await row.waitFor({ timeout: 15_000 })
       const takenBackAt = Date.now()
@@ -8637,8 +8653,9 @@ async function agents({ page }) {
         10_000,
         100,
       )
-      // And, still behind, the page asks for the camera again, with nothing clicked
-      const askedBehind = await shown.evaluate(() => window.askAgain())
+      // And, still behind, the page asks for the camera again, with nothing clicked. It answers at
+      // once. Were the person asked after all, nobody here would answer, and the page would wait on
+      const askedBehind = await Promise.race([shown.evaluate(() => window.askAgain()), sleep(15_000).then(() => 'no answer within fifteen seconds')])
       const takenBack = {
         ended: (endedThen ?? []).map((t) => ({ what: t.what, state: t.state, why: t.why, hidden: t.hidden, afterMs: t.at - takenBackAt })),
         askedBehind,
@@ -8665,7 +8682,7 @@ async function agents({ page }) {
 
       // Allowed again and live, then behind another tab while another conversation takes the page over
       const liveAgain = await pressed('#camera', /^(camera live|refused)/)
-      await other.bringToFront()
+      await putBehind()
       const toldBefore = (await seen()).told.length
       const takenOverAt = Date.now()
       await it(A, ['open', bslug], { extraEnv: { IT_HARNESS: 'claude-code', IT_SESSION: `${slug}-behind-another-conversation` } })
