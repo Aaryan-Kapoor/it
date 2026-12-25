@@ -1400,11 +1400,24 @@
   :root[data-sheet="typing"] .pl-dock:not([data-shape="rest"]) {
     visibility: hidden;
   }
-  /* At rest: the plus, the words and the counts, each a dot and its number */
+  /* At rest: the plus, the words and the counts, each a dot and its number. What needs the person has
+     an edge round it, as its count in the bar and its card have, so that it is told from what is at
+     work by more than the colour of its dot */
   .pl-who,
   .pl-key,
   .pl-n span {
     display: none;
+  }
+  .pl-need {
+    position: relative;
+  }
+  .pl-need::before {
+    content: "";
+    position: absolute;
+    inset: calc(50% - 13px) 1px;
+    border: 1px solid var(--wait);
+    border-radius: 13px;
+    pointer-events: none;
   }
   .pl-live {
     gap: 0;
@@ -1710,8 +1723,13 @@
 }
 
 /* With the system's own colours forced, as Windows High Contrast does, a fill is not drawn: the
-   chosen effort and the agent app in view are given an edge */
+   chosen effort and the agent app in view are given an edge, and the dot of a count is drawn in the
+   system's colour of text */
 @media (forced-colors: active) {
+  .pl-n i {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
   .pop-seg button[aria-pressed="true"],
   .pop-side-b[aria-pressed="true"] {
     border: 2px solid CanvasText;
