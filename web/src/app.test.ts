@@ -1308,6 +1308,42 @@ describe('the owner, where It has workspaces', () => {
     expect(document.title).toBe('It')
   })
 
+  test('a page and a workspace that are not there are said so under the site’s bar, as an address that is none of the site’s is, and are asked for again when they are next gone to', async () => {
+    cookie = CODES.ownercode00000000001!
+    const { ConvexError } = await import('convex/values')
+    let there = false
+    const missing = (what: string, is: unknown) => () => {
+      if (there) return is
+      throw new ConvexError({ code: 'not_found', message: `No such ${what}.` })
+    }
+    watched['artifacts:get'] = missing('page', undefined)
+    watched['workspaces:get'] = missing('workspace', undefined)
+    const said = () => {
+      const bars = [...host.querySelectorAll('header')].filter(seen).map((h) => h.classList.contains('grid-header'))
+      const shown = [...host.querySelectorAll('main')].filter(seen)
+      return [bars, shown.map((m) => m.querySelector('h1')?.textContent), shown[0]?.querySelector('.muted')?.textContent]
+    }
+    const deleted = 'It may have been deleted, or the address is wrong.'
+    const removed = 'It may have been removed to make room for a new one, since It keeps five hundred workspaces, or the address is wrong.'
+    // Opened at such an address, with no Pages under it yet
+    await start('/p/none')
+    await settle()
+    expect(said()).toEqual([[true], ['No such page'], deleted])
+    expect(document.title).toBe('No such page · It')
+    await go('/w/wnoneaaaaaaaaaaaaaaaa')
+    expect(said()).toEqual([[true], ['No such page'], removed])
+    await go('/nowhere')
+    expect(said()).toEqual([[true], ['No such page'], 'This address is not one of It’s.'])
+    // And with Pages kept under it, whose own search is not over what is said
+    await go('/')
+    await go('/p/none')
+    expect([...said(), field()]).toEqual([[true], ['No such page'], deleted, null])
+    await go('/')
+    there = true
+    await go('/p/none')
+    expect([...host.querySelectorAll('main')].filter(seen).map((m) => m.className)).toEqual(['page-view'])
+  })
+
   test('Pages is as it was left after Machines, Displays and Settings, as it is after a page: the filter, the order, the search and where it was scrolled to', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/')
