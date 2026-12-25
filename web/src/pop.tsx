@@ -11,6 +11,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef,
 import { createPortal } from 'react-dom'
 import { keyboardOver } from './edges'
 import { Glyph, type GlyphName } from './glyphs'
+import { composing } from './keys'
 import { noteMenu } from './menu'
 
 const phoneQuery = '(max-width: 720px)'
@@ -201,6 +202,7 @@ export function Pop({ anchor, below, right, label, describedBy, className = '', 
   useEffect(() => noteMenu(() => close.current(true)), [])
 
   const keys = (e: KeyboardEvent) => {
+    if (composing(e)) return
     const m = box.current
     onKey?.(e)
     if (e.defaultPrevented) return

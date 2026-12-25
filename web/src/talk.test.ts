@@ -314,6 +314,19 @@ describe('the box a person types to a page’s agent in', () => {
     expect(location.pathname).toBe('/p/plan')
   })
 
+  test('the keys of an input method are its own: neither the Enter that takes a word sends the message, nor its Escape closes the box or leaves the page', async () => {
+    await shown()
+    await act(async () => opener().click())
+    history.replaceState(null, '', '/p/plan')
+    await type('スープ')
+    // As most browsers say it, and as Safari says the Enter that ended a word
+    for (const own of [{ isComposing: true }, { keyCode: 229 }])
+      for (const key of ['Enter', 'Escape'])
+        await act(async () => void box()!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...own })))
+    await tick()
+    expect([box()?.value, messageMutation.mock.calls.length, location.pathname]).toEqual(['スープ', 0, '/p/plan'])
+  })
+
   test('closes on Escape, which does not leave the page from there', async () => {
     await shown()
     await act(async () => opener().click())

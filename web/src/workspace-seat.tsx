@@ -13,6 +13,7 @@ import { askTillAnswered } from './backend'
 import { type Call, CallCard, ForWhat, SeenCall } from './call'
 import { FIND_PAGE } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
+import { composing } from './keys'
 import { ago, api, displayKey, FIND_KEY, type Id, NOT_YET_REVOKED, refusal, serverNow, useBackendTakes } from './lib'
 import { useMenu } from './menu'
 import { copyAndSay, orWaits, say } from './notifications'
@@ -1097,7 +1098,7 @@ export function TypeBox({
         onChange={(e) => setText(e.target.value)}
         onPaste={takesFiles ? att.onPaste : undefined}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+          if (e.key === 'Enter' && !e.shiftKey && !composing(e)) {
             e.preventDefault()
             void send()
           }
@@ -1209,7 +1210,8 @@ export function Rename({ title, onDone }: { title: string; onDone: (title: strin
       onChange={(e) => setText(e.target.value)}
       onBlur={() => end(false, true)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+        if (composing(e)) return
+        if (e.key === 'Enter') {
           e.preventDefault()
           end(true, true)
         }

@@ -1,5 +1,6 @@
 import type { RefObject } from 'react'
 import { useEffect, useRef, useState } from 'react'
+import { composing } from './keys'
 import { hearLeft } from './lib'
 
 // Only the last opened dialog takes keys. Capture keeps Escape from reaching the page below. A dialog
@@ -30,7 +31,7 @@ export function useDialogKeys(panel: RefObject<HTMLElement | null>, close: () =>
     askedBy.set(box, before)
     if (!box.contains(document.activeElement)) box.focus()
     const key = (event: KeyboardEvent) => {
-      if (layers.at(-1) !== box) return
+      if (layers.at(-1) !== box || composing(event)) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopImmediatePropagation()

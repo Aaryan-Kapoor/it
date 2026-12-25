@@ -1765,6 +1765,42 @@ describe('the owner, where It has workspaces', () => {
       expect(host.querySelector('.ws-seat a, .ws-seat .notif-btn, .ws-seat [aria-label="More"]')).toBeNull()
     })
 
+    test('takes neither the slash nor F while something open over it has the keyboard, and takes both again once that is closed', async () => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = NOTES
+      watched['workspaces:get'] = opened({ face: { slug: 'notes', title: 'Release notes', version: 1 } })
+      // A browser that can go fullscreen, and what it is asked for
+      let whole = 0
+      Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, value: true })
+      document.documentElement.requestFullscreen = async () => void whole++
+      const keyed = async (key: string) => {
+        await act(async () => {
+          document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+          await tick()
+        })
+      }
+      try {
+        await start('/')
+        await go('/w/wotheraaaaaaaaaaaaa')
+        await settle()
+        await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+        await act(async () => host.querySelector<HTMLButtonElement>('.page-nav .notif-btn')!.click())
+        const tray = host.querySelector('.notif-panel')
+        await keyed('/')
+        await keyed('f')
+        expect([host.querySelector('.ws-seat--open'), whole, document.activeElement === tray]).toEqual([null, 0, true])
+        await keyed('Escape')
+        expect(host.querySelector('.notif-panel')).toBeNull()
+        await keyed('f')
+        await keyed('/')
+        expect([host.querySelector('.ws-seat--open') !== null, whole]).toEqual([true, 1])
+      } finally {
+        Reflect.deleteProperty(document, 'fullscreenEnabled')
+        Reflect.deleteProperty(document.documentElement, 'requestFullscreen')
+      }
+    })
+
     test('is left with one Escape, as a page is, and with two where its seat is open', async () => {
       cookie = CODES.ownercode00000000001!
       watched['artifacts:list'] = LIST
@@ -1915,6 +1951,9 @@ describe('the owner, where It has workspaces', () => {
         expect(host.querySelector('.name-refused')).not.toBeNull()
         delete answers['displays:rename']
       }
+      // An input method's own Escape puts a word away, and not the field
+      if (leave === 'Escape') await act(async () => void f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, isComposing: true })))
+      expect([leave, field()]).toEqual([leave, f])
       if (leave === 'Escape') await act(async () => void f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
       else await press(leave)
       expect([leave, field(), document.activeElement === named()]).toEqual([leave, null, true])

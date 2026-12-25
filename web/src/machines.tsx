@@ -23,6 +23,7 @@ import { appName } from './appmark'
 import { type Act, type ActNow, handsOn, useAct, useChosen } from './asked'
 import { askingOf } from './composer-data'
 import { Copyable, Dialog, Why } from './dialog'
+import { composing } from './keys'
 import { ago, api, type Id, opensChosen, useNow, useOpener } from './lib'
 import { Full, NoAddress, NoCode, OtherAddresses, useCode, useWhere } from './network'
 import { NotYetHere } from './pages'
@@ -494,7 +495,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
               maxLength={80}
               value={name}
               onChange={(e) => setName(e.target.value)}
-              onKeyDown={(e) => e.key === 'Escape' && setName(null)}
+              onKeyDown={(e) => e.key === 'Escape' && !composing(e) && setName(null)}
             />
             <button type="submit" disabled={!name.trim()}>
               Save
