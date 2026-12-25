@@ -259,6 +259,19 @@ describe('the site’s stylesheets', () => {
       }
   })
 
+  test('of what gives way in the site’s bar, how many pages need the person, the bell and More are none', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    const hidden = [...shared.matchAll(/([^{}]+)\{\s*display: none;\s*\}/g)]
+      .flatMap((m) => m[1]!.trim().split('\n'))
+      .filter((s) => /\.grid-(?:end|actions|header):has/.test(s))
+    expect(hidden.length).toBeGreaterThan(5)
+    expect(hidden.filter((s) => /\.(?:need-others|notif-btn|menu|grid-actions),?$/.test(s))).toEqual([])
+    // The words that go are named by the buttons they are on
+    const named = (file: string, word: string) =>
+      new RegExp(`<button[^<]*aria-label=[^<]*<[\\s\\S]{0,400}?className="${word}"`).test(readFileSync(path.join(here, file), 'utf8'))
+    expect([named('app.tsx', 'grid-tour-word'), named('update.tsx', 'update-top-word')]).toEqual([true, true])
+  })
+
   test('nothing is measured by 100vh, which on a phone is taller than what is in view', () => {
     expect(sheets.filter((s) => /\b100vh\b/.test(s.text)).map((s) => s.file)).toEqual([])
   })

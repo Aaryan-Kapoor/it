@@ -6550,6 +6550,73 @@ fieldset.media-bar {
     display: none;
   }
 }
+/* What else gives way in the bar, so that it keeps to its rows with all it may hold at once, and
+   nothing in it is cut off or drawn over the mark. The word of the tour goes first, whose picture
+   has its name, then the word of an update, whose arrow stays, and last the arrow of the count. How
+   many pages need the person, the bell and More stay at every width */
+
+/* While this display's name is typed in the bar, the field has the room of what can wait, and the
+   offer of an update that of the offer of notifications */
+@media (max-width: 1400px) {
+  .grid-end:has(.reminders > .inline) :is(.grid-meta-count, .grid-tour-word),
+  .grid-end:has(.reminders > .inline, .update-top) .reminders > .chip-pair {
+    display: none;
+  }
+  .grid-end:has(.need-others, .reminders > .chip-pair) .reminders > .chip:not(.ask) {
+    max-width: 9em;
+  }
+}
+@media (max-width: 1260px) {
+  .grid-end:has(.reminders > .chip-pair) :is(.grid-meta-count, .grid-tour-word) {
+    display: none;
+  }
+}
+@media (max-width: 940px) {
+  .grid-end:has(.reminders > .inline) :is(.grid-tour, .grid-meta-live) {
+    display: none;
+  }
+}
+/* The offer of an update takes the words of the count, and what the bar reminds of, which Displays and Settings have themselves */
+@media (max-width: 1100px) {
+  .grid-end:has(.update-top) .need-others span {
+    display: none;
+  }
+}
+@media (max-width: 900px) {
+  .grid-end:has(.need-others):has(.update-top, .grid-meta:not(.online)) .reminders {
+    display: none;
+  }
+}
+@media (max-width: 374px), (min-width: 521px) and (max-width: 640px) {
+  .grid-end:has(.need-others):has(.update-top, .grid-meta:not(.online)) .grid-tour-word {
+    display: none;
+  }
+}
+@media (max-width: 340px), (min-width: 521px) and (max-width: 620px) {
+  .grid-end:has(.need-others) .update-top-word {
+    display: none;
+  }
+}
+@media (max-width: 300px), (min-width: 521px) and (max-width: 620px) {
+  .grid-end:has(.update-top, .grid-meta:not(.online)) .need-others svg,
+  .grid-header:has(.need-others) .grid-header-spacer {
+    display: none;
+  }
+  .grid-end:has(.update-top) .need-others {
+    margin-right: 2px;
+  }
+}
+@media (max-width: 300px), (min-width: 521px) and (max-width: 560px) {
+  .grid-end:has(.need-others, .update-top) .grid-tour-word {
+    display: none;
+  }
+}
+/* It cannot be updated while it cannot be reached, which is said in the place of the offer */
+@media (max-width: 700px) {
+  .grid-end:has(.need-others):has(.grid-meta:not(.online)) .update-top {
+    display: none;
+  }
+}
 
 @media (max-width: 760px) {
   :root {
@@ -6971,6 +7038,12 @@ fieldset.media-bar {
   .card-more {
     width: 40px;
     height: 40px;
+  }
+  /* Where the bar has no room for their words, these are as wide as the pictures beside them */
+  .grid-icon-btn.grid-tour,
+  .update-top {
+    min-width: 40px;
+    justify-content: center;
   }
   .grid-chip,
   .grid-sort,
