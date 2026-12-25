@@ -21,7 +21,8 @@ name: Hermes Agent, the real app
 # Where Hermes tells a plugin that a conversation was opened, as it does from 0.23.1, the script
 # ends with Hermes's TUI: it closes the terminal, opens the same conversation again with
 # `hermes --tui --resume` and types nothing in it, and the next press on the page must come back
-# as a turn of that conversation.
+# as a turn of that conversation. Where a conversation ends with its terminal, as before Hermes's
+# gateway holds it, the terminal is closed instead, and the next press must reopen the conversation.
 #
 # It runs on every pull request, on every push to master, once a night and by hand. It is a
 # workflow of its own and blocks no merge: when Hermes publishes a version that It does not work
@@ -124,7 +125,7 @@ jobs:
           # Hermes tags its releases by version from 0.21.6 on, and earlier ones by the day they were made
           case "$version" in
             newest) tag='' ;;
-            0.20.1) tag=v2026.8.13 ;;
+            0.20.5) tag=v2026.8.19 ;;
             0.21.5) tag=v2026.9.24 ;;
             0.20.* | 0.21.[0-5]) echo "::error::no release tag of Hermes Agent $version is known here: add it to this list"; exit 1 ;;
             *) tag="v$version" ;;
