@@ -3,10 +3,11 @@
 // with. Whoever can read the file can do anything to It's data, so it is this person's alone.
 import { spawnSync } from 'node:child_process'
 import { createHash, createHmac, randomBytes } from 'node:crypto'
-import { accessSync, constants, existsSync, linkSync, mkdirSync } from 'node:fs'
+import { accessSync, constants, existsSync, linkSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { PORTS, STORAGE, sizeSaid, storageBytes } from '@it/protocol'
 import { asPort, dropName, home, inHome, Problem, portAsked, readJson, settingsFile, writeFlushed, writePrivate as writeWhole } from '../lib'
+import { asksWindows, movedToFree } from '../win32'
 
 // How a record is written lives with everything else that writes into It's folder, and is
 // given on from here under the names the service knows it by
@@ -191,29 +192,78 @@ export function cannotRunHere(stderr: string, code: string | undefined, there: b
   return null
 }
 
+/** Said where a disk has no way for only one of several programs to make a file. */
+const unfit = (code: string) =>
+  new Problem(
+    `It cannot keep its folder at ${home()}: the disk it is on did not let It make a file there in the one way that only one program at a time can${/^E[A-Z0-9_]{2,30}$/.test(code) ? ` (${code})` : ''}.`,
+    'home_unfit',
+    'The folder has to be on a disk of this computer’s own, and not on a memory stick or a network share. IT_HOME names another folder for It.',
+  )
+const codeOf = (err: unknown) => String((err as NodeJS.ErrnoException).code ?? '')
+
+/** The folders that were seen to let a file have a second name. */
+const twoNames = new Set<string>()
 /**
- * Gives a file that has been written whole its name, where nothing has that name yet. A second
- * name for a file is given in one step and only where the name is free, so of all the programs
- * that try at the same moment one does it, and what the others then find under the name is
- * finished. Whether this program was the one. The file's first name is taken away either way.
+ * Refuses a folder on a disk that cannot give a file a second name. A file can be moved to a
+ * free name there all the same. But an It from before that, and It under Node, make their locks
+ * by a second name only, and would not be kept from the folder by one that was moved. It is asked
+ * of a file made for the asking, once for each folder.
+ */
+function takesTwoNames(folder: string): void {
+  if (twoNames.has(folder)) return
+  const asked = path.join(folder, `.names.${process.pid}`)
+  try {
+    writeFileSync(asked, '', { mode: 0o600 })
+    linkSync(asked, `${asked}.two`)
+  } catch (err) {
+    // One was left there by a program under the same number: the disk gave it then
+    if (codeOf(err) !== 'EEXIST') throw unfit(codeOf(err))
+  } finally {
+    for (const name of [`${asked}.two`, asked])
+      try {
+        rmSync(name, { force: true })
+      } catch {
+        // It holds nothing, and that it stays says nothing of the disk
+      }
+  }
+  twoNames.add(folder)
+}
+
+/**
+ * Gives a file that has been written whole its name, where nothing has that name yet. It is done
+ * in one step and only where the name is free, so of all the programs that try at the same moment
+ * one does it, and what the others then find under the name is finished. Whether this program was
+ * the one. The file's first name is gone either way.
+ *
+ * The file is given a second name and its first is taken away. Windows can come to refuse for
+ * good that a file be replaced which another program looked up while it had both names. So there
+ * the standalone program moves the file instead (`movedToFree`), which then never has two. Only
+ * Windows saying that it moved it counts. Where it says that it did not, what is on the disk
+ * tells why: something has the name, or it is tried again for a second, since a program that
+ * looks into every new file may have this one open. Refused after that as well, or not to be
+ * asked, the file is given its second name there too.
  *
  * This is the only way It makes a file that must be made once: its settings, and its locks.
- * A disk that cannot give a file a second name has no other step that only one program can
- * take and that leaves nothing half made for another to find. So It does not keep its folder
- * on such a disk, and says so here.
+ * A disk that cannot give a file a second name has no other step that every It can take, only one
+ * program at a time, and that leaves nothing half made for another to find. So It does not keep
+ * its folder on such a disk, and says so here.
  */
-export function makeOnce(whole: string, file: string): boolean {
+export function makeOnce(whole: string, file: string, move = asksWindows() ? movedToFree : undefined): boolean {
   try {
+    if (move) takesTwoNames(path.dirname(file))
+    for (let tries = 0; move && tries < 40; tries++) {
+      const moved = move(whole, file)
+      if (moved === undefined) break
+      if (moved) return true
+      if (existsSync(file)) return false
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 25)
+    }
     linkSync(whole, file)
     return true
   } catch (err) {
-    const code = String((err as NodeJS.ErrnoException).code ?? '')
-    if (code === 'EEXIST') return false
-    throw new Problem(
-      `It cannot keep its folder at ${home()}: the disk it is on did not let It make a file there in the one way that only one program at a time can${/^E[A-Z0-9_]{2,30}$/.test(code) ? ` (${code})` : ''}.`,
-      'home_unfit',
-      'The folder has to be on a disk of this computer’s own, and not on a memory stick or a network share. IT_HOME names another folder for It.',
-    )
+    if (err instanceof Problem) throw err
+    if (codeOf(err) === 'EEXIST') return false
+    throw unfit(codeOf(err))
   } finally {
     dropName(whole)
   }

@@ -58,6 +58,8 @@ export const ROOT_FILES = [
 // if IT_HOME was set to a project by mistake, so only that level uses a file list.
 export const ROOT_FOLDERS = ['backend', 'content', 'content-data', 'logs', 'publication-pending', 'addons', 'bin', 'tour-pictures']
 const LOCK_SUFFIX = /^(?:\.after\.(?:[0-9a-f]{16}|unread-\d+-\d+))?(?:\.[0-9a-f]{16}\.tmp)?$/
+/** The empty file, and its second name, by which a folder is asked whether it lets a file have two (`makeOnce`), with the number of the program that asked. */
+const NAMES_ASKED = /^\.names\.([1-9]\d*)(?:\.two)?$/
 export const ROOT_LOCKS = ['connector.lock', 'setup.lock', 'enrol.lock']
 /**
  * The locks a command takes beside a note of conversations, or the note of when a browser was
@@ -192,6 +194,8 @@ export function removeInstallationFiles(folder: string, keepAddons: boolean): st
   for (const name of readdirSync(folder)) {
     const sidecar = /^(.*)\.([1-9]\d*)\.tmp$/.exec(name)
     if (sidecar && records.includes(sidecar[1]!) && abandoned(sidecar[2]!)) remove(name)
+    const asked = NAMES_ASKED.exec(name)
+    if (asked && abandoned(asked[1]!) && lstatSync(path.join(folder, name), { throwIfNoEntry: false })?.size === 0) remove(name)
     // The shell installer records the process and machine that made each staging folder.
     // Apply its own cleanup rule here too: only a dead local owner proves the downloads
     // are abandoned. An old.* file may be the only copy of something moved aside, so a

@@ -589,7 +589,9 @@ describe('installation ownership', () => {
       for (const suffix of ['', `.after.${live.holder}`, `.${live.holder}.tmp`, `.after.${live.holder}.${live.holder}.tmp`])
         removed.push(put(at, lock + suffix, dead))
     }
-    const kept = ['connector.lock.notes', 'setup.lock.after.1234567890abcdef', 'addons-notes']
+    // What a program that ended while it asked the folder for a file of two names left
+    for (const name of [`.names.${pid}`, `.names.${pid}.two`]) removed.push(put(at, name, ''))
+    const kept = ['connector.lock.notes', 'setup.lock.after.1234567890abcdef', 'addons-notes', `.names.${pid}.three`, `.names.${pid}0.two`, '.names.1']
     const activeOwner = { ...live, holder: 'b'.repeat(16) }
     const active = `enrol.lock.${activeOwner.holder}.tmp`
     if (unknown) {

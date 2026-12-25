@@ -3,12 +3,13 @@
 // a millisecond, where `icacls`, `whoami` and PowerShell each take from a twentieth of a second
 // to many seconds, for all of which a program that waits for them does nothing else.
 //
-// Only three things are asked, the ones that everything else waited for: which account this is,
-// that a file be kept to it, and when a process was started. Each is asked by functions that
+// Four things are asked. Three are ones that everything else waited for: which account this is,
+// that a file be kept to it, and when a process was started. The fourth has no program to ask in
+// its place: that a file be given a name that is free, and no other's. Each is asked by functions that
 // Microsoft documents, and each answer is checked before it is gone by. Under Node, away from
 // Windows, and wherever a call fails or an answer does not hold up, a function here says that it
-// could not be done, with `undefined` or `false`, and whoever asked starts the program that did
-// it before.
+// could not be done, with `undefined` or `false`, and whoever asked does it the way it was done
+// before.
 import path from 'node:path'
 
 /** What of `bun:ffi` the program uses, as far as it uses it. */
@@ -32,6 +33,7 @@ function load() {
       GetProcessId: { args: [u64], returns: u32 },
       GetExitCodeProcess: { args: [u64, ptr], returns: i32 },
       GetProcessTimes: { args: [u64, ptr, ptr, ptr, ptr], returns: i32 },
+      MoveFileExW: { args: [ptr, ptr, u32], returns: i32 },
     }).symbols,
     security: dlopen('advapi32.dll', {
       OpenProcessToken: { args: [u64, u32, ptr], returns: i32 },
@@ -60,6 +62,18 @@ function asked<T>(ask: (w: Calls) => T | undefined): T | undefined {
 }
 /** Whether this program can ask Windows itself. */
 export const asksWindows = (): boolean => asked(() => true) ?? false
+
+// ---------- a name that is free ----------
+
+/** A path as Windows' functions take it: in full, in the form that may be longer than 260 letters, and ended by a zero. */
+const wide = (file: string) => Buffer.from(`${path.toNamespacedPath(path.resolve(file))}\0`, 'utf16le')
+/**
+ * Moves a file to another name on its disk where nothing has that name, in one step, which is
+ * something neither Node nor Bun has a call for: theirs takes the place of what is there. Whether
+ * Windows says that it did. Undefined where it cannot be asked. Why it did not is not told: the
+ * runtime may have asked Windows something of its own before the reason could be read.
+ */
+export const movedToFree = (from: string, to: string): boolean | undefined => asked((w) => w.kernel.MoveFileExW(wide(from), wide(to), 0) !== 0)
 
 // ---------- whose something is ----------
 
