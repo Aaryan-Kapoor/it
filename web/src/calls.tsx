@@ -340,7 +340,9 @@ export function CallWindow({
               <Glyph name="before" size={18} />
             </button>
             <span className="cw-place">
-              {place + 1} of {queue.length}
+              {place + 1}
+              <span className="cw-of"> of </span>
+              {queue.length}
             </span>
             <button type="button" title="The next (→)" aria-label="The next" aria-disabled={place === queue.length - 1} onClick={() => step(1)}>
               <Glyph name="right" size={18} />
@@ -359,9 +361,11 @@ export function CallWindow({
             className="cw-later cw-away"
             title={`Put away: ${PUT_AWAY_SAYS.toLowerCase()}`}
             aria-description={PUT_AWAY_SAYS}
+            aria-label="Put away"
             onClick={putAwayNow}
           >
-            Put away
+            <span className="cw-away-words">Put away</span>
+            <Glyph name="x" size={13} className="cw-away-x" />
           </button>
         )}
       </header>

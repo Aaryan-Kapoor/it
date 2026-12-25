@@ -826,9 +826,28 @@
   color: var(--fg);
   font: inherit;
 }
-/* Two words, which the narrow head of a phone keeps on one line */
+/* Two words, which the narrow head of a phone keeps on one line, and beside the place in the queue
+   a cross, as it is on a call over a page: the page's name keeps enough to be told by */
 .cw-away {
   white-space: nowrap;
+}
+.cw-away-x {
+  display: none;
+}
+@media (max-width: 430px) {
+  .cw-pager ~ .cw-away > .cw-away-words {
+    display: none;
+  }
+  .cw-pager ~ .cw-away > .cw-away-x {
+    display: block;
+  }
+  .cw-of {
+    font-size: 0;
+  }
+  .cw-of::after {
+    content: "/";
+    font-size: 13px;
+  }
 }
 /* Under the head, the small page of the call in view, on its agent's own ground, which comes in
    as the page draws it: nothing of the site's is painted under it first. The others that are
