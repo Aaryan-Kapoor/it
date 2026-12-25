@@ -236,6 +236,29 @@ describe('the site’s stylesheets', () => {
     expect(said('.wake-name', 'font-size')).toBe(said('.row-name', 'font-size'))
   })
 
+  test('the buttons of a workspace have the site’s corners, and its main ones answer the pointer as every main button does', () => {
+    const workspace = sheets.find((s) => s.file === 'workspace.css')!.text
+    const corners = (selector: string) =>
+      [...workspace.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+        .filter((m) => m[1]!.split(',').some((one) => one.trim() === selector))
+        .flatMap((m) => [...m[2]!.matchAll(/border-radius: ([^;]*);/g)].map((r) => r[1]))
+    for (const button of ['.ws-retry', '.ws-p-fail-try', '.ws-fail-a button', '.ws-stopb', '.ws-b', '.ws-tool']) {
+      expect(corners(button), button).toEqual(['var(--r-sm)'])
+    }
+    for (const smaller of ['.ws-p-head .ws-b', '.ws-p-state .ws-stopb']) expect(corners(smaller), smaller).toEqual([])
+    const lit = /([^{}]*button\.primary:hover[^{}]*)\{[^{}]*\}/.exec(sheets.find((s) => s.file === 'styles.css')!.text)![1]!
+    for (const main of [
+      '.page-talk-reply',
+      '.page-talk-send',
+      '.ws-send',
+      '.cp-send[data-ready]',
+      '.ws-retry',
+      '.ws-p-fail-try',
+      '.ws-fail-a button[data-primary]',
+    ])
+      expect(lit).toContain(`${main}:hover`)
+  })
+
   test('paper has the colours of the light scheme, whatever scheme the screen has', () => {
     expect(sheets.find((s) => s.file === 'styles.css')!.text).toMatch(/@media \(prefers-color-scheme: light\), print \{\s*:root \{\s*color-scheme: light;/)
   })

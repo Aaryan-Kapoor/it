@@ -589,7 +589,15 @@ button.primary:disabled {
   color: var(--fg-faint);
   box-shadow: none;
 }
-button.primary:hover:not(:disabled) {
+/* The main button under the pointer, by whatever name it has where it stands: over a page, in a workspace and in the composer too */
+button.primary:hover:not(:disabled),
+.page-talk-reply:hover,
+.page-talk-send:hover:not([aria-disabled="true"]),
+.ws-send:hover:not([aria-disabled="true"]),
+.cp-send[data-ready]:hover,
+.ws-retry:hover:not([aria-disabled="true"]),
+.ws-p-fail-try:hover:not([aria-disabled="true"]),
+.ws-fail-a button[data-primary]:hover:not([aria-disabled="true"]) {
   background: color-mix(in oklab, var(--fg) 88%, var(--bg));
 }
 button.danger {
@@ -2913,9 +2921,6 @@ input.card-title::selection {
   font-size: var(--t-sm);
   font-weight: 600;
   cursor: pointer;
-}
-.page-talk-reply:hover {
-  background: color-mix(in oklab, var(--fg) 88%, var(--bg));
 }
 
 /* Opened: who the agent is, what it said and what was sent to it, and the box to type in. It ends in
