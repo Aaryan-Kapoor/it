@@ -458,7 +458,7 @@ export function Composer({
             'How it asks',
             <>
               <Glyph name={askGlyph(c.asking)} size={15} />
-              {!phone && <span>{c.asking.name}</span>}
+              <span>{c.asking.name}</span>
             </>,
             { danger: c.asking.never },
           )}

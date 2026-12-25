@@ -85,8 +85,13 @@ export function NoAppSaid({ machine }: { machine: Choices['machine'] }) {
   )
 }
 
-/** The line picture of a way of asking: shut where it asks first, a pen where it edits on its own, and open where it never asks. */
-export const askGlyph = (a: Asking): GlyphName => (a.never ? 'unlock' : a.name === 'Asks first' ? 'lock' : 'pen')
+/**
+ * The line picture of a way of asking, which on a phone stands for its name: shut where it asks
+ * first, a command's prompt where it asks to run one, struck through where what it would ask is
+ * refused, a pen where it goes on by itself, and open where it never asks.
+ */
+export const askGlyph = (a: Asking): GlyphName => (a.never ? 'unlock' : (ASK_GLYPHS[a.name] ?? 'pen'))
+const ASK_GLYPHS: Record<string, GlyphName> = { 'Asks first': 'lock', 'Asks to run': 'prompt', 'Don’t Ask': 'refuse' }
 
 /** The machine's control: its name, `T3` where the app runs as a thread there, and its state where no start can be made on it. */
 export function machineSaid(c: Choices, now: number): string {

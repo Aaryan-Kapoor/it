@@ -1666,6 +1666,16 @@ describe('on a phone', () => {
     expect(control('folder')!.querySelector('.cp-path')!.getAttribute('title')).toBe('/home/ana/programming/it')
   })
 
+  test('how it asks is told before Start is pressed: it is named to a reader of the screen, and each way has a picture of its own', async () => {
+    await shown()
+    await open()
+    expect(nameOf(control('asks')!)).toBe('How it asks: Auto')
+    const { askings } = await import('./composer-data')
+    const { askGlyph } = await import('./composer-menus')
+    const pictures = (harness: string) => askings(harness).map((a) => askGlyph(a))
+    for (const harness of ['claude-code', 'codex']) expect([harness, new Set(pictures(harness)).size]).toEqual([harness, askings(harness).length])
+  })
+
   test('a menu is a sheet with a handle, which asks for no keyboard, tells the composer how tall it is, and closes on a press behind it', async () => {
     await shown()
     await open()

@@ -462,6 +462,17 @@
 .cp-b.cp-asks[data-danger] {
   color: var(--danger);
 }
+/* Its words are drawn where the row has room for them beside a model's. Where it has not, its picture
+   stands for them, and they are there to be read aloud */
+@media (max-width: 540px) {
+  .cp-asks > span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+}
 .cp-down {
   flex: none;
   opacity: 0.5;
