@@ -1972,8 +1972,8 @@ export class Guard extends Component<{ children: ReactNode; shown?: string; onNo
     const code = refusal(error).code
     if (code === 'not_found' && !this.gone()) this.props.onNone?.()
     if (['not_found', 'unauthenticated', 'forbidden', 'invalid', 'conflict'].includes(code)) return
-    const wait = [1000, 5000, 15_000, 60_000][this.retries++]
-    if (wait === undefined) return
+    // Less and less often, and never given up: a display nobody is standing at puts itself right once It is
+    const wait = [1000, 5000, 15_000, 60_000][this.retries++] ?? 300_000
     this.timer = setTimeout(() => {
       this.due = true
       this.retry()
