@@ -18,6 +18,8 @@ const asked: { fn: string; args: Record<string, any> }[] = []
 let refuse: unknown
 /** Whether It can be reached, and, while it cannot, what lets an answer through once it can. */
 let online = true
+/** How many more times the backend fails at an answer, with no word of why. */
+let busy = 0
 let through: (() => void) | null = null
 /** Whether the connection says that it is there and carries nothing. */
 let silent = false
@@ -27,6 +29,7 @@ const client = {
     const name = getFunctionName(fn as never)
     asked.push({ fn: name, args })
     if ((name === 'attention:answer' || name === 'attention:putAway') && (!online || silent)) await new Promise<void>((r) => (through = r))
+    if (name === 'attention:answer' && busy-- > 0) throw new Error('[CONVEX M(attention:answer)] [Request ID: 0123] Server Error')
     if ((name === 'attention:answer' || name === 'attention:putAway') && refuse) throw refuse
     if (name === 'attention:putAway') return { putAway: true }
     if (name === 'attention:answer') return { actionId: 'action-1' }
@@ -117,6 +120,7 @@ beforeEach(() => {
   seenAsked.length = 0
   seenFails = false
   refuse = undefined
+  busy = 0
   putsAway = true
   online = true
   through = null
@@ -131,6 +135,18 @@ afterEach(() => {
 })
 
 describe('the frame of a call', () => {
+  test('an answer that the backend fails at for a moment is asked once more by itself, as the same answer, and nothing is said of it', async () => {
+    await framed()
+    const { port } = await greeted()
+    const got = heard(port)
+    busy = 1
+    await send(port, action('approve'))
+    expect([answers().length, got.filter((m) => m.type === 'it:result')]).toEqual([1, []])
+    await act(() => new Promise<void>((r) => realTimeout(r, 2100)))
+    expect(answers().map((a) => a.args.envelope.clientActionId)).toEqual(['click-00000001', 'click-00000001'])
+    expect([got.find((m) => m.type === 'it:result')?.ok, answered]).toEqual([true, 1])
+  })
+
   test('asks for a showing of the call, and frames its small page from the pages’ port, sandboxed, with nothing of the site’s in its address', async () => {
     await framed()
     expect(asked.map((a) => a.fn)).toEqual(['attention:show', 'mounts:ticket'])

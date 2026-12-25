@@ -101,6 +101,12 @@ describe('the site’s stylesheets', () => {
     expect(
       rules.filter((r) => r.selector.includes('.page-view > .notice')).map((r) => [r.rule.includes('var(--notices-h, 0px)'), r.rule.includes('bottom: auto')]),
     ).toEqual([[true, true]])
+    // But for a seat whose button rests at the top, archived or not: one rule, of the same weight as that one and after it
+    const places = rules.map((r) => r.selector.replace(/\/\*[\s\S]*?\*\//g, '').trim())
+    const atTop = places.filter((s) => s.includes('.ws-seat--button'))
+    expect(atTop).toEqual(['.shell[data-view="page"]:has(.ws-seat--button[data-corner^="t"]) .toast-stack'])
+    expect(places.indexOf(atTop[0]!)).toBe(places.indexOf('.shell[data-view="page"]:has(.page-view > .notice) .toast-stack') + 1)
+    expect(rules[places.indexOf(atTop[0]!)]!.rule).toMatch(/top: auto;\s*bottom: calc\(12px/)
     const beside = rules.filter((r) => /right: auto/.test(r.rule)).map((r) => r.selector)
     expect(beside).toHaveLength(2)
     for (const opened of ['.page-talk--open', '.ws-seat--open', '.ws-cap-call']) expect(beside[0]).toContain(opened)
@@ -268,7 +274,7 @@ describe('the site’s stylesheets', () => {
 
   test('where a page’s bar has room for one word of a lock, it is the one that says what a press does', () => {
     const shared = sheets.find((s) => s.file === 'styles.css')!.text
-    const hidden = [...shared.matchAll(/([^{}]*\.lock-mark[^{}]*)\{\s*display: none;\s*\}/g)].flatMap((m) => m[1]!.split(',').map((one) => one.trim()))
+    const hidden = [...shared.matchAll(/([^{}]*\.lock-mark[^{}]*)\{\s*display: none;\s*\}/g)].flatMap((m) => m[1]!.split(/,\n/).map((one) => one.trim()))
     expect(hidden).toContain('.lock-mark-said')
     expect(hidden).not.toContain('.lock-mark-how')
   })

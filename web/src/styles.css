@@ -3869,6 +3869,12 @@ iframe.page-frame.is-loaded {
   top: calc(var(--bar-h, calc(var(--nav-h) + env(safe-area-inset-top, 0px))) + var(--notices-h, 0px) + 18px);
   bottom: auto;
 }
+/* Where the button of a workspace's seat rests at the top of the page, a notice rises from the foot
+   instead, and does not cover it: under the line of an archived workspace too, so this comes after that */
+.shell[data-view="page"]:has(.ws-seat--button[data-corner^="t"]) .toast-stack {
+  top: auto;
+  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+}
 /* The box the person opened to type to the agent, over a page or as a workspace's seat, stands at
    the right for as long as they talk, and so does a workspace's call over its closed seat: a
    notice comes at the left, beside it, however tall it grows and however low the window is. What
@@ -6667,7 +6673,7 @@ fieldset.media-bar {
    the name can spare */
 @media (max-width: 720px) {
   .page-nav:has(.media-ask, .media-waiting, .media-photo, .media-takeback, .media-live) :is(.page-nav-mark, .need-others, .updated-ask),
-  .page-nav:has(.updated-ask) :is(.page-nav-mark, .lock-mark-how, .lock-mark-here),
+  .page-nav:has(.updated-ask) :is(.page-nav-mark, .lock-mark-said),
   .page-nav:has(.media-ask, .media-waiting, .media-photo, .media-takeback) .page-nav-mid,
   .page-nav:has(.media-ask, .media-waiting, .media-photo) .page-nav-actions,
   .page-nav-actions:has(.media-takeback) > :not(.media-takeback) {

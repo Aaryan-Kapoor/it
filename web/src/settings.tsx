@@ -720,7 +720,7 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
   const props = { c, anchor: menu ? (anchors.current[menu] ?? null) : null, below: true, onClose: close }
   return (
     <section className="starts">
-      <h2 className="starts-name">New pages start with</h2>
+      <h2>New pages start with</h2>
       <HereAlone />
       <div className="starts-row panel">
         {control('model', 'cp-b', 'Model', <ModelSaid c={c} />, { lit: c.lit === 'model' })}

@@ -1856,6 +1856,50 @@ describe('a start', () => {
     expect(kept().machine).toBeUndefined()
   })
 
+  test('filled in with the model, the effort, how it asks and the screen of a failed start, it is made with them, and none of them is what a later start begins with', async () => {
+    const { fillComposer } = await import('./startfill')
+    localStorage.setItem(
+      'it.start.choices',
+      JSON.stringify({ machine: 'm1', model: { 'claude-code': 'sonnet' }, effort: { 'claude-code': 'low' }, mode: { 'claude-code': 'default' } }),
+    )
+    const was = kept()
+    const failed = { prompt: 'Book the hotel', machineId: 'm1', harness: 'claude-code', folder: '~/gone', mode: 'bypassPermissions' }
+    const fill = (more: object) => act(async () => fillComposer({ ...failed, ...more }))
+    const says = () => ['model', 'asks', 'show'].map((name) => control(name)!.textContent)
+    await shown([machine, laptop])
+    await open()
+    const own = says()
+    await click(control('show'))
+    await click(row('TV'))
+    // Emptied and closed, what it brought is gone, and the screen chosen before is back
+    await fill({ model: 'opus', effort: 'max', showOn: null })
+    expect(says()).toEqual(['Opus 5.5Max', 'Never asks', 'this screen'])
+    await type('')
+    await key(area(), 'Escape')
+    await open()
+    expect(says()).toEqual([own[0], own[1], 'TV'])
+    await click(control('show'))
+    await click(row('this screen'))
+    // The app's own model and effort are carried over as well as chosen ones, and so is another screen
+    await fill({ model: null, effort: null, showOn: 'd-tv' })
+    expect(says()).toEqual(['Claude Code’s default', 'Never asks', 'TV'])
+    expect(host.querySelector('.cp-said')).toBeNull()
+    await fill({ model: 'opus', effort: 'max', showOn: 'd-tv' })
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts().at(-1)!.args).toMatchObject({ model: 'opus', effort: 'max', mode: 'bypassPermissions', showOn: 'd-tv', folder: '~/gone' })
+    await open()
+    expect(says()).toEqual(own)
+    expect(kept()).toEqual(was)
+    // The screen it was for is the one this is
+    await fill({ model: 'opus', effort: 'max', showOn: 'd-here' })
+    expect([control('show')!.textContent, host.querySelector('.cp-said')]).toEqual(['this screen', null])
+    // What it brought was for that app on that machine: with another chosen, what is remembered counts again
+    await click(control('machine'))
+    await click(row('laptop'))
+    expect(says()[0]).toBe(own[0])
+  })
+
   test('filled in over a draft, it puts the draft and its files aside, says so, sends none of them, and has them back once the start is made', async () => {
     const { fillComposer } = await import('./startfill')
     const { ASIDE_SAYS } = await import('./composer')
