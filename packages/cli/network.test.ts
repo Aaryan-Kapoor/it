@@ -430,7 +430,10 @@ describe.skipIf(!program || process.platform === 'win32')('`it network`, run as 
     for (const child of children.splice(0)) {
       if (child.exitCode === null && child.signalCode === null) {
         child.kill('SIGTERM')
+        // This is given ten seconds. A service that has not ended shortly before says what holds it
+        const late = setTimeout(() => console.log(`The service has not ended eight seconds after it was asked to. Its log:\n${log()}`), 8000)
         await new Promise((resolve) => child.once('exit', resolve))
+        clearTimeout(late)
       }
     }
     // Where nobody asked for it, no service a test here started has had its door open on every address of the machine
