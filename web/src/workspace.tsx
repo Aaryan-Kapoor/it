@@ -15,11 +15,11 @@ import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { FIND_KEY } from './finder'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
-import { api, displayKey, type Id, navigate, refusal, useBackendTakes } from './lib'
+import { api, displayKey, heardBy, type Id, navigate, refusal, useBackendTakes } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { Mounts } from './mount'
-import { say } from './notifications'
+import { orWaits, say } from './notifications'
 import { refusedClick, refusedLately, thisSession } from './outbox'
 import { ActionStatus, RefusedClick, RefusedLately, SENDING_SAID_MS, type Turn, useUnreachable } from './pages'
 import { progressFor } from './progress'
@@ -122,6 +122,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const user = who ?? ''
   const allowed = allowedFor(role)
   const { w, now, status, failure } = useWorkspace(wkey)
+  /** The time its machine is judged by, which stands still while It cannot be reached. */
+  const heard = heardBy(now)
   const doings = w?.doings ?? []
   const typing = useTyping(user, wkey, w?.messages)
   const controls = useControls(user)
@@ -131,7 +133,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const machine = machines?.find((m) => m.id === w?.machine.id)
   // What can be done about a start that failed, from the words of its failure
   const failed = status === 'failed' && w ? failureOf(w, failure) : null
-  const remedies = useRemedies(w ?? NO_WORKSPACE, failure, failed ?? NO_FAILURE, machines, now, allowed.retry && failed !== null)
+  const remedies = useRemedies(w ?? NO_WORKSPACE, failure, failed ?? NO_FAILURE, machines, heard, allowed.retry && failed !== null)
   const slug = w?.face?.slug
   const page = useQuery(api.artifacts.get, slug ? (service?.functions === 'current' ? { slug, history: false } : { slug }) : 'skip')
   // A call that is its sentence alone ends when the person opens the workspace, and is kept in sight here
@@ -187,7 +189,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const placement = { placed: seat.placed, style: seat.placed ? seat.style : {} }
   // The seat drawn otherwise (opened or closed, with a call or without, in another state)
   // settles again, shielded, before it takes a press: a press aimed at what was there lands nowhere
-  const seatLook = w && status ? `${seatOpen}|${seatLine(w, status, now).kind}|${w.call?.id ?? ''}` : ''
+  const seatLook = w && status ? `${seatOpen}|${seatLine(w, status, heard).kind}|${w.call?.id ?? ''}` : ''
   const { spot } = seat
   useLayoutEffect(() => {
     if (seatLook) spot.unsettle()
@@ -273,7 +275,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const recent = useQuery(api.actions.forArtifact, page ? { artifactId: page.id as Id<'artifacts'> } : 'skip')
   const unreachable = useUnreachable()
   const work = page ? { turn: (page as { turn?: Turn | null }).turn ?? null, machineSeenAt: page.machineSeenAt, stoppedAt: page.stoppedAt } : undefined
-  const progress = page ? progressFor(recent, unreachable ? undefined : work, now, (page as { listening?: Listening }).listening) : null
+  const progress = page ? progressFor(recent, unreachable ? undefined : work, heard, (page as { listening?: Listening }).listening) : null
   const progressSaid = progress ? JSON.stringify(progress) : null
   const faulted = page && fault?.of === `${page.id}:${page.version}` ? fault : null
 
@@ -290,6 +292,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     )
   }, [w, allowed.stop, controls])
   const stopSending = useStopSending(controls.stopping, w?.stopping === true)
+  const startSending = useLate(remedies.sending)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
@@ -344,9 +347,10 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   // While It cannot be reached nothing here is new: no clock runs on, and the seat's line says so
   const since = unreachable ? null : clockSince(w, statusNow)
   const clock = seatClock(since, now)
-  const said = seatLine(w, statusNow, now, failure)
+  const said = seatLine(w, statusNow, heard, failure)
   const line = unreachable ? { ...said, after: OUT_OF_REACH } : said
-  const lineSaid = stopSending && line.kind === 'working' ? { ...line, text: STOP_SENDING } : line
+  const lineSaid =
+    stopSending && line.kind === 'working' ? { ...line, text: STOP_SENDING } : startSending && line.kind === 'failed' ? { ...line, text: START_SENDING } : line
   const conversationId = w.conversation
 
   const remedy = (r: Remedy, typed?: string, files?: File[]) => remedies.run(r, typed, files).catch((err) => say(refusal(err).message, 'error'))
@@ -367,26 +371,27 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     allowed,
     open: menuOpen,
     onOpen: setMenuOpen,
-    onRename: (title) => void controls.rename({ key: w.key, title }).catch((err) => say(refusal(err).message, 'error')),
+    onRename: (title) => void orWaits(controls.rename({ key: w.key, title })).catch((err) => say(refusal(err).message, 'error')),
     onRenameAsked: () => {
       if (phase === 'page') setSeatOpen(true)
       setRenaming(true)
     },
     onPin: () =>
-      void (w.pinned ? controls.unpin({ key: w.key }) : controls.pin({ key: w.key })).then(
+      void orWaits(w.pinned ? controls.unpin({ key: w.key }) : controls.pin({ key: w.key })).then(
         () => say(pinnedSaid(!w.pinned)),
         (err) => say(refusal(err).message, 'error'),
       ),
     onArchive: () =>
-      void controls.archive({ key: w.key }).then(
+      void orWaits(controls.archive({ key: w.key })).then(
         () => {
           sayArchived(w.title, () => controls.unarchive({ key: w.key }))
-          navigate('/')
+          // Done once It was back, it does not take the person from wherever they have gone since
+          if (location.pathname === `/w/${w.key}`) navigate('/')
         },
         (err) => say(refusal(err).message, 'error'),
       ),
     onUnarchive: () =>
-      void controls.unarchive({ key: w.key }).then(
+      void orWaits(controls.unarchive({ key: w.key })).then(
         () => say(backSaid(w.title)),
         (err) => say(refusal(err).message, 'error'),
       ),
@@ -488,6 +493,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
             remedies={remedies.list}
             onRemedy={(r) => void remedy(r)}
             remedying={remedies.busy}
+            startSending={startSending}
             filesNote={remedies.filesNote}
             failed={failed}
             seenCall={seen.kept}
@@ -545,6 +551,19 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
 
 /** What is said of a stop that has not reached It yet, as a page's bar says it, short enough for the closed seat's one line. */
 const STOP_SENDING = 'Sending the stop. Keep this tab open'
+/** And of a start again, which is in this tab alone until It has it as a stop is. */
+const START_SENDING = 'Sending it. Keep this tab open'
+
+/** Whether something asked of It has been on its way for longer than an answer takes. */
+function useLate(asked: boolean): boolean {
+  const [late, setLate] = useState(false)
+  useEffect(() => {
+    if (!asked) return setLate(false)
+    const timer = setTimeout(() => setLate(true), SENDING_SAID_MS)
+    return () => clearTimeout(timer)
+  }, [asked])
+  return asked && late
+}
 
 /**
  * Whether a stop asked from the workspace is to be said to be on its way, with the tab to keep
@@ -554,13 +573,7 @@ const STOP_SENDING = 'Sending the stop. Keep this tab open'
  * to be stopping only once It says so.
  */
 export function useStopSending(asked: boolean, stopping: boolean): boolean {
-  const [late, setLate] = useState(false)
-  useEffect(() => {
-    if (!asked) return setLate(false)
-    const timer = setTimeout(() => setLate(true), SENDING_SAID_MS)
-    return () => clearTimeout(timer)
-  }, [asked])
-  return asked && late && !stopping
+  return useLate(asked) && !stopping
 }
 
 /** What of the seat's box is looked at for whether it moved by itself: its height, and the edges it is laid from. */
@@ -589,6 +602,8 @@ interface FormingProps {
   remedies: { r: Remedy; label: string }[]
   onRemedy: (r: Remedy) => void
   remedying: boolean
+  /** Whether a start again has been on its way for longer than an answer takes, and the person is to keep the tab open. */
+  startSending: boolean
   filesNote: string | null
   failed: FailureWords | null
   seenCall: Call | null
@@ -623,7 +638,7 @@ function Forming(p: FormingProps) {
   const quiet = status === 'failed' || status === 'stopped'
   const waits = waitsForYou(w, status)
   const tone = toneOf(status, waits)
-  const steps = stepsOf(w, status, now)
+  const steps = stepsOf(w, status, heardBy(now))
 
   // The field, which ripples out from the agent's face each time it says what it is doing. It is
   // made once for the view, and what changes about it is told to it below
@@ -853,7 +868,7 @@ function OpensOn({ w }: { w: Workspace }) {
   const chosen = others.find((d) => d.id === w.showOn) ?? null
   const pick = (id: string | null) => {
     setOpen(false)
-    void choose({ key: w.key, displayId: id as Id<'displays'> | null, expectedSession: thisSession() }).then(
+    void orWaits(choose({ key: w.key, displayId: id as Id<'displays'> | null, expectedSession: thisSession() })).then(
       () => say(id ? `It opens on ${others.find((d) => d.id === id)?.name ?? 'that screen'} as well, once its page is ready.` : 'It opens here only.'),
       (err) => {
         const r = refusal(err) as ReturnType<typeof refusal> & { locked?: unknown; notPaired?: unknown }
@@ -992,6 +1007,7 @@ function FailCard(p: FormingProps) {
           ))}
         </div>
       )}
+      {p.startSending && <p className="ws-fail-files">{START_SENDING}.</p>}
     </div>
   )
 }

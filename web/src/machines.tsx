@@ -1,29 +1,18 @@
 // The machines where the person's agents run, and which agent apps (harnesses, in the code) on
 // each are connected. The site only records the choice; the connector on the machine does the
 // installing.
-import {
-  ALIVE,
-  type Harness as AppName,
-  HARNESSES,
-  INSTALL,
-  newer,
-  noWakeHere,
-  TURN_ON_MS,
-  TURNS_ON,
-  WAKE_MODES,
-  WAKES,
-  wakeModeOf,
-  wakesOn,
-} from '@it/protocol'
+import { type Harness as AppName, HARNESSES, INSTALL, newer, noWakeHere, TURN_ON_MS, TURNS_ON, WAKE_MODES, WAKES, wakeModeOf, wakesOn } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
-import { Copyable, Dialog, Why } from './dialog'
+import { CODE_WAITS, Copyable, Dialog, NO_CODE_NOW, Why } from './dialog'
 import { ago, api, type Id, refusal, serverNow, useNow, useOpener } from './lib'
 import { NoAddress, OtherAddresses, useWhere } from './network'
 import { orWaits } from './notifications'
+import { NotYetHere, useUnreachable } from './pages'
 import { RevokeMachine } from './paired'
-import { stopWarning, updateOf, withCode } from './update'
+import { isOnline, stopWarning, updateOf, withCode } from './update'
 import { used, useShown } from './used'
+import { useConnected } from './workspace-data'
 
 const LABEL: Record<string, string> = {
   'claude-code': 'Claude Code',
@@ -139,7 +128,7 @@ export function Machines() {
   const now = useNow(15_000)
   const [adding, setAdding] = useState(false)
   const done = useCallback(() => setAdding(false), [])
-  if (machines === undefined) return <main className="list-view" role="status" />
+  if (machines === undefined) return <NotYetHere className="list-view" title="Machines" comes="Your machines are shown" />
   return (
     <main className="list-view">
       <header className="list-head">
@@ -203,13 +192,16 @@ function AddMachine({ onClose }: { onClose: () => void }) {
       setError(refusal(err).message)
     }
   }, [convex])
-  // A code is made as the dialog opens: opening it is the asking
+  // A code is made as the dialog opens: opening it is the asking. It is asked for only once It is
+  // there, so that a dialog closed again while it was away leaves no code to be made that nobody is shown
+  const connected = useConnected()
+  const unreachable = useUnreachable()
   const asked = useRef(false)
   useEffect(() => {
-    if (asked.current) return
+    if (asked.current || !connected) return
     asked.current = true
     void add()
-  }, [add])
+  }, [add, connected])
   const ranOut = made !== null && made.expiresAt <= now
   // An address under IPv6 is written in brackets, which a shell would read as more than they are
   const quoted = (address: string) => (address.includes('[') ? `"${address}"` : address)
@@ -227,13 +219,13 @@ function AddMachine({ onClose }: { onClose: () => void }) {
     <Dialog title="Add a machine" onClose={onClose} className="pairing">
       {ranOut ? (
         <>
-          <p className="modal-lede">That code has run out.</p>
-          <button type="button" className="primary" onClick={() => void add()}>
+          <p className="modal-lede">That code has run out.{unreachable && ` ${NO_CODE_NOW}`}</p>
+          <button type="button" className="primary" disabled={!connected} onClick={() => void add()}>
             Make another
           </button>
         </>
       ) : !made ? (
-        !error && <p className="modal-lede">Making a code…</p>
+        !error && <p className="modal-lede">{unreachable ? CODE_WAITS : 'Making a code…'}</p>
       ) : where.address ? (
         <>
           <div className="pair-ways" role="tablist" aria-label="The other computer">
@@ -474,7 +466,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
   const [error, setError] = useState('')
   const [name, setName] = useState<string | null>(null)
   const renaming = useOpener<HTMLButtonElement>(name !== null)
-  const online = !m.off && now - m.lastSeenAt < ALIVE.onlineMs && m.connectorVersion !== null
+  const online = isOnline(m, now)
   const act = (p: Promise<unknown>) =>
     orWaits(p).then(
       () => setError(''),

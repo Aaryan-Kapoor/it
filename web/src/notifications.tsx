@@ -9,6 +9,7 @@ import { ago, api, displayKey, type Id, navigate, refusal, useNow, usePath } fro
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
 import { NOT_SECURE, notSecure } from './push'
+import { ON_ITS_WAY_MS } from './workspace-words'
 
 interface Note {
   id: string
@@ -70,6 +71,8 @@ export function say(text: string, tone: Said['tone'] = 'info', action?: SaidActi
 }
 /** What a press that It is not there to take is said to do. The connection sends it, from this tab's memory alone, once It is back. */
 export const WAITS = 'Can’t reach It. This waits, and is done when It is back. Keep this tab open.'
+/** And one that It has not answered over a connection that says it is there, which may carry nothing. */
+export const UNANSWERED = 'It has not answered yet. This waits, and is done once it does. Keep this tab open.'
 /** How long something asked of It may go unanswered with no connection before it is said to wait: a connection that drops for a moment comes back sooner. */
 const WAITS_AFTER_MS = 800
 let connected = (): boolean => true
@@ -79,16 +82,24 @@ export const connectionBy = (is: () => boolean): void => {
 }
 /**
  * Says that something pressed waits, where It cannot be reached to do it: nothing else would say
- * so, and it is done later. Passes on what was asked.
+ * so, and it is done later. A connection can say that it is there and carry nothing, so what is
+ * not answered within a few seconds is said to wait whatever the connection says of itself, as a
+ * click on a page is. `asksPerson` is for what the browser asks the person about first, which
+ * waits for their answer and not for It's. Passes on what was asked.
  */
-export function orWaits<T>(asked: Promise<T>): Promise<T> {
+export function orWaits<T>(asked: Promise<T>, asksPerson = false): Promise<T> {
   let done = false
   const over = () => {
     done = true
   }
   asked.then(over, over)
   setTimeout(() => {
-    if (!done && !connected()) say(WAITS, 'error')
+    if (done) return
+    if (!connected()) return say(WAITS, 'error')
+    if (asksPerson) return
+    setTimeout(() => {
+      if (!done) say(connected() ? UNANSWERED : WAITS, 'error')
+    }, ON_ITS_WAY_MS - WAITS_AFTER_MS)
   }, WAITS_AFTER_MS)
   return asked
 }
@@ -516,7 +527,7 @@ export function Bell({ compact = false }: { compact?: boolean }) {
                   panel.current?.focus()
                   const all = notes ?? []
                   cleared.current = { upTo: Math.max(...all.map((n) => n.at)), asked: new Set(all.map((n) => n.id)) }
-                  void dismiss({ key: displayKey(), ids: all.map((n) => n.id as Id<'notifications'>) })
+                  void orWaits(dismiss({ key: displayKey(), ids: all.map((n) => n.id as Id<'notifications'>) })).catch(() => {})
                 }}
               >
                 Clear all
@@ -541,7 +552,7 @@ export function Bell({ compact = false }: { compact?: boolean }) {
                   setOpen(false)
                   openNote(n)
                 }}
-                onDismiss={() => void dismiss({ key: displayKey(), ids: [n.id as Id<'notifications'>] })}
+                onDismiss={() => void orWaits(dismiss({ key: displayKey(), ids: [n.id as Id<'notifications'>] })).catch(() => {})}
               />
             ))}
           </ul>

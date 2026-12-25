@@ -35,11 +35,11 @@ import {
   stepFrom,
   type WorkspaceCardRow,
 } from './grid-data'
-import { ago, api, displayKey, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
+import { ago, api, displayKey, heardBy, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { Menu, type MenuAt, type MenuRow } from './menu'
 import { flightFor } from './morph'
 import { orWaits, say } from './notifications'
-import { agentName, DeletionStatus, PageCover } from './pages'
+import { agentName, awaySaid, DeletionStatus, NotYetHere, PageCover, useUnreachable } from './pages'
 import { openPill, Pill } from './pill'
 import type { MachineRow, ScreenRow } from './start-data'
 import { sayArchived } from './workspace-data'
@@ -89,6 +89,8 @@ export function PagesGrid({
   const archivedCount = (useQuery(api.workspaces.archived, takesArchived ? { numItems: 0 } : 'skip') as { count: number } | undefined)?.count ?? 0
   const pins = useBackendTakes(TAKES.pins)
   const now = useNow(5_000)
+  /** The time machines are judged by, and so whether the agents on them are at work. */
+  const heard = heardBy(now)
   const [seen, setSeen] = useState(() => seenKept(serverNow()))
   const [showing, setShowing] = useState<Showing>('all')
   const [by, setBy] = useState<string | null>(null)
@@ -120,7 +122,7 @@ export function PagesGrid({
   const [ask, asking] = useAsk()
 
   const ready = pages !== undefined && list !== undefined
-  const all = useMemo(() => (ready ? cardsOf(pages, list, screens, now, seen) : []), [ready, pages, list, screens, now, seen])
+  const all = useMemo(() => (ready ? cardsOf(pages, list, screens, heard, seen) : []), [ready, pages, list, screens, heard, seen])
   const machineCount = useMemo(() => new Set(all.map((c) => c.machine).filter(Boolean)).size, [all])
   const filter: Filter = showing === 'archived' ? 'all' : showing
   // The agent apps that made these cards, offered as a filter when there is more than one
@@ -245,7 +247,7 @@ export function PagesGrid({
     [backTo],
   )
 
-  if (!ready) return <main className="grid-view" role="status" />
+  if (!ready) return <NotYetHere className="grid-view" comes={`Your ${NOUN.many} are shown`} />
 
   /** A start was made: its page opens where the person asked for that, and else its card comes up first here. */
   const started = (key: string, open: boolean) => {
@@ -545,7 +547,7 @@ export function PagesGrid({
         <Pill
           machines={machines}
           screens={screens}
-          now={now}
+          now={heard}
           working={all.filter((c) => inFilter(c, 'working')).length}
           onWorking={() => {
             // It counts the work of every agent app, and shows all it counted
@@ -920,7 +922,13 @@ function ArchivedPage({
   const got = useQuery(api.workspaces.archived, { cursor, numItems: ARCHIVED_PAGE }) as { workspaces: WorkspaceCardRow[]; next: string | null } | undefined
   const unarchive = useMutation(api.workspaces.unarchive)
   const [seen] = useState(() => seenKept(serverNow()))
-  if (!got) return null
+  const unreachable = useUnreachable()
+  if (!got)
+    return unreachable ? (
+      <li className="grid-empty">
+        <p className="grid-empty-line">{awaySaid('What you archived is shown')}</p>
+      </li>
+    ) : null
   if (!got.workspaces.length && cursor === null)
     return (
       <li className="grid-empty">
@@ -932,7 +940,7 @@ function ArchivedPage({
       {got.workspaces.map((w) => {
         const face = w.face ? (pages.find((p) => p.slug === w.face?.slug) ?? null) : null
         // An archived page says nothing of its state: it is drawn at rest, by when it was archived
-        const c = { ...cardOfWorkspace(w, face, screens, now, seen), unseen: false, at: w.archivedAt ?? w.updatedAt }
+        const c = { ...cardOfWorkspace(w, face, screens, heardBy(now), seen), unseen: false, at: w.archivedAt ?? w.updatedAt }
         return <Card key={c.key} c={c} now={now} bringBack={() => void orWaits(unarchive({ key: w.key })).catch((err) => say(refusal(err).message, 'error'))} />
       })}
       {last && got.next && (

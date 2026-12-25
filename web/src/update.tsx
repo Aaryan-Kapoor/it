@@ -8,7 +8,8 @@ import { useMutation, useQuery } from 'convex/react'
 import { Component, type ReactNode, useRef, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
 import { Glyph } from './glyphs'
-import { api, type Id, navigate, refusal, useNow } from './lib'
+import { api, heardBy, type Id, navigate, refusal, useNow } from './lib'
+import { orWaits } from './notifications'
 import { STAR_URL } from './star'
 import { used, useShown } from './used'
 import { openWhatsNew } from './whatsnew'
@@ -44,7 +45,8 @@ const DONE_SAID_MS = 6 * 60 * 60_000
 const DONE_OVER_GRID_MS = 30 * 60_000
 
 /** Whether a machine's connector is there to be asked now. */
-export const isOnline = (m: Updatable, now: number): boolean => !m.off && now - m.lastSeenAt < ALIVE.onlineMs && m.connectorVersion !== null
+export const isOnline = (m: Pick<Updatable, 'off' | 'lastSeenAt' | 'connectorVersion'>, now: number): boolean =>
+  !m.off && heardBy(now) - m.lastSeenAt < ALIVE.onlineMs && m.connectorVersion !== null
 
 /**
  * Where an update of a machine stands and the version it is to, or null where there is nothing to
@@ -201,7 +203,7 @@ function useOffer(empty = false) {
       refused = ''
       tell()
       const path = location.pathname
-      upgrade({ machineId: m.id as Id<'machines'> }).catch((err: unknown) => {
+      orWaits(upgrade({ machineId: m.id as Id<'machines'> })).catch((err: unknown) => {
         refused = refusal(err).message
         tell()
         if (path === location.pathname && path !== '/' && path !== '/pages') toBar()

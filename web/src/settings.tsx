@@ -8,10 +8,11 @@ import qrcode from 'qrcode-generator'
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { version } from '../package.json'
 import { About } from './about'
+import { askNow, Unanswered } from './backend'
 import { useChoices } from './composer-choices'
 import { keepStay, stayKept } from './composer-data'
 import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid } from './composer-menus'
-import { breakable, Dialog, useAsk, Why } from './dialog'
+import { breakable, CODE_WAITS, Dialog, NO_CODE_NOW, useAsk, Why } from './dialog'
 import { Glyph } from './glyphs'
 import { keepLiveFirst, liveFirstNow } from './grid-data'
 import {
@@ -20,6 +21,7 @@ import {
   api,
   doneLeaving,
   forgetAll,
+  heardBy,
   type Id,
   NOT_YET_REVOKED,
   navigate,
@@ -35,12 +37,14 @@ import {
 import { LinkChoice, NetworkSwitch, NoAddress, OtherAddresses, PhoneNote, useNetwork, useWhere } from './network'
 import { orWaits } from './notifications'
 import { thisPairing } from './outbox'
+import { NotYetHere, useUnreachable } from './pages'
 import { goesAlong, type Paired, PairedBrowsers } from './paired'
 import { pushSupport, turnOffPush, turnOnPush } from './push'
 import { MediaGrants } from './recording'
 import type { MachineRow } from './start-data'
 import './pill.css'
 import { current, signOut as endSession, recheck, spaced } from './session'
+import { useConnected } from './workspace-data'
 
 interface DisplayRow {
   id: string
@@ -240,7 +244,7 @@ function DisplayItem({
               onChange={() => {
                 // Turned off for the session that asked, and for no later one
                 const began = thisPairing()
-                return act(d.push ? turnOffPush(convex, () => thisPairing() === began) : pushOn(convex))
+                return act(d.push ? turnOffPush(convex, () => thisPairing() === began) : pushOn(convex), !d.push)
               }}
             />
           </label>
@@ -316,11 +320,11 @@ function LockedHere({
   )
 }
 
-/** Says what went wrong with the last thing asked, until something asked after it works. */
-function useAct(): [string, (p: Promise<unknown>) => Promise<void>] {
+/** Says what went wrong with the last thing asked, until something asked after it works. `asksPerson` is for what the browser asks the person about first. */
+function useAct(): [string, (p: Promise<unknown>, asksPerson?: boolean) => Promise<void>] {
   const [error, setError] = useState('')
-  const act = (p: Promise<unknown>) =>
-    orWaits(p).then(
+  const act = (p: Promise<unknown>, asksPerson = false) =>
+    orWaits(p, asksPerson).then(
       () => setError(''),
       (err) => setError(refusal(err).message),
     )
@@ -343,7 +347,8 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
   const [adding, setAdding] = useState(false)
   const done = useCallback(() => setAdding(false), [])
   // Forget also ends descendants. Their counts must be known before its confirmation is offered.
-  if (displays === undefined || paired === undefined || left === undefined) return <main className="list-view" role="status" />
+  if (displays === undefined || paired === undefined || left === undefined)
+    return <NotYetHere className="list-view" title="Displays" comes="Your displays are shown" />
   return (
     <main className="list-view">
       <header className="list-head">
@@ -449,13 +454,16 @@ function AddDisplay({ onClose, displays = [] }: { onClose: () => void; displays?
       setError(refusal(err).message)
     }
   }, [convex])
-  // A code is made as the dialog opens: opening it is the asking
+  // A code is made as the dialog opens: opening it is the asking. It is asked for only once It is
+  // there, so that a dialog closed again while it was away leaves no code to be made that nobody is shown
+  const connected = useConnected()
+  const unreachable = useUnreachable()
   const asked = useRef(false)
   useEffect(() => {
-    if (asked.current) return
+    if (asked.current || !connected) return
     asked.current = true
     void add()
-  }, [add])
+  }, [add, connected])
   const ranOut = made !== null && made.expiresAt <= now
   const address = made && where.address ? `${where.address}/pair#${encodeURIComponent(made.code)}` : null
   return (
@@ -466,19 +474,19 @@ function AddDisplay({ onClose, displays = [] }: { onClose: () => void; displays?
         </p>
       ) : ranOut ? (
         <>
-          <p className="modal-lede">That code has run out.</p>
-          <button type="button" className="primary" onClick={() => void add()}>
+          <p className="modal-lede">That code has run out.{unreachable && ` ${NO_CODE_NOW}`}</p>
+          <button type="button" className="primary" disabled={!connected} onClick={() => void add()}>
             Make another
           </button>
         </>
       ) : !made ? (
         // Refused, it can be asked for again from here, and the dialog is not left with nothing to do in it
         error ? (
-          <button type="button" className="primary" onClick={() => void add()}>
+          <button type="button" className="primary" disabled={!connected} onClick={() => void add()}>
             Try again
           </button>
         ) : (
-          <p className="modal-lede">Making a code…</p>
+          <p className="modal-lede">{unreachable ? CODE_WAITS : 'Making a code…'}</p>
         )
       ) : address ? (
         <>
@@ -585,7 +593,7 @@ function SwitchRow({ name, on, onChange, title, sub }: { name: string; on: boole
  * browser that keeps nothing they hold for as long as Settings is open. The third is this
  * display's notifications, as its row under This browser and on the Displays page have them.
  */
-function PagesChoices({ display, act }: { display: DisplayRow | null; act: (p: Promise<unknown>) => Promise<void> }) {
+function PagesChoices({ display, act }: { display: DisplayRow | null; act: (p: Promise<unknown>, asksPerson?: boolean) => Promise<void> }) {
   const convex = useConvex()
   const [first, setFirst] = useState(() => liveFirstNow())
   const [stay, setStay] = useState(() => stayKept())
@@ -620,7 +628,7 @@ function PagesChoices({ display, act }: { display: DisplayRow | null; act: (p: P
             onChange={() => {
               // Turned off for the session that asked, and for no later one
               const began = thisPairing()
-              void act(display.push ? turnOffPush(convex, () => thisPairing() === began) : pushOn(convex))
+              void act(display.push ? turnOffPush(convex, () => thisPairing() === began) : pushOn(convex), !display.push)
             }}
           />
         )}
@@ -638,7 +646,7 @@ function StartsWith() {
   const machines = useQuery(api.machines.list, {}) as MachineRow[] | undefined
   const now = useNow(5_000)
   if (!machines?.length) return null
-  return <StartsRow machines={machines} now={now} />
+  return <StartsRow machines={machines} now={heardBy(now)} />
 }
 function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
   const c = useChoices(machines, now)
@@ -712,6 +720,10 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
 
 /** What the person types to confirm, which is also the word the backend asks for with a request of that weight. */
 const PHRASE = 'erase everything'
+/** Said where It could not be reached to erase everything: nothing was asked of it, and nothing will be once it is back. */
+const NOT_ERASED = 'It could not be reached, so nothing was erased. Try again when it is back.'
+/** Said where It was lost between being asked and answering. Where it did erase everything, this browser is signed out once it is back. */
+const MAYBE_ERASED = 'It stopped answering, so it is not known whether everything was erased. Look again when it is back.'
 
 export function Settings({
   user,
@@ -727,7 +739,7 @@ export function Settings({
   /** Whether the owner starts agents from Pages here, which has settings of its own at the top. */
   starting?: boolean
 }) {
-  const requestDeletion = useMutation(api.account.requestDeletion)
+  const convex = useConvex()
   const now = useNow()
   const [rowError, act] = useAct()
   const [busy, setBusy] = useState(false)
@@ -782,6 +794,7 @@ export function Settings({
   }
   const erase = async () => {
     setBusy(true)
+    setError('')
     try {
       // From here this browser is on its way out by its own doing: the rest of the site must
       // not sign it out from under the steps that follow
@@ -789,7 +802,8 @@ export function Settings({
       // Whose records are erased is fixed now: the person this browser was paired for when they
       // confirmed. The backend refuses a request that names anyone but whoever is asking.
       const began = thisPairing()
-      await requestDeletion({ confirm: PHRASE, user: user as Id<'users'> })
+      // Now or not at all: it cannot be undone, so it is never kept to be done once It is back
+      await askNow(convex, api.account.requestDeletion, { confirm: PHRASE, user })
       // Everything It held is being erased. What this browser kept goes at once: which display
       // it is, what was done on a page and not yet sent, and the rest. Nothing that is still
       // under way for the person keeps any of it again, and the browser's other tabs are told.
@@ -813,7 +827,7 @@ export function Settings({
       }
     } catch (err) {
       doneLeaving()
-      setError(refusal(err).message)
+      setError(!(err instanceof Unanswered) ? refusal(err).message : err.sent ? MAYBE_ERASED : NOT_ERASED)
       setBusy(false)
     }
   }

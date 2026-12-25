@@ -28,6 +28,7 @@ import { findable, noteSeen, type PageCardRow, pageCard, type WorkspaceCardRow, 
 import {
   api,
   backendTakes,
+  connectionIs,
   displayKey,
   doneLeaving,
   forgetDisplayKey,
@@ -61,7 +62,7 @@ import {
 import { Machines } from './machines'
 import { forgetGrants } from './media'
 import { type Opening, openFromCard } from './mount'
-import { Bell, connectionBy, Toasts } from './notifications'
+import { Bell, connectionBy, orWaits, Toasts } from './notifications'
 import {
   abandonOutbox,
   anyUnsaved,
@@ -730,8 +731,12 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     )
   }, [convex, key, epoch, session])
 
-  // What is pressed while It cannot be reached is said to wait
-  useEffect(() => connectionBy(() => convex.connectionState().isWebSocketConnected), [convex])
+  // What is pressed while It cannot be reached is said to wait, and a machine is judged by what was last heard of it
+  useEffect(() => {
+    connectionBy(() => convex.connectionState().isWebSocketConnected)
+    connectionIs(convex.connectionState().isWebSocketConnected)
+    return convex.subscribeToConnectionState((s) => connectionIs(s.isWebSocketConnected))
+  }, [convex])
 
   // Clicks that were waiting to be sent go when the connection comes back: when the browser
   // says it is online again, and when the connection to the backend itself is made again,
@@ -1089,7 +1094,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // Nothing that leads anywhere is drawn before this display is known, since it may be locked to
   // a page: the grid would otherwise come up on a locked screen for a moment.
   // Nor is it drawn at an address a locked display is about to be taken from to its page
-  if (display === undefined) return <Splash />
+  // It is It that is waited for here, as it was while the browser registered, and that is said the same way
+  if (display === undefined) return <Splash note="Connecting…" waits />
   if (lockedTo !== undefined && path !== `/p/${encodeURIComponent(lockedTo)}` && path !== '/settings') return <Splash />
   const slug = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
   // A workspace has the window to itself, as a page does
@@ -1434,7 +1440,7 @@ function Reminders({ display }: { display: DisplayView }) {
 
   const save = async () => {
     try {
-      await renaming(rename({ displayId: display.id as never, name }), name)
+      await renaming(orWaits(rename({ displayId: display.id as never, name })), name)
       setEditing(false)
       setError('')
     } catch (err) {
@@ -1667,7 +1673,7 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
   }
   override render() {
     if (!this.state.error) return this.props.children
-    if (this.state.asking) return <Splash note="Connecting…" />
+    if (this.state.asking) return <Splash note="Connecting…" waits />
     // On its way out by its own doing, as when everything was just erased here: what it is refused
     // meanwhile is no fault, and nothing is said of one before the screen that says how to pair
     if (isLeaving()) return <Splash />

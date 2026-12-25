@@ -16,7 +16,22 @@ const ask = async (fn: unknown, args: unknown) => {
   calls.push({ fn: name, args })
   return answers[name]?.(args) ?? null
 }
-const client = { mutation: vi.fn(ask), query: vi.fn(ask), action: vi.fn(ask) }
+/** Whether the stand-in connection to It is there. */
+let online = true
+const hearers = new Set<() => void>()
+const connectionTo = (there: boolean) =>
+  act(async () => {
+    online = there
+    for (const fn of hearers) fn()
+  })
+const connection = {
+  connectionState: () => ({ isWebSocketConnected: online, connectionRetries: online ? 0 : 9 }),
+  subscribeToConnectionState: (fn: () => void) => {
+    hearers.add(fn)
+    return () => void hearers.delete(fn)
+  },
+}
+const client = { mutation: vi.fn(ask), query: vi.fn(ask), action: vi.fn(ask), ...connection }
 const DISPLAYS = [
   { id: 'display-1', name: 'Chrome on Linux', named: false, lastSeenAt: Date.now(), push: false },
   { id: 'display-2', name: 'Kitchen TV', named: true, lastSeenAt: Date.now() - 3_600_000, push: true },
@@ -76,6 +91,7 @@ const type = (input: HTMLInputElement, value: string) =>
   })
 
 beforeEach(() => {
+  online = true
   calls.length = 0
   pushes = 'unsupported'
   pushAnswer = 'on'
@@ -453,15 +469,27 @@ describe('the pages a display can be locked to', () => {
   })
 })
 
+/** What the door answers a browser that asks for its token while it is paired. */
+const PAIRED = { token: 'a-token', expiresIn: 300, user: 'user-1', session: 'session-1', role: 'owner' }
+
 describe('erasing everything', () => {
+  // The browser knows itself to be paired, as it does wherever Settings is shown
+  beforeEach(async () => {
+    vi.stubGlobal('fetch', async () => Response.json(PAIRED))
+    await (await import('./session')).recheck()
+  })
+
   test('it is asked of the backend only once the phrase is typed, for the person who confirmed, and then this browser’s session is ended', async () => {
-    const asked: string[] = []
+    const asked: unknown[] = []
+    let paired = true
     vi.stubGlobal(
       'fetch',
-      vi.fn(async (path: string) => {
-        asked.push(path)
-        // The session is ended, and from then on this browser is given no token
-        return path === '/session/end' ? new Response('{"ok":true}', { status: 200 }) : new Response('{}', { status: 401 })
+      vi.fn(async (path: string, init: RequestInit) => {
+        asked.push(path === '/api/mutation' ? JSON.parse(init.body as string) : path)
+        if (path === '/api/mutation') paired = false
+        if (path === '/session/end') return new Response('{"ok":true}', { status: 200 })
+        // Once everything is erased the session is ended, and from then on this browser is given no token
+        return path === '/session/token' && !paired ? new Response('{}', { status: 401 }) : Response.json({ ...PAIRED, status: 'success', value: null })
       }),
     )
     // What the site keeps in this browser: which display it is, a click not yet sent, a sign-out token, and what was chosen here
@@ -488,18 +516,24 @@ describe('erasing everything', () => {
     await type(phrase, 'Erase everything ')
     expect(erase().disabled).toBe(false)
     await press('Erase everything')
-    expect(calls).toEqual([{ fn: 'account:requestDeletion', args: { confirm: 'erase everything', user: 'user-1' } }])
-    // Its session is ended by name, and then it asks what this browser is now
-    expect(asked).toEqual(['/session/end', '/session/token'])
-    // And the browser that asked for the erasing keeps nothing of It's from that moment
-    expect([...Object.keys(localStorage), ...Object.keys(sessionStorage)].sort()).toEqual(['another-programs'])
+    // Asked for in a request of its own once It has said that it is there, and never of the connection, which would keep it and ask again
+    expect(calls).toEqual([])
+    const erasing = { path: 'account:requestDeletion', args: { confirm: 'erase everything', user: 'user-1' }, format: 'json' }
+    // Its session is ended by name, then it asks what this browser is now, and told that it is not paired it has the cookie cleared again
+    expect(asked).toEqual(['/', erasing, '/session/end', '/session/token', '/session/end'])
+    // And the browser that asked for the erasing keeps nothing of It's from that moment, but the name of the session whose cookie is to be cleared
+    expect([...Object.keys(localStorage), ...Object.keys(sessionStorage)].sort()).toEqual(['another-programs', 'it.cookies'])
   })
 
   test('when the backend refuses, nothing is ended here and the person is told what it said', async () => {
-    const { ConvexError } = await import('convex/values')
-    const door = vi.fn()
+    const door = vi.fn(async (path: string) =>
+      Response.json(
+        path === '/api/mutation'
+          ? { status: 'error', errorMessage: 'Uncaught ConvexError', errorData: { code: 'conflict', message: 'Nothing was erased.' } }
+          : PAIRED,
+      ),
+    )
     vi.stubGlobal('fetch', door)
-    answers['account:requestDeletion'] = () => Promise.reject(new ConvexError({ code: 'conflict', message: 'Nothing was erased.' }))
     const { Settings } = await import('./settings')
     const { isLeaving } = await import('./lib')
     await show(createElement(Settings, { user: 'user-1', owner: true, display: DISPLAYS[0]!, onSignOut: () => {} }))
@@ -507,9 +541,53 @@ describe('erasing everything', () => {
     await type(host.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement, 'erase everything')
     await press('Erase everything')
     expect(host.querySelector('[role="alert"]')!.textContent).toBe('Nothing was erased.')
-    expect(door).not.toHaveBeenCalled()
+    expect(door.mock.calls.map(([path]) => path)).not.toContain('/session/end')
     // The site is not left believing this browser is on its way out
     expect(isLeaving()).toBe(false)
+  })
+
+  /** Presses it with the door as it is given, and answers what is said in the dialog then. */
+  const eraseWith = async (door: (path: string) => Promise<Response>) => {
+    vi.stubGlobal('fetch', vi.fn(door))
+    const { Settings } = await import('./settings')
+    await show(createElement(Settings, { user: 'user-1', owner: true, display: DISPLAYS[0]!, onSignOut: () => {} }))
+    await press('Erase…')
+    await type(host.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement, 'erase everything')
+    await press('Erase everything')
+    return host.querySelector('[role="alert"]')?.textContent
+  }
+
+  test('while It cannot be reached nothing is asked for, the dialog says so at once, and nothing is asked for once It is back', async () => {
+    const door = vi.fn(async (_path: string) => Response.json(PAIRED))
+    await connectionTo(false)
+    expect(await eraseWith(door)).toBe('It could not be reached, so nothing was erased. Try again when it is back.')
+    // It can be pressed again, and what was said is not lost with the dialog
+    expect((button('Erase everything') as HTMLButtonElement).disabled).toBe(false)
+    await act(async () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+    expect(host.querySelector('[role="dialog"]')).toBeNull()
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe('It could not be reached, so nothing was erased. Try again when it is back.')
+    await connectionTo(true)
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+    expect(calls).toEqual([])
+    expect(door).not.toHaveBeenCalled()
+  })
+
+  test('over a connection that says it is there and carries nothing, nothing is asked for either', async () => {
+    const door = vi.fn(async (_path: string): Promise<Response> => {
+      throw new DOMException('The operation timed out.', 'TimeoutError')
+    })
+    expect(await eraseWith(door)).toBe('It could not be reached, so nothing was erased. Try again when it is back.')
+    expect(door.mock.calls.map(([path]) => path)).toEqual(['/'])
+    expect(calls).toEqual([])
+  })
+
+  test('where It is lost before it has answered, it is not said that nothing was erased, since that is not known', async () => {
+    const door = vi.fn(async (path: string) => {
+      if (path === '/api/mutation') throw new TypeError('Failed to fetch')
+      return Response.json(PAIRED)
+    })
+    expect(await eraseWith(door)).toBe('It stopped answering, so it is not known whether everything was erased. Look again when it is back.')
+    expect(calls).toEqual([])
   })
 })
 
@@ -758,6 +836,19 @@ describe('Settings where agents are not started from Pages', () => {
 })
 
 describe('the Displays page', () => {
+  test('opened while It cannot be reached, it says when it comes, under its name, and nothing for the moment its lists take', async () => {
+    delete watched['displays:list']
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    expect(host.textContent).toBe('')
+    await act(async () => root.unmount())
+    host.remove()
+    await connectionTo(false)
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    expect(host.querySelector('h2')!.textContent).toBe('Displays')
+    expect(host.textContent).toContain('Can’t reach It. Your displays are shown when It is back.')
+  })
+
   test('is headed Displays, with Add a display at the heading’s right', async () => {
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))

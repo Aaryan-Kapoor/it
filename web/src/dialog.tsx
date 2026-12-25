@@ -48,6 +48,11 @@ export function Dialog({
   )
 }
 
+/** Said by a dialog that shows a code to pair with, opened while It is not there to make one. */
+export const CODE_WAITS = 'It cannot be reached just now. The code is made when it is back.'
+/** And where a code it showed has run out meanwhile. */
+export const NO_CODE_NOW = 'It cannot be reached just now to make another.'
+
 /** A question asked before a step that cannot be taken back: what the step is, what follows from it, and the button that takes it, named for the step. */
 export interface Asked {
   title: string

@@ -1,6 +1,6 @@
 // Small things the whole site shares: the backend's functions, this browser's display key,
 // where a page is shown, the address bar, and how a refusal from the backend reads.
-import { BackendClock, CLOCK_TRIP_MS, type ClockReading } from '@it/protocol'
+import { ALIVE, BackendClock, CLOCK_TRIP_MS, type ClockReading } from '@it/protocol'
 import { ConvexError } from 'convex/values'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { hasPending, watchPending } from './pending'
@@ -431,6 +431,27 @@ export const serverNow = () => Date.now() - skew
  * minutes out, and a heartbeat that took long says little.
  */
 export const backendNow = (): { at: number; within: number } | undefined => clock.now()
+
+// While It cannot be reached nothing is heard of any machine, and one that is there falls silent
+// here as one that went off does. Which of the two it is is not known: so a machine is judged by
+// the time as it was when the connection was lost, for as long as It is away and until the
+// machines have had the time to find It again once it is back.
+let lostAt: number | null = null
+let backAt: number | null = null
+/** How long a machine is given to be heard from again once It is back: a little longer than it leaves between two times it says that it is there. */
+const FOUND_AGAIN_MS = ALIVE.everyMs + 5_000
+/** Tells the site that the connection to It is there, or that it is lost, each time that changes. */
+export const connectionIs = (there: boolean, now = serverNow()): void => {
+  if (there) {
+    if (lostAt !== null) backAt ??= now
+    return
+  }
+  // Lost again before the machines were heard from: they are judged as of the first time still
+  if (lostAt === null || (backAt !== null && now - backAt >= FOUND_AGAIN_MS)) lostAt = now
+  backAt = null
+}
+/** The time a machine is judged by, where the time is `now`: whether it is there is known only up to when It was last heard from. */
+export const heardBy = (now: number): number => (lostAt === null || (backAt !== null && now - backAt >= FOUND_AGAIN_MS) ? now : Math.min(now, lostAt))
 
 // The later forms of a call the backend takes (`TAKES`), as it last named them in answer to
 // this display's registering or heartbeat. A backend whose functions are older than this site,

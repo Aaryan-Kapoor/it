@@ -8,6 +8,7 @@ import { useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Copyable, useAsk } from './dialog'
 import { api, pairingAddress, refusal, useNow } from './lib'
+import { orWaits } from './notifications'
 
 export interface Where {
   /**
@@ -367,7 +368,7 @@ export function LinkChoice() {
   const choose = (to: LinkWay) => {
     setFailed('')
     setTurning(to)
-    choosing({ to }).then(
+    orWaits(choosing({ to })).then(
       () => setTurning(null),
       (err) => {
         setTurning(null)

@@ -24,7 +24,7 @@ import { OthersNeed, useOthersNeed } from './calls'
 import { FIND_KEY } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { ageSaid, api, displayKey, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes } from './lib'
-import { Bell, say } from './notifications'
+import { Bell, orWaits, say } from './notifications'
 import { MediaAllowed, MediaBar } from './recording'
 import {
   type Allowed,
@@ -1415,9 +1415,9 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
               done()
               const display = m.display
               if (!display || !m.faceId) return
-              if (lockedHere) void unlock({ displayId: display.id as Id<'displays'> }).catch((err) => say(refusal(err).message))
+              if (lockedHere) void orWaits(unlock({ displayId: display.id as Id<'displays'> })).catch((err) => say(refusal(err).message))
               else
-                void lock({ displayId: display.id as Id<'displays'>, artifactId: m.faceId as Id<'artifacts'> }).then(
+                void orWaits(lock({ displayId: display.id as Id<'displays'>, artifactId: m.faceId as Id<'artifacts'> })).then(
                   (r) => r.revoked || say(NOT_YET_REVOKED),
                   (err) => say(refusal(err).message),
                 )
@@ -1500,7 +1500,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                 onClick={() => {
                   done()
                   if (!m.w.face) return
-                  void showOn({ displayId: d.id as Id<'displays'>, slug: m.w.face.slug }).then(
+                  void orWaits(showOn({ displayId: d.id as Id<'displays'>, slug: m.w.face.slug })).then(
                     () => say(awake ? `${m.w.title} is on ${d.name}.` : `${m.w.title} shows on ${d.name} the next time it wakes.`),
                     (err) =>
                       say(refusal(err).code === 'conflict' ? `${d.name} is locked to another page. Unlock it there first.` : refusal(err).message, 'error'),

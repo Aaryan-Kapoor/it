@@ -6,10 +6,12 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import {
   ageSaid,
   backendTakes,
+  connectionIs,
   displayKey,
   forgetAll,
   forgetDisplayKey,
   hasSignOutToken,
+  heardBy,
   keepFor,
   keepSignOutToken,
   keptFor,
@@ -319,4 +321,27 @@ test('the backend’s time is not learned from a heartbeat that was asked as the
   } finally {
     vi.restoreAllMocks()
   }
+})
+
+describe('the time a machine is judged by', () => {
+  const LOST = 1_800_000_000_000
+  test('stands still from when the connection to It was lost until the machines have had the time to find It again', () => {
+    connectionIs(true, LOST - 1000)
+    expect(heardBy(LOST - 500)).toBe(LOST - 500)
+    connectionIs(false, LOST)
+    // Said again by each try that fails, it is as of the first
+    connectionIs(false, LOST + 60_000)
+    expect(heardBy(LOST + 3_600_000)).toBe(LOST)
+    connectionIs(true, LOST + 3_600_000)
+    expect(heardBy(LOST + 3_600_000 + 20_000)).toBe(LOST)
+    // Lost once more within that time, no machine was heard from meanwhile
+    connectionIs(false, LOST + 3_600_000 + 30_000)
+    expect(heardBy(LOST + 3_700_000)).toBe(LOST)
+    connectionIs(true, LOST + 3_800_000)
+    expect(heardBy(LOST + 3_800_000 + 35_000)).toBe(LOST + 3_800_000 + 35_000)
+    // And lost later, it is as of then
+    connectionIs(false, LOST + 5_000_000)
+    expect(heardBy(LOST + 6_000_000)).toBe(LOST + 5_000_000)
+    connectionIs(true, LOST + 6_000_000)
+  })
 })

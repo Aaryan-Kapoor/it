@@ -8,7 +8,10 @@
 // now. None of that is an error of the site's, and none of it is written as one. A failure that
 // carries no code is trouble on the backend's side, and is written as an error.
 import { ConvexReactClient, type ConvexReactClientOptions } from 'convex/react'
+import { type FunctionArgs, type FunctionReference, getFunctionName } from 'convex/server'
+import { ConvexError } from 'convex/values'
 import { refusal } from './lib'
+import { current, tokenFor } from './session'
 
 /** Whether something that failed is trouble, and not a refusal the backend gave with its code. */
 const trouble = (err: unknown): boolean => refusal(err).code === 'error'
@@ -76,6 +79,51 @@ export async function askTwice<T>(client: ConvexReactClient, ask: (calls: Calls)
     if (!wanted()) throw err
     return ask(calls).catch(failed)
   }
+}
+
+/** How long It is given to say that it is there before `askNow` asks for nothing: far longer than that takes where it is, and soon enough for a person who waits. */
+const THERE_MS = 5_000
+/** And how long it is then given to do what was asked before that is given up on. */
+const NOW_MS = 20_000
+/** `askNow` had no answer. `sent` says whether It may have had what was asked all the same: where it is false, nothing was asked of it. */
+export class Unanswered extends Error {
+  constructor(readonly sent: boolean) {
+    super(sent ? 'It did not answer.' : 'It could not be reached.')
+  }
+}
+/**
+ * Asks the backend for something now or not at all, as what cannot be undone is asked for. The
+ * live connection keeps what it is asked while It cannot be reached and asks it once It is back,
+ * however long after and wherever the person has gone since. This goes by itself, as one request
+ * that nothing keeps and nothing sends again: not where the connection is gone, and otherwise only
+ * once It has just answered another request, since a connection can say that it is there and carry
+ * nothing.
+ */
+export async function askNow<F extends FunctionReference<'mutation'>>(client: ConvexReactClient, fn: F, args: FunctionArgs<F>): Promise<void> {
+  if (!client.connectionState().isWebSocketConnected) throw new Unanswered(false)
+  const { session } = current()
+  const there = await fetch('/', { method: 'HEAD', cache: 'no-store', signal: AbortSignal.timeout(THERE_MS) }).then(
+    (r) => r.ok,
+    () => false,
+  )
+  const token = there ? await Promise.race([tokenFor(session, false), new Promise<null>((r) => setTimeout(() => r(null), THERE_MS))]) : null
+  if (!token) throw new Unanswered(false)
+  let said: { status?: unknown; errorMessage?: string; errorData?: unknown } | null
+  try {
+    const answer = await fetch('/api/mutation', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', authorization: `Bearer ${token}` },
+      body: JSON.stringify({ path: getFunctionName(fn), args, format: 'json' }),
+      cache: 'no-store',
+      signal: AbortSignal.timeout(NOW_MS),
+    })
+    said = await answer.json()
+  } catch {
+    throw new Unanswered(true)
+  }
+  if (said?.status === 'success') return
+  if (said?.status !== 'error') throw new Unanswered(true)
+  failed(said.errorData === undefined ? new Error(said.errorMessage) : new ConvexError(said.errorData as string))
 }
 
 /**

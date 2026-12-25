@@ -32,7 +32,13 @@ vi.mock('convex/react', () => ({
   },
 }))
 vi.mock('./recording', () => ({ MediaBar: () => null, MediaAllowed: () => null }))
-vi.mock('./notifications', () => ({ Bell: () => null, say: () => {} }))
+/** How many of the things pressed were given to what says that they wait, where It cannot be reached. */
+let toldToWait = 0
+const orWaits = <T>(asked: Promise<T>) => {
+  toldToWait++
+  return asked
+}
+vi.mock('./notifications', () => ({ Bell: () => null, say: () => {}, orWaits: (asked: Promise<unknown>) => orWaits(asked) }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const NOW = Date.now()
@@ -171,6 +177,35 @@ test('the screen picker names the page on another display without running it', a
     await act(async () => show.click())
     expect(host.querySelector('.ws-scr-shows')?.textContent).toBe('Street map')
     expect(host.querySelector('iframe')).toBeNull()
+  } finally {
+    learnTakes([])
+  }
+})
+
+test('locking this screen, unlocking it and showing the page on another say that they wait where It cannot be reached, as the same from a page does', async () => {
+  const { learnTakes } = await import('./lib')
+  learnTakes([TAKES.screens, TAKES.showOn, TAKES.displayLock])
+  const { allowedFor } = await import('./workspace-words')
+  const w = { ...W, call: null, waitsOn: null }
+  const menu = (lockedTo: { slug: string; title: string } | null) => {
+    const nothing = () => {}
+    return {
+      ...{ w, allowed: allowedFor('owner'), open: true, onOpen: nothing, onRename: nothing, onRenameAsked: nothing, onArchive: nothing },
+      ...{ onUnarchive: nothing, onPin: nothing, faceId: 'page-1', display: { id: 'here', lockedTo }, system: null, conversation: null },
+    }
+  }
+  const press = (words: string) => act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent.includes(words))!.click())
+  toldToWait = 0
+  try {
+    await seat({ open: true, w, menu: menu(null) })
+    await press('Lock this screen to the page')
+    expect(toldToWait).toBe(1)
+    await press('Show on a screen')
+    await press('Desk')
+    expect(toldToWait).toBe(2)
+    await seat({ open: true, w, menu: menu({ slug: 'q4', title: 'Q4 numbers' }) })
+    await press('Unlock this screen')
+    expect(toldToWait).toBe(3)
   } finally {
     learnTakes([])
   }
