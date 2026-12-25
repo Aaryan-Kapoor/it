@@ -58,6 +58,57 @@ describe('the frame of the tour’s first page', () => {
     page.close()
   })
 
+  test('left at a part and opened again, it is at that part, and shown again by the agent, which is another version of the page, it begins at the first', async () => {
+    const kept = new Map<string, any>()
+    /** The page opened as It opens it: what it kept is there once its state arrives. */
+    const at = async (version: number, over: Record<string, unknown> = {}) => {
+      const page = await opened({}, (w) => {
+        withIdeas(w)
+        Object.assign(w.It, { version, store: { get: () => undefined, set: async (k: string, v: any) => void kept.set(k, JSON.parse(JSON.stringify(v))) }, ...over })
+      })
+      const arrives = () => {
+        if (page.w.It.store) page.w.It.store.get = (k: string) => kept.get(k)
+        return page.set({})
+      }
+      return { page, arrives }
+    }
+    const first = await at(3)
+    await first.arrives()
+    expect([first.page.shown(), kept.size]).toEqual(['room', 0])
+    first.page.to('chess')
+    first.page.close()
+    // Opened again from its card, or loaded again
+    const again = await at(3)
+    expect(again.page.shown()).toBe('room')
+    await again.arrives()
+    expect([again.page.shown(), again.page.$('#count span').textContent]).toEqual(['chess', '4 of 7'])
+    // What comes later moves nothing: where the person is by then is theirs
+    again.page.$('#back').click()
+    await again.arrives()
+    expect(again.page.shown()).toBe('studio')
+    again.page.close()
+    // Someone who goes on before it has arrived is left where they went
+    const quick = await at(3)
+    quick.page.to('board')
+    await quick.arrives()
+    expect(quick.page.shown()).toBe('board')
+    quick.page.to('chess')
+    quick.page.close()
+    const anew = await at(4)
+    await anew.arrives()
+    expect(anew.page.shown()).toBe('room')
+    anew.page.close()
+    // Where nothing can be kept, or what is kept is no part of the page, it is as it was
+    kept.set('place', { version: 4, part: 'toString' })
+    for (const over of [{}, { store: undefined }]) {
+      const none = await at(4, over)
+      await none.arrives()
+      none.page.$('#next').click()
+      expect([none.page.shown(), none.page.errors]).toEqual(['board', []])
+      none.page.close()
+    }
+  })
+
   test('has no mark of It’s and no column of words: a title and one line for the part that is shown, and nothing that scrolls', async () => {
     const page = await opened({}, withIdeas)
     expect(page.$('.mark')).toBeNull()
