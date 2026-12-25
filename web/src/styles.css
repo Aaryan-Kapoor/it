@@ -6560,17 +6560,19 @@ fieldset.media-bar {
   color: var(--bg);
   box-shadow: none;
 }
-/* It's question, the page the browser asks about, and a photo take the title's place while they show */
+/* It's question, the page the browser asks about, and a photo take the title's place while they show,
+   and all that comes after them stays at the right as it was: the count of other pages beside "Not
+   now" was one more answer to press */
 .media-ask,
 .media-waiting,
 .media-photo {
   flex: 0 1 auto;
 }
+.page-nav :is(.media-ask, .media-waiting, .media-photo) {
+  margin-right: auto;
+}
 .page-nav:has(.media-ask, .media-waiting, .media-photo) .page-nav-titlewrap {
   display: none;
-}
-.page-nav:has(.media-ask, .media-waiting, .media-photo) .page-nav-actions {
-  margin-left: auto;
 }
 .media-bar-short {
   display: none;
