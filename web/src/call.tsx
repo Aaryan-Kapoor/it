@@ -303,6 +303,7 @@ export function CallFrame({
   settling = false,
   onAnswered,
   onHeight,
+  onShown,
   onWord,
   onKey,
   onOver = () => sayOver(call.id),
@@ -318,6 +319,8 @@ export function CallFrame({
   settling?: boolean
   onAnswered?: () => void
   onHeight?: (height: number) => void
+  /** Told whether its small page is there to be seen, as that changes and before it is drawn. */
+  onShown?: (shown: boolean) => void
   onWord?: (height: number) => void
   onKey?: (key: CallKey) => void
   onOver?: () => void
@@ -342,6 +345,9 @@ export function CallFrame({
   const lapsedAt = useRef(0)
   const answered = useRef(onAnswered)
   answered.current = onAnswered
+  const seen = useRef(onShown)
+  seen.current = onShown
+  useLayoutEffect(() => seen.current?.(shown), [shown])
   const heard = useRef(onHeight)
   heard.current = onHeight
   const hushed = useRef(quiet)
@@ -884,7 +890,8 @@ export function CallCard({
   /** Whether it has only just come onto the screen, or moved or changed its size there, while which its small page takes no press. */
   // A height its small page says is applied and covered in one step, so that no frame is drawn in
   // which the card has its new size and no cover yet
-  const fresh = !useStill(box, `${call.id} ${tall}`)
+  const [there, setThere] = useState(false)
+  const fresh = !useStill(box, `${call.id} ${tall} ${there}`)
   return (
     <section
       ref={box}
@@ -939,7 +946,7 @@ export function CallCard({
         </p>
       )}
       {call.framed && shows && (
-        <CallFrame call={call} title={call.sentence} most={most} settling={fresh} onAnswered={() => setAnswered(true)} onHeight={setTall} />
+        <CallFrame call={call} title={call.sentence} most={most} settling={fresh} onAnswered={() => setAnswered(true)} onHeight={setTall} onShown={setThere} />
       )}
       {/* Said to a screen, which may itself be a phone: where it is answered, and not that it is answered on a phone */}
       {!shows && <p className="call-elsewhere">{elsewhere}</p>}

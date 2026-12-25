@@ -29,6 +29,7 @@
 import { SEAT, type SeatRect, type SiteToPage } from '@it/protocol'
 import type { CSSProperties, RefObject } from 'react'
 import { useEffect, useState, useSyncExternalStore } from 'react'
+import { onceDrawnFor } from './still'
 
 /** How far from the corner of the page's frame a seat that floats is laid. */
 export const SEAT_MARGIN = 16
@@ -173,7 +174,8 @@ export class SeatSpot {
   /** What the page said when the seat was last laid, to tell a move of the page's from a change of the window's. */
   private laidFor: SeatRect | null = null
   private readonly clock: () => number
-  private settling: ReturnType<typeof setTimeout> | undefined
+  /** Calls off the settling that goes on. */
+  private settling: () => void = () => {}
   private drawing: number | null = null
   private snapshot: SeatPlace = FLOATING
   private readonly hearers = new Set<() => void>()
@@ -298,7 +300,7 @@ export class SeatSpot {
   dispose(): void {
     if (this.drawing !== null) this.cancelFrame(this.drawing)
     this.drawing = null
-    clearTimeout(this.settling)
+    this.settling()
   }
 
   private draw(): void {
@@ -326,11 +328,11 @@ export class SeatSpot {
   /** The seat settles, shielded, for `SEAT_STILL_MS` from now. */
   private settle(): void {
     this.still = false
-    clearTimeout(this.settling)
-    this.settling = setTimeout(() => {
+    this.settling()
+    this.settling = onceDrawnFor(SEAT_STILL_MS, () => {
       this.still = true
       this.publish()
-    }, SEAT_STILL_MS)
+    })
     this.publish()
   }
 
