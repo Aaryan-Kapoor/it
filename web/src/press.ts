@@ -18,6 +18,15 @@ const CLICK_COMES_MS = 400
 /** How long passes from one frame the browser draws to the next at most, before the site is taken to have stood still. */
 const DRAWN_MS = 100
 
+/**
+ * How far back at most a press is dated from when the site hears of it. The browser says when it was
+ * made, which is a little earlier, and more than a little on a slow computer. One whose clock is
+ * wrong must not have every press be taken for one made long ago.
+ */
+const HEARD_LATE_MS = 500
+/** When a press was made. */
+const madeAt = (e: Event, heard: number): number => (e.timeStamp < heard && heard - e.timeStamp <= HEARD_LATE_MS ? e.timeStamp : heard)
+
 /** The site's own shields, each over something that has just come or moved by itself and takes no press for a moment. */
 const SHIELD = '.embed-shield, .note-shield, .cw-shield, .ws-shield'
 /** All that takes no press for that moment: what a shield is over, and what is told in its styles to take none. */
@@ -230,7 +239,7 @@ export function guardPresses(): () => void {
     const now = performance.now()
     // What is pressed on a cover is neither a first press nor one on what is under it
     const covered = e.target.matches('.press-cover')
-    const near = first && now < first.until + stood(now) && Math.hypot(e.clientX - first.x, e.clientY - first.y) <= first.near
+    const near = first && madeAt(e, now) < first.until + stood(now) && Math.hypot(e.clientX - first.x, e.clientY - first.y) <= first.near
     // One that something settling took reaches nothing, whatever it is. It is a first press where there
     // is none, and changes nothing of one that is: neither what was there then, nor until when
     const seen = covered ? null : keptFrom(e, e.target)
