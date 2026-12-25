@@ -1105,11 +1105,11 @@ export function noteRefused(user: string, artifactId: string, why: 'fast' | stri
   })
   changed()
 }
-/** A later click on the page is going: what was refused for what it carried is said no more. */
-function passedRefusal(user: string, artifactId: string): void {
+/** A later click on the page was taken: what was refused before it, for what it carried, is said no more, and what was refused since is. */
+function passedRefusal(user: string, artifactId: string, before: Refused | undefined): void {
   const id = lineOf(user, artifactId)
   const was = refusals.get(id)
-  if (!was || was.other === 0) return
+  if (!was || was !== before || was.other === 0) return
   if (was.fast > 0) refusals.set(id, { ...was, other: 0, why: null })
   else refusals.delete(id)
   changed()
@@ -1508,10 +1508,12 @@ export async function submit(
     noteLost(user, artifactId, err)
     throw err
   }
-  // A click refused for what it carried is said no more once a later one goes: the bar speaks of
-  // that one now, and would say beside it that the click was not sent. Clicks that came too fast
-  // are still said, since others of the same burst go between them
-  passedRefusal(user, artifactId)
+  // A click refused for what it carried is said no more once a later one has been taken: the bar
+  // speaks of that one now, and would say beside it that the click was not sent. Not as the later one
+  // sets out, since it may be refused too, as each is that a page goes on sending by itself: what is
+  // said would go and come with every one, and the page under the bar would move each time. Clicks
+  // that came too fast are still said, since others of the same burst go between them
+  const refusedBefore = refusals.get(lineOf(user, artifactId))
   const key = keyOf(user, artifactId, envelope.clientActionId)
   // What became of an earlier sending under this key was of that sending, and not of this one, nor is what becomes of one still going
   finals.delete(key)
@@ -1527,7 +1529,9 @@ export async function submit(
   }
   // Waiting for another tab's lock remains pending work under the original pairing.
   try {
-    return (await (shared ? shared.request(key, {}, work) : work())) as { actionId: string }
+    const taken = (await (shared ? shared.request(key, {}, work) : work())) as { actionId: string }
+    passedRefusal(user, artifactId, refusedBefore)
+    return taken
   } catch (err) {
     // Refused, and kept nowhere to be sent later: the page's bar says so, as well as the page.
     // Not a click this same id is still on its way as, nor one kept for later, nor one whose

@@ -93,6 +93,7 @@ import { holdPending } from './pending'
 import { byFinger } from './pointer'
 import { usePhone } from './pop'
 import { progressFor } from './progress'
+import { useKept, useOld } from './quietly'
 import { CODEX_TRUST, NOTHING_IN_T3, type PageConnection, reportedConnection } from './readiness'
 import { MediaAllowed, MediaBar } from './recording'
 import { UpdatedOverPage } from './service'
@@ -744,6 +745,14 @@ export function BarFault({ message, agentTold }: { message: string; agentTold: b
   )
 }
 
+/** Said in the bar over a page or a workspace while It fails to say how that stands, as the site's bar says it of what it lists: it is shown as It last said it. */
+export const MayBeOld = () =>
+  useOld([api.artifacts.get, api.workspaces.get]) && (
+    <span className="status" data-tone="wait">
+      May be out of date
+    </span>
+  )
+
 /** Copies the address of what is open. */
 export function CopyLink({ path }: { path: string }) {
   return (
@@ -779,7 +788,8 @@ export function PageView({
   display?: LockableDisplay | null
 }) {
   const { service } = useSession()
-  const page = useQuery(api.artifacts.get, service?.functions === 'current' ? { slug, history: false } : { slug })
+  // Where It fails to say how the page stands, it stays as it was last said to, with what is typed in it
+  const page = useKept(api.artifacts.get, service?.functions === 'current' ? { slug, history: false } : { slug })
   // A display locked to the page is told what it goes by with the lock, whether or not the page has a card here
   const title = (display?.lockedTo?.slug === slug ? display.lockedTo.title : name) ?? page?.title
   const now = useNow()
@@ -848,7 +858,7 @@ export function PageView({
   // Whether something done here is with the page's agent, or on its way to it, and not yet
   // answered: shown as a line that moves under the bar, which is seen where the few words
   // beside the title are not
-  const recent = useQuery(api.actions.forArtifact, page ? { artifactId: page.id as Id<'artifacts'> } : 'skip')
+  const recent = useKept(api.actions.forArtifact, page ? { artifactId: page.id as Id<'artifacts'> } : 'skip', true)
   /** What is known of whether the page's agent is at work. Functions from before they said it, kept while this program's would not load, say nothing of a turn. */
   const work: Work | undefined = page
     ? {
@@ -985,6 +995,7 @@ export function PageView({
           </div>
           {/* What became of what was done on the page is said aloud too, to whoever cannot see it change */}
           <span ref={wholeSaid} className="page-nav-said" role="status">
+            <MayBeOld />
             {page.run ? (
               <Working
                 // Another run of the conversation is another thing to stop: what was asked of the one before is not said of it
@@ -1447,7 +1458,7 @@ function Talk({
   // Looked at every second while it is open: where a message stands changes within a few seconds of it
   const now = useNow(open ? 1_000 : undefined)
   const connected = useConnected()
-  const recent = useQuery(api.actions.forArtifact, { artifactId })
+  const recent = useKept(api.actions.forArtifact, { artifactId }, true)
   useSyncExternalStore(watchOutbox, outboxChanges)
   // Everything typed here that this browser still keeps, the oldest first: on its way, waiting for
   // what was sent before it or for It to be back, or refused, which is said until another is sent
@@ -1906,7 +1917,7 @@ function Working({
   /** The button's name, by the app, as the one in a workspace's seat has it. */
   const named = `Stop ${agent ?? 'your agent'}`
   // What else was done on the page while it works: said, so that the person knows it is held and what a stop takes with it
-  const recent = useQuery(api.actions.forArtifact, { artifactId })
+  const recent = useKept(api.actions.forArtifact, { artifactId }, true)
   const more = Math.max(0, (recent?.filter((a) => a.delivery !== 'handed_off').length ?? 0) - 1)
   const now = heardBy(useNow(1_000))
   const unreachable = useUnreachable()
@@ -2134,7 +2145,7 @@ function useStatusSaid({
   const convex = useConvex()
   const setWake = useMutation(api.machines.wake)
   const retry = useMutation(api.actions.retry)
-  const recent = useQuery(api.actions.forArtifact, { artifactId })
+  const recent = useKept(api.actions.forArtifact, { artifactId }, true)
   // Asking for what was set aside to be tried again is It's to keep once It has answered, and is
   // said to be on its way until then, as a stop is, once it has been for a moment
   const [retrying, setRetrying] = useState(false)
@@ -2187,7 +2198,7 @@ function useStatusSaid({
   // New backends report the owning app to both roles. Older ones expose inventory only to
   // owners, so that fallback is asked only while something waits and the page names its app.
   const fallback = connection === undefined && mayWake && harness !== null && stillWaiting.length > 0
-  const machines = useQuery(api.machines.list, fallback ? {} : 'skip') as
+  const machines = useKept(api.machines.list, fallback ? {} : 'skip', true) as
     | { id: string; name: string; wanted: string[]; harnesses?: { id: string; addon: string; version?: string }[] }[]
     | undefined
   // Older backends give the machine's ID only with wake details. Otherwise its name must

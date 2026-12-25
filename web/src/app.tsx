@@ -41,6 +41,7 @@ import {
   presentPendingSignOut,
   readClocks,
   refusal,
+  reloadComes,
   reloadWhenThere,
   serverNow,
   setClockAsker,
@@ -61,7 +62,7 @@ import {
 import { Machines } from './machines'
 import { forgetGrants } from './media'
 import { closeMenus, useMenu } from './menu'
-import { type Opening, openFromCard } from './mount'
+import { type Opening, offerThrough, openFromCard } from './mount'
 import { AskForPush, Bell, connectionBy, orWaits, say, Toasts } from './notifications'
 import {
   abandonOutbox,
@@ -652,6 +653,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const onPages = path === '/' || path === '/pages'
   // The site's own controls say they were used under what this display was told of the counts (used.ts)
   useUsedSender(convex, display?.counting)
+  useEffect(offerThrough, [])
   useEffect(keepKeyboardEdge, [])
   useEffect(guardTyping, [])
   useEffect(scrollByKeys, [])
@@ -1789,6 +1791,8 @@ export function refusals(clock: () => number = Date.now) {
   }
 }
 
+/** How often the site is loaded afresh by itself at the most, where something in it fails that takes everything off the screen. */
+const RELOAD_EVERY_MS = 600_000
 /**
  * Around everything a paired browser shows. If the backend refuses a query as coming from
  * nobody (the session was ended from another display, say, or everything was erased, or the
@@ -1803,6 +1807,7 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
   private here = false
   /** The reload that puts the site right by itself is due, and waits only for what it would lose. */
   private due = false
+  private timer: ReturnType<typeof setTimeout> | undefined
   private unwatch: (() => void) | undefined
   static getDerivedStateFromError(error: unknown) {
     return { error }
@@ -1813,7 +1818,29 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
   }
   override componentWillUnmount() {
     this.here = false
+    clearTimeout(this.timer)
     this.unwatch?.()
+  }
+  /**
+   * A display nobody is standing at puts itself right: the site is loaded afresh, and not a second
+   * time within ten minutes, so that something that fails every time does not have it do so over
+   * and over. What fails again sooner waits out the rest of them, and is not left on the screen for
+   * good: It may be well again long before anybody comes by.
+   */
+  private startAgainLater() {
+    const since = Date.now() - Number(sessionStorage.getItem('it.reloadedAt') ?? 0)
+    // Not longer than that where the browser's clock was set back since
+    const wait = Math.min(Math.max(5000, RELOAD_EVERY_MS - since), RELOAD_EVERY_MS)
+    clearTimeout(this.timer)
+    const start = () => {
+      this.due = true
+      this.look()
+    }
+    this.timer = setTimeout(() => {
+      if (keepIn(sessionStorage, 'it.reloadedAt', String(Date.now()))) return start()
+      // Where the browser has no room to note it, the site that begins would know nothing of it and do the same in a moment: all of the time is waited out first
+      this.timer = setTimeout(start, RELOAD_EVERY_MS)
+    }, wait)
   }
   /**
    * Something done on a page that this browser would not store is in this tab alone, and
@@ -1840,7 +1867,10 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
       // something else, is left for the person to see, and is written down as the error it is
       if (isLeaving()) return
       const longer = this.refused.again()
-      if (longer === null) return console.error(error)
+      if (longer === null) {
+        console.error(error)
+        return this.startAgainLater()
+      }
       this.setState({ asking: true })
       // Paired still, and as the session this was shown under: what was refused is shown again,
       // a little later each time it has been refused again
@@ -1854,14 +1884,7 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
         })
       return
     }
-    // A display nobody is standing at puts itself right: one reload, and not a second within
-    // ten minutes, so that something that fails every time does not reload for ever: none where that cannot be noted
-    if (Date.now() - Number(sessionStorage.getItem('it.reloadedAt') ?? 0) > 600_000 && keepIn(sessionStorage, 'it.reloadedAt', String(Date.now()))) {
-      setTimeout(() => {
-        this.due = true
-        this.look()
-      }, 5000)
-    }
+    this.startAgainLater()
   }
   override render() {
     if (!this.state.error) return this.props.children
@@ -1876,7 +1899,13 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
         </span>
         <p className="muted">Something went wrong.</p>
         {anyUnsaved() && <p>Something you did here has not been sent yet. Starting again now would lose it.</p>}
-        <button type="button" onClick={() => location.assign('/')}>
+        <button
+          type="button"
+          onClick={() => {
+            reloadComes()
+            location.assign('/')
+          }}
+        >
           Start again
         </button>
       </main>
@@ -1949,8 +1978,8 @@ export class Guard extends Component<{ children: ReactNode; shown?: string; onNo
     const code = refusal(error).code
     if (code === 'not_found' && !this.gone()) this.props.onNone?.()
     if (['not_found', 'unauthenticated', 'forbidden', 'invalid', 'conflict'].includes(code)) return
-    const wait = [1000, 5000, 15_000, 60_000][this.retries++]
-    if (wait === undefined) return
+    // Less and less often, and never given up: a display nobody is standing at puts itself right once It is
+    const wait = [1000, 5000, 15_000, 60_000][this.retries++] ?? 300_000
     this.timer = setTimeout(() => {
       this.due = true
       this.retry()
