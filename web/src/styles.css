@@ -2119,12 +2119,12 @@ input.card-title::selection {
 .card-sub > .card-sep {
   margin-left: 0.28em;
 }
-/* Where there is no room for the whole line, the display it is on is cut short first, beside its mark, and then the machine */
+/* Where there is no room for the whole line, the display it is on is cut short first, beside its mark, and then the machine and the workspace its page is from */
 .card-sub > .card-screen {
   flex: 0 1000 auto;
   min-width: 48px;
 }
-.card-sub > .card-where {
+.card-sub > :is(.card-where, .card-from) {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;
@@ -6654,17 +6654,19 @@ fieldset.media-bar {
   color: var(--bg);
   box-shadow: none;
 }
-/* It's question, the page the browser asks about, and a photo take the title's place while they show */
+/* It's question, the page the browser asks about, and a photo take the title's place while they show,
+   and all that comes after them stays at the right as it was: the count of other pages beside "Not
+   now" was one more answer to press */
 .media-ask,
 .media-waiting,
 .media-photo {
   flex: 0 1 auto;
 }
+.page-nav :is(.media-ask, .media-waiting, .media-photo) {
+  margin-right: auto;
+}
 .page-nav:has(.media-ask, .media-waiting, .media-photo) .page-nav-titlewrap {
   display: none;
-}
-.page-nav:has(.media-ask, .media-waiting, .media-photo) .page-nav-actions {
-  margin-left: auto;
 }
 .media-bar-short {
   display: none;

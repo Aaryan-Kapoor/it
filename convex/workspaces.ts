@@ -60,7 +60,7 @@ import { agentWord, counted } from './lib/counted'
 import { fail } from './lib/errors'
 import { forgetCounts, rateLimit } from './lib/limits'
 import { log } from './lib/log'
-import { factsOf, milestonesOf, noted } from './lib/stands'
+import { factsOf, lastOf, milestonesOf, noted } from './lib/stands'
 import { bump } from './lib/tally'
 import { addMessage, faceOf, faceOnBinding, nowOf, pageSlugOf, saidIn, setNow, showOnDisplay, UNBOUND, workspaceByKey, workspaceOf } from './lib/workspace'
 import { RUNS_MOST } from './machines'
@@ -185,7 +185,7 @@ async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machi
     milestones: milestonesOf(ws, now),
     face: face ? { slug: face.slug, title: face.title, version: face.currentVersion! } : null,
     createdAt: ws.createdAt,
-    updatedAt: Math.max(ws.updatedAt, now?.said?.at ?? 0, now?.doing?.at ?? 0, call?.at ?? 0),
+    updatedAt: lastOf(ws, now, call),
     archivedAt: ws.archivedAt ?? null,
   }
 }

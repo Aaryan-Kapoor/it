@@ -32,6 +32,7 @@ import { noteStayed, stayKept } from './composer-data'
 import { Glyph } from './glyphs'
 import { opensApart } from './go'
 import {
+  agentsAtWork,
   arranged,
   asLeft,
   type Box,
@@ -763,16 +764,7 @@ export function PagesGrid({
         </main>
       )}
       {/* The pill floats over the grid's foot. What it says to someone who has started nothing is the grid's own to say */}
-      {active && machines && (
-        <Pill
-          machines={machines}
-          screens={screens}
-          now={heard}
-          working={all.filter((c) => inFilter(c, 'working')).length}
-          onWorking={showWork}
-          onStarted={started}
-        />
-      )}
+      {active && machines && <Pill machines={machines} screens={screens} now={heard} working={agentsAtWork(all)} onWorking={showWork} onStarted={started} />}
       {cardMenu && menuCard && (
         <Menu
           label={menuCard.title}
@@ -894,7 +886,9 @@ export function Card({
   }
   // One that was archived goes by when that was, which is no news of its page
   const live = !bringBack && now - c.at < LIVE_MS
-  const about = [c.app, ago(c.at, now), machines > 1 ? c.machine : null].filter((part): part is string => Boolean(part))
+  // A page that its workspace has moved on from says which workspace it is from
+  const from = c.from && `from ${theirs(c.from)}`
+  const about = [c.app, ago(c.at, now), from, machines > 1 ? c.machine : null].filter((part): part is string => Boolean(part))
   const said = c.state === 'needs' ? 'Needs you' : c.state === 'working' ? 'Working' : c.mark
   const open = (e: { preventDefault: () => void; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; button: number }) => {
     // A card is a link: one pressed with Ctrl, ⌘, Shift or Alt opens as the browser opens a link so, in a new tab or window or as a download, and Pages stays
@@ -1045,7 +1039,7 @@ export function Card({
                     <span key={`by-${part}`} className="card-sep">
                       {'·\u00a0'}
                     </span>,
-                    <span key={part} dir="auto" className={part === c.machine ? 'card-where' : undefined}>
+                    <span key={part} dir="auto" className={part === c.machine ? 'card-where' : part === from ? 'card-from' : undefined}>
                       {part}
                     </span>,
                   ],

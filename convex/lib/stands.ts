@@ -103,6 +103,13 @@ export async function standsOf(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Do
 }
 
 /**
+ * When something last came of a workspace: it changed, or its agent said something, said what it
+ * was doing or called. When its page changed is the page's own to say.
+ */
+export const lastOf = (ws: Doc<'workspaces'>, now: Doc<'workspaceNow'> | null, call: { at: number } | null): number =>
+  Math.max(ws.updatedAt, now?.said?.at ?? 0, now?.doing?.at ?? 0, call?.at ?? 0)
+
+/**
  * The steps of its start, each when it first happened: the person asked (the start was made),
  * its machine took the start, the start's run began, It learned the conversation, its agent
  * first said something through It, and how the start's run ended, with the app's exit code.

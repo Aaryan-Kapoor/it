@@ -39,11 +39,11 @@ import {
 import { ANSWERED_ELSEWHERE, ANSWERED_UNLOCKED, type Call, CallCard, SeenCall, useEndedHere, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { type Asked, useAsk } from './dialog'
-import { barEdge } from './edges'
+import { barEdge, noticesEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { Go } from './go'
 import { Card as GridCard, useKeysBack, usePlaces, useSettled } from './grid'
-import { asLeft, found, type PageCardRow, pageCards, SORTS, type Sort, standsSaidOver, stepFrom, type WorkspaceCardRow } from './grid-data'
+import { asLeft, found, newsOf, type PageCardRow, SORTS, type Sort, screenCards, standsSaidOver, stepFrom, type WorkspaceCardRow } from './grid-data'
 import { composing, DIALOG_OR_MENU, openInSight, slashToType } from './keys'
 import {
   agentName,
@@ -97,7 +97,17 @@ import { theirs } from './theirs'
 import { Starters, useTour, Welcome } from './welcome'
 import { NOTHING_TO_STOP, pinnedSaid, useConnected } from './workspace-data'
 import { I, type MenuProps, MoreButton, useNewest } from './workspace-seat'
-import { allowedFor, type Delivery, deliveryOf, deliverySaid, heldDelivery, machineOnline, type Said, SENDING_SAID_MS } from './workspace-words'
+import {
+  allowedFor,
+  type Delivery,
+  deliveryOf,
+  deliverySaid,
+  heldDelivery,
+  machineOnline,
+  type Said,
+  SENDING_SAID_MS,
+  SETTLED_SAID_MS,
+} from './workspace-words'
 
 export interface Card {
   id: string
@@ -202,7 +212,7 @@ export function Grid({
   const heard = heardBy(now)
   const ended = useEndedHere()
   const connected = useConnected()
-  const cards = useMemo(() => asLeft(pageCards(pages ?? [], workspaces, heard), ended, connected), [pages, workspaces, heard, ended, connected])
+  const cards = useMemo(() => asLeft(screenCards(pages ?? [], workspaces, heard), ended, connected), [pages, workspaces, heard, ended, connected])
   // The agent apps that made these pages, offered as a filter when there is more than one
   const agents = useMemo(() => [...new Set(cards.map((c) => c.agent).filter((a): a is string => a !== null))].sort(), [cards])
   // A card names the machine its page came from only where the pages come from more than one: the same name on every card says nothing
@@ -740,6 +750,9 @@ export function CopyLink({ path }: { path: string }) {
   )
 }
 
+/** Said under the bar over a page whose workspace is archived, wherever the page is open. */
+export const ARCHIVED = `This ${NOUN.one} is archived.`
+
 /** Said in the place of what is open while It cannot be reached to give it. */
 export const NotReached = () => <div className="page-frame-unavailable">{awaySaid(`This ${NOUN.one} opens`)}</div>
 
@@ -814,9 +827,9 @@ export function PageView({
   const called = call ?? seen.kept
   // A display locked to this page keeps to it: there is no way back from it while it is locked
   const lockedHere = display?.lockedTo?.slug === slug
-  // The call its agent made for the workspace that shows this page. A screen and a display locked to
-  // the page open it as itself, with no seat over it: the call is said here then, as the card says
-  // it, and answered in the workspace. Elsewhere the bar leads to the workspace (OthersNeed)
+  // The call its agent made for the workspace that shows this page. A display locked to the page, and a
+  // screen that came to it by the page's own address, open it as itself, with no seat over it: the call
+  // is said here then, as the card says it, and answered in the workspace. Elsewhere the bar leads to the workspace (OthersNeed)
   const itself = !owner || lockedHere
   const over = itself ? ((page as { workspaceCall?: Call | null } | null | undefined)?.workspaceCall ?? null) : null
   // Whether something done here is with the page's agent, or on its way to it, and not yet
@@ -892,6 +905,8 @@ export function PageView({
         {unreachable && <NotReached />}
       </main>
     )
+  /** The workspace that shows the page: when something last came of it, and whether it is archived. Functions from before they said it say nothing of one. */
+  const shownBy = (page as { shownBy?: { updatedAt: number; archived: boolean } | null }).shownBy
   /** The machine its agent runs on, while that is not there to be handed anything, or to say whether the agent is still at work. */
   const off = page.machineGone || machineOnline(page, heardBy(now)) ? null : (page.machine ?? 'its machine')
   const talkSaid = workspaceOnly ? `What ${agentName(page.agent) ?? 'your agent'} said` : `Type to ${agentName(page.agent) ?? 'your agent'}`
@@ -899,7 +914,7 @@ export function PageView({
   // open here on a screen, on a display locked to it, and where its workspace came to show it while it
   // was open, and is pinned and archived with its workspace
   const allowed = { ...allowedFor(owner ? 'owner' : 'screen'), ...(face ? { pin: false, archive: false } : {}) }
-  const about = [agentName(page.agent), page.machine, ago(page.updatedAt, now)]
+  const about = [agentName(page.agent), page.machine, ago(newsOf(page, shownBy), now)]
   const menu: MenuProps = {
     w: {
       title: title ?? page.title,
@@ -1014,7 +1029,7 @@ export function PageView({
             The call of the workspace this page is shown by is not this page's, which does not show it to them: it is counted, and leads to the workspace */}
         {owner && !lockedHere && <OthersNeed mine={(c) => c.page?.slug === slug && (c.workspace === null || c.id === call?.id)} />}
         <div className="page-nav-actions">
-          <MediaAllowed user={user} page={page.id} title={page.title} />
+          <MediaAllowed user={user} page={page.id} title={title ?? page.title} />
           {page.version !== null && (
             <button
               ref={talkButton}
@@ -1061,6 +1076,11 @@ export function PageView({
         )}
       </header>
       {asking}
+      {shownBy?.archived && (
+        <p ref={noticesEdge} className="notice" role="status">
+          <span>{ARCHIVED}</span>
+        </p>
+      )}
       {/* The call its agent has open for the page, under the bar: its sentence, and its small page in a frame of its own, as its agent wrote it */}
       {over && <CallCard call={over} shows={false} elsewhere={owner ? ANSWERED_UNLOCKED : ANSWERED_ELSEWHERE} className="page-call" />}
       {call ? (
@@ -1082,7 +1102,8 @@ export function PageView({
           epoch={display?.epoch}
           artifactId={page.id as Id<'artifacts'>}
           version={page.version}
-          title={page.title}
+          // By the name the bar has, which is what the page is said to ask for the microphone by
+          title={title ?? page.title}
           user={user}
           madeBy={{ agent: agentName(page.agent), machine: page.machine, owner: ownerOf(page) }}
           progress={progressSaid}
@@ -2046,6 +2067,7 @@ function useStatusSaid({
   slug,
   conversation = true,
   workspace = false,
+  typed = null,
 }: {
   /** Asks the person before a step, in a question that outlives what is said here. */
   ask: ReturnType<typeof useAsk>[0]
@@ -2095,6 +2117,8 @@ function useStatusSaid({
    * what is typed to it does, whatever Auto-wake is set to, so nothing is said of Auto-wake.
    */
   workspace?: boolean
+  /** Where what was last typed to the workspace's agent, or answered it, has got to (`typedOver`). */
+  typed?: { at: number; became: string; has: boolean } | null
 }) {
   const machine = called && theirs(called)
   const convex = useConvex()
@@ -2190,6 +2214,13 @@ function useStatusSaid({
   // (What the bar says beside this of a page's fault and of clicks refused asks something of the person too, and the agent is not said to be working beside it)
   const working =
     !faulted && refusedClick(user, artifactId) === null && refusedLately(user, artifactId) === null && atWorkNow({ turn, machineSeenAt, stoppedAt }, heard)
+  // What was typed or answered in the workspace, where that came after all that was done on the page. Said aloud by the workspace, and not here as well (workspace.tsx)
+  if (typed && !(typed.has && working) && (!last || (last.delivery === 'handed_off' && typed.at > last.at)))
+    return (
+      <span className="status" data-tone={typed.has ? 'ok' : 'wait'} aria-hidden="true">
+        {typed.became}
+      </span>
+    )
   if (!last) return working ? <WorkingNow agent={agent} seated={workspace} /> : null
   // Everything among the last things done was dealt with, and something older still waits
   if (last.delivery === 'handed_off' && waiting > 0)
@@ -2203,7 +2234,7 @@ function useStatusSaid({
   // can be done about it: gone from the bar, it looked done when nothing had come of it.
   // (An agent that is still at work on it is neither: its turn is said for as long as it runs)
   const atWork = turnFor(last, { turn, machineSeenAt, stoppedAt, stoppedSequence }, heard)
-  if (now - last.at > 10 * 60_000 && last.delivery === 'handed_off' && atWork !== 'running')
+  if (now - last.at > SETTLED_SAID_MS && last.delivery === 'handed_off' && atWork !== 'running')
     return working ? <WorkingNow agent={agent} seated={workspace} /> : null
   // The agent was stopped after the last thing done here: said as that, whatever became of it.
   // What was waiting then went with the stop, and the next thing done reopens the conversation.

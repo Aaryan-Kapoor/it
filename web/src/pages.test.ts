@@ -120,16 +120,19 @@ const mounted = vi.hoisted(() => ({
   onFault: undefined as ((message: string, agentTold: boolean) => void) | undefined,
   /** The version the page's showings were last told is the newest, and how many times they were made anew. */
   version: undefined as number | null | undefined,
+  /** The name the page asks for the microphone and the camera by. */
+  title: undefined as string | undefined,
   made: 0,
 }))
 vi.mock('./mount', async () => {
   const { useState } = await import('react')
   return {
-    Mounts: (props: { version?: number | null; progress?: string | null; onFault?: (message: string, agentTold: boolean) => void }) => {
+    Mounts: (props: { version?: number | null; title?: string; progress?: string | null; onFault?: (message: string, agentTold: boolean) => void }) => {
       useState(() => mounted.made++)
       mounted.progress = props.progress
       mounted.onFault = props.onFault
       mounted.version = props.version
+      mounted.title = props.title
       return null
     },
   }
@@ -1965,6 +1968,48 @@ describe('the call of the workspace that shows this page', () => {
     await shown(true)
     expect(calls()).toEqual([])
     expect(aloud()).toBe('')
+  })
+})
+
+describe('the workspace that shows this page, over the page at its own address', () => {
+  const face = { name: 'A week in Lisbon', face: true }
+  const age = () => [...host.querySelectorAll('.page-nav-meta-part')].at(-1)!.textContent
+  afterEach(() => {
+    for (const more of ['shownBy', 'said', 'updatedAt']) delete (PAGE as Record<string, unknown>)[more]
+  })
+
+  test('is said to be archived, under the name the page had, with nothing to bring it back by', async () => {
+    Object.assign(PAGE, { shownBy: { updatedAt: NOW - 60_000, archived: false } })
+    await shown(false, face)
+    expect(host.querySelector('.page-view > .notice')).toBeNull()
+    Object.assign(PAGE, { shownBy: { updatedAt: NOW - 60_000, archived: true } })
+    act(() => root.unmount())
+    host.remove()
+    await shown(false, face)
+    expect(host.querySelector('.page-view > .notice')?.textContent).toBe('This page is archived.')
+    expect(host.querySelector('.page-view > .notice button')).toBeNull()
+    expect([host.querySelector('.page-nav-title')?.textContent, document.title]).toEqual(['A week in Lisbon', 'A week in Lisbon · It'])
+  })
+
+  test('has it as new as itself, and any page is as new as the last words of its agent', async () => {
+    Object.assign(PAGE, { shownBy: { updatedAt: NOW - 2 * 60_000, archived: false } })
+    Object.assign(PAGE, { updatedAt: NOW - 23 * 60_000 })
+    await shown(false, face)
+    expect(age()).toBe('2 min ago')
+    act(() => root.unmount())
+    host.remove()
+    Object.assign(PAGE, { shownBy: null, said: { text: 'The boat leaves at ten.', at: NOW - 5 * 60_000 } })
+    await shown(true)
+    expect(age()).toBe('5 min ago')
+  })
+
+  test('gives the page its name to ask for the microphone and the camera by', async () => {
+    await shown(false, face)
+    expect(mounted.title).toBe('A week in Lisbon')
+    act(() => root.unmount())
+    host.remove()
+    await shown(true)
+    expect(mounted.title).toBe(PAGE.title)
   })
 })
 

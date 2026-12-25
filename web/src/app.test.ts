@@ -2650,6 +2650,84 @@ describe('the owner, where It has workspaces', () => {
       expect(face().hasAttribute('inert')).toBe(false)
     })
 
+    const NOW_SHOWN = { face: { slug: 'notes', title: 'Release notes', version: 1 } }
+    const bar = () => host.querySelector('.page-nav')!
+    const age = () => [...bar().querySelectorAll('.page-nav-meta-part')].at(-1)!.textContent
+
+    test('is opened from its card on a paired screen as the workspace, by its own name there and in the finder, as on the owner’s', async () => {
+      cookie = CODES.screencode0000000002!
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = NOTES
+      watched['workspaces:list'] = [workspace('wotheraaaaaaaaaaaaa', 'Notes for Friday', NOW_SHOWN)]
+      watched['workspaces:get'] = opened({ title: 'Notes for Friday', ...NOW_SHOWN })
+      await start('/')
+      expect([...host.querySelectorAll('.cover')].map((c) => c.getAttribute('href')).sort()).toEqual(['/p/notes-draft', '/w/wotheraaaaaaaaaaaaa'])
+      asked.length = 0
+      await act(async () => host.querySelector<HTMLElement>('.cover[href="/w/wotheraaaaaaaaaaaaa"]')!.click())
+      await settle()
+      expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
+      expect(bar().querySelector('h1')!.textContent).toBe('Notes for Friday')
+      expect(host.querySelector('.ws-seat')).not.toBeNull()
+      await go('/')
+      // Come back to, the keys are on its card
+      await vi.waitFor(() => expect(document.activeElement?.getAttribute('href')).toBe('/w/wotheraaaaaaaaaaaaa'))
+      await finderKeys()
+      expect([...host.querySelectorAll('.finder-result-title')].map((t) => t.textContent).sort()).toEqual(['Notes for Friday', 'Release notes, a draft'])
+    })
+
+    test('has a call its agent made for the page answered on a paired screen too, and one it made for the workspace only shown there', async () => {
+      cookie = CODES.screencode0000000002!
+      const over = { id: 'call-over', sentence: 'Which week suits you?', at: Date.now(), framed: true }
+      const own = { id: 'call-own', sentence: 'Is the plan right?', at: Date.now(), framed: true }
+      const elsewhere = () => [host.querySelector('.ws .call-sentence')?.textContent, host.querySelector('.ws .call-elsewhere')?.textContent ?? null]
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = { ...NOTES, call: null }
+      watched['workspaces:get'] = opened({ ...NOW_SHOWN, call: over })
+      await start('/w/wotheraaaaaaaaaaaaa')
+      expect(elsewhere()).toEqual(['Which week suits you?', 'This screen shows the question. A browser paired as yours answers it.'])
+      // With both open the one that can be answered here is the one that is asked here
+      watched['artifacts:get'] = { ...NOTES, call: own }
+      await drawn()
+      await settle()
+      expect(elsewhere()).toEqual(['Is the plan right?', null])
+    })
+
+    test('is as new in the bar as on its card, where its agent made it again and said nothing', async () => {
+      cookie = CODES.ownercode00000000001!
+      const was = Date.now() - 23 * 60_000
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = { ...NOTES, updatedAt: Date.now() }
+      watched['workspaces:get'] = opened({ ...NOW_SHOWN, updatedAt: was })
+      await start('/w/wotheraaaaaaaaaaaaa')
+      expect(age()).toBe('just now')
+    })
+
+    test('has the bar say that an answer to its agent went, in the words it has over a page, until the agent has something to say', async () => {
+      cookie = CODES.ownercode00000000001!
+      const at = Date.now() - 1000
+      const answer = { id: 'm2', who: 'person', text: 'north', at, actionId: 'a2', fate: 'handed', answers: { call: 'c1', sentence: 'Which route?' } }
+      const messages = [{ id: 'm1', who: 'person', text: 'Plan a trip', at: at - 60_000, actionId: 'a1', fate: 'handed' }]
+      const status = () => bar().querySelector('.page-nav-said .status')?.textContent ?? null
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = { ...NOTES, answeredAt: at - 30_000 }
+      watched['actions:forArtifact'] = []
+      watched['workspaces:get'] = { ...opened(NOW_SHOWN), messages }
+      await start('/w/wotheraaaaaaaaaaaaa')
+      // What was asked at the start is not said to have gone
+      expect(status()).toBeNull()
+      watched['workspaces:get'] = { ...opened(NOW_SHOWN), messages: [...messages, answer] }
+      await drawn()
+      expect(status()).toMatch(/ has it$/)
+      // The workspace says it aloud, and the bar not a second time
+      expect(bar().querySelector('.page-nav-said .status')!.getAttribute('aria-hidden')).toBe('true')
+      watched['workspaces:get'] = opened({
+        ...NOW_SHOWN,
+        messages: [...messages, answer, { id: 'm3', who: 'agent', text: 'North it is.', at: at + 500, actionId: null }],
+      })
+      await drawn()
+      expect(status()).toBeNull()
+    })
+
     test.each([
       ['a display locked to it', 'owner', true, true],
       ['a paired screen', 'screen', false, true],
@@ -2953,9 +3031,9 @@ describe('the owner, where It has workspaces', () => {
     expect(host.querySelector('.grid-meta-count')!.textContent).toBe('4 pages')
     expect([...host.querySelectorAll('.card-preview')].map((c) => c.getAttribute('href')).sort()).toEqual([
       '/p/chess',
-      '/p/plan-a',
-      '/p/plan-b',
       '/w/wcapitalaaaaaaaaaaaa',
+      '/w/wmadridaaaaaaaaaaaaa',
+      '/w/wportoaaaaaaaaaaaaaa',
     ])
     await finderKeys()
     expect(found().sort()).toEqual(all)
