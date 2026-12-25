@@ -407,6 +407,31 @@ describe('a tab open since before It was updated', () => {
   )
 })
 
+describe('Turn on notifications, in the bar', () => {
+  test('pressed while It cannot be reached, is said to wait, as its switch says', async () => {
+    const there = client.connectionState
+    vi.stubGlobal('Notification', { permission: 'granted' })
+    vi.stubGlobal('PushManager', class {})
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: { getRegistration: async () => ({}), register: async () => ({}), ready: Promise.resolve(), addEventListener: () => {} },
+    })
+    answers['push:publicKey'] = () => new Promise(() => {})
+    try {
+      cookie = CODES.ownercode00000000001!
+      await start()
+      const { WAITS } = await import('./notifications')
+      client.connectionState = () => ({ isWebSocketConnected: false })
+      await press('Turn on notifications')
+      await act(() => tick(850))
+      expect([...host.querySelectorAll('.toast')].map((t) => t.textContent)).toEqual([WAITS])
+    } finally {
+      client.connectionState = there
+      Reflect.deleteProperty(navigator, 'serviceWorker')
+    }
+  })
+})
+
 describe('a newer It', () => {
   const PAGE = { id: 'page-1', slug: 'plan', title: 'Plan', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 }
   const drawn = () => ['.update-bar', '.update-top'].map((s) => host.querySelector(s) !== null)

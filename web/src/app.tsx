@@ -1523,7 +1523,7 @@ function Reminders({ display }: { display: DisplayView }) {
               support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : 'Get a notification here when the site is closed'
             }
             onClick={async () => {
-              const result = await turnOnPush(convex)
+              const result = await orWaits(turnOnPush(convex), { asksPerson: true })
               if (result === 'on') setPushAsked('yes')
               else setPushNote(result)
             }}
