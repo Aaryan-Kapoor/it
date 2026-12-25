@@ -979,7 +979,7 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     ]
     await show(createElement(Settings, { user: 'user-1', owner: true, display: mine, onSignOut: () => {}, starting: true }))
     const said = host.querySelector('.starts .notice')!
-    expect(said.querySelector('span')!.textContent).toBe('Claude Code and Codex are off for It on studio. Turn one on under Machines.')
+    expect(said.querySelector('span')!.textContent).toBe('Claude Code and Codex are on studio and not connected to It. Connect one under Machines.')
     await act(async () => said.querySelector('button')!.click())
     expect(location.pathname).toBe('/machines')
     await act(async () => root.unmount())
@@ -1076,8 +1076,11 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     host.remove()
     await settings({ ...mine, push: true })
     expect(switchOf('Notifications on this display')!.checked).toBe(true)
+    // Turned on is a yes to the bar's ask, and turned off a no, which the bar does not ask past
+    expect(localStorage.getItem('it.pushAsked')).toBe('yes')
     await act(async () => switchOf('Notifications on this display')!.click())
     expect(pushAsked).toEqual(['on', 'off'])
+    expect(localStorage.getItem('it.pushAsked')).toBe('no')
   })
 
   test('and turned on, and off again before that was done, says nothing under either switch: the person took back what they had asked', async () => {

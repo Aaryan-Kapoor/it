@@ -50,7 +50,7 @@ import {
   useBackendTakes,
   useOpener,
   usePath,
-  useStored,
+  userAgent,
   useTitle,
   wasErasedHere,
   watchErased,
@@ -60,7 +60,7 @@ import { Machines } from './machines'
 import { forgetGrants } from './media'
 import { closeMenus, useMenu } from './menu'
 import { type Opening, openFromCard } from './mount'
-import { Bell, connectionBy, orWaits, Toasts } from './notifications'
+import { AskForPush, Bell, connectionBy, orWaits, Toasts } from './notifications'
 import {
   abandonOutbox,
   anyUnsaved,
@@ -78,7 +78,7 @@ import {
 import { type Card, dropGoneDrafts, Grid, PagesKept, PageView, sayBroughtOver, sayDeleted, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
-import { dropPushHere, mendPush, OVERTAKEN, pushSupport, turnOffPush, turnOnPush } from './push'
+import { dropPushHere, mendPush, turnOffPush } from './push'
 import { ReloadNotice } from './reload'
 import { ServiceNotice, Updated } from './service'
 import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, useSession, wasScreen } from './session'
@@ -88,7 +88,7 @@ import { StillsProvider } from './stills'
 import { tabBelongsTo } from './tab'
 import { UnlessBarReloads, UpdateBar, UpdateTop } from './update'
 import { pageTiming, useUsedSender } from './used'
-import { TourDialog, useTourOpens } from './welcome'
+import { TourDialog, tourUp, useTourOpens } from './welcome'
 import { openWhatsNew, useWhatsNew, WhatsNew } from './whatsnew'
 import { WorkspaceView } from './workspace'
 
@@ -417,7 +417,7 @@ function Paired() {
     if (isLeaving() || !session) return
     void tries
     // Its answer names what the backend takes, which is known then before anything kept here is sent
-    const register = () => convex.mutation(api.displays.register, { key: displayKey(), userAgent: navigator.userAgent }).then((r) => learnTakes(r.takes))
+    const register = () => convex.mutation(api.displays.register, { key: displayKey(), userAgent: userAgent() }).then((r) => learnTakes(r.takes))
     ;(async () => {
       try {
         await register()
@@ -656,7 +656,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     return () => document.removeEventListener('visibilitychange', away)
   }, [])
   // The tour's first page, put up before this browser was paired, is gone to as the browser first comes to its pages, on a display agents may use
-  useTourOpens(pages, path, display)
+  useTourOpens(pages, path, display, owner)
   // Where the backend has workspaces, the owner's front screen is the grid of their pages and workspaces, with the pill that starts an agent. A screen's is still its pages
   const workspaces = useBackendTakes(TAKES.workspaces)
   const ownersGrid = workspaces && owner
@@ -936,7 +936,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
             // Tried until it works: registering can be refused for a while (too many at once,
             // or no room yet), and a display left unregistered can show nothing
             const again = (tries: number) =>
-              void convex.mutation(api.displays.register, { key, userAgent: navigator.userAgent }).catch((err) => {
+              void convex.mutation(api.displays.register, { key, userAgent: userAgent() }).catch((err) => {
                 // A key that is refused for good is not asked with again: it was forgotten, or is another browser's
                 if (refusal(err).forgotten || refusal(err).code === 'not_found' || !shellHere.current) return
                 setTimeout(() => again(tries + 1), Math.min(5000 * 2 ** tries, 300_000))
@@ -1329,7 +1329,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       )}
       {/* A display locked to a page is offered no other page to find */}
       {finding && listed && lockedTo === undefined && <Finder pages={listed} onClose={closeFinder} />}
-      {tour && <TourDialog owner={owner} onClose={closeTour} />}
+      {tour && <TourDialog owner={owner} up={tourUp(pages)} onClose={closeTour} />}
       {news && <WhatsNew onClose={closeNews} owner={owner} />}
       <Toasts />
     </div>
@@ -1526,15 +1526,11 @@ function TopBar({
 
 /** The small asks that live in the top bar: a name for this display, and permission to notify. */
 function Reminders({ display }: { display: DisplayView }) {
-  const convex = useConvex()
   const rename = useMutation(api.displays.rename)
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState('')
   const [error, setError] = useState('')
-  const [pushAsked, setPushAsked] = useStored('it.pushAsked')
-  const [pushNote, setPushNote] = useState('')
   const naming = useOpener<HTMLButtonElement>(editing)
-  const support = pushSupport()
 
   const save = async () => {
     try {
@@ -1594,28 +1590,7 @@ function Reminders({ display }: { display: DisplayView }) {
           {display.named ? display.name : 'Name this display'}
         </button>
       )}
-      {/* Offered whenever notifications are off here and the person has not said no: also after the backend had to drop a subscription that stopped working */}
-      {!display.push && pushAsked !== 'no' && support !== 'unsupported' && support !== 'denied' && (
-        <span className="chip-pair">
-          <button
-            type="button"
-            className="chip ask"
-            title={
-              support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : 'Get a notification here when the site is closed'
-            }
-            onClick={async () => {
-              const result = await orWaits(turnOnPush(convex), { asksPerson: true })
-              if (result === 'on') setPushAsked('yes')
-              else if (result !== OVERTAKEN) setPushNote(result)
-            }}
-          >
-            {pushNote || 'Turn on notifications'}
-          </button>
-          <button type="button" className="chip x" aria-label="No thanks, do not ask again" title="Do not ask again" onClick={() => setPushAsked('no')}>
-            ×
-          </button>
-        </span>
-      )}
+      <AskForPush on={display.push} />
     </div>
   )
 }

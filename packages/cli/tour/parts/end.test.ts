@@ -336,13 +336,45 @@ describe('the ending', () => {
     await finish.accept()
     // The dock says where the asking has got to. The answer is the page going, so nothing more is drawn here
     expect([page.read('end').stage, page.read('end').did]).toEqual(['took', 'left the tour'])
-    expect(page.read('end').hint).toBe('Claude Code takes the tour away, and then you are at your pages.')
+    // An agent that is not listening takes nothing away: the way out that needs nobody is said at once, and still once the wait is over
+    const wayOut = 'Leaving the tour. The arrow at the top left takes you to your pages now.'
+    const hint = 'Claude Code takes the tour away once it hears of this. The arrow at the top left takes you to your pages now.'
+    expect([page.$('#line').textContent, page.read('end').hint]).toEqual([wayOut, hint])
     await page.advance(SLOW)
     expect([page.$('#end-finish').disabled, page.read('end').stage]).toEqual([false, 'slow'])
+    expect([page.$('#line').textContent, page.$('#dock-line').textContent]).toEqual([wayOut, hint])
     page.$('#end-finish').click()
     await page.sentOf('finish')[1]!.refuse()
     expect([page.$('#end-finish').disabled, page.read('end').stage]).toEqual([false, 'refused'])
     page.close()
+  })
+
+  test('leaving while the ideas are waited for gives the ending back whole where nothing comes of it: the cards still, and the ideas to ask for again', async () => {
+    for (const refused of [false, true]) {
+      const page = await opened()
+      page.to('end')
+      await page.sentOf('ideas')[0]!.accept()
+      expect([page.$('#end-more').disabled, page.$('.end-card').className]).toEqual([true, 'end-card wait'])
+      page.$('#end-finish').click()
+      const finish = page.sentOf('finish')[0]!
+      if (refused) await finish.refuse()
+      else {
+        await finish.accept()
+        await page.advance(SLOW)
+      }
+      expect([page.$('#end-finish').disabled, page.$('#end-more').disabled, page.$('#end-more').textContent]).toEqual([false, false, 'Ask again'])
+      expect([...page.section('end').querySelectorAll('.end-card')].map((c: any) => c.className)).toEqual(Array(3).fill('end-card wait still'))
+      // The way to their pages is still what is said, since that is what they asked for
+      expect(page.$('#line').textContent).toBe('Leaving the tour. The arrow at the top left takes you to your pages now.')
+      // Someone who asks to leave and then for something else can ask to leave again
+      page.$('#end-finish').click()
+      expect(page.$('#end-finish').disabled).toBe(true)
+      page.$('#end-more').click()
+      expect(page.$('#end-finish').disabled).toBe(false)
+      expect(page.sentOf('ideas')).toHaveLength(2)
+      expect(page.$('#line').textContent).toBe('Asking Claude Code what it could build for you here.')
+      page.close()
+    }
   })
 
   test('leaving while ideas or a page are waited for is the last thing done: what comes late is not taken for its answer', async () => {

@@ -844,34 +844,52 @@ describe('something that failed while the site was being shown', () => {
     expect(host.querySelector('.hello-eyebrow')?.textContent).toBe('No agent app is connected yet')
   })
 
-  test('a page that is taken away while it is on the screen, as a tour’s pages are when the tour is over, sends the screen back to the person’s pages and not to "No such page"', async () => {
-    cookie = CODES.ownercode00000000001!
-    const { ConvexError } = await import('convex/values')
-    let there = true
-    watched['artifacts:get'] = () => {
-      if (!there) throw new ConvexError({ code: 'not_found', message: 'No such page.' })
-      return { id: 'page-1', slug: 'tour-menu', title: 'The It tour', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 }
-    }
-    await start('/p/tour-menu')
-    expect(location.pathname).toBe('/p/tour-menu')
-    expect(host.textContent).toContain('The It tour')
-    // The agent takes the page away, and the site is told as it is told of anything it watches
-    there = false
-    const steps = history.length
-    const react = await import('react')
-    const { App } = await import('./app')
-    await act(async () => {
-      root.render(react.createElement(App))
-      await tick()
-    })
-    await settle()
-    // In its place: the browser's way back does not lead to a page that is not there
-    expect([location.pathname, history.length]).toEqual(['/', steps])
-    expect(host.textContent).not.toContain('No such page')
-    // And says why, in a word over the pages, with nothing to copy where nothing was typed
-    const said = [...host.querySelectorAll('.toast--own')].map((t) => t.textContent)
-    expect(said).toEqual(['“The It tour” was deleted.'])
-  })
+  // The tour's own pages go because the person has let go of them: nothing is said of that
+  test.each([
+    ['that it was deleted', null, ['“The It tour” was deleted.']],
+    ['nothing where it is a page of the tour, which is over', 'menu', []],
+  ])(
+    'a page that is taken away while it is on the screen sends the screen back to the person’s pages and not to "No such page", and says %s',
+    async (_what, tour, says) => {
+      cookie = CODES.ownercode00000000001!
+      const { ConvexError } = await import('convex/values')
+      let there = true
+      watched['artifacts:get'] = () => {
+        if (!there) throw new ConvexError({ code: 'not_found', message: 'No such page.' })
+        return {
+          id: 'page-1',
+          slug: 'tour-menu',
+          title: 'The It tour',
+          version: 1,
+          updatedAt: Date.now(),
+          agent: 'pi',
+          machine: 'here',
+          run: null,
+          pending: 0,
+          tour,
+        }
+      }
+      await start('/p/tour-menu')
+      expect(location.pathname).toBe('/p/tour-menu')
+      expect(host.textContent).toContain('The It tour')
+      // The agent takes the page away, and the site is told as it is told of anything it watches
+      there = false
+      const steps = history.length
+      const react = await import('react')
+      const { App } = await import('./app')
+      await act(async () => {
+        root.render(react.createElement(App))
+        await tick()
+      })
+      await settle()
+      // In its place: the browser's way back does not lead to a page that is not there
+      expect([location.pathname, history.length]).toEqual(['/', steps])
+      expect(host.textContent).not.toContain('No such page')
+      // And says why, where it says anything, in a word over the pages, with nothing to copy where nothing was typed
+      const said = [...host.querySelectorAll('.toast--own')].map((t) => t.textContent)
+      expect(said).toEqual(says)
+    },
+  )
 
   test('the site does not load itself afresh while something done on a page is in this tab alone: the person is told it would be lost, and it is done once that has been sent', async () => {
     cookie = CODES.ownercode00000000001!
@@ -915,6 +933,75 @@ describe('something that failed while the site was being shown', () => {
   })
 })
 
+describe('the ask to turn notifications on', () => {
+  /** A browser that can be notified, and how it answers when it is asked for leave. */
+  let answers: NotificationPermission
+  beforeEach(() => {
+    answers = 'denied'
+    const Notification = { permission: 'default' as NotificationPermission, requestPermission: async () => (Notification.permission = answers) }
+    vi.stubGlobal('Notification', Notification)
+    vi.stubGlobal('PushManager', class {})
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { getRegistration: async () => undefined, addEventListener() {} } })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    Reflect.deleteProperty(navigator, 'serviceWorker')
+  })
+  const tray = () => host.querySelector('.notif-panel')!
+  const within = (place: Element, label: string) => [...place.querySelectorAll('button')].find((b) => b.textContent === label)
+  const again = async () => {
+    const react = await import('react')
+    const { App } = await import('./app')
+    await act(async () => {
+      root.render(react.createElement(App))
+      await tick()
+    })
+  }
+
+  test('answered with Block, says why and where to undo it in the sentence Settings has, beside the button, which keeps its name', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start()
+    const bar = host.querySelector('.reminders')!
+    await act(async () => within(bar, 'Turn on notifications')!.click())
+    await settle()
+    expect(bar.querySelector('[role="alert"]')!.textContent).toBe(
+      'The browser was not allowed to show notifications. Allow them for It when it asks, or in its settings, then turn this on again.',
+    )
+    expect(within(bar, 'Turn on notifications')).toBeDefined()
+    // Put away, it is not asked again, nor is anything said
+    await act(async () => bar.querySelector<HTMLElement>('[aria-label="No thanks, do not ask again"]')!.click())
+    expect([bar.querySelector('[role="alert"]'), within(bar, 'Turn on notifications')]).toEqual([null, undefined])
+    expect(localStorage.getItem('it.pushAsked')).toBe('no')
+  })
+
+  test('is in the tray too, for a screen whose bar has no room for it, and a no said in either is said in both', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['notifications:list'] = []
+    await start()
+    await act(async () => host.querySelector<HTMLElement>('.grid-actions .notif-btn')!.click())
+    expect(within(tray(), 'Turn on notifications')).toBeDefined()
+    await act(async () => tray().querySelector<HTMLElement>('[aria-label="No thanks, do not ask again"]')!.click())
+    expect(within(tray(), 'Turn on notifications')).toBeUndefined()
+    await again()
+    expect(within(host, 'Turn on notifications')).toBeUndefined()
+  })
+
+  test('is not there on a display that has them on, nor on one that was turned off in Settings', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['displays:mine'] = { ...DISPLAY, push: true }
+    await start()
+    expect(within(host, 'Turn on notifications')).toBeUndefined()
+    // The backend had to let go of a subscription that stopped working: nobody said no, and it is offered
+    watched['displays:mine'] = { ...DISPLAY, push: false }
+    await again()
+    expect(within(host, 'Turn on notifications')).toBeDefined()
+    localStorage.setItem('it.pushAsked', 'no')
+    await again()
+    expect(within(host, 'Turn on notifications')).toBeUndefined()
+  })
+})
+
 describe('a page an agent brings up on this display', () => {
   test('is shown with the tour’s dialog closed, which is what asked for it: the tour does not come up under the dialog', async () => {
     cookie = CODES.ownercode00000000001!
@@ -942,6 +1029,53 @@ describe('a page an agent brings up on this display', () => {
     })
     expect(location.pathname).toBe('/p/tour-menu')
     expect(document.querySelector('.modal-panel')).toBeNull()
+  })
+
+  /** The tour's first page, up, as the list of pages and the page itself give it. */
+  const tourIsUp = () => {
+    const page = { id: 'page-1', slug: 'tour-start', title: 'Getting started', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', tour: 'start' }
+    watched['artifacts:list'] = [{ ...page, pending: 0, pinned: false, workspace: null }]
+    watched['artifacts:get'] = { ...page, run: null, pending: 0 }
+  }
+  const again = async () => {
+    const react = await import('react')
+    const { App } = await import('./app')
+    await act(async () => {
+      root.render(react.createElement(App))
+      await tick()
+    })
+  }
+
+  test('the tour brought up over another view is left with one press, and the person is not put in it again', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['displays:list'] = [{ ...DISPLAY, paired: true }]
+    localStorage.setItem('it.shownAt.user-1', '1')
+    await start('/machines')
+    tourIsUp()
+    watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'tour-start', at: 5 } }
+    await again()
+    expect(location.pathname).toBe('/p/tour-start')
+    await press('Back to your pages')
+    await again()
+    expect(location.pathname).toBe('/')
+  })
+
+  test('the tour that was put up before any browser was paired is what the first one opens on, and one paired beside another opens on its pages', async () => {
+    cookie = CODES.ownercode00000000001!
+    tourIsUp()
+    watched['displays:list'] = [{ ...DISPLAY, paired: true }]
+    await start()
+    expect(location.pathname).toBe('/p/tour-start')
+    await act(async () => root.unmount())
+    host.remove()
+    localStorage.removeItem('it.tour.opened')
+    vi.resetModules()
+    watched['displays:list'] = [
+      { ...DISPLAY, paired: true },
+      { ...DISPLAY, id: 'display-2', paired: true },
+    ]
+    await start()
+    expect(location.pathname).toBe('/')
   })
 })
 
@@ -1797,7 +1931,7 @@ describe('the owner, where It has workspaces', () => {
       watched['artifacts:get'] = FACE
       await again()
       await settle()
-      expect(toast()).toBe('“The scores” was deleted.')
+      expect(toast()).toBe('The page of “A scoreboard” was deleted.')
     })
 
     /** The field of dots before the page is sized by one, which the stand-in browser has none of. */

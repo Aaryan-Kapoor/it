@@ -1,7 +1,7 @@
 // What a display shows while there is nothing on it: the things It can be, played one after
 // another as the launch film draws them, and beside them the sentence that gets a person
 // started, to give to their agent.
-import { ALIVE, TOUR } from '@it/protocol'
+import { ALIVE, listed, TOUR } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { PagesHeading } from './brand'
@@ -11,6 +11,8 @@ import { Go } from './go'
 import { agentName, api, heardBy, navigate, refusal, SETUP_CONNECTS, useNow } from './lib'
 import { say as toast } from './notifications'
 import { CODEX_IN_T3, CODEX_TRUST } from './readiness'
+import { appStanding, type MachineRow, type NoApp, noAppSaid } from './start-data'
+import { withCode } from './update'
 
 /** What the person gives their agent to be led through It. */
 export const TOUR_PROMPT = 'Give me the It tour.'
@@ -223,32 +225,61 @@ export function useTour() {
   }
 }
 
-/** Where this browser keeps which showing of the tour's first page it has been taken to. */
+/** A page as the list of pages gives it, as far as the tour goes by it. */
+type TourRow = { id: string; slug: string; version: number | null; tour?: string | null }
+/**
+ * The tour's first page among the person's pages, where it is up and is still the tour's own. A page
+ * under the tour's id that someone published themselves, or took for their own, is not the tour's.
+ * Nor is any where the backend does not say which pages are the tour's.
+ */
+const firstOfTour = (pages: TourRow[] | undefined) =>
+  pages?.find((page) => page.slug === `${TOUR.prefix}${TOUR.start}` && page.tour === TOUR.start && page.version !== null)
+/** What the tour's first page goes by in an address while it is up, to be gone back to, and nothing while it is not. */
+export const tourUp = (pages: TourRow[] | undefined): string | null => firstOfTour(pages)?.slug ?? null
+/** One showing of that page: each time an agent puts it up is a version of it. */
+const showingOf = (page: TourRow): string => `${page.id}:${page.version}`
+
+/** Where this browser keeps which showing of the tour's first page was last shown in it. */
 const TOUR_OPENED = 'it.tour.opened'
 /**
  * The tour's first page, where this browser is to be taken to it by itself: it is up and is
- * still the tour's own, no tour has been finished or declined, and this browser has not been
- * taken to this showing of it before. An agent that has just installed It puts that page up
+ * still the tour's own, no tour has been finished or declined, and this showing of it has not been
+ * in this browser before. An agent that has just installed It puts that page up
  * before the person has paired a browser, when no display was there to be asked to show it, so
  * the browser goes to it as it first comes to the person's pages. Once only for each time the
  * page is put up, which is a version of it: someone who goes back to their pages is left there.
- * A page under the tour's id that someone published themselves, or took for their own, is not
- * the tour's, and is gone to by nobody. Nor is any where the backend does not say which pages
- * are the tour's.
  */
 export function tourPageToOpen(
-  pages: { id: string; slug: string; version: number | null; tour?: string | null }[] | undefined,
+  pages: TourRow[] | undefined,
   tour: { doneAt: number | null } | undefined,
   opened: string | null,
 ): { showing: string; slug: string } | null {
   if (!pages || !tour || tour.doneAt !== null) return null
-  const first = pages.find((page) => page.slug === `${TOUR.prefix}${TOUR.start}` && page.tour === TOUR.start && page.version !== null)
+  const first = firstOfTour(pages)
   if (!first) return null
-  const showing = `${first.id}:${first.version}`
+  const showing = showingOf(first)
   return opened === showing ? null : { showing, slug: first.slug }
 }
-/** The showing this tab was last taken to, for a browser that will not keep the note of it. */
+/** The showing this tab last had, for a browser that will not keep the note of it. */
 let openedHere: string | null = null
+/** Notes a showing as one that has been in this browser. */
+function noteShowing(showing: string, store: () => Pick<Storage, 'setItem'>): void {
+  if (openedHere === showing) return
+  openedHere = showing
+  try {
+    store().setItem(TOUR_OPENED, showing)
+  } catch {}
+}
+/**
+ * The tour's first page is on this screen, whatever brought it: its agent asked this display to
+ * show it, or the person opened it. It is noted as one the browser was taken to is. Without
+ * that, someone it came up for over Machines or Displays was put in it again by their own way
+ * back to their pages.
+ */
+export function noteTourShown(pages: TourRow[] | undefined, path: string, store: () => Pick<Storage, 'setItem'>): void {
+  const first = firstOfTour(pages)
+  if (first && path === `/p/${first.slug}`) noteShowing(showingOf(first), store)
+}
 /**
  * Where to take a browser that has just come to its pages, by `tourPageToOpen` and by what the
  * browser has noted, and the note made that it is taken there. A browser that refuses to keep
@@ -267,10 +298,7 @@ export function tourOpening(
   const first = tourPageToOpen(pages, tour, opened)
   if (!first || first.showing === openedHere) return null
   // Noted before it is gone to
-  openedHere = first.showing
-  try {
-    store().setItem(TOUR_OPENED, first.showing)
-  } catch {}
+  noteShowing(first.showing, store)
   return first.slug
 }
 /**
@@ -280,19 +308,29 @@ export function tourOpening(
  * is known. A browser that has no display yet is one no agent has been kept from.
  */
 export const tourMayOpenOn = (display: { agents: boolean } | null | undefined): boolean => display !== undefined && display?.agents !== false
-/** Takes a browser that is at its pages to the tour's first page, as `tourOpening` says. */
-export function useTourOpens(
-  pages: { id: string; slug: string; version: number | null; tour?: string | null }[] | undefined,
-  path: string,
-  display: { agents: boolean } | null | undefined,
-): void {
+/**
+ * Whether this browser is the one the tour's first page waits for: the first to be paired as the
+ * person's own. Where another is paired, the page was put up for that one, or the tour was begun
+ * there, and a phone, a TV or a second computer that is paired after it opens on its pages, with
+ * the tour among them. `displays` is every display there is, and nothing until that is known.
+ */
+export const tourWaitsFor = (
+  owner: boolean,
+  display: { id: string } | null | undefined,
+  displays: readonly { id: string; paired?: boolean }[] | undefined,
+): boolean => owner && displays !== undefined && !displays.some((d) => d.id !== display?.id && d.paired !== false)
+/** Takes a browser that is at its pages to the tour's first page, as `tourOpening` says, where it is the one the page waits for. */
+export function useTourOpens(pages: TourRow[] | undefined, path: string, display: { id: string; agents: boolean } | null | undefined, owner: boolean): void {
   const tour = useQuery(api.tour.get, {}) as Tour | undefined
-  const may = tourMayOpenOn(display)
+  const may = owner && path === '/' && tourMayOpenOn(display) && firstOfTour(pages) !== undefined && tour?.doneAt === null
+  // The list changes each time a display is heard from: asked for only while there is somewhere to go
+  const waits = tourWaitsFor(owner, display, useQuery(api.displays.list, may ? {} : 'skip') as { id: string; paired?: boolean }[] | undefined)
   useEffect(() => {
-    if (path !== '/' || !may) return
+    noteTourShown(pages, path, () => localStorage)
+    if (!may || !waits) return
     const slug = tourOpening(pages, tour, () => localStorage)
     if (slug) navigate(`/p/${slug}`)
-  }, [pages, tour, path, may])
+  }, [pages, tour, path, may, waits])
 }
 
 /** The way into the tour: a button where an agent is waiting to give it, and the sentence to give an agent where none is. */
@@ -329,24 +367,33 @@ export function TourAsk({ tour, quiet = false }: { tour: ReturnType<typeof useTo
 }
 
 /**
- * The dialog the bar's button opens: the same way into the tour, from anywhere on the site. Where
- * no agent app is connected, which nothing said to an agent can change, it says how to connect one,
- * as the first screen does, and not what to say to an agent that is not there.
+ * The dialog the bar's button opens: the same way into the tour, from anywhere on the site. While
+ * the tour is `up`, left in the middle, it leads back to it first. Where no agent app is
+ * connected, which nothing said to an agent can change, it says how to connect one, as the first
+ * screen does, and not what to say to an agent that is not there.
  */
-export function TourDialog({ onClose, owner = false }: { onClose: () => void; owner?: boolean }) {
+export function TourDialog({ onClose, owner = false, up = null }: { onClose: () => void; owner?: boolean; up?: string | null }) {
   const tour = useTour()
   const apps = useApps(owner)
-  if (apps && noAgent(apps, tour))
+  if (!up && apps && noAgent(apps, tour))
     return (
       <Dialog title="Connect an agent app first" onClose={onClose}>
         <NoAgent apps={apps} then="ask it for the tour." lede="hello-hint" onGo={onClose} />
       </Dialog>
     )
   return (
-    <Dialog title={tour.waiting || tour.coming ? 'Your agent gives the tour' : 'Ask your agent for the tour'} onClose={onClose}>
+    <Dialog title={up ? 'The tour is still open' : tour.waiting || tour.coming ? 'Your agent gives the tour' : 'Ask your agent for the tour'} onClose={onClose}>
       {/* What the tour teaches, drawn, over what to say to have it */}
-      {!tour.waiting && !tour.coming && <Loop />}
+      {!up && !tour.waiting && !tour.coming && <Loop />}
       <div className="hello-say hello-say--dialog">
+        {up && (
+          <>
+            <Go className="hello-go" href={`/p/${up}`} onGo={onClose}>
+              Go on with the tour
+            </Go>
+            <p className="hello-hint">It is among your pages, where you left it. To begin it again:</p>
+          </>
+        )}
         <TourAsk tour={tour} quiet />
       </div>
     </Dialog>
@@ -355,57 +402,32 @@ export function TourDialog({ onClose, owner = false }: { onClose: () => void; ow
 
 /**
  * The agent apps on the person's machines, for the owner: those that are connected, those of
- * them on machines currently available, those that were found there and could be connected, and those
- * that were found and cannot be until the person has done something about the app itself: turned It's
- * add-on back on in it, or updated it. Unknown until the backend has said.
+ * them on machines currently available, those that were found there and can be connected, as
+ * Machines has them (`appStanding`), and what is said where none is connected. Unknown until the
+ * backend has said.
  */
-function useApps(
-  owner: boolean,
-): { connected: string[]; ready: string[]; approval: string[]; more: string[]; turnedOff: string[]; tooOld: string[]; t3?: boolean } | undefined {
-  const machines = useQuery(api.machines.list, owner ? {} : 'skip') as
-    | {
-        harnesses: { id: string; addon: string; detail?: string }[]
-        wanted?: string[]
-        lastSeenAt: number
-        connectorVersion: string | null
-        off?: boolean
-        paused?: string | null
-      }[]
-    | undefined
+function useApps(owner: boolean): { connected: string[]; ready: string[]; approval: string[]; more: NoApp; none: NoApp; t3?: boolean } | undefined {
+  const machines = useQuery(api.machines.list, owner ? {} : 'skip') as MachineRow[] | undefined
   const now = useNow()
   if (!owner || !machines) return undefined
   const named = (ids: string[]) => [...new Set(ids)].map((id) => agentName(id) ?? id)
-  // One the person has not chosen is not connected, whatever is still in it, but for one that could not be if they did: too old, or not connected to by It yet
-  const appsOn = (m: (typeof machines)[number]) =>
-    m.harnesses.map((h) => ({
-      ...h,
-      addon: m.wanted && !m.wanted.includes(h.id) && h.addon !== 'too_old' && h.addon !== 'unavailable' ? 'not_connected' : h.addon,
-    }))
-  const all = machines.flatMap(appsOn)
-  const connected = (h: { addon: string }) => h.addon === 'connected' || h.addon === 'needs_approval'
-  const on = all.filter(connected).map((h) => h.id)
+  const appsOn = (m: MachineRow) => m.harnesses.map((h) => appStanding(m, h))
+  // An app that is connected can be started in, or once the person has approved it there
+  const on = machines.flatMap((m) => appsOn(m).filter((a) => a.startable)).map((a) => a.harness)
   const there = machines.filter((m) => !m.off && !m.paused && m.connectorVersion !== null && heardBy(now) - m.lastSeenAt < ALIVE.onlineMs)
-  const ready = there.flatMap((m) =>
-    appsOn(m)
-      .filter((h) => h.addon === 'connected')
-      .map((h) => h.id),
-  )
-  const approval = there.flatMap((m) =>
-    appsOn(m)
-      .filter((h) => h.addon === 'needs_approval' && !ready.includes(h.id))
-      .map((h) => h.id),
-  )
-  // Found and not connected, and nothing stands in the way of connecting it: not one that is too old, or that It cannot connect yet, or that is
-  // on under Machines already and turned off in the app
-  const off = all.filter((h) => !on.includes(h.id) && !['unavailable', 'too_old', 'disabled'].includes(h.addon)).map((h) => h.id)
-  const as = (addon: string) => named(all.filter((h) => h.addon === addon).map((h) => h.id))
+  const ready = there.flatMap((m) => appsOn(m).filter((a) => a.word === 'Connected')).map((a) => a.harness)
+  const approval = there.flatMap((m) => appsOn(m).filter((a) => a.word === 'Needs your approval' && !ready.includes(a.harness))).map((a) => a.harness)
   // Codex waiting on a machine where T3 Code is too, which its words from setup say
   const t3 = there.some((m) => m.harnesses.some((h) => h.id === 'codex' && h.addon === 'needs_approval' && h.detail?.includes(CODEX_IN_T3)))
-  return { connected: named(on), ready: named(ready), approval: named(approval), more: named(off), turnedOff: as('disabled'), tooOld: as('too_old'), t3 }
+  return {
+    connected: named(on),
+    ready: named(ready),
+    approval: named(approval),
+    more: noAppSaid(machines, (m) => appsOn(m).filter((a) => !on.includes(a.harness))),
+    none: noAppSaid(machines, appsOn),
+    t3,
+  }
 }
-
-/** A list of names as a person says it: "Claude Code", "Claude Code and Codex", "Claude Code, Codex and Pi". */
-const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? ''))
 
 /** A link to another part of the site, as this screen draws it. */
 function To({ href, children, className = 'hello-connect', onGo }: { href: string; children: string; className?: string; onGo?: () => void }) {
@@ -426,57 +448,51 @@ const noAgent = (apps: ReturnType<typeof useApps>, tour: { waiting: boolean; com
   apps !== undefined && apps.connected.length === 0 && !tour.waiting && !tour.coming
 
 /**
- * What the owner is told in place of what to say to an agent, where no agent app is connected:
- * to connect those that were found on their machines, or, where what was found is turned off in
- * the app or too old, that it is, with the way to Machines, which says what to do, or, where none
- * was, which apps It connects to, how to connect one once it is installed, and that any other
- * agent can use It all the same.
+ * What the owner is told in place of what to say to an agent, where no agent app is connected
+ * (`noAppSaid`): to connect those that were found on their machines, what is in the way of one that
+ * was found and cannot be connected yet, or, where none was found, which apps It connects to, how
+ * to connect one once it is installed, and that any other agent can use It all the same.
  * `then` says what connecting one leads to on the screen it is on, and `onGo` closes the dialog it is
  * in as it leads elsewhere, which may be where the person is already.
  */
 function NoAgent({ apps, then, lede, onGo }: { apps: NonNullable<ReturnType<typeof useApps>>; then?: string; lede?: string; onGo?: () => void }) {
-  const { more, turnedOff, tooOld } = apps
-  if (more.length > 0)
+  const { way, names, said, setup } = apps.none
+  if (way === 'connect')
     return (
       <>
-        {lede && (
-          <p className={lede}>
-            {`${listed(more)} ${more.length > 1 ? 'are' : 'is'} on this machine and not connected to It. Connect ${more.length > 1 ? 'them' : 'it'}, and ${then}`}
-          </p>
-        )}
+        {lede && <p className={lede}>{`${said[0]} Connect ${names.length > 1 ? 'them' : 'it'}, and ${then}`}</p>}
         <div className="hello-say">
           <To href="/machines" className="hello-go" onGo={onGo}>
-            {`Connect ${listed(more)}`}
+            {`Connect ${listed(names)}`}
           </To>
         </div>
       </>
     )
-  if (turnedOff.length + tooOld.length > 0)
-    return (
-      <>
-        <p className={lede ?? 'hello-step-said'}>
-          {turnedOff.length > 0 && `It’s add-on is turned off inside ${listed(turnedOff)}. `}
-          {tooOld.length > 0 && `${listed(tooOld)} ${tooOld.length > 1 ? 'are' : 'is'} too old for It to connect to. `}
-          Machines says what to do.
+  const none = way === 'install'
+  return (
+    <>
+      {said.map((line, i) => (
+        <p key={line} className={lede ?? 'hello-step-said'}>
+          {withCode(line)}
+          {none && i === said.length - 1 && ` It connects to ${listed(SETUP_CONNECTS)}.`}
         </p>
-        <div className="hello-say">
+      ))}
+      <div className="hello-say">
+        {setup ? (
+          <>
+            <div className="hello-label">{none ? 'Install one, then run this in a terminal' : 'Once that is done, run this in a terminal'}</div>
+            <Copyable text="it setup" />
+          </>
+        ) : (
           <To href="/machines" className="hello-go" onGo={onGo}>
             Open Machines
           </To>
-        </div>
-      </>
-    )
-  return (
-    <>
-      <p
-        className={lede ?? 'hello-step-said'}
-      >{`None of the agent apps It connects to was found on this machine. It connects to ${listed(SETUP_CONNECTS)}.`}</p>
-      <div className="hello-say">
-        <div className="hello-label">Install one, then run this in a terminal</div>
-        <Copyable text="it setup" />
-        <p className="hello-hint">
-          Any other agent can use It too: give it what <code>it skill</code> prints.
-        </p>
+        )}
+        {none && (
+          <p className="hello-hint">
+            Any other agent can use It too: give it what <code>it skill</code> prints.
+          </p>
+        )}
       </div>
     </>
   )
@@ -763,9 +779,7 @@ export function Welcome({ owner, tour, children }: { owner: boolean; tour: Retur
               {apps.connected.length > 0 ? (
                 <>
                   <p className="hello-step-said">{`${listed(apps.connected)} ${apps.connected.length > 1 ? 'are' : 'is'} connected.`}</p>
-                  {apps.more.length > 0 && (
-                    <To href="/machines">{`${listed(apps.more)} ${apps.more.length > 1 ? 'are' : 'is'} on this machine too. Connect ${apps.more.length > 1 ? 'them' : 'it'}`}</To>
-                  )}
+                  {apps.more.way === 'connect' && <To href="/machines">{`${apps.more.said[0]} Connect ${apps.more.names.length > 1 ? 'them' : 'it'}`}</To>}
                 </>
               ) : none ? (
                 <NoAgent apps={apps} />

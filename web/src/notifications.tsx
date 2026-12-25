@@ -11,7 +11,7 @@ import { useAway } from './menu'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
 import { unusedFor } from './presence'
-import { NOT_SECURE, notSecure } from './push'
+import { answerPush, NOT_SECURE, notSecure, OVERTAKEN, pushDeclined, pushRefused, pushSupport, turnOnPush } from './push'
 import { Quietly } from './quietly'
 import { useSession } from './session'
 import { useVisible } from './stills'
@@ -555,6 +555,52 @@ function TrayItem({ n, place, now, onOpen, onDismiss }: { n: Note; place: string
   )
 }
 
+/**
+ * The ask to turn notifications on here, and beside it the way to say no, which is for good. It is
+ * offered whenever they are off and the person has not said no: also after the backend had to drop
+ * a subscription that stopped working. The bar has it, and the tray on a screen as narrow as a
+ * phone, whose bar has no room for it and which is the screen a notification is for. Refused, it
+ * says why under itself and keeps its name, until it is put away.
+ */
+export function AskForPush({ on, className = 'chip-pair' }: { on: boolean; className?: string }) {
+  const convex = useConvex()
+  const [refused, setRefused] = useState('')
+  const support = pushSupport()
+  // What was said is read anew each time, since it may have been said at a switch meanwhile
+  const [, answered] = useState(0)
+  const answer = (yes: boolean) => {
+    answerPush(yes)
+    setRefused('')
+    answered((n) => n + 1)
+  }
+  if (on || pushDeclined() || (!refused && (support === 'unsupported' || support === 'denied'))) return null
+  return (
+    <span className={className}>
+      <button
+        type="button"
+        className="chip ask"
+        title={support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : 'Get a notification here when the site is closed'}
+        onClick={async () => {
+          const result = await orWaits(turnOnPush(convex), { asksPerson: true })
+          if (result === 'on') answer(true)
+          // Pressed again meanwhile, or turned off in another place: that press says what became of it
+          else if (result !== OVERTAKEN) setRefused(pushRefused(result))
+        }}
+      >
+        Turn on notifications
+      </button>
+      <button type="button" className="chip x" aria-label="No thanks, do not ask again" title="Do not ask again" onClick={() => answer(false)}>
+        ×
+      </button>
+      {refused && (
+        <span className="error name-refused" role="alert">
+          {refused}
+        </span>
+      )}
+    </span>
+  )
+}
+
 /** The bell and its tray, with a count of what has not been seen on this display. `compact` is the bell of the bar over a page. It is left out while It fails to give the notifications. */
 export const Bell = (look: { compact?: boolean }) => (
   <Quietly>
@@ -567,6 +613,7 @@ function BellAndTray({ compact = false }: { compact?: boolean }) {
   const seen = useMutation(api.notifications.seen)
   const dismiss = useMutation(api.notifications.dismiss)
   const [open, setOpen] = useState(false)
+  const display = useQuery(api.displays.mine, open ? { key: displayKey() } : 'skip') as { push: boolean } | null | undefined
   const now = useNow()
   const path = usePath()
   // What told of the call that is in front of the person is not counted as something new beside it
@@ -685,6 +732,7 @@ function BellAndTray({ compact = false }: { compact?: boolean }) {
               {failed}
             </p>
           )}
+          {display && <AskForPush on={display.push} className="notif-ask" />}
           {/* Not until it is known: before the list has come, nothing is said of it */}
           {notes?.length === 0 && <p className="notif-empty">Nothing new.</p>}
           {/* Said where notifications are read, on a screen that cannot be told of one once the site is closed */}

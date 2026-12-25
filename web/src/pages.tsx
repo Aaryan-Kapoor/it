@@ -490,6 +490,8 @@ interface Shown {
   id: string
   title: string
   user: string
+  /** The tour's own mark, where it is a page of the tour. */
+  tour?: string | null
   /** The name of the workspace that showed it, where one did: the person has seen no other. */
   workspace?: string
 }
@@ -507,7 +509,9 @@ export function dropGoneDrafts(user: string, pages: readonly { id: string }[]): 
  * A page that was on this screen was deleted while it was: said in a word as the screen goes
  * back to the pages, with what the person had typed in it and to its agent, to copy, where they
  * had typed anything. What they had sent its agent and It has not taken is among that, since it
- * is sent to nobody now.
+ * is sent to nobody now. Not of a page of the tour, which goes because the person is done with it:
+ * that it was deleted would be the first thing It says to someone who has just met it. Only words of
+ * theirs in it are worth a notice then.
  */
 export function sayDeleted(slug: string): void {
   const was = wasShown.get(slug)
@@ -518,7 +522,7 @@ export function sayDeleted(slug: string): void {
   const typed = [typedIn(was.user, was.id), ...unsent.map((m) => m.text), draftOf(key).text.trim()].filter(Boolean).join('\n\n')
   for (const m of unsent) dismissMessage(was.user, was.id, m.id)
   dropDrafts((k) => k === key)
-  if (takenAway.has(was.id)) return
+  if (takenAway.has(was.id) || (was.tour && !typed)) return
   sayWithWords(was.workspace ? `The page of ${deletedSaid(was.workspace)}` : deletedSaid(was.title), typed)
 }
 /** Another page was brought up here over one that the person had typed in, whose fields are empty when they come back to it: what they typed is there to copy. */
@@ -722,7 +726,7 @@ export function PageView({
   const title = (display?.lockedTo?.slug === slug ? display.lockedTo.title : name) ?? page?.title
   const now = useNow()
   useEffect(() => {
-    if (page) wasShown.set(slug, { id: page.id, title: page.title, user })
+    if (page) wasShown.set(slug, { id: page.id, title: page.title, user, tour: page.tour })
   }, [page, slug, user])
   const pageId = page?.id
   useEffect(() => {

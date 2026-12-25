@@ -291,6 +291,7 @@ Shell.part("end", (my) => {
   var asker = my.asker((got) => { if (read(got).length) sync(); else still(got); }, () => still());
   function ask(did) {
     if (mode !== "ideas" || more.disabled) return;
+    remain();
     tried = true;
     if (newest) old[newest] = true;
     deal(null);
@@ -322,6 +323,7 @@ Shell.part("end", (my) => {
   function make(what) {
     if (mode !== "ideas") return;
     var id = Shell.newId(), kind = what.kind || "page", words = what.name || what.text;
+    remain();
     asker.forget();
     making = { request: id, sent: false, early: null };
     $("end-hero-art").innerHTML = drawn(kind);
@@ -371,7 +373,25 @@ Shell.part("end", (my) => {
 
   $("end-again").addEventListener("click", () => Shell.go(0));
   // The agent takes the tour's pages away, and the screen goes back to the person's own pages. The
-  // answer is the page going: where it has not gone a while after, the button is the person's again
+  // answer is the page going, which takes an agent that is listening. One whose turn has ended is
+  // not, and a page cannot leave by itself, so the way out that needs nobody is said as the button
+  // is pressed. Where the page has not gone a while after, the ending is the person's again, whole:
+  // the ideas that were waited for were given up for this, and are to be asked for again
+  function stayed() {
+    fin.disabled = false;
+    if (empty) still();
+    leaving();
+  }
+  /** Someone who asked to leave and then for something else is staying, and may ask to leave again. */
+  function remain() {
+    asked++;
+    fin.disabled = false;
+  }
+  function leaving() {
+    var out = "The arrow at the top left takes you to your pages now.";
+    my.line("Leaving the tour. " + out);
+    box.hint(my.agent + " takes the tour away once it hears of this. " + out);
+  }
   fin.addEventListener("click", () => {
     if (fin.disabled) return;
     var mine = ++asked;
@@ -379,14 +399,14 @@ Shell.part("end", (my) => {
     asker.forget();
     if (making) unmake();
     box.did("left the tour");
-    box.hint(my.agent + " takes the tour away, and then you are at your pages.");
+    leaving();
     box.sending();
     my.send("finish", { from: "start" }).then((result) => {
       if (mine !== asked) return;
-      box.asked(() => { if (mine === asked) fin.disabled = false; }, result);
+      box.asked(() => { if (mine === asked) stayed(); }, result);
     }, () => {
       if (mine !== asked) return;
-      fin.disabled = false;
+      stayed();
       box.refused();
     });
   });

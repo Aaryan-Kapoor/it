@@ -123,19 +123,6 @@ export function appRows(machines: readonly MachineRow[], machine: MachineRow | n
   return rows
 }
 
-/** Apps named together as a sentence has them: "Codex", "Claude Code and Codex", "Pi, Claude Code and Codex". */
-const together = (names: readonly string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? ''))
-
-/**
- * What is said where no agent app can be started on any machine, and the chosen machine has apps
- * that are only switched off for It: that they are. Nothing where it has none.
- */
-export function appsOffSaid(machine: MachineRow | null): string | null {
-  const off = machine ? appChoices(machine).filter((a) => a.word === 'Found, not connected' && a.harness !== 'openclaw') : []
-  if (!machine || !off.length) return null
-  return `${together(off.map((a) => a.name))} ${off.length > 1 ? 'are' : 'is'} off for It on ${machine.name}. Turn ${off.length > 1 ? 'one' : 'it'} on under Machines.`
-}
-
 /** What the composer says where the app chosen last on a machine cannot be started there now, and another is started instead. */
 export function startsInstead(kept: AppChoice, app: AppChoice, machine: string): string {
   const why = kept.word === 'Found, not connected' ? 'is off for It' : kept.word === 'Turned off' ? 'has It’s add-on turned off' : 'cannot be started'

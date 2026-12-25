@@ -1084,7 +1084,7 @@ describe('with no agent app', () => {
     expect(aloud()).toBe(note()!.querySelector('span')!.textContent)
     expect(note()!.dataset.tone).toBe('wait')
     expect(note()!.querySelector('span')!.textContent).toBe(
-      'No agent app is connected yet. Install one and run it setup, or add a machine that has one. What you wrote stays here.',
+      'None of the agent apps It connects to was found on studio. Install one and run it setup, or add a machine that has one. What you wrote stays here.',
     )
     await click(host.querySelector('.cp-send'))
     expect(pop()).toBeNull()
@@ -1096,14 +1096,27 @@ describe('with no agent app', () => {
     expect(location.pathname).toBe('/machines')
   })
 
-  test('where the apps are only switched off for It, it says so, and where to turn one on', async () => {
+  test('where the only app there is too old, it says so and what to do, and not to install one', async () => {
+    const detail = 'It needs Codex 0.160.0 or newer, and this one is 0.90.0. Update Codex, then run `it setup` again.'
+    await shown([{ ...bare, wanted: ['codex'], harnesses: [{ id: 'codex', version: '0.90.0', addon: 'too_old', detail }] }])
+    await open()
+    await type('Water the plants')
+    await key(area(), 'Enter')
+    expect(starts()).toHaveLength(0)
+    expect(note()!.querySelector('span')!.textContent).toBe(
+      'It needs Codex 0.160.0 or newer, and this one is 0.90.0. Update Codex, then run it setup again. What you wrote stays here.',
+    )
+    expect(note()!.querySelector('button')!.textContent).toBe('Open Machines')
+  })
+
+  test('where the apps are only switched off for It, it says so, and where to connect one', async () => {
     await shown([{ ...machine, wanted: [] }])
     await open()
     await type('Water the plants')
     await key(area(), 'Enter')
     expect(starts()).toHaveLength(0)
     expect(note()!.querySelector('span')!.textContent).toBe(
-      'Claude Code, Codex and Hermes Agent are off for It on studio. Turn one on under Machines. What you wrote stays here.',
+      'Claude Code, Codex and Hermes Agent are on studio and not connected to It. Connect one under Machines. What you wrote stays here.',
     )
     expect(note()!.querySelector('button')!.textContent).toBe('Open Machines')
   })
@@ -1173,7 +1186,10 @@ describe('the folder', () => {
     const f = pop()!.querySelector('input')!
     expect(f.getAttribute('aria-label')).toBe('Path')
     expect(document.activeElement).toBe(f)
-    expect(hint().textContent).toBe('Choose the folder Claude Code works in, or type its whole path. It makes the folder if it is not there yet.')
+    // There is none to choose here, so it gives one to follow, which can be typed as it stands
+    expect(hint().textContent).toBe(
+      'Type the whole path of the folder Claude Code is to work in, such as ~/projects. It makes the folder if it is not there yet.',
+    )
     expect(hint().getAttribute('role')).toBe('status')
     expect(f.getAttribute('aria-describedby')).toBe(hint().id)
     expect(pop()!.getAttribute('aria-describedby')).toBe(hint().id)
@@ -1193,7 +1209,9 @@ describe('the folder', () => {
     expect(rows()).toHaveLength(0)
     f = await field('C:\\')
     expect(rows().map((r) => r.textContent)).toEqual(['C:\\'])
-    expect(hint().textContent).toBe('Choose the folder Claude Code works in, or type its whole path. It makes the folder if it is not there yet.')
+    expect(hint().textContent).toBe(
+      'Type the whole path of the folder Claude Code is to work in, such as ~\\projects. It makes the folder if it is not there yet.',
+    )
     await key(f, 'Enter')
     expect(control('folder')!.textContent).toBe('C:\\')
     // Chosen, the menu has nothing to say until what is typed is in the way

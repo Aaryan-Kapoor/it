@@ -9,22 +9,12 @@ import { type KeyboardEvent, type ReactNode, useId, useState } from 'react'
 import { Aloud } from './aloud'
 import { AppMark, appName } from './appmark'
 import type { Choices } from './composer-choices'
-import {
-  type Asking,
-  appsOffSaid,
-  defaultName,
-  favouriteRows,
-  isFavourite,
-  type ModelRow,
-  machineState,
-  modelRows,
-  modelsFound,
-  screenChoices,
-} from './composer-data'
+import { type Asking, defaultName, favouriteRows, isFavourite, type ModelRow, machineState, modelRows, modelsFound, screenChoices } from './composer-data'
 import { Glyph, type GlyphName } from './glyphs'
 import { composing } from './keys'
 import { Pop, type PopRow, PopRows, usePhone } from './pop'
-import { effortLabel, looksLikePath, type ScreenRow, wholePathLike } from './start-data'
+import { appChoices, effortLabel, looksLikePath, noAppSaid, type ScreenRow, wholePathLike } from './start-data'
+import { withCode } from './update'
 
 /** A menu of the composer, by what it chooses. */
 export type MenuName = 'model' | 'asks' | 'machine' | 'folder' | 'show' | 'plus'
@@ -79,13 +69,14 @@ export function ModelSaid({ c }: { c: Choices }) {
 
 /** That no agent app can be started, and what to do about it, in the composer and beside the same controls in Settings. */
 export function NoAppSaid({ machine }: { machine: Choices['machine'] }) {
-  return (
-    appsOffSaid(machine) ?? (
-      <>
-        No agent app is connected yet. Install one and run <code>it setup</code>, or add a machine that has one.
-      </>
-    )
-  )
+  const { way, names, said } = noAppSaid(machine ? [machine] : [], appChoices)
+  const then =
+    way === 'connect'
+      ? `Connect ${names.length > 1 ? 'one' : 'it'} under Machines.`
+      : way === 'install'
+        ? 'Install one and run `it setup`, or add a machine that has one.'
+        : ''
+  return withCode([...said, then].filter(Boolean).join(' '))
 }
 
 /** The line picture of a way of asking: shut where it asks first, a pen where it edits on its own, and open where it never asks. */
@@ -310,7 +301,8 @@ export function FolderMenu({ c, anchor, below, onClose }: MenuProps) {
   const want = typed.replace(/([^\\/:])[\\/]+$/, '$1')
   const whole = looksLikePath(typed, system)
   const own = whole && (want.length > 1 || want === '~') && !all.includes(want) ? want : null
-  // Where no folder is chosen yet, it says what one is for; where what is typed is no whole path and matches none, how to write one
+  // Where no folder is chosen, which is where the machine has none to choose from yet, it says what one is for and
+  // how one is written, in one that can be typed as it stands; where what is typed is no whole path and matches none, how to write that
   const app = c.app ? appName(c.app.harness) : 'the agent'
   const said =
     typed && !whole && !shown.length ? (
@@ -318,7 +310,10 @@ export function FolderMenu({ c, anchor, below, onClose }: MenuProps) {
         Type the whole path, such as <bdi className="pop-mono">{wholePathLike(typed, system)}</bdi>
       </>
     ) : !c.folder ? (
-      `Choose the folder ${app} works in, or type its whole path. It makes the folder if it is not there yet.`
+      <>
+        Type the whole path of the folder {app} is to work in, such as <bdi className="pop-mono">{system === 'win32' ? '~\\projects' : '~/projects'}</bdi>. It
+        makes the folder if it is not there yet.
+      </>
     ) : null
   const choose = (path: string) => {
     c.chooseFolder(path)

@@ -4195,32 +4195,6 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       await it(A, ['delete', still])
     }
     check('what the bar says of a press on a narrow screen does not move the page', moved.length === 0, JSON.stringify(moved.slice(0, 4)))
-
-    // The first note over the pill, with its button whole on one line
-    const cut = []
-    for (const width of [320, 360]) {
-      await goTo(`/p/${quick}`)
-      await page.setViewportSize({ width, height: 640 })
-      await page.evaluate(() => localStorage.removeItem('it.pillHint'))
-      await goTo('/')
-      const tryIt = page.locator('.pl-hint-try')
-      const seen = await tryIt.waitFor({ timeout: 10_000 }).then(
-        () =>
-          tryIt.evaluate((b) => {
-            const words = document.createRange()
-            words.selectNodeContents(b)
-            const [text, all] = [words.getBoundingClientRect(), b.getBoundingClientRect()]
-            return {
-              lines: words.getClientRects().length,
-              whole: text.top >= all.top && text.bottom <= all.bottom && text.left >= all.left && text.right <= all.right,
-            }
-          }),
-        () => 'no note',
-      )
-      if (seen.lines !== 1 || !seen.whole) cut.push({ width, seen })
-    }
-    check('Try it in the first note on Pages is whole on a narrow phone', cut.length === 0, JSON.stringify(cut))
-    await page.evaluate(() => localStorage.setItem('it.pillHint', 'seen'))
     await page.setViewportSize(size)
     await goTo(`/p/${slug}`)
     await pageIn(page, { id: slug })
@@ -8000,6 +7974,32 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     // makes, the seat over that page, an answer and a message given there, and Stop
     const onPages = box.page
     const machineName = marked('e2e composer')
+    // The first note over the pill, with its button whole on one line. It is there only where an agent app can be started, as on the machine that joined for this
+    const cut = []
+    const asItWas = onPages.viewportSize()
+    for (const width of [320, 360]) {
+      await onPages.setViewportSize({ width, height: 640 })
+      await onPages.evaluate(() => localStorage.removeItem('it.pillHint'))
+      await onPages.goto(`${APP}/`)
+      const tryIt = onPages.locator('.pl-hint-try')
+      const seen = await tryIt.waitFor({ timeout: 20_000 }).then(
+        () =>
+          tryIt.evaluate((b) => {
+            const words = document.createRange()
+            words.selectNodeContents(b)
+            const [text, all] = [words.getBoundingClientRect(), b.getBoundingClientRect()]
+            return {
+              lines: words.getClientRects().length,
+              whole: text.top >= all.top && text.bottom <= all.bottom && text.left >= all.left && text.right <= all.right,
+            }
+          }),
+        () => 'no note',
+      )
+      if (seen.lines !== 1 || !seen.whole) cut.push({ width, seen })
+    }
+    check('Try it in the first note on Pages is whole on a narrow phone', cut.length === 0, JSON.stringify(cut))
+    await onPages.evaluate(() => localStorage.setItem('it.pillHint', 'seen'))
+    if (asItWas) await onPages.setViewportSize(asItWas)
     /** Chooses a file in the chooser a button opens, as a person does. */
     const attach = async (button, file) => {
       const [chooser] = await Promise.all([onPages.waitForEvent('filechooser', { timeout: 10_000 }), button.click()])

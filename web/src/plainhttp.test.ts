@@ -335,6 +335,8 @@ describe('the whole site, paired, on plain http', () => {
   const wrong = () =>
     [...host.querySelectorAll('[role="alert"]')]
       .map((a) => a.textContent)
+      // What is said aloud at once has its place before there is anything to say
+      .filter(Boolean)
       .concat(host.textContent?.includes('Something went wrong') ? ['Something went wrong'] : [])
 
   beforeEach(async () => {
@@ -494,7 +496,7 @@ describe('the whole site, paired, on plain http', () => {
     expect(document.querySelector('.modal-panel')).toBeNull()
 
     // A card's link, copied
-    await press('Copy link')
+    await press('Copy link to Plan')
     expect(copied.at(-1)).toBe('http://workstation.lan:4700/p/plan')
     expect(host.querySelector('.toast-stack')?.textContent).toContain('Link copied')
 

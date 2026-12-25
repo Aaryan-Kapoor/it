@@ -5,6 +5,7 @@ import { ALIVE, type WorkspaceFacts } from '@it/protocol'
 import { describe, expect, test } from 'vitest'
 import {
   appChoices,
+  appStanding,
   defaultMode,
   effortLabel,
   looksLikePath,
@@ -12,6 +13,7 @@ import {
   machineOnline,
   modelShort,
   modelsOffered,
+  noAppSaid,
   remember,
   remembered,
   shortPath,
@@ -129,6 +131,34 @@ describe('what a start may be offered', () => {
     expect(by.openclaw?.startable).toBe(false)
     expect(by['t3:codex']).toMatchObject({ startable: true, name: 'Codex in T3 Code' })
     expect(by['t3:claude-code']).toBeUndefined()
+  })
+
+  test('what is said where no app can be used goes by what was found: what can be connected first, then what is in the way of each, and that none was found only where none was', () => {
+    const on = (name: string, harnesses: MachineRow['harnesses'], wanted: string[] = []) => machine({ name, harnesses, wanted, starts: [] })
+    const connected = (m: MachineRow) => m.harnesses.map((h) => appStanding(m, h))
+    const old = { id: 'codex', addon: 'too_old', detail: 'It needs Codex 0.160.0 or newer.' }
+    const held = { id: 'openclaw', addon: 'unavailable', detail: 'OpenClaw is not switched on.' }
+    expect(noAppSaid([on('studio', [old, held, { id: 'pi', addon: 'not_connected' }])], connected)).toEqual({
+      way: 'connect',
+      names: ['Pi'],
+      said: ['Pi is on studio and not connected to It.'],
+      setup: false,
+    })
+    // On more than one machine, they are the person's machines
+    expect(noAppSaid([on('studio', [{ id: 'pi', addon: 'not_connected' }]), on('attic', [{ id: 'codex', addon: 'not_connected' }])], connected).said).toEqual([
+      'Pi and Codex are on your machines and not connected to It.',
+    ])
+    expect(noAppSaid([on('studio', [old, held], ['codex'])], connected)).toEqual({ way: 'held', names: [], said: [old.detail, held.detail], setup: true })
+    expect(noAppSaid([on('studio', [held])], connected)).toMatchObject({
+      way: 'install',
+      said: [held.detail, 'None of the agent apps It connects to was found on studio.'],
+    })
+    expect(noAppSaid([], connected)).toMatchObject({ way: 'install', said: ['None of the agent apps It connects to was found on your machines.'] })
+    // For a start, OpenClaw is never what is to be connected, and an It that is too old to start an app is said to be that
+    expect(noAppSaid([on('studio', [{ id: 'openclaw', addon: 'not_connected' }])], appChoices).way).toBe('install')
+    expect(noAppSaid([on('studio', [{ id: 'codex', addon: 'connected' }], ['codex'])], appChoices).said).toEqual([
+      'It on studio is too old to start Codex from here. Update It there.',
+    ])
   })
 
   test('a machine is there to take a start only while it has been heard from lately and is neither off nor paused', () => {
