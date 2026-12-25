@@ -5047,12 +5047,13 @@ form.row-main {
   white-space: normal;
   text-wrap: balance;
 }
-.door-instead {
-  align-self: center;
-  display: block;
+/* In the middle of the card, over the look of every quiet button, which stands in its line */
+.link.door-instead {
+  display: flex;
+  width: fit-content;
   margin: 0 auto;
 }
-.door-steps ~ .door-instead {
+.door-steps ~ .link.door-instead {
   margin-top: 20px;
 }
 .shell[data-view="page"] > .notice {
