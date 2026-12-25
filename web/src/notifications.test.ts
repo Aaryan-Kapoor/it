@@ -34,8 +34,11 @@ vi.mock('convex/react', () => ({
     const name = getFunctionName(fn as never)
     asked.push(name)
     given.push({ name, args })
+    if (name === 'notifications:dismiss' && away !== undefined)
+      return new Promise<void>((accept, refuse) => {
+        away = () => (refusesDismiss ? refuse(refusesDismiss) : accept())
+      })
     if (name === 'notifications:dismiss' && refusesDismiss) return Promise.reject(refusesDismiss)
-    if (name === 'notifications:dismiss' && away !== undefined) return new Promise<void>((accept) => (away = accept))
     return name === 'notifications:answer'
       ? new Promise<null>((accept, refuse) => {
           answer = { accept: () => accept(null), refuse }
@@ -337,6 +340,34 @@ test('one put away while It cannot be reached is said in the tray to wait, until
   } finally {
     connectionBy(() => true)
     vi.useRealTimers()
+  }
+})
+
+test('one put away in a tray that is closed before It answers is said over the screen to wait, and so is why it is still there', async () => {
+  const { connectionBy, Toasts, WAITS } = await import('./notifications')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  connectionBy(() => false)
+  away = null
+  const beside = document.body.appendChild(document.createElement('div'))
+  const over = createRoot(beside)
+  const said = () => [...beside.querySelectorAll('.toast-text')].map((t) => t.textContent)
+  try {
+    await act(async () => over.render(createElement(Toasts)))
+    await drawn()
+    await act(async () => bell().click())
+    refusesDismiss = new ConvexError({ code: 'limit', message: 'Too many at once.' })
+    await act(async () => button('Clear all').click())
+    await act(async () => bell().click())
+    await act(async () => void vi.advanceTimersByTime(1_000))
+    expect(said()).toEqual([WAITS])
+    await act(async () => away!())
+    expect(said()).toEqual(['Too many at once.'])
+  } finally {
+    refusesDismiss = null
+    connectionBy(() => true)
+    vi.useRealTimers()
+    await act(async () => over.unmount())
+    beside.remove()
   }
 })
 
