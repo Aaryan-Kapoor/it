@@ -69,6 +69,16 @@ test('closed with Escape or its own button, it gives the keys back to the More b
   expect(document.activeElement).toBe(more)
 })
 
+test('each thing after the first is said aloud as it comes, since the keyboard stays on Next', async () => {
+  await bar()
+  const region = document.querySelector('.wn [role="status"]')!
+  expect(region.textContent).toBe('')
+  await act(async () => (document.querySelector('.wn-next') as HTMLButtonElement).click())
+  expect(region.isConnected && region.textContent).toBe(
+    `${document.querySelector('.modal-title, .wn h2')!.textContent}. ${document.querySelector('.wn-line')!.textContent}`,
+  )
+})
+
 test('a screen is told only what is new for it, and not of the pill or of answering an agent', async () => {
   await bar(false)
   expect(titles()).toEqual(['1 of 3: A new look', '2 of 3: Smoother scrolling', '3 of 3: More reliable clicks'])
