@@ -78,6 +78,7 @@ import {
 } from './outbox'
 import { type Card, dropGoneDrafts, Grid, PagesKept, PageView, sayBroughtOver, sayDeleted, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
+import { useFits } from './pop'
 import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, OVERTAKEN, pushSupport, turnOffPush, turnOnPush } from './push'
 import { ReloadNotice } from './reload'
@@ -1414,6 +1415,33 @@ function TopBar({
       {label}
     </Go>
   )
+  // On a narrower window the search has a row of its own under the bar's others (styles.css), and Tab comes to it after them. What is typed in it stays, and the keyboard, as it goes from one place to the other
+  const searchUnder = useFits('(max-width: 1100px)')
+  const searchBox = search && (
+    <span key="search" className="grid-search-wrap">
+      <input
+        type="search"
+        className="grid-search"
+        placeholder={`Search ${NOUN.many}`}
+        aria-label={`Search ${NOUN.many}`}
+        spellCheck={false}
+        autoComplete="off"
+        value={search.query}
+        onChange={(e) => search.onQuery(e.target.value)}
+      />
+      {/* The keys as this system has them: Command on a Mac, whose fields have Control K for something of their own, and Control elsewhere */}
+      <button
+        type="button"
+        className="grid-kbd"
+        title={`${FIND_PAGE} (${FIND_KEY})`}
+        aria-label={`${FIND_PAGE} (${FIND_KEY})`}
+        aria-keyshortcuts={isApple() ? 'Meta+K' : 'Control+K'}
+        onClick={search.onFind}
+      >
+        {FIND_KEY}
+      </button>
+    </span>
+  )
   // Settings is a section too, and the way into it is the menu, which is marked as the tab of another is
   const onSettings = path === '/settings' ? 'page' : undefined
   return (
@@ -1434,31 +1462,7 @@ function TopBar({
       <div className="grid-header-spacer">
         <StarAsk pages={count} owner={owner} locked={locked} path={path} pairing={code !== null} live={live} />
       </div>
-      {search && (
-        <span className="grid-search-wrap">
-          <input
-            type="search"
-            className="grid-search"
-            placeholder={`Search ${NOUN.many}`}
-            aria-label={`Search ${NOUN.many}`}
-            spellCheck={false}
-            autoComplete="off"
-            value={search.query}
-            onChange={(e) => search.onQuery(e.target.value)}
-          />
-          {/* The keys as this system has them: Command on a Mac, whose fields have Control K for something of their own, and Control elsewhere */}
-          <button
-            type="button"
-            className="grid-kbd"
-            title={`${FIND_PAGE} (${FIND_KEY})`}
-            aria-label={`${FIND_PAGE} (${FIND_KEY})`}
-            aria-keyshortcuts={isApple() ? 'Meta+K' : 'Control+K'}
-            onClick={search.onFind}
-          >
-            {FIND_KEY}
-          </button>
-        </span>
-      )}
+      {!searchUnder && searchBox}
       {/* How things stand and the few buttons are one end of the bar, and go to a second row together where the first has no room for them */}
       <div className="grid-end">
         <div className={`grid-meta${live ? ' online' : ''}`}>
@@ -1519,6 +1523,7 @@ function TopBar({
           </div>
         </div>
       </div>
+      {searchUnder && searchBox}
     </header>
   )
 }

@@ -1577,6 +1577,33 @@ describe('the owner, where It has workspaces', () => {
     expect(await pressed({ metaKey: true })).toEqual([true, true])
   })
 
+  test('the search is the last of the bar for Tab where it has a row of its own under the others, and before the bell where it is beside them', async () => {
+    cookie = CODES.ownercode00000000001!
+    const order = () =>
+      [...host.querySelectorAll('header.bar :is(.grid-search, .bell)')].map((el) => el.className.split(' ').find((c) => /^(grid-search|bell)$/.test(c)))
+    let narrow = false
+    const told = new Set<() => void>()
+    vi.stubGlobal('matchMedia', (q: string) => ({
+      get matches() {
+        return narrow && q === '(max-width: 1100px)'
+      },
+      addEventListener: (_: string, fn: () => void) => void told.add(fn),
+      removeEventListener: (_: string, fn: () => void) => void told.delete(fn),
+    }))
+    await start('/')
+    expect(order()).toEqual(['grid-search', 'bell'])
+    await typed('plan')
+    const was = field()
+    was.focus()
+    narrow = true
+    await act(async () => {
+      for (const fn of [...told]) fn()
+      await tick()
+    })
+    // It is the same field, with what was typed in it and the keyboard
+    expect([order(), field() === was, field().value, document.activeElement === was]).toEqual([['bell', 'grid-search'], true, 'plan', true])
+  })
+
   test('Ctrl K opens the finder on a keyboard laid out for other letters than Latin ones, by the key where K is, and the browser does not take it', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/')

@@ -15,17 +15,23 @@ import { composing } from './keys'
 import { noteMenu } from './menu'
 
 const phoneQuery = '(max-width: 720px)'
+const fits = (query: string): boolean => typeof matchMedia === 'function' && matchMedia(query).matches
 /** Whether the window is a phone's now. */
-export const isPhone = (): boolean => typeof matchMedia === 'function' && matchMedia(phoneQuery).matches
-/** Whether the window is a phone's, where a menu is a sheet, kept as the window changes. */
-export function usePhone(): boolean {
-  return useSyncExternalStore((fn) => {
-    if (typeof matchMedia !== 'function') return () => {}
-    const q = matchMedia(phoneQuery)
-    q.addEventListener?.('change', fn)
-    return () => q.removeEventListener?.('change', fn)
-  }, isPhone)
+export const isPhone = (): boolean => fits(phoneQuery)
+/** Whether the window is as a rule of the stylesheet asks, kept as the window changes. */
+export function useFits(query: string): boolean {
+  return useSyncExternalStore(
+    (fn) => {
+      if (typeof matchMedia !== 'function') return () => {}
+      const q = matchMedia(query)
+      q.addEventListener?.('change', fn)
+      return () => q.removeEventListener?.('change', fn)
+    },
+    () => fits(query),
+  )
 }
+/** Whether the window is a phone's, where a menu is a sheet, kept as the window changes. */
+export const usePhone = (): boolean => useFits(phoneQuery)
 
 /** When a menu was last closed by a press outside it, so that the same press closes nothing else. */
 let shutAt = 0
