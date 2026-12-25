@@ -1230,6 +1230,12 @@ describe('a card’s menu', () => {
     expect(went.splice(0)).toEqual(['/p/outage'])
   })
 
+  test('is the one menu that a finger resting on a card opens: Safari is told to show none of its own for the link', async () => {
+    await draw()
+    for (const link of [card('Three days in Lisbon'), titleOf(card('Three days in Lisbon'))!])
+      expect((link as unknown as { style: { WebkitTouchCallout?: string } }).style.WebkitTouchCallout).toBe('none')
+  })
+
   test('closes when the person scrolls the grid under it, rather than come to lie over another card, and not when the browser moves the grid by itself as a card comes', async () => {
     await draw()
     await ask(card('Three days in Lisbon'))
