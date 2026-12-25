@@ -15,9 +15,11 @@ import {
   deliveryOf,
   deliverySaid,
   failureWords,
+  foldedSteps,
   folderSaid,
   heldBy,
   menuFor,
+  modeLabel,
   promptAgain,
   resumeCommand,
   seatLine,
@@ -25,6 +27,7 @@ import {
   startCommand,
   stateWord,
   stepsOf,
+  stepTime,
   stoppable,
   toneOf,
   typingStartsAgain,
@@ -158,20 +161,49 @@ describe('what a workspace says of its state', () => {
   })
 })
 
+describe('how it asks', () => {
+  test('goes by the name it is chosen by in the composer, in the steps, in the open seat and in a failure alike', () => {
+    expect(modeLabel('claude-code', 'bypassPermissions')).toBe('Never asks')
+    expect(modeLabel('codex', 'read-only')).toBe('Asks first')
+    // One the composer has no name of its own for keeps the app's, and an app with no modes has none
+    expect(modeLabel('codex', null)).toBe('Approve for me')
+    expect(modeLabel('pi', null)).toBeNull()
+    expect(stepsOf(ws({ mode: 'bypassPermissions' }), 'working', NOW)[1]!.text).toBe('Claude Code started in ~/notes/money · Never asks')
+    const ctx = { app: 'Codex', machine: 'studio', folder: '~/x', mode: modeLabel('codex', 'full-access'), ranMs: null }
+    expect(failureWords('t3_mode', ctx).happened).toBe('T3 Code would not run the thread in “Never asks”.')
+  })
+})
+
+describe('how long a run took', () => {
+  test('is seconds under a minute and the clock after, for a step and for the lines folded into one row, and never 60 seconds', () => {
+    const lines = (ms: number) => [
+      { text: 'Reading', at: NOW },
+      { text: 'Writing', at: NOW + ms },
+    ]
+    expect([stepTime(1400), stepTime(59_960), stepTime(133_000)]).toEqual(['1.4 s', '59.9 s', '2:13'])
+    expect([foldedSteps(lines(42_000)), foldedSteps(lines(59_600)), foldedSteps(lines(119_600)), foldedSteps(lines(133_000))]).toEqual([
+      '2 steps · 42 s',
+      '2 steps · 1:00',
+      '2 steps · 2:00',
+      '2 steps · 2:13',
+    ])
+  })
+})
+
 describe('the steps of a start', () => {
-  test('before its machine takes it, it waits for the machine, and says so of a machine that is offline', () => {
+  test('before its machine takes it, it waits for the machine, and says so of a machine that is off', () => {
     const waiting = ws({ milestones: { asked: NOW - 5000, claimed: null, began: null, bound: null, heard: null, ended: null } })
     expect(stepsOf(waiting, 'waiting', NOW)).toEqual([{ kind: 'now', text: 'Waiting for studio to take the start', since: NOW - 5000 }])
     const off = stepsOf({ ...waiting, machineSeenAt: NOW - 2 * 3_600_000 }, 'waiting', NOW)
     expect(off[0]!.kind).toBe('wait')
-    expect(off[0]!.text).toBe('studio is offline, seen 2 h ago. The start waits until it is back')
+    expect(off[0]!.text).toBe('studio is off, seen 2 h ago. The start waits until it is back')
   })
 
   test('once it runs, each step says how long after the person asked it came, and the agent is waited for', () => {
     const steps = stepsOf(ws(), 'working', NOW)
     expect(steps.map((s) => s.text)).toEqual([
       'Asked studio to start Claude Code',
-      'Claude Code started in ~/notes/money, in Auto',
+      'Claude Code started in ~/notes/money · Auto',
       'Waiting for Claude Code to say what it is doing',
     ])
     expect(steps[0]!.at).toBe('0.2 s')
@@ -181,7 +213,7 @@ describe('the steps of a start', () => {
 
   test('they fold into one line once the agent has said something', () => {
     const w = ws({ milestones: { ...ws().milestones, heard: NOW - 50_000 }, doing: { text: 'Reading', at: NOW - 50_000 } })
-    expect(stepsOf(w, 'working', NOW)).toEqual([{ kind: 'done', text: 'Started on studio in ~/notes/money, in Auto', at: '1.4 s' }])
+    expect(stepsOf(w, 'working', NOW)).toEqual([{ kind: 'done', text: 'Started on studio in ~/notes/money · Auto', at: '1.4 s' }])
   })
 
   test('a start that failed says how, with the app’s exit code where it gave one', () => {
@@ -210,7 +242,7 @@ describe('the steps of a start', () => {
     const spoken = ws({ milestones: { ...ws().milestones, heard: NOW - 50_000 }, doing: { text: 'Reading', at: NOW - 50_000 } })
     const away = stepsOf({ ...spoken, facts: { ...FACTS, machine: { seenAt: NOW - 180_000, off: false, revoked: false } } }, 'unreachable', NOW)
     expect(away.map((s) => [s.kind, s.text])).toEqual([
-      ['done', 'Started on studio in ~/notes/money, in Auto'],
+      ['done', 'Started on studio in ~/notes/money · Auto'],
       ['wait', 'studio is not answering, seen 3 min ago. Whether Claude Code is still at work there is not known'],
     ])
     expect(stepsOf(spoken, 'cut', NOW).at(-1)).toEqual({
@@ -384,7 +416,7 @@ describe('the seat', () => {
       after: 'whether Claude Code is still at work is not known',
     })
     expect(seatLine(ws(), 'cut', NOW)).toEqual({ kind: 'cut', text: 'Cut off when It stopped', after: 'type to carry on' })
-    expect(seatLine(ws({ said: { text: 'Done', at: NOW - 240_000 } }), 'idle', NOW)).toEqual({ kind: 'idle', text: 'Done', after: '4 min' })
+    expect(seatLine(ws({ said: { text: 'Done', at: NOW - 240_000 } }), 'idle', NOW)).toEqual({ kind: 'idle', text: 'Done', after: '4 min ago' })
   })
 
   test('a turn that ended on its page without a call is said quietly, in the agent’s last words, and not as waiting for the person', () => {
@@ -392,7 +424,7 @@ describe('the seat', () => {
     expect(seatLine(ws({ face, waitsOn: 'page', said: { text: 'Pick one on the page', at: NOW } }), 'idle', NOW)).toEqual({
       kind: 'idle',
       text: 'Pick one on the page',
-      after: 'now',
+      after: 'just now',
     })
     expect(toneOf('idle', waitsForYou(ws({ face, waitsOn: 'page' })))).toBe('idle')
     expect(stateWord('idle', waitsForYou(ws({ waitsOn: 'words' })))).toBe('has finished its turn')

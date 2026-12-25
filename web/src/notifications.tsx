@@ -449,6 +449,7 @@ function Toast({ n, place, waiting, onHide, onPutAway }: { n: Note; place: strin
         type="button"
         className="icon x toast-close"
         aria-label="Dismiss"
+        title="Dismiss"
         onClick={(e) => {
           e.stopPropagation()
           onPutAway()
@@ -608,7 +609,7 @@ function BellAndTray({ compact = false }: { compact?: boolean }) {
               </button>
             )}
             {/* On a phone the tray is a sheet over the screen, and is closed from its own head as well */}
-            <button type="button" className="notif-close" aria-label="Close" title="Close" onClick={() => setOpen(false)}>
+            <button type="button" className="notif-close" aria-label="Close" title="Close (esc)" onClick={() => setOpen(false)}>
               <IconX />
             </button>
           </div>

@@ -322,7 +322,7 @@ export function TourAsk({ tour, quiet = false }: { tour: ReturnType<typeof useTo
     <>
       {(!quiet || stalled) && <div className="hello-label">{stalled ? `${tour.by} has not answered. Say this in its chat` : 'Say this to your agent'}</div>}
       <Copyable text={TOUR_PROMPT} />
-      {quiet && !stalled && <p className="hello-hint">Paste it into your agent's chat. It shows you round on this screen.</p>}
+      {quiet && !stalled && <p className="hello-hint">Paste it into your agent’s chat. It shows you round on this screen.</p>}
     </>
   )
 }
@@ -715,7 +715,7 @@ export function Welcome({ owner, tour, children }: { owner: boolean; tour: Retur
     <main className="hello" data-playing={things.length ? '' : undefined} data-still={still || undefined}>
       <div className="hello-text">
         <div className={!live ? 'hello-eyebrow hello-eyebrow--down' : none ? 'hello-eyebrow hello-eyebrow--off' : 'hello-eyebrow'}>
-          {!live ? 'It is not answering' : none ? 'No agent app is connected yet' : 'It is ready to show pages'}
+          {!live ? 'Can’t reach It' : none ? 'No agent app is connected yet' : 'It is ready to show pages'}
         </div>
         {/* What is typed here is read out once, whole: letter by letter it would be read as noise */}
         <h2 className="hello-h" aria-label="It can be anything your agent needs">
@@ -743,7 +743,7 @@ export function Welcome({ owner, tour, children }: { owner: boolean; tour: Retur
                 <To href="/machines">No agent app is connected yet. Connect one</To>
               )}
               {apps.connected.length > 0 && apps.ready.length === 0 && apps.approval.length === 0 && (
-                <p className="hello-hint hello-warn">Your agent's machine is offline or paused. Check Machines before starting.</p>
+                <p className="hello-hint hello-warn">Your agent’s machine is off or paused. Check Machines before starting.</p>
               )}
               {apps.approval.length > 0 && (
                 <p className="hello-hint hello-warn">

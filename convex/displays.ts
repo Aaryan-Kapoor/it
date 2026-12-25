@@ -25,7 +25,7 @@ import { fail } from './lib/errors'
 import { quota, rateLimit } from './lib/limits'
 import { log } from './lib/log'
 import { mint } from './lib/signing'
-import { opened, workspaceOfPage } from './lib/workspace'
+import { nameOfPage, opened, workspaceOfPage } from './lib/workspace'
 import { linkNow } from './network'
 import { session } from './schema'
 import { endSession, signOutDisplay } from './sessions'
@@ -271,10 +271,10 @@ export const wasForgotten = query({
   },
 })
 
-/** The page a display is locked to, as the site and an agent name it, or null. */
+/** The page a display is locked to, by what it goes by on the site, or null. */
 async function lockOf(ctx: QueryCtx, d: Doc<'displays'>): Promise<{ id: Id<'artifacts'>; slug: string; title: string } | null> {
   const page = d.lockedTo ? await ctx.db.get(d.lockedTo.artifactId) : null
-  return page ? { id: page._id, slug: page.slug, title: page.title } : null
+  return page ? { id: page._id, slug: page.slug, title: await nameOfPage(ctx, page) } : null
 }
 
 /**
@@ -320,11 +320,11 @@ export const list = query({
   },
 })
 
-/** A page as the list of screens says it: its id, its title and version, and the workspace it belongs to, where it is one's. */
+/** A page as the list of screens says it: its id, what it goes by on the site, its version, and the workspace it belongs to, where it is one's. */
 async function pageOf(ctx: QueryCtx, id: Id<'artifacts'> | undefined, version?: number) {
   const page = id ? await ctx.db.get(id) : null
   if (!page || page.workspace !== undefined || page.currentVersion === undefined) return null
-  return { slug: page.slug, title: page.title, version: version ?? page.currentVersion, workspace: await workspaceOfPage(ctx, page) }
+  return { slug: page.slug, title: await nameOfPage(ctx, page), version: version ?? page.currentVersion, workspace: await workspaceOfPage(ctx, page) }
 }
 
 /** The page an agent, or the person, last asked onto a display, with when, where it is still there. */
@@ -340,8 +340,8 @@ async function askedOf(ctx: QueryCtx, d: Doc<'displays'>) {
  * window is) with that size, whether its browser is paired still and agents may use it, when it was
  * last seen and last used, until when it counts as awake (open and visible) by what it last said,
  * or null where it is not, the page it shows now, the page an agent last asked onto it, and the
- * page it is locked to. Each page is named by its slug, title and version, with the workspace it
- * belongs to.
+ * page it is locked to. Each page is said by its slug, the name it goes by on the site and its
+ * version, with the workspace it belongs to.
  *
  * What it shows now is what its tabs last said they show, of the newest that are still standing:
  * a visible tab's before a hidden one's. A tab on Pages, or one that shows nothing, shows no page.
@@ -427,7 +427,7 @@ async function refuseTakenName(ctx: MutationCtx, d: Doc<'displays'>, name: strin
     .withIndex('by_user', (q) => q.eq('userId', d.userId))
     .take(QUOTA.displays)
   if (all.some((other) => other._id !== d._id && nameOf(other).toLowerCase() === wanted))
-    fail('conflict', 'Another screen already has that name. Pick another name.', { nameTaken: true })
+    fail('conflict', 'Another display already has that name. Pick another name.', { nameTaken: true })
 }
 
 export const rename = mutation({

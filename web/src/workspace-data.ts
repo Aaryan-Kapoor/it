@@ -349,7 +349,7 @@ export function sayArchived(title: string, bringBack: () => Promise<unknown>): v
 }
 
 /** What is said once a workspace is pinned or unpinned. */
-export const pinnedSaid = (pinned: boolean): string => (pinned ? 'Pinned.' : 'Unpinned.')
+export const pinnedSaid = (pinned: boolean): string => (pinned ? 'Pinned' : 'Unpinned')
 
 /** What is said once an archived workspace is brought back. */
 export const backSaid = (title: string): string => `“${title}” is back among your pages.`

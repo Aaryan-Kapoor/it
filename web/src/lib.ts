@@ -1,8 +1,9 @@
 // Small things the whole site shares: the backend's functions, this browser's display key,
 // where a page is shown, the address bar, and how a refusal from the backend reads.
-import { ALIVE, BackendClock, CLOCK_TRIP_MS, type ClockReading } from '@it/protocol'
+import { ALIVE, BackendClock, CLOCK_TRIP_MS, type ClockReading, HARNESSES } from '@it/protocol'
 import { ConvexError } from 'convex/values'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { appName } from './appmark'
 import { hasPending, watchPending } from './pending'
 
 export { api } from '../../convex/_generated/api'
@@ -598,7 +599,7 @@ export function refusal(err: unknown): Refusal {
  */
 export function renaming<T>(asked: Promise<T>, name: string): Promise<T> {
   return asked.catch((err) => {
-    if (refusal(err).nameTaken) throw new ConvexError({ code: 'conflict', message: `Another screen is already called ${name.trim()}. Pick another name.` })
+    if (refusal(err).nameTaken) throw new ConvexError({ code: 'conflict', message: `Another display is already called ${name.trim()}. Pick another name.` })
     throw err
   })
 }
@@ -609,32 +610,23 @@ export const NOT_YET_REVOKED = 'Locked. A page this display had open elsewhere s
 // ---------- time ----------
 
 /**
- * How long ago something was, as few words as say it and none of them "ago": now, 6 min, 3 h,
- * yesterday, 2 days, last week, 3 weeks, and then the day. It is what a time that stands by itself
- * says, after a card's name or after what a machine or a screen last did.
+ * How long ago something was: just now, 6 min ago, 3 h ago, 2 d ago, and after a month the day it
+ * was, with its year where that is not this one. Every place that says it says it with this, by
+ * itself or in a sentence, so that one moment is one time wherever it is read.
  */
-export function ageSaid(at: number, now: number): string {
-  const s = Math.max(0, (now - at) / 1000)
-  if (s < 60) return 'now'
-  if (s < 3600) return `${Math.floor(s / 60)} min`
-  const day = (t: number) => new Date(t).setHours(0, 0, 0, 0)
-  const days = Math.round((day(now) - day(at)) / 86_400_000)
-  if (days <= 0 || s < 86_400 / 2) return `${Math.floor(s / 3600)} h`
-  if (days === 1) return 'yesterday'
-  if (days < 7) return `${days} days`
-  if (days < 14) return 'last week'
-  if (days < 56) return `${Math.floor(days / 7)} weeks`
-  return new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
-}
-
-/** How long ago something was, in a sentence that goes on after it, such as the one that says when a grant ends. */
 export function ago(at: number, now = serverNow()): string {
   const s = Math.max(0, Math.round((now - at) / 1000))
   if (s < 45) return 'just now'
-  if (s < 3600) return `${Math.round(s / 60)} min ago`
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`
-  if (s < 86400 * 30) return `${Math.round(s / 86400)} d ago`
-  return new Date(at).toLocaleDateString()
+  // Each is rounded before it is compared, so that none of them says 60 min or 24 h
+  const min = Math.round(s / 60)
+  if (min < 60) return `${min} min ago`
+  const h = Math.round(min / 60)
+  if (h < 24) return `${h} h ago`
+  const d = Math.round(h / 24)
+  if (d < 30) return `${d} d ago`
+  const day = new Date(at)
+  const thisYear = day.getFullYear() === new Date(now).getFullYear()
+  return day.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(thisYear ? {} : { year: 'numeric' }) })
 }
 /** A day to come, written as the person's own browser writes one. What it is used for is never more than a month off, so the year is left out. */
 export const dayOf = (at: number): string => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
@@ -679,13 +671,10 @@ export function useStored(key: string, initial = ''): [string, (v: string) => vo
   return [value, set]
 }
 
-/** Each agent app as a person knows it, by the name It has for it. */
-const AGENTS: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', openclaw: 'OpenClaw', hermes: 'Hermes', opencode: 'OpenCode', pi: 'Pi' }
-export const agentName = (a: string | null) => (a ? (AGENTS[a] ?? a) : null)
+/** The name of a page's agent app, as everything else on the site names it (appmark.tsx), or nothing where the page has none. */
+export const agentName = (a: string | null) => (a ? appName(a) : null)
 /**
  * The agent apps that `it setup` connects once one is installed, by the same names: every one
  * It has a name for but OpenClaw, whose add-on setup offers only to someone who asks for it.
  */
-export const SETUP_CONNECTS: string[] = Object.entries(AGENTS)
-  .filter(([id]) => id !== 'openclaw')
-  .map(([, name]) => name)
+export const SETUP_CONNECTS: string[] = HARNESSES.filter((id) => id !== 'openclaw').map(appName)

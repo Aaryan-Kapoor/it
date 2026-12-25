@@ -335,13 +335,13 @@ export function CallWindow({
         <span className="cw-gap" />
         {!answered && queue.length > 1 && place >= 0 && (
           <span className="cw-pager">
-            <button type="button" aria-label="The one before" aria-disabled={place === 0} onClick={() => step(-1)}>
+            <button type="button" title="The one before (←)" aria-label="The one before" aria-disabled={place === 0} onClick={() => step(-1)}>
               <Glyph name="before" size={18} />
             </button>
             <span className="cw-place">
               {place + 1} of {queue.length}
             </span>
-            <button type="button" aria-label="The next" aria-disabled={place === queue.length - 1} onClick={() => step(1)}>
+            <button type="button" title="The next (→)" aria-label="The next" aria-disabled={place === queue.length - 1} onClick={() => step(1)}>
               <Glyph name="right" size={18} />
             </button>
           </span>

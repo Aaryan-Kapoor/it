@@ -331,6 +331,29 @@ describe('how a reopened conversation runs, chosen beside an app’s Auto-wake',
 })
 
 describe('the Machines page', () => {
+  test('says what a mode is called where new pages are started, where that is another name than the app’s own', async () => {
+    const said = async (mode: string) => {
+      machines = [
+        machine({
+          harnesses: [{ id: 'codex', version: '0.167.2', addon: 'connected', runtime: { state: 'inactive', detail: 'why' } }],
+          wanted: ['codex'],
+          wakes: [{ harness: 'codex', since: NOW }],
+          wakeModes: [{ harness: 'codex', mode }],
+          modes: ['codex'],
+          starts: ['codex'],
+        }),
+      ]
+      await shown()
+      const lines = [...row('Codex').querySelectorAll('.wake-mode-say')].map((s) => s.textContent)
+      await act(async () => root.unmount())
+      host.remove()
+      return lines.at(-1)
+    }
+    expect(await said('full-access')).toBe('New pages start this way too, as “Never asks”, unless you choose another for them in Settings.')
+    expect(await said('approve-for-me')).toBe('New pages start this way too, unless you choose another for them in Settings.')
+    await shown()
+  })
+
   test('is headed Machines, with Add a machine at the heading’s right, and says how long ago a machine was last seen', async () => {
     machines = [machine(), machine({ id: 'm2', name: 'tower', runsIt: false, lastSeenAt: NOW - 4 * 60_000 })]
     await shown()
@@ -338,7 +361,7 @@ describe('the Machines page', () => {
     expect(head.querySelector('h1')!.textContent).toBe('Machines')
     expect(head.querySelector('button.primary')!.textContent).toBe('Add a machine')
     expect(host.querySelector('.list-view')!.firstElementChild).toBe(head)
-    expect(host.textContent).toContain('Last seen 4 min ago')
+    expect(host.textContent).toContain('Off, last seen 4 min ago')
   })
 
   test('has each app’s switch after its words, as Displays and Settings have theirs, and names every control with the machine’s name', async () => {

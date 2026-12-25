@@ -65,7 +65,21 @@ import {
   useWorkspace,
 } from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
-import { I, type MenuProps, MoreButton, Seat, type SeatWords, STOP_KEY, seatClock, Title, TypeBox, timeOf, toldInOrder, useNewest, Who } from './workspace-seat'
+import {
+  I,
+  type MenuProps,
+  MoreButton,
+  Seat,
+  type SeatWords,
+  seatClock,
+  stopTitle,
+  Title,
+  TypeBox,
+  timeOf,
+  toldInOrder,
+  useNewest,
+  Who,
+} from './workspace-seat'
 import {
   allowedFor,
   clockOf,
@@ -745,7 +759,7 @@ export function typeSaid(w: Workspace, status: WorkspaceStatus, failed: FailureW
   // Starting it again as it was, or opening a new start with what is typed, where as it was it would fail again
   if (typingStartsAgain(w, status))
     return againBy(failed, false) === 'retry' ? `Say something, and It starts ${app} again with it…` : `Say something to start ${app} again with…`
-  return atWork(status) ? `Tell ${app} something while it works…` : `Tell ${app} something…`
+  return atWork(status) ? `Type to ${app} while it works…` : `Type to ${app}…`
 }
 /** Whether the agent is at work, or on its way to it. */
 const atWork = (status: WorkspaceStatus): boolean => status === 'working' || status === 'starting' || status === 'waiting'
@@ -912,7 +926,13 @@ function Forming(p: FormingProps) {
             startsAgain={startsAgain}
           >
             {stoppable(status) && p.allowed.stop && (
-              <button type="button" className="ws-stopb ws-dock-stop" onClick={p.onStop} disabled={p.stopAsked || w.stopping} title={`Stop (${STOP_KEY})`}>
+              <button
+                type="button"
+                className="ws-stopb ws-dock-stop"
+                onClick={p.onStop}
+                disabled={p.stopAsked || w.stopping}
+                title={stopTitle(status === 'unreachable')}
+              >
                 {I.stop()} <span>{w.stopping ? 'Stopping…' : 'Stop'}</span>
               </button>
             )}
@@ -1000,7 +1020,7 @@ export function OpensOn({ w }: { w: Workspace }) {
               key={d.id}
               className="ws-mi"
               disabled={Boolean(d.lockedTo)}
-              title={d.lockedTo ? `Locked to ${d.lockedTo.title}. Unlock it there first.` : undefined}
+              title={d.lockedTo ? `Locked to “${d.lockedTo.title}”. Unlock it there first.` : undefined}
               onClick={() => pick(d.id)}
             >
               {I.screen()}

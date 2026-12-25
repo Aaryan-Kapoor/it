@@ -849,7 +849,7 @@ export const PI_OPEN_WITHOUT_ADDON =
 /**
  * What the page says of why a conversation could not be reopened, where its app's last words
  * show that the app is signed out on this machine (`signedOut`): in It's words, and not the
- * app's, which for Codex are a status code and a request's id. Shown after "Couldn't wake <app>:".
+ * app's, which for Codex are a status code and a request's id. Shown after "Couldn't reopen <app>:".
  */
 export const signedOutWhy = (app: string): string => `${app} is signed out on this machine, so it could not run: open ${app} and sign in`
 /** What the page says of a click for a Codex conversation that is open and whose last turn the person interrupted (`CODEX_INTERRUPTED` in the protocol). */

@@ -111,7 +111,7 @@ async function seat({ menuOpen = false, menu: ofMenu, named, ...over }: Record<s
     open: false,
     onOpen: () => {},
     onSend: (t: string, f: File[]) => send(t, f),
-    placeholder: 'Tell Claude Code something…',
+    placeholder: 'Type to Claude Code…',
     words: { out: null, waiting: false, putAway: () => {} },
     onStop: () => void stopped.push(1),
     stopAsked: false,
@@ -245,15 +245,15 @@ test('whether another screen is awake goes by It’s clock, and not by this brow
 test('the words in an empty box say what typing there does as the agent stands, in the seat as before the page', async () => {
   const { typeSaid } = await import('./workspace')
   const at = { ...W, call: null, waitsOn: null }
-  expect(typeSaid(at as never, 'idle', null)).toBe('Tell Claude Code something…')
-  expect(typeSaid(at as never, 'working', null)).toBe('Tell Claude Code something while it works…')
+  expect(typeSaid(at as never, 'idle', null)).toBe('Type to Claude Code…')
+  expect(typeSaid(at as never, 'working', null)).toBe('Type to Claude Code while it works…')
   expect(typeSaid(W as never, 'idle', null)).toBe('Or answer in your own words…')
   // A start that never began its conversation is started again with what is typed, and one that did begin is only told it
   const never = { ...at, bound: false } as never
   expect(typeSaid(never, 'failed', null)).toBe('Say something, and It starts Claude Code again with it…')
-  expect(typeSaid(at as never, 'failed', null)).toBe('Tell Claude Code something…')
+  expect(typeSaid(at as never, 'failed', null)).toBe('Type to Claude Code…')
   await seat({ open: true, w: at, line: { kind: 'working', text: 'Reading' }, placeholder: typeSaid(at as never, 'working', null) })
-  expect(box().placeholder).toBe('Tell Claude Code something while it works…')
+  expect(box().placeholder).toBe('Type to Claude Code while it works…')
 })
 
 describe('a seat that is settling', () => {
@@ -481,11 +481,11 @@ describe('an agent whose machine is not answering', () => {
     await seat({ w, tone: 'idle', line, working: true })
     expect(host.querySelector('.ws-cap-line')!.textContent).toBe('studio is not answering · whether Claude Code is still at work is not known')
     expect(host.querySelector('.ws-seat--cap.is-unreachable')).not.toBeNull()
-    expect(stops()).toHaveLength(1)
+    expect(stops().map((b) => b.title)).toEqual(['Stop when its machine is back'])
     await seat({ w, tone: 'idle', line, working: true, open: true })
     expect(host.querySelector('.ws-p-state')!.textContent).toContain('studio is not answering · whether Claude Code is still at work is not known')
     expect(host.querySelector('.ws-p-state .ws-sdot')!.getAttribute('data-s')).toBe('idle')
-    expect(stops()).toHaveLength(1)
+    expect(stops().map((b) => b.title)).toEqual(['Stop when its machine is back'])
   })
 
   test('that finished its turn without a call is not said to be waiting for the person, open or closed', async () => {

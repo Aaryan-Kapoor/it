@@ -45,7 +45,7 @@ export function Dialog({
     // biome-ignore lint/a11y/noStaticElementInteractions: the box itself is the dialog
     <div className={`modal-overlay${shown ? ' modal-overlay--visible' : ''}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={panel} tabIndex={-1} className={`modal-panel ${className}`} role="dialog" aria-modal="true" aria-labelledby={named}>
-        <button type="button" className="modal-close" aria-label="Close" onClick={onClose}>
+        <button type="button" className="modal-close" title="Close (esc)" aria-label="Close" onClick={onClose}>
           <IconX />
         </button>
         {eyebrow && <div className="modal-eyebrow">{eyebrow}</div>}
@@ -60,9 +60,9 @@ export function Dialog({
 }
 
 /** Said by a dialog that shows a code to pair with, opened while It is not there to make one. */
-export const CODE_WAITS = 'It cannot be reached just now. The code is made when it is back.'
+export const CODE_WAITS = 'Can’t reach It. The code is made when It is back.'
 /** And where a code it showed has run out meanwhile. */
-export const NO_CODE_NOW = 'It cannot be reached just now to make another.'
+export const NO_CODE_NOW = 'Can’t reach It to make another.'
 
 /** A question asked before a step that cannot be taken back: what the step is, what follows from it, and the button that takes it, named for the step. */
 export interface Asked {

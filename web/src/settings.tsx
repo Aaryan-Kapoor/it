@@ -15,7 +15,7 @@ import { keepStay, stayKept } from './composer-data'
 import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, NoAppSaid } from './composer-menus'
 import { breakable, Copyable, Dialog, useAsk, Why } from './dialog'
 import { Glyph } from './glyphs'
-import { keepLiveFirst, liveFirstNow } from './grid-data'
+import { byCardName, keepLiveFirst, liveFirstNow } from './grid-data'
 import {
   agentName,
   ago,
@@ -67,10 +67,12 @@ interface Lockable {
   agent?: string | null
   machine?: string | null
   updatedAt?: number
+  workspace?: string | null
+  face?: boolean
 }
 
 /**
- * The pages a display can be locked to, each by its title, and where two share a title, with its
+ * The pages a display can be locked to, each by its name, and where two share a name, with its
  * agent app, its machine and when it last changed beside it, so that the two can be told apart.
  */
 export function lockChoices(pages: Lockable[], now: number): { id: string; said: string }[] {
@@ -116,6 +118,7 @@ function DisplayItem({
   now,
   along = '',
   pages,
+  awake = false,
 }: {
   d: DisplayRow
   here: boolean
@@ -124,6 +127,8 @@ function DisplayItem({
   along?: string
   /** The pages a display can be locked to, where the owner is offered that. */
   pages?: Lockable[]
+  /** Whether it has the site open and in view now, where that is known of another display than this one. */
+  awake?: boolean
 }) {
   const { act, refused, forget: forgetRefusal } = useAct()
   const [ask, asking] = useAsk()
@@ -192,7 +197,11 @@ function DisplayItem({
             )}
           </Name>
           <span className="row-sub">
-            {here ? 'Open now' : d.paired === false ? 'Shows nothing until its browser is paired again' : `Last open ${ago(d.lastSeenAt, now)}`}
+            {here || (awake && d.paired !== false)
+              ? 'Open now'
+              : d.paired === false
+                ? 'Shows nothing until its browser is paired again'
+                : `Last open ${ago(d.lastSeenAt, now)}`}
             {/* Said beside when it was open, and not as another mark beside its name, where there is seldom room for it */}
             {lockable && d.lockedTo && <span title="It keeps to this page, and agents show no other page here."> · Locked to “{d.lockedTo.title}”</span>}
           </span>
@@ -335,8 +344,14 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
   const me = paired?.find((s) => s.mine)?.id
   // And so does forgetting one whose browser signed itself out: what that browser let in stayed then, and goes now
   const left = useQuery(api.sessions.leftBehind, {}) as { display: string; along: Paired['along'] }[] | undefined
-  // The pages a display can be locked to
-  const pages = useQuery(api.artifacts.list, {}) as Lockable[] | undefined
+  // The pages a display can be locked to, by the names their cards have
+  const listed = useQuery(api.artifacts.list, {}) as Lockable[] | undefined
+  const takesWorkspaces = useBackendTakes(TAKES.workspaces)
+  const workspaces = useQuery(api.workspaces.list, takesWorkspaces ? {} : 'skip') as { key: string; title: string }[] | undefined
+  const pages = useMemo(() => listed && byCardName(listed, workspaces), [listed, workspaces])
+  // Which of them have the site open and in view, and until when that is taken to be so
+  const takesScreens = useBackendTakes(TAKES.screens)
+  const screens = useQuery(api.displays.screens, takesScreens ? {} : 'skip') as { id: string; awakeUntil: number | null }[] | undefined
   const alongWith = (display: string) =>
     goesAlong(paired?.find((s) => s.displays.some((d) => d.id === display))?.along ?? left?.find((l) => l.display === display)?.along, me)
   const now = useNow()
@@ -356,7 +371,16 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
       <ul className="rows panel">
         {/* The display it is read on first, where it is found without looking for it */}
         {[...displays.filter((d) => d.id === thisDisplay), ...displays.filter((d) => d.id !== thisDisplay)].map((d) => (
-          <DisplayItem key={d.id} d={d} here={d.id === thisDisplay} owner now={now} along={alongWith(d.id)} pages={pages} />
+          <DisplayItem
+            key={d.id}
+            d={d}
+            here={d.id === thisDisplay}
+            owner
+            now={now}
+            along={alongWith(d.id)}
+            pages={pages}
+            awake={(screens?.find((s) => s.id === d.id)?.awakeUntil ?? 0) > now}
+          />
         ))}
       </ul>
       <Network />
@@ -539,10 +563,10 @@ function SwitchRow({ name, on, onChange, sub, refused }: { name: string; on: boo
 /**
  * What the person chose for Pages, at the top of the owner's Settings: whether the cards whose
  * agent is at work and the cards that need the person come before the rest, whether the person
- * stays on Pages when something starts, and whether this browser is notified when a page needs
- * them. The first two are kept in this browser, and read by Pages when it is next drawn; in a
- * browser that keeps nothing they hold for as long as Settings is open. The third is this
- * display's notifications, as its row under This browser and on the Displays page have them.
+ * stays on Pages when something starts, and whether this display is sent notifications, as when a
+ * page needs them. The first two are kept in this browser, and read by Pages when it is next
+ * drawn; in a browser that keeps nothing they hold for as long as Settings is open. The third is
+ * the one its row under This browser and on the Displays page has, by the same name.
  */
 function PagesChoices({ display }: { display: DisplayRow | null }) {
   const convex = useConvex()
@@ -574,7 +598,7 @@ function PagesChoices({ display }: { display: DisplayRow | null }) {
         />
         {display && support !== 'unsupported' && (
           <SwitchRow
-            name="Notify when a page needs you"
+            name="Notifications on this display"
             on={push.shown}
             sub={support === 'needs-install' ? PUSH_NEEDS_INSTALL : support === 'denied' && !display.push ? PUSH_BLOCKED : undefined}
             refused={refused()}
@@ -684,7 +708,7 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
 /** What the person types to confirm, which is also the word the backend asks for with a request of that weight. */
 const PHRASE = 'erase everything'
 /** Said where It could not be reached to erase everything: nothing was asked of it, and nothing will be once it is back. */
-const NOT_ERASED = 'It could not be reached, so nothing was erased. Try again when it is back.'
+const NOT_ERASED = 'Can’t reach It, so nothing was erased. Try again when It is back.'
 /** Said where It was lost between being asked and answering. Where it did erase everything, this browser is signed out once it is back. */
 const MAYBE_ERASED = 'It stopped answering, so it is not known whether everything was erased. Look again when it is back.'
 
@@ -746,7 +770,7 @@ export function Settings({
       if (!stop.signal.aborted)
         setDownloadError(
           err instanceof TypeError
-            ? 'It could not be reached, so the download did not start. Try again when it is back.'
+            ? 'Can’t reach It, so the download did not start. Try again when It is back.'
             : err instanceof Error
               ? err.message
               : 'The download could not start. Try again shortly.',

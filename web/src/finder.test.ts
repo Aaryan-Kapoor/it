@@ -119,6 +119,6 @@ test('it is closed with the cross at the end of its field, which the sheet draws
   const sheet = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'styles.css'), 'utf8')
   expect(/\n\.finder-close \{([^}]*)\}/.exec(sheet)![1]).toContain('display: none')
   const noHover = sheet.slice(sheet.lastIndexOf('@media (hover: none) {'))
-  expect(/ {2}\.finder-footer \{\s*display: none;/.test(noHover)).toBe(true)
+  expect(/ {2}\.finder-footer(?:,[^{}]*)? \{\s*display: none;/.test(noHover)).toBe(true)
   expect(/ {2}\.finder-close \{\s*display: flex;/.test(noHover)).toBe(true)
 })

@@ -46,6 +46,11 @@ describe('the bar on a phone-sized screen', () => {
     // The word itself is the desktop's, from the rules every width shares
     expect(sheet).toMatch(/\n\.grid-meta-live::after \{\n {2}content: "offline";/)
   })
+
+  test('says it in the word a screen reader is given for it, and not in the one a card has for a page that changed a moment ago', () => {
+    expect(sheet).toMatch(/\n\.grid-meta\.online \.grid-meta-live::after \{\n {2}content: "online";/)
+    expect(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'app.tsx'), 'utf8')).toContain("{live ? 'Online' : 'Offline'}")
+  })
 })
 
 describe('the bar above a page', () => {

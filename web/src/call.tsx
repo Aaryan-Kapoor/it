@@ -33,7 +33,7 @@ import { type CSSProperties, type RefObject, useCallback, useEffect, useLayoutEf
 import { flushSync } from 'react-dom'
 import { actedIn, attendance, frameSays } from './attended'
 import { askTwice } from './backend'
-import { ageSaid, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow } from './lib'
+import { ago, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow } from './lib'
 import { didNotLoad, NotShown, Opening, READY_MS, SLOW_MS, useTriedAgain } from './mount'
 import { say } from './notifications'
 import { thisSession } from './outbox'
@@ -646,7 +646,7 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
         <span className="call-sentence">{call.sentence}</span>
         {/* The head of a card is narrow: an answer that waits says so in two words, and whole to the pointer */}
         <span className="call-since" title={away.waiting ? PUT_AWAY_WAITS : !answered && waiting ? CALL_WAITS : undefined}>
-          {away.away ? (away.waiting ? 'Waiting for It' : 'Put away') : answered ? 'Sent' : waiting ? 'Waiting for It' : ageSaid(call.at, now)}
+          {away.away ? (away.waiting ? 'Waiting for It' : 'Put away') : answered ? 'Sent' : waiting ? 'Waiting for It' : ago(call.at, now)}
         </span>
         {/* Where this browser may answer it, and until it is answered or put away */}
         {shows && away.offered && !answered && !away.away && <PutAwayButton onPress={away.putAway} still={!fresh} />}
@@ -705,7 +705,7 @@ export function SeenCall({ call, onPutAway, className, said = false }: { call: C
     <p className={`call-seen${className ? ` ${className}` : ''}`} role={said ? undefined : 'status'}>
       <i className="call-dot" aria-hidden="true" />
       <span>{call.sentence}</span>
-      <button type="button" className="call-away" aria-label="Put this away" onClick={onPutAway}>
+      <button type="button" className="call-away" aria-label="Put this away" title="Put this away" onClick={onPutAway}>
         <svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="2">
           <path d="M18 6 6 18M6 6l12 12" />
         </svg>

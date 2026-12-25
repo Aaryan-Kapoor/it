@@ -242,7 +242,7 @@ export function NetworkSwitch() {
   const group = useId()
   if (net.way === undefined) return null
   const label: Record<Way, string> = {
-    off: 'This computer only',
+    off: 'Only the machine It runs on',
     on: 'Anyone on this network',
     tailscale: 'My tailnet only',
   }
@@ -326,12 +326,12 @@ export function NoAddress({ where }: { where: Where }) {
   if (where.state === 'off')
     return net.offered ? (
       <>
-        <p className="modal-lede">Only this computer can reach It. Choose who else can:</p>
+        <p className="modal-lede">Only the machine It runs on can reach It. Choose who else can:</p>
         <NetworkSwitch />
       </>
     ) : (
       <>
-        <p className="modal-lede">Only this computer can reach It. Turn the network on there:</p>
+        <p className="modal-lede">Only the machine It runs on can reach It. Turn the network on there:</p>
         <Copyable prompt text="it network on" />
       </>
     )
@@ -379,7 +379,7 @@ export function LinkChoice() {
     )
   }
   const label: Record<LinkWay, string> = {
-    local: 'This computer',
+    local: 'The machine It runs on',
     tailnet: 'My tailnet',
     network: 'This network',
   }
@@ -411,7 +411,7 @@ export function LinkChoice() {
               {links[to] && <small className="mono">{links[to]}</small>}
               <small>
                 {to === unreachable
-                  ? 'It cannot be reached there as the network stands, so agents give this computer’s link until it can. Choose This computer to keep the links there.'
+                  ? 'It cannot be reached there as the network stands, so until it can, links are at the machine It runs on. Choose that to keep them there.'
                   : hint[to]}
               </small>
             </span>

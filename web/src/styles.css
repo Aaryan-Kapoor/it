@@ -1047,7 +1047,13 @@ input[role="switch"]:disabled {
   color: var(--fg-muted);
 }
 .grid-meta.online .grid-meta-live::after {
-  content: "live";
+  content: "online";
+}
+/* Where the bar has no room to spare, as on a tablet held upright, the light says it alone: with the word, the bar goes onto a third row */
+@media (max-width: 800px) {
+  .grid-meta.online .grid-meta-live::after {
+    content: none;
+  }
 }
 /* Out of reach is said in the colour of what waits, so that it is seen */
 .grid-meta:not(.online) .grid-meta-live {

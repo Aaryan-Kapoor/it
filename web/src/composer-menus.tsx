@@ -197,7 +197,14 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
                 {marked && <AppBox harness={x.harness} />}
                 <span className="pop-name">{x.name}</span>
               </button>
-              <button type="button" className="pop-star" aria-label={`Favourite: ${x.name}`} aria-pressed={isFavourite(c.starred, x)} onClick={() => c.star(x)}>
+              <button
+                type="button"
+                className="pop-star"
+                title="Favourite"
+                aria-label={`Favourite: ${x.name}`}
+                aria-pressed={isFavourite(c.starred, x)}
+                onClick={() => c.star(x)}
+              >
                 <Glyph name="star" size={17} />
               </button>
             </div>

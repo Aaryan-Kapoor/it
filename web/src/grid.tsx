@@ -489,7 +489,7 @@ export function PagesGrid({
                               type="button"
                               className="card-action"
                               aria-pressed={c.pinned}
-                              title={c.pinned ? 'Unpin' : 'Pin to the front'}
+                              title={c.pinned ? 'Unpin' : 'Pin'}
                               aria-label={c.pinned ? 'Unpin' : 'Pin'}
                               onClick={(e) => {
                                 closeTray(e.currentTarget)

@@ -90,7 +90,7 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
             }}
           />
           {/* On a screen that has no keys, where the line that says Escape closes it is not drawn */}
-          <button type="button" className="modal-close finder-close" aria-label="Close" onClick={onClose}>
+          <button type="button" className="modal-close finder-close" title="Close (esc)" aria-label="Close" onClick={onClose}>
             <IconX />
           </button>
         </div>

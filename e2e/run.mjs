@@ -7693,7 +7693,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       chose === 'answered' &&
         running.bar === 'Claude Code is working' &&
         running.page === 'working' &&
-        (await atWork.page.locator('.page-nav button[aria-label="Stop the agent"]').count()) === 0,
+        (await atWork.page.locator('.page-nav button[aria-label="Stop Claude Code"]').count()) === 0,
       JSON.stringify({ chose, running }),
     )
     check('and say so no more once the turn ends', ended.bar === null && ended.page === 'not working', JSON.stringify(ended))
@@ -8115,7 +8115,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       .first()
       .click()
       .catch(() => {})
-    const typeHere = onPages.locator('.ws-seat').getByLabel('Tell Codex something').first()
+    const typeHere = onPages.locator('.ws-seat').getByLabel('Type to Codex').first()
     const canType = await until(() => typeHere.isVisible(), 20_000, 250)
     const fromTheSeat = path.join(W, 'notes.txt')
     writeFileSync(fromTheSeat, `no museums ${PRIVATE_MARK}`)

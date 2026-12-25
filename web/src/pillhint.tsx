@@ -92,6 +92,7 @@ export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: () => v
           type="button"
           className="pl-hint-x"
           aria-label="Dismiss"
+          title="Dismiss"
           onClick={() => {
             used('hint_dismiss')
             done()
