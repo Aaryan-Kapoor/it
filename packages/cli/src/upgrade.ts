@@ -17,7 +17,20 @@
 // matches its checksum, that starts on this system, and that says of itself that it is newer.
 import { execFile } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, writeSync } from 'node:fs'
+import {
+  closeSync,
+  existsSync,
+  fsyncSync,
+  mkdirSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  statSync,
+  writeSync,
+} from 'node:fs'
 import path from 'node:path'
 import { INSTALL, newer } from '@it/protocol'
 import { ask, home, inHome, Problem, readJson, rename, VERSION, writePrivate } from './lib'
@@ -410,13 +423,25 @@ export async function fetchNewer(
         return { from: VERSION, to: there, program }
       }
       // Windows does not let a program that is running be written over, and does let it be given
-      // another name: the one that is running goes on under that name until it ends
+      // another name: the one that is running goes on under that name until it ends. It refuses
+      // that too while something else has a file open, as a program that was just started may be
       if (process.platform === 'win32') {
         const started = startOf(process.pid)
         if (!started || !/^[0-9]+$/.test(started))
           throw new Problem('The process start time could not be read, so the installed program was left unchanged.', 'upgrade_program')
         sweepOldPrograms(dir)
         const aside = path.join(dir, `it.old.${Date.now()}.exe`)
+        // The install script does not wait for an update, and may put its program there while a
+        // rename is tried again. What it put there stays.
+        const other = () => new Problem('Another program was installed meanwhile, so this update was given up.', 'upgrade_program')
+        const was = statSync(program)
+        const same = () => {
+          const now = statSync(program)
+          if (now.ino !== was.ino || now.mtimeMs !== was.mtimeMs || now.size !== was.size) throw other()
+        }
+        const free = () => {
+          if (existsSync(program)) throw other()
+        }
         const recovery = `${program}.recovery.json`
         put(
           recovery,
@@ -425,12 +450,12 @@ export async function fetchNewer(
           ),
           0o600,
         )
-        renameSync(program, aside)
+        rename(program, aside, same)
         try {
-          renameSync(fresh, program)
+          rename(fresh, program, free)
         } catch (err) {
           // Put back under its own name, so that a failure leaves the program that was there
-          renameSync(aside, program)
+          rename(aside, program, free)
           throw err
         }
         rmSync(recovery, { force: true })
@@ -440,6 +465,9 @@ export async function fetchNewer(
       return { from: VERSION, to: is, program }
     })
   } finally {
-    rmSync(fresh, { force: true })
+    // Windows may refuse this too, which is not to hide why the update failed
+    try {
+      rmSync(fresh, { force: true })
+    } catch {}
   }
 }

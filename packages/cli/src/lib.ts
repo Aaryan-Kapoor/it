@@ -198,11 +198,14 @@ export async function textOf(stream: AsyncIterable<Buffer | string>, most?: numb
 /**
  * Gives a file or a folder another name. Windows refuses that while another program has the
  * file open in a way that does not allow it, and a program that looks into every new file may
- * have it open so for a moment, so there it is tried again for a little while.
+ * have it open so for a moment, so there it is tried again for a little while. `before` is
+ * called before each try, for whoever has to see that things still are as they were, and what
+ * it throws is thrown.
  */
-export function rename(from: string, to: string): void {
+export function rename(from: string, to: string, before?: () => void): void {
   for (let tries = 0; ; tries++) {
     try {
+      before?.()
       renameSync(from, to)
       return
     } catch (err) {
