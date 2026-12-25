@@ -176,6 +176,6 @@ test('an old site must reload before a new notification answer, but may confirm 
   await expect(browser.mutation(api.notifications.answer, answer)).rejects.toThrow(/Reload It before answering/)
   expect(await t.run((ctx) => ctx.db.query('actions').collect())).toEqual([])
   expect((await browser.mutation(api.notifications.answer, { ...answer, expectedSession: session })).actionId).not.toBeNull()
-  expect(await browser.mutation(api.notifications.answer, answer)).toEqual({ actionId: null })
+  expect(await browser.mutation(api.notifications.answer, answer)).toEqual({ actionId: null, stands: { action: 'approve', label: 'Approve' } })
   expect(await t.run((ctx) => ctx.db.query('actions').collect())).toHaveLength(1)
 })
