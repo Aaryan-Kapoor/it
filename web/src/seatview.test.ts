@@ -528,6 +528,24 @@ test('the open seat says when the agent was stopped or finished, and not when it
   expect(when()).toBeNull()
 })
 
+test('a message that a stop took is sent again from where it says so, to a person who may type to the agent', async () => {
+  const sent: string[] = []
+  send = async (t) => {
+    sent.push(t)
+    return true
+  }
+  const { allowedFor } = await import('./workspace-words')
+  const m = { id: 'm1', who: 'person', text: 'Prices in pounds', at: NOW, delivery: { is: 'dropped' }, again: true }
+  const over = { open: true, w: { ...W, call: null, waitsOn: null }, line: { kind: 'stopped', text: 'Stopped' }, conversation: [m] }
+  const again = () => [...host.querySelectorAll<HTMLButtonElement>('.ws-m-you button')].find((b) => b.textContent === 'Send again')
+  await seat(over)
+  expect(host.querySelector('.ws-m-you small')!.textContent).toContain('Not given to Claude Code: you stopped it first')
+  await act(async () => again()!.click())
+  expect(sent).toEqual(['Prices in pounds'])
+  await seat({ ...over, allowed: allowedFor('screen') })
+  expect(again()).toBeUndefined()
+})
+
 describe('an agent whose machine is not answering', () => {
   const stops = () => [...host.querySelectorAll('button')].filter((b) => /^Stop/.test(b.getAttribute('aria-label') ?? b.textContent?.trim() ?? ''))
   test('is said so in each look of the seat, as the page’s bar says it, quietly, and is offered Stop for when the machine is back', async () => {

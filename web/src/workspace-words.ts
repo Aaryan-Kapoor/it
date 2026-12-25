@@ -598,6 +598,7 @@ export type Delivery =
   | { is: 'waits'; machine?: string }
   | { is: 'with' }
   | { is: 'dropped' }
+  | { is: 'never' }
 
 /** The words for where a message has got to. Above a page whose agent app is not known, there is no name for it. */
 export function deliverySaid(d: Delivery, named: string | null): string {
@@ -621,6 +622,8 @@ export function deliverySaid(d: Delivery, named: string | null): string {
       return `With ${app}`
     case 'dropped':
       return `Not given to ${app}: you stopped it first`
+    case 'never':
+      return `Not given to ${app}: it never began`
   }
 }
 
@@ -677,6 +680,8 @@ export interface Said {
   text: string
   at: number
   delivery?: Delivery
+  /** Whether a stop took it and it can be sent again as it is: until it was, or its agent has said something since. */
+  again?: true
   /** The first of the person's messages, which began the workspace. */
   first?: boolean
   /** The call it answers, in its agent's sentence, where it is what the small page of a call sent. */
@@ -710,7 +715,9 @@ export function conversationOf(
   const off = !w.machineGone && !machineOnline(w, heardBy(now)) ? (w.machine.name ?? 'its machine') : null
   const out: Said[] = w.messages.map((m, i) => {
     const got = m.who === 'person' && i > 0 ? deliveryOf(m.fate, w, status, m.at, now) : undefined
-    const delivery: Delivery | undefined = off && got?.is === 'waits' ? { is: 'waits', machine: off } : got
+    // With no conversation, and none to come, nothing will ever take what still waits
+    const never = typingStartsAgain(w, status) && got && got.is !== 'with' && got.is !== 'dropped'
+    const delivery: Delivery | undefined = never ? { is: 'never' } : off && got?.is === 'waits' ? { is: 'waits', machine: off } : got
     return {
       id: m.id,
       who: m.who,
@@ -720,6 +727,14 @@ export function conversationOf(
       ...(m.files?.length ? { files: m.files } : {}),
       at: m.at,
       ...(delivery ? { delivery } : {}),
+      // (Not one with files, which this browser has no more, nor an answer to a call that the stop ended with it)
+      ...((delivery?.is === 'dropped' || delivery?.is === 'never') &&
+      !m.answers &&
+      !m.files?.length &&
+      !w.messages.slice(i + 1).some((x) => x.who === 'agent' || x.text === m.text) &&
+      !held.some((h) => h.text === m.text)
+        ? { again: true as const }
+        : {}),
       ...(i === 0 && m.who === 'person' ? { first: true } : {}),
     }
   })
@@ -913,8 +928,8 @@ export function startCommand(harness: string, folder: string, mode: string | nul
 /** A command as the view shows it, with a long conversation id shortened: the whole of it is what is copied. */
 export const shortened = (command: string): string => command.replace(/\b([0-9a-f]{8})-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, '$1…')
 
-/** Whether a message typed to a failed start starts it again: where It never learned its conversation, there is nothing for a message to go to. */
-export const typingStartsAgain = (w: Pick<Workspace, 'bound'>, status: WorkspaceStatus): boolean => status === 'failed' && !w.bound
+/** Whether a message typed to a start that failed, or was stopped, starts it again: where It never learned its conversation, there is nothing for a message to go to. */
+export const typingStartsAgain = (w: Pick<Workspace, 'bound'>, status: WorkspaceStatus): boolean => (status === 'failed' || status === 'stopped') && !w.bound
 
-/** What a new start is given when the person types to a start that failed before its conversation began: what they first asked, and what they typed now. */
+/** What a new start is given when the person types to a start that failed, or was stopped, before its conversation began: what they first asked, and what they typed now. */
 export const promptAgain = (first: string, typed: string): string => (typed.trim() ? `${first.trim()}\n\n${typed.trim()}` : first.trim())

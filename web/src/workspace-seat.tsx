@@ -667,7 +667,7 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
         </div>
         <StateStrip {...p} />
         <div className="ws-p-body" ref={body}>
-          <Talk conversation={p.conversation} doings={p.doings} app={p.app} now={p.now} />
+          <Talk conversation={p.conversation} doings={p.doings} app={p.app} now={p.now} onSend={p.allowed.type ? p.onSend : null} />
           {w.call && <CallCard call={w.call} shows={p.allowed.answer} className="ws-m-call" />}
           {!w.call && p.seenCall && <SeenCall call={p.seenCall} onPutAway={p.onPutAway} />}
           {line.kind === 'failed' && p.allowed.retry && p.onRetry && (
@@ -856,7 +856,20 @@ export function toldInOrder(conversation: Said[], doings: Doing[]): Told[] {
 }
 
 /** The conversation in the open seat: the person's words with where each has got to, the agent's words, and its lines of what it was doing folded among them, each run where it came. */
-function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings: Doing[]; app: string; now: number }) {
+function Talk({
+  conversation,
+  doings,
+  app,
+  now,
+  onSend,
+}: {
+  conversation: Said[]
+  doings: Doing[]
+  app: string
+  now: number
+  /** Sends what a stop took again, where this browser may type to the agent. */
+  onSend: SeatProps['onSend'] | null
+}) {
   const rows: ReactNode[] = []
   for (const told of toldInOrder(conversation, doings)) {
     if ('doing' in told) {
@@ -877,6 +890,7 @@ function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings
                 {deliverySaid(m.delivery, app)}
               </span>
             )}
+            <SendAgain m={m} onSend={onSend} />
           </small>
         </div>
       ) : (
@@ -889,6 +903,22 @@ function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings
   }
   void now
   return <>{rows}</>
+}
+
+/** Sends a message that a stop took once more, from beside where it says so. The words stay there whatever becomes of that. */
+export function SendAgain({ m, onSend }: { m: Said; onSend: SeatProps['onSend'] | null }) {
+  const [going, setGoing] = useState(false)
+  if (!m.again || !onSend) return null
+  const send = async () => {
+    setGoing(true)
+    await onSend(m.text, []).catch((err) => say(refusal(err).message, 'error'))
+    setGoing(false)
+  }
+  return (
+    <button type="button" className="ws-box-again" disabled={going} onClick={() => void send()}>
+      Send again
+    </button>
+  )
 }
 
 /** A run of the agent's lines of what it was doing, folded into one row that opens to list them. */

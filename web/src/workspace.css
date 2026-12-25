@@ -216,12 +216,16 @@
   font-size: 15px;
 }
 .ws-delivery.is-refused,
-.ws-delivery.is-dropped {
+.ws-delivery.is-dropped,
+.ws-delivery.is-never {
   color: var(--danger);
 }
 .ws-delivery.is-waits,
 .ws-delivery.is-saved {
   color: var(--wait);
+}
+.ws-delivery + .ws-box-again {
+  margin-left: 8px;
 }
 
 .ws-agent {

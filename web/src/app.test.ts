@@ -1726,6 +1726,36 @@ describe('the owner, where It has workspaces', () => {
       }
     }, 15_000)
 
+    test('stopped before its agent began, is started again by typing to it, with what is typed added, and by Try again', async () => {
+      sized()
+      const studio = {
+        ...{ id: 'm1', name: 'studio', lastSeenAt: Date.now(), connectorVersion: '0.2.0', runsIt: true, wanted: ['codex'], starts: ['codex'], folders: [] },
+        harnesses: [{ id: 'codex', version: '0.167.0', addon: 'connected' }],
+      }
+      watched['machines:list'] = [studio]
+      watched['workspaces:prompt'] = { prompt: 'Book the hotel', files: [] }
+      const facts = { ...open().facts, startStopped: true, bound: false }
+      watched['workspaces:get'] = { ...open({ face: null, facts, harness: 'codex' }), bound: false, stoppedAt: Date.now() }
+      answers['workspaces:start'] = () => ({ key: 'wagainaaaaaaaaaaaaaa' })
+      const takes = ['workspaces.start', 'workspaces.prompt']
+      answers['displays:register'] = () => ({ ...DISPLAY, takes })
+      answers['displays:heartbeat'] = () => ({ now: Date.now(), takes })
+      await start(`/w/${KEY}`)
+      expect(host.querySelector('.ws-dock-note')!.textContent).toBe('Typing here starts it again, with what you type added.')
+      expect([...host.querySelectorAll('.ws-fail-a button')].map((b) => b.textContent)).toEqual(['Try again'])
+      const box = host.querySelector<HTMLTextAreaElement>('.ws-dock textarea')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'By the sea')
+        box.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => {
+        box.form!.requestSubmit()
+        await tick()
+      })
+      expect(asked.filter((a) => a.what === 'workspaces:start').map((a) => a.args.prompt)).toEqual(['Book the hotel\n\nBy the sea'])
+      expect(asked.some((a) => a.what === 'workspaces:message')).toBe(false)
+    })
+
     test('on a phone, brings out what its agent said while the person was away as its page is opened, and calls it read only once it was in view', async () => {
       vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('max-width'), addEventListener() {}, removeEventListener() {} }))
       watched['workspaces:get'] = open({ said: { text: 'The board is up', at: Date.now() - 1000 } })

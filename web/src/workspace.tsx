@@ -71,6 +71,7 @@ import {
   MoreButton,
   Seat,
   type SeatWords,
+  SendAgain,
   seatClock,
   stopTitle,
   Title,
@@ -111,6 +112,7 @@ import {
 /** What the remedies of a failed start are asked of before the workspace is there, which is nothing. */
 const NO_WORKSPACE: Again = { key: '', title: '', harness: '', via: null, machine: { id: '', name: null }, folderPath: '', mode: null, showOn: null }
 const NO_FAILURE: FailureWords = { headline: '', state: '', mark: '', happened: '', todo: '', step: '', short: '', remedies: [], showsInTerminal: false }
+const STOPPED_EARLY: FailureWords = { ...NO_FAILURE, remedies: ['retry'] }
 
 /** The workspace at `/w/<key>`. */
 export function WorkspaceView({ workspaceKey }: { workspaceKey: string }) {
@@ -165,7 +167,16 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const machine = machines?.find((m) => m.id === w?.machine.id)
   // What can be done about a start that failed, from the words of its failure
   const failed = status === 'failed' && w ? failureOf(w, failure) : null
-  const remedies = useRemedies(w ?? NO_WORKSPACE, failure, failed ?? NO_FAILURE, machines, heard, allowed.retry && failed !== null)
+  // One that was stopped before its conversation began can be started again too, and nothing went wrong with it
+  const early = status === 'stopped' && w ? typingStartsAgain(w, status) : false
+  const remedies = useRemedies(
+    w ?? NO_WORKSPACE,
+    failure,
+    failed ?? (early ? STOPPED_EARLY : NO_FAILURE),
+    machines,
+    heard,
+    allowed.retry && (failed !== null || early),
+  )
   const slug = w?.face?.slug
   const page = useQuery(api.artifacts.get, slug ? (service?.functions === 'current' ? { slug, history: false } : { slug }) : 'skip')
   // A call that is its sentence alone ends when the person opens the workspace, and is kept in sight here
@@ -457,7 +468,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const remedy = (r: Remedy, typed?: string, files?: File[]) => remedies.run(r, typed, files).catch((err) => say(refusal(err).message, 'error'))
   const onRetry = remedies.list.some((x) => x.r === 'retry') ? () => void remedy('retry') : null
   const onSend = async (text: string, files: File[] = []): Promise<boolean> => {
-    // A start that failed before its conversation began has nothing for a message to go to: it is started again, with what was typed added
+    // A start that failed, or was stopped, before its conversation began has nothing for a message to go to: it is started again, with what was typed added
     if (typingStartsAgain(w, statusNow)) {
       // With files, the composer is opened with all of it, to be started from there, since a start again from here sends no file;
       // and so it is where starting it again as it was would fail as it did, as in a folder that cannot be used
@@ -933,6 +944,7 @@ function Forming(p: FormingProps) {
                     <small>
                       You, {timeOf(t.said.at)}
                       {t.said.delivery && <span className={`ws-delivery is-${t.said.delivery.is}`}> · {deliverySaid(t.said.delivery, app)}</span>}
+                      <SendAgain m={t.said} onSend={p.allowed.type ? p.onSend : null} />
                     </small>
                   </div>
                 ),
@@ -944,6 +956,7 @@ function Forming(p: FormingProps) {
               {w.call && <CallCard call={w.call} shows={p.allowed.answer} className="ws-q" />}
               {!w.call && p.seenCall && <SeenCall call={p.seenCall} onPutAway={p.onPutAway} />}
               {status === 'failed' && <FailCard {...p} />}
+              {status === 'stopped' && startsAgain && <Remedies {...p} />}
             </div>
           </div>
         </div>
@@ -1100,6 +1113,15 @@ function FailCard(p: FormingProps) {
           </button>
         </div>
       )}
+      <Remedies {...p} />
+    </div>
+  )
+}
+
+/** What can be done about a start that failed, or was stopped before it began: each as a button, with what a start again is made without. */
+function Remedies(p: FormingProps) {
+  return (
+    <>
       {p.filesNote && p.remedies.some((x) => x.r === 'retry') && <p className="ws-fail-files">{p.filesNote} Try again starts it without them.</p>}
       {p.choiceNote && p.remedies.some((x) => x.r === 'retry') && <p className="ws-fail-files">{p.choiceNote}</p>}
       {p.remedies.length > 0 && (
@@ -1112,6 +1134,6 @@ function FailCard(p: FormingProps) {
         </div>
       )}
       {p.startSending && <p className="ws-fail-files">{START_SENDING}.</p>}
-    </div>
+    </>
   )
 }
