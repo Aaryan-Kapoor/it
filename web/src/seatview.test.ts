@@ -506,6 +506,19 @@ test('an agent that stopped with an error and gave no code says that alone in th
   expect(said()).toEqual(Array(2).fill('Claude Code stopped with an error · its turn ended with code 1'))
 })
 
+test('the open seat says when the agent was stopped or finished, and not when it last said something', async () => {
+  const MIN = 60_000
+  const w = { ...W, call: null, waitsOn: null, said: { text: 'Starting', at: NOW - 15 * MIN } }
+  const facts = { ...FACTS, run: null, turn: { since: NOW - 16 * MIN, endedAt: NOW - 2 * MIN }, stoppedAt: NOW - 1000 }
+  const when = () => host.querySelector('.ws-p-state .ws-ago')?.textContent ?? null
+  await seat({ open: true, line: { kind: 'stopped', text: 'Stopped' }, w: { ...w, facts } })
+  expect(when()).toBe('just now')
+  await seat({ open: true, line: { kind: 'idle', text: 'Starting' }, w: { ...w, facts } })
+  expect(when()).toBe('2 min ago')
+  await seat({ open: true, line: { kind: 'idle', text: 'Starting' }, w: { ...w, said: null } })
+  expect(when()).toBeNull()
+})
+
 describe('an agent whose machine is not answering', () => {
   const stops = () => [...host.querySelectorAll('button')].filter((b) => /^Stop/.test(b.getAttribute('aria-label') ?? b.textContent?.trim() ?? ''))
   test('is said so in each look of the seat, as the page’s bar says it, quietly, and is offered Stop for when the machine is back', async () => {

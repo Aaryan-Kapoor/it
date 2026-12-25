@@ -773,11 +773,14 @@ function StateStrip(p: SeatProps & { app: string }) {
         )}
       </div>
     )
+  // When it was stopped, or its turn was over, and not when it last said something, which may be long before
+  const { stoppedAt, turn, ended } = p.w.facts
+  const at = line.kind === 'stopped' ? stoppedAt : Math.max(turn?.endedAt ?? 0, ended?.at ?? 0, p.w.said?.at ?? 0)
   return (
     <div className="ws-p-state">
       <span className="ws-sdot" data-s={p.tone} />
       <span className="ws-p-state-t">{line.kind === 'stopped' ? 'Stopped' : finishedSaid(p.app)}</span>
-      {p.w.said && <span className="ws-ago">{ago(p.w.said.at, p.now)}</span>}
+      {at ? <span className="ws-ago">{ago(at, p.now)}</span> : null}
     </div>
   )
 }
