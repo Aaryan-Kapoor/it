@@ -90,6 +90,7 @@ import {
   watchOutbox,
 } from './outbox'
 import { holdPending } from './pending'
+import { byFinger } from './pointer'
 import { usePhone } from './pop'
 import { progressFor } from './progress'
 import { CODEX_TRUST, NOTHING_IN_T3, type PageConnection, reportedConnection } from './readiness'
@@ -389,7 +390,7 @@ export function NoneFound({
   const typed = query.trim()
   // The button goes with what it does, and the keyboard goes back to the search, where the person was typing. Not for a finger, for which a phone would bring its keyboard up
   const toSearch = (e: ReactMouseEvent) => {
-    if ((e.nativeEvent as PointerEvent).pointerType !== 'touch') document.querySelector<HTMLElement>('.grid-search')?.focus()
+    if (!byFinger(e)) document.querySelector<HTMLElement>('.grid-search')?.focus()
   }
   return (
     <li className="grid-empty">
