@@ -1803,8 +1803,24 @@ function OutOfReach({ saved }: { saved: boolean }) {
   )
 }
 
+/**
+ * Where the last thing the person did has got to, with what can be asked of It about it. The
+ * question asked before that is held here, beside whatever is said: that changes as the agent takes
+ * the click or the connection is lost, and the question stays until it is answered.
+ */
+export function ActionStatus(of: Omit<Parameters<typeof StatusSaid>[0], 'ask'>) {
+  const [ask, asking] = useAsk()
+  return (
+    <>
+      <StatusSaid {...of} ask={ask} />
+      {asking}
+    </>
+  )
+}
+
 /** Where the last thing the person did has got to: saved here, accepted, or with the agent. */
-export function ActionStatus({
+function StatusSaid({
+  ask,
   artifactId,
   user,
   machine,
@@ -1829,6 +1845,8 @@ export function ActionStatus({
   conversation = true,
   workspace = false,
 }: {
+  /** Asks the person before a step, in a question that outlives what is said here. */
+  ask: ReturnType<typeof useAsk>[0]
   artifactId: Id<'artifacts'>
   user: string
   machine: string | null
@@ -1879,7 +1897,6 @@ export function ActionStatus({
   const convex = useConvex()
   const setWake = useMutation(api.machines.wake)
   const retry = useMutation(api.actions.retry)
-  const [ask, asking] = useAsk()
   const recent = useQuery(api.actions.forArtifact, { artifactId })
   // Asking for what was set aside to be tried again is It's to keep once It has answered, and is
   // said to be on its way until then, as a stop is, once it has been for a moment
@@ -2174,7 +2191,6 @@ export function ActionStatus({
           Try again
         </button>
       )}
-      {asking}
     </>
   )
   // Its machine will not start its conversation for it, and says why, with what to do: as for a
@@ -2270,7 +2286,6 @@ export function ActionStatus({
           Wake it
         </button>
       )}
-      {asking}
     </>
   )
 }

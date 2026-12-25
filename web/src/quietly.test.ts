@@ -12,7 +12,7 @@ test('what failed for a moment is there again half a minute on, and at once wher
   let fails = true
   const Bell = () => {
     if (fails) throw new Error('trouble of the backend’s')
-    return createElement('button', null, 'Bell')
+    return createElement('b', null, 'Bell')
   }
   const host = document.createElement('div')
   const root = createRoot(host, { onCaughtError: () => {} })
