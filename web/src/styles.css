@@ -7036,6 +7036,12 @@ fieldset.media-bar {
     color: var(--fg-muted);
     background: transparent;
   }
+  /* But the press itself is answered, for as long as it is held */
+  .grid-chip:not(.grid-chip--active, [aria-current="page"]):active,
+  .pair-way:not([aria-selected="true"]):active {
+    color: var(--fg);
+    background: var(--panel-2);
+  }
   button.link:hover:not(:disabled) {
     background: none;
   }

@@ -622,6 +622,23 @@
     color: var(--fg);
   }
 }
+/* A press is answered under a finger too, for as long as it is held */
+.pl-n:active,
+.cp-mark:active,
+.cp-att-x:active,
+.cp-said button:active,
+.cp-note button:active,
+.cw-pager button:not([aria-disabled="true"]):active,
+.cw-later:active,
+.cp-b:active,
+.cp-plus:active,
+.cp-w:active {
+  background: var(--panel-2);
+  color: var(--fg);
+}
+.cp-send[data-ready]:active {
+  opacity: 0.7;
+}
 .cp-b[aria-expanded="true"],
 .cp-b[data-lit],
 .cp-plus[aria-expanded="true"],
