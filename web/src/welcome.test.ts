@@ -263,6 +263,25 @@ describe('the first screen, where no agent app is connected', () => {
     expect(document.querySelector('[role="dialog"] .copyable-text')!.textContent).toBe('Give me the It tour.')
   })
 
+  test('while the tour is up, the bar’s way into it leads back to where it was left, and still has the sentence that begins it again', async () => {
+    const { TourDialog, tourUp } = await import('./welcome')
+    const pages = [{ id: 'page-2', slug: 'tour-start', version: 1, tour: 'start' }]
+    expect(tourUp(pages)).toBe('tour-start')
+    expect(tourUp([{ ...pages[0]!, tour: null }])).toBeNull()
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    let closed = 0
+    await act(async () => root.render(createElement(TourDialog, { owner: true, up: tourUp(pages), onClose: () => void closed++ })))
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(document.getElementById(dialog.getAttribute('aria-labelledby')!)!.textContent).toBe('The tour is still open')
+    expect(dialog.querySelector('.copyable-text')!.textContent).toBe('Give me the It tour.')
+    const on = dialog.querySelector<HTMLAnchorElement>('a.hello-go')!
+    expect([on.textContent, on.getAttribute('href')]).toEqual(['Go on with the tour', '/p/tour-start'])
+    await act(async () => on.click())
+    expect([closed > 0, location.pathname]).toEqual([true, '/p/tour-start'])
+    history.replaceState(null, '', '/')
+  })
+
   test('its way to Machines closes it, on Machines too', async () => {
     machines = [{ harnesses: [{ id: 'codex', addon: 'not_connected' }], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
     const { TourDialog } = await import('./welcome')
@@ -763,6 +782,37 @@ describe('the tour’s first page, for a browser that has just come to its pages
     expect(tourPageToOpen(undefined, { doneAt: null }, null)).toBeNull()
     expect(tourPageToOpen([{ id: 'page-2', slug: 'tour-start', version: null, tour: 'start' }], { doneAt: null }, null)).toBeNull()
     expect(tourPageToOpen([up[0]!], { doneAt: null }, null)).toBeNull()
+  })
+
+  test('is not gone to again once it was shown here, whatever brought it up: its display was asked to show it, or the person opened it', async () => {
+    const { noteTourShown, tourOpening } = await import('./welcome')
+    const kept = new Map<string, string>()
+    const keeps = () => ({ getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => void kept.set(k, v) })
+    // Another page that is open says nothing of the tour
+    noteTourShown(up, '/p/notes', keeps)
+    expect(kept.size).toBe(0)
+    noteTourShown(up, '/p/tour-start', keeps)
+    expect(tourOpening(up, { doneAt: null }, keeps)).toBeNull()
+    // Put up again, it is another showing
+    expect(tourOpening([{ ...up[1]!, version: 2 }], { doneAt: null }, keeps)).toBe('tour-start')
+  })
+
+  test('is gone to in the first browser that is paired as the person’s own, which is the one it waits for, and in none that is paired beside another, nor on a screen', async () => {
+    const { tourWaitsFor } = await import('./welcome')
+    const [mine, tv] = [{ id: 'd1' }, { id: 'd2', paired: true }]
+    expect(tourWaitsFor(true, mine, [{ id: 'd1', paired: true }])).toBe(true)
+    // One that has not registered itself yet, while there is no other
+    expect(tourWaitsFor(true, null, [])).toBe(true)
+    // One whose browser is no longer paired is there to be shown nothing
+    expect(
+      tourWaitsFor(true, mine, [
+        { id: 'd1', paired: true },
+        { ...tv, paired: false },
+      ]),
+    ).toBe(true)
+    expect(tourWaitsFor(true, mine, [{ id: 'd1', paired: true }, tv])).toBe(false)
+    expect(tourWaitsFor(false, mine, [{ id: 'd1', paired: true }])).toBe(false)
+    expect(tourWaitsFor(true, mine, undefined)).toBe(false)
   })
 
   test('is gone to only on a display that agents may use, and not before the display is known', async () => {

@@ -224,32 +224,61 @@ export function useTour() {
   }
 }
 
-/** Where this browser keeps which showing of the tour's first page it has been taken to. */
+/** A page as the list of pages gives it, as far as the tour goes by it. */
+type TourRow = { id: string; slug: string; version: number | null; tour?: string | null }
+/**
+ * The tour's first page among the person's pages, where it is up and is still the tour's own. A page
+ * under the tour's id that someone published themselves, or took for their own, is not the tour's.
+ * Nor is any where the backend does not say which pages are the tour's.
+ */
+const firstOfTour = (pages: TourRow[] | undefined) =>
+  pages?.find((page) => page.slug === `${TOUR.prefix}${TOUR.start}` && page.tour === TOUR.start && page.version !== null)
+/** What the tour's first page goes by in an address while it is up, to be gone back to, and nothing while it is not. */
+export const tourUp = (pages: TourRow[] | undefined): string | null => firstOfTour(pages)?.slug ?? null
+/** One showing of that page: each time an agent puts it up is a version of it. */
+const showingOf = (page: TourRow): string => `${page.id}:${page.version}`
+
+/** Where this browser keeps which showing of the tour's first page was last shown in it. */
 const TOUR_OPENED = 'it.tour.opened'
 /**
  * The tour's first page, where this browser is to be taken to it by itself: it is up and is
- * still the tour's own, no tour has been finished or declined, and this browser has not been
- * taken to this showing of it before. An agent that has just installed It puts that page up
+ * still the tour's own, no tour has been finished or declined, and this showing of it has not been
+ * in this browser before. An agent that has just installed It puts that page up
  * before the person has paired a browser, when no display was there to be asked to show it, so
  * the browser goes to it as it first comes to the person's pages. Once only for each time the
  * page is put up, which is a version of it: someone who goes back to their pages is left there.
- * A page under the tour's id that someone published themselves, or took for their own, is not
- * the tour's, and is gone to by nobody. Nor is any where the backend does not say which pages
- * are the tour's.
  */
 export function tourPageToOpen(
-  pages: { id: string; slug: string; version: number | null; tour?: string | null }[] | undefined,
+  pages: TourRow[] | undefined,
   tour: { doneAt: number | null } | undefined,
   opened: string | null,
 ): { showing: string; slug: string } | null {
   if (!pages || !tour || tour.doneAt !== null) return null
-  const first = pages.find((page) => page.slug === `${TOUR.prefix}${TOUR.start}` && page.tour === TOUR.start && page.version !== null)
+  const first = firstOfTour(pages)
   if (!first) return null
-  const showing = `${first.id}:${first.version}`
+  const showing = showingOf(first)
   return opened === showing ? null : { showing, slug: first.slug }
 }
-/** The showing this tab was last taken to, for a browser that will not keep the note of it. */
+/** The showing this tab last had, for a browser that will not keep the note of it. */
 let openedHere: string | null = null
+/** Notes a showing as one that has been in this browser. */
+function noteShowing(showing: string, store: () => Pick<Storage, 'setItem'>): void {
+  if (openedHere === showing) return
+  openedHere = showing
+  try {
+    store().setItem(TOUR_OPENED, showing)
+  } catch {}
+}
+/**
+ * The tour's first page is on this screen, whatever brought it: its agent asked this display to
+ * show it, or the person opened it. It is noted as one the browser was taken to is. Without
+ * that, someone it came up for over Machines or Displays was put in it again by their own way
+ * back to their pages.
+ */
+export function noteTourShown(pages: TourRow[] | undefined, path: string, store: () => Pick<Storage, 'setItem'>): void {
+  const first = firstOfTour(pages)
+  if (first && path === `/p/${first.slug}`) noteShowing(showingOf(first), store)
+}
 /**
  * Where to take a browser that has just come to its pages, by `tourPageToOpen` and by what the
  * browser has noted, and the note made that it is taken there. A browser that refuses to keep
@@ -268,10 +297,7 @@ export function tourOpening(
   const first = tourPageToOpen(pages, tour, opened)
   if (!first || first.showing === openedHere) return null
   // Noted before it is gone to
-  openedHere = first.showing
-  try {
-    store().setItem(TOUR_OPENED, first.showing)
-  } catch {}
+  noteShowing(first.showing, store)
   return first.slug
 }
 /**
@@ -281,19 +307,29 @@ export function tourOpening(
  * is known. A browser that has no display yet is one no agent has been kept from.
  */
 export const tourMayOpenOn = (display: { agents: boolean } | null | undefined): boolean => display !== undefined && display?.agents !== false
-/** Takes a browser that is at its pages to the tour's first page, as `tourOpening` says. */
-export function useTourOpens(
-  pages: { id: string; slug: string; version: number | null; tour?: string | null }[] | undefined,
-  path: string,
-  display: { agents: boolean } | null | undefined,
-): void {
+/**
+ * Whether this browser is the one the tour's first page waits for: the first to be paired as the
+ * person's own. Where another is paired, the page was put up for that one, or the tour was begun
+ * there, and a phone, a TV or a second computer that is paired after it opens on its pages, with
+ * the tour among them. `displays` is every display there is, and nothing until that is known.
+ */
+export const tourWaitsFor = (
+  owner: boolean,
+  display: { id: string } | null | undefined,
+  displays: readonly { id: string; paired?: boolean }[] | undefined,
+): boolean => owner && displays !== undefined && !displays.some((d) => d.id !== display?.id && d.paired !== false)
+/** Takes a browser that is at its pages to the tour's first page, as `tourOpening` says, where it is the one the page waits for. */
+export function useTourOpens(pages: TourRow[] | undefined, path: string, display: { id: string; agents: boolean } | null | undefined, owner: boolean): void {
   const tour = useQuery(api.tour.get, {}) as Tour | undefined
-  const may = tourMayOpenOn(display)
+  const may = owner && path === '/' && tourMayOpenOn(display) && firstOfTour(pages) !== undefined && tour?.doneAt === null
+  // The list changes each time a display is heard from: asked for only while there is somewhere to go
+  const waits = tourWaitsFor(owner, display, useQuery(api.displays.list, may ? {} : 'skip') as { id: string; paired?: boolean }[] | undefined)
   useEffect(() => {
-    if (path !== '/' || !may) return
+    noteTourShown(pages, path, () => localStorage)
+    if (!may || !waits) return
     const slug = tourOpening(pages, tour, () => localStorage)
     if (slug) navigate(`/p/${slug}`)
-  }, [pages, tour, path, may])
+  }, [pages, tour, path, may, waits])
 }
 
 /** The way into the tour: a button where an agent is waiting to give it, and the sentence to give an agent where none is. */
@@ -330,24 +366,33 @@ export function TourAsk({ tour, quiet = false }: { tour: ReturnType<typeof useTo
 }
 
 /**
- * The dialog the bar's button opens: the same way into the tour, from anywhere on the site. Where
- * no agent app is connected, which nothing said to an agent can change, it says how to connect one,
- * as the first screen does, and not what to say to an agent that is not there.
+ * The dialog the bar's button opens: the same way into the tour, from anywhere on the site. While
+ * the tour is `up`, left in the middle, it leads back to it first. Where no agent app is
+ * connected, which nothing said to an agent can change, it says how to connect one, as the first
+ * screen does, and not what to say to an agent that is not there.
  */
-export function TourDialog({ onClose, owner = false }: { onClose: () => void; owner?: boolean }) {
+export function TourDialog({ onClose, owner = false, up = null }: { onClose: () => void; owner?: boolean; up?: string | null }) {
   const tour = useTour()
   const apps = useApps(owner)
-  if (apps && noAgent(apps, tour))
+  if (!up && apps && noAgent(apps, tour))
     return (
       <Dialog title="Connect an agent app first" onClose={onClose}>
         <NoAgent apps={apps} then="ask it for the tour." lede="hello-hint" onGo={onClose} />
       </Dialog>
     )
   return (
-    <Dialog title={tour.waiting || tour.coming ? 'Your agent gives the tour' : 'Ask your agent for the tour'} onClose={onClose}>
+    <Dialog title={up ? 'The tour is still open' : tour.waiting || tour.coming ? 'Your agent gives the tour' : 'Ask your agent for the tour'} onClose={onClose}>
       {/* What the tour teaches, drawn, over what to say to have it */}
-      {!tour.waiting && !tour.coming && <Loop />}
+      {!up && !tour.waiting && !tour.coming && <Loop />}
       <div className="hello-say hello-say--dialog">
+        {up && (
+          <>
+            <Go className="hello-go" href={`/p/${up}`} onGo={onClose}>
+              Go on with the tour
+            </Go>
+            <p className="hello-hint">It is among your pages, where you left it. To begin it again:</p>
+          </>
+        )}
         <TourAsk tour={tour} quiet />
       </div>
     </Dialog>

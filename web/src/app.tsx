@@ -85,7 +85,7 @@ import { StillsProvider } from './stills'
 import { tabBelongsTo } from './tab'
 import { UpdateBar, UpdateTop } from './update'
 import { pageTiming, useUsedSender } from './used'
-import { TourDialog, useTourOpens } from './welcome'
+import { TourDialog, tourUp, useTourOpens } from './welcome'
 import { openWhatsNew, useWhatsNew, WhatsNew } from './whatsnew'
 import { WorkspaceView } from './workspace'
 
@@ -608,7 +608,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     return () => document.removeEventListener('visibilitychange', away)
   }, [])
   // The tour's first page, put up before this browser was paired, is gone to as the browser first comes to its pages, on a display agents may use
-  useTourOpens(pages, path, display)
+  useTourOpens(pages, path, display, owner)
   // Where the backend has workspaces, the owner's front screen is the grid of their pages and workspaces, with the pill that starts an agent. A screen's is still its pages
   const workspaces = useBackendTakes(TAKES.workspaces)
   const ownersGrid = workspaces && owner
@@ -1242,7 +1242,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       )}
       {/* A display locked to a page is offered no other page to find */}
       {finding && listed && lockedTo === undefined && <Finder pages={listed} onClose={closeFinder} />}
-      {tour && <TourDialog owner={owner} onClose={closeTour} />}
+      {tour && <TourDialog owner={owner} up={tourUp(pages)} onClose={closeTour} />}
       {news && <WhatsNew onClose={closeNews} owner={owner} />}
       <Toasts />
     </div>

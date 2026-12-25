@@ -784,6 +784,53 @@ describe('a page an agent brings up on this display', () => {
     expect(location.pathname).toBe('/p/tour-menu')
     expect(document.querySelector('.modal-panel')).toBeNull()
   })
+
+  /** The tour's first page, up, as the list of pages and the page itself give it. */
+  const tourIsUp = () => {
+    const page = { id: 'page-1', slug: 'tour-start', title: 'Getting started', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', tour: 'start' }
+    watched['artifacts:list'] = [{ ...page, pending: 0, pinned: false, workspace: null }]
+    watched['artifacts:get'] = { ...page, run: null, pending: 0 }
+  }
+  const again = async () => {
+    const react = await import('react')
+    const { App } = await import('./app')
+    await act(async () => {
+      root.render(react.createElement(App))
+      await tick()
+    })
+  }
+
+  test('the tour brought up over another view is left with one press, and the person is not put in it again', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['displays:list'] = [{ ...DISPLAY, paired: true }]
+    localStorage.setItem('it.shownAt.user-1', '1')
+    await start('/machines')
+    tourIsUp()
+    watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'tour-start', at: 5 } }
+    await again()
+    expect(location.pathname).toBe('/p/tour-start')
+    await press('Back to your pages')
+    await again()
+    expect(location.pathname).toBe('/')
+  })
+
+  test('the tour that was put up before any browser was paired is what the first one opens on, and one paired beside another opens on its pages', async () => {
+    cookie = CODES.ownercode00000000001!
+    tourIsUp()
+    watched['displays:list'] = [{ ...DISPLAY, paired: true }]
+    await start()
+    expect(location.pathname).toBe('/p/tour-start')
+    await act(async () => root.unmount())
+    host.remove()
+    localStorage.removeItem('it.tour.opened')
+    vi.resetModules()
+    watched['displays:list'] = [
+      { ...DISPLAY, paired: true },
+      { ...DISPLAY, id: 'display-2', paired: true },
+    ]
+    await start()
+    expect(location.pathname).toBe('/')
+  })
 })
 
 describe('fullscreen', () => {
