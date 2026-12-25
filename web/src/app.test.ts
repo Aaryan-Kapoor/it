@@ -1759,6 +1759,12 @@ describe('the owner, where It has workspaces', () => {
       await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
       await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Open the conversation"]')!.click())
       expect(host.querySelector('.ws-seat--open')).not.toBeNull()
+      // One that puts away a word of an input method is that method's, as most browsers say it and as Safari does
+      const box = host.querySelector<HTMLTextAreaElement>('.ws-seat--open textarea')!
+      box.focus()
+      for (const own of [{ isComposing: true }, { keyCode: 229 }])
+        await act(async () => void box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...own })))
+      expect([host.querySelector('.ws-seat--open') !== null, document.activeElement === box]).toEqual([true, true])
       await pressEscape()
       expect(host.querySelector('.ws-seat--open')).toBeNull()
       expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
