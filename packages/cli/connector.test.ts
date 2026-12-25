@@ -11,12 +11,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { LISTENING_MOST, MARK, PROTOCOL_VERSION, T3_CHECKING, TAKES, TURN_ON_MS, WAKE_BACK_MS } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, vi, test as whole } from 'vitest'
 import { ADDONS } from './src/addons.generated'
 import { arrives } from './src/arrives'
 import { KEPT_FOR_NOTICE_MS } from './src/claude-open'
 import { conversationFolder, conversationProfile, noteConversation } from './src/publish'
 import * as wake from './src/wake'
+import { inParts } from './test-parts'
 
 const stand = vi.hoisted(() => ({
   /** What the add-ons were brought to each time the connector had them made to match what is wanted: the apps wanted then. */
@@ -442,6 +443,9 @@ import * as files from './src/lib'
 import { Problem, readJson, VERSION } from './src/lib'
 import { alone, startOf } from './src/serve/backend'
 import { identity, LEFT_ENDED, LEFT_MAY_RUN, SINCE_TOLD, WAS_CUT_OFF, WAS_STOPPED } from './src/wake'
+
+// Each part of this file runs the tests that are its own (test-parts.ts)
+const test = inParts(whole)
 
 // The real clock, kept from before any test puts a stand-in in its place
 const really = setTimeout
