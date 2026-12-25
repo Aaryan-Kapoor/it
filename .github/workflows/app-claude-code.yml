@@ -14,7 +14,9 @@ name: Claude Code, the real app
 #     asks the model for a new turn of that conversation whose newest user message is It's
 #     wording for that click, which the stand-in answers with `it patch`, and the page shows it;
 #   - closes Claude Code and presses the button again: It's service reopens the conversation
-#     with Claude Code's own command (Auto-wake), and the reopened turn changes the page again.
+#     with Claude Code's own command (Auto-wake), and the reopened turn changes the page again;
+#   - on Linux and macOS, runs the conversation once more as a person has it: Claude Code in its own
+#     terminal, signed in from the file in the home folder, and open before It is installed.
 #
 # It runs on every pull request, on every push to master, once a night and by hand. On a pull
 # request it leaves the Macs out, as the matrix below says. It is a workflow of its own and
@@ -149,3 +151,9 @@ jobs:
       - name: It's add-on in the real Claude Code, and a click that comes back as a turn
         timeout-minutes: ${{ runner.os == 'Windows' && 25 || 10 }}
         run: node e2e/apps/claude-code.mjs "$RUNNER_TEMP/claude-code"
+      # As a person runs it: in its own terminal, with the settings and the key in the home folder, and
+      # already open when it installs It. It is run on Windows only as above: Python has no terminal to give there
+      - name: The same in Claude Code's own terminal, in the conversation that installs It
+        if: runner.os != 'Windows' && !cancelled()
+        timeout-minutes: 5
+        run: node e2e/apps/claude-code.mjs "$RUNNER_TEMP/claude-code" --terminal
