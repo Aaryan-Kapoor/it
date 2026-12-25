@@ -15,7 +15,7 @@ import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFull
 import { Go } from './go'
 import { Card as GridCard } from './grid'
 import { found, type PageCardRow, pageCards, SORTS, type Sort, sorted, stepFrom, type WorkspaceCardRow } from './grid-data'
-import { openInSight } from './keys'
+import { composing, openInSight } from './keys'
 import { agentName, ago, api, dayOf, heardBy, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, useBackendTakes, useNow, useTitle } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
@@ -717,7 +717,7 @@ export function PageView({
   const mayTalk = page != null && page.version !== null && !workspaceOnly
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return
+      if (e.defaultPrevented || composing(e)) return
       if (e.key === 'Escape') {
         if (!lockedHere && !escapeLeavesFullscreen() && !openInSight('[role="dialog"], .page-talk--open, .page-talk--peek') && !putAwayToasts()) navigate('/')
         return
@@ -1368,7 +1368,7 @@ function Talk({
   useEffect(() => {
     if (!open && !out) return
     const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || escapeLeavesFullscreen() || openInSight()) return
+      if (e.key !== 'Escape' || e.defaultPrevented || composing(e) || escapeLeavesFullscreen() || openInSight()) return
       // Taken here, whichever of the two is heard first: the page's own Escape, which goes back to Pages, leaves one that was taken alone
       e.preventDefault()
       if (open) closing.current()
@@ -1545,7 +1545,7 @@ function Talk({
         aria-label={mayType ? typeTo : `What ${agent ?? 'your agent'} said`}
         // Escape closes it from anywhere in it, and leaves the page where it is
         onKeyDown={(e) => {
-          if (e.key !== 'Escape') return
+          if (e.key !== 'Escape' || composing(e)) return
           e.preventDefault()
           e.nativeEvent.stopImmediatePropagation()
           onClose()
@@ -1596,8 +1596,9 @@ function Talk({
                 setText(e.target.value)
               }}
               onKeyDown={(e) => {
+                if (composing(e)) return
                 // Enter sends, and Shift and Enter starts a new line
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
                   void send()
                   return

@@ -1871,6 +1871,9 @@ describe('the owner, where It has workspaces', () => {
         expect(host.querySelector('.name-refused')).not.toBeNull()
         delete answers['displays:rename']
       }
+      // An input method's own Escape puts a word away, and not the field
+      if (leave === 'Escape') await act(async () => void f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, isComposing: true })))
+      expect([leave, field()]).toEqual([leave, f])
       if (leave === 'Escape') await act(async () => void f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
       else await press(leave)
       expect([leave, field(), document.activeElement === named()]).toEqual([leave, null, true])

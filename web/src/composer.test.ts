@@ -124,6 +124,8 @@ const rest = () => host.querySelector('.pl-words') as HTMLButtonElement | null
 const restSays = () => host.querySelector('.pl-say')?.textContent ?? null
 const restName = () => rest()?.getAttribute('aria-label') ?? null
 const composer = () => host.querySelector('.cp') as HTMLElement | null
+/** An input method's own keys: as most browsers say them, and as Safari says the Enter that ended a word. */
+const INPUT_METHOD: KeyboardEventInit[] = [{ isComposing: true }, { keyCode: 229 }]
 const area = () => host.querySelector('.cp-words') as HTMLTextAreaElement
 const open = async () => {
   await click(rest())
@@ -780,8 +782,13 @@ describe('the model', () => {
     await field('zz')
     expect(rows()).toHaveLength(0)
     expect(pop()!.querySelector('.pop-none')!.textContent).toBe('No match')
-    // Enter takes the first that was found
+    // Enter takes the first that was found, and not where it takes a word from an input method, whose Escape is its own too
     await field('gpt')
+    for (const own of INPUT_METHOD) {
+      await key(f, 'Enter', own)
+      await key(f, 'Escape', own)
+    }
+    expect([pop() !== null, composer() !== null, control('model')!.textContent === 'GPT-6.2-Sol']).toEqual([true, true, false])
     await key(f, 'Enter')
     expect(control('model')!.textContent).toBe('GPT-6.2-Sol')
   })
@@ -1386,6 +1393,21 @@ describe('the words of a start', () => {
 })
 
 describe('a start', () => {
+  test('is not made by the Enter that takes a word from an input method, nor is the composer closed by its Escape', async () => {
+    await shown()
+    await open()
+    await type('ダッシュボード')
+    for (const own of INPUT_METHOD) {
+      await key(area(), 'Enter', own)
+      await key(area(), 'Escape', own)
+    }
+    await settle()
+    expect([starts().length, area().value]).toEqual([0, 'ダッシュボード'])
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts()).toHaveLength(1)
+  })
+
   test('that is refused says why in the composer, which stays open with the words', async () => {
     const { ConvexError } = await import('convex/values')
     answer = async () => {

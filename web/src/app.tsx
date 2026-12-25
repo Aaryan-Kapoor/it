@@ -15,7 +15,7 @@ import { leaveFullscreen } from './fullscreen'
 import { Go } from './go'
 import { noteOpen, PagesGrid } from './grid'
 import { findable, noteSeen, type PageCardRow, pageCard, screenPages, type WorkspaceCardRow, workspaceCard } from './grid-data'
-import { openInSight } from './keys'
+import { composing, openInSight } from './keys'
 import {
   api,
   backendTakes,
@@ -1485,7 +1485,7 @@ function Reminders({ display }: { display: DisplayView }) {
             maxLength={60}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && setEditing(false)}
+            onKeyDown={(e) => e.key === 'Escape' && !composing(e) && setEditing(false)}
           />
           <button type="submit" disabled={!name.trim()}>
             Save

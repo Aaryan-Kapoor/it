@@ -46,7 +46,7 @@ import {
   stepFrom,
   type WorkspaceCardRow,
 } from './grid-data'
-import { DIALOG_OR_MENU, openInSight } from './keys'
+import { composing, DIALOG_OR_MENU, openInSight } from './keys'
 import { ago, api, displayKey, heardBy, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { Menu, type MenuAt, type MenuRow, useAway } from './menu'
 import { flightFor } from './morph'
@@ -190,7 +190,7 @@ export function PagesGrid({
   // Typing anywhere on Pages begins a page: the slash opens the composer in the pill's place, and a letter opens it with the letter typed
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || composing(e)) return
       const at = document.activeElement
       if (at?.closest('input, textarea, select, [contenteditable="true"]') || openInSight(DIALOG_OR_MENU)) return
       if (e.key === '/') {
@@ -888,8 +888,7 @@ function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: (byK
       onBlur={(e) => e.currentTarget.checkVisibility?.() !== false && done(true, false)}
       onKeyDown={(e) => {
         e.stopPropagation()
-        // Enter that takes a word from an input method, and Escape that puts one away, are that method's
-        if (e.nativeEvent.isComposing) return
+        if (composing(e)) return
         if (e.key === 'Enter') {
           e.preventDefault()
           done(true, true)

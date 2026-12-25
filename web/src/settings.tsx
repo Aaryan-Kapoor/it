@@ -16,6 +16,7 @@ import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid,
 import { breakable, Copyable, Dialog, useAsk, useTaking, Why } from './dialog'
 import { Glyph } from './glyphs'
 import { byCardName, keepLiveFirst, liveFirstNow } from './grid-data'
+import { composing } from './keys'
 import {
   agentName,
   ago,
@@ -170,7 +171,7 @@ function DisplayItem({
             maxLength={60}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && setName(null)}
+            onKeyDown={(e) => e.key === 'Escape' && !composing(e) && setName(null)}
           />
           <button type="submit" disabled={!name.trim()}>
             Save
