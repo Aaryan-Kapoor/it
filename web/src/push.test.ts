@@ -6,7 +6,7 @@ import { getFunctionName } from 'convex/server'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { forgetAll, keepFor, letGoElsewhere } from './lib'
 import { outboxBelongsTo, stillPairedFor, thisPairing } from './outbox'
-import { dropPushHere, forgetPushHere, mendPush, turnOffPush, turnOnPush } from './push'
+import { dropPushHere, forgetPushHere, mendPush, OVERTAKEN, turnOffPush, turnOnPush } from './push'
 
 /** A promise the test settles when it chooses, standing in for a browser that answers late. */
 const late = <T>() => {
@@ -302,7 +302,7 @@ describe('turning notifications on, stopped at each thing it waits for', () => {
       const off = turnOffPush(s.client, () => false)
       await s.all()
       await off
-      expect([wait, await on]).toEqual([wait, 'Signed out'])
+      expect([wait, await on]).toEqual([wait, OVERTAKEN])
       // The script goes only where this attempt registered it, and it had begun to
       const registered = !scriptThere && past(wait, 'the script registered')
       expect([wait, scriptThere, s.register.mock.calls.length > 0, s.registration.unregister.mock.calls.length, s.b.registered]).toEqual([
@@ -340,7 +340,7 @@ describe('turning notifications on, stopped at each thing it waits for', () => {
       forgetAll('alice')
       await new Promise((r) => setTimeout(r, 5))
       await s.all()
-      expect([wait, await on]).toEqual([wait, 'Signed out'])
+      expect([wait, await on]).toEqual([wait, OVERTAKEN])
       await new Promise((r) => setTimeout(r, 5))
       expect([wait, scriptThere, s.b.registered]).toEqual([wait, scriptThere, false])
       if (past(wait, 'the new subscription')) expect([wait, s.made.unsubscribe.mock.calls.length > 0]).toEqual([wait, true])
@@ -357,7 +357,7 @@ describe('turning notifications on, stopped at each thing it waits for', () => {
       await s.until(wait)
       const second = turnOnPush(s.client)
       await s.all()
-      expect([wait, await first, await second]).toEqual([wait, 'Signed out', 'on'])
+      expect([wait, await first, await second]).toEqual([wait, OVERTAKEN, 'on'])
       // Nothing was undone by the one that was overtaken
       expect([wait, s.b.registered, s.registration.unregister.mock.calls.length, s.made.unsubscribe.mock.calls.length]).toEqual([wait, true, 0, 0])
       // What was left before is dropped once by the later attempt, and by the earlier one only where it had already begun to
@@ -404,7 +404,7 @@ describe('turning notifications on, stopped at each thing it waits for', () => {
     const off = turnOffPush(s.client, () => false)
     await vi.advanceTimersByTimeAsync(2000)
     await off
-    expect([await on, key.mock.calls.length, s.b.stored]).toEqual(['Signed out', 1, 0])
+    expect([await on, key.mock.calls.length, s.b.stored]).toEqual([OVERTAKEN, 1, 0])
     vi.useRealTimers()
   })
 
@@ -426,7 +426,7 @@ describe('turning notifications on, stopped at each thing it waits for', () => {
     })
     const on = turnOnPush(s.client)
     await s.all()
-    expect([await on, s.made.unsubscribe.mock.calls.length, s.registration.unregister.mock.calls.length, s.b.registered]).toEqual(['Signed out', 1, 1, false])
+    expect([await on, s.made.unsubscribe.mock.calls.length, s.registration.unregister.mock.calls.length, s.b.registered]).toEqual([OVERTAKEN, 1, 1, false])
   })
 
   test('an erasing that is waiting to hear what the browser is showing closes nothing of a pairing that has begun to turn notifications on since', async () => {

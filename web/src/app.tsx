@@ -75,7 +75,7 @@ import {
 import { type Card, dropGoneDrafts, Grid, PagesKept, PageView, sayDeleted, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
-import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
+import { dropPushHere, mendPush, OVERTAKEN, pushSupport, turnOffPush, turnOnPush } from './push'
 import { ReloadNotice } from './reload'
 import { ServiceNotice } from './service'
 import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, useSession } from './session'
@@ -1529,7 +1529,7 @@ function Reminders({ display }: { display: DisplayView }) {
             onClick={async () => {
               const result = await orWaits(turnOnPush(convex), { asksPerson: true })
               if (result === 'on') setPushAsked('yes')
-              else setPushNote(result)
+              else if (result !== OVERTAKEN) setPushNote(result)
             }}
           >
             {pushNote || 'Turn on notifications'}

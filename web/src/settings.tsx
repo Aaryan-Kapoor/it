@@ -40,7 +40,7 @@ import { say } from './notifications'
 import { thisPairing } from './outbox'
 import { NotYetHere } from './pages'
 import { goesAlong, type Paired, PairedBrowsers } from './paired'
-import { NOT_SECURE, notSecure, pushSupport, turnOffPush, turnOnPush } from './push'
+import { NOT_SECURE, notSecure, OVERTAKEN, pushSupport, turnOffPush, turnOnPush } from './push'
 import { MediaGrants } from './recording'
 import type { MachineRow } from './start-data'
 import './pill.css'
@@ -91,7 +91,7 @@ export function lockChoices(pages: Lockable[], now: number): { id: string; said:
 /** Turning notifications on here, refused in a sentence that says what stands in the way, and what to do, where they could not be turned on. */
 function pushOn(convex: ReturnType<typeof useConvex>): Promise<void> {
   return turnOnPush(convex).then((r) => {
-    if (r === 'on') return
+    if (r === 'on' || r === OVERTAKEN) return
     const said: Record<string, string> = {
       'Blocked in this browser’s settings': 'Notifications are blocked for It in this browser’s settings. Allow them there, then turn this on again.',
       'Not allowed': 'The browser was not allowed to show notifications. Allow them for It when it asks, or in its settings, then turn this on again.',

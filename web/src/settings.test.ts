@@ -1054,6 +1054,20 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
       ['DIV', `Notifications on this display${NOT_SECURE}`, null],
       ['DIV', `Notifications${NOT_SECURE}`, null],
     ])
+  test('and turned on, and off again before that was done, says nothing under either switch: the person took back what they had asked', async () => {
+    const { OVERTAKEN } = await import('./push')
+    pushes = 'ready'
+    pushAnswer = OVERTAKEN
+    try {
+      await settings()
+      await act(async () => switchOf('Notifications on this display')!.click())
+      await act(async () => new Promise((r) => setTimeout(r, 10)))
+      expect(host.querySelector('[role="alert"], .error')).toBeNull()
+    } finally {
+      pushAnswer = 'on'
+    }
+  })
+
   })
 
   test('where the browser cannot be notified, that switch is not offered', async () => {
