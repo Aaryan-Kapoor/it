@@ -336,7 +336,7 @@ export function Composer({
   else if (going?.waiting)
     note = {
       tone: 'wait',
-      text: goingFiles ? 'Can’t reach It. The files go when It is back, and the start with them.' : 'Can’t reach It. The start goes when It is back.',
+      text: `Can’t reach It. ${goingFiles ? 'The files go when It is back, and the start with them.' : 'The start goes when It is back.'} Keep this tab open.`,
     }
   else if (empty && !typed) note = { tone: 'wait', text: 'Write what you need first.' }
   else if (filled || aside)

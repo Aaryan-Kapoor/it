@@ -1667,7 +1667,7 @@ describe('a start', () => {
     await key(area(), 'Enter')
     const note = host.querySelector('.cp-said') as HTMLElement
     expect(aloud()).toBe(note.querySelector('span')!.textContent)
-    expect(note.textContent).toBe('Can’t reach It. The start goes when It is back.')
+    expect(note.textContent).toBe('Can’t reach It. The start goes when It is back. Keep this tab open.')
     expect(starts()).toHaveLength(1)
     online = true
     await act(async () => held.make())
@@ -1690,7 +1690,7 @@ describe('a start', () => {
         for (let i = 0; i < 40 && starts().length === 0; i++) await act(async () => new Promise<void>((r) => setImmediate(r)))
         if (there) expect(said()).toBeNull()
         await act(async () => void vi.advanceTimersByTime(4100))
-        expect(said()).toBe('Can’t reach It. The files go when It is back, and the start with them.')
+        expect(said()).toBe('Can’t reach It. The files go when It is back, and the start with them. Keep this tab open.')
       } finally {
         vi.useRealTimers()
       }

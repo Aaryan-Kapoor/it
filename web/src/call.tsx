@@ -50,7 +50,7 @@ type Asked = { type?: unknown; requestId?: unknown; envelope?: { clientActionId?
 /** What is said when the small page of a call sends its answer after the call was closed. */
 export const CALL_CLOSED = 'That call is no longer open.'
 /** What is said of an answer sent while It cannot be reached, which waits in this tab until It can be. */
-export const CALL_WAITS = 'Can’t reach It. Sent when It is back'
+export const CALL_WAITS = 'Can’t reach It. Sent when It is back. Keep this tab open'
 /** What is said where a call ended from elsewhere before the person's own answer to it was taken: what the bar then says was sent is another's. */
 export const CALL_OVER = 'Your answer was not sent: the call was answered, put away or taken back elsewhere first.'
 /** The calls the person answered or put away in this tab, each with whether It has taken that. */
@@ -548,7 +548,7 @@ export const ANSWERED_UNLOCKED = 'This display is locked to this page. Unlock it
 /** What Put away does, as the pointer and a screen reader are told: unlike Later, it ends the call, and its agent hears of it. */
 export const PUT_AWAY_SAYS = 'Close it unanswered. Its agent is told you put it away'
 /** What is said of a call put away while It cannot be reached, which is put away once It is back, for as long as the tab is open. */
-export const PUT_AWAY_WAITS = 'Can’t reach It. Put away when It is back'
+export const PUT_AWAY_WAITS = 'Can’t reach It. Put away when It is back. Keep this tab open'
 
 /**
  * Puts a call away without answering it (`attention.putAway`), from the browsers that may answer
