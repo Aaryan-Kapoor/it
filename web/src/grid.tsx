@@ -909,7 +909,8 @@ export function Card({
                 </span>
               )}
               {c.unseen && <i className="card-unseen" />}
-              {c.title}
+              {/* Laid out the way its language is read, so that it is its end that is cut */}
+              <span dir="auto">{c.title}</span>
             </a>
           )}
           {/* Who made it, when, and where, and the display it is on, which are cut short in turn from the last where there is no room: the whole of it is in the line's title */}
