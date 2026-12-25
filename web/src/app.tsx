@@ -547,6 +547,36 @@ function GivenUp({ user }: { user: string }) {
   )
 }
 
+/**
+ * Goes on asking for what the owner's Pages asks for, while Pages is drawn and hidden, as it is
+ * under a page and under the other sections. What is hidden asks for nothing, and what nobody asks
+ * for is let go of: shown again, Pages would be without its pill, the bar of a newer It, the names
+ * of the screens and the way to what was archived until each was answered afresh, and its cards
+ * would move as each of them went and came. It is little beside the workspaces, which are asked
+ * for all along.
+ */
+function useKeptAsked(on: boolean): void {
+  const convex = useConvex()
+  const screens = useBackendTakes(TAKES.screens)
+  const archived = useBackendTakes(TAKES.archived)
+  const calls = useBackendTakes(TAKES.attention)
+  const reloads = useBackendTakes(TAKES.reloadReport)
+  useEffect(() => {
+    if (!on) return
+    const stops = [
+      convex.watchQuery(api.machines.list, {}),
+      convex.watchQuery(api.deletions.list, {}),
+      ...(screens ? [convex.watchQuery(api.displays.screens, { key: displayKey() })] : []),
+      ...(archived ? [convex.watchQuery(api.workspaces.archived, { numItems: 0 })] : []),
+      ...(calls ? [convex.watchQuery(api.attention.open, {})] : []),
+      ...(reloads ? [convex.watchQuery(api.artifacts.notLoaded, {})] : []),
+    ].map((asked) => asked.onUpdate(() => {}))
+    return () => {
+      for (const stop of stops) stop()
+    }
+  }, [convex, on, screens, archived, calls, reloads])
+}
+
 /** Everything a paired browser shows. A screen is shown what a screen may use, and the owner the rest as well. */
 function Shell({ user, owner }: { user: string; owner: boolean }) {
   const convex = useConvex()
@@ -652,6 +682,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   }, [])
   // Where the owner's grid has workspaces among its cards, and the views beside it
   const owners = ownersGrid && !display?.lockedTo
+  useKeptAsked(owners && (beenOnGrid.current || path === '/' || path === '/pages'))
 
   // Presence, so a notification knows whether this display is open. The answer carries the
   // backend's clock, which is what "recent" is judged by everywhere on the site.

@@ -29,7 +29,17 @@ const client = {
   action: vi.fn(ask),
   connectionState: () => ({ isWebSocketConnected: true }),
   subscribeToConnectionState: () => () => {},
+  /** What is watched beside what is drawn, by function, for as long as it is. */
+  watchQuery: (fn: unknown) => ({
+    onUpdate: () => {
+      const name = getFunctionName(fn as never)
+      keptAsked.push(name)
+      return () => void keptAsked.splice(keptAsked.indexOf(name), 1)
+    },
+  }),
 }
+/** What the site goes on asking for though nothing on the screen does. */
+const keptAsked: string[] = []
 vi.mock('convex/react', () => ({
   useConvex: () => client,
   useConvexAuth: () => ({ isLoading: false, isAuthenticated: true }),
@@ -1168,6 +1178,25 @@ describe('the owner, where It has workspaces', () => {
     expect(seen(host.querySelector('.list-view'))).toBe(true)
     await go('/')
     expect(left()).toEqual(was)
+  })
+
+  test('what Pages asks for is asked for all along once it has been looked at, so that nothing on it is gone and comes back as it is shown again', async () => {
+    cookie = CODES.ownercode00000000001!
+    // A page opened by its link has no Pages under it to come back to, and asks for none of it
+    await start('/p/plan')
+    expect(keptAsked).toEqual([])
+    await go('/')
+    const takes = ['workspaces.start', 'displays.screens', 'workspaces.archived', 'attention.call']
+    const { learnTakes } = await import('./lib')
+    await act(async () => learnTakes(takes))
+    for (const at of ['/p/plan', '/machines', '/settings', '/']) {
+      await go(at)
+      expect([at, ...new Set(keptAsked)].sort()).toEqual(
+        [at, 'attention:open', 'deletions:list', 'displays:screens', 'machines:list', 'workspaces:archived'].sort(),
+      )
+    }
+    await act(async () => root.unmount())
+    expect(keptAsked).toEqual([])
   })
 
   test('the grid that was kept goes by what was switched in Settings meanwhile, and one that was never looked at is not drawn', async () => {
