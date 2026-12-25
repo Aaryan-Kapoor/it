@@ -4049,6 +4049,13 @@ iframe.page-frame.is-loaded {
 }
 .note-text {
   overflow-wrap: anywhere;
+  /* The lines its agent wrote it in are kept, as wherever else an agent's words are */
+  white-space: pre-line;
+}
+/* However many they are, what comes over the screen keeps its buttons in it */
+.toast-text.note-text {
+  max-height: 60dvh;
+  overflow-y: auto;
 }
 .notif-item--done .note-text,
 .notif-item--done .notif-item-meta {
