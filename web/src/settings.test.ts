@@ -901,7 +901,7 @@ describe('downloading the records', () => {
     await press('Download my data')
     expect(click).not.toHaveBeenCalled()
     expect(host.querySelector('[role="alert"]')!.textContent).toBe('This browser has been paired again.')
-    expect(button('Download my data')!.disabled).toBe(false)
+    expect(button('Download my data')!.ariaDisabled).toBeNull()
   })
 
   test('a download that cannot reach It says so in words, under its button, and not as the browser’s Failed to fetch', async () => {
@@ -915,6 +915,51 @@ describe('downloading the records', () => {
     expect(said.textContent).toBe('Can’t reach It, so the download did not start. Try again when It is back.')
     // In the same group as the button, and not under the rest of the page
     expect(said.closest('section')).toBe(button('Download my data')!.closest('section'))
+  })
+
+  test.each([
+    ['one word of the door’s own', () => Response.json({ error: 'foreign_origin' }, { status: 403 })],
+    ['an empty answer, as of a server in front of It', () => new Response('', { status: 502 })],
+    ['a page of such a server’s', () => new Response('<html><body>Bad gateway</body></html>', { status: 502 })],
+    ['an answer cut off on its way', () => new Response('{"download":"/sess', { status: 200 })],
+  ])('answered with %s, it is said in words a person can use', async (_, answered) => {
+    vi.stubGlobal('fetch', async () => answered())
+    const { Settings } = await import('./settings')
+    await show(createElement(Settings, { user: 'user-1', owner: true, display: null, onSignOut: () => {} }))
+    await press('Download my data')
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe('The download could not start. Try again shortly.')
+    expect(button('Download my data')!.ariaDisabled).toBeNull()
+  })
+
+  test('not answered, it is said to be on its way, keeps nothing else from being pressed, and is given up on in the end', async () => {
+    vi.useFakeTimers()
+    vi.stubGlobal(
+      'fetch',
+      (_path: string, init: RequestInit) =>
+        new Promise<Response>((_resolve, reject) => init.signal!.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')))),
+    )
+    const { Settings } = await import('./settings')
+    await show(createElement(Settings, { user: 'user-1', owner: true, display: null, onSignOut: () => {} }))
+    button('Download my data')!.focus()
+    await press('Download my data')
+    expect(button('Download my data')!.ariaDisabled).toBe('true')
+    const status = () => button('Download my data')!.closest('section')!.querySelector('p[role="status"]')?.textContent ?? null
+    const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+    // An answer within a moment has no words before it
+    expect(status()).toBeNull()
+    await pass(1_000)
+    expect(status()).toBe('Asked of It, which has not answered yet. The download starts once it does. Keep this tab open.')
+    // Erasing everything is another thing, and is not kept from being done by it
+    await press('Erase')
+    await type(document.querySelector<HTMLInputElement>('#erase-confirm input')!, 'erase everything')
+    expect((button('Erase everything') as HTMLButtonElement).disabled).toBe(false)
+    await press('Cancel')
+    await pass(30_000)
+    expect([status(), host.querySelector('[role="alert"]')!.textContent, button('Download my data')!.ariaDisabled]).toEqual([
+      null,
+      'It did not answer, so the download did not start. Try again shortly.',
+      null,
+    ])
   })
 
   test('leaving settings cancels a preparation that has not answered', async () => {
