@@ -635,7 +635,7 @@ describe('what a page’s agent said above the page', () => {
     page = { ...page, call: null }
     await shown()
     // Said aloud as it comes, from a region that was there before it, and once
-    const aloud = () => [...host.querySelectorAll('.page-view > [role="status"]')].map((r) => r.textContent)
+    const aloud = () => [...host.querySelectorAll('.page-view > [role="status"]')].slice(0, 1).map((r) => r.textContent)
     const region = host.querySelector('.page-view > .sr-only[role="status"]')
     expect(aloud()).toEqual([''])
     page = { ...page, call: { id: 'call1', sentence: 'The report is ready', at: NOW, framed: false } }

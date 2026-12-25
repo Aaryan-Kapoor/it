@@ -3,7 +3,7 @@
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, type MessageFate, NOUN, QUOTA, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { type ConvexReactClient, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { Aloud, needsYouSaid, wordsSaid } from './aloud'
+import { Aloud, ChangedAloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark } from './appmark'
 import { draftOf, dropDrafts, tooLongSaid, useDraft } from './attach'
 import { askNow, askTillAnswered } from './backend'
@@ -17,7 +17,7 @@ import { Go } from './go'
 import { Card as GridCard } from './grid'
 import { found, type PageCardRow, pageCards, SORTS, type Sort, sorted, stepFrom, type WorkspaceCardRow } from './grid-data'
 import { composing, openInSight } from './keys'
-import { agentName, ago, api, dayOf, heardBy, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, useBackendTakes, useNow, useTitle } from './lib'
+import { agentName, ago, api, dayOf, headed, heardBy, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, useBackendTakes, useNow, useTitle } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { useAway } from './menu'
@@ -799,7 +799,7 @@ export function PageView({
         <div className="page-nav-mid">
           <div className="page-nav-titlewrap">
             {/* A long name is cut short in the bar, and is whole here */}
-            <h1 className="page-title page-nav-title" title={title}>
+            <h1 ref={headed} className="page-title page-nav-title" title={title}>
               {title}
             </h1>
             <BarMeta parts={[agentName(page.agent), page.machine, ago(page.updatedAt, now)]} />
@@ -935,6 +935,7 @@ export function PageView({
       )}
     </main>
   )
+      <ChangedAloud of={page.id} version={page.version} title={page.title} />
 }
 
 /** Goes fullscreen, or leaves it, and says so where the browser did not. */

@@ -15,7 +15,7 @@ import { type Call, CallCard, SeenCall } from './call'
 import { FIND_PAGE } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { composing } from './keys'
-import { ago, api, displayKey, FIND_KEY, type Id, NOT_YET_REVOKED, refusal, serverNow, useBackendTakes } from './lib'
+import { ago, api, displayKey, FIND_KEY, headed, type Id, NOT_YET_REVOKED, refusal, serverNow, useBackendTakes } from './lib'
 import { useMenu } from './menu'
 import { copyAndSay, orWaits, say } from './notifications'
 import { SheetHandle } from './pop'
@@ -1162,7 +1162,7 @@ export function Title({
     )
   // A long name is cut short in the bar, and is whole in its title
   return (
-    <h1 className="page-title page-nav-title" title={allowed.rename ? undefined : w.title}>
+    <h1 ref={headed} className="page-title page-nav-title" title={allowed.rename ? undefined : w.title}>
       {allowed.rename ? (
         <button ref={name} type="button" className="ws-title-btn" title={`${w.title}. Rename`} onClick={() => setRenaming(true)}>
           {w.title}
@@ -1399,7 +1399,8 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                         )
                       }}
                     >
-                      <span className="ws-scr-mini" data-kind={d.kind ?? 'computer'} data-awake={awake || undefined}>
+                      {/* A picture of what the line under the name says */}
+                      <span className="ws-scr-mini" aria-hidden="true" data-kind={d.kind ?? 'computer'} data-awake={awake || undefined}>
                         {shows && <span className="ws-scr-shows">{shows.title}</span>}
                       </span>
                       <span>

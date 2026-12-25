@@ -9,7 +9,7 @@ import './workspace.css'
 import { NOUN, TAKES, type WorkspaceStatus } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { Aloud, needsYouSaid, wordsSaid } from './aloud'
+import { Aloud, ChangedAloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark, appName } from './appmark'
 import { changeDraft, draftOf, FilesSent } from './attach'
 import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
@@ -550,6 +550,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       <Aloud>{w.said && now - w.said.at < SAID_FOR_MS ? wordsSaid(app, w.said.text) : ''}</Aloud>
       <Aloud>{w.call ? needsYouSaid(w.call) : unreachable && !page ? `${OUT_OF_REACH}.` : standsSaid(lineSaid, app)}</Aloud>
       <Aloud>{typedSaid(conversation, app)}</Aloud>
+      {page && <ChangedAloud of={page.id} version={page.version} title={w.title} />}
       {w.archivedAt !== null && (
         <p ref={noticesEdge} className="notice" role="status">
           <span>This {NOUN.one} is archived.</span>

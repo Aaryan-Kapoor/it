@@ -244,6 +244,10 @@ button {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+/* A name takes the keyboard only to be said, and to have the keys go on from it */
+h1:focus-visible {
+  outline: none;
+}
 /* The ring follows what it is round, and words that have no corners of their own are given these.
    It gives way to every other rule, so that a round button that has the keys stays round */
 :where(:focus-visible) {

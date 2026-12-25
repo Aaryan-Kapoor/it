@@ -236,3 +236,28 @@ test('that a call was put away is read aloud from its card, which keeps the keyb
   expect(document.activeElement).toBe(host.querySelector('main'))
   learnTakes([])
 })
+
+test('that a new version took the page’s place is read aloud once for changes that follow one another, and again after a while without any', async () => {
+  backend['artifacts:get'] = PAGE
+  await has({ ...DONE, face: FACE })
+  const changed = async (version: number) => {
+    backend['artifacts:get'] = { ...PAGE, version }
+    return has({ face: { ...FACE, version } })
+  }
+  expect(await changed(2)).toEqual(['Q4 numbers was changed'])
+  expect(await changed(3)).toEqual([])
+  expect(await pass(31_000)).toEqual([])
+  expect(await changed(4)).toEqual(['Q4 numbers was changed'])
+})
+
+test('a workspace that is opened has the keyboard on its name, where nothing had it, and leaves it to what has it', async () => {
+  backend['artifacts:get'] = PAGE
+  await has({ face: FACE })
+  expect(document.activeElement).toBe(host.querySelector('h1'))
+  await act(async () => root.render(null))
+  const field = document.body.appendChild(document.createElement('input'))
+  field.focus()
+  await has({})
+  expect(document.activeElement).toBe(field)
+  field.remove()
+})
