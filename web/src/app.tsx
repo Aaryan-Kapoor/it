@@ -1,7 +1,7 @@
 // The site: pairing, this display's registration, and the frame around everything else.
 
 import { isApple, isFindKey, isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
-import { useConvex, useConvexAuth, useMutation, useQuery } from 'convex/react'
+import { useConvex, useConvexAuth, useMutation } from 'convex/react'
 import { Activity, Component, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
 import { Aloud } from './aloud'
@@ -76,11 +76,12 @@ import {
   thisPairing,
   watchOutbox,
 } from './outbox'
-import { type Card, dropGoneDrafts, Grid, nearFull, PagesKept, PageView, sayBroughtOver, sayDeleted, wasShown } from './pages'
+import { type Card, dropGoneDrafts, Grid, nearFull, PagesKept, PageView, sayBroughtOver, sayDeleted, useUnreachable, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { useFits } from './pop'
 import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, turnOffPush } from './push'
+import { keepAsking, useKept, useOld, useUnanswered } from './quietly'
 import { ReloadNotice } from './reload'
 import { ServiceNotice, Updated } from './service'
 import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, tryCodeAgain, useSession, wasScreen } from './session'
@@ -624,13 +625,13 @@ function useKeptAsked(on: boolean): void {
   useEffect(() => {
     if (!on) return
     const stops = [
-      convex.watchQuery(api.machines.list, {}),
-      convex.watchQuery(api.deletions.list, {}),
-      ...(screens ? [convex.watchQuery(api.displays.screens, { key: displayKey() })] : []),
-      ...(archived ? [convex.watchQuery(api.workspaces.archived, { numItems: 0 })] : []),
-      ...(calls ? [convex.watchQuery(api.attention.open, {})] : []),
-      ...(reloads ? [convex.watchQuery(api.artifacts.notLoaded, {})] : []),
-    ].map((asked) => asked.onUpdate(() => {}))
+      keepAsking(convex, api.machines.list, {}),
+      keepAsking(convex, api.deletions.list, {}),
+      ...(screens ? [keepAsking(convex, api.displays.screens, { key: displayKey() })] : []),
+      ...(archived ? [keepAsking(convex, api.workspaces.archived, { numItems: 0 })] : []),
+      ...(calls ? [keepAsking(convex, api.attention.open, {})] : []),
+      ...(reloads ? [keepAsking(convex, api.artifacts.notLoaded, {})] : []),
+    ]
     return () => {
       for (const stop of stops) stop()
     }
@@ -643,13 +644,17 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const { code, session } = useSession()
   const path = usePath()
   const key = displayKey()
-  const display = useQuery(api.displays.mine, { key })
+  // What everything here stands on is kept as it was last answered where the backend fails to answer
+  // it for a moment, as on a busy computer: what is open stays, with what is typed in it. Pages alone
+  // needs the lists, and what else is open goes on without one that has not come yet
+  const display = useKept(api.displays.mine, { key })
+  const onPages = path === '/' || path === '/pages'
   // The site's own controls say they were used under what this display was told of the counts (used.ts)
   useUsedSender(convex, display?.counting)
   useEffect(keepKeyboardEdge, [])
   useEffect(guardTyping, [])
   useEffect(scrollByKeys, [])
-  const pages = useQuery(api.artifacts.list, {})
+  const pages = useKept(api.artifacts.list, {}, !onPages)
   useEffect(() => {
     if (pages) dropGoneDrafts(user, pages)
   }, [pages, user])
@@ -705,7 +710,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const workspaces = useBackendTakes(TAKES.workspaces)
   const ownersGrid = workspaces && owner
   // A screen that is locked to a page has no use for them: the lock says the page's name, and neither its pages nor the finder is offered there
-  const workspaceList = useQuery(api.workspaces.list, workspaces && (owner || !display?.lockedTo) ? {} : 'skip') as WorkspaceCardRow[] | undefined
+  const workspaceList = useKept(api.workspaces.list, workspaces && (owner || !display?.lockedTo) ? {} : 'skip', !onPages) as WorkspaceCardRow[] | undefined
   // A screen's pages wait for the workspaces, which say which of them have a card and which were put away, as the owner's grid waits for them
   const gridPages = owner || !workspaces || workspaceList ? pages : undefined
   // What the grid has a card for, which the bar counts and the finder lists: with workspaces, each of them and every page that is no workspace's face
@@ -1222,7 +1227,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     if (path === '/pages' && location.pathname === path) navigate('/', true)
   }, [path])
   // The page a workspace shows is at the workspace's address, in the owner's browser on a display that is not locked
-  const holding = useOneAddress(path, pages, owner && display !== undefined && lockedTo === undefined, workspaces)
+  const pagesUnknown = useUnanswered(api.artifacts.list, {})
+  const holding = useOneAddress(path, pages ?? (pagesUnknown ? null : undefined), owner && display !== undefined && lockedTo === undefined, workspaces)
   // An address with a slash at its end, as some apps add to a link they pass on, is the address without it
   useEffect(() => {
     if (path.length > 1 && path.endsWith('/')) navigate(path.replace(/\/+$/, '') || '/', true)
@@ -1265,7 +1271,6 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const slug = none ? undefined : safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
   // A workspace has the window to itself, as a page does
   const workspace = workspaces && !none ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
-  const onPages = path === '/' || path === '/pages'
   // A screen that was given an address of the owner's is shown its pages, and told why
   const ownersOnly = !owner && (path === '/machines' || path === '/displays')
   const showing = Boolean(slug || (workspace && isWorkspaceId(workspace)))
@@ -1483,6 +1488,9 @@ function TopBar({
     useCallback((fn: () => void) => convex.subscribeToConnectionState(fn), [convex]),
     () => convex.connectionState().isWebSocketConnected,
   )
+  // Out of reach for longer than a moment, or too slow to answer for the lists: what is shown is what It last said
+  const unreachable = useUnreachable()
+  const old = useOld() || unreachable
   const list = useRef<HTMLDivElement>(null)
   const shutMenu = useMenu(list, menu, () => setMenu(false))
   const tab = (href: string, label: string) => (
@@ -1536,12 +1544,12 @@ function TopBar({
         )}
       </div>
       <div className="grid-header-spacer">
-        <StarAsk pages={count} owner={owner} locked={locked} path={path} pairing={code !== null} live={live} />
+        <StarAsk pages={count} owner={owner} locked={locked} path={path} pairing={code !== null} live={live && !old} />
       </div>
       {!searchUnder && searchBox}
       {/* How things stand and the few buttons are one end of the bar, and go to a second row together where the first has no room for them */}
       <div className="grid-end">
-        <div className={`grid-meta${live ? ' online' : ''}`}>
+        <div className={`grid-meta${live ? ' online' : ''}${old ? ' is-old' : ''}`}>
           {newer(service?.version, version) && (
             <UnlessBarReloads barHere={barHere}>
               <Updated to={service?.version as string} />
@@ -1553,6 +1561,9 @@ function TopBar({
             <span className="live-dot" />
             {/* The word shown is drawn by the stylesheet; this one is there to be said, and changes as the connection does */}
             <span className="sr-only">{live ? 'Online' : 'Offline'}</span>
+          </span>
+          <span className="grid-meta-old" role="status">
+            {old && 'May be out of date'}
           </span>
         </div>
         <div className="grid-actions">
@@ -1694,11 +1705,13 @@ function Reminders({ display }: { display: DisplayView }) {
  * in it. What was typed to the page's agent in its bar and not sent is the workspace's then
  * (workspace.tsx). A display locked to the page keeps to it, a screen opens the page as
  * itself, and so does a backend that does not say which page a workspace shows; a page the
- * workspace has moved on from is its own. Says whether the view waits for that to be decided.
+ * workspace has moved on from is its own. Where the backend cannot say which pages there are
+ * (`null`), the page is shown as itself, and stays so. Says whether the view waits for that to be
+ * decided.
  */
 function useOneAddress(
   path: string,
-  pages: readonly { id: string; slug: string; workspace?: string | null; face?: boolean }[] | undefined,
+  pages: readonly { id: string; slug: string; workspace?: string | null; face?: boolean }[] | undefined | null,
   on: boolean,
   workspaces: boolean,
 ): boolean {

@@ -372,6 +372,39 @@ function keptAcross() {
   return { c, clocks, sent }
 }
 
+test('a use that is not taken has the clock asked for once, and is not said over and over where that brings nothing', async () => {
+  const c = clockOf()
+  c.set(1_000_000)
+  const sent: Report[] = []
+  let asked = 0
+  // A backend that answers for the clock at once, as one on the same machine does, and never takes the use
+  const clock = {
+    ...c.clock,
+    ask: () => {
+      asked++
+      if (asked < 50) queueMicrotask(() => c.learn(1_000_000 + asked))
+    },
+  }
+  stop = startReports(
+    (r) => {
+      sent.push(r)
+      return Promise.resolve({ accepted: false })
+    },
+    () => true,
+    { document, window, now: () => 0, wall: () => 50_000_000, clock },
+  )
+  await vi.advanceTimersByTimeAsync(0)
+  click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(asked).toBe(1)
+  // Said with the time as it was thought to be, and once more with the time as it is
+  expect(sent.filter((r) => r.used)).toHaveLength(2)
+  // Another use is another matter
+  click()
+  await vi.advanceTimersByTimeAsync(0)
+  expect(asked).toBeLessThanOrEqual(2)
+})
+
 test('a use a second old is still a use where the browser’s clock is set back meanwhile', async () => {
   const { c, clocks, sent } = keptAcross()
   await vi.advanceTimersByTimeAsync(0)

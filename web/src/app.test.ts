@@ -846,6 +846,7 @@ describe('what each kind of session is shown', () => {
 })
 
 describe('something that failed while the site was being shown', () => {
+  const PAGE = { id: 'page-1', slug: 'plan', title: 'Plan', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 }
   /** The backend refuses the owner their machines, which their first screen asks for, until the test says the trouble is over. */
   const troubled = async () => {
     const { ConvexError } = await import('convex/values')
@@ -947,11 +948,92 @@ describe('something that failed while the site was being shown', () => {
     },
   )
 
+  /** Draws the site again, as it is each time something it watches is said anew. */
+  const drawnAgain = async () => {
+    const react = await import('react')
+    const { App } = await import('./app')
+    await act(async () => root.render(react.createElement(App)))
+  }
+
+  test.each(['artifacts:list', 'workspaces:list', 'displays:mine'])(
+    'what every view stands on (%s) stays as it was last answered where the backend fails to answer it, says after a moment that it may be old, and is asked for again until it is answered',
+    async (name) => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = [PAGE]
+      watched['workspaces:list'] = []
+      watched['machines:list'] = []
+      answers['displays:heartbeat'] = () => ({ now: Date.now(), takes: ['workspaces.start'] })
+      await start('/')
+      await settle()
+      expect(host.textContent).toContain(PAGE.title)
+      const answered = watched[name]
+      let times = 0
+      watched[name] = () => {
+        times++
+        throw new Error('[CONVEX Q] Function execution timed out (maximum duration: 1s)')
+      }
+      vi.useFakeTimers()
+      try {
+        await drawnAgain()
+        expect(host.textContent).toContain(PAGE.title)
+        expect(host.textContent).not.toContain('Something went wrong')
+        // A moment of it is not said
+        expect(host.querySelector('.grid-meta-old')!.textContent).toBe('')
+        const first = times
+        for (let n = 0; n < 6; n++) await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+        expect(times).toBeGreaterThan(first)
+        expect(host.querySelector('.grid-meta-old')!.textContent).toBe('May be out of date')
+        expect(host.textContent).toContain(PAGE.title)
+        // Answered again, all is as before, and the site was not loaded afresh for it
+        watched[name] = answered
+        for (let n = 0; n < 7; n++) await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+        expect(host.querySelector('.grid-meta-old')!.textContent).toBe('')
+        expect(host.textContent).toContain(PAGE.title)
+        expect(names()).not.toContain('/')
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  test('a page opened while the lists have not been said once is shown all the same, with what is typed in it, and stays as it is once they are', async () => {
+    cookie = CODES.ownercode00000000001!
+    const fails = () => {
+      throw new Error('[CONVEX Q] Function execution timed out (maximum duration: 1s)')
+    }
+    watched['artifacts:list'] = fails
+    watched['workspaces:list'] = fails
+    answers['displays:heartbeat'] = () => ({ now: Date.now(), takes: ['workspaces.start'] })
+    watched['artifacts:get'] = PAGE
+    await start(`/p/${PAGE.slug}`)
+    await settle()
+    expect(host.textContent).not.toContain('Something went wrong')
+    const mounts = host.querySelector('.page-view .page-frame, .page-view iframe, .page-mounts, .mounts')?.parentElement ?? host.querySelector('.page-view')
+    expect(host.querySelector('.page-view[aria-busy]')).toBeNull()
+    vi.useFakeTimers()
+    try {
+      // Now it is said to be the page a workspace shows, which it is not taken to under whoever is at it
+      watched['artifacts:list'] = [{ ...PAGE, workspace: 'wabcdefghijklmnop2345', face: true }]
+      watched['workspaces:list'] = []
+      await drawnAgain()
+      for (let n = 0; n < 4; n++) await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+      expect(location.pathname).toBe(`/p/${PAGE.slug}`)
+      expect(mounts!.isConnected).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   test('the site does not load itself afresh while something done on a page is in this tab alone: the person is told it would be lost, and it is done once that has been sent', async () => {
     cookie = CODES.ownercode00000000001!
     let answerTheClick!: (said: { actionId: string }) => void
     answers['actions:submit'] = () => new Promise((done) => (answerTheClick = done))
-    await start()
+    // The pages have not been said once, so that there is nothing to go on showing
+    watched['artifacts:list'] = () => {
+      throw new Error('the backend is in trouble')
+    }
+    await start('/settings')
+    expect(host.textContent).toContain('Paired as yours')
     const { submit } = await import('./outbox')
     // Something is done on a page while this browser can store nothing more, and the backend has yet to answer it
     const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
@@ -962,13 +1044,10 @@ describe('something that failed while the site was being shown', () => {
     full.mockRestore()
     await settle()
     // Then what the whole site stands on fails, as it does while the backend is being brought up to date
-    watched['artifacts:list'] = () => {
-      throw new Error('the backend is in trouble')
-    }
     vi.useFakeTimers()
     try {
-      await act(async () => button('More')!.click())
-      await act(async () => button('Settings')!.click())
+      const toPages = [...host.querySelectorAll<HTMLElement>('nav a')].find((x) => x.textContent === 'Pages')!
+      await act(async () => toPages.click())
       expect(host.textContent).toContain('Something went wrong.')
       // The site does not start again by itself, however long it waits: that is the person's to do, who is told what it would cost
       await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)))

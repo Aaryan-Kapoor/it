@@ -188,6 +188,8 @@ export function startReports(
   }
   let saidUseOf = Number.NEGATIVE_INFINITY
   let toldUsedAt = Number.NEGATIVE_INFINITY
+  /** The use the clock was last asked for, since it was not taken. */
+  let askedOf = Number.NEGATIVE_INFINITY
   let asking = false
   let again = false
   let stopped = false
@@ -229,8 +231,14 @@ export function startReports(
         (answer) => {
           if (!r.used) return
           // Said, but not taken, as by a backend whose clock this one had wrong: kept, and said
-          // again once the clock is learned afresh, while it is still a use of a moment ago
-          if ((answer as { used?: unknown } | undefined)?.used !== true) return clock?.ask()
+          // again once the clock is learned afresh, while it is still a use of a moment ago. The
+          // clock is asked for once for a use: one that is not taken with the right clock either
+          // is refused for something else, and would be said over and over with no pause
+          if ((answer as { used?: unknown } | undefined)?.used !== true) {
+            if (askedOf === use) return
+            askedOf = use
+            return clock?.ask()
+          }
           saidUseOf = use
           toldUsedAt = now()
         },

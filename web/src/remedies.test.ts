@@ -1,9 +1,9 @@
 // What a workspace offers for a start that failed, in a stand-in browser with a stand-in backend:
 // Try again starts it again at once with the whole of what was asked and says its files are not
 // sent again, "Start it with … instead" opens the composer filled in and starts nothing,
-// and Try again pressed twice, or again after a lost answer, is one start until it is refused for
-// good.
-import { TAKES } from '@it/protocol'
+// and Try again pressed twice, again after a lost answer, or in another browser is one start; one
+// that was started again already leads to that and offers nothing else.
+import { againId, TAKES } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -240,7 +240,7 @@ describe('a failed start, as its workspace offers to put it right', () => {
     expect(await why({ code: 'limit', message: 'It has 500 workspaces, the most it keeps.' })).toBe('It has 500 workspaces, the most it keeps.')
   })
 
-  test('Try again pressed twice makes one start, and pressed again after a lost answer is the same start, until it is refused for good', async () => {
+  test('Try again pressed twice makes one start, and pressed again after a lost answer is the same start, also once it was refused, since none was made', async () => {
     const { ConvexError } = await import('convex/values')
     let answer!: { ok: (v: unknown) => void; no: (e: unknown) => void }
     answers['workspaces:start'] = () =>
@@ -268,11 +268,30 @@ describe('a failed start, as its workspace offers to put it right', () => {
     await act(async () => button('Try again').click())
     expect(new Set(starts().map((s) => s.args.clientId)).size).toBe(1)
     expect(starts()).toHaveLength(3)
-    // Refused for good: what is pressed next is another start
+    // Refused, it was not made, and is asked for under the one id again, by which any other browser would ask for it too
     await act(async () => answer.no(new ConvexError({ code: 'invalid', message: 'No.' })))
     await act(async () => button('Try again').click())
-    expect(starts()[3]!.args.clientId).not.toBe(starts()[0]!.args.clientId)
+    expect(starts()[3]!.args.clientId).toBe(againId(FAILED.key))
     await act(async () => answer.ok({ key: 'wagainaaaaaaaaaaaaaa' }))
     expect(went.map((w) => w.to)).toEqual(['/w/wagainaaaaaaaaaaaaaa'])
+  })
+
+  test('is sent under an id of its own where something was typed to be added, the same wherever the same is typed', async () => {
+    answers['workspaces:start'] = { key: 'wagainaaaaaaaaaaaaaa' }
+    await shown()
+    for (const typed of ['In formal Spanish', '  In formal Spanish\n', 'In Catalan', ' ']) await act(async () => void (await typedAgain(typed)))
+    const [formal, again, other, plain] = starts().map((s) => s.args.clientId as string)
+    expect(formal).toBe(again)
+    expect(formal).toMatch(new RegExp(`^${againId(FAILED.key)}-[0-9a-f]{32}$`))
+    expect(other).not.toBe(formal)
+    expect(plain).toBe(againId(FAILED.key))
+  })
+
+  test('that was started again in another browser leads to that one, and offers nothing that would start a second', async () => {
+    await shown({ again: 'wagainaaaaaaaaaaaaaa' })
+    expect([...host.querySelectorAll('button')].map((b) => b.textContent)).toEqual(['Open the new one'])
+    await act(async () => button('Open the new one').click())
+    expect(went.map((w) => w.to)).toEqual(['/w/wagainaaaaaaaaaaaaaa'])
+    expect(starts()).toHaveLength(0)
   })
 })

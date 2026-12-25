@@ -442,6 +442,19 @@ export interface Remembered {
   model?: Record<string, string>
   effort?: Record<string, string>
 }
+/**
+ * The choices that something half written in the composer is held to: those it showed as its first
+ * word or file came, and what has been chosen in it since. They are kept with the draft, and go with it.
+ */
+export interface Held {
+  choices: Remembered
+  /** The name of the machine it is held to, to say it by where that is no longer one of the person's. */
+  machine: string
+  /** The screen it is to be shown on, or nothing for the one the composer is on. */
+  show: string | null
+  /** Of what a failed start brought, whose app, machine or folder it is for and what this browser remembers there: a choice made here since goes back to that. */
+  under?: Partial<Record<'folder' | 'mode' | 'model' | 'effort', { of: string; was?: string }>>
+}
 export function remembered(store: Pick<Storage, 'getItem'> | null = safeStore()): Remembered {
   try {
     const kept = JSON.parse(store?.getItem(CHOICES) ?? '{}') as unknown

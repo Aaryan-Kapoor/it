@@ -141,6 +141,10 @@ export function startsInstead(kept: AppChoice, app: AppChoice, machine: string):
   return `${appChoiceName(kept.harness, kept.via)} ${why} on ${theirs(machine)}, so ${appChoiceName(app.harness, app.via)} starts instead.`
 }
 
+/** The same where the machine a start is written for is not one of the person's any more, and it goes to another. */
+export const machineInstead = (gone: string, machine: string): string =>
+  `${theirs(gone)} is not one of your machines any more, so this starts on ${theirs(machine)} instead.`
+
 /** The same of a model chosen last for an app, on this machine or another, that this one does not offer: by its own name, since what it was called is said only where it is offered. */
 export const defaultInstead = (model: string, harness: string, machine: string): string =>
   `${model} is not offered on ${theirs(machine)}, so ${defaultName(harness)} is used instead.`

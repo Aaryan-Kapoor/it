@@ -20,6 +20,7 @@ import { useConvex, useQuery } from 'convex/react'
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api, displayKey, type Id, note, useBackendTakes } from './lib'
 import type { LiveState } from './live'
+import { useKept } from './quietly'
 import { StillFiles } from './still-files'
 
 /**
@@ -100,7 +101,7 @@ export function StillsProvider({ children }: { children: ReactNode }) {
   const grid = useBackendTakes(TAKES.gridStills)
   // The pictures of pages as they were too, where the backend gives them, so that a card keeps the one it has until a newer one is drawn
   const older = useBackendTakes(TAKES.stillsOlder)
-  const said = useQuery(api.pictures.index, takes ? { displayKey: displayKey(), ...(older ? { older } : {}) } : 'skip') as Kept[] | null | undefined
+  const said = useKept(api.pictures.index, takes ? { displayKey: displayKey(), ...(older ? { older } : {}) } : 'skip', true) as Kept[] | null | undefined
   const [files] = useState(
     () => new StillFiles((ids) => convex.query(api.pictures.files, { displayKey: displayKey(), files: ids as Id<'pictureFiles'>[] }), PICTURE.filesAtOnce),
   )

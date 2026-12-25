@@ -2640,10 +2640,12 @@ try {
     (await page.locator('.page-talk-box').count()) === 0 && new URL(page.url()).pathname === `/p/${slug}`,
   )
 
-  // A click made in a page a moment after a click on the site itself is held while the site
-  // tells which of the two the browser means. A tab closed in that while sends it as it goes,
-  // as one the page sent by itself, and does not leave it in the browser until the site is next
-  // opened there. The tab is in a browser of its own, which has no other tab to send it
+  // What a page sends a moment after a click on the site itself is held while the site tells
+  // whose doing it was. Where the person clicked in the page, this browser says so at once. What
+  // the page's script presses by itself waits the whole of that while, and a tab closed in it
+  // sends it as it goes, as one the page sent by itself, and does not leave it in the browser
+  // until the site is next opened there. The tab is in a browser of its own, which has no other
+  // tab to send it
   const closing = began(await launch())
   const givenThere = deadlinesGiven(closing.page)
   await pairAsOwner(closing.page)
@@ -2652,9 +2654,12 @@ try {
   const beforeClosing = new Set((await it(A, ['actions', '--id', slug])).map((x) => x.id))
   await closing.page.locator('.page-title').click()
   const siteClickedAt = Date.now()
-  await closing.page.frameLocator('.mount iframe').locator('#approve').click()
+  await closing.page
+    .frameLocator('.mount iframe')
+    .locator('#approve')
+    .evaluate((button) => button.click())
   // Kept in the browser, still marked as the page's own because it is still being judged, and
-  // the deadline it is to be sent under given to the tab, which holds it until the click goes:
+  // the deadline it is to be sent under given to the tab, which holds it until it goes:
   // then the tab is closed, inside the hold, which ends five seconds after the click on the site
   const keptToGo = async () =>
     givenThere.count() > 0 &&
@@ -2674,7 +2679,7 @@ try {
     250,
   )
   check(
-    'a click held in a page’s first moments reaches its agent as its tab is closed, marked as the page’s own, and does not wait for the site to be opened again',
+    'what a page presses by itself in its first moments is held, reaches its agent as its tab is closed, marked as the page’s own, and does not wait for the site to be opened again',
     Boolean(heldThere) && sentAsItClosed?.sentByThePageItself === true && sentAsItClosed?.data?.plan === PLAN,
     JSON.stringify({ heldThere, arrivedAfterMs: sentAsItClosed ? Date.now() - closedAt : null, sentAsItClosed }),
   )

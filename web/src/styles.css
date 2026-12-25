@@ -1100,6 +1100,13 @@ div.switch {
 .grid-meta-count {
   font-variant-numeric: tabular-nums;
 }
+.grid-meta-old {
+  color: var(--wait);
+}
+/* It is there before it says anything, so that what it says is said aloud, and takes back the gap before it until then */
+.grid-meta-old:empty {
+  margin-left: -12px;
+}
 
 .grid-actions {
   display: flex;
@@ -6884,7 +6891,7 @@ fieldset.media-bar {
 }
 /* And while it is there, that all is well goes unsaid sooner than on a phone, so that the bar keeps to its one row */
 @media (max-width: 640px) {
-  .grid-end:has(.need-others) .grid-meta.online:not(:has(.updated-ask)),
+  .grid-end:has(.need-others) .grid-meta.online:not(:has(.updated-ask), .is-old),
   .grid-end:has(.need-others, .updated-ask) .grid-meta.online .grid-meta-live {
     display: none;
   }
@@ -6906,6 +6913,10 @@ fieldset.media-bar {
   }
   /* A tab with the site of an earlier It is loaded again first, and offers a newer one after that */
   .grid-end:has(.updated-ask) .update-top {
+    display: none;
+  }
+  /* That what is shown may be old, which passes, has the room of what can wait */
+  .grid-end:has(.is-old) :is(.grid-meta-count, .grid-tour-word, .reminders) {
     display: none;
   }
 }
@@ -7251,15 +7262,40 @@ fieldset.media-bar {
     margin-bottom: 0;
   }
   /* A phone has no room for how things stand while all is well, but is told, beside the name,
-     when It cannot be reached, as a desktop is */
+     when It cannot be reached or what is shown may be old, as a desktop is */
   .grid-meta {
     grid-column: 1;
     grid-row: 1;
     justify-self: end;
   }
-  .grid-meta.online:not(:has(.updated-ask)),
+  .grid-meta.online:not(:has(.updated-ask), .is-old),
   .grid-meta.online .grid-meta-live {
     display: none;
+  }
+  /* That what is shown may be old has a row of its own, since beside the name there is room for one word */
+  .grid-meta.is-old {
+    display: contents;
+  }
+  .grid-meta.is-old > :not(.updated-ask) {
+    display: none;
+  }
+  .grid-meta.is-old > .updated-ask {
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: end;
+  }
+  .grid-meta.is-old:not(.online) > .grid-meta-live {
+    display: inline-flex;
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: end;
+    font-size: var(--t-sm);
+  }
+  .grid-meta.is-old > .grid-meta-old {
+    display: block;
+    grid-column: 1 / -1;
+    grid-row: 4;
+    font-size: var(--t-sm);
   }
   .grid-header-spacer {
     display: none;

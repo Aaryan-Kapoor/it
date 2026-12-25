@@ -972,6 +972,14 @@ export const WAKE_MOST = 8
 export const WORKSPACE_ID = /^w[a-z0-9]{16,32}$/
 export const isWorkspaceId = (s: unknown): s is string => typeof s === 'string' && WORKSPACE_ID.test(s)
 /**
+ * The id a start is sent under that starts again one that failed: made of the workspace it follows,
+ * and of what was added to what that was asked, where something was. So it is one start in whichever
+ * browser it is asked for, and however often, and the backend knows by it which start follows which.
+ */
+export const againId = (key: string, added?: string): string => `again-${key}${added ? `-${added}` : ''}`
+/** The workspace that such an id starts again just as it was, with nothing added, or nothing where it is no such id. */
+export const againOf = (id: string): string | null => (id.startsWith('again-') && isWorkspaceId(id.slice(6)) ? id.slice(6) : null)
+/**
  * The name of the action that begins a workspace: the person's prompt, with where and how the
  * agent app is to be started. Only the site's composer records one, by a function nothing in a
  * page can reach, and a page that sends an action of this name is refused, as with `MESSAGE`.

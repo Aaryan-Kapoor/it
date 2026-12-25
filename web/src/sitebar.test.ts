@@ -29,6 +29,7 @@ if (!installed) console.log('  skip  the bar over the site on a phone: Playwrigh
 
 /** What stands in for the backend: it answers each question with what the entry below says, and keeps nothing. */
 const CONVEX = `
+import { useEffect, useState } from 'react'
 const name = (fn) => String(fn && fn[Symbol.for('functionName')])
 const client = {
   connectionState: () => ({ isWebSocketConnected: !new URLSearchParams(location.search).has('offline'), connectionRetries: 0 }),
@@ -40,7 +41,19 @@ const client = {
 }
 export const useConvex = () => client
 export const useConvexAuth = () => ({ isLoading: false, isAuthenticated: true })
-export const useQuery = (fn, args) => (args === 'skip' ? undefined : window.says[name(fn)])
+export const useQuery = (fn, args) => {
+  const [, again] = useState(0)
+  useEffect(() => {
+    const ask = () => again((n) => n + 1)
+    addEventListener('busy', ask)
+    return () => removeEventListener('busy', ask)
+  }, [])
+  const asks = args !== 'skip' && name(fn)
+  useEffect(() => void (asks && (window.asked ??= []).push(asks)), [asks])
+  // Answered once, and then too busy to be, as a backend on a computer at work is
+  if (window.busy && asks === 'workspaces:list') throw new Error('It is too slow to answer')
+  return asks ? window.says[asks] : undefined
+}
 export const useMutation = (fn) => () => client.mutation(fn)
 export const useAction = () => async () => null
 export class ConvexReactClient {}
@@ -90,7 +103,7 @@ createRoot(document.getElementById('root')).render(h(App))
 `
 
 /** The widths looked at: phones, half a window on both sides of where the bar is laid out anew, a tablet held upright, and a small computer's. */
-const WIDTHS = [320, 360, 390, 430, 520, 521, 560, 600, 640, 641, 700, 760, 820, 940, 1000, 1101, 1280]
+const WIDTHS = [320, 360, 390, 430, 520, 521, 560, 600, 640, 641, 700, 760, 820, 940, 1000, 1101, 1280, 1401]
 
 describe.skipIf(!installed)('the bar over the site on a narrow window', () => {
   let browser: Browser
@@ -136,13 +149,21 @@ describe.skipIf(!installed)('the bar over the site on a narrow window', () => {
   })
 
   /** What is in sight in the bar at each width, what of it is cut off by the window, and which two things in it lie over each other. */
-  async function looked(context: BrowserContext, address: string) {
+  async function looked(context: BrowserContext, address: string, old = false) {
     const page = await context.newPage()
     const seen = []
     try {
       await page.goto(origin + address)
       await page.locator('header.bar .bell').waitFor()
       await page.evaluate(() => document.fonts.ready)
+      if (old) {
+        await page.waitForFunction(() => (window as unknown as { asked?: string[] }).asked?.includes('workspaces:list'))
+        await page.evaluate(() => {
+          ;(window as unknown as { busy: boolean }).busy = true
+          dispatchEvent(new Event('busy'))
+        })
+        await page.locator('.grid-meta-old:not(:empty)').waitFor({ state: 'attached', timeout: 25_000 })
+      }
       for (const width of WIDTHS) {
         await page.setViewportSize({ width, height: 800 })
         // The ask for a star measures its room as the window changes, and is drawn by that a moment later
@@ -153,7 +174,7 @@ describe.skipIf(!installed)('the bar over the site on a narrow window', () => {
             const bar = document.querySelector('header.bar') as HTMLElement
             const all = [
               ...bar.querySelectorAll<HTMLElement>(
-                '.mark, nav, .star-ask, .updated-ask, .grid-meta-live, .reminders, .need-others, .update-top, .bell, .grid-tour, .menu > button, .grid-search',
+                '.mark, nav, .star-ask, .updated-ask, .grid-meta-live, .grid-meta-old, .reminders, .need-others, .update-top, .bell, .grid-tour, .menu > button, .grid-search',
               ),
             ]
               .filter((el) => el.checkVisibility({ visibilityProperty: true }) && el.getBoundingClientRect().width > 0)
@@ -182,6 +203,24 @@ describe.skipIf(!installed)('the bar over the site on a narrow window', () => {
     }
     return seen
   }
+
+  test('says that what is shown may be out of date at every width, beside whatever else there is, and cuts nothing off for it and lays nothing over anything else', async () => {
+    const context = await browser.newContext({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 800 } })
+    try {
+      const all = ['/?updated', '/?need=2&out', '/machines?need=12&out', '/settings?need=2&updated']
+      // One at a time: each stands for five seconds before it is said
+      for (const address of all) {
+        for (const at of await looked(context, address, true)) {
+          const where = `${address}, at ${at.width}`
+          expect(at, where).toMatchObject({ cut: [], over: [] })
+          expect(at.has, where).toContain('grid-meta-old')
+          expect(at.says !== null, where).toBe(address.includes('updated'))
+        }
+      }
+    } finally {
+      await context.close()
+    }
+  }, 120_000)
 
   test.each([
     ['a phone or a tablet', true],

@@ -2,7 +2,7 @@
 // another as the launch film draws them, and beside them the sentence that gets a person
 // started, to give to their agent.
 import { ALIVE, listed, TOUR } from '@it/protocol'
-import { useConvex, useMutation, useQuery } from 'convex/react'
+import { useConvex, useMutation } from 'convex/react'
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { PagesHeading } from './brand'
 import { Copyable, Dialog } from './dialog'
@@ -10,6 +10,7 @@ import type { Playing } from './film/play'
 import { Go } from './go'
 import { agentName, api, heardBy, navigate, refusal, SETUP_CONNECTS, useNow } from './lib'
 import { orWaits, say as toast } from './notifications'
+import { useKept } from './quietly'
 import { CODEX_IN_T3, CODEX_TRUST } from './readiness'
 import { appStanding, type MachineRow, type NoApp, noAppSaid } from './start-data'
 import { withCode } from './update'
@@ -167,7 +168,7 @@ export const TOUR_SLOW_MS = 40_000
  * only the sentence to give an agent, as before there was a button.
  */
 export function useTour() {
-  const tour = useQuery(api.tour.get, {}) as Tour | undefined
+  const tour = useKept(api.tour.get, {}, true) as Tour | undefined
   const asking = useMutation(api.tour.ask)
   const ending = useMutation(api.tour.done)
   // Looked at often while this is on screen: whether an agent waits is a matter of seconds
@@ -335,10 +336,10 @@ export const tourWaitsFor = (
 ): boolean => owner && displays !== undefined && !displays.some((d) => d.id !== display?.id && d.paired !== false)
 /** Takes a browser that is at its pages to the tour's first page, as `tourOpening` says, where it is the one the page waits for. */
 export function useTourOpens(pages: TourRow[] | undefined, path: string, display: { id: string; agents: boolean } | null | undefined, owner: boolean): void {
-  const tour = useQuery(api.tour.get, {}) as Tour | undefined
+  const tour = useKept(api.tour.get, {}, true) as Tour | undefined
   const may = owner && path === '/' && tourMayOpenOn(display) && firstOfTour(pages) !== undefined && tour?.doneAt === null
   // The list changes each time a display is heard from: asked for only while there is somewhere to go
-  const waits = tourWaitsFor(owner, display, useQuery(api.displays.list, may ? {} : 'skip') as { id: string; paired?: boolean }[] | undefined)
+  const waits = tourWaitsFor(owner, display, useKept(api.displays.list, may ? {} : 'skip', true) as { id: string; paired?: boolean }[] | undefined)
   useEffect(() => {
     noteTourShown(pages, path, () => localStorage)
     if (!may || !waits) return
@@ -388,7 +389,7 @@ export function TourAsk({ tour, quiet = false }: { tour: ReturnType<typeof useTo
  */
 export function TourDialog({ onClose, owner = false, up = null }: { onClose: () => void; owner?: boolean; up?: string | null }) {
   const tour = useTour()
-  const apps = useApps(owner)
+  const apps = useApps(owner, true)
   if (!up && apps && noAgent(apps, tour))
     return (
       <Dialog title="Connect an agent app first" onClose={onClose}>
@@ -418,10 +419,14 @@ export function TourDialog({ onClose, owner = false, up = null }: { onClose: () 
  * The agent apps on the person's machines, for the owner: those that are connected, those of
  * them on machines currently available, those that were found there and can be connected, as
  * Machines has them (`appStanding`), and what is said where none is connected. Unknown until the
- * backend has said.
+ * backend has said. `without` is for what lies over the whole site, which goes on where the
+ * backend fails to say (`useKept`).
  */
-function useApps(owner: boolean): { connected: string[]; ready: string[]; approval: string[]; more: NoApp; none: NoApp; t3?: boolean } | undefined {
-  const machines = useQuery(api.machines.list, owner ? {} : 'skip') as MachineRow[] | undefined
+function useApps(
+  owner: boolean,
+  without = false,
+): { connected: string[]; ready: string[]; approval: string[]; more: NoApp; none: NoApp; t3?: boolean } | undefined {
+  const machines = useKept(api.machines.list, owner ? {} : 'skip', without) as MachineRow[] | undefined
   const now = useNow()
   if (!owner || !machines) return undefined
   const named = (ids: string[]) => [...new Set(ids)].map((id) => agentName(id) ?? id)

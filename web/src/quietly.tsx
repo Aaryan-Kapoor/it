@@ -1,5 +1,9 @@
-// What stands beside the rest of the site and must never take it down with it.
-import { Component, type ReactNode } from 'react'
+// What must never take the rest of the site down with it: what stands beside it, which is left out
+// while the backend fails to answer for it, and the lists that every view stands on, which stay as
+// they were last answered.
+import { type ConvexReactClient, useQuery } from 'convex/react'
+import { type FunctionArgs, type FunctionReference, type FunctionReturnType, getFunctionName } from 'convex/server'
+import { Component, type ReactNode, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
 import { refusal } from './lib'
 
 /**
@@ -33,5 +37,137 @@ export class Quietly extends Component<{ children: ReactNode; instead?: ReactNod
   override render() {
     if (this.state.error && refusal(this.state.error).code === 'unauthenticated') throw this.state.error
     return this.state.error ? (this.props.instead ?? null) : this.props.children
+  }
+}
+
+/** A question that views keep the last answer to, for as long as one of them is there. */
+interface Question {
+  /** How many ask it now. */
+  asked: number
+  /** The last answer, once there is one. */
+  last?: { said: unknown }
+  /** What it failed with, and since when it has, until it is answered again. */
+  failed?: { why: unknown; since: number }
+  /** Whether nobody asks it for the moment, so that it is asked anew after that: what is still asked keeps the failure it had. */
+  rests: boolean
+  tries: number
+  timer?: ReturnType<typeof setTimeout>
+}
+const questions = new Map<string, Question>()
+const hearers = new Set<() => void>()
+const hear = (fn: () => void) => {
+  hearers.add(fn)
+  return () => void hearers.delete(fn)
+}
+const tell = () => {
+  for (const fn of hearers) fn()
+}
+/** How long a question that failed rests before it is asked again: a few seconds the first time, and longer where that fails too. */
+const RESTS_MS = [5_000, 15_000, 30_000]
+/** How long questions have to have failed for what is shown to be said to be old, as long as It has to be out of reach for that to be said. */
+const OLD_MS = 5_000
+/** What the backend refuses a question with that asking again does not change: it is told to whoever asked, as anywhere. */
+const FOR_GOOD = ['not_found', 'unauthenticated', 'forbidden', 'invalid', 'conflict']
+
+const nameOf = (query: FunctionReference<'query'>, args: unknown): string => `${getFunctionName(query)} ${JSON.stringify(args)}`
+
+/**
+ * What the backend answers to a question, as `useQuery` gives it, for what must stay on the screen
+ * where the backend fails to answer or is too slow to, as on a computer that is busy: the last
+ * answer stays, and the question is asked again a little later. Where there is no answer yet, the
+ * failure is thrown, for whoever stands around the view to say; or, for what can do `without`, it
+ * is as if the answer were still on its way.
+ */
+export function useKept<Q extends FunctionReference<'query'>>(query: Q, args: FunctionArgs<Q> | 'skip', without = false): FunctionReturnType<Q> | undefined {
+  const name = args === 'skip' ? null : nameOf(query, args)
+  const rests = useSyncExternalStore(hear, () => name !== null && questions.get(name)?.rests === true)
+  let said: FunctionReturnType<Q> | undefined
+  let failed: { why: unknown } | null = null
+  try {
+    // biome-ignore lint/correctness/useHookAtTopLevel: it is called on every drawing, and throws only once every hook in it has been
+    said = useQuery(query as FunctionReference<'query'>, rests ? 'skip' : (args as Record<string, unknown> | 'skip'))
+  } catch (why) {
+    if (FOR_GOOD.includes(refusal(why).code)) throw why
+    failed = { why }
+  }
+  useLayoutEffect(() => {
+    if (name === null) return
+    const q = questions.get(name) ?? { asked: 0, rests: false, tries: 0 }
+    questions.set(name, q)
+    q.asked++
+    return () => {
+      if (--q.asked) return
+      clearTimeout(q.timer)
+      questions.delete(name)
+      if (q.failed) tell()
+    }
+  }, [name])
+  useLayoutEffect(() => {
+    const q = name === null || rests ? undefined : questions.get(name)
+    if (!q) return
+    if (failed) {
+      if (q.rests) return
+      q.failed = { why: failed.why, since: q.failed?.since ?? Date.now() }
+      q.rests = true
+      q.timer = setTimeout(
+        () => {
+          q.rests = false
+          tell()
+        },
+        RESTS_MS[Math.min(q.tries++, RESTS_MS.length - 1)],
+      )
+      tell()
+    } else if (said !== undefined) {
+      q.last = { said }
+      q.tries = 0
+      if (!q.failed) return
+      q.failed = undefined
+      tell()
+    }
+  })
+  if (said !== undefined) return said
+  const q = name === null ? undefined : questions.get(name)
+  if (q?.last) return q.last.said as FunctionReturnType<Q>
+  const why = failed ?? q?.failed
+  if (why && !without) throw why.why
+  return undefined
+}
+
+/** Whether a question that is asked with `useKept` has failed and has had no answer yet, so that whoever waits for one goes on without it. */
+export function useUnanswered(query: FunctionReference<'query'>, args: unknown): boolean {
+  const name = nameOf(query, args)
+  return useSyncExternalStore(hear, () => {
+    const q = questions.get(name)
+    return Boolean(q?.failed && !q.last)
+  })
+}
+
+/** Whether what is shown may be old, since the backend has failed for longer than a moment to answer something it stands on. */
+export function useOld(): boolean {
+  const since = useSyncExternalStore(hear, () => [...questions.values()].reduce((s, q) => Math.min(s, q.failed?.since ?? s), Number.POSITIVE_INFINITY))
+  const [old, setOld] = useState(false)
+  useEffect(() => {
+    if (since === Number.POSITIVE_INFINITY) return setOld(false)
+    const t = setTimeout(() => setOld(true), Math.max(0, since + OLD_MS - Date.now()))
+    return () => clearTimeout(t)
+  }, [since])
+  return old
+}
+
+/** Goes on asking for something that nothing draws, but for as long as it rests, so that it is asked anew then. Gives back what stops it. */
+export function keepAsking(convex: ConvexReactClient, query: FunctionReference<'query'>, args: Record<string, unknown>): () => void {
+  const name = nameOf(query, args)
+  let stop: (() => void) | undefined
+  const look = () => {
+    if (questions.get(name)?.rests) {
+      stop?.()
+      stop = undefined
+    } else stop ??= convex.watchQuery(query, args).onUpdate(() => {})
+  }
+  look()
+  const deaf = hear(look)
+  return () => {
+    deaf()
+    stop?.()
   }
 }
