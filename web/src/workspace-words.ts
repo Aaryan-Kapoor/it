@@ -791,27 +791,27 @@ export function allowedFor(role: 'owner' | 'screen' | null): Allowed {
   return { type: owner, stop: owner, answer: owner, rename: owner, archive: owner, send: owner, terminal: owner, retry: owner, pin: owner }
 }
 
-/** One item of the seat's menu. */
+/** One item of the workspace's menu. */
 export type MenuItem = 'all' | 'show' | 'fullscreen' | 'link' | 'terminal' | 'lock' | 'rename' | 'pin' | 'archive' | 'unarchive'
 /**
- * The seat's menu for a screen and a workspace. Stop is never in it: it is always in view beside
- * the agent's state while the agent works. One answer has one place: what is in view beside the
- * menu already is not in it as well.
+ * The menu at the end of a workspace's bar, for a screen and a workspace. Stop is never in it: it is
+ * always in view beside the agent's state while the agent works. One answer has one place: what is
+ * in view in the bar already is not in it as well.
  */
 export function menuFor(
   w: Pick<Workspace, 'face' | 'harness' | 'via' | 'status'> & { archivedAt?: number | null },
   allowed: Allowed,
   /** What this browser and the backend can do: `pin` only where the backend pins (`TAKES.pins`). */
   can: { fullscreen: boolean; lock: boolean; screens: number; pin?: boolean },
-  /** What is in view beside the menu already, which it then does not repeat: the search, and a name that renames when pressed. */
-  inView: { goTo?: boolean; title?: boolean } = {},
+  /** What is in view in the bar already, which it then does not repeat: a name that renames when pressed, and, but on a phone, the buttons that lock, copy the link and go fullscreen. */
+  inView: { title?: boolean; buttons?: boolean } = {},
 ): MenuItem[][] {
-  const top: MenuItem[] = inView.goTo ? [] : ['all']
+  const top: MenuItem[] = ['all']
   if (allowed.send && w.face && can.screens > 0) top.push('show')
-  if (can.fullscreen) top.push('fullscreen')
-  top.push('link')
+  if (can.fullscreen && !inView.buttons) top.push('fullscreen')
+  if (!inView.buttons) top.push('link')
   if (allowed.terminal) top.push('terminal')
-  if (can.lock && w.face) top.push('lock')
+  if (can.lock && w.face && !inView.buttons) top.push('lock')
   const edit: MenuItem[] = []
   if (allowed.rename && !inView.title) edit.push('rename')
   if (allowed.pin && can.pin !== false) edit.push('pin')

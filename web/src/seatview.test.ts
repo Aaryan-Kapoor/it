@@ -6,10 +6,9 @@
 // typed since.
 import { SANDBOX, TAKES, type WorkspaceFacts } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
-import { act, createElement, type FunctionComponent, useState } from 'react'
+import { act, createElement, Fragment, type FunctionComponent, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import type { SeatProps } from './workspace-seat'
 
 /** What the site asked of the backend for a call: the showings it asked for, by the call's id. */
 const shown: string[] = []
@@ -87,8 +86,9 @@ let root: Root
 let host: HTMLElement
 const stopped: number[] = []
 let send: (text: string, files: File[]) => Promise<boolean> = async () => true
-async function seat(over: Record<string, unknown> = {}, as?: (seat: FunctionComponent<SeatProps>) => FunctionComponent<SeatProps>) {
-  const { Seat } = await import('./workspace-seat')
+/** The seat, and beside it the menu of the workspace's bar and, with `named`, the name in that bar, as the view holds them. */
+async function seat({ menuOpen = false, menu: ofMenu, named, ...over }: Record<string, unknown> = {}) {
+  const { Seat, SeatMenu } = await import('./workspace-seat')
   const { allowedFor } = await import('./workspace-words')
   const props = {
     w: W,
@@ -108,35 +108,39 @@ async function seat(over: Record<string, unknown> = {}, as?: (seat: FunctionComp
     retrying: false,
     seenCall: null,
     onPutAway: () => {},
-    menu: {
-      w: W,
-      allowed: allowedFor('owner'),
-      open: over.menuOpen === true,
-      onOpen: () => {},
-      onRename: () => {},
-      onRenameAsked: () => {},
-      onArchive: () => {},
-      onUnarchive: () => {},
-      onPin: () => {},
-      faceId: null,
-      display: null,
-      system: null,
-      conversation: null,
-    },
-    notices: null,
-    alert: null,
-    pageId: null,
-    pageTitle: 'Q4 numbers',
-    user: 'user-1',
     placement: { placed: false, style: {} },
     settling: false,
     appearing: false,
-    renaming: false,
-    setRenaming: () => {},
     now: NOW,
     ...over,
   }
-  await act(async () => root.render(createElement(as ? as(Seat) : Seat, props as never)))
+  const menu = {
+    w: props.w,
+    allowed: allowedFor('owner'),
+    open: menuOpen === true,
+    onOpen: () => {},
+    onRename: () => {},
+    onRenameAsked: () => {},
+    onArchive: () => {},
+    onUnarchive: () => {},
+    onPin: () => {},
+    faceId: null,
+    display: null,
+    system: null,
+    conversation: null,
+    ...(ofMenu as object),
+  }
+  await act(async () =>
+    root.render(
+      createElement(
+        Fragment,
+        null,
+        createElement(Seat, props as never),
+        createElement(SeatMenu, menu as never),
+        named ? createElement(named as FunctionComponent<typeof menu>, menu) : null,
+      ),
+    ),
+  )
 }
 const box = () => host.querySelector('textarea') as HTMLTextAreaElement
 async function type(text: string, into: HTMLTextAreaElement | HTMLInputElement = box()) {
@@ -434,33 +438,27 @@ describe('a call its agent made, in the seat', () => {
   })
 })
 
-describe('renaming the workspace from its seat', () => {
+describe('renaming the workspace from its bar', () => {
   const renamed: string[] = []
   const sent: string[] = []
-  /** The seat as the view holds it: Rename in its menu opens it and asks for the name at once. */
-  let Held: FunctionComponent<SeatProps> | null = null
-  const held = (Seat: FunctionComponent<SeatProps>) =>
-    (Held ??= (props: SeatProps) => {
-      const [renaming, setRenaming] = useState(true)
-      return createElement(Seat, { ...props, renaming, setRenaming })
-    })
+  /** The name as the view holds it: Rename in its menu asks for it at once. */
+  let Named: FunctionComponent<never> | null = null
   const field = () => host.querySelector('input.ws-rename') as HTMLInputElement | null
   const name = () => host.querySelector('.ws-title-btn') as HTMLButtonElement | null
   async function opened(over: Record<string, unknown> = {}) {
-    const { allowedFor } = await import('./workspace-words')
+    const { Title } = await import('./workspace-seat')
+    Named ??= (({ w, allowed, onRename }: { w: never; allowed: never; onRename: (t: string) => void }) => {
+      const [renaming, setRenaming] = useState(true)
+      return createElement(Title, { w, allowed, renaming, setRenaming, onRename })
+    }) as never
     const w = { ...W, call: null, waitsOn: null, ...(over.w as object) }
-    await seat(
-      {
-        open: true,
-        line: { kind: 'idle', text: 'Done' },
-        w,
-        menu: { w, allowed: allowedFor('owner'), open: false, onOpen: () => {}, onRename: (t: string) => void renamed.push(t) },
-      },
-      held,
-    )
+    const props = { open: true, line: { kind: 'idle', text: 'Done' }, w, menu: { onRename: (t: string) => void renamed.push(t) } }
+    // The seat is open already as the name is asked for in the bar, and its box had the keyboard
+    if (!host.querySelector('.ws-seat')) await seat(props)
+    await seat({ ...props, named: Named })
   }
   beforeEach(() => {
-    Held = null
+    Named = null
     renamed.length = 0
     sent.length = 0
     send = async (t) => {
@@ -469,7 +467,7 @@ describe('renaming the workspace from its seat', () => {
     }
   })
 
-  test('the seat opened by Rename gives the keyboard to the name, which Enter keeps, and nothing goes to the agent', async () => {
+  test('the name asked for by Rename has the keyboard, and Enter keeps it, and nothing goes to the agent', async () => {
     await opened()
     expect(document.activeElement).toBe(field())
     expect(field()!.value).toBe('Q4 numbers')
@@ -785,13 +783,12 @@ describe('on a phone', () => {
     expect(rest().getAttribute('aria-label')).toBe('Open the conversation with Claude Code')
     expect(rest().getAttribute('data-s')).toBe('working')
     expect(said()).toBe('Reading the files')
-    // Stop and the way to Pages are in the seat it opens, and not over the page
-    expect(host.querySelector('.ws-stopx, .ws-cap-home')).toBeNull()
+    // Stop is in the seat it opens, and not over the page
+    expect(host.querySelector('.ws-stopx')).toBeNull()
     await act(async () => rest().click())
     expect(opened).toEqual([true])
     await seat({ ...idle, open: true, working: true, line: { kind: 'working', text: 'Reading the files' } })
     expect(host.querySelector('.ws-seat--open .ws-stopb')).not.toBeNull()
-    expect(host.querySelector('.ws-seat--open .ws-p-home')).not.toBeNull()
   })
 
   test('a page that says where the seat goes has it there, as on a computer', async () => {

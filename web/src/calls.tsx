@@ -412,18 +412,12 @@ export function useOthersNeed(mine: (c: OpenCall) => boolean): ReturnType<typeof
  * to the first of them. `mine` picks the calls of the page that is open. On a phone it is the
  * dot and the number.
  */
-export function OthersNeed({ mine, className }: { mine: (c: OpenCall) => boolean; className?: string }) {
+export function OthersNeed({ mine }: { mine: (c: OpenCall) => boolean }) {
   const others = useOthersNeed(mine)
   if (!others) return null
   const [n, ...words] = others.said.split(' ')
   return (
-    <button
-      type="button"
-      className={`need-others${className ? ` ${className}` : ''}`}
-      title={others.said}
-      aria-label={others.said}
-      onClick={() => navigate(hrefOf(others.first))}
-    >
+    <button type="button" className="need-others" title={others.said} aria-label={others.said} onClick={() => navigate(hrefOf(others.first))}>
       <i aria-hidden="true" />
       <b>{n}</b>
       <span>{words.join(' ')}</span>
