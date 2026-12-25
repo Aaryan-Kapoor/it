@@ -2328,11 +2328,14 @@ async function pages({ B, one, page, stranger }) {
     // the site itself or the moment after fullscreen ends, which the browser could be reporting instead
     const pastTheSitesClick = () => sleep(5500)
     const pastTheEnd = () => sleep(1500)
+    const pastTheSecondPress = () => sleep(1000)
     const fullscreenButton = page.locator('.page-nav button[aria-label="Fullscreen"]')
     check('a page’s bar has a fullscreen button beside its other controls', (await fullscreenButton.count()) === 1 && (await fullscreenButton.isVisible()))
     await fullscreenButton.click()
     const byTheBar = (await until(async () => (await fullscreenIs()) === 'site', 5000)) && (await barOnTop()) && (await until(pageSaysFullscreen, 5000))
     check('the button makes the whole site fullscreen, with the bar still on top of the page, and the page is told', byTheBar, String(await fullscreenIs()))
+    // The second of two presses there within a moment is taken for one with the first (web/src/press.ts)
+    await pastTheSecondPress()
     await page.locator('.page-nav button[aria-label="Leave fullscreen"]').click()
     check(
       'and pressed again it leaves fullscreen, and the page is told',
@@ -2467,6 +2470,7 @@ async function pages({ B, one, page, stranger }) {
     })
     await page.locator('.page-nav button[aria-label="Fullscreen"]').click()
     await until(async () => (await fullscreenIs()) === 'site', 5000)
+    await pastTheSecondPress()
     await page.locator('.page-nav button[aria-label="Leave fullscreen"]').click()
     await sleep(2000)
     const cameBack = await inShown(() => window.cameBack)

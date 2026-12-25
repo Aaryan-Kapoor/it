@@ -4,7 +4,7 @@ import { act, createElement, useRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { navigate } from './lib'
-import { closeMenus, useAway, useMenu } from './menu'
+import { closeMenus, Menu, useAway, useMenu } from './menu'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -202,4 +202,30 @@ test('it closes as the page’s frame takes the keyboard in a browser that says 
   host.querySelector('iframe')!.focus()
   await drawn()
   expect(went).toBe(1)
+})
+
+test('a menu at a point closes as the window gets another width, as a phone that is turned does, and stays in the window as its height alone changes', async () => {
+  let open = true
+  const { innerWidth: wide, innerHeight: high } = window
+  const sized = async (width: number, height: number) => {
+    Object.assign(window, { innerWidth: width, innerHeight: height })
+    await act(async () => void window.dispatchEvent(new Event('resize')))
+  }
+  try {
+    Object.assign(window, { innerWidth: 390, innerHeight: 844 })
+    const close = () => {
+      open = false
+    }
+    await act(async () =>
+      root.render(createElement(Menu, { at: { x: 20, y: 700 }, rows: [{ label: 'Pin', run: () => {} }], label: 'A card', opener: () => null, onClose: close })),
+    )
+    const top = () => (menu() as HTMLElement).style.top
+    expect(top()).toBe('700px')
+    await sized(390, 500)
+    expect([open, top()]).toEqual([true, '492px'])
+    await sized(844, 390)
+    expect(open).toBe(false)
+  } finally {
+    Object.assign(window, { innerWidth: wide, innerHeight: high })
+  }
 })

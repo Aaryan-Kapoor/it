@@ -4051,6 +4051,11 @@ iframe.page-frame.is-loaded {
 .toast[data-link="true"] {
   cursor: pointer;
 }
+/* The site's cover over a frame that has just come under a pointer that pressed there, or lay under a call that has just gone (press.ts), above whatever is open */
+.press-cover {
+  position: fixed;
+  z-index: 3000;
+}
 /* The site's own cover over a notification that has only just come or moved, which takes a press until it has stayed where it is for a moment */
 .note-shield {
   position: absolute;

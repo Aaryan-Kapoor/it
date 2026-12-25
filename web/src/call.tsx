@@ -59,6 +59,7 @@ import { say, sayWithWords } from './notifications'
 import { onWay, useOnWay } from './onway'
 import { thisSession } from './outbox'
 import { onUsed, usedSince } from './presence'
+import { coverWhereItWas } from './press'
 import { theirs } from './theirs'
 
 export type Call = AttentionCall
@@ -861,6 +862,11 @@ export function CallCard({
   const [tall, setTall] = useState(0)
   const box = useRef<HTMLElement>(null)
   useGoesOn(box, next)
+  // Answered in its small page, it goes from under the finger that answered it
+  useLayoutEffect(() => {
+    const el = box.current
+    return () => coverWhereItWas(el)
+  }, [])
   // Another call in this one's place is a new one, not yet answered
   // biome-ignore lint/correctness/useExhaustiveDependencies: the call's id is what it is reset for
   useEffect(() => setAnswered(false), [call.id])

@@ -182,16 +182,25 @@ export function Menu({
 }) {
   const box = useRef<HTMLDivElement>(null)
   const choice = rows.some((r) => r.chosen !== undefined)
-  // Kept inside the window, measured before it is drawn
+  const shut = useMenu(box, true, onClose, opener)
+  // Kept inside the window, measured before it is drawn, and again as the window's height changes, as
+  // it does where a keyboard goes as the menu opens. Another width lays what is under it out anew, as
+  // turning a phone does: it closes, as on a scroll
   useLayoutEffect(() => {
     const m = box.current
     if (!m) return
-    const w = m.offsetWidth
-    const h = m.offsetHeight
-    m.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, at.right ? at.x - w : at.x))}px`
-    m.style.top = `${Math.max(8, Math.min(innerHeight - h - 8, at.y))}px`
-  }, [at])
-  const shut = useMenu(box, true, onClose, opener)
+    const place = () => {
+      const w = m.offsetWidth
+      const h = m.offsetHeight
+      m.style.left = `${Math.max(8, Math.min(innerWidth - w - 8, at.right ? at.x - w : at.x))}px`
+      m.style.top = `${Math.max(8, Math.min(innerHeight - h - 8, at.y))}px`
+    }
+    place()
+    const wide = innerWidth
+    const resized = () => (innerWidth === wide ? place() : shut())
+    window.addEventListener('resize', resized)
+    return () => window.removeEventListener('resize', resized)
+  }, [at, shut])
   useEffect(() => {
     window.addEventListener('blur', shut)
     let byHand = Number.NEGATIVE_INFINITY

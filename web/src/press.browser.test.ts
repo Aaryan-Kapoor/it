@@ -1,0 +1,308 @@
+// @vitest-environment node
+// What becomes of the second of two presses, in Chromium and in Firefox themselves: what lies under a
+// pointer, in which order a press is told and what a frame keeps to itself are the browser's own,
+// which no stand-in for one does. The site's module is loaded here as it is written, in a document
+// that stands in for the site.
+import { existsSync } from 'node:fs'
+import http from 'node:http'
+import type { AddressInfo } from 'node:net'
+import { fileURLToPath } from 'node:url'
+import { type Browser, type BrowserType, chromium, firefox, type Page } from 'playwright'
+import { build } from 'vite'
+import { afterAll, beforeAll, describe, expect, onTestFinished, test } from 'vitest'
+
+/** For how long what comes up under a press takes none, as `CALL_STILL_MS` in call.tsx says, which cannot be imported where there is no window. */
+const CALL_STILL_MS = 600
+
+/** Whether Playwright has this browser on the machine, and can run it here. */
+const here = (type: BrowserType): boolean => {
+  if ('Bun' in globalThis) return false
+  try {
+    return existsSync(type.executablePath())
+  } catch {
+    return false
+  }
+}
+const BROWSERS = [
+  ['Chromium', chromium],
+  ['Firefox', firefox],
+] as const
+for (const [name, type] of BROWSERS) {
+  const why = 'Bun' in globalThis ? 'Playwright, which runs the browser, does not run under Bun' : `Playwright has no ${name} installed on this machine`
+  if (!here(type)) console.log(`  skip  what becomes of the second of two presses in ${name}: ${why}`)
+}
+
+const SITE = `<!doctype html><html><head><style>
+  body { margin: 0 }
+  .press-cover { position: fixed; z-index: 3000 }
+  #view > *, #over > * { position: absolute; box-sizing: border-box }
+  .ask { left: 100px; top: 300px; width: 200px; height: 44px }
+  .beside { left: 304px; top: 300px; width: 60px; height: 44px }
+  .far { left: 100px; top: 200px; width: 200px; height: 44px }
+  .ground { inset: 0 }
+</style></head><body><div id="view"></div><div id="over"></div><script src="/press.js"></script><script>
+  window.got = []
+  itsPress.guardPresses()
+  document.addEventListener('click', (e) => e.target.closest('button') && got.push(e.target.textContent))
+  /** Draws what is given in the view or over it. */
+  window.draw = (where, html) => { document.getElementById(where).innerHTML = html }
+  /** Has the press of a button draw something, at once or later. */
+  window.does = (words, then) => addEventListener('click', (e) => e.target.textContent === words && then())
+</script></body></html>`
+/** A page that an agent wrote, all of it one button, which says that it was pressed. */
+const PAGE = `<!doctype html><body style="margin: 0"><button style="width: 100vw; height: 100vh" onclick="parent.postMessage('pressed', '*')">Send</button>`
+
+interface Site {
+  got: string[]
+  draw(where: 'view' | 'over', html: string): void
+  does(words: string, then: () => void): void
+}
+
+describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
+  let browser: Browser
+  let server: http.Server
+  let origin: string
+  beforeAll(async () => {
+    if (!here(type)) return
+    const built = await build({
+      configFile: false,
+      logLevel: 'silent',
+      plugins: [
+        {
+          name: 'a-moment',
+          enforce: 'pre',
+          resolveId: (id) => (id === './call' ? '\0call' : null),
+          load: (id) => (id === '\0call' ? `export const CALL_STILL_MS = ${CALL_STILL_MS}` : null),
+        },
+      ],
+      build: {
+        write: false,
+        minify: false,
+        lib: { entry: fileURLToPath(new URL('./press.ts', import.meta.url)), formats: ['iife'], name: 'itsPress', fileName: 'press' },
+      },
+    })
+    const output = Array.isArray(built) ? built[0] : built
+    if (!output || !('output' in output)) throw new Error('The site’s guard of presses was not built.')
+    const script = output.output[0].code
+    server = http.createServer((req, res) => {
+      if (req.url === '/press.js') return res.writeHead(200, { 'content-type': 'text/javascript' }).end(script)
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(req.url === '/page' ? PAGE : SITE)
+    })
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+    origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
+    browser = await type.launch({ timeout: 0 })
+  }, 300_000)
+  // The browser is closed first, and then every connection it left open to the server is ended,
+  // since a server that is closed waits for those
+  afterAll(async () => {
+    try {
+      await browser?.close()
+    } finally {
+      if (server) {
+        server.closeAllConnections()
+        await new Promise<void>((resolve) => server.close(() => resolve()))
+      }
+    }
+  }, 120_000)
+
+  /** The site, with a button to press in it, by a finger or with a mouse. */
+  async function come(
+    finger = false,
+  ): Promise<{ tab: Page; press: (x?: number, y?: number) => Promise<void>; got: () => Promise<string[]>; run: (act: (site: Site) => void) => Promise<void> }> {
+    const context = await browser.newContext({ hasTouch: finger, viewport: { width: 390, height: 600 } })
+    onTestFinished(() => context.close())
+    const tab = await context.newPage()
+    await tab.goto(origin)
+    const run = (act: (site: Site) => void) => tab.evaluate(`(${act})(window)`) as Promise<void>
+    await run((site) => site.draw('view', '<button class="ask">Forget</button>'))
+    return {
+      tab,
+      run,
+      press: (x = 200, y = 322) => (finger ? tab.touchscreen.tap(x, y) : tab.mouse.click(x, y)),
+      got: () => tab.evaluate(() => (window as unknown as Site).got),
+    }
+  }
+
+  for (const finger of [false, true])
+    test.skipIf(!here(type))(
+      `does not answer a question that the first has just brought up under it, ${finger ? 'by a finger' : 'with a mouse'}, and answers it once it has been there for a moment`,
+      async () => {
+        const pressed = async (apart: number) => {
+          const { tab, press, got, run } = await come(finger)
+          await run((site) => site.does('Forget', () => site.draw('over', '<div class="ground"></div><button class="ask">Yes, forget it</button>')))
+          await press()
+          await tab.waitForTimeout(apart)
+          await press()
+          expect(await got()).toEqual(['Forget'])
+          await tab.waitForTimeout(CALL_STILL_MS + 150)
+          await press()
+          expect(await got()).toEqual(['Forget', 'Yes, forget it'])
+        }
+        await Promise.all([100, 200, 300, 500].map(pressed))
+      },
+      60_000,
+    )
+
+  test.skipIf(!here(type))(
+    'falls neither on what lay under a box that has just closed, nor on the ground of a sheet that has just opened',
+    async () => {
+      const { tab, press, got, run } = await come(true)
+      await run((site) => {
+        // Part of it was in sight beside the box
+        site.draw('view', '<button class="ask">Put away</button>')
+        site.draw('over', '<button class="ask" style="width: 120px">Close</button>')
+        site.does('Close', () => site.draw('over', ''))
+      })
+      await press()
+      await tab.waitForTimeout(150)
+      await press(203, 325)
+      expect(await got()).toEqual(['Close'])
+      await tab.waitForTimeout(CALL_STILL_MS + 150)
+      await run((site) => site.does('Put away', () => site.draw('over', '<div class="ground"></div>')))
+      await press()
+      await tab.waitForTimeout(150)
+      await press()
+      expect(await got()).toEqual(['Close', 'Put away'])
+    },
+    60_000,
+  )
+
+  test.skipIf(!here(type))(
+    'goes no further where the first led to another view, whose bar has the same button in the same place, and none does that came late or is on its way still',
+    async () => {
+      const { tab, press, got, run } = await come(true)
+      await run((site) => site.does('Forget', () => history.pushState(null, '', '/another')))
+      await press()
+      await tab.waitForTimeout(200)
+      await press()
+      expect(await got()).toEqual(['Forget'])
+      await tab.waitForTimeout(CALL_STILL_MS + 150)
+      // Late: It answered a moment after the press, and the second falls longer after that press than what comes at once is kept from it
+      await run((site) => {
+        site.draw('view', '<button class="ask">Try again</button>')
+        site.does('Try again', () => setTimeout(() => site.draw('over', '<button class="ask">Stop</button>'), 400))
+      })
+      await press()
+      await tab.waitForTimeout(CALL_STILL_MS + 150)
+      await press()
+      expect(await got()).toEqual(['Forget', 'Try again'])
+    },
+    60_000,
+  )
+
+  test.skipIf(!here(type))(
+    'never reaches a page that the first has just brought up, whose frame keeps its presses to itself',
+    async () => {
+      const { tab, press, got, run } = await come()
+      await run((site) => {
+        site.does('Forget', () => site.draw('view', '<iframe class="ground" src="/page" style="width: 100%; height: 100%; border: 0"></iframe>'))
+        addEventListener('message', () => site.got.push('the page'))
+      })
+      await press()
+      await tab.frameLocator('iframe').locator('button').waitFor()
+      await press()
+      await tab.waitForTimeout(100)
+      expect(await got()).toEqual(['Forget'])
+      await tab.waitForTimeout(CALL_STILL_MS + 150)
+      expect(await tab.locator('.press-cover').count()).toBe(0)
+      await press()
+      await tab.waitForFunction(() => (window as unknown as Site).got.length === 2)
+      expect(await got()).toEqual(['Forget', 'the page'])
+    },
+    60_000,
+  )
+
+  test.skipIf(!here(type))(
+    'never reaches the page that lay under a call which goes as it is answered in its own frame, and the page is free at once where the whole view goes',
+    async () => {
+      const { tab, press, got, run } = await come()
+      const frame = '<iframe class="ground" src="/page" style="width: 100%; height: 100%; border: 0"></iframe>'
+      await run((site) => addEventListener('message', () => site.got.push('the page')))
+      for (const view of [false, true]) {
+        await tab.evaluate((frame) => {
+          const site = window as unknown as Site & { itsPress: { coverWhereItWas(el: Element | null): void } }
+          site.got.length = 0
+          site.draw('view', `${frame}<div class="holder"><section class="ask" style="position: absolute">Which week?</section></div>`)
+        }, frame)
+        await tab.frameLocator('iframe').locator('button').waitFor()
+        await tab.waitForTimeout(200)
+        await tab.evaluate((view) => {
+          const site = window as unknown as { itsPress: { coverWhereItWas(el: Element | null): void } }
+          const call = document.querySelector('.ask')!
+          site.itsPress.coverWhereItWas(call)
+          ;(view ? call.parentElement! : call).remove()
+        }, view)
+        await tab.waitForTimeout(100)
+        await press()
+        await tab.waitForTimeout(100)
+        expect(await got()).toEqual(view ? ['the page'] : [])
+        await tab.waitForTimeout(CALL_STILL_MS)
+        expect(await tab.locator('.press-cover').count()).toBe(0)
+      }
+    },
+    60_000,
+  )
+
+  test.skipIf(!here(type))(
+    'is no more a choice in what comes up while the first is still held down, as a menu does under a finger that rests, and a field is ticked by its words however long they are held',
+    async () => {
+      const { tab, press, got, run } = await come()
+      await run((site) => addEventListener('pointerdown', () => setTimeout(() => site.draw('over', '<button class="ask">Pin</button>'), 100), { once: true }))
+      await tab.mouse.move(200, 322)
+      await tab.mouse.down()
+      await tab.waitForTimeout(300)
+      await tab.mouse.up()
+      // With a mouse the click is on what holds both. A finger's is on what lies there as it lifts, as the browsers say it differently
+      await tab.evaluate(() =>
+        document
+          .querySelector('#over .ask')!
+          .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: 200, clientY: 322 })),
+      )
+      expect(await got()).toEqual([])
+      await tab.waitForTimeout(CALL_STILL_MS + 150)
+      await press()
+      expect(await got()).toEqual(['Pin'])
+      await run((site) => {
+        site.draw('over', '')
+        site.draw('view', '<label class="ask" for="far">Open to agents</label><input type="checkbox" id="far" style="left: 10px; top: 10px" />')
+      })
+      await tab.waitForTimeout(CALL_STILL_MS + 150)
+      await tab.mouse.down()
+      await tab.waitForTimeout(700)
+      await tab.mouse.up()
+      expect(await tab.locator('#far').isChecked()).toBe(true)
+    },
+    60_000,
+  )
+
+  test.skipIf(!here(type))(
+    'is taken at once where it holds nobody up: on what was there all along, further off, or with the keys',
+    async () => {
+      const { tab, press, got, run } = await come()
+      // The same button, as fast as it is pressed, and the one beside it
+      await run((site) => site.draw('view', '<button class="ask">Next</button><button class="beside">Later</button>'))
+      for (let n = 0; n < 4; n++) await press()
+      await press(298, 322)
+      await press(308, 322)
+      // Beside a button by a hair, and then on it
+      await press(334, 296)
+      await press(334, 306)
+      expect(await got()).toEqual(['Next', 'Next', 'Next', 'Next', 'Next', 'Later', 'Later'])
+      // A row of a menu that the pointer goes to, a key on what has just come under the pointer, and a script, as what reads the screen aloud presses with
+      await run((site) => {
+        site.got.length = 0
+        site.does('Next', () => {
+          site.draw('over', '<button class="ask">Delete</button><button class="far">Rename</button>')
+          document.querySelector<HTMLElement>('#over .ask')!.focus()
+        })
+      })
+      await press()
+      await press(200, 222)
+      await press()
+      await tab.keyboard.press('Enter')
+      await run(() => document.querySelector<HTMLElement>('#over .far')!.click())
+      expect(await got()).toEqual(['Next', 'Rename', 'Delete', 'Delete', 'Rename'])
+    },
+    60_000,
+  )
+})

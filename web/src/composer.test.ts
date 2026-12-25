@@ -2144,28 +2144,6 @@ describe('on a phone', () => {
     expect(location.pathname).toBe('/machines')
   })
 
-  test('opened by a finger, it takes no press while it grows up from under it, so that a second tap chooses nothing', async () => {
-    vi.stubGlobal('matchMedia', (q: string) => ({ matches: /720px|pointer: coarse/.test(q), addEventListener() {}, removeEventListener() {} }))
-    await shown()
-    await open()
-    const cover = () => composer()!.querySelector('.note-shield')
-    expect(cover()).not.toBeNull()
-    // The words have the keyboard meanwhile, and keep it
-    expect(document.activeElement).toBe(area())
-    const press = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
-    await act(async () => void cover()!.dispatchEvent(press))
-    expect(press.defaultPrevented).toBe(true)
-    await act(() => new Promise<void>((r) => setTimeout(r, 650)))
-    expect(cover()).toBeNull()
-    act(() => root.unmount())
-    host.remove()
-    // With a pointer, or the keys, there is nothing under a finger to keep from
-    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
-    await shown()
-    await open()
-    expect(cover()).toBeNull()
-  })
-
   test('a sheet whose field is typed in takes the whole height, and the window’s change of size closes nothing', async () => {
     await shown()
     await open()

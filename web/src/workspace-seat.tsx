@@ -1454,39 +1454,45 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
     if (!open) setSub(null)
   }, [open])
   // It opens the way the seat's look lays it, or the other way where the window has room for it
-  // only there (`menuFit`), and is laid again as what is in it changes
+  // only there (`menuFit`), and is laid again as what is in it changes, or the window its size
   // biome-ignore lint/correctness/useExhaustiveDependencies: laid again as what is in it changes
   useLayoutEffect(() => {
-    const b = box.current
-    const from = b?.offsetParent ?? b?.parentElement
-    if (!open || !b || !from) return
-    Object.assign(b.style, { top: '', bottom: '', maxHeight: '', overflowY: '', translate: '' })
-    b.removeAttribute('data-scrolls')
-    if (!b.offsetWidth) return
-    // Measured by its own size, which the way it pops in does not change
-    const r = b.getBoundingClientRect()
-    const left = (r.left + r.right - b.offsetWidth) / 2
-    const fit = menuFit({ top: r.top, left, width: b.offsetWidth, height: b.offsetHeight }, from.getBoundingClientRect(), {
-      width: window.innerWidth,
-      height: window.innerHeight,
-    })
-    if (fit.flip === 'down') Object.assign(b.style, { top: `calc(100% + ${MENU_GAP}px)`, bottom: 'auto' })
-    if (fit.flip === 'up') Object.assign(b.style, { top: 'auto', bottom: `calc(100% + ${MENU_GAP}px)` })
-    // One that scrolls holds its list of screens within it, which beside it would be cut off
-    if (fit.most !== null) {
-      Object.assign(b.style, { maxHeight: `${fit.most}px`, overflowY: 'auto' })
-      b.setAttribute('data-scrolls', '')
+    if (!open) return
+    const lay = () => {
+      const b = box.current
+      const from = b?.offsetParent ?? b?.parentElement
+      if (!b || !from) return
+      Object.assign(b.style, { top: '', bottom: '', maxHeight: '', overflowY: '', translate: '' })
+      b.removeAttribute('data-scrolls')
+      if (!b.offsetWidth) return
+      // Measured by its own size, which the way it pops in does not change
+      const r = b.getBoundingClientRect()
+      const left = (r.left + r.right - b.offsetWidth) / 2
+      const fit = menuFit({ top: r.top, left, width: b.offsetWidth, height: b.offsetHeight }, from.getBoundingClientRect(), {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      })
+      if (fit.flip === 'down') Object.assign(b.style, { top: `calc(100% + ${MENU_GAP}px)`, bottom: 'auto' })
+      if (fit.flip === 'up') Object.assign(b.style, { top: 'auto', bottom: `calc(100% + ${MENU_GAP}px)` })
+      // One that scrolls holds its list of screens within it, which beside it would be cut off
+      if (fit.most !== null) {
+        Object.assign(b.style, { maxHeight: `${fit.most}px`, overflowY: 'auto' })
+        b.setAttribute('data-scrolls', '')
+      }
+      if (fit.dx) b.style.translate = `${fit.dx}px 0`
+      // The list of screens beside it grows up from its foot: where that would take it past the
+      // window's top, it hangs down from the menu's top instead, and scrolls where it is longer
+      const list = b.querySelector<HTMLElement>('.ws-sub-screens')
+      if (!list || getComputedStyle(list).position !== 'absolute') return
+      Object.assign(list.style, { top: '', bottom: '', maxHeight: '', overflowY: '' })
+      if (list.getBoundingClientRect().top >= MENU_GAP) return
+      Object.assign(list.style, { top: '0', bottom: 'auto' })
+      const at = list.getBoundingClientRect()
+      if (at.bottom > window.innerHeight - MENU_GAP) Object.assign(list.style, { maxHeight: `${window.innerHeight - MENU_GAP - at.top}px`, overflowY: 'auto' })
     }
-    if (fit.dx) b.style.translate = `${fit.dx}px 0`
-    // The list of screens beside it grows up from its foot: where that would take it past the
-    // window's top, it hangs down from the menu's top instead, and scrolls where it is longer
-    const list = b.querySelector<HTMLElement>('.ws-sub-screens')
-    if (!list || getComputedStyle(list).position !== 'absolute') return
-    Object.assign(list.style, { top: '', bottom: '', maxHeight: '', overflowY: '' })
-    if (list.getBoundingClientRect().top >= MENU_GAP) return
-    Object.assign(list.style, { top: '0', bottom: 'auto' })
-    const at = list.getBoundingClientRect()
-    if (at.bottom > window.innerHeight - MENU_GAP) Object.assign(list.style, { maxHeight: `${window.innerHeight - MENU_GAP - at.top}px`, overflowY: 'auto' })
+    lay()
+    window.addEventListener('resize', lay)
+    return () => window.removeEventListener('resize', lay)
   }, [open, sub, screens])
   if (!m.open) return null
   const others = (screens ?? []).filter((d) => d.paired && !d.here)

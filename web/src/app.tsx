@@ -82,6 +82,7 @@ import { type Card, dropGoneDrafts, Grid, nearFull, PagesKept, PageView, sayBrou
 import { hasPending, watchPending } from './pending'
 import { useFits } from './pop'
 import { backendClock, lastWord, startReports } from './presence'
+import { guardPresses } from './press'
 import { dropPushHere, mendPush, turnOffPush } from './push'
 import { keepAsking, useKept, useOld, useUnanswered } from './quietly'
 import { ReloadNotice } from './reload'
@@ -655,6 +656,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useUsedSender(convex, display?.counting)
   useEffect(offerThrough, [])
   useEffect(keepKeyboardEdge, [])
+  useEffect(guardPresses, [])
   useEffect(guardTyping, [])
   useEffect(scrollByKeys, [])
   const pages = useKept(api.artifacts.list, {}, !onPages)
