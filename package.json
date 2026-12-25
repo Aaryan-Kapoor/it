@@ -9,7 +9,7 @@
   ],
   "scripts": {
     "generate": "node packages/runtime/build.mjs && npm run -s build -w web && node packages/cli/build.mjs",
-    "typecheck": "node node_modules/typescript-7/bin/tsc -b packages/protocol packages/runtime packages/cli packages/content && node node_modules/typescript-7/bin/tsc -p convex --noEmit && node node_modules/typescript-7/bin/tsc -p web --noEmit",
+    "typecheck": "node scripts/typecheck.mjs",
     "test": "vitest run",
     "test:hermes": "cd addons/hermes && python3 -m unittest discover -p \"test_*.py\"",
     "check": "biome check .",
