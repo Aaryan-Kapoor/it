@@ -26,6 +26,10 @@
 //    with `[action <id>]` for that click. (That is how It hands a click to a Codex conversation
 //    in which a hook of its own has run: the mark goes through Codex's queue, and the hook gives
 //    the agent the rest.) It answers with `it patch`, and the page's state shows it.
+//    Then the page is clicked in the middle of a turn the person started, while a command of it
+//    runs. The check passes only when that same turn's next request holds the click's line, beside
+//    what the command gave back: It's `PostToolUse` hook put it there. Not on Windows, where the
+//    command that takes a while is `it wait`, which would take the click itself.
 // 3. A click on a page whose conversation is closed: Codex's terminal is left and its background
 //    server stopped, the page is clicked again, and It reopens the conversation through the real
 //    Codex (`codex exec resume`, which is Auto-wake), which asks the stand-in in the same
@@ -35,6 +39,11 @@
 //    outside the sandbox. The check passes only when Codex sends that to its reviewer, which is
 //    the stand-in here too and allows it, and then runs it. That shows that Codex consulted its
 //    reviewer and acted on the answer, and nothing of what a real reviewer would decide.
+//    Then a new conversation is started as It's site starts one, with a model and an effort chosen
+//    for it, from the backend that the site asks and as the paired browser. The check passes only
+//    when the real Codex asks the stand-in for that model with what the person asked, and the page
+//    it then makes with `it create` becomes the workspace's. What a person clicks on the site to
+//    start it is not tried here. Not on Windows, whose job is long enough as it is.
 // 4. What setup says of a conversation It reopens. Codex is given full access in its own
 //    settings, and the rules file is replaced by one of the person's own without the rule that
 //    lets `it` out. `it setup` is run again, with Auto-wake on for Codex as it is from the start.
@@ -56,6 +65,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
+import { PORTS } from '../../packages/protocol/src/index.ts'
+import { ask as askBackend } from '../lib.mjs'
 import { standInModel, textOf } from './codex/model.mjs'
 import { homeOnWindows, nodeAlone, patience, runRoot, systemPath, windows } from './windows.mjs'
 
@@ -436,6 +447,10 @@ const NOTE = 'answered on the page, × and é whole'
  */
 const waiting = (seconds) => (windows ? `${itCommand} wait --id ${slug} --timeout ${seconds}` : `sleep ${seconds}`)
 const created = `${itCommand} create "Approve the deploy" --id ${slug} --html '${page}' --open`
+/** What the person asks for as they start a conversation from It's site, and the page its agent makes of it. */
+const START_PROMPT = `Plan the week from here (${slug}).`
+const startedSlug = `${slug}-started`
+const createdStarted = `${itCommand} create "The week" --id ${startedSlug} --html '<h1>The week</h1>' --open`
 const patching = (patch) => `${itCommand} patch ${slug} '${JSON.stringify(patch)}'`
 /**
  * The click a turn was started for, by its id: the line It wrote for it, which begins `[It]` and
@@ -464,6 +479,8 @@ const model = await standInModel({
     // Codex's automatic reviewer, asking in the person's place: allowed, so that the check sees
     // that Codex asked it and then ran the command. No reviewer's judgement is tried here
     if (asked.review) return { say: ALLOWED }
+    // The conversation started from It's site, whose message holds what the person asked among It's own words
+    if (asked.newest.includes(START_PROMPT)) return asked.outputs === 0 ? { run: createdStarted } : { say: 'The week is up.' }
     if (asked.newest.startsWith('[It]')) {
       const action = clickOf(asked)
       // A click: the page is answered once, by a patch that names the click it answers
@@ -475,6 +492,13 @@ const model = await standInModel({
       return { say: 'Answered on the page.' }
     }
     if (asked.newest.trim() === PROMPT) return asked.outputs === 0 ? { run: created } : { say: 'The page is up, and I will wait for you to use it.' }
+    // A turn the person starts, in which the page is clicked: it works until the click reaches it, and answers it
+    if (asked.newest.trim() === 'Work on this while I use the page.') {
+      const action = clickOf(asked)
+      if (!action) return asked.outputs < 10 ? { run: waiting(4) } : { say: 'Done waiting.' }
+      const answered = asked.since.some((item) => item?.type === 'function_call' && String(item.arguments).includes(action))
+      return answered ? { say: 'Done waiting.' } : { run: patching({ midTurn: action }) }
+    }
     // A turn the person starts, which works for a while: a few seconds, or until it is stopped.
     // Codex hands a command that runs for more than ten seconds back to its model still running,
     // so a long one is many short ones, one after another
@@ -759,6 +783,33 @@ trust_level = "trusted"
   const ran = await tui.until(/Doneworking/, 60_000)
   const afterIt = await barSays(null, patience(15_000))
   check('and once that turn has ended, it says so no more', ran && afterIt === null, JSON.stringify({ ran, afterIt }))
+  // A click while a command of a turn runs is handed to that turn, with what the command gave back.
+  // It is made once the stand-in has asked for the first command. The turn runs until the click has
+  // come, or for ten commands, so one that comes within the first few came in the middle of it
+  if (!windows) {
+    const beforeTurn = model.seen.length
+    await ask('Work on this while I use the page.')
+    const busy = await model.until((r) => r.n > beforeTurn && r.answered?.run, 60_000)
+    await sleep(1000)
+    await frame.locator('#go').click()
+    const joined = await model.until((r) => r.n > (busy?.n ?? Number.POSITIVE_INFINITY) && clickOf(r), 60_000)
+    const pressed = (await it(['read', slug])).json?.recentActions?.[0]
+    const midTurn = pressed ? await handed(pressed.id, 30_000) : undefined
+    check(
+      'a click in the middle of a turn reaches the agent in that same turn, beside what the running command gave back',
+      joined?.thread === thread &&
+        joined.newest.trim() === 'Work on this while I use the page.' &&
+        joined.outputs > 0 &&
+        joined.outputs < 4 &&
+        clickOf(joined) === pressed?.id,
+      JSON.stringify({ busy: busy?.n, joined: joined && { newest: joined.newest, since: joined.since }, midTurn }),
+    )
+    check('and It records that its add-on handed it over', midTurn?.delivery === 'handed_off' && midTurn?.route === 'addon', JSON.stringify(midTurn))
+    const over = await tui.until(/Donewaiting/, 60_000)
+    const midState = (await it(['state', slug])).json?.state
+    check('and Codex answers it on the page before that turn ends', over && midState?.midTurn === pressed?.id, JSON.stringify({ over, midState }))
+    await barSays(null, patience(15_000))
+  }
   await ask('Work on this until you are stopped.')
   const longOne = await barSays('Codex is working', patience(30_000))
   await sleep(3000)
@@ -834,6 +885,61 @@ trust_level = "trusted"
     JSON.stringify({ askedOutside: askedOutside?.answered, reviewed: reviewed?.n, ranOutside: ranOutside?.n, written: existsSync(outside) }),
   )
   writeFileSync(path.join(logs, 'runs.txt'), (await it(['runs'])).out)
+
+  // A new conversation, started as It's site starts one: asked of the backend as the paired browser
+  if (!windows) {
+    const backendAt = `http://127.0.0.1:${base + PORTS.backendApi}`
+    const { token, displayKey } = await tab.evaluate(async () => ({
+      token: (await (await fetch('/session/token', { method: 'POST', headers: { 'x-it-site': '1' } })).json()).token,
+      displayKey: localStorage.getItem('it.display'),
+    }))
+    // The models offered for a start are those in the list Codex keeps for an account. This run has no
+    // account, so the list is written here, in Codex's shape, and It is waited for to have read it
+    writeFileSync(
+      path.join(codexHome, 'models_cache.json'),
+      JSON.stringify({ models: [{ slug: 'stand-in-chosen', display_name: 'Chosen', visibility: 'list', supported_reasoning_levels: [{ effort: 'low' }] }] }),
+    )
+    let machine
+    for (const end = Date.now() + 60_000; Date.now() < end && !machine?.startModels?.codex; await sleep(1000))
+      machine = (await askBackend('query', 'machines:list', {}, token, backendAt)).value?.[0]
+    const beforeStart = model.seen.length
+    const start = await askBackend(
+      'mutation',
+      'workspaces:start',
+      {
+        machineId: machine?.id,
+        harness: 'codex',
+        folder: work,
+        model: 'stand-in-chosen',
+        effort: 'low',
+        prompt: START_PROMPT,
+        displayKey,
+        clientId: `start-${slug}`,
+      },
+      token,
+      backendAt,
+    )
+    const begun = await model.until((r) => r.n > beforeStart && r.newest.includes(START_PROMPT), 120_000)
+    check(
+      'started as It’s site starts one, the real Codex begins a new conversation with what the person asked, and asks the model chosen for it',
+      start.ok && begun?.trigger === 'exec' && begun.model === 'stand-in-chosen' && begun.thread && begun.thread !== thread,
+      JSON.stringify({
+        start,
+        offered: machine?.startModels,
+        begun: begun && { newest: begun.newest, model: begun.model, trigger: begun.trigger, thread: begun.thread },
+      }),
+    )
+    let workspace
+    for (const end = Date.now() + 90_000; Date.now() < end; await sleep(500)) {
+      workspace = (await askBackend('query', 'workspaces:get', { key: start.value?.key ?? '' }, token, backendAt)).value
+      if (workspace?.face && workspace.status === 'idle') break
+    }
+    check(
+      'and the page it makes with `it create` becomes the workspace’s, and its turn comes to its end',
+      workspace?.bound && workspace.face?.slug === startedSlug && workspace.status === 'idle',
+      JSON.stringify(workspace && { bound: workspace.bound, face: workspace.face, status: workspace.status, failure: workspace.failure }),
+    )
+  }
 
   // 4. Full access in Codex's own window says nothing of a conversation that It reopens, which
   // runs in the mode chosen for Codex under Machines: Approve for me where nothing was chosen,
