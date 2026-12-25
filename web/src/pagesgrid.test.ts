@@ -737,7 +737,7 @@ describe('a card’s tray', () => {
     const old = ['A scoreboard for the quiz', 'The menu'].map((title, i) => ws(`wold${i}aaaaaaaaaaaaaaa`, title, { archivedAt: NOW - MIN }))
     data['workspaces:archived'] = { count: 2, workspaces: old, next: null }
     await click(filter('All'))
-    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
+    await click(filter('Archived'))
     await restOn(item('A scoreboard for the quiz').querySelector('.card-back')!)
     data['workspaces:archived'] = { count: 1, workspaces: old.slice(1), next: null }
     await draw()
@@ -1468,25 +1468,38 @@ describe('while It has been away for longer than a machine may be quiet', () => 
 })
 
 describe('the archived pages', () => {
-  test('are led to from the grid’s foot once there are any, shown as cards, and each can be brought back', async () => {
+  test('are the last of the filters once there are any, lit while they are shown as cards, and each can be brought back', async () => {
     await draw()
-    expect(host.querySelector('.grid-archived')).toBeNull()
+    expect(chips()).toEqual(['All', 'Claude Code', 'Codex', 'Working', 'Needs you', 'Finished', 'Pinned'])
     const OLD = ws('woldaaaaaaaaaaaaaaaa', 'A scoreboard for the quiz', { archivedAt: NOW - 3 * 24 * 60 * MIN })
     data['workspaces:archived'] = { count: 1, workspaces: [OLD], next: null }
     await draw()
-    const archived = host.querySelector('.grid-archived') as HTMLButtonElement
-    expect(archived.textContent).toBe('Archived')
-    await click(archived)
+    expect(chips().at(-1)).toBe('Archived')
+    // It is of every agent app, so the one that was chosen is let go of
+    await click(filter('Codex'))
+    await click(filter('Archived'))
+    const lit = () => [...host.querySelectorAll('.grid-toolbar [aria-pressed="true"]')].map((b) => b.textContent)
+    expect(lit()).toEqual(['Archived'])
     expect(names()).toEqual(['A scoreboard for the quiz'])
+    // And it is offered in no second place
+    expect([...host.querySelectorAll('button')].filter((b) => b.textContent === 'Archived')).toHaveLength(1)
     expect(sub('A scoreboard for the quiz')).toBe('Claude Code · 3 d ago · studio')
     expect(item('A scoreboard for the quiz').querySelector('.card-actions')).toBeNull()
     await click(item('A scoreboard for the quiz').querySelector('.card-back') as HTMLButtonElement)
     expect(calls('workspaces:unarchive')).toEqual([{ key: OLD.key }])
     // Where it went is said, as after Undo and from the workspace's own menu
     expect(toasts()).toContain('“A scoreboard for the quiz” is back among your pages.')
-    // All leads back to the grid
+    // The last of them brought back, the filter stays for as long as it is what is shown. All leads back to the grid, and so does it, pressed again
+    data['workspaces:archived'] = { count: 0, workspaces: [], next: null }
+    await draw()
+    expect([lit(), host.querySelector('.grid-empty-line')!.textContent]).toEqual([['Archived'], 'Nothing in this filter'])
     await click(filter('All'))
-    expect(names()).toHaveLength(6)
+    expect([names().length, chips().includes('Archived')]).toEqual([6, false])
+    data['workspaces:archived'] = { count: 1, workspaces: [OLD], next: null }
+    await draw()
+    await click(filter('Archived'))
+    await click(filter('Archived'))
+    expect([names().length, lit()]).toEqual([6, ['All']])
   })
 
   /** Two pages of what was archived, as the backend gives them. */
@@ -1500,14 +1513,14 @@ describe('the archived pages', () => {
   test('come a few at a time, and the search looks through all of them, with the way back still there', async () => {
     twoPages()
     await draw()
-    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
+    await click(filter('Archived'))
     expect(names()).toEqual(['A scoreboard for the quiz', 'The menu'])
     // They come in the order they were archived in, and no other is offered
     expect(host.querySelector('.grid-sort')).toBeNull()
     query = 'chess'
     await draw()
     expect(names()).toEqual(['Evening chess'])
-    expect(host.querySelector('.grid-foot .grid-archived')!.getAttribute('aria-pressed')).toBe('true')
+    expect(filter('Archived').getAttribute('aria-pressed')).toBe('true')
     query = 'a chessboard'
     await draw()
     expect(cards()).toHaveLength(0)
@@ -1524,7 +1537,7 @@ describe('the archived pages', () => {
   test('the keyboard goes to the next one’s button as one is brought back, and to the first of the next few as More brings them', async () => {
     twoPages()
     await draw()
-    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
+    await click(filter('Archived'))
     const back = (title: string) => item(title).querySelector('.card-back') as HTMLButtonElement
     const more = host.querySelector('.grid-more button') as HTMLButtonElement
     more.focus()
@@ -1555,7 +1568,7 @@ describe('the archived pages', () => {
       return answers[cursor === 'b' ? 2 : cursor === 'a' ? 1 : 0]
     }
     await draw()
-    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
+    await click(filter('Archived'))
     await click(host.querySelector('.grid-more button') as HTMLButtonElement)
     expect([...asks]).toEqual(['null: 24', 'a: 24'])
     query = 'page'
@@ -1569,7 +1582,7 @@ describe('the archived pages', () => {
   test('take the arrows as every other card does', async () => {
     twoPages()
     await draw()
-    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
+    await click(filter('Archived'))
     const all = cards()
     for (const [i, el] of all.entries()) el.getBoundingClientRect = () => ({ left: 40 + i * 340, top: 120, width: 320, height: 250 }) as DOMRect
     all[0]!.focus()
@@ -1582,7 +1595,7 @@ describe('the archived pages', () => {
   test('opened while It cannot be reached, it is said when they come, and not shown as if nothing were archived', async () => {
     data['workspaces:archived'] = { count: 1, workspaces: [], next: null }
     await draw()
-    const archived = host.querySelector('.grid-archived') as HTMLButtonElement
+    const archived = filter('Archived')
     delete data['workspaces:archived']
     lost = true
     try {
@@ -1607,7 +1620,7 @@ describe('the archived pages', () => {
     await click(archived)
     expect(names()).toEqual(['A scoreboard for the quiz'])
     // And back, to what someone with no pages is shown, with the way to them still there
-    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
+    await click(filter('Archived'))
     expect(cards()).toHaveLength(0)
     expect(host.querySelector('.grid-archived')).not.toBeNull()
   })

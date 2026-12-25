@@ -83,7 +83,7 @@ const ARCHIVED_MOST = 50
 /** A card changed this lately is marked as live. */
 const LIVE_MS = 60_000
 
-/** A filter of the grid by state, or the pages that were archived, which the grid's foot leads to. */
+/** A filter of the grid by state, or the pages that were archived, which are the last of the filters. */
 type Showing = Filter | 'archived'
 
 /**
@@ -240,13 +240,16 @@ export function PagesGrid({
   const [renaming, setRenaming] = useState<string | null>(null)
   const grid = useRef<HTMLUListElement>(null)
   const filters = useRef<HTMLDivElement>(null)
+  /** Shows what a filter by state holds, chosen elsewhere than among the filters. On a phone they go on past the edge, and the one that is lit then may be out of sight there. */
+  const showBy = (state: Showing) => {
+    setShowing(state)
+    filters.current?.querySelector(`[data-by="${state}"]`)?.scrollIntoView?.({ inline: 'center', block: 'nearest' })
+  }
   const showWork = () => {
     // It counts the work of every agent app, and shows all it counted
     setBy(null)
-    setShowing('working')
     grid.current?.closest('.site')?.scrollTo?.({ top: 0 })
-    // On a phone the filters go on past the edge, and the one that did this may be out of sight there
-    filters.current?.querySelector('[data-dot="working"]')?.closest('button')?.scrollIntoView?.({ inline: 'center', block: 'nearest' })
+    showBy('working')
   }
   // Asked for from a view that is gone by now, as Pages comes back into view
   useEffect(() => {
@@ -495,7 +498,7 @@ export function PagesGrid({
     <>
       {all.length === 0 && showing !== 'archived' && !typed ? (
         // The way to what was archived is there with nothing else left to show too, under what is said to someone with no pages
-        <DeletionStatus empty>{archivedCount > 0 && <ArchivedWay showing={showing} onShow={setShowing} />}</DeletionStatus>
+        <DeletionStatus empty>{archivedCount > 0 && <ArchivedWay onShow={() => setShowing('archived')} />}</DeletionStatus>
       ) : (
         <main className="grid-view grid-view--pill">
           <PagesHeading />
@@ -530,6 +533,7 @@ export function PagesGrid({
                   <button
                     key={f.id}
                     type="button"
+                    data-by={f.id}
                     className={`grid-chip${showing === f.id ? ' grid-chip--active' : ''}`}
                     aria-pressed={showing === f.id}
                     onClick={() => setShowing(showing === f.id ? 'all' : f.id)}
@@ -538,6 +542,21 @@ export function PagesGrid({
                     {f.name}
                   </button>
                 ))}
+                {/* What was archived, by whichever agent app, once there is any. There for as long as it is shown, though the last of it was brought back */}
+                {(showing === 'archived' || archivedCount > 0) && (
+                  <button
+                    type="button"
+                    data-by="archived"
+                    className={`grid-chip${showing === 'archived' ? ' grid-chip--active' : ''}`}
+                    aria-pressed={showing === 'archived'}
+                    onClick={() => {
+                      setBy(null)
+                      setShowing(showing === 'archived' ? 'all' : 'archived')
+                    }}
+                  >
+                    Archived
+                  </button>
+                )}
               </div>
             </div>
             {/* What was archived has an order of its own, the most lately archived first, and none is offered over it */}
@@ -566,7 +585,7 @@ export function PagesGrid({
               {shown.length === 0 && (
                 <NoneFound query={query} filtered={filtered} onClear={() => onQuery('')} onAll={everything}>
                   {archivedCount > 0 && (
-                    <button type="button" className="grid-empty-reset" onClick={() => setShowing('archived')}>
+                    <button type="button" className="grid-empty-reset" onClick={() => showBy('archived')}>
                       Search Archived
                     </button>
                   )}
@@ -677,8 +696,6 @@ export function PagesGrid({
               )}
             </ul>
           )}
-          {/* The way to what was archived, and back from it, which a search over it leaves there */}
-          {(showing === 'archived' || (archivedCount > 0 && !typed)) && <ArchivedWay showing={showing} onShow={setShowing} />}
         </main>
       )}
       {/* The pill floats over the grid's foot. What it says to someone who has started nothing is the grid's own to say */}
@@ -709,11 +726,11 @@ export function PagesGrid({
 /** The place that a card has just left, kept empty (`usePlaces`). */
 const Gap = () => <li className="grid-gap" aria-hidden="true" />
 
-/** The button at the grid's foot that shows what was archived, and the grid again. */
-function ArchivedWay({ showing, onShow }: { showing: Showing; onShow: (s: Showing) => void }) {
+/** The way to what was archived where nothing else is left on Pages, and so no filters are over it. */
+function ArchivedWay({ onShow }: { onShow: () => void }) {
   return (
     <p className="grid-foot">
-      <button type="button" className="grid-archived" aria-pressed={showing === 'archived'} onClick={() => onShow(showing === 'archived' ? 'all' : 'archived')}>
+      <button type="button" className="grid-archived" onClick={onShow}>
         Archived
       </button>
     </p>
