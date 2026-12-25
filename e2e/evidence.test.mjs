@@ -154,4 +154,19 @@ async function pairingWrittenDown() {
     expect(here.length).toBeGreaterThan(0)
     for (const { title, checks } of later) expect(checks, title).toBeGreaterThan(0)
   })
+
+  test('are, in a run of one part alone, its own and what every run makes, and nothing of the other parts', () => {
+    const run = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.mjs'), 'utf8')
+    const parts = /^const PARTS = \{ (.*) \}$/m.exec(run)[1].split(', ')
+    const begins = 'This machine, and one that joins'
+    const titles = (without) => neverMade(run, [], begins, without).later.map(({ title }) => title)
+    const shared = titles(parts)
+    expect(shared).toEqual(['Publishing', 'A browser that is not paired', 'What was written down'])
+    const own = parts.map((part) => titles(parts.filter((other) => other !== part)).filter((title) => !shared.includes(title)))
+    for (const [n, part] of parts.entries()) expect(own[n].length, part).toBeGreaterThan(0)
+    // Each title is in one part alone, and all of them together are the whole run's
+    expect([...own.flat(), ...shared].sort()).toEqual(titles([]).sort())
+    // And the run leaves out the parts it was not asked for
+    expect(run).toContain('Object.keys(PARTS).filter((part) => !makes(part))')
+  })
 })

@@ -13,12 +13,41 @@ name: Pi, the real program
 # Each job installs Pi from its official package: the oldest version that `it setup` installs
 # into, as packages/cli/src/setup.ts says, and the newest that npm has when the job runs.
 #
-# It runs on every pull request, on every push to master, every night and when asked for. It is
+# It runs on every pull request, on every push to master, every night and when asked for. On a
+# pull request it leaves the Macs out, as the matrix below says. It is
 # a workflow of its own and blocks no merge: a Pi published tomorrow that breaks It turns the
 # nightly run red, which is what it is for. Every action is pinned to a commit, no job keeps the
 # checkout's credentials, the token can only read, and no job is given a secret.
 on:
+  # Not where a pull request changes only what this run neither builds nor starts: documents, tests,
+  # other agent apps' add-ons and scripts. Everything else runs it. No merge waits for this workflow, so
+  # one that is left out holds nothing up; the gate, it.yml, must never be given such a list.
   pull_request:
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!*.md'
+      - '!**/*.test.ts'
+      - '!**/*.test.mjs'
+      - '!addons/claude-code/**'
+      - '!addons/codex/**'
+      - '!addons/hermes/**'
+      - '!addons/openclaw/**'
+      - '!addons/opencode/**'
+      - '!e2e/apps/claude-code.mjs'
+      - '!e2e/apps/claude-code/**'
+      - '!e2e/apps/codex.mjs'
+      - '!e2e/apps/codex/**'
+      - '!e2e/apps/hermes.mjs'
+      - '!e2e/apps/hermes/**'
+      - '!e2e/apps/opencode.mjs'
+      - '!e2e/apps/opencode/**'
+      - '!e2e/apps/t3-code.mjs'
+      - '!e2e/apps/t3-code/**'
+      - '!e2e/run.mjs'
+      - '!e2e/fixtures/**'
+      - '!.github/workflows/**'
+      - '.github/workflows/app-pi.yml'
   push:
     branches: [master]
   schedule:
@@ -53,7 +82,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # On a pull request the Macs are left out: they have found nothing there that the Linux job of
+        # the same version did not, and there are five of them for everything. They run on every push
+        # to master, every night and by hand, and before a release, on the pull request that sets its version.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && !startsWith(github.head_ref, 'version-') && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
         version: [oldest, newest]
         # On Windows too, where the add-on and the agent app run as participants run them
         include:
