@@ -717,6 +717,21 @@ const lockHolder = (): number | undefined => {
  * and kept until after it has been taken away.
  */
 export const connectorHeld = (): boolean => lockHeld(lockFile())
+/**
+ * Whether the connector that had this folder has plainly gone: there is no lock, or nothing has
+ * the process number it names. It starts no program to find out, as `connectorHeld` may, so it
+ * can be asked every second. A number that another process has come to have is not told apart.
+ */
+export function connectorGone(): boolean {
+  const pid = lockHolder()
+  if (pid === undefined) return true
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== 'EPERM'
+  }
+}
 /** Whether the lock is this program's at this moment. */
 const holdsLock = () => lockHolder() === process.pid
 /** What a connector stops with when the lock it took has come to be another's: it does nothing more as the folder's connector. */
