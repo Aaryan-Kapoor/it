@@ -24,7 +24,7 @@ const temp = mkdtempSync(path.join(os.tmpdir(), 'it-master-'))
 afterAll(() => rmSync(temp, { recursive: true, force: true }))
 
 const TREE = 'a'.repeat(40)
-const note = (over = {}) => ({ expired: false, workflow_run: { id: 7, repository_id: 1, head_repository_id: 1 }, ...over })
+const note = (over = {}) => ({ name: `passed-${TREE}`, expired: false, workflow_run: { id: 7, repository_id: 1, head_repository_id: 1 }, ...over })
 const passed = { path: '.github/workflows/it.yml', event: 'pull_request', conclusion: 'success', html_url: 'https://example.test/7' }
 
 /** What the step says it found, given what GitHub answers. An answer that is missing is one GitHub fails to give. */
@@ -54,6 +54,7 @@ describe('a push to master', () => {
     const nothing = { ended: 0, output: '' }
     expect(found({ artifacts: [], run: passed })).toEqual(nothing)
     expect(found({ artifacts: [note({ expired: true })], run: passed })).toEqual(nothing)
+    expect(found({ artifacts: [note({ name: `passed-${'b'.repeat(40)}` })], run: passed })).toEqual(nothing)
     expect(found({ artifacts: [note({ workflow_run: { id: 7, repository_id: 1, head_repository_id: 2 } })], run: passed })).toEqual(nothing)
     for (const over of [{ conclusion: 'failure' }, { conclusion: null }, { event: 'workflow_dispatch' }, { path: '.github/workflows/try.yml' }])
       expect(found({ artifacts: [note()], run: { ...passed, ...over } }), JSON.stringify(over)).toEqual(nothing)
@@ -65,6 +66,10 @@ describe('a push to master', () => {
     expect(master).toMatch(/^on:\n {2}push:\n {4}branches: \[master\]$/m)
     expect(master).toMatch(/^ {4}if: \$\{\{ !cancelled\(\) && needs\.passed\.outputs\.run == '' \}\}\n {4}uses: \.\/\.github\/workflows\/it\.yml$/m)
     expect(main).toMatch(/^ {2}workflow_call:$/m)
+    // The messages of the commits are no part of the files, and are read where the main workflow is left out
+    expect(master.slice(master.indexOf('\n  message:\n'))).toMatch(
+      / {4}if: needs\.passed\.outputs\.run != ''\n[\s\S]* {10}fetch-depth: 0\n {6}- run: npm run check:history$/m,
+    )
     const gate = main.slice(main.indexOf('\n  ok:\n'))
     expect(gate.indexOf('- name: Say which files passed')).toBeGreaterThan(gate.indexOf('- name: Every blocking job passed'))
     // Neither step says `always()`, so neither is run once the step that decides has failed
