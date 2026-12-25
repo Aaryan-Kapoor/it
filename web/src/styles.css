@@ -88,6 +88,13 @@
   --panel-solid: var(--surface);
   --accent: var(--fg);
 
+  /* The tones that the bar over a page has others of, by which what hangs from that bar has the site's back */
+  --site-interactive: var(--interactive);
+  --site-line: var(--line);
+  --site-fg: var(--fg);
+  --site-fg-muted: var(--fg-muted);
+  --site-fg-ghost: var(--fg-ghost);
+
   /* What sits over a page's picture, whatever its colours */
   --chip-bg: rgba(10, 10, 10, 0.82);
   --chip-fg: #ffffff;
@@ -2208,6 +2215,17 @@ input.card-title::selection {
     --fg-ghost: color-mix(in oklab, #0b0b0b 22%, #f6f6f6);
   }
 }
+/* What hangs from the bar, over the page, is the site's: its menu, the notifications and the box to talk are in the site's own face and tones */
+.page-nav :is(.ws-menu, .notif-panel, .page-talk) {
+  --interactive: var(--site-interactive);
+  --line: var(--site-line);
+  --fg: var(--site-fg);
+  --fg-muted: var(--site-fg-muted);
+  --fg-ghost: var(--site-fg-ghost);
+  font-family: var(--font);
+  letter-spacing: -0.006em;
+  color: var(--fg);
+}
 
 .page-nav {
   position: relative;
@@ -2727,10 +2745,7 @@ input.card-title::selection {
   right: max(8px, env(safe-area-inset-right, 0px));
   z-index: 5;
   width: min(380px, calc(100vw - 16px));
-  color: var(--fg);
-  font-family: var(--font);
   font-size: var(--t-body);
-  letter-spacing: -0.006em;
   text-align: left;
   animation: pop-in 0.18s var(--ease-out) both;
   transform-origin: top right;

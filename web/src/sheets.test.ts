@@ -191,6 +191,19 @@ describe('the site’s stylesheets', () => {
     expect(tinted.filter((s) => !edged.has(s))).toEqual([])
   })
 
+  test('what hangs from the bar over a page has the site’s own face, and every tone that the bar has another of', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    const ofBar = [...shared.matchAll(/\n(?: {2})?\.page-nav \{([^}]*)\}/g)].flatMap((m) => [...m[1]!.matchAll(/(--[\w-]+):/g)].map((t) => t[1]!))
+    const back = /\n\.page-nav :is\(\.ws-menu, \.notif-panel, \.page-talk\) \{([^}]*)\}/.exec(shared)![1]!
+    expect(new Set(ofBar).size).toBeGreaterThan(4)
+    for (const tone of ofBar) {
+      expect(back).toContain(`${tone}: var(--site-${tone.slice(2)});`)
+      expect(shared).toContain(`--site-${tone.slice(2)}: var(${tone});`)
+    }
+    expect(back).toContain('font-family: var(--font);')
+    expect(back).toContain('color: var(--fg);')
+  })
+
   test('paper has the colours of the light scheme, whatever scheme the screen has', () => {
     expect(sheets.find((s) => s.file === 'styles.css')!.text).toMatch(/@media \(prefers-color-scheme: light\), print \{\s*:root \{\s*color-scheme: light;/)
   })

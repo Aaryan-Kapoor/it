@@ -1120,11 +1120,10 @@
   animation: pop-in 0.16s var(--ease-out) both;
   text-align: left;
 }
-/* It hangs from the bar, and is set in the site's own face, which the bar over a page is not */
+/* It hangs from the bar */
 .ws-more .ws-menu {
   top: calc(100% + 8px);
   right: 0;
-  font-family: var(--font);
 }
 /* What the bar says beside the name, in a window too narrow for it there (`.page-nav-meta` in styles.css), on the left edge of the rows under it */
 .ws-menu-about {
