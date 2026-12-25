@@ -149,6 +149,9 @@ describe('the site’s stylesheets', () => {
     const block = seat.slice(seat.indexOf(`@media ${query} {`))
     expect(seat).toContain(`@media ${query} {`)
     expect(block.slice(0, block.indexOf('\n}\n'))).toMatch(/\.ws-seat--open \{\s*left: 0;\s*right: 0;/)
+    // A tablet held sideways is as low as a phone while its keyboard is up: a phone on its side is told by its width too, as the site's bar tells it
+    expect(query).toMatch(/\(max-width: 1100px\) and \(max-height: 500px\)/)
+    expect(sheets.find((s) => s.file === 'styles.css')!.text).toContain('(max-width: 1100px) and (max-height: 500px) {')
   })
 
   test('what stands on a keyboard that lies over the window is held to what is in view over it', () => {

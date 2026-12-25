@@ -1565,7 +1565,7 @@
   position: absolute;
   z-index: 39;
 }
-@media (max-width: 760px), (pointer: coarse) and (max-height: 500px) {
+@media (max-width: 760px), (pointer: coarse) and (max-width: 1100px) and (max-height: 500px) {
   .ws-p-hint {
     display: none;
   }
