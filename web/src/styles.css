@@ -1053,14 +1053,19 @@ div.switch {
   transition: color 0.3s var(--ease-swift);
 }
 
-/* Drawn, and not read: the word there to be said says it */
+/* Drawn, and not read: the word there to be said says it. A browser from before a word could be marked so
+   knows only the first, and would draw none for the second */
 .grid-meta-live::after {
+  content: "offline";
+  /* biome-ignore lint/suspicious/noDuplicateProperties: the first is for browsers that do not know the second */
   content: "offline" / "";
 }
 .grid-meta.online .grid-meta-live {
   color: var(--fg-muted);
 }
 .grid-meta.online .grid-meta-live::after {
+  content: "online";
+  /* biome-ignore lint/suspicious/noDuplicateProperties: see above */
   content: "online" / "";
 }
 /* Where the bar has no room to spare, as on a tablet held upright, the light says it alone: with the word, the bar goes onto a third row */
