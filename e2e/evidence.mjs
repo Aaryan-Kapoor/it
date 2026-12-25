@@ -66,10 +66,14 @@ export async function onScreen(browsers, { ms = 3000, ...takenOut } = {}) {
  * Which checks a run that stopped in the part `stoppedIn` never made, read from the run's own
  * text: the names of those left in that part, and each later part with how many it has. `made`
  * is the names of the checks that were made. Some may be checks this run would have skipped.
+ * `without` names the functions this run was not to call at all, by how their names begin: what
+ * is in them belongs to another run, and is not said to be missing from this one.
  */
-export function neverMade(source, made, stoppedIn) {
+export function neverMade(source, made, stoppedIn, without = []) {
   const NAME = /(?<![.\w])check\(\s*(?:(['`])((?:\\.|(?!\1).)*)\1)?/g
+  const theirs = (name) => without.some((begins) => name.startsWith(begins))
   const parts = source
+    .replace(/^(?:async )?function (\w+)\([\s\S]*?^}$/gm, (whole, name) => (theirs(name) ? '' : whole))
     .split(/^\s*section\('/m)
     .slice(1)
     .map((text) => ({ title: text.slice(0, text.indexOf("')")), checks: [...text.matchAll(NAME)].map((m) => m[2]?.replace(/\\(.)/g, '$1')) }))

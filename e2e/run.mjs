@@ -113,10 +113,10 @@ function check(name, ok, detail = '', length) {
   console.log(verdict(name, ok, detail, length))
   if (!ok) looks.push(look())
 }
-/** The part of the run that is under way. */
-let part = ''
+/** The title of what is under way. */
+let titleNow = ''
 const section = (title) => {
-  part = title
+  titleNow = title
   console.log(`\n${title}`)
 }
 /** What is being read of the screens since a check failed. */
@@ -8852,15 +8852,15 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const { here, later } = neverMade(
     readFileSync(new URL(import.meta.url), 'utf8'),
     results.map((r) => r.name),
-    part,
+    titleNow,
   )
   const left = here.length + later.reduce((sum, { checks }) => sum + checks, 0)
   untried = [
-    `The run stopped in “${part}”, and up to ${left} checks were never made.`,
+    `The run stopped in “${titleNow}”, and up to ${left} checks were never made.`,
     ...here.map((name) => `  never made in that part: ${name}`),
     ...later.map(({ title, checks }) => `  never reached: “${title}”, with up to ${checks} checks`),
   ].join('\n')
-  check(`the run finished (it stopped in “${part}”, with up to ${left} checks never made: ${err.message})`, false, err.stack)
+  check(`the run finished (it stopped in “${titleNow}”, with up to ${left} checks never made: ${err.message})`, false, err.stack)
   for (const error of errorsOfTheService()) console.log(`  note  the service wrote down an error: ${redact(error)}`)
 } finally {
   await screensRead()

@@ -118,6 +118,35 @@ describe('which checks a run that stopped never made', () => {
     expect(neverMade(source, ['one', "it's two", 'three', 'four', 'five', 'six'], 'Third')).toEqual({ here: [], later: [] })
   })
 
+  test('are not those of a function this run was not to call, which another run makes', () => {
+    const split = `
+async function pages() {
+  section('Showing')
+  check('one', true)
+  if (more) {
+    check('two', true)
+  }
+}
+
+async function pairing() {
+  section('A screen')
+  check('three', true)
+}
+
+async function writtenDown() {
+  section('What was written down')
+  check('four', true)
+}
+
+async function pairingWrittenDown() {
+  check('five', true)
+}
+`
+    const last = (checks) => ({ title: 'What was written down', checks })
+    expect(neverMade(split, ['one'], 'Showing', ['pairing'])).toEqual({ here: ['two'], later: [last(1)] })
+    expect(neverMade(split, ['one'], 'Showing')).toEqual({ here: ['two'], later: [{ title: 'A screen', checks: 1 }, last(2)] })
+  })
+
   test('are found in the run as it is written: every part and every check', () => {
     const run = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'run.mjs'), 'utf8')
     const { here, later } = neverMade(run, [], 'This machine, and one that joins')
