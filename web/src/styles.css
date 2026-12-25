@@ -5041,6 +5041,9 @@ form.row-main {
   display: block;
   margin: 0 auto;
 }
+.door-steps ~ .door-instead {
+  margin-top: 20px;
+}
 .shell[data-view="page"] > .notice {
   flex-shrink: 0;
   margin-bottom: 12px;

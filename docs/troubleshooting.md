@@ -144,7 +144,7 @@ Codex runs It's hooks in PowerShell, which does not run a program whose path is 
 
 ## A pairing address that does not work
 
-A code pairs one browser, once, and works for ten minutes. An address from `it site`, or one made on the Displays page, is refused once its code has been used or its ten minutes are over, and the way on is a new one: run `it site` again, or choose "Add a display" again.
+A code pairs one browser, once, and works for ten minutes. An address from `it site`, or one made on the Displays page, is refused once its code has been used or its ten minutes are over, and the way on is a new one: run `it site` again, or choose "Add a display" again. A browser that was a screen is told how to be one again, from "Add a display", and shows the way to pair it as yours only when you press "Pair this browser as yours instead".
 
 - **Too many wrong codes.** The door lets one address try ten wrong codes a minute. After that it refuses every code from that address until the minute is over, a right one included, so wait a minute and use a code made just now.
 - **A screen that was paired asks to be paired again.** A browser keeps its pairing for the name or the address it opened the machine by. A screen paired at `http://192.168.1.20:4700` is not paired at the machine's host name or at another of its addresses, so open It by the address the screen was paired at. If the router has given the machine another address, pair the screen again, and give the machine a fixed address on the router to keep that from happening.
