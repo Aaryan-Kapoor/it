@@ -4693,10 +4693,12 @@ form.row-main {
 .wake-row input[role="switch"]:checked::after {
   transform: translateX(12px);
 }
+/* The name of a setting, as large as on Displays and in Settings */
 .wake-name {
   flex: none;
-  font-size: var(--t-sm);
+  font-size: var(--t-body);
   font-weight: 500;
+  letter-spacing: -0.012em;
   line-height: 22px;
   color: var(--fg);
 }
@@ -4708,10 +4710,6 @@ form.row-main {
   min-width: 0;
   padding-top: 10px;
   border-top: 1px solid var(--line-soft);
-}
-.wake-modes .wake-modes-name {
-  font-weight: 500;
-  color: var(--fg-muted);
 }
 .wake-mode-pick,
 .wake-mode-one {

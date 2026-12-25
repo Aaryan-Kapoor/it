@@ -232,6 +232,8 @@ describe('the site’s stylesheets', () => {
     for (const what of ['font-size', 'line-height', 'color']) expect(said('.switch-sub', what), what).toBe(said('.row-sub', what))
     // The name over it is of a firmer weight, which the switch gives all that is in it
     expect(said('.switch-sub', 'font-weight')).toBe('400')
+    // And the names themselves are one size
+    expect(said('.wake-name', 'font-size')).toBe(said('.row-name', 'font-size'))
   })
 
   test('paper has the colours of the light scheme, whatever scheme the screen has', () => {
