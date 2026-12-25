@@ -68,6 +68,7 @@ let bigKept = false
 // What was written and not sent is the person's own: it goes when this browser lets go of what it keeps for them
 whenLetGo(() => {
   showKept = null
+  filledWith = null
   changeDraft(DRAFT, () => ({ text: '', files: [], failed: null }))
 })
 
@@ -81,6 +82,12 @@ const SAY_MS = 4600
 const SAY_TURN_MS = 460
 /** How long the dim behind the composer takes to come and to go. */
 const VEIL_MS = 260
+
+/** What the composer held as it was filled in from a start that failed, kept as the draft is until that has its place again. */
+const ASIDE = `${DRAFT} aside`
+/** The words it was last filled in with. */
+let filledWith: string | null = null
+const holdsWords = (key: string): boolean => draftOf(key).text.trim() !== '' || draftOf(key).files.length > 0
 
 /** Which menu a failed start's choice to change opens. */
 const PICKS: Record<NonNullable<StartFill['pick']>, MenuName> = { app: 'model', mode: 'asks', machine: 'machine', folder: 'folder' }
@@ -142,6 +149,7 @@ export function Pill({
   /** Whether the pill is to have the keys once it is drawn at rest again, and which of its two buttons. */
   const keysBack = useRef<false | 'words' | 'count'>(false)
   const close = (keys = true) => {
+    if (!holdsWords(DRAFT)) bringBack()
     keysBack.current = keys && 'words'
     setHolds('rest')
     setOpened(null)
@@ -178,7 +186,10 @@ export function Pill({
   }, [])
   const made = (key: string, open: boolean, sent: Sent) => {
     const untouched = draftOf(DRAFT).text === sent.text
-    change((d) => ({ ...d, text: d.text === sent.text ? '' : d.text, files: d.files.filter((p) => !sent.files.includes(p.id)) }))
+    // Put aside as it was on its way, it went all the same
+    for (const key of [DRAFT, ASIDE])
+      changeDraft(key, (d) => ({ ...d, text: d.text === sent.text ? '' : d.text, files: d.files.filter((p) => !sent.files.includes(p.id)) }))
+    if (!holdsWords(DRAFT)) bringBack()
     // The screen it is shown on is chosen for one start, and goes back to this one
     setShow(null)
     if (!here.current) return
@@ -210,9 +221,29 @@ export function Pill({
     }
   }, [change])
 
-  // Opened filled in from a start that failed: what was asked, its files, and the choices it was asked with, ready to change
+  // Opened filled in from a start that failed: what was asked, its files, and the choices it was
+  // asked with, ready to change. What was written here before, with its files, is put aside, and is
+  // back once this is started, emptied or changed for it
+  const [aside] = useDraft(ASIDE)
+  const putAside = () => {
+    const { text, files } = draftOf(DRAFT)
+    // What it was filled in with and nobody has changed is nobody's words: it is in the start that failed
+    if (!files.length && (!text.trim() || text === filledWith)) return
+    changeDraft(ASIDE, (d) => ({ ...d, text: [d.text, text].filter((t) => t.trim()).join('\n\n'), files: [...d.files, ...files] }))
+  }
+  const bringBack = () => {
+    const { text, files } = draftOf(ASIDE)
+    if (!holdsWords(ASIDE)) return
+    changeDraft(ASIDE, () => ({ text: '', files: [], failed: null }))
+    putAside()
+    change((d) => ({ ...d, text, files }))
+    filledWith = null
+  }
   const fill = (f: StartFill) => {
+    putAside()
+    filledWith = f.prompt
     setText(f.prompt)
+    att.clear()
     att.add(takeStartFiles())
     c.fill(f)
     setOpened({ ...(f.pick ? { pick: PICKS[f.pick] } : {}), ...(f.note ? { note: f.note } : {}) })
@@ -440,6 +471,8 @@ export function Pill({
               big={big && !phone}
               onBig={setBig}
               opened={opened}
+              aside={aside.text.trim() !== '' || aside.files.length > 0}
+              onBringBack={bringBack}
               onClose={close}
               onNope={nope}
               onStarted={made}

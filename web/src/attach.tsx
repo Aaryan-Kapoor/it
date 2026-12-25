@@ -372,7 +372,11 @@ export function useAttach(onRefused: (why: string | null) => void, held?: FilesH
     [onRefused, setFiles],
   )
   const remove = useCallback((id: string) => setFiles((was) => was.filter((p) => p.id !== id)), [setFiles])
-  const clear = useCallback(() => setFiles(() => []), [setFiles])
+  const clear = useCallback(() => {
+    // Those added next, before it is drawn again, are counted from none
+    has.current = []
+    setFiles(() => [])
+  }, [setFiles])
   /** Takes off those that were sent, and leaves any added since. */
   const drop = useCallback((ids: readonly string[]) => setFiles((was) => was.filter((p) => !ids.includes(p.id))), [setFiles])
   /** Puts back files that were taken off to be sent, where sending them did not begin. */

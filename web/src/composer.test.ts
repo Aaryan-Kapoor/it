@@ -1645,6 +1645,42 @@ describe('a start', () => {
     expect(history.state).toBeNull()
     expect(kept().machine).toBeUndefined()
   })
+
+  test('filled in over a draft, it puts the draft and its files aside, says so, sends none of them, and has them back once the start is made', async () => {
+    const { fillComposer } = await import('./startfill')
+    const { ASIDE_SAYS } = await import('./composer')
+    const names = () => [...host.querySelectorAll('.cp-att b')].map((b) => b.textContent)
+    const fill = (prompt: string, files: File[] = []) =>
+      act(async () => fillComposer({ prompt, machineId: 'm1', harness: 'claude-code', folder: '~/code/it-site' }, files))
+    await shown([machine, laptop])
+    await open()
+    await type('Write the long letter')
+    await drop([new File(['x'], 'contract.pdf')])
+    await fill('Book the hotel', [new File(['y'], 'dates.txt')])
+    await settle()
+    expect([area().value, names()]).toEqual(['Book the hotel', ['dates.txt']])
+    expect(host.querySelector('.cp-said')!.textContent).toContain(ASIDE_SAYS)
+    // Changed for it and back, neither is lost: what was typed into the filled words is somebody's words
+    await type('Book the hotel by the sea')
+    await click([...host.querySelectorAll('.cp button')].find((b) => b.textContent === 'Bring it back'))
+    expect([area().value, names()]).toEqual(['Write the long letter', ['contract.pdf']])
+    await click([...host.querySelectorAll('.cp button')].find((b) => b.textContent === 'Bring it back'))
+    expect([area().value, names()]).toEqual(['Book the hotel by the sea', ['dates.txt']])
+    // Filled in once more over words nobody changed, those are not kept as if they were the person's
+    await click([...host.querySelectorAll('.cp-att-x')][0])
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts().at(-1)!.args).toMatchObject({ prompt: 'Book the hotel by the sea' })
+    expect(restName()).toBe('Draft: Write the long letter')
+    await open()
+    expect(names()).toEqual(['contract.pdf'])
+    expect(host.querySelector('.cp-said')).toBeNull()
+    await fill('Book the train')
+    await fill('Book the plane')
+    await type('')
+    await key(area(), 'Escape')
+    expect(restName()).toBe('Draft: Write the long letter')
+  })
 })
 
 describe('on a phone', () => {
