@@ -4446,11 +4446,11 @@ describe('showing a page', () => {
     expect(((await (await t.fetch('/cli/config')).json()) as { takes: string[] }).takes).toContain('mounts.picture')
   })
 
-  test('the cleanup removes a showing’s record once it is a day old, and not before', async () => {
+  test('the cleanup removes a showing’s record once it is a week old, and not before', async () => {
     const { t, show, open } = await showing()
     const old = await show()
     await open(old.mountId)
-    await vi.advanceTimersByTimeAsync(23 * 3_600_000)
+    await vi.advanceTimersByTimeAsync((7 * 24 - 1) * 3_600_000)
     const later = await show()
     await t.mutation(internal.retention.sweepRecords, {})
     expect((await t.run((ctx) => ctx.db.query('mounts').collect())).map((r) => r.mountId).sort()).toEqual([old.mountId, later.mountId].sort())
@@ -4650,6 +4650,20 @@ describe('showing a page', () => {
       await alice.browser.mutation(api.displays.signOut, { key: displayKey('alice') })
       await settle(t)
       expect(await handsOn(third.mountId)).toBe(false)
+    })
+
+    test('what was typed in a page that stood in a tab for longer than a showing lasts is still handed to the showing that takes its place', async () => {
+      const { t, alice, again, handsOn, next } = await open({ session: { harness: 'claude-code', id: 'session-1' } })
+      // A page left open past its day, and a computer that slept from a Friday to the Monday, with the hourly cleanup run meanwhile
+      for (const hours of [25, 2 * 24]) {
+        await vi.advanceTimersByTimeAsync(hours * 3_600_000)
+        await t.mutation(internal.retention.sweepRecords, {})
+        expect([hours, await handsOn((await next()).mountId)]).toEqual([hours, true])
+      }
+      // And where it was published again while the computer slept, by the same agent
+      await again({ 'app.js': 5 })
+      expect(await handsOn((await next()).mountId)).toBe(true)
+      expect(await alive(alice.browser)).toBe(true)
     })
 
     test('only the showing’s own person and display move it on, and only while it is theirs to show', async () => {
@@ -6367,6 +6381,19 @@ describe('whether a turn of a page’s conversation is running, as its machine s
     await vi.advanceTimersByTimeAsync(4000)
     await m.as.mutation(api.turns.say, { for: SESSION, running: false })
     expect((await work()).plan?.turn).toEqual({ since: began, endedAt: began + 4000 })
+    // With no turn running a sign of life of the machine changes nothing in the list, which is not sent again for it
+    const rests = await alice.browser.query(api.artifacts.list, {})
+    expect(rests.map((p) => p.work.machineSeenAt)).toEqual([null, null, null, null])
+    const report = () => m.as.mutation(api.machines.report, { connectorVersion: '0.1.0', harnesses: [] })
+    await vi.advanceTimersByTimeAsync(ALIVE.everyMs)
+    await report()
+    expect(await alice.browser.query(api.artifacts.list, {})).toEqual(rests)
+    // While one runs it says of the agent whether its machine is there still
+    await m.as.mutation(api.turns.say, { for: SESSION, running: true })
+    await vi.advanceTimersByTimeAsync(ALIVE.everyMs)
+    await report()
+    const seen = await work()
+    expect([seen.plan?.machineSeenAt, seen.second?.machineSeenAt, seen.other?.machineSeenAt]).toEqual([Date.now(), Date.now(), null])
     // What its agent said above a page is told with when, since that is no change to the page
     expect((await alice.browser.query(api.artifacts.list, {})).find((p) => p.slug === 'plan')?.saidAt).toBeNull()
   })

@@ -90,6 +90,7 @@ export const list = query({
       if (conversation && !workspaces.has(conversation)) workspaces.set(conversation, await workspaceOf(ctx, a.machineId!, a.session!.harness, a.session!.id))
       const workspace = conversation ? (workspaces.get(conversation) ?? null) : null
       if (conversation && !turns.has(conversation)) turns.set(conversation, await turnOf(ctx, machine, a.session))
+      const turn = conversation ? (turns.get(conversation) ?? null) : null
       cards.push({
         ...card(a, a.waiting ?? 0, machine?.name ?? null),
         workspace: workspace?.key ?? null,
@@ -99,10 +100,12 @@ export const list = query({
         call: calls.has(a._id) ? callSaid(calls.get(a._id)!) : null,
         // What the grid's card goes by to say that the page's agent is at work, as the page's own
         // bar does: the turn of its conversation, when its machine was last heard from, and when a
-        // person last stopped it
+        // person last stopped it. A machine is heard from twice a minute, and what changes in one
+        // card has the whole list sent again to every open tab: so when it was is said only while a
+        // turn is running, which is all it is asked for, and a list with no agent at work rests
         work: {
-          turn: conversation ? (turns.get(conversation) ?? null) : null,
-          machineSeenAt: machineSeenAt(machine),
+          turn,
+          machineSeenAt: turn && turn.endedAt === null ? machineSeenAt(machine) : null,
           stoppedAt: stoppedAt(a, machine),
         },
         // When its agent last said something above the page, which is no change to the page itself

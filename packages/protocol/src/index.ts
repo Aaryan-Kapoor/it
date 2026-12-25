@@ -608,7 +608,13 @@ export const RETENTION = {
   pendingActionDays: 30,
   notificationDays: 30,
   stagingHours: 1,
-  mountHours: 24,
+  /**
+   * The record of a showing, which goes by when it was begun. The showing itself is over after a
+   * day, but its document may stand in a tab for longer, as in a computer that slept over a
+   * weekend: what was typed there is handed to the page as it is shown again only while there is
+   * a record to say whose page it was typed in (`mounts.handsOn`).
+   */
+  mountHours: 7 * 24,
   /** A file that was prepared for an action that was never accepted: longer than a browser keeps an unsent click. */
   unattachedFileDays: 8,
 } as const

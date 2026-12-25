@@ -541,6 +541,17 @@ describe('the script inside a page', () => {
     expect(port.sent).toEqual([{ type: 'it:lapsed' }])
   })
 
+  test('a page whose computer slept for longer than its showing lasts finds that out as it is looked at again, or the network is back, and not minutes later', async () => {
+    for (const wakes of [(w: Window) => w.document.dispatchEvent(new Event('visibilitychange')), (w: Window) => w.dispatchEvent(new Event('online'))]) {
+      const p = load()
+      const port = p.answer()
+      p.page.keepStatus = 401
+      wakes(p.w as never)
+      await p.advance(100)
+      expect(port.sent).toEqual([{ type: 'it:lapsed' }])
+    }
+  })
+
   test('a page that names another site as where its addresses begin still asks at its own, where its showing is', async () => {
     // The address it asks at holds the showing's token, which is for the service that showed the page and for nobody else
     const p = load('<base href="https://elsewhere.invalid/assets/">')
