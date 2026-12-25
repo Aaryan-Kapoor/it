@@ -33,7 +33,7 @@ import path from 'node:path'
 import { PORTS } from '@it/protocol'
 import { build, type Plugin } from 'esbuild'
 import { zipSync } from 'fflate'
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, vi, test as whole } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { FUNCTIONS_HASH, functions as functionsText } from './src/functions.generated'
 import { markInstallation } from './src/installation'
 import { api, backendAt, call, type Machine, machineFile, type Problem, readJson, VERSION } from './src/lib'
@@ -61,11 +61,7 @@ import { doorKey, instanceName, makeConfig, programFile, RELEASE, readConfig, ty
 import { startDoor } from './src/serve/door'
 import { begin } from './src/serve/firstrun'
 import { runningFor } from './src/service'
-import { inParts } from './test-parts'
 import { bases } from './test-ports'
-
-// Each part of this file runs the tests that are its own (test-parts.ts)
-const test = inParts(whole)
 
 const windows = process.platform === 'win32'
 /** The backend program on this machine: the one IT_BACKEND_BIN names, or the one the `convex` package keeps. */

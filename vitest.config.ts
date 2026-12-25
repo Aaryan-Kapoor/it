@@ -1,11 +1,12 @@
 import { configDefaults, defineConfig } from 'vitest/config'
 
-// The two longest files start real programs and connectors and then mostly wait for them: on their
-// own they use a tenth of one processor. So each is run in parts, every part a project that runs
-// the same file and takes the tests that are its own (packages/cli/test-parts.ts), and more of
-// the parts run at a time than the machine has processors. They run after the other files, which
-// do compute and are run by as many programs as the machine has processors for.
-const IN_PARTS = { 'packages/cli/connector.test.ts': 6, 'packages/cli/backend.test.ts': 4 }
+// The longest file starts connectors and then mostly waits for them: on its own it uses a tenth of
+// one processor. So it is run in parts, every part a project that runs the same file and takes the
+// tests that are its own (packages/cli/test-parts.ts), and more of the parts run at a time than the
+// machine has processors. They run after the other files, which do compute and are run by as many
+// programs as the machine has processors for. Not every file that waits can be cut like this: the
+// tests in backend.test.ts look at every program on the machine, and would see each other's.
+const IN_PARTS = { 'packages/cli/connector.test.ts': 6 }
 const PARTS_AT_A_TIME = 6
 // What a run is told of how many files to run at a time is about those others. Vitest would hold
 // every project to it, whatever the project says for itself, so it is taken from the environment.
