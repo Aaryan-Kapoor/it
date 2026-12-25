@@ -514,10 +514,9 @@ describe('a card’s tray', () => {
   test('while It cannot be reached, Pin, Delete and Archive say that they wait, and say nothing of it while it can', async () => {
     const { connectionBy, WAITS } = await import('./notifications')
     const waits = async (press: () => Promise<unknown>) => {
-      const before = toasts().filter((t) => t === WAITS).length
       await press()
       await act(async () => new Promise((r) => setTimeout(r, 850)))
-      return toasts().filter((t) => t === WAITS).length - before
+      return toasts().filter((t) => t === WAITS).length
     }
     await draw()
     expect(await waits(() => click(action('Outage note to customers', 'Pin')))).toBe(0)

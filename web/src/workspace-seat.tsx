@@ -20,7 +20,7 @@ import {
 import { AppMark, appChoiceName, appName } from './appmark'
 import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, type Picked, tooLongSaid, useAttach, useDraft } from './attach'
 import { copy } from './brand'
-import { type Call, CallCard, SeenCall } from './call'
+import { type Call, CallCard, ForWhat, SeenCall } from './call'
 import { FIND_KEY } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { ageSaid, api, displayKey, type Id, NOT_YET_REVOKED, refusal, useBackendTakes } from './lib'
@@ -310,6 +310,7 @@ function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonE
         <span className="ws-cap-line" role="status" aria-live="polite">
           {/* A call's sentence is said once: in the head over its small page where it has one, and here where it has none */}
           <Line text={p.w.call?.framed ? 'Needs you' : line.text} className="ws-cap-main" />
+          <ForWhat call={p.w.call?.framed ? p.w.call : null} />
           {line.after && <small> · {line.after}</small>}
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}
@@ -651,7 +652,10 @@ function StateStrip(p: SeatProps & { app: string }) {
     return (
       <div className="ws-p-state">
         <span className="ws-sdot" data-s="needs" />
-        <span className="ws-p-state-t">Needs you</span>
+        <span className="ws-p-state-t" role="status">
+          Needs you
+          <ForWhat call={p.w.call} />
+        </span>
         <span className="ws-clock">{ageSaid(since, p.now)}</span>
         {/* Its agent may work on while it waits: the run is stopped from here, as while it works */}
         {p.working && p.allowed.stop && (
@@ -974,8 +978,11 @@ export function TypeBox({
         <div className="ws-box-files">
           {takesFiles && <FileChips files={att.files} onRemove={att.remove} compact />}
           {takesFiles && refused && (
-            <p className="ws-box-refused" role="alert">
-              {refused}
+            <p className="ws-box-refused" role="status">
+              <span>{refused}</span>
+              <button type="button" className="ws-box-again" onClick={() => setRefused(null)}>
+                Got it
+              </button>
             </p>
           )}
           {tooLong && (

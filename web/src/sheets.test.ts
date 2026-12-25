@@ -39,6 +39,7 @@ const UNSTYLED = new Set([
   'page-bar',
   'page-meta',
   'page-nav-meta-part',
+  'page-request-refused',
   'page-title',
   'toasts',
   'tray',
@@ -76,6 +77,26 @@ describe('the site’s stylesheets', () => {
   test('the classes kept as names alone are still named somewhere, so the list does not outlive them', () => {
     const names = named()
     expect([...UNSTYLED].filter((name) => !names.has(name))).toEqual([])
+  })
+
+  test('a notice comes under the notices of the site, clear of a call under a page’s bar and beside the box or the seat the person opened, and its foot stays above a phone’s home bar', () => {
+    const rules = sheets
+      .flatMap((s) => [...s.text.matchAll(/([^{}]+)\{([^{}]*)\}/g)])
+      .filter(([, selector]) => /\.toast-stack\s*$/.test(selector!))
+      .map(([, selector, rule]) => ({ selector: selector!.trim(), rule: rule! }))
+    const ofSite = rules.filter((r) => !r.selector.includes('[data-view="page"]') && /top: calc\(var\(--bar-h/.test(r.rule))
+    expect(ofSite.map((r) => r.rule.includes('var(--notices-h, 0px)'))).toEqual([true, true])
+    const footed = rules.filter((r) => /[^-]bottom: calc|bottom: \d/.test(r.rule))
+    expect(footed.filter((r) => !r.rule.includes('safe-area-inset-bottom'))).toEqual([])
+    expect(footed.some((r) => r.selector.includes('.page-call') && r.selector.includes('.page-view > .call-seen'))).toBe(true)
+    const beside = rules.filter((r) => /right: auto/.test(r.rule)).map((r) => r.selector)
+    expect(beside).toHaveLength(1)
+    for (const opened of ['.page-talk--open', '.ws-seat--open', '.ws-cap-call']) expect(beside[0]).toContain(opened)
+  })
+
+  test('what a page’s bar says of an error or of clicks refused has a row of its own, and moves none of the bar’s buttons', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    expect(/\n\.page-nav > \.status \{([^}]*)\}/.exec(shared)![1]).toContain('flex-basis: 100%')
   })
 
   test('an icon and an agent app’s mark are blocks of their own size in every view, by a rule that no view keeps to itself', () => {

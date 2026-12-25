@@ -1559,6 +1559,9 @@
   margin-left: -10px;
 }
 .ws-box-refused {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
   font-size: 12px;
   line-height: 1.45;
   color: var(--wait);

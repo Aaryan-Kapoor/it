@@ -296,6 +296,25 @@ test('more than a message takes is kept whole in the box, said to be too long, a
   expect(sent).toEqual([log.slice(-3000)])
 })
 
+test('files that were left out are said to be with a way to put that away, as the composer says it', async () => {
+  const { learnTakes } = await import('./lib')
+  learnTakes([TAKES.workspaceFiles])
+  await seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } })
+  const chooser = host.querySelector<HTMLInputElement>('input[type="file"]')!
+  Object.defineProperty(chooser, 'files', { value: Array.from({ length: 12 }, (_, n) => new File(['x'], `f${n}.txt`)) })
+  await act(async () => void chooser.dispatchEvent(new Event('change', { bubbles: true })))
+  const said = () => host.querySelector('.ws-box-refused')
+  expect([said()!.getAttribute('role'), said()!.querySelector('span')!.textContent]).toEqual([
+    'status',
+    'At most 10 files go with one message, so 2 were left out.',
+  ])
+  const gotIt = said()!.querySelector('button')!
+  expect(gotIt.textContent).toBe('Got it')
+  await act(async () => gotIt.click())
+  expect(said()).toBeNull()
+  learnTakes([])
+})
+
 describe('a message sent while another is on its way', () => {
   const sent: string[] = []
   beforeEach(() => {
@@ -427,6 +446,13 @@ describe('a call its agent made, in the seat', () => {
     expect(frame()).toBeNull()
     expect(shown).toEqual([])
     expect(host.querySelector('.call-elsewhere')!.textContent).toBe('This screen shows the question. A browser paired as yours answers it.')
+  })
+
+  test('is said aloud with what it is for, by the closed seat and by the open one', async () => {
+    await seat()
+    expect(host.querySelector('.ws-cap-line[role="status"]')!.textContent).toBe(`Needs you. ${CALL.sentence}`)
+    await seat({ open: true })
+    expect(host.querySelector('.ws-p-state [role="status"]')!.textContent).toBe(`Needs you. ${CALL.sentence}`)
   })
 
   test('one that ended when the view was opened is kept in sight until it is put away', async () => {

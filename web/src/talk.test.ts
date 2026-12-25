@@ -477,6 +477,30 @@ describe('what a page’s agent said above the page', () => {
     expect(line()).toBe('Bigger now.')
   })
 
+  test('waits in the bubble as well while the sentence of a call that has ended is kept under the bar, until it is put away', async () => {
+    page = { ...page, call: null }
+    await shown()
+    // Said aloud as it comes, from a region that was there before it, and once
+    const aloud = () => [...host.querySelectorAll('.page-view > [role="status"]')].map((r) => r.textContent)
+    const region = host.querySelector('.page-view > .sr-only[role="status"]')
+    expect(aloud()).toEqual([''])
+    page = { ...page, call: { id: 'call1', sentence: 'The report is ready', at: NOW, framed: false } }
+    await drawnAgain()
+    page = { ...page, call: null }
+    await drawnAgain()
+    expect(host.querySelector('.call-seen')!.textContent).toBe('The report is ready')
+    expect(aloud()).toEqual(['Needs you. The report is ready'])
+    expect(host.querySelector('.page-view > .sr-only[role="status"]')).toBe(region)
+    page = { ...page, said: { text: 'Bigger now.', at: NOW } }
+    await drawnAgain()
+    const bubble = host.querySelector<HTMLButtonElement>('.talk-btn')!
+    expect([host.querySelector('.page-talk--peek'), bubble.getAttribute('data-waiting')]).toEqual([null, 'true'])
+    await act(async () => host.querySelector<HTMLButtonElement>('.call-seen .call-away')!.click())
+    page = { ...page, said: { text: 'And blue.', at: NOW + 1000 } }
+    await drawnAgain()
+    expect(host.querySelector('.page-talk--peek .page-talk-text')!.textContent).toBe('And blue.')
+  })
+
   test('goes back into the bubble once the person turns to the page, and is there when the box is opened', async () => {
     page = { ...page, said: { text: 'Bigger now.', at: NOW - 60_000 } }
     await shown()

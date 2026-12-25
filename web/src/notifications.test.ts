@@ -335,6 +335,100 @@ describe('a notice over the screen', () => {
     expect(shown()).toEqual(['The words of n1'])
   })
 
+  test('one the person pressed, or put away with its cross or Escape, is no longer new in the bell; one that went by itself still is', async () => {
+    const { Bell, putAwayToasts, Toasts } = await import('./notifications')
+    const both = () => act(async () => root.render(createElement('div', null, createElement(Bell), createElement(Toasts))))
+    const seen = () => given.filter((g) => g.name === 'notifications:seen').map((g) => (g.args as { ids: string[] }).ids)
+    await both()
+    notes = [4, 3, 2, 1].map((n) => arriving(`n${n}`, n, { sticky: n !== 1 }))
+    await both()
+    // Three are shown, and the first of them all goes to the tray untold: nobody has seen that one
+    await act(async () => host.querySelector<HTMLElement>('.toast')!.click())
+    expect(seen()).toEqual([['n4']])
+    await act(async () => host.querySelector<HTMLElement>('.toast-close')!.click())
+    expect(seen()).toEqual([['n4'], ['n3']])
+    await act(async () => void putAwayToasts())
+    expect(seen()).toEqual([['n4'], ['n3'], ['n2']])
+    notes = [arriving('n5', 5), ...notes]
+    await both()
+    await later(8_100)
+    expect(shown()).toEqual([])
+    expect(seen()).toHaveLength(3)
+  })
+
+  test('a call is not told again by a notification where it is shown, nor once the person leaves it, and is told everywhere else', async () => {
+    const { Bell, Toasts } = await import('./notifications')
+    const { navigate } = await import('./lib')
+    const both = () => act(async () => root.render(createElement('div', null, createElement(Bell), createElement(Toasts))))
+    const go = (path: string) => act(async () => navigate(path))
+    const plan = { slug: 'plan', workspace: 'wkey0000aaaaaaaaaaaa', call: { slug: 'plan', workspace: 'wkey0000aaaaaaaaaaaa' } }
+    // Under the bar of its page, and in the seat of the workspace that shows the page
+    for (const [n, at] of [
+      [1, '/p/plan'],
+      [2, '/w/wkey0000aaaaaaaaaaaa'],
+    ] as const) {
+      await go(at)
+      notes = []
+      await both()
+      notes = [arriving(`n${n}`, n * 10, plan)]
+      await both()
+      expect([shown(), bell().getAttribute('aria-label')]).toEqual([[], 'Notifications'])
+      await go('/')
+      expect([shown(), bell().getAttribute('aria-label')]).toEqual([[], 'Notifications, 1 new'])
+    }
+    // On any other page, and one from a workspace’s own call at the page it shows, which says nothing of that call
+    await go('/p/plan')
+    notes = [
+      arriving('n4', 40, { ...plan, call: { slug: null, workspace: 'wkey0000aaaaaaaaaaaa' } }),
+      arriving('n3', 30, { ...plan, call: { slug: 'bills', workspace: null } }),
+    ]
+    await both()
+    expect(shown()).toEqual(['The words of n4', 'The words of n3'])
+    await go('/')
+  })
+
+  test('the site’s own words stay as long as they take to read, and the same words said again stand there once, with their whole time again', async () => {
+    const { say } = await import('./notifications')
+    const { NOT_YET_REVOKED } = await import('./lib')
+    const own = () => [...host.querySelectorAll('.toast--own')].map((t) => t.textContent)
+    await toasts()
+    await act(async () => say('Link copied'))
+    await later(2_000)
+    await act(async () => say('Link copied'))
+    expect(own()).toEqual(['Link copied'])
+    await later(2_000)
+    expect(own()).toEqual(['Link copied'])
+    await later(700)
+    expect(own()).toEqual([])
+    // A sentence of more than twenty words, which 2.6 seconds were too short for
+    await act(async () => say(NOT_YET_REVOKED))
+    await later(6_500)
+    expect(own()).toEqual([NOT_YET_REVOKED])
+    await later(2_000)
+    expect(own()).toEqual([])
+  })
+
+  test('that presses wait for It is said once for all of them, and no longer than the last of them waits', async () => {
+    const { connectionBy, orWaits, WAITS } = await import('./notifications')
+    const own = () => [...host.querySelectorAll('.toast--own')].map((t) => t.textContent)
+    const done: (() => void)[] = []
+    const press = () => void orWaits(new Promise<void>((r) => done.push(r)))
+    await toasts()
+    connectionBy(() => false)
+    try {
+      for (let n = 0; n < 3; n++) press()
+      await later(900)
+      expect(own()).toEqual([WAITS])
+      await act(async () => done[0]!())
+      await act(async () => done[2]!())
+      expect(own()).toEqual([WAITS])
+      await act(async () => done[1]!())
+      expect(own()).toEqual([])
+    } finally {
+      connectionBy(() => true)
+    }
+  })
+
   test('the site’s own words with something to do stay while the keys or the pointer are on them', async () => {
     const { say } = await import('./notifications')
     await toasts()
