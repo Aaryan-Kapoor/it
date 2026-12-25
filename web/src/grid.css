@@ -81,6 +81,17 @@
   background: var(--bg);
 }
 
+/* The grid stays where it is scrolled to as its cards change places. A browser that is left to it
+   scrolls after one of them, which is any of them, and after a pin that is to the grid's top */
+.grid {
+  overflow-anchor: none;
+}
+/* Cards that have just gone to other places by themselves take no press (`usePlaces` in grid.tsx) */
+.grid[data-moved] .page-card,
+.grid[data-moved] .page-card .card-actions {
+  pointer-events: none;
+}
+
 /* A card that needs the person has an amber edge round its picture */
 .page-card[data-state="needs"] .card-preview::after,
 .page-card[data-state="needs"]:hover .card-preview::after,

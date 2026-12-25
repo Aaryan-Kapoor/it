@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getFunctionName } from 'convex/server'
-import { Activity, act, createElement } from 'react'
+import { Activity, act, createElement, type FunctionComponent, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -44,6 +44,8 @@ vi.mock('./session', () => ({ useSession: () => ({ service: undefined }) }))
 vi.mock('./mount', () => ({ Mount: () => null, Mounts: () => null }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
+/** What keeps the grid drawn and hidden, as the site keeps it (app.tsx). */
+const Kept = Activity as FunctionComponent<{ mode: 'visible' | 'hidden'; children?: ReactNode }>
 let root: Root
 let host: HTMLElement
 async function grid(pages = [card('plan', 'Plan'), card('list', 'List', true)], owner = true) {
@@ -185,7 +187,7 @@ describe('the button that opens a card’s actions', () => {
     const said = (ago: Record<string, number>, mode: 'visible' | 'hidden' = 'visible') =>
       act(async () => {
         const pages = Object.entries(ago).map(([id, min]) => ({ ...card(id, id), saidAt: NOW - min * 60_000 }))
-        root.render(createElement(Activity, { mode }, createElement(Grid, { pages, owner: false, query: '', onQuery: () => {} })))
+        root.render(createElement(Kept, { mode }, createElement(Grid, { pages, owner: false, query: '', onQuery: () => {} })))
       })
     const names = () => [...host.querySelectorAll('.card-title')].map((t) => t.textContent)
     await said({ plan: 1, list: 2, trip: 3 })

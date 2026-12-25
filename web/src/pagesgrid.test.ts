@@ -9,7 +9,7 @@
 // new card coming up first after the pinned.
 import { TAKES } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
-import { Activity, act, createElement } from 'react'
+import { Activity, act, createElement, type FunctionComponent, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -189,6 +189,8 @@ const screen = (over: Record<string, unknown>) => ({
   ...over,
 })
 
+/** What keeps the grid drawn and hidden, as the site keeps it (app.tsx). */
+const Kept = Activity as FunctionComponent<{ mode: 'visible' | 'hidden'; children?: ReactNode }>
 let root: Root
 let host: HTMLElement
 let query = ''
@@ -210,7 +212,7 @@ async function draw(onOpen?: (p: { slug: string }) => void) {
     query = q
   }
   const grid = createElement(PagesGrid, { pages: data['artifacts:list'] as never, query, onQuery, onOpen })
-  await act(async () => root.render(createElement('div', null, createElement(Activity, { mode: hidden ? 'hidden' : 'visible' }, grid), createElement(Toasts))))
+  await act(async () => root.render(createElement('div', null, createElement(Kept, { mode: hidden ? 'hidden' : 'visible' }, grid), createElement(Toasts))))
 }
 /** Goes from Pages to an address of the site, or back to Pages, which is hidden meanwhile. */
 async function goTo(to: string) {
@@ -648,10 +650,86 @@ describe('a card’s tray', () => {
     expect([question(), calls('artifacts:remove')]).toEqual([null, [{ artifactId: 'id-outage' }]])
   })
 
+  /** What is in each place of the grid: a card, by its name, or the place that one has just left. */
+  const items = () =>
+    [...host.querySelectorAll('.grid > li')].map((li) => (li.classList.contains('grid-gap') ? 'gap' : li.querySelector('.card-title')?.textContent))
+  /** Presses a button of a card with a pointer that rests there after it. */
+  const restOn = (el: Element) =>
+    act(async () => void el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: 300, clientY: 200 })))
+  const moveOn = () => act(async () => void document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 330, clientY: 200 })))
+
+  test('so does a pinned card, and one that is pinned, unpinned or brought back: its place is empty, and no other card comes under the pointer', async () => {
+    data['workspaces:list'] = [{ ...LISBON, pinned: true }, NOTES, PR, RUNS]
+    await draw()
+    const all = [
+      'This morning’s brief',
+      'Three days in Lisbon',
+      'Pull request 557',
+      'Test run time',
+      'Release notes for version 50',
+      'Outage note to customers',
+    ]
+    expect(items()).toEqual(all)
+    // Archived: the other pinned card, and every card after it, stays where it is, though one's agent has finished since
+    await restOn(action('Three days in Lisbon', 'Archive'))
+    data['workspaces:list'] = [NOTES, { ...PR, call: null }, RUNS]
+    await draw()
+    expect(items()).toEqual(all.map((name) => (name === 'Three days in Lisbon' ? 'gap' : name)))
+    await moveOn()
+    expect(items()).toEqual(all.filter((name) => name !== 'Three days in Lisbon'))
+    // Pinned: it goes to the front, which is said, and what comes under the pointer is no card with a Pin of its own
+    const at = items().indexOf('Outage note to customers')
+    await restOn(action('Outage note to customers', 'Pin'))
+    data['artifacts:list'] = PAGES.map((p) => (p.slug === 'outage' ? { ...p, pinned: true } : p))
+    await draw()
+    expect([items()[0], items()[at], toasts().at(-1)]).toEqual(['Outage note to customers', 'gap', 'Pinned'])
+    await moveOn()
+    // Unpinned under Pinned, which it leaves
+    await click(filter('Pinned'))
+    expect(items()).toEqual(['Outage note to customers', 'This morning’s brief'])
+    await restOn(action('Outage note to customers', 'Unpin'))
+    data['artifacts:list'] = PAGES
+    await draw()
+    expect(items()).toEqual(['gap', 'This morning’s brief'])
+    await moveOn()
+    expect(items()).toEqual(['This morning’s brief'])
+    // And brought back from among the archived
+    const old = ['A scoreboard for the quiz', 'The menu'].map((title, i) => ws(`wold${i}aaaaaaaaaaaaaaa`, title, { archivedAt: NOW - MIN }))
+    data['workspaces:archived'] = { count: 2, workspaces: old, next: null }
+    await click(filter('All'))
+    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
+    await restOn(item('A scoreboard for the quiz').querySelector('.card-back')!)
+    data['workspaces:archived'] = { count: 1, workspaces: old.slice(1), next: null }
+    await draw()
+    expect(items()).toEqual(['gap', 'The menu'])
+    await moveOn()
+    expect(items()).toEqual(['The menu'])
+  })
+
+  test('cards that move by themselves, as a page is made or an agent finishes, take no press for a moment, and what the person chose moves them at no such cost', async () => {
+    await draw()
+    const grid = () => host.querySelector('ul.grid') as HTMLElement
+    const settled = () => act(async () => new Promise((r) => setTimeout(r, 650)))
+    const takesNone = () => grid().dataset.moved !== undefined
+    expect(takesNone()).toBe(false)
+    data['artifacts:list'] = [...PAGES, page('new', 'A chessboard', { updatedAt: NOW })]
+    await draw()
+    expect([names()[1], takesNone()]).toEqual(['A chessboard', true])
+    await settled()
+    expect(takesNone()).toBe(false)
+    // A card that says something else and stays where it is moves nothing
+    data['workspaces:list'] = [LISBON, NOTES, PR, { ...RUNS, doing: { text: 'writing it down', at: NOW } }]
+    await draw()
+    expect(takesNone()).toBe(false)
+    await click(filter('Working'))
+    expect(takesNone()).toBe(false)
+    data['workspaces:list'] = [LISBON, NOTES, PR, { ...RUNS, facts }]
+    await draw()
+    expect([names(), takesNone()]).toEqual([['Release notes for version 50'], true])
+  })
+
   test('a card archived or deleted with the pointer leaves its place empty until the pointer moves, so that the next card’s tray does not come under it', async () => {
     await draw()
-    const items = () =>
-      [...host.querySelectorAll('.grid > li')].map((li) => (li.classList.contains('grid-gap') ? 'gap' : li.querySelector('.card-title')?.textContent))
     const before = items()
     const at = before.indexOf('Three days in Lisbon')
     const press = (el: Element, x: number, y: number) =>
@@ -1139,6 +1217,20 @@ describe('a card’s menu', () => {
     await key(input, 'Escape')
     expect(calls('workspaces:rename')).toEqual([])
     expect(card('Three days in Lisbon')).toBeDefined()
+  })
+
+  test('a card pinned with the keys, which goes to the front, hands them to the one that comes into its place, and one that stays keeps them', async () => {
+    await draw()
+    const pin = async (title: string) => {
+      card(title).focus()
+      await click(action(title, 'Pin'))
+      return titleOf(document.activeElement!)?.textContent
+    }
+    expect(await pin('Outage note to customers')).toBe('Three days in Lisbon')
+    // The first after the pinned stays the first after them, but for the pinned that is older than it
+    data['artifacts:list'] = PAGES.filter((p) => p.slug !== 'brief')
+    await draw()
+    expect(await pin('Pull request 557')).toBe('Pull request 557')
   })
 
   test('for a page it copies the link, pins and deletes, and deleting asks first', async () => {

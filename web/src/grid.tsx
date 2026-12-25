@@ -23,6 +23,7 @@ import {
   useState,
 } from 'react'
 import { IconLink, IconMore, IconPin } from './brand'
+import { CALL_STILL_MS } from './call'
 import { noteStayed, stayKept } from './composer-data'
 import { useAsk } from './dialog'
 import { Glyph } from './glyphs'
@@ -43,6 +44,7 @@ import {
   SORTS,
   type Sort,
   seenKept,
+  sorted,
   stepFrom,
   type WorkspaceCardRow,
 } from './grid-data'
@@ -53,7 +55,7 @@ import { copyAndSay, orWaits, say } from './notifications'
 import { agentName, awaySaid, DeletionStatus, deleteAsked, NoneFound, NotYetHere, PageCover, StandIn, useUnreachable } from './pages'
 import { openPill, Pill } from './pill'
 import type { MachineRow, ScreenRow } from './start-data'
-import { backSaid, sayArchived } from './workspace-data'
+import { backSaid, pinnedSaid, sayArchived } from './workspace-data'
 import './grid.css'
 
 /**
@@ -87,14 +89,13 @@ type Showing = Filter | 'archived'
 export function useSettled(cards: readonly GridCard[], all: readonly GridCard[], drawnFor: string, sort: Sort, liveFirst: boolean): GridCard[] {
   /** How often the person has come back to the grid from another section. */
   const [back, setBack] = useState(0)
-  const pinned = all
-    .filter((c) => c.pinned)
-    .map((c) => c.key)
-    .sort()
-    .join(' ')
-  const settledFor = `${drawnFor}\n${pinned}\n${back}`
+  const settledFor = `${drawnFor}\n${back}`
   const held = useRef<{ for: string; order: string[] | null }>({ for: settledFor, order: null })
-  if (held.current.for !== settledFor) held.current = { for: settledFor, order: null }
+  // Whether each card was pinned, as the grid was last drawn: a pinned card that leaves is no pin taken away, and moves no other
+  const pins = useRef<ReadonlyMap<string, boolean>>(new Map())
+  const pinnedAnew = all.some((c) => (pins.current.get(c.key) ?? c.pinned) !== c.pinned)
+  pins.current = new Map(all.map((c) => [c.key, c.pinned]))
+  if (pinnedAnew || held.current.for !== settledFor) held.current = { for: settledFor, order: null }
   // Told once what the grid asks for has been read again, which it was not while it was hidden, so that the order is of the cards as they are now
   const toSection = useRef(false)
   useEffect(() => {
@@ -103,13 +104,79 @@ export function useSettled(cards: readonly GridCard[], all: readonly GridCard[],
       toSection.current = !/^\/[pw]\//.test(location.pathname)
     }
   }, [])
-  // `settledFor` stands for all the held order is let go of with
+  // `settledFor` stands for what the held order is let go of with, but for a pin, with which the cards are others too
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   return useMemo(() => {
     const got = arranged(cards, held.current.order, sort, liveFirst)
     held.current.order = got.order
     return got.cards
   }, [cards, sort, liveFirst, settledFor])
+}
+
+/** A press on a button of a card, as far as what comes under the pointer after it goes. */
+type Press = { detail: number; clientX: number; clientY: number; nativeEvent: Event }
+
+/**
+ * Where the cards of a grid lie, so that a press takes the card it was meant for, or none.
+ *
+ * The person's own press on a card may take it out of its place, as Archive, Delete, Bring back and
+ * a pin do. That place (`keepPlace`) is kept empty until the pointer moves, so that the cards after
+ * it do not close up under a pointer at rest, with the same button of the next card under it for a
+ * second press. It is let go of too where the grid is drawn for something else (`drawnFor`).
+ *
+ * Whatever else moves the cards, as a new one that comes first or one that leaves a filter by
+ * itself, moves them at once, and then the grid takes no press for as long as a call that has just
+ * come takes none (grid.css): one aimed at what was there a moment before opens nothing.
+ */
+export function usePlaces(
+  grid: RefObject<HTMLElement | null>,
+  shown: readonly GridCard[],
+  drawnFor: string,
+): { laid: readonly (GridCard | null)[]; keepPlace: (c: GridCard, e: Press, asked?: boolean) => void } {
+  /** The place kept, by where it is, with where the press was, or null where the pointer has gone on to answer the question asked first and rests there. */
+  const [gap, setGap] = useState<{ key: string; pinned: boolean; at: number; from: [number, number] | null; for: string } | null>(null)
+  useEffect(() => {
+    if (!gap) return
+    // The browser says a pointer moved where it was only the cards that moved under it: only a move away from where it was counts
+    let from = gap.from
+    const moved = (e: PointerEvent) => {
+      from ??= [e.clientX, e.clientY]
+      if (Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 4) setGap(null)
+    }
+    document.addEventListener('pointermove', moved)
+    return () => document.removeEventListener('pointermove', moved)
+  }, [gap])
+
+  const now = useRef({ shown, drawnFor })
+  now.current = { shown, drawnFor }
+  const keepPlace = useCallback((c: GridCard, e: Press, asked = false) => {
+    // Neither the keys nor a finger rest on what comes next
+    if (e.detail === 0 || (e.nativeEvent as PointerEvent).pointerType === 'touch') return
+    const { shown, drawnFor } = now.current
+    setGap({ key: c.key, pinned: c.pinned, at: shown.findIndex((s) => s.key === c.key), from: asked ? null : [e.clientX, e.clientY], for: drawnFor })
+  }, [])
+
+  // Empty once the card has gone from it, or has been pinned or unpinned into another
+  const is = gap ? shown.findIndex((c) => c.key === gap.key) : -1
+  const left = gap !== null && gap.at >= 0 && is !== gap.at && (is < 0 || shown[is]?.pinned !== gap.pinned)
+  const hole = left && gap.for === drawnFor && shown.length > 0 ? gap.at : -1
+  const laid = useMemo(() => (hole < 0 ? shown : [...shown.slice(0, hole), null, ...shown.slice(hole)]), [shown, hole])
+
+  const lay = useRef({ laid, hole, for: drawnFor })
+  const settling = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  useLayoutEffect(() => {
+    const was = lay.current
+    lay.current = { laid, hole, for: drawnFor }
+    // Drawn for something else, or the empty place closed or opened: that is the person's own doing, and expected
+    if (was.laid === laid || was.for !== drawnFor || was.hole !== hole) return
+    const place = new Map(was.laid.map((c, i) => [c?.key, i]))
+    const el = grid.current
+    if (!el || !laid.some((c, i) => c && place.has(c.key) && place.get(c.key) !== i)) return
+    el.dataset.moved = ''
+    clearTimeout(settling.current)
+    settling.current = setTimeout(() => delete el.dataset.moved, CALL_STILL_MS)
+  }, [grid, laid, hole, drawnFor])
+  return { laid, keepPlace }
 }
 
 export function PagesGrid({
@@ -154,13 +221,6 @@ export function PagesGrid({
   const filters = useRef<HTMLDivElement>(null)
   /** The card of what was just started, which gets the keys once the grid has it. */
   const [fresh, setFresh] = useState<string | null>(null)
-  /**
-   * The place of a card that left the grid by a press on its tray, with where that press was, or
-   * null where the pointer has gone on to answer the question asked first and rests there. It
-   * is kept empty until the pointer moves, so that the cards after it do not close up under a
-   * pointer at rest, with the same button of the next card's tray under it for a second press.
-   */
-  const [gap, setGap] = useState<{ key: string; at: number; from: [number, number] | null; for: string } | null>(null)
 
   const organize = useMutation(api.artifacts.organize)
   const convex = useConvex()
@@ -186,9 +246,10 @@ export function PagesGrid({
     [all, filter, app, query, renaming],
   )
   const shown = useSettled(wanted, all, drawnFor, sort, liveFirst)
-  /** The cards as they lie now, for what goes on once a question asked over them is answered. */
-  const laidNow = useRef({ shown, drawnFor })
-  laidNow.current = { shown, drawnFor }
+  const { laid, keepPlace } = usePlaces(grid, shown, drawnFor)
+  /** The cards as they are now, for what goes on once a question asked over them is answered. */
+  const shownNow = useRef(shown)
+  shownNow.current = shown
 
   // The keys are on the card that was open, once the grid is back and has it
   const hasCards = shown.length > 0
@@ -253,18 +314,6 @@ export function PagesGrid({
     return () => document.removeEventListener('keydown', onEscape)
   }, [tray])
 
-  useEffect(() => {
-    if (!gap) return
-    // The browser says a pointer moved where it was only the cards that moved under it: only a move away from where it was counts
-    let from = gap.from
-    const moved = (e: PointerEvent) => {
-      from ??= [e.clientX, e.clientY]
-      if (Math.hypot(e.clientX - from[0], e.clientY - from[1]) > 4) setGap(null)
-    }
-    document.addEventListener('pointermove', moved)
-    return () => document.removeEventListener('pointermove', moved)
-  }, [gap])
-
   /** Puts the keys on a card, once what was drawn over it has gone, where the grid is scrolled to now. */
   const backTo = useCallback((key: string) => requestAnimationFrame(() => cardEl(grid.current, key)?.focus({ preventScroll: true })), [])
 
@@ -281,6 +330,7 @@ export function PagesGrid({
     setFresh(`w:${key}`)
   }
 
+  /** Pins a card or unpins it, which puts it somewhere else in the grid, out of sight where that is far off: that it was done is said. */
   const togglePin = (c: GridCard) =>
     orWaits<unknown>(
       c.workspace
@@ -288,7 +338,7 @@ export function PagesGrid({
           ? unpin({ key: c.workspace.key })
           : pin({ key: c.workspace.key })
         : organize({ artifactId: c.page!.id as Id<'artifacts'>, pinned: !c.pinned }),
-    ).catch(failed)
+    ).then(() => say(pinnedSaid(!c.pinned)), failed)
   const copyLink = (c: GridCard) => copyAndSay(`${location.origin}${c.href}`, 'Link copied')
   const archiveIt = (c: GridCard) => {
     const { key, title } = c.workspace!
@@ -298,7 +348,7 @@ export function PagesGrid({
   const deleteIt = (c: GridCard, leaving?: () => void): Promise<boolean> => ask(deleteAsked(convex, { id: c.page!.id, title: c.title }, leaving))
   /** The card that comes into the place of one that leaves, or else the one before it. */
   const besideIt = (c: GridCard): GridCard | undefined => {
-    const { shown } = laidNow.current
+    const shown = shownNow.current
     const at = shown.findIndex((s) => s.key === c.key)
     return at < 0 ? undefined : (shown[at + 1] ?? shown[at - 1])
   }
@@ -306,11 +356,22 @@ export function PagesGrid({
   const handOn = (next: GridCard | undefined) => {
     if (next) cardEl(grid.current, next.key)?.focus()
   }
-  /** A card leaves the grid by a press of a pointer that can rest over the next: its place is kept until the pointer moves. */
-  const keepPlace = (c: GridCard, e: { detail: number; clientX: number; clientY: number; nativeEvent: Event }, asked = false) => {
-    if (e.detail === 0 || (e.nativeEvent as PointerEvent).pointerType === 'touch') return
-    const { shown, drawnFor } = laidNow.current
-    setGap({ key: c.key, at: shown.findIndex((s) => s.key === c.key), from: asked ? null : [e.clientX, e.clientY], for: drawnFor })
+  /** Hands the keys on from a card that its pin takes elsewhere in the grid, which stays where it is scrolled to. Answers whether it does. */
+  const pinHandsOn = (c: GridCard): boolean => {
+    const shown = shownNow.current
+    const place = (cards: readonly GridCard[]) => cards.findIndex((s) => s.key === c.key)
+    const goes =
+      filter === 'pinned' ||
+      place(shown) !==
+        place(
+          sorted(
+            shown.map((s) => (s.key === c.key ? { ...s, pinned: !c.pinned } : s)),
+            sort,
+            liveFirst,
+          ),
+        )
+    if (goes) handOn(besideIt(c))
+    return goes
   }
   const canPin = (c: GridCard) => !c.workspace || pins
   const rowsFor = (c: GridCard, keys: boolean): MenuRow[] => [
@@ -328,7 +389,7 @@ export function PagesGrid({
             label: c.pinned ? 'Unpin' : 'Pin',
             run: () => {
               void togglePin(c)
-              backTo(c.key)
+              if (!keys || !pinHandsOn(c)) backTo(c.key)
             },
           },
         ]
@@ -377,9 +438,6 @@ export function PagesGrid({
 
   // With an agent app chosen too, by what of that app's is in it: the two narrow the grid together
   const lit = (f: Filter) => all.some((c) => inFilter(c, f) && (app === null || c.agent === app))
-  // The cards as they lie, with the place of one that has just left kept empty, while it has left and the grid is drawn for what it was then
-  const hole = gap && gap.for === drawnFor && gap.at >= 0 && !shown.some((c) => c.key === gap.key) ? gap.at : -1
-  const laid: (GridCard | null)[] = hole < 0 ? shown : [...shown.slice(0, hole), null, ...shown.slice(hole)]
   const typed = query.trim()
   const menuCard = cardMenu ? all.find((c) => c.key === cardMenu.key) : undefined
   const filtered = showing !== 'all' || app !== null
@@ -473,7 +531,7 @@ export function PagesGrid({
               )}
               {laid.map((c) =>
                 c === null ? (
-                  <li key="gap" className="grid-gap" aria-hidden="true" />
+                  <Gap key="gap" />
                 ) : (
                   <Card
                     key={c.key}
@@ -515,6 +573,8 @@ export function PagesGrid({
                               aria-label={c.pinned ? 'Unpin' : 'Pin'}
                               onClick={(e) => {
                                 closeTray(e.currentTarget)
+                                keepPlace(c, e)
+                                if (e.detail === 0) pinHandsOn(c)
                                 void togglePin(c)
                               }}
                             >
@@ -599,6 +659,9 @@ export function PagesGrid({
     </>
   )
 }
+
+/** The place that a card has just left, kept empty (`usePlaces`). */
+const Gap = () => <li className="grid-gap" aria-hidden="true" />
 
 /** The button at the grid's foot that shows what was archived, and the grid again. */
 function ArchivedWay({ showing, onShow }: { showing: Showing; onShow: (s: Showing) => void }) {
@@ -692,7 +755,7 @@ export function Card({
   /** Its tray of actions, where it has one. */
   tray?: Tray
   /** Brings it back, where it is archived: offered in the tray's place. */
-  bringBack?: () => void
+  bringBack?: (e: Press) => void
   /** How many machines the cards come from: a card names its machine only where there are more than one, since the same name on every card says nothing. */
   machines?: number
 }) {
@@ -924,6 +987,7 @@ function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: (byK
 
 /** What the pages that were archived are drawn from. `none` is what is said where there is nothing to draw. */
 interface ArchivedOf {
+  list: RefObject<HTMLUListElement | null>
   query: string
   none: ReactNode
   pages: readonly PageCardRow[]
@@ -935,10 +999,10 @@ interface ArchivedOf {
  * The pages that were archived, the most lately archived first, a few at a time: each opens as any
  * card does, and can be brought back. The search and the arrows go over them as over any cards.
  */
-function Archived({ list, onKeyDown, ...of }: ArchivedOf & { list: RefObject<HTMLUListElement | null>; onKeyDown: (e: ReactKeyboardEvent) => void }) {
+function Archived({ onKeyDown, ...of }: ArchivedOf & { onKeyDown: (e: ReactKeyboardEvent) => void }) {
   const [upTo, setUpTo] = useState(1)
   return (
-    <ul className="grid" ref={list} onKeyDown={onKeyDown}>
+    <ul className="grid" ref={of.list} onKeyDown={onKeyDown}>
       {/* What is looked for may be among those not asked for yet, so a search asks for them all */}
       <ArchivedPage {...of} cursor={null} left={of.query.trim() ? Number.POSITIVE_INFINITY : upTo} before={0} onMore={() => setUpTo((n) => n + 1)} />
     </ul>
@@ -966,35 +1030,41 @@ function ArchivedPage({
   const unarchive = useMutation(api.workspaces.unarchive)
   const [seen] = useState(() => seenKept(serverNow()))
   const unreachable = useUnreachable()
-  if (!got)
-    return unreachable ? (
-      <li className="grid-empty">
-        <p className="grid-empty-line">{awaySaid('What you archived is shown')}</p>
-      </li>
-    ) : null
-  const cards = got.workspaces
+  const cards = (got?.workspaces ?? [])
     .map((w) => {
       const face = w.face ? (of.pages.find((p) => p.slug === w.face?.slug) ?? null) : null
       // An archived page says nothing of its state: it is drawn at rest, by when it was archived
       return { ...cardOfWorkspace(w, face, of.screens, heardBy(of.now), seen), unseen: false, at: w.archivedAt ?? w.updatedAt }
     })
     .filter((c) => found(c, of.query))
+  const { laid, keepPlace } = usePlaces(of.list, cards, of.query)
+  if (!got)
+    return unreachable ? (
+      <li className="grid-empty">
+        <p className="grid-empty-line">{awaySaid('What you archived is shown')}</p>
+      </li>
+    ) : null
   const drawn = before + cards.length
   return (
     <>
-      {cards.map((c) => (
-        <Card
-          key={c.key}
-          c={c}
-          now={of.now}
-          bringBack={() =>
-            void orWaits(unarchive({ key: c.id })).then(
-              () => say(backSaid(c.title)),
-              (err) => say(refusal(err).message, 'error'),
-            )
-          }
-        />
-      ))}
+      {laid.map((c) =>
+        c === null ? (
+          <Gap key="gap" />
+        ) : (
+          <Card
+            key={c.key}
+            c={c}
+            now={of.now}
+            bringBack={(e) => {
+              keepPlace(c, e)
+              void orWaits(unarchive({ key: c.id })).then(
+                () => say(backSaid(c.title)),
+                (err) => say(refusal(err).message, 'error'),
+              )
+            }}
+          />
+        ),
+      )}
       {!got.next ? (
         drawn === 0 && of.none
       ) : left > 1 ? (
