@@ -1224,6 +1224,29 @@ describe('the screen it is shown on', () => {
 })
 
 describe('what is remembered', () => {
+  test('a screen that was locked since, and a model that its machine offers no more, are said to be passed over, and the start goes without them', async () => {
+    const said = () => host.querySelector('.cp-said')?.textContent ?? null
+    localStorage.setItem('it.start.choices', JSON.stringify({ model: { 'claude-code': 'opus-4' } }))
+    await shown()
+    await open()
+    expect(said()).toBe('opus-4 is not offered on studio any more, so Claude Code’s default is used instead.')
+    await click(control('show'))
+    await click(row('TV'))
+    await click(control('model'))
+    await click(row('Opus 5.5'))
+    expect(said()).toBeNull()
+    const { Pill } = await import('./pill')
+    const screens = SCREENS.map((s) => (s.id === 'd-tv' ? { ...s, lockedTo: { slug: 'brief', title: 'Brief', workspace: null } } : s))
+    await act(async () => root.render(createElement(Pill, { machines: [machine] as never, screens: screens as never, now: Date.now(), onStarted: () => {} })))
+    expect(control('show')!.textContent).toBe('this screen')
+    expect(said()).toBe('TV is locked to another page, so this is shown on this screen instead.')
+    await type('Go')
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts()[0]!.args).not.toHaveProperty('showOn')
+    expect(starts()[0]!.args).toMatchObject({ model: 'opus' })
+  })
+
   test('every choice but the screen is there in a composer drawn afresh', async () => {
     await shown([machine, laptop])
     await open()

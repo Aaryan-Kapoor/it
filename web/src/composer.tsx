@@ -15,7 +15,7 @@ import { useConvex } from 'convex/react'
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { isPasted, type Picked, Thumb, tooLongSaid, type useAttach } from './attach'
 import type { Choices } from './composer-choices'
-import { anyStarts, folderShort, screenChoices, startBlocked, startsInstead } from './composer-data'
+import { anyStarts, defaultInstead, folderShort, screenChoices, shownHereInstead, startBlocked, startsInstead } from './composer-data'
 import { AsksMenu, askGlyph, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, NoAppSaid, PlusMenu, ShowMenu } from './composer-menus'
 import { Glyph } from './glyphs'
 import { composing } from './keys'
@@ -153,7 +153,8 @@ export function Composer({
   const typed = text.trim()
   // More than a start takes is not cut to fit, and not started until it is shortened (attach.tsx)
   const tooLong = typed.length > LIMITS.startPrompt
-  const shown = screenChoices(screens).find((s) => s.id === show && s.usable) ?? null
+  const chosenScreen = screenChoices(screens).find((s) => s.id === show)
+  const shown = chosenScreen?.usable ? chosenScreen : null
   const showId = shown?.id ?? null
 
   // The keyboard is in the words as the composer opens, at their end, unless it opens on a choice
@@ -322,6 +323,14 @@ export function Composer({
     }
   else if (c.instead && c.app && c.machine)
     note = { tone: 'wait', text: startsInstead(c.instead, c.app, c.machine.name), act: { label: 'Open Machines', run: () => navigate('/machines') } }
+  else {
+    // What was chosen and cannot be had is said, and not only gone from its control
+    const instead = [
+      c.modelGone && c.app && c.machine && defaultInstead(c.modelGone, c.app.harness, c.machine.name),
+      takesShow && show !== null && !shown && screens.length > 0 && shownHereInstead(chosenScreen),
+    ].filter(Boolean)
+    if (instead.length) note = { tone: 'wait', text: instead.join(' ') }
+  }
 
   const sent = going && !going.waiting ? going.sent : undefined
   // A choice is named by its kind and then by what is chosen, as its words say it: a reader of the
