@@ -6900,9 +6900,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       )
     }
   }
-  /** The apps that did not answer at the last look. */
-  const missed = new Set<string>()
-  /** The machine looked at again, with an app that did not answer this once left as it was. */
+  /** The apps that do not answer, and since when. */
+  const missed = new Map<string, number>()
+  /** The machine looked at again, with an app that has only just stopped answering left as it was. */
   const looked = async () => steadied(found, await detectAll(undefined, say), missed)
   // Turning an add-on back on, as the person asked on the site: with the app's own command,
   // for an app the person connected here whose add-on this machine finds turned off, and with

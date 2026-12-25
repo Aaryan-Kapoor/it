@@ -285,6 +285,8 @@ If a page says "Reload It in this browser to use the microphone and camera", the
 
 - **"disabled", or "Turned off in" the app.** The app has It's add-on turned off inside it, which you may have done on purpose, so It leaves it off, and no click reaches a conversation of that app by itself except one held in a thread of T3 Code. Press Turn back on beside the app under Machines, which has that machine turn it on with the app's own command, or run `it setup` on that machine. Where the machine could not, the Machines page says why and names the command to run there, which says more. Pi has no such command: run `pi config` there and turn It's extension back on. [Add-ons](add-ons.md#an-add-on-turned-off-in-its-app) says how each app is told to and asked.
 
+- **"no_answer", or "Did not answer".** The app has kept It waiting for some minutes when It asked whether it has the add-on, as an app on a busy computer may. Nothing was changed. It asks again within half an hour, and the line beside the app names the command that shows what the app says.
+
 Where `it upgrade` said that an add-on could not be brought up to date, the app keeps the add-on it had, and It tries again each time it starts and every half hour. `it setup` tries again at once, and says why where it cannot.
 
 ## Claude Code on Windows that gets no clicks behind a proxy

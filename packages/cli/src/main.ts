@@ -188,7 +188,6 @@ import {
   holdsAddons,
   KNOWN,
   type LoadedStatus,
-  mayBeConnected,
   reconcile,
   refresh,
   shim,
@@ -2519,7 +2518,7 @@ async function settingUpLed(a: Args, begunAlready = false) {
         found.map((h) => ({
           value: h.id,
           label: `${KNOWN[h.id].label}${h.version ? ` ${h.version}` : ''}`,
-          on: before === null || before.includes(h.id) || h.addon === 'connected' || h.addon === 'needs_approval' || mayBeConnected(h),
+          on: before === null || before.includes(h.id) || h.addon === 'connected' || h.addon === 'needs_approval',
           no: !supported(h.id) ? 'not available yet' : h.addon === 'too_old' ? `too old: It needs ${KNOWN[h.id].min} or newer` : undefined,
         })),
       )
@@ -2778,7 +2777,7 @@ async function joinedInstead(a: Args): Promise<boolean> {
  */
 async function keptConnected(found: readonly HarnessStatus[], named: readonly Harness[]): Promise<Harness[]> {
   const chosen = (await call<{ wanted?: string[] } | null>('query', api.machines.me))?.wanted ?? []
-  const here = found.filter((h) => h.addon === 'connected' || h.addon === 'needs_approval' || h.addon === 'disabled' || mayBeConnected(h)).map((h) => h.id)
+  const here = found.filter((h) => h.addon === 'connected' || h.addon === 'needs_approval' || h.addon === 'disabled').map((h) => h.id)
   return [...new Set([...here, ...chosen])].filter((id): id is Harness => (HARNESSES as readonly string[]).includes(id) && !named.includes(id as Harness))
 }
 
@@ -2933,7 +2932,7 @@ async function settingUp(a: Args, joined: boolean) {
       // Nobody is here to be asked. What the person chose before stays chosen, and what is
       // connected stays connected: It is asked first, so that nothing is changed where it cannot be
       const chosen = (await call<{ wanted?: string[] } | null>('query', api.machines.me))?.wanted ?? []
-      const connected = found.filter((h) => h.addon === 'connected' || h.addon === 'needs_approval' || mayBeConnected(h)).map((h) => h.id)
+      const connected = found.filter((h) => h.addon === 'connected' || h.addon === 'needs_approval').map((h) => h.id)
       wanted = [...new Set([...chosen, ...connected])].filter((id): id is Harness => (HARNESSES as readonly string[]).includes(id))
       const left = usable.filter((h) => !wanted.includes(h.id))
       if (left.length) {

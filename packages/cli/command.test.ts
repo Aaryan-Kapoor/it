@@ -530,7 +530,7 @@ describe.skipIf(process.platform === 'win32')('setup prerequisites and diagnosti
         expect(ran.code).toBe(0)
         expect(readFileSync(calls, 'utf8')).toBe('list\n')
         // One that failed to say is not said to be without the add-on
-        const addon = reply.startsWith('[{') ? 'connected' : reply === 'failed' ? 'no_answer' : 'not_connected'
+        const addon = reply.startsWith('[{') ? 'connected' : reply === 'failed' ? 'error' : 'not_connected'
         expect(printed(ran).harnesses).toMatchObject([{ id: 'claude-code', version: '2.1.287', addon }])
       }
     } finally {
@@ -8512,10 +8512,10 @@ describe.skipIf(process.platform === 'win32')('`it setup`, and which agent apps 
   const UNASKED =
     'There is no terminal here to ask at, so Pi was not connected. Run `it setup --all` to connect every agent app that was found, or `it setup --only pi` to connect the one named.'
 
-  test('where there is no terminal to ask at, an app that It put its add-on into and that does not answer stays connected: nothing is taken out of it or put in, and it is said not to have answered', async () => {
+  test('where there is no terminal to ask at, an app the person chose that does not say how it stands stays chosen: nothing is taken out of it or put in', async () => {
     const m = machine()
     const ran = pi(m)
-    const b = await backend(m, (asked) => (asked.path === 'machines:me' ? { id: 'machine-1', name: 'test', wanted: [] } : null))
+    const b = await backend(m, (asked) => (asked.path === 'machines:me' ? { id: 'machine-1', name: 'test', wanted: ['pi'] } : null))
     try {
       expect((await run(m, ['setup', '--all', '--no-service'], b.env)).code).toBe(0)
       const note = path.join(m.it, 'addons', 'pi.json')
@@ -8525,14 +8525,29 @@ describe.skipIf(process.platform === 'win32')('`it setup`, and which agent apps 
       expect(setup.code).toBe(0)
       expect(chose(b).at(-1)).toEqual(['pi'])
       expect(printed(setup).harnesses).toMatchObject([
-        { id: 'pi', addon: 'no_answer', detail: expect.stringContaining('Pi did not answer when It asked about its add-on') },
+        { id: 'pi', addon: 'error', detail: expect.stringContaining('Pi did not say whether it has It’s add-on.') },
       ])
-      expect(setup.err).not.toContain('Pi could not be connected')
       const since = ran().slice(before)
       expect(since.filter((words) => /^(install|remove)/.test(words))).toEqual([])
       expect(readFileSync(note, 'utf8')).toBe(noted)
       // `it status` says the same, and not that it is unconnected
-      expect(printed(await run(m, ['status'], b.env)).harnesses).toMatchObject([{ id: 'pi', addon: 'no_answer' }])
+      expect(printed(await run(m, ['status'], b.env)).harnesses).toMatchObject([{ id: 'pi', addon: 'error' }])
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('where there is no terminal to ask at, an app the person turned off on the site while it did not say how it stands stays turned off', async () => {
+    const m = machine()
+    pi(m)
+    const b = await backend(m, (asked) => (asked.path === 'machines:me' ? { id: 'machine-1', name: 'test', wanted: [] } : null))
+    try {
+      expect((await run(m, ['setup', '--all', '--no-service'], b.env)).code).toBe(0)
+      // Its add-on could not be taken out, so the note of it is still there
+      writeFileSync(path.join(m.home, 'pi-is-mute'), '')
+      expect(existsSync(path.join(m.it, 'addons', 'pi.json'))).toBe(true)
+      expect((await run(m, ['setup', '--no-service'], b.env)).code).toBe(0)
+      expect(chose(b).at(-1)).toEqual([])
     } finally {
       await b.close()
     }

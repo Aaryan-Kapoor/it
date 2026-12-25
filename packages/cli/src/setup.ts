@@ -122,6 +122,8 @@ const UNSAFE: Ran = {
 const detection = new AsyncLocalStorage<{ answers: Map<string, Promise<Ran>>; brokenOff?: AbortSignal; say?: (line: string) => void }>()
 /** What an app is asked in a look, in a word for the log, which gets no more of a command than that. */
 const question = (args: string[]) => (args[0] === '--version' ? 'version' : args[0] === 'debug' ? 'settings' : 'addon')
+/** How the last command that was asked of each app ended, by the app's command: by this one that never answered is told from one that refused. */
+const ended = new Map<string, Ran['failed']>()
 const BROKEN_OFF: Ran = { ok: false, out: '', err: 'The look at the agent apps was broken off.' }
 /**
  * Runs a harness's own command, outside any agent session this program may itself be inside.
@@ -130,7 +132,12 @@ const BROKEN_OFF: Ran = { ok: false, out: '', err: 'The look at the agent apps w
  * command's input at once, for a command that may ask a question nobody is there to answer: it
  * then takes the answer it gives where nobody is at a terminal, and does not wait to be killed.
  */
-function run(bin: string, args: string[], timeoutMs = 60_000, env: NodeJS.ProcessEnv = harnessEnv(), noAnswers = false): Promise<Ran> {
+async function run(bin: string, args: string[], timeoutMs = 60_000, env: NodeJS.ProcessEnv = harnessEnv(), noAnswers = false): Promise<Ran> {
+  const r = await ranOnce(bin, args, timeoutMs, env, noAnswers)
+  ended.set(bin, r.failed)
+  return r
+}
+function ranOnce(bin: string, args: string[], timeoutMs: number, env: NodeJS.ProcessEnv, noAnswers: boolean): Promise<Ran> {
   const windows = process.platform === 'win32'
   if (unsafe(args)) return Promise.resolve(UNSAFE)
   const words = windows ? args.map((a) => `"${a}"`) : args
@@ -290,8 +297,6 @@ function unreadInstallations(id: Harness): string | undefined {
     return `The installation record for ${KNOWN[id].label} could not be read. Restore its addons/${id}.json file from a backup, then run \`it setup\` again. No add-on was changed and the record is kept.`
   return undefined
 }
-/** Whether an app did not answer, and this folder has a note of putting It's add-on into it: it stays among the connected until the app says otherwise. */
-export const mayBeConnected = (h: Pick<HarnessStatus, 'id' | 'addon'>): boolean => h.addon === 'no_answer' && installations(h.id).length > 0
 /** Whether this folder has a note of an add-on that it put into an agent app and has not seen gone. */
 export const holdsAddons = (): boolean => HARNESSES.some((id) => unreadInstallations(id) !== undefined || installations(id).length > 0)
 function keep(id: string, installs: Installation[]): void {
@@ -2165,19 +2170,33 @@ interface Seen {
   from: string | null
   /** That folder, when it is another than this one. */
   other: Other | null
+  /** Whether the app did not say how its add-on stands, so that nothing may be made of it. */
+  unsaid?: true
 }
-/** How an app stands that did not say whether it has It's add-on. */
-const noAnswer = (id: Harness, version?: string): HarnessStatus => ({
-  id,
-  ...(version ? { version } : {}),
-  addon: 'no_answer',
-  detail: `${KNOWN[id].label} did not answer when It asked about its add-on, so whether it is connected is not known just now. Nothing was changed.`,
-})
+/** What shows a person why an app does not say how its add-on stands. */
+const ASKING: Partial<Record<Harness, string>> = {
+  'claude-code': 'claude plugin list',
+  codex: 'codex plugin list',
+  pi: 'pi list',
+  opencode: 'opencode debug paths',
+  hermes: 'hermes plugins list',
+  openclaw: 'openclaw plugins list',
+}
+/** How an app stands that did not say whether it has It's add-on: one that kept It waiting did not answer, and one that answered with an error is one. */
+const unsaid = (id: Harness, version?: string): HarnessStatus => {
+  const late = ended.get(KNOWN[id].bin) === 'timeout'
+  return {
+    id,
+    ...(version ? { version } : {}),
+    addon: late ? 'no_answer' : 'error',
+    detail: `${KNOWN[id].label} ${late ? 'did not answer in time when It asked whether it has' : 'did not say whether it has'} It’s add-on. It asks again within half an hour.${ASKING[id] ? ` Run \`${ASKING[id]}\` to see why.` : ''}`,
+  }
+}
 async function look(id: Harness): Promise<Seen | HarnessStatus | null> {
   const unread = unreadInstallations(id)
   if (unread) return { id, addon: 'error', detail: unread }
   const version = await versionOf(id)
-  if (version === null) return noAnswer(id)
+  if (version === null) return unsaid(id)
   if (!version) return null
   found[id] = version
   const adapter = ADAPTERS[id]
@@ -2196,7 +2215,7 @@ async function look(id: Harness): Promise<Seen | HarnessStatus | null> {
     if (err instanceof NoAnswer) return null
     throw err
   })
-  if (!at) return noAnswer(id, version)
+  if (!at) return unsaid(id, version)
   const all = installations(id)
   let was = all.find((i) => samePlace(placed(i) ?? at, at))
   // Connected in one folder only, and that folder is another than this one
@@ -2233,7 +2252,7 @@ async function look(id: Harness): Promise<Seen | HarnessStatus | null> {
     }
   if (other) return { ...seen, status: { id, version, addon: 'not_connected' } }
   const installed = await adapter.installed(at, was)
-  if (installed === null) return { ...seen, status: noAnswer(id, version) }
+  if (installed === null) return { ...seen, status: unsaid(id, version), unsaid: true }
   if (!installed) {
     // Turned off in the app, where this folder has the add-on on record there and not half put
     // in. One that is half put in is put in again whole, as asked. One with no record here is
@@ -2287,21 +2306,23 @@ export async function detectAll(brokenOff?: AbortSignal, say?: (line: string) =>
   return found.filter((s): s is HarnessStatus => s !== null)
 }
 
+/** How long an app has to go without answering before it is said not to: two looks as It starts are one slow moment. */
+export const MISSED_FOR_MS = 5 * 60_000
 /**
- * What a look gives, where an app that did not answer once goes on standing as it did before
+ * What a look gives, where an app that did not answer goes on standing as it did before
  * (`before`): a computer that is busy at that moment is no news of the app, and the site would
- * have it change to and fro. Not answering twice in a row, it is said not to have. `missed` holds
- * the apps that did not answer at the last look, and is brought up to date.
+ * have it change to and fro. Not answering again some minutes later either, it is said not to
+ * have. `missed` holds since when each app has not answered, and is brought up to date.
  */
-export function steadied(before: readonly HarnessStatus[], now: readonly HarnessStatus[], missed: Set<string>): HarnessStatus[] {
+export function steadied(before: readonly HarnessStatus[], now: readonly HarnessStatus[], missed: Map<string, number>): HarnessStatus[] {
   return now.map((h) => {
     if (h.addon !== 'no_answer') {
       missed.delete(h.id)
       return h
     }
-    const again = missed.has(h.id)
-    missed.add(h.id)
-    return again ? h : (before.find((was) => was.id === h.id) ?? h)
+    const since = missed.get(h.id) ?? Date.now()
+    missed.set(h.id, since)
+    return Date.now() - since >= MISSED_FOR_MS ? h : (before.find((was) => was.id === h.id) ?? h)
   })
 }
 
@@ -2378,12 +2399,16 @@ export async function connect(
   if (!seen) return { id, addon: 'error', detail: `${label} was not found on this machine.` }
   /** Left as it is where the app did not say how its add-on stands. */
   const unasked = (status: HarnessStatus): HarnessStatus => {
-    say(forLog ? `${label}: it did not answer when asked about its add-on, which was left as it is (no_answer)` : `${label}: ${status.detail}`)
+    say(
+      forLog
+        ? `${label}: it ${status.addon === 'no_answer' ? 'did not answer when asked about its add-on, which was left as it is (no_answer)' : 'did not say how its add-on stands, which was left as it is (refused)'}`
+        : `${label}: ${status.detail}`,
+    )
     return status
   }
   if (!('status' in seen)) return seen.addon === 'no_answer' ? unasked(seen) : seen
   const { status: before, adapter, at, other } = seen
-  if (before.addon === 'no_answer') {
+  if (seen.unsaid) {
     // A person who runs setup is told what to look at, where the app has a check for that. Nothing is changed by it
     const refused = forLog ? undefined : await adapter.preflight?.(at, seen.was)
     if (!refused) return unasked(before)
@@ -2491,7 +2516,7 @@ export async function connect(
     }
     return before
   }
-  if (doing === 'leave unasked') return unasked(noAnswer(id, before.version))
+  if (doing === 'leave unasked') return unasked(unsaid(id, before.version))
   if (doing === 'leave to the newer program') {
     newer = true
     return before
@@ -2809,6 +2834,12 @@ async function turnOnNow(id: Harness): Promise<TurnedOn> {
       ok: false,
       why: `${label} did not answer on that machine when It asked about its add-on, so nothing was changed. Try again in a moment.`,
       code: 'no_answer',
+    }
+  if ('status' in seen && seen.unsaid)
+    return {
+      ok: false,
+      why: `${label} did not say on that machine whether it has It’s add-on, so nothing was changed. ${ASKING[id] ? `Run \`${ASKING[id]}\` there to see why.` : ''}`.trim(),
+      code: 'refused',
     }
   if (status.addon !== 'disabled' || !('status' in seen))
     return { ok: false, why: `${label} does not have It’s add-on turned off on that machine, so nothing was changed.`, code: 'not_disabled' }

@@ -4871,7 +4871,7 @@ describe.skipIf(process.platform === 'win32')('an agent app that is not connecte
     ).toEqual([])
   })
 
-  test('an app that does not answer once goes on being said as it was, and its queue asked for, and only the second time in a row is it said not to have answered', async () => {
+  test('an app that has only just stopped answering goes on being said as it was, and its queue asked for, and it is said not to answer some minutes later', async () => {
     const SILENT = [{ id: 'codex', addon: 'no_answer', detail: 'Codex did not answer.' }]
     // The first look of a connector that starts on a busy computer: It last heard that Codex was connected
     stand.answer = (name) =>
@@ -4886,8 +4886,22 @@ describe.skipIf(process.platform === 'win32')('an agent app that is not connecte
     await until(() => ofCodex().length > 0)
     expect(ofCodex()[0]).toBe('connected')
     expect(stand.asking.get('delivery:inboxPage').queues).toContain('codex')
-    // The look after the add-ons are put in order is the second in a row
-    await until(() => ofCodex().at(-1) === 'no_answer')
+    // The look after the add-ons are put in order comes in the same slow moment
+    const looks = stand.detecting
+    wants(['codex', 'pi'])
+    await until(() => stand.detecting > looks && stand.reconciled.length > 1)
+    await settled()
+    await pause(300)
+    expect([...new Set(ofCodex())]).toEqual(['connected'])
+    expect(stand.asking.get('delivery:inboxPage').queues).toContain('codex')
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + 6 * 60_000)
+    try {
+      wants(['codex'])
+      await until(() => ofCodex().at(-1) === 'no_answer')
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   test('an add-on that asks from an app the person did not choose is answered and given nothing, and its conversation is not listened for', async () => {

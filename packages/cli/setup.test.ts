@@ -56,7 +56,7 @@ import {
   disconnect,
   holdsAddons,
   hookUnrunnable,
-  mayBeConnected,
+  MISSED_FOR_MS,
   newerProgramSeen,
   reconcile,
   refresh,
@@ -422,7 +422,7 @@ test('a discovery pass shares plugin answers and a later pass observes installat
   }
   await oneLook('not_connected')
   failing.push('claude plugin list --json')
-  await oneLook('no_answer')
+  await oneLook('error')
   failing = []
   await connect('claude-code', () => {})
   await oneLook('connected')
@@ -1367,8 +1367,11 @@ describe('an app that does not say whether it has the add-on', () => {
       hanging = [`${bin} ${question}`]
       ran = []
       const seen = await statusOf(id)
-      expect(seen).toMatchObject({ id, addon: 'no_answer', detail: expect.stringContaining('did not answer when It asked about its add-on') })
-      expect(mayBeConnected(seen!)).toBe(true)
+      expect(seen).toMatchObject({
+        id,
+        addon: 'no_answer',
+        detail: expect.stringMatching(/did not answer in time when It asked whether it has It’s add-on\. .*Run `.+` to see why\.$/),
+      })
       same()
       // What the connector does every half hour, and what `it setup` does: each leaves it as it is, and says why
       const inBackground = lines()
@@ -1379,8 +1382,13 @@ describe('an app that does not say whether it has the add-on', () => {
       const byPerson = lines()
       await reconcile([id], byPerson.say)
       expect(byPerson.said).toEqual([
-        expect.stringMatching(/did not answer when It asked about its add-on|It could not (?:verify|inspect) .* Nothing was changed\. Run /),
+        expect.stringMatching(/did not answer in time when It asked whether it has It’s add-on|It could not (?:verify|inspect) .* Nothing was changed\. Run /),
       ])
+      same()
+      // Nor is it brought up to date, which is said and not passed over
+      const refreshed = lines()
+      expect(await refresh(refreshed.say)).toEqual([expect.objectContaining({ id, did: 'failed' })])
+      expect(refreshed.said).toEqual([expect.stringMatching(/did not answer in time when It asked whether it has It’s add-on/)])
       same()
       // Turned back on from the site, it is not either
       expect(await turnBackOn(id)).toMatchObject({ ok: false, code: 'no_answer' })
@@ -1391,18 +1399,51 @@ describe('an app that does not say whether it has the add-on', () => {
     },
   )
 
-  test('goes on standing as it did where it did not answer once, and is said not to have the second time in a row', () => {
-    const missed = new Set<string>()
+  test('is not said to have kept It waiting where it answered at once with an error, and is left as it is all the same', async () => {
+    vi.stubEnv('IT_HARNESSES', 'pi')
+    await connect('pi', () => {})
+    const record = read(stampFile('pi'))
+    const answers = fake.execFile.getMockImplementation()!
+    fake.execFile.mockImplementation((...args: unknown[]) => {
+      if ((args[1] as string[])[0] !== 'list') return answers(...args)
+      ;(args.at(-1) as (err: Error | null, out: string, stderr: string) => void)(
+        Object.assign(new Error('settings.json: a comma too many'), { code: 1 }),
+        '',
+        '',
+      )
+      return undefined
+    })
+    ran = []
+    expect(await statusOf('pi')).toMatchObject({
+      addon: 'error',
+      detail: 'Pi did not say whether it has It’s add-on. It asks again within half an hour. Run `pi list` to see why.',
+    })
+    const { said, say } = lines()
+    await reconcile(['pi'], say, true)
+    expect(said).toContain('Pi: it did not say how its add-on stands, which was left as it is (refused)')
+    expect(await turnBackOn('pi')).toMatchObject({ ok: false, code: 'refused' })
+    expect(changes('pi')).toEqual([])
+    expect(read(stampFile('pi'))).toBe(record)
+  })
+
+  test('goes on standing as it did where it has only just stopped answering, and is said not to answer some minutes later', () => {
+    let now = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const missed = new Map<string, number>()
     const was = { id: 'pi' as const, version: '0.90.0', addon: 'connected' as const }
     const other = { id: 'codex' as const, version: '1.0.0', addon: 'connected' as const }
     const silent = { id: 'pi' as const, addon: 'no_answer' as const }
     expect(steadied([was, other], [silent, { ...other, addon: 'disabled' }], missed)).toEqual([was, { ...other, addon: 'disabled' }])
+    // The second look of a slow start is the same slow moment
+    now += 20_000
+    expect(steadied([was, other], [silent, other], missed)).toEqual([was, other])
+    now += MISSED_FOR_MS
     expect(steadied([was, other], [silent, other], missed)).toEqual([silent, other])
     // It answers, and the count begins anew
     expect(steadied([silent, other], [was, other], missed)).toEqual([was, other])
     expect(steadied([was, other], [silent, other], missed)).toEqual([was, other])
     // One of which nothing was known is said to be silent at once
-    expect(steadied([], [silent], new Set())).toEqual([silent])
+    expect(steadied([], [silent], new Map())).toEqual([silent])
   })
 
   test('has the time it took written in the log, by its name and what it was asked, where it was long', async () => {
@@ -1417,14 +1458,6 @@ describe('an app that does not say whether it has the add-on', () => {
     const { said, say } = lines()
     await detectAll(undefined, say)
     expect(said).toEqual(['timing: look_pi_addon 15000ms'])
-  })
-
-  test('is not one this folder has put an add-on into, where it has no note of that', async () => {
-    vi.stubEnv('IT_HARNESSES', 'pi')
-    hanging = ['pi list']
-    const seen = await statusOf('pi')
-    expect(seen).toMatchObject({ addon: 'no_answer', version: '0.82.0' })
-    expect(mayBeConnected(seen!)).toBe(false)
   })
 })
 
