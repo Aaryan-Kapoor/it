@@ -346,6 +346,17 @@ describe('what the jobs are held to running', () => {
     for (const line of scriptOf(steps('programs-smoke')[said]).split('\n').filter(Boolean)) expect(line).toMatch(/^codesign .+ "\.\/\$PROGRAM" \|\| true$/)
   })
 
+  test('every file with a test that runs on Windows alone is run where it blocks a merge, but for three', () => {
+    const step = steps('programs-smoke')[stepWith('programs-smoke', 'npx vitest run')]
+    expect(step).toBeDefined()
+    expect(step).toMatch(/if: \$\{\{ !cancelled\(\) && runner\.os == 'Windows' \}\}$/m)
+    const alone = /\.runIf\((?:windows\b|[^)]*=== 'win32')|\.skipIf\((?:!windows\b|[^)]*!== 'win32')/
+    const files = readdirSync(path.join(root, 'packages/cli')).filter((name) => name.endsWith('.test.ts'))
+    const holding = files.filter((name) => alone.test(readFileSync(path.join(root, 'packages/cli', name), 'utf8')))
+    const left = ['backend.test.ts', 'offline.test.ts', 'setup.test.ts']
+    expect([...step.matchAll(/^ +packages\/cli\/(\S+)$/gm)].map(([, name]) => name).sort()).toEqual(holding.filter((name) => !left.includes(name)).sort())
+  })
+
   test('the first job reads every earlier commit for credentials and holds the notices to the bundles', () => {
     expect(steps('check')[0]).toMatch(/fetch-depth: 0/)
     for (const text of CHECKS) expect(stepWith('check', text), text).toBeGreaterThan(-1)
