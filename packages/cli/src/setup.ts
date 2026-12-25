@@ -114,14 +114,23 @@ const UNSAFE: Ran = {
   err: 'A path on this machine has a character that cannot be passed safely to a command on Windows, so the command was not run and nothing was changed.',
 }
 /** Read-only discovery shares answers, including failures, only until that pass ends. One that is broken off runs no further command. */
-const detection = new AsyncLocalStorage<{ answers: Map<string, Promise<Ran>>; brokenOff?: AbortSignal }>()
+const detection = new AsyncLocalStorage<{ answers: Map<string, Promise<Ran>>; brokenOff?: AbortSignal; limitMs: number }>()
+/** How long a look gives each command. */
+const LOOK_MS = 15_000
 const BROKEN_OFF: Ran = { ok: false, out: '', err: 'The look at the agent apps was broken off.' }
+/** What a harness is asked with. Every other command changes something in it. */
+const ASKS = new Set(['--version', 'list', 'inspect', 'debug'])
 /**
  * Runs a harness's own command, outside any agent session this program may itself be inside.
  * `env` is given when the command is for an add-on installed where the harness kept its
  * settings at the time, which may not be where it keeps them now. `noAnswers` closes the
  * command's input at once, for a command that may ask a question nobody is there to answer: it
  * then takes the answer it gives where nobody is at a terminal, and does not wait to be killed.
+ *
+ * A command that only asks and has run out of its time is ended with every program it started,
+ * which would otherwise go on running after each look until the computer is restarted. One that
+ * changes something in the harness is only told to end, and never made to: on Windows its shell
+ * is ended and the harness's program goes on, since it may be in the middle of writing.
  */
 function run(bin: string, args: string[], timeoutMs = 60_000, env: NodeJS.ProcessEnv = harnessEnv(), noAnswers = false): Promise<Ran> {
   const windows = process.platform === 'win32'
@@ -132,45 +141,64 @@ function run(bin: string, args: string[], timeoutMs = 60_000, env: NodeJS.Proces
   const previous = pass?.answers.get(key)
   if (previous) return previous
   if (pass?.brokenOff?.aborted) return Promise.resolve(BROKEN_OFF)
+  const asks = pass !== undefined || args.some((a) => ASKS.has(a))
+  const limit = pass ? Math.min(timeoutMs, pass.limitMs) : timeoutMs
   const result = new Promise<Ran>((resolve) => {
+    let late = false
+    let over = false
+    let limited: ReturnType<typeof setTimeout> | undefined
+    let killed: ReturnType<typeof setTimeout> | undefined
     const child = execFile(
       bin,
       words,
       {
         env,
-        timeout: pass ? Math.min(timeoutMs, 15_000) : timeoutMs,
-        ...(pass ? { killSignal: 'SIGKILL' as const } : {}),
+        // One that asks is ended by `end`
+        ...(asks ? {} : { timeout: limit }),
         shell: windows,
         windowsHide: true,
         maxBuffer: 8 * 1024 * 1024,
       },
       (err, out, stderr) => {
+        over = true
+        clearTimeout(limited)
         clearTimeout(killed)
         pass?.brokenOff?.removeEventListener('abort', end)
         // One that ends well when it is told to has still not said all it had to say
         if (pass?.brokenOff?.aborted) return resolve(BROKEN_OFF)
         resolve({
-          ok: !err,
+          ok: !err && !late,
           out: String(out).trim(),
-          err: String(stderr).trim() || (err ? err.message : ''),
-          ...(err ? { failed: err.killed ? 'timeout' : (err as { code?: unknown }).code === 'ENOENT' ? 'missing' : 'refused' } : {}),
+          err: String(stderr).trim() || (err ? err.message : late ? 'The command did not end in its time.' : ''),
+          ...(late
+            ? { failed: 'timeout' }
+            : err
+              ? { failed: err.killed ? 'timeout' : (err as { code?: unknown }).code === 'ENOENT' ? 'missing' : 'refused' }
+              : {}),
         })
       },
     )
-    let killed: ReturnType<typeof setTimeout> | undefined
     // On Windows a shell runs the command, so what the shell started is ended with it. Elsewhere the
     // command may be a wrapper that npm put there: it passes on to the program it started that it is
-    // to end, which it cannot where it is killed itself, and that program holds the output open too
+    // to end, which it cannot where it is killed itself. The output is closed first, since a program
+    // that is left would hold it open, and this would wait for that program
     const end = () => {
-      if (windows && child.pid) {
-        spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => child.kill('SIGKILL'))
-        return
-      }
       child.stdout?.destroy()
       child.stderr?.destroy()
-      child.kill('SIGTERM')
-      killed = setTimeout(() => child.kill('SIGKILL'), 1000)
+      const kill = () => void child.kill('SIGKILL')
+      if (windows && child.pid)
+        spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
+          .on('error', kill)
+          .on('exit', kill)
+      else child.kill('SIGTERM')
+      // Windows is given longer to find what the shell started, which it cannot once the shell has gone
+      killed = setTimeout(kill, windows ? 10_000 : 1000)
     }
+    if (asks && !over)
+      limited = setTimeout(() => {
+        late = true
+        end()
+      }, limit)
     pass?.brokenOff?.addEventListener('abort', end, { once: true })
     if (noAnswers) child?.stdin?.end()
   })
@@ -2235,12 +2263,13 @@ const statusOf = async (id: Harness): Promise<HarnessStatus | null> => {
 /**
  * Every harness found on this machine, and whether It is connected to it. Once `brokenOff` says
  * so, the commands that run are ended, no other is run, and what it gives says nothing.
+ * `limitMs` is how long each command is given, for a test, which does not wait so long.
  */
-export async function detectAll(brokenOff?: AbortSignal): Promise<HarnessStatus[]> {
+export async function detectAll(brokenOff?: AbortSignal, limitMs = LOOK_MS): Promise<HarnessStatus[]> {
   // IT_HARNESSES limits which harnesses are looked for at all: for tests, and for a machine
   // where one of them should be left entirely alone
   const only = process.env.IT_HARNESSES?.split(',').map((x) => x.trim())
-  const found = await detection.run({ answers: new Map(), brokenOff }, () =>
+  const found = await detection.run({ answers: new Map(), brokenOff, limitMs }, () =>
     Promise.all(HARNESSES.filter((id) => !only || only.includes(id)).map((id) => statusOf(id).catch(() => null))),
   )
   return found.filter((s): s is HarnessStatus => s !== null)

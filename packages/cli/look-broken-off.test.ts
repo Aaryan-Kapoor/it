@@ -1,5 +1,6 @@
-// A look at the agent apps that is broken off, with a real command that hangs: it gives up at
-// once, and leaves nothing running, on Windows too, where a shell starts the command
+// A look at the agent apps with a real command that hangs: broken off it gives up at once, and out
+// of time it gives up then. Either way it leaves nothing running, on Windows too, where a shell
+// starts the command
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -22,11 +23,10 @@ const until = async (so: () => boolean, ms = 15_000) => {
 }
 
 /**
- * Breaks a look off while Codex’s command hangs, and says how long it then took, having seen that
- * nothing of the command was left. `begins` gives the files the command is made of, the one it is
- * started by first, and `processes` how many programs it is by the time it hangs.
+ * Puts a command of Codex's in the way that hangs, and gives which processes it has begun so far.
+ * `begins` gives the files it is made of, the one it is started by first.
  */
-async function brokenOff(processes: number, begins: (note: string) => { file: string; holds: string }[]): Promise<number> {
+function hanging(begins: (note: string) => { file: string; holds: string }[]): () => number[] {
   folder = mkdtempSync(path.join(os.tmpdir(), 'it-look-'))
   const bin = path.join(folder, 'bin')
   mkdirSync(bin)
@@ -43,7 +43,23 @@ async function brokenOff(processes: number, begins: (note: string) => { file: st
   process.env.IT_HOME = path.join(folder, 'it')
   process.env.CODEX_HOME = path.join(folder, 'codex')
   process.env.IT_HARNESSES = 'codex'
-  const started = () => (existsSync(began) ? readFileSync(began, 'utf8').trim().split('\n').map(Number) : [])
+  return () => (existsSync(began) ? readFileSync(began, 'utf8').trim().split('\n').map(Number) : [])
+}
+/** A command that only starts another program, as npm's of Codex does: it gives the program its own output to write to, passes on that it is to end, and ends once it has. */
+const wrapped = (note: string) => [
+  {
+    file: 'wraps.cjs',
+    holds: `${note}
+const child = require('node:child_process').spawn(process.execPath, [require('node:path').join(__dirname, 'hangs.cjs')], { stdio: 'inherit' })
+for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal))
+child.on('exit', () => process.exit(1))`,
+  },
+  { file: 'hangs.cjs', holds: `${note}; setInterval(() => {}, 1000)` },
+]
+
+/** Breaks a look off once the command is as many processes as it is by the time it hangs, and says how long it then took, having seen that none of them was left. */
+async function brokenOff(processes: number, begins: Parameters<typeof hanging>[0]): Promise<number> {
+  const started = hanging(begins)
   const stop = new AbortController()
   const looking = detectAll(stop.signal)
   expect(await until(() => started().length >= processes)).toBe(true)
@@ -67,17 +83,7 @@ test('ends the command that hangs, runs no other, and comes back at once', async
 }, 60_000)
 
 test('ends the program behind a command that only starts it, as npm’s of Codex does', async () => {
-  // The wrapper gives the program its own output to write to, passes on that it is to end, and ends once it has
-  const took = await brokenOff(2, (note) => [
-    {
-      file: 'wraps.cjs',
-      holds: `${note}
-const child = require('node:child_process').spawn(process.execPath, [require('node:path').join(__dirname, 'hangs.cjs')], { stdio: 'inherit' })
-for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP']) process.on(signal, () => child.kill(signal))
-child.on('exit', () => process.exit(1))`,
-    },
-    { file: 'hangs.cjs', holds: `${note}; setInterval(() => {}, 1000)` },
-  ])
+  const took = await brokenOff(2, wrapped)
   expect(took).toBeLessThan(AT_ONCE)
 }, 60_000)
 
@@ -89,3 +95,14 @@ test.skipIf(windows)(
   },
   60_000,
 )
+
+test('a command that runs out of its time is ended with the program behind it, look after look', async () => {
+  const started = hanging(wrapped)
+  // Long enough for both processes to have begun, on a slow machine too
+  for (let look = 1; look <= 3; look++) {
+    const before = started().length
+    await detectAll(undefined, 5000)
+    expect(started().length).toBeGreaterThanOrEqual(before + 2)
+  }
+  expect(await until(() => !started().some(alive))).toBe(true)
+}, 120_000)
