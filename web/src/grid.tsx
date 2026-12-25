@@ -75,7 +75,9 @@ export function noteOpen(open: { workspace?: string; slug?: string }): void {
   wasOpen = open
 }
 const isOpen = (c: GridCard, open: { workspace?: string; slug?: string }): boolean =>
-  open.workspace !== undefined ? c.workspace?.key === open.workspace : c.page?.slug === open.slug || c.workspace?.face?.slug === open.slug
+  open.workspace !== undefined
+    ? c.workspace?.key === open.workspace || (c.page?.face === true && c.page.workspace === open.workspace)
+    : c.page?.slug === open.slug || c.workspace?.face?.slug === open.slug
 
 /** How many archived pages one asking brings; and while all of them are looked through, the most It gives at once, so that they are there sooner. */
 const ARCHIVED_PAGE = 24
@@ -141,6 +143,22 @@ export function useSettled(cards: readonly GridCard[], all: readonly GridCard[],
     held.current.order = got.order
     return got.cards
   }, [cards, sort, liveFirst, settledFor])
+}
+
+/** Puts the keys on the card that was open, once either grid is back and has it. */
+export function useKeysBack(grid: RefObject<HTMLElement | null>, shown: readonly GridCard[]): void {
+  const hasCards = shown.length > 0
+  // Once, when the grid first has its cards
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
+  useEffect(() => {
+    if (!hasCards || !wasOpen) return
+    const open = wasOpen
+    wasOpen = null
+    const card = shown.find((c) => isOpen(c, open))
+    // Not from a field that has them, as the search does
+    if (document.activeElement?.closest('input, textarea, select, [contenteditable="true"]')) return
+    if (card) cardEl(grid.current, card.key)?.focus({ preventScroll: true })
+  }, [hasCards])
 }
 
 /** A press on a button of a card, as far as what comes under the pointer after it goes. */
@@ -321,19 +339,7 @@ export function PagesGrid({
   const shownNow = useRef(shown)
   shownNow.current = shown
 
-  // The keys are on the card that was open, once the grid is back and has it
-  const hasCards = shown.length > 0
-  // Once, when the grid first has its cards
-  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
-  useEffect(() => {
-    if (!hasCards || !wasOpen) return
-    const open = wasOpen
-    wasOpen = null
-    const card = shown.find((c) => isOpen(c, open))
-    // Not from a field that has them, as the search does
-    if (document.activeElement?.closest('input, textarea, select, [contenteditable="true"]')) return
-    if (card) cardEl(grid.current, card.key)?.focus({ preventScroll: true })
-  }, [hasCards])
+  useKeysBack(grid, shown)
 
   // Typing anywhere on Pages begins a page: the slash opens the composer in the pill's place, and a letter opens it with the letter typed
   useEffect(() => {

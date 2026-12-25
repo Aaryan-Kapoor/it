@@ -1125,9 +1125,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     [onPage],
   )
 
-  // The card that is open is noted for the grid: as seen, when it is opened and again when it is
-  // left, since what its agent did while the person looked at it they saw; and as the one the keys
-  // go back to. A page that is a workspace's face is that workspace's card too
+  // The card that is open is noted for the grid, as the one the keys go back to, on a screen too,
+  // whose remote has only the arrows. And for the owner's as seen, when it is opened and again when
+  // it is left, since what its agent did while the person looked at it they saw. A page that is a
+  // workspace's face is that workspace's card too
   const openWorkspace = workspaces ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
   const openSlug = openWorkspace ? undefined : safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
   const openPage = openSlug ? (pages?.find((p) => p.slug === openSlug) as { workspace?: string | null; face?: boolean } | undefined) : undefined
@@ -1135,6 +1136,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const openFace = openWorkspace
     ? (pages as { slug: string; workspace?: string | null; face?: boolean }[] | undefined)?.find((p) => p.face && p.workspace === openWorkspace)?.slug
     : undefined
+  useEffect(() => {
+    if (openWorkspace || openSlug) noteOpen(openWorkspace ? { workspace: openWorkspace } : { slug: openSlug })
+  }, [openWorkspace, openSlug])
   useEffect(() => {
     if (!owners || !(openWorkspace || openSlug)) return
     const cards = [
@@ -1146,7 +1150,6 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       for (const card of cards) noteSeen(card, serverNow())
     }
     seen()
-    noteOpen(openWorkspace ? { workspace: openWorkspace } : { slug: openSlug })
     window.addEventListener('pagehide', seen)
     return () => {
       seen()

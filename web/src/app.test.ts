@@ -2517,6 +2517,36 @@ describe('the owner, where It has workspaces', () => {
     expect(found().sort()).toEqual(all)
   })
 
+  test('back from a page a screen’s keys are on the card it was opened from, and an arrow goes on from there, as on the owner’s Pages', async () => {
+    cookie = CODES.screencode0000000002!
+    watched['artifacts:list'] = [...PAGES, { ...PAGES[0]!, id: 'page-3', slug: 'plan-a', title: 'Trip plan', face: true, workspace: 'wportoaaaaaaaaaaaaaa' }]
+    watched['workspaces:list'] = [
+      workspace('wportoaaaaaaaaaaaaaa', 'A weekend in Porto', { face: { slug: 'plan-a', title: 'Trip plan', version: 1 } }),
+      workspace('wcapitalaaaaaaaaaaaa', 'The capital of Portugal'),
+    ]
+    await start('/')
+    const { navigate } = await import('./lib')
+    const at = () => document.activeElement?.closest('.page-card')?.querySelector('.card-title')?.textContent
+    // By a page's own address, by a workspace's, as a notification opens its page, and by that of one with no page yet
+    for (const [to, title] of [
+      ['/p/chess', 'Evening chess'],
+      ['/p/plan-a', 'A weekend in Porto'],
+      ['/w/wportoaaaaaaaaaaaaaa', 'A weekend in Porto'],
+      ['/w/wcapitalaaaaaaaaaaaa', 'The capital of Portugal'],
+    ] as const) {
+      for (const place of [to, '/'])
+        await act(async () => {
+          navigate(place)
+          await tick()
+        })
+      expect(at()).toBe(title)
+    }
+    const before = document.activeElement
+    await act(async () => void before!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })))
+    const all = [...host.querySelectorAll('.card-preview')]
+    expect(all.indexOf(document.activeElement!)).toBe(all.indexOf(before!) - 1)
+  })
+
   test('a screen’s pages have their search wherever they are shown: at Machines and Displays, and at the address they had before', async () => {
     cookie = CODES.screencode0000000002!
     await start('/pages')

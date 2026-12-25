@@ -28,7 +28,7 @@ import { type Asked, useAsk } from './dialog'
 import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { Go } from './go'
-import { Card as GridCard, usePlaces, useSettled } from './grid'
+import { Card as GridCard, useKeysBack, usePlaces, useSettled } from './grid'
 import { found, type PageCardRow, pageCards, SORTS, type Sort, stepFrom, type WorkspaceCardRow } from './grid-data'
 import { composing, openInSight } from './keys'
 import {
@@ -194,6 +194,7 @@ export function Grid({
   const drawnFor = `${filter}\n${query.trim().toLowerCase()}\n${sort}`
   const shown = useSettled(wanted, cards, drawnFor, sort, false)
   usePlaces(grid, shown, drawnFor)
+  useKeysBack(grid, shown)
   // A press anywhere but on the card closes its actions, and so does Escape, which gives the
   // focus back to the button that opened them
   useAway(
