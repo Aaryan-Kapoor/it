@@ -889,8 +889,59 @@ describe('a call that ended from elsewhere', () => {
     const draw = (call: unknown) => act(async () => root.render(createElement(View, { call: call as never })))
     await draw(CALL)
     await arrived(() => frame() !== null)
-    return { draw, over: CALL_OVER, said: () => host.querySelector('.toast-text')?.textContent ?? null }
+    const copies = () => host.querySelector<HTMLButtonElement>('.toast-own-act')
+    return { draw, over: CALL_OVER, said: () => host.querySelector('.toast-text')?.textContent ?? null, copies }
   }
+
+  test('with words of the person’s in its small page is said to have, wherever the keyboard is, with those words to copy, once', async () => {
+    const written: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void written.push(t) }, configurable: true })
+    const { draw, over, said, copies } = await page()
+    const { port } = await greeted()
+    await send(port, typed('Only the ones from 2019', 'And ask Ana'))
+    // The keyboard is on the page under it, or nowhere. Not known for a moment, the call has not ended
+    expect(document.activeElement).toBe(document.body)
+    await draw(undefined)
+    expect(said()).toBeNull()
+    await draw(null)
+    expect([said(), copies()?.textContent]).toEqual([over, 'Copy what you typed'])
+    await act(async () => copies()!.click())
+    expect(written).toEqual(['Only the ones from 2019\n\nAnd ask Ana'])
+    const { takeTypedInCall } = await import('./call')
+    expect(takeTypedInCall(CALL.id)).toBe('')
+  })
+
+  test('is not said to have where the person put it away or answered it themselves with words in it, which are kept no longer', async () => {
+    const { draw, said } = await page()
+    const { takeTypedInCall, CALL_STILL_MS } = await import('./call')
+    const first = await greeted()
+    await send(first.port, typed('Only the ones from 2019'))
+    await send(first.port, action('delete'))
+    await draw({ ...CALL, id: 'call2' })
+    expect([said(), takeTypedInCall(CALL.id)]).toEqual([null, ''])
+    await act(turn)
+    await arrived(() => frame() !== null)
+    const second = await greeted('doc-2')
+    await send(second.port, typed('No, wait'))
+    await act(() => new Promise<void>((r) => realTimeout(r, CALL_STILL_MS + 50)))
+    await act(async () => host.querySelector<HTMLButtonElement>('.call-put-away')!.click())
+    await draw(null)
+    expect([said(), takeTypedInCall('call2')]).toEqual([null, ''])
+  })
+
+  test('before an answer that waited for It was taken has the words it was given with to copy', async () => {
+    const { draw, over, said, copies } = await page()
+    const { port } = await greeted()
+    await send(port, typed('Only the ones from 2019'))
+    online = false
+    await send(port, action('delete'))
+    await draw(null)
+    expect(said()).toBeNull()
+    refuse = new ConvexError(CLOSED)
+    await act(async () => through?.())
+    await arrived(() => said() !== null)
+    expect([said(), copies()?.textContent]).toEqual([over, 'Copy what you typed'])
+  })
 
   test('while the person was at its small page is said to have, with their answer not sent, and nothing is said where they were not, or ended it themselves', async () => {
     const { draw, over, said } = await page()

@@ -101,9 +101,11 @@ export async function copyAndSay(text: string, what: string): Promise<void> {
 /** Copies the link of a page, as this browser has it, and says so. One copied where the site is open at localhost opens nowhere else, which is said with it. */
 export const copyLink = (path: string): Promise<void> =>
   copyAndSay(`${location.origin}${path}`, onThatMachine() ? 'Link copied. It opens on this computer only.' : 'Link copied')
+/** The word on what copies those words. */
+export const COPY_TYPED = 'Copy what you typed'
 /** Says something that took away what the person had typed, with those words there to be copied where there were any. */
-export const sayWithWords = (text: string, typed: string): void =>
-  say(text, 'info', typed ? { label: 'Copy what you typed', run: () => void copyAndSay(typed, 'Copied') } : undefined)
+export const sayWithWords = (text: string, typed: string, tone: Said['tone'] = 'info'): void =>
+  say(text, tone, typed ? { label: COPY_TYPED, run: () => void copyAndSay(typed, 'Copied') } : undefined)
 /** What a press that It is not there to take is said to do. The connection sends it, from this tab's memory alone, once It is back. */
 export const WAITS = 'Can’t reach It. This waits, and is done when It is back. Keep this tab open.'
 /** And one that It has not answered over a connection that says it is there, which may carry nothing. */

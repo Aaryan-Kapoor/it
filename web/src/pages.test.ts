@@ -25,6 +25,7 @@ let recent: {
   heldBack?: string | null
   sequence?: number | null
   stoppedSequence?: number | null
+  answersCall?: string
 }[]
 /** The person's machines as the backend gives them to the owner's browser, with the agent apps chosen on each. */
 let machines: { id: string; name?: string; wanted: string[]; harnesses?: { id: string; addon: string; version?: string }[] }[] | undefined
@@ -225,6 +226,18 @@ describe('what the page’s bar says of the last thing the person did', () => {
     recent = [{ at: NOW - 2000, delivery: 'pending', outcome: null }]
     await drawnAgain(owner)
     expect(pageQueries()).toEqual([{ slug: 'plan', history: false }])
+    expect(said()).toBe('Sent. Waiting for Claude Code')
+  })
+
+  test('an answer given elsewhere to a call that the person was answering here is said to be that, and one given here is said to be sent', async () => {
+    const { endedElsewhere } = await import('./call')
+    recent = [{ at: NOW - 2000, delivery: 'pending', outcome: null, answersCall: 'call1' }]
+    await shown()
+    expect(said()).toBe('Sent. Waiting for Claude Code')
+    await act(async () => void endedElsewhere('call1'))
+    expect(said()).toBe('Answered elsewhere. Waiting for Claude Code')
+    recent = [{ at: NOW - 1000, delivery: 'pending', outcome: null }]
+    await drawnAgain()
     expect(said()).toBe('Sent. Waiting for Claude Code')
   })
 

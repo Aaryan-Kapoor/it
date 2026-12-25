@@ -379,6 +379,8 @@ describe('a call for a page', () => {
       call: { id: call.call, sentence: 'Two bills need a decision' },
     })
     expect((await f.owner.query(api.artifacts.get, { slug: 'bills' })).call).toBeNull()
+    // The bar over the page is told which call it was that what was done there answered
+    expect(await f.owner.query(api.actions.forArtifact, { slug: 'bills' })).toMatchObject([{ id: actionId, answersCall: call.call }])
     // It reaches the page's conversation as that page's actions do, said as the call's answer
     const [click] = await f.laptop.query(api.delivery.allWaiting, {})
     const told = describeClick({ ...click!, payload: JSON.parse(click!.payload) } as Click)

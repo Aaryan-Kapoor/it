@@ -55,7 +55,7 @@ import {
   useTriedAgain,
   whyNotShown,
 } from './mount'
-import { say } from './notifications'
+import { say, sayWithWords } from './notifications'
 import { onWay, useOnWay } from './onway'
 import { thisSession } from './outbox'
 import { theirs } from './theirs'
@@ -86,9 +86,9 @@ whenLetGo(() => typedIn.clear())
  * they are offered to be copied once and no more.
  */
 export function takeTypedInCall(id: string): string {
-  const typed = typedWords(typedIn.get(id)).join('\n\n')
+  const carry = typedIn.get(id)
   typedIn.delete(id)
-  return typed
+  return carry === undefined ? '' : typedWords(carry).join('\n\n')
 }
 /** The calls the person answered or put away in this tab, each with whether It has taken that. */
 const endedHere = onWay<boolean>()
@@ -100,9 +100,13 @@ const awayHere = onWay<boolean>()
 export const beingEnded = (id: string): boolean => endedHere.get(id) === false
 /**
  * Whether a call that is open no more has gone from under the person, who did not end it and has the
- * keyboard in its small page. Asked as the view is drawn anew, while its frame is still there.
+ * keyboard in its small page, or words of theirs in it, wherever the keyboard is. Asked as the view is
+ * drawn anew, while its frame is still there.
  */
-export const wentFromUnder = (id: string): boolean => !endedHere.has(id) && document.activeElement?.closest('.call-frame') != null
+export const wentFromUnder = (id: string): boolean => !endedHere.has(id) && (document.activeElement?.closest('.call-frame') != null || typedIn.has(id))
+/** The calls that ended from elsewhere before the person's own answer was taken, or with words of theirs in the small page: what is on its way to the agent since is another's answer. */
+const overHere = onWay<true>()
+export const useOverHere = (): ReadonlyMap<string, true> => useOnWay(overHere)
 /**
  * What became of the answer the person gave a call: on its way, waiting for It, taken, or refused,
  * with why and, where the same answer can be sent again, what sends it. It is this tab's and not the
@@ -293,7 +297,7 @@ export function CallFrame({
   onHeight,
   onWord,
   onKey,
-  onOver = sayOver,
+  onOver = () => sayOver(call.id),
   onFault = (words) => say(words, 'error'),
   onAsksToOpen,
 }: {
@@ -513,6 +517,7 @@ export function CallFrame({
           ({ actionId }) => {
             done()
             endedHere.set(call.id, true)
+            typedIn.delete(call.id)
             tells({ is: 'sent' })
             if (live) answered.current?.()
             if (left && !heads.has(call.id)) say(ANSWER_SENT)
@@ -525,8 +530,8 @@ export function CallFrame({
             endedHere.delete(call.id)
             if (closed) {
               tells(null)
-              // Said whether or not the call is still in view, where a person answered it: it goes as It says that it is over
-              if (theirs) (live ? over.current : sayOver)()
+              // Said whether or not the call is still in view, where a person answered it or had typed in it: it goes as It says that it is over
+              if (theirs || typedIn.has(call.id)) (live ? over.current : () => sayOver(call.id))()
               return { ok: false as const, error: CALL_CLOSED }
             }
             // It is there to be sent again, as it was given, for as long as the tab is open
@@ -712,8 +717,17 @@ export function CallFrame({
   )
 }
 
-/** Says over the screen that the person's answer to a call was not taken. */
-export const sayOver = (): void => say(CALL_OVER, 'error')
+/** Takes note that a call ended from elsewhere before the person's answer to it was taken, and gives what they had typed in it, to be offered with the word that says so. */
+export function endedElsewhere(id: string): string {
+  overHere.set(id, true)
+  return takeTypedInCall(id)
+}
+/** Says that over the screen, with what they had typed in it to copy, where they had typed anything. */
+export const sayOver = (id: string): void => sayWithWords(CALL_OVER, endedElsewhere(id), 'error')
+/** Says it of a call that was not in view as it ended, where words of theirs went with it. */
+export const sayOverIfTyped = (id: string): void => {
+  if (!endedHere.has(id) && typedIn.has(id)) sayOver(id)
+}
 
 /** What a screen that is not the person's own browser is told of a call it shows and cannot answer. */
 export const ANSWERED_ELSEWHERE = 'This screen shows the question. A browser paired as yours answers it.'
@@ -757,6 +771,7 @@ export function usePutAway(
     // Gone already is what was asked: anything else leaves it open, and in view
     if (!why || (why as { closed?: boolean }).closed) {
       endedHere.set(call.id, true)
+      typedIn.delete(call.id)
       return true
     }
     endedHere.delete(call.id)
@@ -922,15 +937,17 @@ export function CallCard({
  */
 export function useSeen(call: Call | null | undefined, owner: boolean): { kept: Call | null; putAway: () => void } {
   const seen = useMutation(api.attention.seen)
-  // One that ended from elsewhere while the person was at its small page took with it what they had
-  // begun there, and the bar goes on to say that the other's answer was sent: this one was not
+  // One that ended from elsewhere while the person was at its small page, or had typed in it, took with
+  // it what they had begun there, and the bar goes on to say what becomes of the other's answer: this
+  // one was not sent
   const had = useRef(call)
   const under = call !== undefined && had.current != null && had.current.id !== call?.id && wentFromUnder(had.current.id)
   useLayoutEffect(() => {
+    const was = had.current
     if (call !== undefined) had.current = call
-    if (!under) return
+    if (!under || !was) return
     stillTyping()
-    sayOver()
+    sayOver(was.id)
   }, [call, under])
   const [kept, setKept] = useState<Call | null>(null)
   const told = useRef('')
