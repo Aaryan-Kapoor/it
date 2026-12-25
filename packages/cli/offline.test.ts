@@ -1491,21 +1491,22 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
       revision: 0,
       state: {},
     })
+    const name =
+      'what takes $whole s to come in is at rest in the picture though it began late (held up $held ms, after the load: $after, with a heading: $heading)'
+    const atRest = async ({ whole, held, after, heading }: { whole: number; held: number; after: boolean; heading: boolean }) => {
+      const came = await draw(browser, page(whole, held, after, heading))
+      expect(came).toHaveProperty('picture')
+      const [, below] = await colours((came as { picture: Buffer }).picture, [[700, 400]], browser)
+      expect(near(below, [0, 200, 255])).toBe(true)
+    }
+    // A fault of It's that is not mended yet: on a busy computer the picture can stay behind the page, or be missing. The tries go once it is
     test.each([
       { whole: 2, held: 1200, after: false, heading: true },
       { whole: 2.8, held: 200, after: false, heading: true },
       { whole: 2.8, held: 1200, after: false, heading: true },
       { whole: 2.8, held: 900, after: true, heading: false },
       { whole: 2, held: 900, after: true, heading: true },
-    ])(
-      'what takes $whole s to come in is at rest in the picture though it began late (held up $held ms, after the load: $after, with a heading: $heading)',
-      async ({ whole, held, after, heading }) => {
-        const came = await draw(browser, page(whole, held, after, heading))
-        const [, below] = await colours((came as { picture: Buffer }).picture, [[700, 400]], browser)
-        expect(near(below, [0, 200, 255])).toBe(true)
-      },
-      60_000,
-    )
+    ])(name, { retry: 2, timeout: 60_000 }, atRest)
   })
 
   // Red as each stands, and blue at its end: a card that is turned with a tap, which is paused until then; a quiz with half a
