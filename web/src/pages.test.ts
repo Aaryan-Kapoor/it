@@ -2258,7 +2258,13 @@ describe('the page’s More, at the end of its bar', () => {
   test('a slash opens the box to type to its agent in, as over a workspace', async () => {
     await shown()
     expect(host.querySelector('.page-talk--open')).toBeNull()
-    await act(async () => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })))
+    const slash = () => act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })))
+    // Not under More while it is open, which has the keyboard
+    await act(async () => more()!.click())
+    await slash()
+    expect([host.querySelector('.ws-menu') !== null, host.querySelector('.page-talk--open')]).toEqual([true, null])
+    await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    await slash()
     expect(host.querySelector('.page-talk--open')).not.toBeNull()
   })
 })

@@ -2136,6 +2136,12 @@ describe('the owner, where It has workspaces', () => {
         expect([host.querySelector('.ws-seat--open'), whole, document.activeElement === tray]).toEqual([null, 0, true])
         await keyed('Escape')
         expect(host.querySelector('.notif-panel')).toBeNull()
+        // Nor under More
+        await act(async () => host.querySelector<HTMLButtonElement>('.page-nav [aria-label="More"]')!.click())
+        await keyed('/')
+        await keyed('f')
+        expect([host.querySelector('.ws-menu') !== null, host.querySelector('.ws-seat--open'), whole]).toEqual([true, null, 0])
+        await keyed('Escape')
         await keyed('f')
         await keyed('/')
         expect([host.querySelector('.ws-seat--open') !== null, whole]).toEqual([true, 1])

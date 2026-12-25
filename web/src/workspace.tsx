@@ -17,7 +17,7 @@ import { OthersNeed } from './calls'
 import { barEdge, noticesEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
 import { showWorking } from './grid'
-import { composing, openInSight } from './keys'
+import { composing, DIALOG_OR_MENU, openInSight } from './keys'
 import { ago, api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, serverNow, stopMade, Titled, useBackendTakes, useTitle } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
@@ -413,7 +413,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       }
       if (typingHere || e.metaKey || e.ctrlKey || e.altKey) return
       // As over a page: what is open over the workspace has the keyboard, and nothing under it takes a letter
-      if (openInSight()) return
+      if (openInSight(DIALOG_OR_MENU)) return
       if (e.key === '/') {
         e.preventDefault()
         if (phase === 'page') setSeatOpen(true)

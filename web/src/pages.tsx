@@ -30,7 +30,7 @@ import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFull
 import { Go } from './go'
 import { Card as GridCard, usePlaces, useSettled } from './grid'
 import { found, type PageCardRow, pageCards, SORTS, type Sort, stepFrom, type WorkspaceCardRow } from './grid-data'
-import { composing, openInSight } from './keys'
+import { composing, DIALOG_OR_MENU, openInSight } from './keys'
 import {
   agentName,
   ago,
@@ -808,7 +808,7 @@ export function PageView({
       }
       const t = e.target as HTMLElement | null
       if (e.metaKey || e.ctrlKey || e.altKey || t?.closest?.('input, textarea, select, [contenteditable="true"]')) return
-      if (openInSight()) return
+      if (openInSight(DIALOG_OR_MENU)) return
       if (e.key === '/' && mayTalk) {
         e.preventDefault()
         setTalking(true)
