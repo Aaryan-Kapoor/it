@@ -213,7 +213,7 @@ const sub = (title: string) =>
   item(title)
     .querySelector('.card-sub')!
     .textContent!.replace(/\u00a0/g, ' ')
-const action = (title: string, name: string) => item(title).querySelector<HTMLButtonElement>(`.card-action[aria-label="${name}"]`) as HTMLButtonElement
+const action = (title: string, name: string) => item(title).querySelector<HTMLButtonElement>(`.card-action[title="${name}"]`) as HTMLButtonElement
 const more = (title: string) => item(title).querySelector('.card-more') as HTMLButtonElement
 const menu = () => document.querySelector('.menu-pop') as HTMLElement | null
 const rows = () => [...(menu()?.querySelectorAll('button') ?? [])].map((b) => b.textContent)
@@ -407,7 +407,11 @@ describe('the cards', () => {
     expect(card('Pull request 557').querySelector('.card-state')!.textContent).toBe(CALL.sentence)
     expect(card('Pull request 557').querySelector('.card-state[data-mark]')).toBeNull()
     expect(host.querySelectorAll('.page-card[data-state="needs"]')).toHaveLength(1)
-    expect([...item('Pull request 557').querySelectorAll('.card-action')].map((b) => b.getAttribute('aria-label'))).toEqual(['Copy link', 'Pin', 'Archive'])
+    expect([...item('Pull request 557').querySelectorAll('.card-action')].map((b) => b.getAttribute('aria-label'))).toEqual([
+      'Copy link to Pull request 557',
+      'Pin Pull request 557',
+      'Archive Pull request 557',
+    ])
     expect(more('Pull request 557').getAttribute('aria-label')).toBe('Actions for Pull request 557')
     // Its picture's name says it to whoever cannot see the edge
     expect(card('Pull request 557').getAttribute('aria-label')).toBe(`Pull request 557, Needs you, ${CALL.sentence}`)
@@ -487,9 +491,9 @@ describe('a card’s tray', () => {
   test('on a desk, every action is one press away on the card, and the button that opens them is named for its page and says whether they are open', async () => {
     await draw()
     expect([...item('Outage note to customers').querySelectorAll('.card-action')].map((b) => b.getAttribute('aria-label'))).toEqual([
-      'Copy link',
-      'Pin',
-      'Delete',
+      'Copy link to Outage note to customers',
+      'Pin Outage note to customers',
+      'Delete Outage note to customers',
     ])
     expect(action('Outage note to customers', 'Pin').getAttribute('title')).toBe('Pin')
     expect([action('This morning’s brief', 'Unpin').hasAttribute('aria-pressed'), action('This morning’s brief', 'Unpin').hasAttribute('data-on')]).toEqual([
@@ -817,6 +821,8 @@ describe('the search', () => {
     await draw()
     expect(cards()).toHaveLength(0)
     expect(host.querySelector('.grid-empty-line')!.textContent).toBe('No pages match “a chessboard”')
+    // Said aloud too, from a region that is there while something is found
+    expect([...host.querySelectorAll('main > [role="status"]')].map((r) => r.textContent)).toContain('No pages match “a chessboard”')
     const buttons = [...host.querySelectorAll<HTMLButtonElement>('.grid-empty button')]
     expect(buttons.map((b) => b.textContent)).toEqual(['Clear search', 'Make it'])
     await click(buttons[0]!)

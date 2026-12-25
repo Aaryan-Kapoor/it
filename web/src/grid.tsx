@@ -23,7 +23,7 @@ import {
   useState,
 } from 'react'
 import { handsOn } from './asked'
-import { IconLink, IconMore, IconPin } from './brand'
+import { IconLink, IconMore, IconPin, PagesHeading } from './brand'
 import { noteStayed, stayKept } from './composer-data'
 import { useAsk } from './dialog'
 import { Glyph } from './glyphs'
@@ -53,10 +53,10 @@ import { ago, api, displayKey, heardBy, type Id, navigate, refusal, serverNow, u
 import { Menu, type MenuAt, type MenuRow, useAway } from './menu'
 import { flightFor } from './morph'
 import { copyAndSay, orWaits, say } from './notifications'
-import { agentName, awaySaid, DeletionStatus, deleteAsked, NoneFound, NotYetHere, PageCover, StandIn, useUnreachable } from './pages'
+import { agentName, awaySaid, DeletionStatus, deleteAsked, NoneAloud, NoneFound, NotYetHere, PageCover, StandIn, useUnreachable } from './pages'
 import { openPill, Pill } from './pill'
 import type { MachineRow, ScreenRow } from './start-data'
-import { backSaid, sayArchived } from './workspace-data'
+import { backSaid, pinnedSaid, sayArchived } from './workspace-data'
 import './grid.css'
 
 /**
@@ -272,7 +272,7 @@ export function PagesGrid({
           ? unpin({ key: c.workspace.key })
           : pin({ key: c.workspace.key })
         : organize({ artifactId: c.page!.id as Id<'artifacts'>, pinned: !c.pinned }),
-    ).catch(failed)
+    ).then(() => say(pinnedSaid(!c.pinned)), failed)
   const copyLink = (c: GridCard) => copyAndSay(`${location.origin}${c.href}`, 'Link copied')
   const archiveIt = (c: GridCard) => {
     const { key, title } = c.workspace!
@@ -378,6 +378,8 @@ export function PagesGrid({
         <DeletionStatus empty>{archivedCount > 0 && <ArchivedWay showing={showing} onShow={setShowing} />}</DeletionStatus>
       ) : (
         <main className="grid-view grid-view--pill">
+          <PagesHeading />
+          <NoneAloud none={showing !== 'archived' && shown.length === 0} query={query} filtered={filtered} />
           <DeletionStatus />
           <div className="grid-toolbar">
             <div className="grid-toolbar-left" ref={filters}>
@@ -480,7 +482,7 @@ export function PagesGrid({
                             type="button"
                             className="card-action"
                             title="Copy link"
-                            aria-label="Copy link"
+                            aria-label={`Copy link to ${c.title}`}
                             onClick={(e) => {
                               closeTray(e.currentTarget)
                               void copyLink(c)
@@ -494,7 +496,7 @@ export function PagesGrid({
                               className="card-action"
                               data-on={c.pinned || undefined}
                               title={c.pinned ? 'Unpin' : 'Pin'}
-                              aria-label={c.pinned ? 'Unpin' : 'Pin'}
+                              aria-label={`${c.pinned ? 'Unpin' : 'Pin'} ${c.title}`}
                               onClick={(e) => {
                                 closeTray(e.currentTarget)
                                 void togglePin(c)
@@ -508,7 +510,7 @@ export function PagesGrid({
                               type="button"
                               className="card-action"
                               title="Archive"
-                              aria-label="Archive"
+                              aria-label={`Archive ${c.title}`}
                               onClick={(e) => {
                                 closeTray(e.currentTarget)
                                 keepPlace(c, e)
@@ -523,7 +525,7 @@ export function PagesGrid({
                               type="button"
                               className="card-action card-action--danger"
                               title="Delete"
-                              aria-label="Delete"
+                              aria-label={`Delete ${c.title}`}
                               onClick={async (e) => {
                                 const from = e.currentTarget
                                 let next: GridCard | undefined
@@ -711,7 +713,15 @@ export function Card({
           href={c.href}
           data-key={c.key}
           // Named for the page, how it stands, and what its badges say, which a name in place of the link's content would hide
-          aria-label={[c.title, said, c.sentence, c.unseen ? 'Finished' : null, live ? 'live' : null, c.pending > 0 ? `${c.pending} waiting` : null]
+          aria-label={[
+            c.title,
+            c.pinned ? 'Pinned' : null,
+            said,
+            c.sentence,
+            c.unseen ? 'Finished' : null,
+            live ? 'live' : null,
+            c.pending > 0 ? `${c.pending} waiting` : null,
+          ]
             .filter(Boolean)
             .join(', ')}
           onClick={open}

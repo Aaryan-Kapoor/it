@@ -7,7 +7,21 @@ import { Aloud, ChangedAloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark } from './appmark'
 import { draftOf, dropDrafts, tooLongSaid, useDraft } from './attach'
 import { askNow, askTillAnswered } from './backend'
-import { IconBack, IconFullscreen, IconLeaveFullscreen, IconLink, IconLock, IconPin, IconSay, IconSend, IconSettings, IconStop, IconX, Mark } from './brand'
+import {
+  IconBack,
+  IconFullscreen,
+  IconLeaveFullscreen,
+  IconLink,
+  IconLock,
+  IconPin,
+  IconSay,
+  IconSend,
+  IconSettings,
+  IconStop,
+  IconX,
+  Mark,
+  PagesHeading,
+} from './brand'
 import { type Call, CallCard, SeenCall, useSeen } from './call'
 import { OthersNeed } from './calls'
 import { type Asked, useAsk } from './dialog'
@@ -200,6 +214,8 @@ export function Grid({
   }
   return (
     <main className="grid-view">
+      <PagesHeading />
+      <NoneAloud none={shown.length === 0} query={query} filtered={filter !== null} />
       {owner && <DeletionStatus />}
       <div className="grid-toolbar">
         {/* biome-ignore lint/a11y/useSemanticElements: a row of toggles, which a fieldset would draw a box around */}
@@ -253,7 +269,7 @@ export function Grid({
                             type="button"
                             className="card-action"
                             title="Copy link"
-                            aria-label="Copy link"
+                            aria-label={`Copy link to ${c.title}`}
                             onClick={(e) => {
                               close(e.currentTarget)
                               void copyAndSay(`${location.origin}/p/${p.slug}`, 'Link copied')
@@ -266,7 +282,7 @@ export function Grid({
                             className="card-action"
                             data-on={p.pinned || undefined}
                             title={p.pinned ? 'Unpin' : 'Pin'}
-                            aria-label={p.pinned ? 'Unpin' : 'Pin'}
+                            aria-label={`${p.pinned ? 'Unpin' : 'Pin'} ${c.title}`}
                             onClick={(e) => act(e.currentTarget, organize({ artifactId: p.id as Id<'artifacts'>, pinned: !p.pinned }))}
                           >
                             <IconPin />
@@ -275,7 +291,7 @@ export function Grid({
                             type="button"
                             className="card-action card-action--danger"
                             title="Delete"
-                            aria-label="Delete"
+                            aria-label={`Delete ${c.title}`}
                             onClick={async (e) => {
                               const from = e.currentTarget
                               await ask(deleteAsked(convex, p))
@@ -303,6 +319,14 @@ export function Grid({
  * that filter alone and may well be another page's, so it says that much and no more, and
  * `onAll` looks for them in every page. `children` is what a grid offers for words that no page has.
  */
+const noneSaid = (query: string, filtered: boolean): string => {
+  const typed = query.trim()
+  return !typed ? 'Nothing in this filter' : filtered ? `Nothing in this filter matches “${typed}”` : `No ${NOUN.many} match “${typed}”`
+}
+/** The same said aloud, beside the grid, where it is there before there is nothing to show. */
+export const NoneAloud = ({ none, query, filtered }: { none: boolean; query: string; filtered: boolean }) => (
+  <Aloud>{none ? noneSaid(query, filtered) : ''}</Aloud>
+)
 export function NoneFound({
   query,
   filtered,
@@ -319,9 +343,7 @@ export function NoneFound({
   const typed = query.trim()
   return (
     <li className="grid-empty">
-      <p className="grid-empty-line">
-        {!typed ? 'Nothing in this filter' : filtered ? `Nothing in this filter matches “${typed}”` : `No ${NOUN.many} match “${typed}”`}
-      </p>
+      <p className="grid-empty-line">{noneSaid(query, filtered)}</p>
       {typed && (
         <span className="grid-empty-acts">
           <button type="button" className="grid-empty-reset" onClick={onClear}>
@@ -432,6 +454,7 @@ function Empty({ owner, notice, children }: { owner: boolean; notice?: ReactNode
     )
   return notice ? (
     <main className="grid-view">
+      <PagesHeading />
       {notice}
       <p className="grid-empty">No pages to show. Ask your agent to make a page.</p>
       {children}
@@ -912,6 +935,7 @@ export function PageView({
       {call ? <CallCard call={call} most={320} className="page-call" barSays /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} />}
       {/* It is said aloud as it comes, as a workspace's seat says it, from a region that is there before it */}
       <Aloud>{called ? needsYouSaid(called) : ''}</Aloud>
+      <ChangedAloud of={page.id} version={page.version} title={page.title} />
       {page.version === null ? (
         <div className="page-frame-unavailable">This {NOUN.one} has nothing published yet.</div>
       ) : (
@@ -935,7 +959,6 @@ export function PageView({
       )}
     </main>
   )
-      <ChangedAloud of={page.id} version={page.version} title={page.title} />
 }
 
 /** Goes fullscreen, or leaves it, and says so where the browser did not. */
@@ -2294,6 +2317,7 @@ export function NotYetHere({ className, title, comes }: { className: string; tit
         </>
       ) : (
         <div className="grid-empty">
+          <PagesHeading />
           <p className="grid-empty-line">{awaySaid(comes)}</p>
         </div>
       )}

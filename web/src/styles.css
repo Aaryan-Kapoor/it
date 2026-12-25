@@ -1052,14 +1052,15 @@ div.switch {
   transition: color 0.3s var(--ease-swift);
 }
 
+/* Drawn, and not read: the word there to be said says it */
 .grid-meta-live::after {
-  content: "offline";
+  content: "offline" / "";
 }
 .grid-meta.online .grid-meta-live {
   color: var(--fg-muted);
 }
 .grid-meta.online .grid-meta-live::after {
-  content: "online";
+  content: "online" / "";
 }
 /* Where the bar has no room to spare, as on a tablet held upright, the light says it alone: with the word, the bar goes onto a third row */
 @media (max-width: 800px) {

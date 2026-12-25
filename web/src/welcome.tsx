@@ -4,6 +4,7 @@
 import { ALIVE, TOUR } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { PagesHeading } from './brand'
 import { Copyable, Dialog } from './dialog'
 import type { Playing } from './film/play'
 import { Go } from './go'
@@ -606,6 +607,7 @@ export function Starters({ owner, notice, children }: { owner: boolean; notice?:
   const none = noAgent(apps, { waiting: false, coming: false })
   return (
     <main className="starters">
+      <PagesHeading />
       <div className="starters-in">
         {notice}
         <h2 className="starters-h">{none ? 'Connect an agent app to start' : 'Nothing here yet'}</h2>
@@ -740,6 +742,7 @@ export function Welcome({ owner, tour, children }: { owner: boolean; tour: Retur
   return (
     // Stilled, the film stands still and so does everything else on the screen that moves
     <main className="hello" data-playing={things.length ? '' : undefined} data-still={still || undefined}>
+      <PagesHeading />
       <div className="hello-text">
         <div className={!live ? 'hello-eyebrow hello-eyebrow--down' : none ? 'hello-eyebrow hello-eyebrow--off' : 'hello-eyebrow'}>
           {!live ? 'Can’t reach It' : none ? 'No agent app is connected yet' : 'It is ready to show pages'}

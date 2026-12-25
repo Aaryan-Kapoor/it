@@ -55,7 +55,7 @@ async function grid(pages = [card('plan', 'Plan'), card('list', 'List', true)], 
 const cardOf = (title: string) =>
   [...host.querySelectorAll<HTMLElement>('.page-card')].find((c) => c.querySelector('.card-title')?.textContent === title) as HTMLElement
 const more = (title: string) => cardOf(title).querySelector<HTMLButtonElement>('.card-more') as HTMLButtonElement
-const action = (title: string, name: string) => cardOf(title).querySelector<HTMLButtonElement>(`.card-action[aria-label="${name}"]`) as HTMLButtonElement
+const action = (title: string, name: string) => cardOf(title).querySelector<HTMLButtonElement>(`.card-action[title="${name}"]`) as HTMLButtonElement
 /** A press as a finger or a mouse makes it, which says it was a press. */
 const press = (el: Element) =>
   act(async () => {
@@ -268,6 +268,11 @@ describe('the actions it opens', () => {
     expect(asked).toEqual([{ name: 'artifacts:organize', args: { artifactId: 'plan', pinned: true } }])
     expect(open('Plan')).toBe(false)
     await press(more('List'))
+    // Each button names its card, as the button that opens them does, and the card’s link says that it is pinned
+    expect([action('List', 'Unpin').getAttribute('aria-label'), cardOf('List').querySelector('.cover')!.getAttribute('aria-label')]).toEqual([
+      'Unpin List',
+      expect.stringMatching(/^List, Pinned/),
+    ])
     // Its name says that it is pinned, and a pressed state beside it would say so again, the other way about
     expect([action('List', 'Unpin').hasAttribute('aria-pressed'), action('List', 'Unpin').hasAttribute('data-on')]).toEqual([false, true])
     await press(action('List', 'Unpin'))

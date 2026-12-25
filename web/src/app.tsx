@@ -1128,7 +1128,6 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       {/* Under a page and under the other sections the grid is drawn and hidden, with its filter, its order and what is open in it as they were left */}
       {(onGrid || keepGrid) && (
         <Activity mode={onGrid ? 'visible' : 'hidden'}>
-          <h1 className="sr-only">{NOUN.Many}</h1>
           <Guard>
             {owners ? (
               <PagesGrid pages={pages} query={query} onQuery={setQuery} onOpen={openCard} active={onGrid} />
