@@ -128,7 +128,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     await press('Add a display')
     await connectionTo(true)
     expect(calls).toEqual(['sessions:inviteScreen'])
-    expect(text('.pair-code')).toBe('abcd efgh ij01 2345 6789')
+    expect(text('.pair-code code')).toBe('abcd efgh ij01 2345 6789')
   })
 
   test('says once the other screen has used the code that it is paired, and shows the spent code no more', async () => {
@@ -296,7 +296,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: async (words: string) => void written.push(words) } })
     await displays()
     await press('Add a display')
-    const copies = [...host.querySelectorAll<HTMLButtonElement>('.pairing .copyable-btn')]
+    const copies = [...document.querySelectorAll<HTMLButtonElement>('.pairing .copyable-btn')]
     expect(copies.map((b) => b.textContent)).toEqual(['Copy: The address', 'Copy: The code'])
     for (const b of copies) await act(async () => b.click())
     expect(written).toEqual([`${LAN}/pair#${CODE}`, 'abcd efgh ij01 2345 6789'])
@@ -795,12 +795,12 @@ describe('adding a machine', () => {
     watched['machines:list'] = [MACHINE]
     await machines()
     await press('Add a machine')
-    expect(host.querySelector('.pair-command')).not.toBeNull()
+    expect(document.querySelector('.pair-command')).not.toBeNull()
     watched['machines:list'] = [MACHINE, { ...MACHINE, id: 'machine-2', name: 'studio' }]
     await act(async () => root.render(createElement(shown.type, shown.props as object)))
-    expect(host.querySelector('.pair-command')).toBeNull()
+    expect(document.querySelector('.pair-command')).toBeNull()
     expect(text('.pairing [role="status"]')).toBe('studio has joined. Its agent apps are shown under Machines once It has looked for them there.')
-    expect(host.querySelector('.pairing')!.textContent).not.toContain('This code joins one machine')
+    expect(document.querySelector('.pairing')!.textContent).not.toContain('This code joins one machine')
     expect(text('.pairing .modal-actions')).toBe('Done')
   })
 

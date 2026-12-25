@@ -575,7 +575,7 @@ describe('erasing everything', () => {
   test('it is asked as every other step that cannot be undone is, with the step and Cancel along the foot, and Cancel erases nothing and keeps nothing typed', async () => {
     const { Settings } = await import('./settings')
     await show(createElement(Settings, { user: 'user-1', owner: true, display: DISPLAYS[0]!, onSignOut: () => {} }))
-    await press('Erase…')
+    await press('Erase')
     const foot = () => [...document.querySelectorAll<HTMLButtonElement>('.modal-panel.asking .modal-actions button')]
     const phrase = () => document.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement
     expect(foot().map((b) => [b.textContent, b.className])).toEqual([
@@ -587,7 +587,7 @@ describe('erasing everything', () => {
     await act(async () => foot()[1]!.click())
     expect(document.querySelector('.modal-panel')).toBeNull()
     expect(calls).toEqual([])
-    await press('Erase…')
+    await press('Erase')
     expect([phrase().value, foot()[0]!.disabled]).toEqual(['', true])
   })
 
@@ -617,10 +617,10 @@ describe('erasing everything', () => {
     vi.stubGlobal('fetch', vi.fn(door))
     const { Settings } = await import('./settings')
     await show(createElement(Settings, { user: 'user-1', owner: true, display: DISPLAYS[0]!, onSignOut: () => {} }))
-    await press('Erase…')
-    await type(host.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement, 'erase everything')
+    await press('Erase')
+    await type(document.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement, 'erase everything')
     await press('Erase everything')
-    return host.querySelector('[role="alert"]')?.textContent
+    return document.querySelector('[role="alert"]')?.textContent
   }
 
   test('while It cannot be reached nothing is asked for, the dialog says so at once, and nothing is asked for once It is back', async () => {
