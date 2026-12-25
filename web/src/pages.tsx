@@ -18,9 +18,10 @@ import {
 } from 'react'
 import { Aloud, ChangedAloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark } from './appmark'
+import { orLetGo, switchedSaid, useLock } from './asked'
 import { draftOf, dropDrafts, NotSent, pastedFiles, type SentFrom, together, tooLongSaid, useDraft, useDropped } from './attach'
 import { useBack } from './back'
-import { askNow, askTillAnswered } from './backend'
+import { askNow } from './backend'
 import {
   IconBack,
   IconFullscreen,
@@ -58,6 +59,7 @@ import {
   refusal,
   serverNow,
   stopMade,
+  switchMade,
   useBackendTakes,
   useNow,
   useTitle,
@@ -656,8 +658,8 @@ export interface LockableDisplay {
  * whoever stands at the screen.
  */
 export function Lock({ display, page, here }: { display: LockableDisplay; page: { id: string }; here: boolean }) {
-  const convex = useConvex()
-  const unlock = useMutation(api.displays.unlock)
+  const lock = useLock({ id: display.id })
+  const was = display.lockedTo?.id ?? null
   const failed = (err: unknown) => say(refusal(err).message, 'error')
   if (here)
     return (
@@ -666,7 +668,7 @@ export function Lock({ display, page, here }: { display: LockableDisplay; page: 
           type="button"
           className="lock-mark"
           title="This display keeps to this page, and agents show no other page here. Press to unlock it."
-          onClick={() => void orWaits(unlock({ displayId: display.id as Id<'displays'> })).catch(failed)}
+          onClick={() => void orWaits(lock(was, null)).catch(failed)}
         >
           <IconLock />
           <span className="lock-mark-said">Locked here</span>
@@ -683,12 +685,7 @@ export function Lock({ display, page, here }: { display: LockableDisplay; page: 
       className="nav-action"
       title="Lock this display to this page: it keeps to it, and agents show no other page here"
       aria-label="Lock this display to this page"
-      onClick={() =>
-        void orWaits(askTillAnswered(convex, api.displays.lock, { displayId: display.id as Id<'displays'>, artifactId: page.id as Id<'artifacts'> })).then(
-          (r) => r.revoked || say(NOT_YET_REVOKED, 'error'),
-          failed,
-        )
-      }
+      onClick={() => void orWaits(lock(was, page.id)).then((r) => r?.revoked === false && say(NOT_YET_REVOKED, 'error'), failed)}
     >
       <IconLock />
     </button>
@@ -2521,9 +2518,11 @@ function useStatusSaid({
           title="Its conversation may be closed. Reopen it for this click, and from now on."
           onClick={async () => {
             if (await ask({ ...wakeAsked(agent ?? 'your agent', called ?? 'its machine'), act: 'Turn on Auto-wake' }))
-              orWaits(setWake({ machineId: wakes.machineId as Id<'machines'>, harness: wakes.harness, on: true })).catch((err) =>
-                say(refusal(err).message, 'error'),
-              )
+              orWaits(
+                orLetGo(setWake({ machineId: wakes.machineId as Id<'machines'>, harness: wakes.harness, on: true, ...switchMade() }), () =>
+                  switchedSaid(`Auto-wake for ${agent ?? 'your agent'} on “${machine ?? 'its machine'}”`, false),
+                ),
+              ).catch((err) => say(refusal(err).message, 'error'))
           }}
         >
           Wake it

@@ -3,6 +3,7 @@ import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
 import { action, internalMutation, type MutationCtx, mutation, type QueryCtx, query } from './_generated/server'
+import { pressedAt } from './actions'
 import { takePage } from './artifacts'
 import { site } from './config'
 import { revokeLater } from './content'
@@ -431,15 +432,19 @@ async function refuseTakenName(ctx: MutationCtx, d: Doc<'displays'>, name: strin
     fail('conflict', 'Another display already has that name. Pick another name.', { nameTaken: true })
 }
 
+/** `over` is the name it went by as it was given this one: one that waited in a browser is not put over one given elsewhere meanwhile. */
 export const rename = mutation({
-  args: { displayId: v.id('displays'), name: v.string() },
-  handler: async (ctx, { displayId, name }) => {
+  args: { displayId: v.id('displays'), name: v.string(), over: v.optional(v.string()) },
+  handler: async (ctx, { displayId, name, over }) => {
     const c = await requireBrowser(ctx)
     const d = await ownDisplay(ctx, c.user._id, displayId)
     // A screen names itself, and no other display: to it another display is no display at all
     if (!speaksFor(c, d)) fail('not_found', 'No such display.')
     const clean = name.trim()
     if (!clean || clean.length > LIMITS.displayName) fail('invalid', `A display name is 1 to ${LIMITS.displayName} characters.`)
+    // Said without either name, as a name already taken is (`renaming` in web/src/lib.ts)
+    if (over !== undefined && d.name !== undefined && d.name !== over && d.name !== clean)
+      fail('conflict', 'That display was named on another screen meanwhile, and keeps that name.', { meanwhile: true })
     await refuseTakenName(ctx, d, clean)
     await ctx.db.patch(d._id, { name: clean })
     return null
@@ -762,13 +767,29 @@ async function oneLock(ctx: MutationCtx, d: Doc<'displays'>, opts: { fresh?: boo
  */
 const LOCK_REVOKE_BACKUP_MS = 5_000
 
+/**
+ * A lock, or an unlock, says the page the display was locked to as it was asked for (`over`), or
+ * null for none. One that waited in a browser is let go of where another lock stands by now: a lock
+ * keeps a screen in other people's hands to one page, and never goes by itself. So is a lock where
+ * the one it was to take the place of was taken away meanwhile, but not where that went with its
+ * page. An earlier site says nothing of it.
+ */
+function refuseOlder(d: Doc<'displays'>, over: Id<'artifacts'> | null | undefined, to: Id<'artifacts'> | null): void {
+  const is = d.lockedTo?.artifactId ?? null
+  if (over === undefined || is === over || is === to || (is === null && d.lockEnded !== undefined)) return
+  if (is) fail('conflict', 'That display was locked to another page on another screen meanwhile, and stays locked to it.', { meanwhile: true, locked: true })
+  fail('conflict', 'That display was unlocked on another screen meanwhile, and stays unlocked.', { meanwhile: true, locked: false })
+}
+const lockedOver = v.optional(v.union(v.id('artifacts'), v.null()))
+
 /** The lock itself, as one transaction: answers with the revocations it asked for, which `lock` waits for. */
 export const _lock = internalMutation({
-  args: { displayId: v.id('displays'), artifactId: v.id('artifacts') },
-  handler: async (ctx, { displayId, artifactId }) => {
+  args: { displayId: v.id('displays'), artifactId: v.id('artifacts'), over: lockedOver },
+  handler: async (ctx, { displayId, artifactId, over }) => {
     const c = await requireBrowser(ctx)
     const d = await ownDisplay(ctx, c.user._id, displayId)
     if (!speaksFor(c, d)) fail('not_found', 'No such display.')
+    refuseOlder(d, over, artifactId)
     const page = await ownArtifact(ctx, c.user._id, artifactId)
     if (page.currentVersion === undefined) fail('not_found', 'That page has nothing published yet.')
     const lock = { artifactId: page._id, at: Date.now() }
@@ -802,7 +823,7 @@ export const _lock = internalMutation({
  * display has now.
  */
 export const lock = action({
-  args: { displayId: v.id('displays'), artifactId: v.id('artifacts') },
+  args: { displayId: v.id('displays'), artifactId: v.id('artifacts'), over: lockedOver },
   handler: async (ctx, args): Promise<{ revoked: boolean }> => {
     const { jobs, userId, displayIds } = await overClashes(() => ctx.runMutation(internal.displays._lock, args))
     const told = await Promise.all(jobs.map((jobId) => ctx.runAction(internal.content.revokeNow, { jobId })))
@@ -814,13 +835,14 @@ export const lock = action({
   },
 })
 
-/** Unlocks a display, and every display of the same browser's pairing: the owner's browser any display, and a screen itself. */
+/** Unlocks a display, and every display of the same browser's pairing: the owner's browser any display, and a screen itself. `over` says the page it is unlocked from (`refuseOlder`). */
 export const unlock = mutation({
-  args: { displayId: v.id('displays') },
-  handler: async (ctx, { displayId }) => {
+  args: { displayId: v.id('displays'), over: lockedOver },
+  handler: async (ctx, { displayId, over }) => {
     const c = await requireBrowser(ctx)
     const d = await ownDisplay(ctx, c.user._id, displayId)
     if (!speaksFor(c, d)) fail('not_found', 'No such display.')
+    refuseOlder(d, over, null)
     for (const x of await ofPairing(ctx, d.sessionId)) if (x.lockedTo) await putUnder(ctx, x, undefined)
     log('display.unlocked', { userId: c.user._id, displayId: d._id, by: c.session.role })
     return null
@@ -840,16 +862,20 @@ export const lockEndedSeen = mutation({
 /**
  * Whether agents may show pages and send notifications on a display. The owner's browser says so
  * for any display, and a screen for itself and no other: to a screen another display is none.
- * Agents have no way to change it.
+ * Agents have no way to change it. One pressed before it was last changed, which waited in a
+ * browser meanwhile (`madeAt`), is let go of: it would open the display to agents again unseen.
  */
 export const allowAgents = mutation({
-  args: { displayId: v.id('displays'), allowed: v.boolean() },
-  handler: async (ctx, { displayId, allowed }) => {
+  args: { displayId: v.id('displays'), allowed: v.boolean(), madeAt: v.optional(v.number()), madeWithin: v.optional(v.number()) },
+  handler: async (ctx, { displayId, allowed, madeAt, madeWithin }) => {
     const c = await requireBrowser(ctx)
     const d = await ownDisplay(ctx, c.user._id, displayId)
     if (!speaksFor(c, d)) fail('not_found', 'No such display.')
     if ((d.agentsOff === true) === !allowed) return null
-    await ctx.db.patch(d._id, { agentsOff: allowed ? undefined : true })
+    const at = pressedAt(c, madeAt, madeWithin)
+    if (at < (d.agentsAt ?? 0))
+      fail('conflict', `That display was ${allowed ? 'closed' : 'opened'} to agents on another screen meanwhile, and stays so.`, { meanwhile: true })
+    await ctx.db.patch(d._id, { agentsOff: allowed ? undefined : true, agentsAt: at })
     log('display.agents', { userId: c.user._id, displayId: d._id, allowed })
     return null
   },

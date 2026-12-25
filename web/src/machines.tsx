@@ -20,11 +20,11 @@ import {
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { appName } from './appmark'
-import { type Act, type ActNow, handsOn, useAct, useChosen } from './asked'
+import { type Act, type ActNow, giveName, handsOn, orLetGo, switchedSaid, useAct, useChosen } from './asked'
 import { askingOf } from './composer-data'
 import { Copyable, Dialog, Why } from './dialog'
 import { composing } from './keys'
-import { ago, api, type Id, opensChosen, renaming as refusedAs, useNow, useOpener } from './lib'
+import { ago, api, type Id, opensChosen, switchMade, useNow, useOpener } from './lib'
 import { Full, NoAddress, NoCode, OtherAddresses, useCode, useWhere } from './network'
 import { NotYetHere } from './pages'
 import { RevokeMachine } from './paired'
@@ -493,7 +493,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
             onSubmit={(e) => {
               e.preventDefault()
               void act(
-                refusedAs(rename({ machineId, name }), name, 'machine').then(() => setName((now) => (now === name ? null : now))),
+                giveName('machine', m, name, (over) => rename({ machineId, name, ...over })).then(() => setName((now) => (now === name ? null : now))),
                 'name',
               )
             }}
@@ -587,6 +587,7 @@ function AppRow({ m, h, online, act, refused }: { m: Machine; h: Harness; online
   const machineId = m.id as Id<'machines'>
   const wanted = m.wanted.includes(h.id)
   const on = useChosen(wanted)
+  const here = `${appName(h.id)} on “${theirs(m.name)}”`
   const fixed = h.addon === 'unavailable' || h.addon === 'too_old'
   const is = standing(h, on.shown, online)
   // Only for a selected app It can reopen a closed conversation of
@@ -640,7 +641,15 @@ function AppRow({ m, h, online, act, refused }: { m: Machine; h: Harness; online
         // One that is too old cannot be turned on, and one that is on can always be turned off
         disabled={fixed && !wanted}
         // One box at a time: two ticked in quick succession must not undo each other
-        onChange={() => on.choose(!on.shown, act(toggle({ machineId, harness: h.id, on: !on.shown }), h.id))}
+        onChange={() =>
+          on.choose(
+            !on.shown,
+            act(
+              orLetGo(toggle({ machineId, harness: h.id, on: !on.shown, ...switchMade() }), () => switchedSaid(here, on.shown)),
+              h.id,
+            ),
+          )
+        }
       />
       {refused(h.id)}
       {on.shown && h.addon === 'disabled' && (TURNS_ON as readonly string[]).includes(h.id) && (
@@ -669,7 +678,15 @@ function AppRow({ m, h, online, act, refused }: { m: Machine; h: Harness; online
               checked={wakes}
               // A connection failure must not stop the owner from turning existing permission off.
               disabled={first !== null}
-              onChange={() => wake.choose(!wakes, act(setWake({ machineId, harness: h.id, on: !wakes }), h.id))}
+              onChange={() =>
+                wake.choose(
+                  !wakes,
+                  act(
+                    orLetGo(setWake({ machineId, harness: h.id, on: !wakes, ...switchMade() }), () => switchedSaid(`Auto-wake for ${here}`, wakes)),
+                    h.id,
+                  ),
+                )
+              }
             />
           </label>
           {modes && (
@@ -692,7 +709,16 @@ function AppRow({ m, h, online, act, refused }: { m: Machine; h: Harness; online
                   // another mode of the same name beside the mode itself, which the list marks as the default
                   value={chosenHere ? (mode ?? '') : ''}
                   onChange={(e) => {
-                    if (e.target.value) picked.choose(e.target.value, act(chooseMode({ machineId, harness: h.id, mode: e.target.value }), h.id))
+                    const to = e.target.value
+                    const asked = () => chooseMode({ machineId, harness: h.id, mode: to, ...switchMade() })
+                    if (to)
+                      picked.choose(
+                        to,
+                        act(
+                          orLetGo(asked(), () => `How ${here} is reopened was chosen elsewhere meanwhile, and stays so.`),
+                          h.id,
+                        ),
+                      )
                   }}
                 >
                   {!chosenHere && (

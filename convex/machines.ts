@@ -26,8 +26,8 @@ import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc } from './_generated/dataModel'
 import { internalMutation, type MutationCtx, mutation, query } from './_generated/server'
-import { stoppedSince } from './actions'
-import { ownMachine, requireMachine, requireOwner } from './lib/authz'
+import { pressedAt, stoppedSince } from './actions'
+import { type Browser, ownMachine, requireMachine, requireOwner } from './lib/authz'
 import { fail } from './lib/errors'
 import { NOT_LOADED_MOST } from './lib/listening'
 import { log } from './lib/log'
@@ -125,13 +125,16 @@ async function refuseTakenName(ctx: MutationCtx, m: Doc<'machines'>, name: strin
     fail('conflict', 'Another machine already has that name. Pick another name.', { nameTaken: true })
 }
 
+/** `over` is the name it went by as it was given this one, as for a display. */
 export const rename = mutation({
-  args: { machineId: v.id('machines'), name: v.string() },
-  handler: async (ctx, { machineId, name }) => {
+  args: { machineId: v.id('machines'), name: v.string(), over: v.optional(v.string()) },
+  handler: async (ctx, { machineId, name, over }) => {
     const { user } = await requireOwner(ctx)
     const m = await ownMachine(ctx, user._id, machineId)
     const clean = name.trim()
     if (!clean || clean.length > LIMITS.machineName) fail('invalid', `A machine name is 1 to ${LIMITS.machineName} characters.`)
+    if (over !== undefined && m.name !== over && m.name !== clean)
+      fail('conflict', 'That machine was named on another screen meanwhile, and keeps that name.', { meanwhile: true })
     await refuseTakenName(ctx, m, clean)
     await ctx.db.patch(m._id, { name: clean })
     return null
@@ -163,18 +166,40 @@ function wakingToo(
   return fresh.length ? [...now, ...fresh.map((harness) => ({ harness, since: Date.now() }))] : undefined
 }
 
+type Choice = NonNullable<Doc<'machines'>['chosenAt']>[number]
+/** When a choice of the person's was last changed, kept beside those of the others. */
+const changedAt = (m: Doc<'machines'>, what: Choice['what'], apps: string[], at: number): { chosenAt: Choice[] } => ({
+  chosenAt: [...(m.chosenAt ?? []).filter((c) => c.what !== what || !apps.includes(c.harness)), ...apps.map((harness) => ({ harness, what, at }))],
+})
+/** When a press was made, as its browser says it, with how far out that can be. */
+const made = { madeAt: v.optional(v.number()), madeWithin: v.optional(v.number()) }
+/**
+ * What is kept of a choice as it is changed now. One pressed before it was last changed, which
+ * waited in a browser meanwhile, is let go of and not made: it would connect an app, or have
+ * agents run there with nobody watching, after the person said elsewhere that they should not. One
+ * that is as it stands already (`same`) changes nothing of when that was.
+ */
+function choosing(c: Browser, m: Doc<'machines'>, what: Choice['what'], harness: string, same: boolean, said: { madeAt?: number; madeWithin?: number }) {
+  if (same) return {}
+  const at = pressedAt(c, said.madeAt, said.madeWithin)
+  if ((m.chosenAt ?? []).some((x) => x.what === what && x.harness === harness && at < x.at))
+    fail('conflict', 'That was changed elsewhere meanwhile, and stays as it was set there.', { meanwhile: true })
+  return changedAt(m, what, [harness], at)
+}
+
 /** The person ticks or unticks one of the harnesses found on a machine. Two in quick succession each change their own harness, and neither undoes the other. */
 export const toggle = mutation({
-  args: { machineId: v.id('machines'), harness: v.string(), on: v.boolean() },
-  handler: async (ctx, { machineId, harness, on }) => {
-    const { user } = await requireOwner(ctx)
-    const m = await ownMachine(ctx, user._id, machineId)
+  args: { machineId: v.id('machines'), harness: v.string(), on: v.boolean(), ...made },
+  handler: async (ctx, { machineId, harness, on, ...said }) => {
+    const c = await requireOwner(ctx)
+    const m = await ownMachine(ctx, c.user._id, machineId)
     if (!(HARNESSES as readonly string[]).includes(harness)) fail('invalid', 'That is not an agent app It knows.')
     const wanted = new Set(m.wanted ?? [])
+    const chosen = choosing(c, m, 'app', harness, wanted.has(harness) === on, said)
     if (on) wanted.add(harness)
     else wanted.delete(harness)
     const wakes = on ? wakingToo(m, [...wanted]) : undefined
-    await ctx.db.patch(m._id, { wanted: [...wanted], ...(wakes ? { wakes } : {}) })
+    await ctx.db.patch(m._id, { wanted: [...wanted], ...(wakes ? { wakes } : {}), ...chosen })
     return null
   },
 })
@@ -187,23 +212,24 @@ export const toggle = mutation({
  * itself. What they switch off is kept as switched off, and only they switch it on again.
  */
 export const wake = mutation({
-  args: { machineId: v.id('machines'), harness: v.string(), on: v.boolean() },
-  handler: async (ctx, { machineId, harness, on }) => {
-    const { user } = await requireOwner(ctx)
-    const m = await ownMachine(ctx, user._id, machineId)
+  args: { machineId: v.id('machines'), harness: v.string(), on: v.boolean(), ...made },
+  handler: async (ctx, { machineId, harness, on, ...said }) => {
+    const c = await requireOwner(ctx)
+    const m = await ownMachine(ctx, c.user._id, machineId)
     if (!(WAKES as readonly string[]).includes(harness)) fail('invalid', 'It cannot reopen a closed conversation of that agent app.')
+    const now = m.wakes ?? []
+    const is = now.some((w) => w.harness === harness)
+    const chosen = choosing(c, m, 'wake', harness, is === on, said)
     if (on && !wakesOn(m.system, m.reopens)) fail('invalid', noWakeHere(m.system))
     if (
       on &&
       (!(m.wanted ?? []).includes(harness) || !(m.harnesses ?? []).some((h) => h.id === harness && (h.addon === 'connected' || h.addon === 'needs_approval')))
     )
       fail('invalid', 'Connect that agent app before turning on Auto-wake.')
-    const now = m.wakes ?? []
-    const is = now.some((w) => w.harness === harness)
     const off = (m.wakesOff ?? []).filter((h) => h !== harness)
     // Switched on again while it is on, it stays on since when it was: nothing older is let in by asking twice
-    if (on) await ctx.db.patch(m._id, { ...(is ? {} : { wakes: [...now, { harness, since: Date.now() }] }), wakesOff: off })
-    else await ctx.db.patch(m._id, { ...(is ? { wakes: now.filter((w) => w.harness !== harness) } : {}), wakesOff: [...off, harness] })
+    if (on) await ctx.db.patch(m._id, { ...(is ? {} : { wakes: [...now, { harness, since: Date.now() }] }), wakesOff: off, ...chosen })
+    else await ctx.db.patch(m._id, { ...(is ? { wakes: now.filter((w) => w.harness !== harness) } : {}), wakesOff: [...off, harness], ...chosen })
     return null
   },
 })
@@ -216,15 +242,17 @@ export const wake = mutation({
  * their own, and never by a machine, a screen, or a page.
  */
 export const wakeMode = mutation({
-  args: { machineId: v.id('machines'), harness: v.string(), mode: v.string() },
-  handler: async (ctx, { machineId, harness, mode }) => {
-    const { user } = await requireOwner(ctx)
+  args: { machineId: v.id('machines'), harness: v.string(), mode: v.string(), ...made },
+  handler: async (ctx, { machineId, harness, mode, ...said }) => {
+    const c = await requireOwner(ctx)
+    const { user } = c
     const m = await ownMachine(ctx, user._id, machineId)
     const list = WAKE_MODES[harness as Harness]
     if (!list) fail('invalid', 'There is no choice of how a conversation of that agent app is reopened.')
     if (!list.choices.some((c) => c.id === mode)) fail('invalid', 'That agent app has no such mode.')
     const others = (m.wakeModes ?? []).filter((w) => w.harness !== harness)
-    await ctx.db.patch(m._id, { wakeModes: [...others, { harness, mode }].slice(-HARNESSES.length) })
+    const same = (m.wakeModes ?? []).some((w) => w.harness === harness && w.mode === mode)
+    await ctx.db.patch(m._id, { wakeModes: [...others, { harness, mode }].slice(-HARNESSES.length), ...choosing(c, m, 'mode', harness, same, said) })
     log('machine.wake_mode', { userId: user._id, machineId: m._id, harness, mode })
     return null
   },
@@ -536,8 +564,11 @@ export const choose = mutation({
     const first = firstWord(machine, on, can)
     const was = first ? { ...machine, ...first } : machine
     const wakes = wakingToo(was, known, on, can) ?? first?.wakes
+    const had = machine.wanted ?? []
+    const changed = HARNESSES.filter((h) => had.includes(h) !== known.includes(h))
     await ctx.db.patch(machine._id, {
       wanted: known,
+      ...(changed.length ? changedAt(machine, 'app', changed, Date.now()) : {}),
       ...(wakes ? { wakes } : {}),
       ...(first ? { reopensFrom: first.reopensFrom } : {}),
       ...(on !== machine.system ? { system: on } : {}),

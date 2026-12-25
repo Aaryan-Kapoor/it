@@ -9,8 +9,8 @@ import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useStat
 import { version } from '../package.json'
 import { About } from './about'
 import { Aloud } from './aloud'
-import { type Act, handsOn, useAct, useChosen } from './asked'
-import { askNow, askTillAnswered } from './backend'
+import { type Act, giveName, handsOn, orLetGo, useAct, useChosen, useLock } from './asked'
+import { askNow } from './backend'
 import { useChoices } from './composer-choices'
 import { anyStarts, keepStay, startBlocked, stayKept } from './composer-data'
 import { AsksMenu, FolderMenu, MachineMenu, MachineSaid, type MenuName, ModelMenu, ModelSaid, NoAppSaid, opens } from './composer-menus'
@@ -31,8 +31,8 @@ import {
   noteErased,
   opensChosen,
   refusal,
-  renaming as refusedAs,
   startLeaving,
+  switchMade,
   useBackendTakes,
   useNow,
   useOpener,
@@ -147,7 +147,7 @@ function DisplayItem({
   const convex = useConvex()
   const rename = useMutation(api.displays.rename)
   const allowAgents = useMutation(api.displays.allowAgents)
-  const unlock = useMutation(api.displays.unlock)
+  const lock = useLock(d)
   const lockable = useBackendTakes(TAKES.displayLock)
   // Offered only where the backend has the switch: one whose functions are older has none
   const switchable = useBackendTakes(TAKES.agentsSwitch)
@@ -162,6 +162,12 @@ function DisplayItem({
   const push = useChosen(d.push)
   const agents = useChosen(d.agents !== false)
   const lockedTo = useChosen(d.lockedTo?.id ?? '')
+  const switchAgents = (allowed: boolean) =>
+    orLetGo(
+      allowAgents({ displayId: d.id as Id<'displays'>, allowed, ...switchMade() }),
+      () =>
+        `“${theirs(d.name)}” was ${allowed ? 'closed to agents on another screen meanwhile, and stays closed' : 'opened to agents on another screen meanwhile, and stays open'}.`,
+    )
   // Its name heads it, as a machine's does: under Displays on its own, and in Settings under the group it is in there
   const Name = owner ? 'h2' : 'h3'
   return (
@@ -173,7 +179,9 @@ function DisplayItem({
             e.preventDefault()
             // Another name that is being typed by the time It has answered stays as it is
             void act(
-              refusedAs(rename({ displayId: d.id as Id<'displays'>, name }), name).then(() => setName((now) => (now === name ? null : now))),
+              giveName('display', d, name, (over) => rename({ displayId: d.id as Id<'displays'>, name, ...over })).then(() =>
+                setName((now) => (now === name ? null : now)),
+              ),
               'name',
             )
           }}
@@ -317,7 +325,7 @@ function DisplayItem({
               aria-label={`Open to agents, ${theirs(d.name)}`}
               aria-checked={agents.shown}
               checked={agents.shown}
-              onChange={() => agents.choose(!agents.shown, act(allowAgents({ displayId: d.id as Id<'displays'>, allowed: !agents.shown })))}
+              onChange={() => agents.choose(!agents.shown, act(switchAgents(!agents.shown)))}
             />
           </label>
         )}
@@ -336,11 +344,9 @@ function DisplayItem({
                 lockedTo.choose(
                   e.target.value,
                   act(
-                    e.target.value
-                      ? askTillAnswered(convex, api.displays.lock, { displayId: d.id as Id<'displays'>, artifactId: e.target.value as Id<'artifacts'> }).then(
-                          (r) => (r.revoked ? undefined : Promise.reject(new ConvexError({ code: 'unavailable', message: NOT_YET_REVOKED }))),
-                        )
-                      : unlock({ displayId: d.id as Id<'displays'> }),
+                    lock(d.lockedTo?.id ?? null, e.target.value || null).then((r) =>
+                      r?.revoked === false ? Promise.reject(new ConvexError({ code: 'unavailable', message: NOT_YET_REVOKED })) : undefined,
+                    ),
                   ),
                 )
               }
@@ -367,8 +373,8 @@ function DisplayItem({
 }
 
 /** What the settings of a display locked to a page say of it: the page, the way back to it, and unlocking it. */
-function LockedHere({ display, lockedTo, act }: { display: DisplayRow; lockedTo: { slug: string; title: string }; act: Act }) {
-  const unlock = useMutation(api.displays.unlock)
+function LockedHere({ display, lockedTo, act }: { display: DisplayRow; lockedTo: { id: string; slug: string; title: string }; act: Act }) {
+  const lock = useLock({ id: display.id })
   return (
     <p className="notice" role="status">
       <span>
@@ -377,7 +383,7 @@ function LockedHere({ display, lockedTo, act }: { display: DisplayRow; lockedTo:
       <button type="button" onClick={() => navigate(`/p/${encodeURIComponent(lockedTo.slug)}`)}>
         Back to the page
       </button>
-      <button type="button" onClick={() => void act(unlock({ displayId: display.id as Id<'displays'> }))}>
+      <button type="button" onClick={() => void act(lock(lockedTo.id, null))}>
         Unlock
       </button>
     </p>

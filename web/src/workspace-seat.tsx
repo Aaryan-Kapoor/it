@@ -5,7 +5,7 @@
 // the site, never by the page.
 
 import { isApple, LIMITS, TAKES } from '@it/protocol'
-import { useConvex, useMutation, useQuery } from 'convex/react'
+import { useMutation, useQuery } from 'convex/react'
 import {
   type CSSProperties,
   type ReactNode,
@@ -20,7 +20,7 @@ import {
 } from 'react'
 import { Aloud } from './aloud'
 import { AppMark, appChoiceName, appName } from './appmark'
-import { handsOn } from './asked'
+import { handsOn, useLock } from './asked'
 import {
   AttachButton,
   changeDraft,
@@ -37,7 +37,6 @@ import {
   useDraft,
   useDropped,
 } from './attach'
-import { askTillAnswered } from './backend'
 import { IconBin, IconSend } from './brand'
 import { type Call, CallCard, type GoesOn, SeenCall } from './call'
 import { FIND_PAGE } from './finder'
@@ -1400,7 +1399,7 @@ export interface MenuProps {
   /** The page the workspace shows, by its id, which a screen is locked to. */
   faceId: string | null
   /** This display, where it is registered, and the page it is locked to. */
-  display: { id: string; lockedTo: { slug: string } | null } | null
+  display: { id: string; lockedTo: { id: string; slug: string } | null } | null
   system: string | null
   /** The conversation's id, where it is known here. */
   conversation: string | null
@@ -1444,8 +1443,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
   const takesScreens = takesScreenList && takesShowOn
   const screens = useQuery(api.displays.screens, m.open && m.allowed.send && takesScreens ? { key: displayKey() } : 'skip') as Screen[] | undefined
   const showOn = useMutation(api.displays.showOn)
-  const convex = useConvex()
-  const unlock = useMutation(api.displays.unlock)
+  const lock = useLock(m.display)
   const { onOpen, open } = m
   const shut = useMenu(box, open, () => onOpen(false))
   useEffect(() => {
@@ -1662,14 +1660,10 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
               done()
               const display = m.display
               if (!display || !m.faceId) return
-              if (lockedHere) void orWaits(unlock({ displayId: display.id as Id<'displays'> })).catch((err) => say(refusal(err).message, 'error'))
-              else
-                void orWaits(
-                  askTillAnswered(convex, api.displays.lock, { displayId: display.id as Id<'displays'>, artifactId: m.faceId as Id<'artifacts'> }),
-                ).then(
-                  (r) => r.revoked || say(NOT_YET_REVOKED, 'error'),
-                  (err) => say(refusal(err).message, 'error'),
-                )
+              void orWaits(lock(display.lockedTo?.id ?? null, lockedHere ? null : m.faceId)).then(
+                (r) => r?.revoked === false && say(NOT_YET_REVOKED, 'error'),
+                (err) => say(refusal(err).message, 'error'),
+              )
             }}
           >
             {lockedHere ? 'Unlock this display' : 'Lock this display to this page'}

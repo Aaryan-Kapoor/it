@@ -3368,6 +3368,58 @@ describe('a display locked to a page', () => {
     expect(host.querySelector('header .lock-mark')).not.toBeNull()
   })
 
+  test.each([
+    ['a page', '/p/notes', {}],
+    ['the page of a workspace', '/w/wportoaaaaaaaaaaaaaa', { face: true, workspace: 'wportoaaaaaaaaaaaaaa' }],
+  ])(
+    'what was typed in %s is offered to be copied as the display is locked to another from elsewhere, and nothing is said where nothing was typed',
+    async (_, at, of) => {
+      cookie = CODES.ownercode00000000001!
+      const notes = { ...PAGE, id: 'page-2', slug: 'notes', title: 'Release notes', ...of }
+      watched['artifacts:list'] = [PAGE, notes]
+      watched['artifacts:get'] = notes
+      watched['displays:mine'] = { ...DISPLAY, lockedTo: null, lockEnded: false }
+      const react = await import('react')
+      const lockTo = async (lockedTo: typeof locked.lockedTo | null) => {
+        watched['displays:mine'] = { ...DISPLAY, lockedTo, lockEnded: false }
+        const { App } = await import('./app')
+        await act(async () => {
+          root.render(react.createElement(App))
+          await tick()
+        })
+      }
+      let typed = ''
+      const taken: string[] = []
+      vi.doMock('./mount', async (real) => ({
+        ...(await real<typeof import('./mount')>()),
+        takeTyped: (_user: string, page: string) => {
+          taken.push(page)
+          return typed
+        },
+      }))
+      try {
+        await start(at)
+        const { wasShown } = await import('./pages')
+        wasShown.set('notes', { id: 'page-2', title: 'Release notes', user: 'user-1' })
+        await lockTo(locked.lockedTo)
+        expect([location.pathname, host.querySelector('.toast-text'), taken]).toEqual(['/p/plan', null, ['page-2']])
+        await lockTo(null)
+        const { navigate } = await import('./lib')
+        await act(async () => {
+          navigate(at)
+          await tick()
+        })
+        typed = 'Olives, and the good bread'
+        await lockTo(locked.lockedTo)
+        expect(location.pathname).toBe('/p/plan')
+        expect(host.querySelector('.toast-text')!.textContent).toBe('Another page was brought up here.')
+        expect(host.querySelector('.toast-own-act')!.textContent).toBe('Copy what you typed')
+      } finally {
+        vi.doUnmock('./mount')
+      }
+    },
+  )
+
   test('a page on a display that is not locked offers to lock the display to it, where the backend names the lock', async () => {
     cookie = CODES.screencode0000000002!
     watched['artifacts:get'] = PAGE

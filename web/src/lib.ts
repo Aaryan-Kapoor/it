@@ -445,8 +445,12 @@ export const serverNow = () => Date.now() - skew
  */
 export const backendNow = (): { at: number; within: number } | undefined => clock.now()
 /** When a stop is pressed, as it says it to a backend that takes that (`TAKES.stopPressed`): it may wait in this tab for It, and what is typed after it is not stopped by it. */
-export const stopMade = (): { madeAt?: number; madeWithin?: number } => {
-  const made = backendTakes(TAKES.stopPressed) ? backendNow() : undefined
+export const stopMade = (): Pressed => pressedNow(TAKES.stopPressed)
+/** When a switch of a display or a machine is pressed, said in the same way: one pressed after it elsewhere stands (`TAKES.changeOver`). */
+export const switchMade = (): Pressed => pressedNow(TAKES.changeOver)
+type Pressed = { madeAt?: number; madeWithin?: number }
+const pressedNow = (form: string): Pressed => {
+  const made = backendTakes(form) ? backendNow() : undefined
   return made ? { madeAt: made.at, madeWithin: made.within } : {}
 }
 
@@ -642,6 +646,9 @@ export interface Refusal {
   forgotten?: boolean
   /** Set when a display or a machine is given a name that another one already has. */
   nameTaken?: boolean
+  /** Set when a change of a display or a machine was let go of, since it was changed elsewhere after it was made here, and of a lock, whether another stands there now. */
+  meanwhile?: boolean
+  locked?: boolean
 }
 /**
  * Something went wrong that the person is told little or nothing about, and that someone
