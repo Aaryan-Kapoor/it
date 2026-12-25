@@ -1114,9 +1114,10 @@ describe('stopping a workspace', () => {
       const { run, turn } = await f.owner.query(api.workspaces.get, { key })
       return { expectedRun: run?.identity ?? null, expectedTurn: turn?.endedAt === null ? turn.since : null }
     }
-    const stop = async (what: Awaited<ReturnType<typeof seen>>) => {
-      vi.advanceTimersByTime(1000)
-      return (await f.owner.mutation(api.workspaces.stop, { key, ...what })).stopping
+    /** Pressed at a moment, a second and more before It has it. */
+    const stop = async (what: Awaited<ReturnType<typeof seen>>, madeAt = Date.now()) => {
+      vi.advanceTimersByTime(1500)
+      return (await f.owner.mutation(api.workspaces.stop, { key, ...what, madeAt, madeWithin: 10 })).stopping
     }
     const of = { harness: 'codex', id: 'thread-7' }
     const waiting = async () => (await f.inbox()).clicks.map((c) => c.id)
@@ -1124,15 +1125,16 @@ describe('stopping a workspace', () => {
     const early = await seen()
     await begin(f, key, 'run-1', of.id)
     const first = await seen()
+    const pressedFirst = Date.now()
     expect(await stop(early)).toBe(true)
     expect((await f.laptop.query(api.machines.me, {})).runs).toMatchObject([{ run: 'run-1', stop: true }])
     await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'stopped' })
     // What is typed since sets it going again: a stop of the run before is for nothing that runs or waits now
     vi.advanceTimersByTime(1000)
     const { actionId } = await f.message(key, 'Carry on after all', 'typed-after-stop-1')
-    expect([await stop(first), await waiting()]).toEqual([false, [actionId]])
+    expect([await stop(first, pressedFirst), await waiting()]).toEqual([false, [actionId]])
     await f.laptop.mutation(api.machines.runBegan, { for: of, run: 'run-2', ids: [actionId], modes: ['codex'] })
-    expect([await stop(first), await stop(early)]).toEqual([false, false])
+    expect([await stop(first, pressedFirst), await stop(early, pressedFirst)]).toEqual([false, false])
     expect((await f.laptop.query(api.machines.me, {})).runs).toMatchObject([{ run: 'run-2' }])
     expect((await f.owner.query(api.workspaces.get, { key })).stopping).toBe(false)
     expect(await stop(await seen())).toBe(true)
@@ -1145,6 +1147,43 @@ describe('stopping a workspace', () => {
     vi.advanceTimersByTime(1000)
     await f.laptop.mutation(api.turns.say, { for: of, running: true })
     expect([await stop(turn), await stop(await seen())]).toEqual([false, true])
+  })
+
+  test('that waited in a browser keeps what was typed after it was pressed, there or on another screen, and takes what was typed before it, whenever each arrives', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex' })
+    await begin(f, key, 'run-1', 'thread-8')
+    const { run } = await f.owner.query(api.workspaces.get, { key })
+    const type = async (text: string, id: string, at = Date.now()) => {
+      const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+      return f.owner.mutation(api.workspaces.message, { key, text, clientActionId: id, displayKey: DISPLAY, replayUntil: until, madeAt: at, madeWithin: 5 })
+    }
+    vi.advanceTimersByTime(1000)
+    const early = await type('Typed before it, and waiting', 'typed-early')
+    vi.advanceTimersByTime(1000)
+    // The browser loses It: something is typed there, Stop is pressed, and something else is typed
+    const heldBefore = Date.now()
+    vi.advanceTimersByTime(1000)
+    const pressed = Date.now()
+    vi.advanceTimersByTime(1000)
+    const heldAfter = Date.now()
+    vi.advanceTimersByTime(5000)
+    const elsewhere = await type('Typed on the phone meanwhile', 'typed-on-the-phone')
+    vi.advanceTimersByTime(5000)
+    // It is back: one of the browser's messages comes before the stop, and one after it
+    const first = await type('Typed there before Stop', 'typed-there-before', heldBefore)
+    expect(await f.owner.mutation(api.workspaces.stop, { key, expectedRun: run!.identity, expectedTurn: null, madeAt: pressed, madeWithin: 5 })).toEqual({
+      stopping: true,
+    })
+    const second = await type('Do this instead', 'typed-there-after', heldAfter)
+    const third = await type('Typed there before Stop as well', 'typed-there-before-2', heldBefore + 1)
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    const fates = new Map((await f.owner.query(api.workspaces.get, { key })).messages.map((m) => [m.actionId, m.fate]))
+    expect([early, first, third, elsewhere, second].map((m) => fates.get(m.actionId) === 'dropped')).toEqual([true, true, true, false, false])
+    expect((await f.laptop.query(api.machines.me, {})).runs).toMatchObject([{ run: 'run-1', stop: true }])
+    // What is counted as waiting is what is left of it
+    expect((await f.inbox()).clicks.map((c) => c.id)).toEqual([second.actionId, elsewhere.actionId])
+    expect(await f.t.run(async (ctx) => (await ctx.db.query('tallies').first())?.waiting)).toBe(2)
   })
 
   test('of a thread of T3 Code pressed as it started stops its first turn, and none that the person set going by typing since', async () => {

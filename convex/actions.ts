@@ -190,6 +190,47 @@ export interface Stop {
   at: number
   sequence?: number
 }
+/** A stop as its machine keeps it, by when it was pressed. */
+export const pressedStop = (s: { at: number; pressed?: number; sequence?: number }): Stop => ({ at: s.pressed ?? s.at, sequence: s.sequence })
+
+/** A stop that comes sooner than this after it was pressed did not wait in the browser. */
+const HELD_MS = 1000
+/** When a stop was pressed, as its browser says it (`madeAt`), or now for one that comes at once. */
+export function pressedAt(c: Browser, said: number | undefined, within: number | undefined): number {
+  const now = Date.now()
+  const at = madeAt(c, said, within, now)
+  return now - at < HELD_MS ? now : at
+}
+/** How many of the clicks that came while a stop waited are looked at to find its place, of those nobody has and of those a machine holds. */
+const HELD_MOST = 50
+/**
+ * When a stop was made and its place in the order the person's clicks and stops are written in.
+ * One that was pressed while It could not be reached is written long after what the person did
+ * meanwhile on another screen, and is before it all the same: it has the place before the first
+ * of what still waits that was made after it was pressed. `missed` are those that came in that
+ * time and were made before the press, which its place does not say: `dropMissed` sees to them.
+ */
+export async function stopAsPressed(ctx: MutationCtx, userId: Id<'users'>, pressed: number): Promise<Required<Stop> & { missed: Doc<'actions'>[] }> {
+  const sequence = await nextSequence(ctx, userId)
+  if (pressed >= Date.now()) return { at: pressed, sequence, missed: [] }
+  const came: Doc<'actions'>[] = []
+  for (const delivery of ['pending', 'leased'] as const)
+    came.push(
+      ...(await ctx.db
+        .query('actions')
+        .withIndex('by_user_delivery', (q) => q.eq('userId', userId).eq('delivery', delivery).gt('createdAt', pressed))
+        .take(HELD_MOST)),
+    )
+  const after = came.filter((x) => madeOf(x) > pressed).flatMap((x) => x.sequence ?? [])
+  return { at: pressed, sequence: after.length ? Math.min(...after) - 0.5 : sequence, missed: came.filter((x) => madeOf(x) <= pressed) }
+}
+/** Drops what was made before a stop that waited and came in the meantime, once the stop is noted. */
+export async function dropMissed(ctx: MutationCtx, missed: Doc<'actions'>[]): Promise<void> {
+  for (const { _id } of missed) {
+    const x = await ctx.db.get(_id)
+    if (x && x.delivery !== 'handed_off' && (await stoppedSince(ctx, x))) await dropStopped(ctx, x)
+  }
+}
 
 /**
  * Whether a click was made before a stop, so that it goes with it.
@@ -235,7 +276,7 @@ export async function stoppedBy(ctx: QueryCtx, x: Doc<'actions'>): Promise<Stop 
   const noted = async (machineId: Id<'machines'> | undefined, harness: string | undefined, sessionId: string | undefined) => {
     if (!machineId || !harness || !sessionId) return
     const machine = await ctx.db.get(machineId)
-    for (const s of machine?.stops ?? []) if (s.harness === harness && s.sessionId === sessionId && madeBefore(x, s)) found.push(s)
+    for (const s of machine?.stops ?? []) if (s.harness === harness && s.sessionId === sessionId && madeBefore(x, pressedStop(s))) found.push(pressedStop(s))
   }
   // The page itself keeps when it was last stopped from, which stands whoever it belongs to by now
   const page = await ctx.db.get(x.artifactId)

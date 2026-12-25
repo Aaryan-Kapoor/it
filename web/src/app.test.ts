@@ -1755,14 +1755,16 @@ describe('the owner, where It has workspaces', () => {
       const { TAKES } = await import('@it/protocol')
       asked.length = 0
       await pressStop()
-      await act(async () => learnTakes([TAKES.workspaces, TAKES.workspaceStopFor]))
+      await act(async () => learnTakes([TAKES.workspaces, TAKES.stopPressed]))
       await pressStop()
       // Its turn over by then, that is no turn it could be for
       watched['workspaces:get'] = { ...open({ facts }), turn: { since: 7, endedAt: 9 } }
       await again()
       await pressStop()
       const said = asked.filter((a) => a.what === 'workspaces:stop').map(({ args: { key: _, expectedSession: __, ...what } }) => what)
-      expect(said).toEqual([{}, { expectedRun: 'run-5', expectedTurn: 7 }, { expectedRun: null, expectedTurn: null }])
+      // And when it was pressed, by which what is typed after it is told from what it stops
+      const when = { madeAt: expect.any(Number), madeWithin: expect.any(Number) }
+      expect(said).toEqual([{}, { expectedRun: 'run-5', expectedTurn: 7, ...when }, { expectedRun: null, expectedTurn: null, ...when }])
       expect(toast()).toBe('Nothing was running to stop.')
     })
   })

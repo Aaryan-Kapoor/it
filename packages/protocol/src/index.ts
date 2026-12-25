@@ -132,11 +132,12 @@ export const TAKES = {
   /** The owner's browser bringing a page up on a display of theirs (`displays.showOn`), as an agent does with `it open`. */
   showOn: 'displays.showOn',
   /**
-   * What a stop of a workspace is for (`expectedRun` and `expectedTurn` on `workspaces.stop`): the
-   * run and the turn that the person saw. The site sends them only where it is named, since an
+   * What a stop is for: when it was pressed (`madeAt` and `madeWithin`, on `workspaces.stop` and
+   * `artifacts.stop`), and the run and the turn that the person saw in a workspace (`expectedRun`
+   * and `expectedTurn` on `workspaces.stop`). The site sends them only where it is named, since an
    * older backend refuses the whole call.
    */
-  workspaceStopFor: 'workspaces.stop.expected',
+  stopPressed: 'stop.madeAt',
   /** The person's archived workspaces, read a page at a time with how many there are (`workspaces.archived`). The site shows Archived only where it is named. */
   archived: 'workspaces.archived',
   /** The whole of what the person asked when they started a workspace, read by itself (`workspaces.prompt`), for starting it again. */

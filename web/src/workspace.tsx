@@ -15,7 +15,7 @@ import { type Call, CallCard, ForWhat, SeenCall, useSeen, useStill } from './cal
 import { OthersNeed } from './calls'
 import { barEdge, noticesEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
-import { ago, api, displayKey, heardBy, type Id, navigate, refusal, serverNow, Titled, useBackendTakes, useTitle } from './lib'
+import { ago, api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, serverNow, stopMade, Titled, useBackendTakes, useTitle } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { useMenu } from './menu'
@@ -158,7 +158,6 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const listed = useQuery(api.workspaces.list, w ? 'skip' : {}) as { key: string; title: string }[] | undefined
   const phone = usePhone()
   const takesLock = useBackendTakes(TAKES.displayLock)
-  const takesStopFor = useBackendTakes(TAKES.workspaceStopFor)
   const connected = useConnected()
   const display = useQuery(api.displays.mine, { key: displayKey() })
   const machines = useQuery(api.machines.list, allowed.retry ? {} : 'skip') as MachineRow[] | undefined
@@ -359,12 +358,12 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     if (!w || !allowed.stop || controls.stopping || w.stopping) return
     used('stop_pressed')
     // With what was at work as it was pressed: one that waits for It is no word against what begins after it
-    const of = takesStopFor ? { expectedRun: w.run?.identity ?? null, expectedTurn: w.turn?.endedAt === null ? w.turn.since : null } : {}
-    void controls.stop({ key: w.key, ...of }).then(
+    const of = backendTakes(TAKES.stopPressed) ? { expectedRun: w.run?.identity ?? null, expectedTurn: w.turn?.endedAt === null ? w.turn.since : null } : {}
+    void controls.stop({ key: w.key, ...of, ...stopMade() }).then(
       (r) => r.stopping || say(NOTHING_TO_STOP),
       (err) => say(refusal(err).message, 'error'),
     )
-  }, [w, allowed.stop, controls, takesStopFor])
+  }, [w, allowed.stop, controls])
   const stopSending = useStopSending(controls.stopping, w?.stopping === true)
   const startSending = useLate(remedies.sending)
   useEffect(() => {

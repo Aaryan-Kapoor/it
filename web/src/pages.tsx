@@ -15,7 +15,7 @@ import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFull
 import { Go } from './go'
 import { Card as GridCard } from './grid'
 import { found, type PageCardRow, pageCards, SORTS, type Sort, sorted, stepFrom, type WorkspaceCardRow } from './grid-data'
-import { agentName, ago, api, dayOf, heardBy, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, useBackendTakes, useNow, useTitle } from './lib'
+import { agentName, ago, api, dayOf, heardBy, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, stopMade, useBackendTakes, useNow, useTitle } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { useAway } from './menu'
@@ -1714,7 +1714,7 @@ function Working({
   const askStop = () => {
     setSending(true)
     const release = holdPending(user)
-    stop({ artifactId, expectedRun, expectedSession: thisSession() })
+    stop({ artifactId, expectedRun, ...stopMade(), expectedSession: thisSession() })
       .then(
         (said) => {
           setSending(false)
