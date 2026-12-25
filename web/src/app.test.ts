@@ -38,6 +38,8 @@ const client = {
     },
   }),
 }
+/** What was last not to be asked for, by function. */
+const unasked = new Set<string>()
 /** What the site goes on asking for though nothing on the screen does. */
 const keptAsked: string[] = []
 vi.mock('convex/react', () => ({
@@ -45,7 +47,9 @@ vi.mock('convex/react', () => ({
   useConvexAuth: () => ({ isLoading: false, isAuthenticated: true }),
   useMutation: (fn: unknown) => (args: unknown) => client.mutation(fn, args),
   useAction: (fn: unknown) => (args: unknown) => client.action(fn, args),
-  useQuery: (fn: unknown) => {
+  useQuery: (fn: unknown, args: unknown) => {
+    if (args === 'skip') unasked.add(getFunctionName(fn as never))
+    else unasked.delete(getFunctionName(fn as never))
     const said = watched[getFunctionName(fn as never)]
     return typeof said === 'function' ? said() : said
   },
@@ -2235,6 +2239,25 @@ describe('a display locked to a page', () => {
     await act(async () => navigate('/p/plan'))
     await act(async () => void host.querySelector<HTMLButtonElement>('header .lock-mark')!.click())
     expect(asked.find((a) => a.what === 'displays:unlock')!.args).toEqual({ displayId: 'display-1' })
+  })
+
+  test('asks for no workspaces on a screen, where the lock has the page’s name, and for them again once it is unlocked', async () => {
+    cookie = CODES.screencode0000000002!
+    answers['displays:register'] = () => ({ ...DISPLAY, takes: ['displays.lock', 'workspaces.start'] })
+    answers['displays:heartbeat'] = () => ({ now: Date.now(), takes: ['displays.lock', 'workspaces.start'] })
+    watched['workspaces:list'] = []
+    watched['artifacts:list'] = [PAGE]
+    watched['displays:mine'] = locked
+    await start('/p/plan')
+    expect([unasked.has('workspaces:list'), host.querySelector('.page-nav-title')?.textContent]).toEqual([true, 'Plan'])
+    watched['displays:mine'] = DISPLAY
+    const react = await import('react')
+    const { App } = await import('./app')
+    await act(async () => {
+      root.render(react.createElement(App))
+      await tick()
+    })
+    expect(unasked.has('workspaces:list')).toBe(false)
   })
 
   test('forgets the finder’s keys pressed on it, which bring no finder up once it is unlocked', async () => {

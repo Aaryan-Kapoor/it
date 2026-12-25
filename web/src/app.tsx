@@ -643,7 +643,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // Where the backend has workspaces, the owner's front screen is the grid of their pages and workspaces, with the pill that starts an agent. A screen's is still its pages
   const workspaces = useBackendTakes(TAKES.workspaces)
   const ownersGrid = workspaces && owner
-  const workspaceList = useQuery(api.workspaces.list, workspaces ? {} : 'skip') as WorkspaceCardRow[] | undefined
+  // A screen that is locked to a page has no use for them: the lock says the page's name, and neither its pages nor the finder is offered there
+  const workspaceList = useQuery(api.workspaces.list, workspaces && (owner || !display?.lockedTo) ? {} : 'skip') as WorkspaceCardRow[] | undefined
   // A screen's pages wait for the workspaces, which say what each goes by there and which were put away, as the owner's grid waits for them
   const gridPages = useMemo(
     () => (owner || !workspaces ? pages : pages && workspaceList && screenPages(pages as PageCardRow[], workspaceList)),
