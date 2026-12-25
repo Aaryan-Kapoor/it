@@ -35,7 +35,7 @@ A workspace whose agent app could not be started, or ended before its agent join
 | `machine_gone` | The machine was removed from It. A start that had failed before keeps its own code | Start the workspace on another machine |
 | `unknown` | Anything else | Read the service's log on that machine |
 
-A start for a machine that went off after you asked waits, and the workspace says so, until the machine is back. Try again on another machine where you would rather not wait. A machine starts three agent apps for workspaces at a time, and a start that comes while three are still on their first turn waits for one of them to end: the workspace says so, and its card says "Waiting to start".
+A start for a machine that went off after you asked waits, and the workspace says so and its card says "Waiting to start", until the machine is back. Try again on another machine where you would rather not wait. A machine starts three agent apps for workspaces at a time, and a start that comes while three are still on their first turn waits for one of them to end: the workspace says so, and its card says "Waiting to start".
 
 ## A workspace that says what It cannot know
 

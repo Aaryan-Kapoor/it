@@ -393,6 +393,24 @@ describe('the cards', () => {
     expect(more('Pull request 557').getAttribute('aria-label')).toBe('Actions for Pull request 557')
     // Its picture's name says it to whoever cannot see the edge
     expect(card('Pull request 557').getAttribute('aria-label')).toBe(`Pull request 557, Needs you, ${CALL.sentence}`)
+    // Cut to the picture's width, it is told whole to a pointer that rests on the card, as its name is
+    expect(item('Pull request 557').querySelector('.card-frame-box')!.getAttribute('title')).toBe(CALL.sentence)
+    expect(item('Outage note to customers').querySelector('.card-frame-box')!.hasAttribute('title')).toBe(false)
+  })
+
+  test('the agent’s words run the way their language is read, on the picture and in the sentence', async () => {
+    await draw()
+    expect([...card('Release notes for version 50').querySelectorAll('.card-words > span')].map((s) => s.getAttribute('dir'))).toEqual(['auto', 'auto'])
+    expect(card('Pull request 557').querySelector('.card-state > span')!.getAttribute('dir')).toBe('auto')
+  })
+
+  test('a workspace that has said nothing and has no page has the stand-in a page has, and the whole of a card’s line is in its title', async () => {
+    await draw()
+    const stand = card('Three days in Lisbon')
+    expect(stand.querySelector('.card-fallback .card-fallback-kind')!.textContent).toBe('Claude Code')
+    expect(stand.querySelector('.card-words')).toBeNull()
+    expect(card('Release notes for version 50').querySelector('.card-fallback')).toBeNull()
+    expect(item('Release notes for version 50').querySelector('.card-sub')!.getAttribute('title')).toBe('Claude Code in T3 Code · 2 min ago · studio · TV')
   })
 
   test('a card at work says what its agent is doing on its picture, and before it has a page shows the agent’s words under a Working mark', async () => {
@@ -622,8 +640,12 @@ describe('the filters', () => {
     expect(names()).toEqual(['Test run time', 'Release notes for version 50'])
     await click(filter('Needs you'))
     expect(names()).toEqual(['Pull request 557'])
-    // Pressed again, a state lets go
+    // Pressed again, a state lets go, and so does an agent app
     await click(filter('Needs you'))
+    expect(names()).toHaveLength(6)
+    expect(filter('All').getAttribute('aria-pressed')).toBe('true')
+    await click(filter('Codex'))
+    await click(filter('Codex'))
     expect(names()).toHaveLength(6)
     expect(filter('All').getAttribute('aria-pressed')).toBe('true')
   })
@@ -645,6 +667,10 @@ describe('the filters', () => {
     expect(['Working', 'Needs you', 'Finished'].map((n) => dot(n)!.hasAttribute('data-lit'))).toEqual([true, false, true])
     await click(filter('Needs you'))
     expect(host.querySelector('.grid-empty-line')!.textContent).toBe('Nothing in this filter')
+    // With an agent app chosen beside it, by what of that app's is in it: what is at work is Claude Code's
+    await click(filter('All'))
+    await click(filter('Codex'))
+    expect(['Working', 'Needs you', 'Finished'].map((n) => dot(n)!.hasAttribute('data-lit'))).toEqual([false, false, true])
   })
 })
 
@@ -1148,7 +1174,11 @@ describe('what starts an agent', () => {
     await draw()
     const working = host.querySelector('.pl-working') as HTMLElement
     expect(working.textContent).toBe('2 working')
+    // On a phone the row of filters goes on past the edge: the one it presses is brought into sight
+    const seen: unknown[] = []
+    filter('Working').scrollIntoView = (how) => void seen.push(how)
     await click(working)
+    expect(seen).toEqual([{ inline: 'center', block: 'nearest' }])
     expect(filter('Working').getAttribute('aria-pressed')).toBe('true')
     expect(names()).toEqual(['Test run time', 'Release notes for version 50'])
   })

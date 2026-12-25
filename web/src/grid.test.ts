@@ -93,7 +93,7 @@ describe('the button that opens a card’s actions', () => {
     expect(button.getAttribute('type')).toBe('button')
     expect(button.getAttribute('aria-label')).toBe('Actions for Plan')
     expect(button.getAttribute('aria-expanded')).toBe('false')
-    const tray = host.querySelector(`#${button.getAttribute('aria-controls')}`)
+    const tray = document.getElementById(button.getAttribute('aria-controls')!)
     expect(tray?.classList.contains('card-actions')).toBe(true)
     expect(cardOf('Plan').contains(tray)).toBe(true)
     // It is not inside the link that opens the page, so a press on it opens nothing
@@ -104,6 +104,72 @@ describe('the button that opens a card’s actions', () => {
     await grid(undefined, false)
     expect(host.querySelectorAll('.card-more')).toHaveLength(0)
     expect(host.querySelectorAll('.card-actions')).toHaveLength(0)
+  })
+
+  test('a screen’s card says how its agent stands, from the workspace that shows its page and from the page', async () => {
+    const call = { id: 'c1', sentence: 'Which week suits you?', at: NOW, framed: false }
+    const facts = {
+      start: 'handed_off',
+      startStopped: false,
+      bound: true,
+      via: null,
+      run: null,
+      turn: { since: NOW - 60_000, endedAt: null },
+      ended: null,
+      stoppedAt: null,
+      machine: { seenAt: NOW, off: false, revoked: false },
+    }
+    const w = {
+      key: 'wtrains',
+      title: 'Trains',
+      harness: 'codex',
+      via: null,
+      machine: { id: 'm1', name: 'the studio' },
+      folder: 'trips',
+      status: 'working',
+      failure: null,
+      stopping: false,
+      facts,
+      said: null,
+      doing: { text: 'Checking train times', at: NOW },
+      face: { slug: 'trains', title: 'Trains', version: 1 },
+      createdAt: NOW,
+      updatedAt: NOW,
+      archivedAt: null,
+      pinned: true,
+    }
+    const { Grid } = await import('./pages')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    const pages = [{ ...card('trains', 'Trains', true), workspace: 'wtrains', face: true }, { ...card('porto', 'Porto'), call }, card('plan', 'Plan')]
+    await act(async () => root.render(createElement(Grid, { pages, workspaces: [w as never], owner: false, query: '', onQuery: () => {} })))
+    expect(['Trains', 'Porto', 'Plan'].map((t) => [cardOf(t).dataset.state, cardOf(t).querySelector('.card-state')?.textContent])).toEqual([
+      ['working', 'Checking train times'],
+      ['needs', 'Which week suits you?'],
+      ['rest', undefined],
+    ])
+    expect(cardOf('Trains').querySelector('.card-pin')).not.toBeNull()
+    expect(cardOf('Trains').querySelector('a.card-preview')!.getAttribute('href')).toBe('/p/trains')
+  })
+
+  test('a screen’s card pressed with Ctrl, ⌘ or Shift is left to the browser, as the owner’s is, and one pressed alone opens here', async () => {
+    const opened: string[] = []
+    const { Grid } = await import('./pages')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () =>
+      root.render(createElement(Grid, { pages: [card('plan', 'Plan')], owner: false, query: '', onQuery: () => {}, onOpen: (p) => opened.push(p.slug) })),
+    )
+    const pressed = (el: Element, how: MouseEventInit) => {
+      const e = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...how })
+      act(() => void el.dispatchEvent(e))
+      return e.defaultPrevented
+    }
+    const [picture, title] = [cardOf('Plan').querySelector('.card-preview')!, cardOf('Plan').querySelector('.card-title')!]
+    expect([pressed(picture, { ctrlKey: true }), pressed(picture, { metaKey: true }), pressed(title, { shiftKey: true })]).toEqual([false, false, false])
+    expect(opened).toEqual([])
+    expect(pressed(picture, {})).toBe(true)
+    expect(opened).toEqual(['plan'])
   })
 
   test('opens its card’s actions and closes them again, and opening another card’s closes the first', async () => {
@@ -258,6 +324,10 @@ describe('the search on a screen’s grid', () => {
     expect(host.querySelector('.grid-empty-line')!.textContent).toBe('Nothing in this filter matches “plan”')
     await act(async () => button('Search all pages').click())
     expect([...host.querySelectorAll('.page-card .card-title')].map((t) => t.textContent)).toEqual(['Plan'])
+    // Pressed again, the app chosen lets go, as on the owner's grid
+    await act(async () => button('Codex').click())
+    await act(async () => button('Codex').click())
+    expect(button('All').getAttribute('aria-pressed')).toBe('true')
   })
 })
 
@@ -269,6 +339,12 @@ describe('the stylesheet', () => {
     const at = block.indexOf(`  ${selector} {`)
     return at === -1 ? '' : block.slice(at, block.indexOf('}', at))
   }
+
+  test('cuts the display a card is shown on short beside its mark, and before the machine', () => {
+    expect(sheet).toMatch(/\n\.card-sub \{\n {2}display: flex;/)
+    expect(sheet).toMatch(/\n\.card-sub > \.card-screen \{\n {2}flex: 0 1000 auto;\n {2}min-width: 48px;/)
+    expect(sheet).toMatch(/\n\.card-sub > \.card-where \{\n {2}flex: 0 1 auto;/)
+  })
 
   test('hides the button where a screen hovers, and shows it where it cannot', () => {
     expect(sheet).toMatch(/\n\.card-more \{\n {2}display: none;/)

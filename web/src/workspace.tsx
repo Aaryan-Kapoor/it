@@ -72,6 +72,7 @@ import {
   type FailureWords,
   failureOf,
   hasSpoken,
+  heldBy,
   OUT_OF_REACH,
   type Remedy,
   resumeCommand,
@@ -300,7 +301,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const statusNow = status
   const stop = useCallback(() => {
     // Not asked a second time while one is on its way
-    if (!w || !allowed.stop || controls.stopping) return
+    if (!w || !allowed.stop || controls.stopping || w.stopping) return
     used('stop_pressed')
     void controls.stop({ key: w.key }).then(
       (r) => r.stopping || say(NOTHING_TO_STOP),
@@ -374,12 +375,20 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
 
   const app = appName(w.harness)
   const waits = waitsForYou(w, statusNow)
-  const tone = toneOf(statusNow, waits)
+  const held = heldBy(w.facts, statusNow, now)
+  const tone = toneOf(statusNow, waits, held)
   // While It cannot be reached nothing here is new, which the bar says, and no clock runs on
   const since = unreachable ? null : clockSince(w, statusNow)
   const clock = seatClock(since, now)
   const line = seatLine(w, statusNow, now, failure)
-  const lineSaid = stopSending && line.kind === 'working' ? { ...line, text: STOP_SENDING } : line
+  // Said first, where nothing cuts it short. Where its machine is not answering, that is said after it
+  const lineSaid = !stopSending
+    ? line
+    : line.kind === 'working'
+      ? { ...line, text: STOP_SENDING }
+      : line.kind === 'unreachable'
+        ? { ...line, text: STOP_SENDING, after: line.text }
+        : line
   const conversationId = w.conversation
 
   const remedy = (r: Remedy, typed?: string, files?: File[]) => remedies.run(r, typed, files).catch((err) => say(refusal(err).message, 'error'))
@@ -559,7 +568,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
             }}
             onSend={onSend}
             onStop={stop}
-            stopAsked={controls.stopping}
+            stopAsked={controls.stopping || w.stopping}
             onRetry={onRetry}
             retrying={remedies.busy}
             seenCall={seen.kept}
@@ -652,7 +661,8 @@ function Forming(p: FormingProps) {
   const scroller = useRef<HTMLDivElement>(null)
   const quiet = status === 'failed' || status === 'stopped'
   const waits = waitsForYou(w, status)
-  const tone = toneOf(status, waits)
+  const held = heldBy(w.facts, status, now)
+  const tone = toneOf(status, waits, held)
   const steps = stepsOf(w, status, now)
 
   // The field, which ripples out from the agent's face each time it says what it is doing. It is
@@ -682,7 +692,7 @@ function Forming(p: FormingProps) {
 
   const firstSaid = p.conversation.find((m) => m.first)
   const lastWords = p.conversation.findLast((m) => m.who === 'agent')
-  const working = status === 'working' || status === 'starting' || status === 'waiting'
+  const working = !held && (status === 'working' || status === 'starting' || status === 'waiting')
   // The lines before the one it is on now: the one it is on is said large, and once only, while it
   // works. Once it is not at work, the last of them is done with, and is one of the lines before
   const current = working ? w.doing : null
@@ -701,7 +711,7 @@ function Forming(p: FormingProps) {
     status === 'failed' && w.facts.ended
       ? w.facts.ended.at - w.createdAt
       : (() => {
-          const s = p.unreachable ? null : clockSince(w, status)
+          const s = p.unreachable || held ? null : clockSince(w, status)
           return s === null ? null : now - s
         })()
   const startsAgain = typingStartsAgain(w, status)
@@ -740,7 +750,7 @@ function Forming(p: FormingProps) {
               <div className="ws-agent-head">
                 <b>{app}</b>
                 {/* How it stands is said aloud as it changes, as the seat over a page says it */}
-                <span role="status">{stateWord(status, waits, hasSpoken(w), p.failed)}</span>
+                <span role="status">{stateWord(status, waits, hasSpoken(w), p.failed, held)}</span>
                 {clockMs !== null && <span className="ws-agent-clock">{clockOf(clockMs)}</span>}
               </div>
               {p.unreachable && (
@@ -826,8 +836,8 @@ function Forming(p: FormingProps) {
               'What you type here goes into a new start, which you can change before it begins.'
             ) : (
               <>
-                {/* A page it may open is said while it works: one that ended its turn without one has made none */}
-                {working && (
+                {/* A page it may open is said while it works or is still to start: one that ended its turn without one has made none */}
+                {(working || held === 'waits') && (
                   <span className="ws-dock-say">When {app} opens its page, the page takes this window and this conversation moves to its corner.</span>
                 )}{' '}
                 <OpensOn w={w} />
@@ -839,7 +849,7 @@ function Forming(p: FormingProps) {
         <div className="ws-dock ws-dock--screen">
           <div className="ws-dock-screen">
             <Who w={w} tone={tone} />
-            <span>{w.doing && working ? w.doing.text : `${app} ${stateWord(status, waits, true, p.failed)}`}</span>
+            <span>{w.doing && working ? w.doing.text : `${app} ${stateWord(status, waits, true, p.failed, held)}`}</span>
           </div>
         </div>
       )}

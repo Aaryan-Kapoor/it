@@ -997,7 +997,7 @@ export const dropRest = internalMutation({
   },
 })
 
-/** The person names a workspace. A name they gave is not replaced by one its agent gives. */
+/** The person names a workspace. A name they gave is not replaced by one its agent gives. What it was last active at stays as it was: that is news of its agent, and this is none. */
 export const rename = mutation({
   args: { key: v.string(), title: v.string(), expectedSession: v.optional(v.string()) },
   handler: async (ctx, { key, title, expectedSession }) => {
@@ -1006,7 +1006,7 @@ export const rename = mutation({
     const clean = title.replace(/\s+/g, ' ').trim()
     if (!clean || clean.length > LIMITS.workspaceTitle) fail('invalid', `A workspace's name is 1 to ${LIMITS.workspaceTitle} characters.`)
     await rateLimit(ctx, 'workspaceEdit', user._id)
-    await ctx.db.patch(ws._id, { title: clean, titledBy: 'person', updatedAt: Date.now() })
+    await ctx.db.patch(ws._id, { title: clean, titledBy: 'person' })
     return null
   },
 })
@@ -1015,7 +1015,8 @@ export const rename = mutation({
  * The person puts a workspace away from Pages, or brings it back. Nothing about its agent's run
  * changes. A call its agent had open, for the workspace or for the page it shows, is put away with
  * it, unanswered, and is not brought back with it: the person put the question away. Its agent
- * calls for it no more until it is brought back (`attention.call`).
+ * calls for it no more until it is brought back (`attention.call`). What it was last active at
+ * stays as it was, put away or brought back.
  */
 export const archive = mutation({
   args: { key: v.string(), expectedSession: v.optional(v.string()) },
@@ -1037,7 +1038,7 @@ export const unarchive = mutation({
     const { user } = await requireOwner(ctx, expectedSession)
     const ws = await ownWorkspace(ctx, user._id, key)
     await rateLimit(ctx, 'workspaceEdit', user._id)
-    if (ws.archivedAt !== undefined) await ctx.db.patch(ws._id, { archivedAt: undefined, updatedAt: Date.now() })
+    if (ws.archivedAt !== undefined) await ctx.db.patch(ws._id, { archivedAt: undefined })
     return null
   },
 })

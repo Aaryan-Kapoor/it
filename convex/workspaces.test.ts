@@ -1311,14 +1311,17 @@ describe('the person’s other doings with a workspace', () => {
   test('naming, archiving and bringing back', async () => {
     const f = await fixture()
     const { key } = await f.start()
+    const { updatedAt } = await f.owner.query(api.workspaces.get, { key })
+    vi.advanceTimersByTime(60_000)
     await f.owner.mutation(api.workspaces.rename, { key, title: '  Spring   plan ' })
-    expect((await f.owner.query(api.workspaces.get, { key })).title).toBe('Spring plan')
+    expect(await f.owner.query(api.workspaces.get, { key })).toMatchObject({ title: 'Spring plan', updatedAt })
     expect(await code(f.owner.mutation(api.workspaces.rename, { key, title: ' ' }))).toBe('invalid')
     await f.owner.mutation(api.workspaces.archive, { key })
     expect(await f.owner.query(api.workspaces.list, {})).toEqual([])
     expect((await f.owner.query(api.workspaces.get, { key })).archivedAt).not.toBeNull()
     await f.owner.mutation(api.workspaces.unarchive, { key })
-    expect((await f.owner.query(api.workspaces.list, {})).map((w) => w.key)).toEqual([key])
+    // None of it is news of its agent: it is as old as it was, as one that was pinned is
+    expect((await f.owner.query(api.workspaces.list, {})).map((w) => [w.key, w.updatedAt])).toEqual([[key, updatedAt]])
   })
 
   test('a machine says which starts it can make and where its conversations ran', async () => {

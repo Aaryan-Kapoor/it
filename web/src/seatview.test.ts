@@ -660,6 +660,30 @@ describe('a stop asked while It cannot be reached', () => {
     // It has it, and says the run is being stopped
     await seat({ open: true, working: true, line: { kind: 'working', text: 'Migrating' }, w: { ...W, call: null, waitsOn: null, stopping: true } })
     expect((host.querySelector('.ws-p-state .ws-stopb') as HTMLButtonElement).textContent?.trim()).toBe('Stopping…')
+    // Nor where its machine is not answering, for which It would keep the stop
+    const quiet = { open: true, working: true, tone: 'idle', line: { kind: 'unreachable', text: 'studio is not answering' } }
+    await seat({ ...quiet, stopAsked: true, w: { ...W, call: null, waitsOn: null } })
+    const kept = () => host.querySelector('.ws-p-state .ws-stopb') as HTMLButtonElement
+    expect([kept().textContent?.trim(), kept().disabled]).toEqual(['Stop', true])
+    await seat({ ...quiet, stopAsked: false, w: { ...W, call: null, waitsOn: null, stopping: true } })
+    expect([kept().textContent?.trim(), kept().disabled]).toEqual(['Stopping…', true])
+  })
+
+  test('once It has it, is said as Stopping in each look, with a quiet dot and nothing that moves', async () => {
+    const stopping = {
+      working: true,
+      tone: 'idle',
+      line: { kind: 'stopping', text: 'Stopping' },
+      stopAsked: true,
+      w: { ...W, call: null, waitsOn: null, stopping: true },
+    }
+    await seat({ ...stopping, open: false })
+    expect(host.querySelector('.ws-cap-line')!.textContent).toBe('Stopping')
+    expect([host.querySelector('.ws-prog'), (host.querySelector('.ws-stopx') as HTMLButtonElement).disabled]).toEqual([null, true])
+    await seat({ ...stopping, open: true })
+    expect(host.querySelector('.ws-p-state .ws-p-state-t')!.textContent).toBe('Stopping')
+    expect(host.querySelector('.ws-p-state .ws-sdot')!.getAttribute('data-s')).toBe('idle')
+    expect(host.querySelector('.ws-p-state .ws-prog')).toBeNull()
   })
 
   test('is said to be on its way, with the tab to keep open, once it has been for longer than an answer takes, and no longer once It has it', async () => {

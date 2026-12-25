@@ -198,6 +198,11 @@
 .page-card.is-menu-open .card-state {
   max-width: calc(100% - 128px);
 }
+/* A paired screen's cards have nothing that comes up there, and their sentence keeps its room */
+.page-card:not(:has(.card-actions, .card-back)):hover .card-state,
+.page-card:not(:has(.card-actions, .card-back)):focus-within .card-state {
+  max-width: calc(100% - 18px);
+}
 
 /* The white dot before a name: something came of it since the person last opened it */
 .card-unseen {
@@ -215,10 +220,14 @@
   align-items: center;
   gap: 4px;
   margin-left: 8px;
-  vertical-align: bottom;
 }
 .card-screen svg {
   flex: none;
+}
+.card-screen > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* A pin before the name of a pinned card, unlike the dot that says it finished */
 .card-title .card-pin {
