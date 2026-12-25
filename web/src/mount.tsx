@@ -44,6 +44,7 @@ import {
   NOT_FULLSCREEN,
   onFullscreenChange,
 } from './fullscreen'
+import './keyboard'
 import { api, backendTakes, displayKey, type Id, note, refusal, whenLetGo } from './lib'
 import { useLiveState } from './live'
 import {
@@ -169,7 +170,6 @@ export function useTriedAgain(is: 'loading' | 'shown' | 'failed', again: () => v
     again()
   }, [again])
 }
-/** What a page is told when it asked for fullscreen other than on the person's own click or key in it. */
 /**
  * An address that the document in `frame` asks to have opened in a tab of its own: a link to an
  * address only the person's system can open, which a sandboxed frame cannot hand to it, or It.open.
@@ -207,6 +207,7 @@ export function openAsked(
     if (live() && siteTouchedAt() === noted && activation?.isActive && inFrame()) open()
   }, unsure)
 }
+/** What a page is told when it asked for fullscreen other than on the person's own click or key in it. */
 const NOT_FROM_THE_PAGE =
   'It goes fullscreen for a page only on a click or a key in the page itself, and not just after a click on It or just after fullscreen was left. Ask again on the next click in the page.'
 /** What a page is told of It's fullscreen. */
@@ -1732,7 +1733,7 @@ export function Mount({
           // origin of its address and can never move this tab, and a window it opens is an
           // ordinary tab, which the script in the page opens with no hold either way
           sandbox={SANDBOX}
-          // A page may not take the keyboard by itself, where the browser lets that be said
+          // A page may not take the keyboard by itself, where the browser lets that be said (and keyboard.ts, where it does not)
           allow="fullscreen; clipboard-write; autoplay; focus-without-user-activation 'none'"
           referrerPolicy="no-referrer"
           data-shown={phase.is === 'shown'}
