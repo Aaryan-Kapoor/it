@@ -265,11 +265,14 @@ export function cardOfPage(p: PageCardRow, screens: readonly ScreenRow[], now: n
   }
 }
 
+/** How long an agent has to open the first page it put up before the page is a card of its own. */
+const TO_OPEN_MS = 10_000
+
 /**
  * Every card, in no order: one for each workspace, with the page its conversation opened last as
  * its picture, and one for each page that is no workspace's face, but a workspace's page that has
- * nothing published yet. An archived workspace is put away with the page it shows, which is no
- * card of its own either.
+ * nothing published yet, or that its agent is about to open. An archived workspace is put away
+ * with the page it shows, which is no card of its own either.
  */
 export function cardsOf(
   pages: readonly PageCardRow[],
@@ -286,8 +289,15 @@ export function cardsOf(
     if (face) faces.add(face.slug)
     if (!w.archivedAt) cards.push(cardOfWorkspace(w, face, screens, now, seen))
   }
-  const listed = new Set(workspaces.filter((w) => !w.archivedAt).map((w) => w.key))
-  for (const p of pages) if (!faces.has(p.slug) && !staged(p) && !putAway(p, listed)) cards.push(cardOfPage(p, screens, now, seen))
+  const listed = new Map(workspaces.filter((w) => !w.archivedAt).map((w) => [w.key, w]))
+  // An agent puts its first page up and opens it a moment later, and until then its workspace shows
+  // none: the page would be a second card for that moment, and move every other card along and back.
+  // One that it does not open is a card once that moment is over
+  const toOpen = (p: PageCardRow) => {
+    const w = p.workspace && p.version === 1 && now - p.updatedAt < TO_OPEN_MS ? listed.get(p.workspace) : undefined
+    return w !== undefined && !w.face && atWork(standing(w, now).status)
+  }
+  for (const p of pages) if (!faces.has(p.slug) && !staged(p) && !putAway(p, listed) && !toOpen(p)) cards.push(cardOfPage(p, screens, now, seen))
   return cards
 }
 

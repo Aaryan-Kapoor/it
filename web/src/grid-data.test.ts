@@ -136,6 +136,18 @@ describe('the cards', () => {
     expect([workspaceCard('wa'), pageCard('other')]).toEqual(['w:wa', 'p:other'])
   })
 
+  test('the first page of an agent at work is no second card in the moment before it is opened, and is a card where it is not', () => {
+    const started = ws('wa', { facts: working })
+    const first = (over: Partial<PageCardRow> = {}) => page('plan', { workspace: 'wa', updatedAt: NOW - 1000, ...over })
+    const keys = (p: PageCardRow, w: WorkspaceCardRow = started) => cards([p], [w]).map((c) => c.key)
+    expect(keys(first())).toEqual(['w:wa'])
+    expect(keys(first({ face: true }), { ...started, face: { slug: 'plan', title: 'Page plan', version: 1 } })).toEqual(['w:wa'])
+    // Left unopened, made anew, or put up by an agent that has ended since, it can be reached from its own card
+    expect(keys(first({ updatedAt: NOW - 11_000 }))).toEqual(['w:wa', 'p:plan'])
+    expect(keys(first({ version: 2 }))).toEqual(['w:wa', 'p:plan'])
+    expect(keys(first(), ws('wa'))).toEqual(['w:wa', 'p:plan'])
+  })
+
   test('a workspace with no page yet shows its agent’s latest words, the newest last', () => {
     const [c] = cards(
       [],
