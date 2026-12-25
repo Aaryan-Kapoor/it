@@ -1421,7 +1421,8 @@ function Talk({
         {null}
       </>
     )
-  const tooLong = text.length > LIMITS.messageText
+  const length = text.trim().length
+  const tooLong = length > LIMITS.messageText
   // Said above the box, but for refused words that are in it to be mended. Timed by this browser's own clock, as they were made by it
   const above = kept
     .filter((m) => !m.refused || m.text !== text)
@@ -1431,6 +1432,8 @@ function Talk({
   const last = sent.at(-1)
   const answered = (m: Said) => said !== null && said.at > m.at
   const send = async () => {
+    // The keys go back to the words from the button they were pressed on, also where nothing is sent, as by the second click of two
+    box.current?.focus({ preventScroll: true })
     const typed = text.trim()
     if (!typed || tooLong) return
     const held = boxHolds.current
@@ -1447,8 +1450,6 @@ function Talk({
       text: '',
       sent: [...(d.sent ?? []).filter((m) => m.id !== id && m.id !== refused?.id), { id, text: typed, at: serverNow() }].slice(-SENT_MOST),
     }))
-    // The button turns off as the box empties, with the keyboard on it where it was pressed: the keys go back to the words
-    box.current?.focus({ preventScroll: true })
     try {
       const { actionId } = await message(convex, user, artifactId, id, typed)
       if (actionId) change((d) => ({ ...d, sent: d.sent?.map((m) => (m.id === id ? { ...m, actionId } : m)) }))
@@ -1616,7 +1617,7 @@ function Talk({
                 onClose()
               }}
             />
-            <button type="submit" className="page-talk-send" disabled={!text.trim() || tooLong} aria-label="Send" title="Send (enter)">
+            <button type="submit" className="page-talk-send" aria-disabled={!text.trim() || tooLong || undefined} aria-label="Send" title="Send (enter)">
               <IconSend />
             </button>
             {waits && <span className="sr-only" role="status">{`${deliverySaid(waits.delivery, agent)}: ${waits.text}`}</span>}
@@ -1626,7 +1627,7 @@ function Talk({
             </span>
             {tooLong && (
               <span className="page-talk-long" role="alert">
-                {tooLongSaid(text.length)}
+                {tooLongSaid(length)}
               </span>
             )}
             {/* Why words It refused were refused, beside them where they are in the box to be mended. Not in it, they are said above it, with why */}

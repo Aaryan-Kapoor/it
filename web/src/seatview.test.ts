@@ -388,6 +388,17 @@ test('the keyboard is back in the words after Send is pressed, and after a file 
     await act(async () => button.click())
     expect(box().value).toBe('')
     expect(document.activeElement).toBe(box())
+    // The second click of two finds nothing to send, and leaves the keyboard there all the same
+    button.focus()
+    expect([document.activeElement === button, button.getAttribute('aria-disabled')]).toEqual([true, 'true'])
+    await act(async () => button.click())
+    expect(document.activeElement).toBe(box())
+    // And so does Stop, which goes as it is pressed
+    await seat({ open: true, working: true, line: { kind: 'working', text: 'Reading' }, w: { ...W, call: null, waitsOn: null } })
+    const stop = host.querySelector('.ws-stopb') as HTMLButtonElement
+    stop.focus()
+    await act(async () => stop.click())
+    expect([stopped, document.activeElement === box()]).toEqual([[1], true])
     await act(async () => changeDraft(W.key, (d) => ({ ...d, files: [{ id: 'f1', file: new File(['x'], 'june.csv') }] })))
     const off = host.querySelector('.att-x') as HTMLButtonElement
     off.focus()
@@ -415,8 +426,10 @@ test('more than a message takes is kept whole in the box, said to be too long, a
   await act(async () => box().form!.requestSubmit())
   expect(sent).toEqual([])
   expect(box().value).toBe(log)
-  await type(log.slice(-3000))
+  // Counted as it is sent, without the blank lines at its end
+  await type(`${log.slice(-3995)}${'\n'.repeat(12)}`)
   expect(host.querySelector('.ws-box-refused')).toBeNull()
+  await type(log.slice(-3000))
   await act(async () => box().form!.requestSubmit())
   expect(sent).toEqual([log.slice(-3000)])
 })

@@ -642,6 +642,12 @@ function SeatPlaced(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
 
 function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
   const { w, line } = p
+  // Stop goes once it is pressed, and the keys go back to the words, but on a phone, whose keyboard would come up for it
+  const [stopped, setStopped] = useState(0)
+  const onStop = () => {
+    p.onStop()
+    if (!p.sheet) setStopped((n) => n + 1)
+  }
   const body = useRef<HTMLDivElement>(null)
   // It starts at the bottom, where the newest is, and stays there as more comes while the person is there
   useNewest(body, p.conversation)
@@ -665,7 +671,7 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
             {I.collapse()}
           </button>
         </div>
-        <StateStrip {...p} />
+        <StateStrip {...p} onStop={onStop} />
         <div className="ws-p-body" ref={body}>
           <Talk conversation={p.conversation} doings={p.doings} app={p.app} now={p.now} onSend={p.allowed.type ? p.onSend : null} />
           {w.call && <CallCard call={w.call} shows={p.allowed.answer} className="ws-m-call" />}
@@ -684,7 +690,15 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
         </div>
         {p.allowed.type ? (
           <div className="ws-p-foot">
-            <TypeBox app={p.app} draftKey={w.key} onSend={p.onSend} placeholder={p.placeholder} autoFocus startsAgain={line.kind === 'failed'} />
+            <TypeBox
+              app={p.app}
+              draftKey={w.key}
+              onSend={p.onSend}
+              placeholder={p.placeholder}
+              autoFocus
+              focusKey={stopped}
+              startsAgain={line.kind === 'failed'}
+            />
             <div className="ws-p-hint">
               <span>
                 <span className="kbd">⏎</span> send
@@ -1033,7 +1047,8 @@ export function TypeBox({
   const toWords = () => box.current?.focus({ preventScroll: true })
   const something = text.trim() !== '' || att.files.length > 0
   // More than a message takes is not cut to fit, and not sent until it is shortened (attach.tsx)
-  const tooLong = text.length > LIMITS.messageText
+  const length = text.trim().length
+  const tooLong = length > LIMITS.messageText
   /** Sends these words and files. Where they cannot be sent, they are put back only into an empty box, and kept beside it otherwise. */
   const sendThese = async (words: string, files: Picked[]) => {
     const step = files.length || startsAgain ? 1 : 0
@@ -1057,12 +1072,13 @@ export function TypeBox({
     }
   }
   const send = async () => {
+    // Also where nothing is sent, as by the second click of two: the button took the keyboard
+    toWords()
     if (!something || ahead || tooLong) return
     const words = text
     const files = att.files
     // What is beside the box, unsent, is there until it is sent again or let go of: the small box says only that something is
     change((d) => ({ ...d, text: '', files: [] }))
-    toWords()
     await sendThese(words, files)
   }
   /** Puts pasted text that became a file back into the words, where the typing goes on. */
@@ -1132,7 +1148,7 @@ export function TypeBox({
           )}
           {tooLong && (
             <p className="ws-box-refused" role="alert">
-              {tooLongSaid(text.length)}
+              {tooLongSaid(length)}
             </p>
           )}
         </div>
@@ -1159,7 +1175,7 @@ export function TypeBox({
       {compact && (att.files.length > 0 || failed || tooLong || refused) && (
         <span
           className={`ws-box-count${failed || tooLong ? ' is-failed' : ''}`}
-          title={tooLong ? tooLongSaid(text.length) : failed ? 'Something was not sent. Open the conversation to send it again.' : (refused ?? undefined)}
+          title={tooLong ? tooLongSaid(length) : failed ? 'Something was not sent. Open the conversation to send it again.' : (refused ?? undefined)}
         >
           {tooLong
             ? 'Too long'
@@ -1173,7 +1189,8 @@ export function TypeBox({
         </span>
       )}
       {children}
-      <button type="submit" className="ws-send" disabled={ahead > 0 || !something || tooLong} aria-label="Send" title="Send (enter)">
+      {/* Not turned off with nothing to send, which would let the press that finds it so take the keyboard to nothing */}
+      <button type="submit" className="ws-send" aria-disabled={ahead > 0 || !something || tooLong || undefined} aria-label="Send" title="Send (enter)">
         {I.send(compact ? 13 : 15)}
       </button>
     </form>

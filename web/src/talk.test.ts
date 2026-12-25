@@ -110,7 +110,7 @@ describe('the box a person types to a page’s agent in', () => {
     await act(async () => opener().click())
     expect(box()).not.toBeNull()
     expect(document.activeElement).toBe(box())
-    expect(send().disabled).toBe(true)
+    expect(send().getAttribute('aria-disabled')).toBe('true')
     await type('make the board bigger')
     await act(async () => send().click())
     expect(messageMutation).toHaveBeenCalledTimes(1)
@@ -119,7 +119,7 @@ describe('the box a person types to a page’s agent in', () => {
     expect(args).toMatchObject({ artifactId: 'page-1', displayKey: 'a-display-key-000001', text: 'make the board bigger' })
     expect(args.clientActionId).toMatch(/^typed-[0-9a-f]{24}$/)
     // On its way: it is not sent a second time by a second press
-    expect(send().disabled).toBe(true)
+    expect(send().getAttribute('aria-disabled')).toBe('true')
     await act(async () => answer!.accept({ actionId: 'a1' }))
     expect(box()!.value).toBe('')
   })
@@ -296,7 +296,7 @@ describe('the box a person types to a page’s agent in', () => {
     for (const aloud of seen.querySelectorAll('.sr-only')) aloud.remove()
     expect(seen.textContent!.split('Refused elsewhere')).toHaveLength(2)
     expect(host.querySelector('.page-talk .error')?.textContent).toBe(edited ? undefined : 'Refused elsewhere')
-    expect(send().disabled).toBe(false)
+    expect(send().getAttribute('aria-disabled')).toBe(null)
     localStorage.removeItem(key)
     await act(async () => void window.dispatchEvent(new StorageEvent('storage', { key })))
     expect(box()!.value).toBe(edited ? 'My local draft' : '')
@@ -530,7 +530,7 @@ describe('the box a person types to a page’s agent in', () => {
     await type(log)
     expect(box()!.value).toBe(log)
     expect(box()!.maxLength).toBe(-1)
-    expect(send().disabled).toBe(true)
+    expect(send().getAttribute('aria-disabled')).toBe('true')
     expect(host.querySelector('.page-talk-form [role="alert"]')?.textContent).toBe(
       `This is ${log.length.toLocaleString('en')} characters, and a message is at most 4,000. Shorten it to send it.`,
     )

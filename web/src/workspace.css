@@ -602,7 +602,7 @@
   flex: none;
   transition: opacity 0.14s var(--ease-swift);
 }
-.ws-send:disabled {
+.ws-send[aria-disabled="true"] {
   opacity: 0.35;
 }
 .ws-dock-note {

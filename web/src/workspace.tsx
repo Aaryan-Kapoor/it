@@ -618,7 +618,11 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
               doings={doings}
               agentFace={agentFace}
               onSend={onSend}
-              onStop={stop}
+              // The button goes once it is pressed, and the keys go back to the words, but on a phone, whose keyboard would come up for it
+              onStop={() => {
+                stop()
+                if (!phone) setFocusDock((n) => n + 1)
+              }}
               stopAsked={controls.stopping}
               stopSending={stopSending}
               remedies={remedies.list}

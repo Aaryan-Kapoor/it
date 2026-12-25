@@ -2945,7 +2945,7 @@ input.card-title::selection {
   color: var(--bg);
   cursor: pointer;
 }
-.page-talk-send:disabled {
+.page-talk-send[aria-disabled="true"] {
   opacity: 0.3;
   cursor: default;
 }
