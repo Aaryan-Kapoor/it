@@ -38,6 +38,53 @@ test('words not sent, and that the person stayed on Pages, are there again after
   expect((await site()).words('page user-1 page-1')).toBe('')
 })
 
+test('text that became a file as it was pasted is there again after a reload with the words beside it, and so is what could not be sent, and one too long to keep takes no typed words with it', async () => {
+  const { createElement: h, act } = await import('react')
+  const { createRoot } = await import('react-dom/client')
+  ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+  /** Pastes this into a box that holds a draft, as a browser gives it. */
+  const paste = async (key: string, text: string) => {
+    const { useAttach, useDraft } = await import('./attach')
+    function Box() {
+      const [draft, change] = useDraft(key)
+      const att = useAttach(() => {}, [draft.files, (fn) => change((d) => ({ ...d, files: fn(d.files) }))])
+      return h('textarea', { onPaste: att.onPaste })
+    }
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    await act(async () => root.render(h(Box)))
+    const e = Object.assign(new Event('paste', { bubbles: true, cancelable: true }), { clipboardData: { files: [], getData: () => text } })
+    await act(async () => void host.querySelector('textarea')!.dispatchEvent(e))
+    await act(async () => root.unmount())
+    host.remove()
+  }
+  const log = 'Error: no such file\n'.repeat(100)
+  const before = await site()
+  before.type('w1', 'Why does this fail?')
+  await paste('w1', log)
+  // Pasted with nothing typed beside it
+  await paste('w2', log)
+  const { giveBack, draftOf } = await import('./attach')
+  giveBack('w1', 'And this?', draftOf('w2').files)
+  before.type('w3', 'Too long a log')
+  await paste('w3', 'x'.repeat(600_000))
+  reload()
+  await site()
+  const after = await import('./attach')
+  const as = async (files: { file: File }[]) =>
+    Promise.all(files.map(async ({ file }) => [after.isPasted(file), file.name.startsWith('Pasted text'), await file.text()]))
+  const one = after.draftOf('w1')
+  expect([one.text, await as(one.files), one.failed?.text, await as(one.failed!.files)]).toEqual([
+    'Why does this fail?',
+    [[true, true, log]],
+    'And this?',
+    [[true, true, log]],
+  ])
+  expect(await as(after.draftOf('w2').files)).toEqual([[true, true, log]])
+  expect(after.draftOf('w3')).toMatchObject({ text: 'Too long a log', files: [] })
+  expect(new Set([...one.files, ...one.failed!.files, ...after.draftOf('w2').files].map((p) => p.id)).size).toBe(3)
+})
+
 test('what was sent from the box above a page is there again after a reload, with a draft or with none, and goes with the pairing', async () => {
   const sent = [{ id: 'typed-1', text: 'Make it bigger', at: 1, actionId: 'a1' }]
   await site()

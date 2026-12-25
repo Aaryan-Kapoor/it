@@ -10,7 +10,7 @@ import { NOUN, TAKES, type WorkspaceStatus } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AppMark, appName } from './appmark'
-import { changeDraft, draftOf, FilesSent } from './attach'
+import { changeDraft, draftOf, FilesSent, together } from './attach'
 import { type Call, CallCard, ForWhat, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { barEdge, noticesEdge } from './edges'
@@ -222,7 +222,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     changeDraft(wkey, (d) => ({
       text: [d.text, typed.text].filter((t) => t.trim()).join('\n\n'),
       files: [...d.files, ...typed.files],
-      failed: d.failed ?? typed.failed,
+      failed: together(d.failed, typed.failed),
     }))
     changeDraft(was, () => ({ text: '', files: [], failed: null }))
     setSeatOpen(true)

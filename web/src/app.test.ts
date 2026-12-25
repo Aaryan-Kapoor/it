@@ -1787,12 +1787,15 @@ describe('the owner, where It has workspaces', () => {
       }
       await start('/')
       const { changeDraft, draftOf } = await import('./attach')
-      changeDraft('page user-1 page-2', () => ({ text: 'No fish, please', files: [], failed: null }))
+      // With what could not be sent from either, which is beside the workspace's box
+      changeDraft('wotheraaaaaaaaaaaaa', () => ({ text: '', files: [], failed: { text: 'Typed in the seat', files: [] } }))
+      changeDraft('page user-1 page-2', () => ({ text: 'No fish, please', files: [], failed: { text: 'Typed above the page', files: [] } }))
       await go('/p/notes')
       await settle()
       expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
       expect(host.querySelector<HTMLTextAreaElement>('.ws-seat--open textarea')?.value).toBe('No fish, please')
       expect(draftOf('page user-1 page-2').text).toBe('')
+      expect(host.querySelector('.ws-box-failed span')?.textContent).toBe('Not sent: “Typed in the seat\nTyped above the page”')
     })
 
     /** A workspace whose agent has made its page, or has yet to, as It says it. */
