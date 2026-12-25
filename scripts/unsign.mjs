@@ -1,18 +1,17 @@
-// The signature on a standalone program for a Mac: read, taken off and put right, with no Mac at hand.
+// The signature on a standalone program for a Mac: read, and taken off, with no Mac at hand.
 //
 // A program for a Mac is a Mach-O file, and may carry a code signature, which holds a hash of
 // each of the program's pages and which macOS holds the program to as it runs. Bun builds a
 // program out of a copy of its own runtime for that system, and writes the bundle into it. The
-// runtime for an Intel Mac comes signed by Bun's makers, and Bun 1.3.11 leaves that signature
+// runtime for an Intel Mac comes signed by Bun's makers, and Bun 1.4.5 leaves that signature
 // on the program although it has changed bytes the signature holds hashes of, so that an Intel
 // Mac can be expected to end the program as it starts. Such a Mac does run a program that has
 // no signature at all, and the release is built on Linux with no Mac to sign anything. So the
 // signature is taken off here, which on a Mac is `codesign --remove-signature`.
 //
 // The program for a Mac with Apple silicon is the other way about. Such a Mac runs nothing
-// unsigned, and Bun signs that program itself once the bundle is in it. But Bun 1.3.11 hashes
-// the last page, where it is a short one, with zeros after it, and macOS hashes only the bytes
-// there are, so `codesign --verify` calls the program changed. That one hash is put right here.
+// unsigned, Bun signs that program itself once the bundle is in it, and its signature is only
+// read here, to see that it is the program's own.
 import { createHash } from 'node:crypto'
 
 // What a Mach-O and its parts are told by. The file is little-endian, and the signature inside
@@ -180,32 +179,6 @@ export const unsign = within((program) => {
   return bare
 })
 
-/** The part of a Mach-O's signature that holds the hashes, or null where it carries no signature. */
-function directory(program) {
-  const signed = named(program, read(program).commands)
-  if (!signed) return null
-  const { from, length } = signed
-  const end = from + length
-  // The first kind of part is the code directory, and a signature has one
-  const parts = program.readUInt32BE(from + 8)
-  let at
-  for (let i = 0; i < parts && 20 + 8 * i <= length; i++)
-    if (at === undefined && program.readUInt32BE(from + 12 + 8 * i) === 0) at = from + program.readUInt32BE(from + 16 + 8 * i)
-  if (at === undefined || at + 44 > end || program.readUInt32BE(at) !== DIRECTORY)
-    throw new Error('the signature has no code directory, which is where its hashes are')
-  if (program[at + 37] !== SHA256 || program[at + 36] !== 32) throw new Error('the signature does not hash the pages with SHA-256')
-  const hashes = at + program.readUInt32BE(at + 16)
-  const pages = program.readUInt32BE(at + 28)
-  const covers = program.readUInt32BE(at + 32)
-  const page = 2 ** program[at + 39]
-  if (covers > from) throw new Error('the signature says it covers more of the file than comes before it')
-  if (pages !== Math.ceil(covers / page) || hashes + 32 * pages > end) throw new Error('the signature does not hold one hash for each page of what it covers')
-  const adhoc = Boolean(program.readUInt32BE(at + 12) & 2)
-  return { from, length, adhoc, text: at + program.readUInt32BE(at + 20), hashes, pages, covers, page }
-}
-
-const hash = (...of) => of.reduce((made, one) => made.update(one), createHash('sha256')).digest()
-
 /**
  * What the signature a Mach-O carries says of the file, or null where it carries none.
  *   name       what the signature calls the program
@@ -218,31 +191,33 @@ const hash = (...of) => of.reduce((made, one) => made.update(one), createHash('s
  *              the signature was made for this file
  */
 export const signature = within((program) => {
-  const signed = directory(program)
+  const signed = named(program, read(program).commands)
   if (!signed) return null
-  const { from, length, adhoc, text, hashes, pages, covers, page } = signed
+  const { from, length } = signed
+  const end = from + length
+  // The first kind of part is the code directory, and a signature has one
+  const parts = program.readUInt32BE(from + 8)
+  let at
+  for (let i = 0; i < parts && 20 + 8 * i <= length; i++)
+    if (at === undefined && program.readUInt32BE(from + 12 + 8 * i) === 0) at = from + program.readUInt32BE(from + 16 + 8 * i)
+  if (at === undefined || at + 44 > end || program.readUInt32BE(at) !== DIRECTORY)
+    throw new Error('the signature has no code directory, which is where its hashes are')
+  if (program[at + 37] !== SHA256 || program[at + 36] !== 32) throw new Error('the signature does not hash the pages with SHA-256')
+  const flags = program.readUInt32BE(at + 12)
+  const hashes = at + program.readUInt32BE(at + 16)
+  const text = at + program.readUInt32BE(at + 20)
+  const pages = program.readUInt32BE(at + 28)
+  const covers = program.readUInt32BE(at + 32)
+  const page = 2 ** program[at + 39]
+  if (covers > from) throw new Error('the signature says it covers more of the file than comes before it')
+  if (pages !== Math.ceil(covers / page) || hashes + 32 * pages > end) throw new Error('the signature does not hold one hash for each page of what it covers')
+  const hash = (of) => createHash('sha256').update(of).digest()
   let wrong = 0
-  for (let i = 0; i < pages; i++)
-    if (!hash(program.subarray(i * page, Math.min((i + 1) * page, covers))).equals(program.subarray(hashes + 32 * i, hashes + 32 * (i + 1)))) wrong++
+  for (let i = 0; i < pages; i++) {
+    const held = program.subarray(hashes + 32 * i, hashes + 32 * (i + 1))
+    const of = program.subarray(i * page, Math.min((i + 1) * page, covers))
+    if (!hash(of).equals(held)) wrong++
+  }
   const name = program.toString('latin1', text, Math.max(text, program.indexOf(0, text)))
-  return { name, adhoc, size: length, pages, wrong, uncovered: from - covers }
-})
-
-/**
- * The bytes of a program Bun signed, with the hash of its short last page made over the bytes
- * there are, where Bun made it with zeros after them. Any other hash that is wrong is left so,
- * for `signature` to count, and a program with nothing to put right comes back as it is. No one
- * signed such a program, so nothing else holds a hash of the hashes. One that somebody did sign
- * is refused. The bytes given are not changed.
- */
-export const reseal = within((program) => {
-  const signed = directory(program)
-  if (!signed) throw new Error('the file carries no signature')
-  if (!signed.adhoc) throw new Error('somebody signed the file, and a hash changed in it would undo that')
-  const { hashes, pages, covers, page } = signed
-  const last = program.subarray((pages - 1) * page, covers)
-  const at = hashes + 32 * (pages - 1)
-  const put = Buffer.from(program)
-  if (hash(last, Buffer.alloc(page - last.length)).equals(program.subarray(at, at + 32))) hash(last).copy(put, at)
-  return put
+  return { name, adhoc: Boolean(flags & 2), size: length, pages, wrong, uncovered: from - covers }
 })

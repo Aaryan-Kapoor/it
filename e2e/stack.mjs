@@ -113,7 +113,9 @@ const release = archives ? await backendRelease(archives) : null
 // What the stack's own It counts of its use goes to a stand-in here, for as long as the stack
 // stands, and what it is sent is kept beside its log: what happens between a browser and the
 // backend is counted by this It's service and by none of the programs a run starts
-rmSync(path.join(logs, 'usage.received.jsonl'), { force: true })
+// The file is there from the start, and empty, so that a run which finds none knows that no stack
+// started its It, and does not take counts that have not come yet for that
+writeFileSync(path.join(logs, 'usage.received.jsonl'), '')
 const usage = await usageReceiver(path.join(logs, 'usage.received.jsonl'))
 process.env.IT_E2E_USAGE_URL = usage.url
 if (release) process.env.IT_BACKEND_RELEASES = release.url

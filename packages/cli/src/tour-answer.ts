@@ -15,7 +15,7 @@ import path from 'node:path'
 import { parseJson, TOUR } from '@it/protocol'
 import { saveAttached } from './files'
 import { claimLock } from './legacy-lock'
-import { api, call, inHome, Problem, writePrivate } from './lib'
+import { api, call, dropName, inHome, Problem, writePrivate } from './lib'
 import { keepToOwnerAsync } from './owner'
 
 /** The page these answer: the tour's first. */
@@ -291,7 +291,7 @@ export async function keepPicture(c: Carried, folder: string | undefined, ownTou
   } catch {
     return undefined
   } finally {
-    rmSync(staged, { force: true })
+    dropName(staged)
   }
 }
 
@@ -353,7 +353,7 @@ async function placed(at: string, staged: string, read: { bytes: Buffer; dev: st
     if (named && isOurs(named) === 'ours') rmSync(at, { force: true })
     return undefined
   } finally {
-    if (madeTemp) rmSync(temp, { force: true })
+    if (madeTemp) dropName(temp)
   }
 }
 

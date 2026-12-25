@@ -152,6 +152,8 @@ export const RETRY_MS = 60_000
 export interface Watching {
   find: () => Promise<Found>
   alive: (pid: number) => boolean
+  /** Gives one of the two the usual priority: the service says how (`../priority`). */
+  raise: (pid: number) => Promise<unknown>
   look: number
   again: number
   retry: number
@@ -164,7 +166,7 @@ export interface Watching {
 export function watchTask(
   ended: (why: string) => void,
   say: (line: string) => void,
-  { find: ask = find, alive: running = alive, look = LOOK_MS, again = AGAIN_MS, retry = RETRY_MS }: Partial<Watching> = {},
+  { find: ask = find, alive: running = alive, raise = async () => {}, look = LOOK_MS, again = AGAIN_MS, retry = RETRY_MS }: Partial<Watching> = {},
 ): () => void {
   let stopped = false
   let looking: ReturnType<typeof setInterval> | undefined
@@ -206,6 +208,11 @@ export function watchTask(
       found = now.launcher
       say('it runs under its scheduled task, and stops by itself once that has ended')
       const { console, shell } = found
+      // The shell starts this program again where that ends, and gives it its own priority, and what it starts has to be let in
+      // by the console before its first line runs: as background work, on a computer that is busy, the two would keep the new
+      // one from getting as far as raising itself for minutes
+      void raise(shell.pid)
+      void raise(console.pid)
       looking = setInterval(() => {
         if (!running(console.pid)) end('the scheduled task it runs under has ended')
         else if (!running(shell.pid)) end('the launcher that started it has gone')

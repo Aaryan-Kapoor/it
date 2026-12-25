@@ -1207,7 +1207,7 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
     const b = await backend(m, ({ path: fn, args }) => {
       if (fn === 'publish:begin') return { artifactId: 'artifact-1', slug: args.slug, version: 1, upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
       if (fn === 'publish:finish') return { slug: 'plan', version: 1, url: 'https://site.example/p/plan' }
-      if (fn === 'displays:show') return new Refusal({ code: 'rate_limited', message: 'Too many of those at once. Try again shortly.' })
+      if (fn === 'displays:show') return new Refusal({ code: 'rate_limited', message: 'Too many of those at once. Try again in a moment.' })
       if (fn === 'artifacts:get') return { title: 'Plan' }
       if (fn === 'delivery:waiting') return []
       return null
@@ -2306,7 +2306,8 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
     let lost = limited === 'publish:resume' ? 3 : 1
     let blocked = true
     const b = await backend(m, ({ path: fn }) => {
-      if (fn === limited && committed && lost <= 0 && blocked) return new Refusal({ code: 'rate_limited', message: 'Too many requests. Try again shortly.' })
+      if (fn === limited && committed && lost <= 0 && blocked)
+        return new Refusal({ code: 'rate_limited', message: 'Too many requests. Try again in a moment.' })
       if (fn === 'publish:begin' || fn === 'publish:resume')
         return { artifactId: 'artifact-1', slug: 'plan', version: 1, upload: { url: `${b.url}/upload/`, grant: committed ? '' : 'a-grant' } }
       if (fn === 'publish:finish') {
@@ -3017,6 +3018,18 @@ describe.skipIf(process.platform === 'win32' || !python)('the lists a person ask
               session: { harness: 'pi', id: 's1' },
             },
             { id: 'internal-2', slug: 'board', title: 'Tic-tac-toe', agent: 'claude-code', machine: 'the desk', pending: 0, updatedAt: now - 2 * 3_600_000 },
+            {
+              id: 'internal-3',
+              slug: 'plan',
+              title: 'Trip plan',
+              shownAs: 'Lisbon',
+              workspace: 'wtrip0000000000000000',
+              face: true,
+              agent: 'pi',
+              machine: 'the desk',
+              pending: 0,
+              updatedAt: now - 3 * 3_600_000,
+            },
           ]
         : asked.path === 'displays:list'
           ? [{ id: 'd1', name: 'Kitchen', paired: true, lastSeenAt: now - 10_000 }]
@@ -3026,9 +3039,11 @@ describe.skipIf(process.platform === 'win32' || !python)('the lists a person ask
     )
     try {
       expect((await atTerminal(m, ['list'], b.env)).shown.split('\n')).toEqual([
-        '2 pages, the newest first:',
-        '  counter  Counter      Pi on the desk           3 min ago  2 waiting',
-        '  board    Tic-tac-toe  Claude Code on the desk  2 h ago',
+        '3 pages, the newest first:',
+        '  counter  Counter      Pi on the desk                  3 min ago  2 waiting',
+        '  board    Tic-tac-toe  Claude Code on the desk         2 h ago',
+        // One that a workspace shows is named as the site names it
+        '  plan     Lisbon       Pi on the desk, in a workspace  3 h ago',
         '',
       ])
       expect((await atTerminal(m, ['displays'], b.env)).shown.split('\n')).toEqual([
@@ -3044,10 +3059,10 @@ describe.skipIf(process.platform === 'win32' || !python)('the lists a person ask
         '',
       ])
       // Read by a program, and asked for as JSON at a terminal, they are the JSON they always were
-      expect(printed(await run(m, ['list'], b.env)).map((p: { id: string }) => p.id)).toEqual(['counter', 'board'])
-      expect(JSON.parse((await atTerminal(m, ['list', '--json'], b.env)).shown).length).toBe(2)
+      expect(printed(await run(m, ['list'], b.env)).map((p: { id: string }) => p.id)).toEqual(['counter', 'board', 'plan'])
+      expect(JSON.parse((await atTerminal(m, ['list', '--json'], b.env)).shown).length).toBe(3)
       // And for an agent whose app gives its commands a terminal: the mark the app puts on them says who is reading
-      expect(JSON.parse((await atTerminal(m, ['list'], { ...b.env, PI_SESSION_ID: 'a-conversation' })).shown).length).toBe(2)
+      expect(JSON.parse((await atTerminal(m, ['list'], { ...b.env, PI_SESSION_ID: 'a-conversation' })).shown).length).toBe(3)
       expect(JSON.parse((await atTerminal(m, ['displays'], { ...b.env, CODEX_THREAD_ID: 'a-thread' })).shown)[0].name).toBe('Kitchen')
     } finally {
       await b.close()
@@ -7279,9 +7294,9 @@ describe.skipIf(process.platform !== 'linux' || !python)('a setup that leads a p
   const standing = (shown: string) => shown.split('\n').map((line) => line.slice(line.lastIndexOf('\x1b[2K') + 1).trim())
   // Said last whether It goes on running once setup ends or not: here there is no service manager, and the person is told to start it
   const LOOKED_FOR =
-    'No agent app is connected, because none that It connects to was found on this machine. It looks for Claude Code, Codex, Hermes Agent, OpenCode and Pi: install one, then run `it setup` again to connect it. Any other agent can use It with what `it skill` prints.'
+    'None of the agent apps It connects to was found on this machine. It connects to Claude Code, Codex, Hermes Agent, OpenCode and Pi. Install one, then run `it setup` again. Any other agent can use It with what `it skill` prints.'
 
-  test('ends, where no agent app was found, by naming the apps It looks for and saying what to do', async () => {
+  test('ends, where no agent app was found, by naming the apps It connects to and saying what to do', async () => {
     const here = await setUpHere((asked) => (asked.path === 'machines:choose' ? { wakes: [] } : null))
     try {
       const ran = await atTerminal(here.m, ['setup'], here.env)
@@ -7294,12 +7309,16 @@ describe.skipIf(process.platform !== 'linux' || !python)('a setup that leads a p
     }
   }, 60_000)
 
-  test('ends, where the only agent app is too old to connect, as it does where none was found', async () => {
+  test('ends, where the only agent app is too old to connect, by naming it and saying that it connects once it is updated, and never that none was found', async () => {
     const here = await setUpHere((asked) => (asked.path === 'machines:choose' ? { wakes: [] } : null))
     try {
       writeFileSync(path.join(here.m.bin, 'pi'), '#!/bin/sh\necho 0.81.0\n')
       chmodSync(path.join(here.m.bin, 'pi'), 0o755)
-      expect(standing((await atTerminal(here.m, ['setup'], here.env)).shown)).toContain(LOOKED_FOR)
+      const shown = standing((await atTerminal(here.m, ['setup'], here.env)).shown)
+      expect(shown).toContain(
+        'No agent app is connected yet: Pi is too old. Once it is updated, `it setup` connects it. Any other agent can use It with what `it skill` prints.',
+      )
+      expect(shown.join('\n')).not.toContain('None of the agent apps')
     } finally {
       await here.close()
     }
@@ -7312,10 +7331,8 @@ describe.skipIf(process.platform !== 'linux' || !python)('a setup that leads a p
       chmodSync(path.join(here.m.bin, 'pi'), 0o755)
       const ran = await atTerminal(here.m, ['setup', '--without', 'pi'], here.env)
       const shown = standing(ran.shown)
-      expect(shown).toContain(
-        'No agent app is connected. Pi is on this machine: `it setup` connects it. Any other agent can use It with what `it skill` prints.',
-      )
-      expect(shown.join('\n')).not.toContain('It looks for')
+      expect(shown).toContain('Pi is on this machine and not connected to It. `it setup` connects it. Any other agent can use It with what `it skill` prints.')
+      expect(shown.join('\n')).not.toContain('It connects to')
       expect(ran.shown).not.toContain('Give me the It tour.')
     } finally {
       await here.close()
@@ -8197,7 +8214,8 @@ describe.skipIf(process.platform === 'win32')('a machine that joined an It on an
     const { privateKey } = await generateKeyPair('ES256', { extractable: true })
     return { privateJwk: await exportJWK(privateKey) }
   }
-  const NO_NAME = 'It does not answer to this name. Open it as http://localhost:4700 on the machine it runs on, or by one of that machine’s own addresses.\n'
+  const NO_NAME =
+    'It does not answer to this name. Open It as http://localhost:4700 on the machine It runs on, or by one of that machine’s own addresses once the network is on.\n'
 
   // Each refusal is a test of its own: every one starts the program four times over
   const refusals: [what: string, status: number, body: string, type: string, code: string, message: (at: string) => string][] = [
@@ -9651,6 +9669,53 @@ describe('whether what the person does arrives by itself, as a page’s command 
     }
   })
 
+  test('an agent that calls for the person on a page is told to end its turn only where what is done there arrives by itself, and otherwise to wait', async () => {
+    const m = machine()
+    b = await backend(m, ({ path: fn, args }) =>
+      fn === 'attention:call'
+        ? {
+            call: 'call-1',
+            open: !args.html,
+            replaced: false,
+            id: args.slug,
+            ...(args.html ? { upload: { url: `${b.url}/upload/`, grant: 'a-grant' } } : {}),
+          }
+        : fn === 'attention:finish'
+          ? { call: 'call-1', open: true, replaced: false }
+          : null,
+    )
+    b.config.answer = () => ({ protocol: 1, issuer: 'http://127.0.0.1:23001', takes: Object.values(TAKES) })
+    const next = async (words: string[], env: Record<string, string>) =>
+      printed(await run(m, ['attention', 'May I delete them?', '--id', 'plan', ...words], { ...b.env, ...env })).next
+    const small = ['--html', '<button>Yes</button>']
+    const waits = `${itOn(m)} wait --id plan --timeout 100`
+    const inClaude = { CLAUDE_CODE_SESSION_ID: claude }
+    try {
+      // In no conversation It can tell, where `it create` says nothing of how things arrive
+      for (const words of [small, []]) {
+        const said = await next(words, {})
+        expect(said).toContain(waits)
+        expect(said).not.toContain('End your turn')
+      }
+      let c = await connectorSaying(m, { connected: true, listening: false, runtime: 'inactive', thread: 'none' })
+      try {
+        expect(await next(small, inClaude)).toContain(waits)
+      } finally {
+        await c.close()
+      }
+      c = await connectorSaying(m, { connected: true, listening: true, runtime: 'active', thread: 'none' })
+      try {
+        const said = await next(small, { ...inClaude, IT_HARNESS: 'claude-code', IT_SESSION: claude })
+        expect(said).toContain('reaches this conversation as a message that begins [It]. End your turn, and do not wait for it.')
+        expect(said).not.toContain(waits)
+      } finally {
+        await c.close()
+      }
+    } finally {
+      await b.close()
+    }
+  })
+
   test('a Pi conversation that has not loaded It’s add-on is told that nothing arrives by itself, with the words for the person to type /reload, and one that has is not', async () => {
     const m = machine()
     b = await publishing(m)
@@ -10055,7 +10120,7 @@ describe('a conversation It started from a workspace', () => {
         call: 'call-1',
         workspace: WORKSPACE,
         replaced: false,
-        next: expect.stringContaining('ends when they open the page'),
+        next: expect.stringContaining('ends once they have seen it with the page open'),
       })
       expect(b.asked.find((x) => x.path === 'attention:call')!.args).toEqual({ key: WORKSPACE, conversation, sentence: 'The plan is ready' })
       expect(b.uploads).toEqual([])
@@ -10064,7 +10129,7 @@ describe('a conversation It started from a workspace', () => {
       const small = '<button onclick="It.action(\'run\')">Run it</button>'
       const framed = await run(m, ['attention', 'Run the migration?', '--id', 'plan', '--html', small], { ...b.env, ...started })
       expect([framed.code, framed.err]).toEqual([0, ''])
-      expect(printed(framed)).toMatchObject({ call: 'call-1', id: 'plan', replaced: true, next: expect.stringContaining('End your turn') })
+      expect(printed(framed)).toMatchObject({ call: 'call-1', id: 'plan', replaced: true, next: expect.stringContaining('ends the call') })
       expect(b.asked.find((x) => x.path === 'attention:call')!.args).toEqual({
         slug: 'plan',
         conversation,
