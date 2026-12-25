@@ -1651,6 +1651,26 @@ describe('a start', () => {
     expect(chips()).toEqual(['november.csv'])
   })
 
+  test('that finishes while the person writes on after its words clears those, and keeps what came after them', async () => {
+    const held = slow()
+    await shown()
+    await open()
+    await type('Show the Q4 numbers')
+    await key(area(), 'Enter')
+    await type('Show the Q4 numbers And then the November detail')
+    await act(async () => held.make())
+    await settle()
+    expect(area().value).toBe('And then the November detail')
+    expect(document.activeElement).toBe(area())
+    // Words of their own that begin with the same letters are nothing of what was sent
+    await type('Plan')
+    await key(area(), 'Enter')
+    await type('Planning is for later')
+    await act(async () => held.make())
+    await settle()
+    expect(area().value).toBe('Planning is for later')
+  })
+
   /** A backend whose answer to a start waits until it is let through, or refused. */
   const slow = () => {
     const held: { make: () => void; refuse: (err: unknown) => void } = { make: () => {}, refuse: () => {} }

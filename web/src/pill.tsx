@@ -90,6 +90,12 @@ const ASIDE = `${DRAFT} aside`
 let filledWith: string | null = null
 const holdsWords = (key: string): boolean => draftOf(key).text.trim() !== '' || draftOf(key).files.length > 0
 
+/** What is left of a draft once `sent` has gone: what was written on after it, and the whole of a draft that only begins with the same letters. */
+const writtenAfter = (text: string, sent: string): string => {
+  const after = text.startsWith(sent) ? text.slice(sent.length) : null
+  return after === null || !/^(\s|$)/.test(after) ? text : after.trimStart()
+}
+
 /** Which menu a failed start's choice to change opens. */
 const PICKS: Record<NonNullable<StartFill['pick']>, MenuName> = { app: 'model', mode: 'asks', machine: 'machine', folder: 'folder' }
 
@@ -188,7 +194,11 @@ export function Pill({
     const untouched = draftOf(DRAFT).text === sent.text
     // Put aside as it was on its way, it went all the same
     for (const key of [DRAFT, ASIDE])
-      changeDraft(key, (d) => ({ ...d, text: d.text === sent.text ? '' : d.text, files: d.files.filter((p) => !sent.files.includes(p.id)) }))
+      changeDraft(key, (d) => ({
+        ...d,
+        text: writtenAfter(d.text, sent.text),
+        files: d.files.filter((p) => !sent.files.includes(p.id)),
+      }))
     const more = holdsWords(DRAFT)
     if (!more) bringBack()
     // The screen it is shown on is chosen for one start, and goes back to this one
