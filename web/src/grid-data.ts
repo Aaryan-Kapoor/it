@@ -4,7 +4,7 @@
 // person last opened it, which filter it is in, and the order of the grid, which is fixed when the
 // grid is drawn for a filter, a search or an order so that no card moves under the person's eyes
 // because an agent finished. Everything here is worked out from what the backend gave.
-import type { AttentionCall } from '@it/protocol'
+import { type AttentionCall, isWorkspaceId } from '@it/protocol'
 import { appChoiceName } from './appmark'
 import { agentName } from './lib'
 import { atWorkNow, quietAtWork, type Work } from './pages'
@@ -407,10 +407,18 @@ export const inFilter = (c: GridCard, f: Filter): boolean =>
 /** What a page or a workspace is found by: its id, which is a page's slug or a workspace's key, its name, and its agent app and its machine as the line under its name says them. */
 export type Sought = Pick<GridCard, 'id' | 'title' | 'app' | 'machine'>
 
-/** Whether one is found by what was typed, in the search over either grid and in the finder alike: in its name or its id, as a page always was, and in its agent app's name or its machine's. */
+/**
+ * Whether one is found by what was typed, in the search over either grid, under Archived and in the
+ * finder alike: where every word of it, in any order, is in its name or its id, as a page always
+ * was found, or in its agent app's name or its machine's. A workspace's id is a key that nobody is
+ * shown, whose letters say nothing, so it finds the workspace only whole.
+ */
 export function found(c: Sought, typed: string): boolean {
-  const q = typed.trim().toLowerCase()
-  return !q || c.id.includes(q) || `${c.title}\n${c.app ?? ''}\n${c.machine ?? ''}`.toLowerCase().includes(q)
+  const said = `${isWorkspaceId(c.id) ? '' : c.id}\n${c.title}\n${c.app ?? ''}\n${c.machine ?? ''}`.toLowerCase()
+  return typed
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => said.includes(word) || word === c.id)
 }
 
 // ---------- the order ----------

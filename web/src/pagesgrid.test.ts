@@ -949,9 +949,22 @@ describe('the search', () => {
     query = 'outage'
     await draw()
     expect(names()).toEqual(['Outage note to customers'])
-    query = 'wruns'
+    query = RUNS.key
     await draw()
     expect(names()).toEqual(['Test run time'])
+    query = 'lisbon days'
+    await draw()
+    expect(names()).toEqual(['Three days in Lisbon'])
+  })
+
+  test('where nothing is found and something is archived, the archived pages are looked through with one press, with the words kept', async () => {
+    data['workspaces:archived'] = { count: 1, workspaces: [ws('woldaaaaaaaaaaaaaaaa', 'A chessboard', { archivedAt: NOW - MIN })], next: null }
+    query = 'a chessboard'
+    await draw()
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>('.grid-empty button')]
+    expect(buttons.map((b) => b.textContent)).toEqual(['Clear search', 'Search Archived', 'Make it'])
+    await click(buttons[1]!)
+    expect([names(), queries]).toEqual([['A chessboard'], []])
   })
 
   test('where nothing is found it says so, with Clear search, and Make it opens the composer with the words, added to any draft', async () => {

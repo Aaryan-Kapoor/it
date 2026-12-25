@@ -520,6 +520,11 @@ export function PagesGrid({
             <ul className="grid" ref={grid} onKeyDown={keys}>
               {shown.length === 0 && (
                 <NoneFound query={query} filtered={filtered} onClear={() => onQuery('')} onAll={everything}>
+                  {archivedCount > 0 && (
+                    <button type="button" className="grid-empty-reset" onClick={() => setShowing('archived')}>
+                      Search Archived
+                    </button>
+                  )}
                   <button
                     type="button"
                     className="grid-empty-reset"
