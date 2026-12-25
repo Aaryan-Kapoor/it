@@ -178,6 +178,15 @@ const programWithin = (): number => {
   // A whole number of milliseconds, whatever was asked for: a limit that is not one is refused where it is set
   return Math.round((Number.isFinite(asked) && asked >= 1 && asked <= 24 * 60 ? asked : 20) * 60_000)
 }
+/**
+ * The code of what kept a connection from being made or from going on, such as `ECONNRESET`: it
+ * is on the error itself in Bun, and on the error's cause in Node. Only what is shaped like a
+ * code is given. An error's own words are not, since they may hold an address.
+ */
+function codeIn(err: unknown): string | undefined {
+  const codes = [(err as { code?: unknown } | null)?.code, (err as { cause?: { code?: unknown } } | null)?.cause?.code]
+  return codes.find((code): code is string => typeof code === 'string' && /^[A-Za-z][A-Za-z0-9_]{2,40}$/.test(code))
+}
 export async function fetchProgram(
   from: { url: string; sha256: string; plain?: boolean },
   file: string,
@@ -194,13 +203,16 @@ export async function fetchProgram(
   const limit = AbortSignal.timeout(within)
   const asked = signal
   signal = asked ? AbortSignal.any([asked, limit]) : limit
-  const unreachable = () =>
+  /** `status` is what was answered in place of the program. Where nothing was, `code` says what became of the connection, if that is known. */
+  const unreachable = ({ status, code }: { status?: number; code?: string }) =>
     new Problem(
-      'The backend program could not be fetched.',
+      `The backend program could not be fetched${status ? `: the answer was HTTP ${status}` : code ? ` (${code})` : ''}.`,
       'offline',
       elsewhere
         ? 'It is fetched from the place IT_BACKEND_RELEASES names. Check that the release is there, laid out as the program’s own releases are, then try again.'
-        : 'It is fetched from its release on GitHub, the first time It is set up and again when a newer It runs a newer one. Check that this machine is online, then try again.',
+        : status
+          ? 'It is fetched from its release on GitHub, the first time It is set up and again when a newer It runs a newer one. This machine did get an answer, from GitHub or from a proxy on the way to it, so try again in a few minutes.'
+          : 'It is fetched from its release on GitHub, the first time It is set up and again when a newer It runs a newer one. Check that this machine is online and that its network lets it reach GitHub, then try again.',
     )
   const pieces: Uint8Array[] = []
   const hash = createHash('sha256')
@@ -216,7 +228,7 @@ export async function fetchProgram(
         if ((err as NodeJS.ErrnoException)?.code !== 'EMSGSIZE') throw err
         return null
       })
-      if (answer && answer.status !== 200) throw unreachable()
+      if (answer && answer.status !== 200) throw unreachable({ status: answer.status })
       // An answer longer than any archive is not read to its end, and is not the archive
       size = answer ? answer.body.length : ARCHIVE_MOST + 1
       if (answer) {
@@ -225,7 +237,7 @@ export async function fetchProgram(
       }
     } else {
       const answer = await fetch(from.url, { redirect: 'follow', signal })
-      if (!answer.ok || !answer.body) throw unreachable()
+      if (!answer.ok || !answer.body) throw unreachable({ status: answer.status })
       const length = Number(answer.headers.get('content-length'))
       const of = Number.isInteger(length) && length > 0 ? length : undefined
       for await (const piece of answer.body as unknown as AsyncIterable<Uint8Array>) {
@@ -244,7 +256,7 @@ export async function fetchProgram(
         'offline',
         'It is about 60 MB. Check that this machine is online, then try again. Where the connection is working and is only too slow for that, give it longer by setting IT_BACKEND_FETCH_MINUTES, as in `IT_BACKEND_FETCH_MINUTES=90 it setup`.',
       )
-    throw err instanceof Problem ? err : unreachable()
+    throw err instanceof Problem ? err : unreachable({ code: codeIn(err) })
   }
   if (size > ARCHIVE_MOST || hash.digest('hex') !== from.sha256)
     throw new Problem(
