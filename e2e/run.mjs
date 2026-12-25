@@ -2689,22 +2689,28 @@ async function pages({ B, one, page, stranger }) {
 
   // What a page sends a moment after a click on the site itself is held while the site tells
   // whose doing it was. Where the person clicked in the page, this browser says so at once. What
-  // the page's script presses by itself waits the whole of that while, and a tab closed in it
-  // sends it as it goes, as one the page sent by itself, and does not leave it in the browser
-  // until the site is next opened there. The tab is in a browser of its own, which has no other
-  // tab to send it
+  // the page's script presses by itself, with the keyboard it took for itself, waits the whole of
+  // that while, and a tab closed in it sends it as it goes, as one the page sent by itself, and
+  // does not leave it in the browser until the site is next opened there. The tab is in a browser
+  // of its own, which has no other tab to send it
   const closing = began(await launch())
   const givenThere = deadlinesGiven(closing.page)
   await pairAsOwner(closing.page)
   await closing.page.goto(`${APP}/p/${slug}`)
   await pageIn(closing.page, { id: slug })
   const beforeClosing = new Set((await it(A, ['actions', '--id', slug])).map((x) => x.id))
-  await closing.page.locator('.page-title').click()
-  const siteClickedAt = Date.now()
+  // The browser takes what the run does in the page for the person's own, for five seconds. So
+  // the page is told here what to do and does it seven seconds on, a moment after the click
   await closing.page
     .frameLocator('.mount iframe')
     .locator('#approve')
-    .evaluate((button) => button.click())
+    .evaluate((button) => {
+      setTimeout(() => button.focus(), 7000)
+      setTimeout(() => button.click(), 7500)
+    })
+  await closing.page.waitForTimeout(6000)
+  await closing.page.locator('.page-title').click()
+  const siteClickedAt = Date.now()
   // Kept in the browser, still marked as the page's own because it is still being judged, and
   // the deadline it is to be sent under given to the tab, which holds it until it goes:
   // then the tab is closed, inside the hold, which ends five seconds after the click on the site
@@ -2716,19 +2722,18 @@ async function pages({ B, one, page, stranger }) {
         .map((name) => JSON.parse(localStorage.getItem(name)))
         .some((kept) => kept.envelope?.attended === false),
     ))
-  const heldThere = Boolean(await until(keptToGo, 3500, 50)) && Date.now() - siteClickedAt < 4500
+  const newApprove = async () => (await it(A, ['actions', '--id', slug])).find((x) => x.action === 'approve' && !beforeClosing.has(x.id))
+  const kept = Boolean(await until(keptToGo, 3500, 50))
+  // Its agent has nothing of it yet, so it is held and not only on its way
+  const heldThere = kept && !(await newApprove()) && (await keptToGo()) && Date.now() - siteClickedAt < 4800
   givenThere.stop()
   const closedAt = Date.now()
   await closing.page.close()
-  const sentAsItClosed = await until(
-    async () => (await it(A, ['actions', '--id', slug])).find((x) => x.action === 'approve' && !beforeClosing.has(x.id)),
-    10_000,
-    250,
-  )
+  const sentAsItClosed = await until(newApprove, 10_000, 250)
   check(
     'what a page presses by itself in its first moments is held, reaches its agent as its tab is closed, marked as the page’s own, and does not wait for the site to be opened again',
     Boolean(heldThere) && sentAsItClosed?.sentByThePageItself === true && sentAsItClosed?.data?.plan === PLAN,
-    JSON.stringify({ heldThere, arrivedAfterMs: sentAsItClosed ? Date.now() - closedAt : null, sentAsItClosed }),
+    JSON.stringify({ kept, heldThere, closedAfterMs: closedAt - siteClickedAt, arrivedAfterMs: sentAsItClosed ? Date.now() - closedAt : null, sentAsItClosed }),
   )
   if (sentAsItClosed) await it(A, ['ack', sentAsItClosed.id])
   await closing.browser.close()
@@ -3541,7 +3546,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       !!picturesAfterMicStop,
     JSON.stringify({ micStoppedBeside, mic: await micRow.count(), camera: await liveRow.count(), picturesAfterMicStop }),
   )
-  // Stopped from It's bar, the camera closes, and the page's stream ends with it
+  // Stopped from It's bar, the camera closes, and the page's stream ends with it. Its chip has just
+  // moved to where the microphone's was, and what has just moved takes no press for a moment
+  await page.waitForTimeout(1200)
   await liveRow.getByRole('button', { name: 'Stop the camera' }).click()
   const liveStopped = await recOut(page)
     .filter({ hasText: /^camera ended/ })
