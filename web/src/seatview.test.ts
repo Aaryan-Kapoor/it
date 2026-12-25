@@ -922,7 +922,7 @@ describe('the agent’s lines of what it was doing', () => {
       doings: [d('Pricing Leeds', NOW + 10), d('Pricing Bolton', NOW + 40), d('Checking the coach', NOW + 50)],
     })
     const rows = [...host.querySelectorAll('.ws-p-body > *')].map((r) =>
-      r.matches('.ws-m-trace') ? `[${[...r.querySelectorAll('div span')].map((s) => s.textContent).join(', ')}]` : r.firstChild?.textContent,
+      r.matches('.ws-m-trace') ? `[${[...r.querySelectorAll('div span')].map((s) => s.textContent).join(', ')}]` : [...r.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)?.textContent,
     )
     expect(rows).toEqual(['Plan the party', '[Pricing Leeds]', 'Leeds is 95 a head.', '[Pricing Bolton, Checking the coach]', 'Bolton is 104 a head.'])
   })

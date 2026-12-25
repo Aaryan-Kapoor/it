@@ -330,7 +330,8 @@ function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonE
   const kept = keptCall(p)
   const unsent = useUnsent(p)
   // A call's sentence is said once: in the head over its small page where it has one, where it is kept once it is seen, and here where it is neither
-  const says = p.w.call && (p.w.call.framed || kept) ? 'Needs you' : line.text
+  // What it says while it works comes out in place of what it does, for as long as it comes out beside the button on a phone: the line is its own again after that
+  const says = p.w.call && (p.w.call.framed || kept) ? 'Needs you' : kind === 'working' && p.words.out ? p.words.out : line.text
   return (
     <section
       ref={p.box}
@@ -835,6 +836,9 @@ export function toldInOrder(conversation: Said[], doings: Doing[]): Told[] {
   return out
 }
 
+/** Who said a message, for whoever does not see its side and colour, which say so to the eye. */
+export const Speaker = ({ name }: { name: string }) => <span className="sr-only">{`${name}: `}</span>
+
 /** The conversation in the open seat: the person's words with where each has got to, the agent's words, and its lines of what it was doing folded among them, each run where it came. */
 function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings: Doing[]; app: string; now: number }) {
   const rows: ReactNode[] = []
@@ -847,6 +851,7 @@ function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings
     rows.push(
       m.who === 'person' ? (
         <div key={m.id} className="ws-m-you" dir="auto">
+          <Speaker name="You" />
           {m.text}
           <FilesSent files={m.files} className="ws-m-files" />
           <small>
@@ -861,6 +866,7 @@ function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings
         </div>
       ) : (
         <div key={m.id} className="ws-m-agent" dir="auto">
+          <Speaker name={app} />
           {m.text}
           <small>{timeOf(m.at)}</small>
         </div>

@@ -773,7 +773,8 @@ export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, fai
   }
   if (heldBy(w.facts, status, now) === 'stopping') return { kind: 'stopping', text: 'Stopping' }
   if (status === 'working' || status === 'starting' || status === 'waiting') {
-    if (w.doing) return { kind: 'working', text: w.doing.text }
+    const doing = doingNow(w)
+    if (doing) return { kind: 'working', text: doing.text }
     if (status === 'waiting')
       return {
         kind: 'working',
@@ -796,6 +797,16 @@ export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, fai
   if (status === 'stopped') return { kind: 'stopped', text: 'Stopped', ...(w.said ? { after: w.said.text } : {}) }
   if (w.said) return { kind: 'idle', text: w.said.text, after: ago(w.said.at, now) }
   return { kind: 'idle', text: finishedSaid(app) }
+}
+
+/**
+ * What the agent is doing in the turn or the run that is going on: the line it gave since that
+ * began. The line stays with It until the agent gives another, and one from the turn before is not
+ * what it does now.
+ */
+export function doingNow(w: { doing?: Workspace['doing']; facts?: WorkspaceFacts }): Workspace['doing'] {
+  const turn = w.facts?.turn?.endedAt === null ? w.facts.turn.since : 0
+  return w.doing && w.doing.at >= Math.max(turn, w.facts?.run?.since ?? 0) ? w.doing : null
 }
 
 /** What is said of an agent whose turn is over, where its last words are in view already, or are said by themselves. */

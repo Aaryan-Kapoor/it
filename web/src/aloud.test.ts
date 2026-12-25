@@ -155,6 +155,22 @@ test('each thing an agent does is read aloud once, and in the same words before 
   }
 })
 
+test('what an agent says while it works is shown in the closed seat as it comes, and then what it does again; a line from the turn before is not said of this one', async () => {
+  const shown = () => host.querySelector('.ws-cap-line')!.textContent
+  backend['artifacts:get'] = PAGE
+  await has({ face: FACE, doing: { text: 'Comparing the options', at: NOW - 1000 } })
+  expect(shown()).toBe('Comparing the options')
+  expect(await has({ said: { text: 'I need you to log in first.', at: Date.now() } })).toEqual(['Claude Code: I need you to log in first.'])
+  expect(shown()).toBe('I need you to log in first.')
+  expect(await pass(16_000)).toEqual([])
+  expect(shown()).toBe('Comparing the options')
+  // The next turn has begun, and nothing is known yet of what it does
+  await has(DONE)
+  expect(await has({ facts: { ...FACTS, run: null, turn: { since: NOW + 5000, endedAt: null } } })).toEqual(['Claude Code is working'])
+  expect(shown()).toBe('Claude Code is working')
+  expect(await has({ doing: { text: 'Booking the train', at: NOW + 6000 } })).toEqual(['Booking the train'])
+})
+
 test('opening and closing the seat reads nothing again, and neither does time passing over an agent at rest', async () => {
   backend['artifacts:get'] = PAGE
   await has({ ...DONE, face: FACE, said: { text: 'The night train is cheapest.', at: NOW } })

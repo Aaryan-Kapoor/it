@@ -909,7 +909,7 @@ export function PageView({
       </header>
       {asking}
       {/* The call its agent has open for the page, under the bar: its sentence, and its small page in a frame of its own, as its agent wrote it */}
-      {call ? <CallCard call={call} most={320} className="page-call" /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} />}
+      {call ? <CallCard call={call} most={320} className="page-call" barSays /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} />}
       {/* It is said aloud as it comes, as a workspace's seat says it, from a region that is there before it */}
       <Aloud>{called ? needsYouSaid(called) : ''}</Aloud>
       {page.version === null ? (
@@ -1457,6 +1457,7 @@ function Talk({
   /** What the person typed, as their own bubble with where it has got to, drawn as not yet gone where it waits in this browser. */
   const mine = (m: Said) => (
     <p className={`page-talk-mine${m.delivery?.is === 'saved' || m.delivery?.is === 'refused' ? ' page-talk-mine--held' : ''}`} key={m.id}>
+      <span className="sr-only">You: </span>
       <span className="page-talk-text" dir="auto">
         {m.text}
       </span>

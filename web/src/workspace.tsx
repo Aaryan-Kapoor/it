@@ -72,6 +72,7 @@ import {
   MoreButton,
   Seat,
   type SeatWords,
+  Speaker,
   seatClock,
   stopTitle,
   Title,
@@ -88,6 +89,7 @@ import {
   clockSince,
   conversationOf,
   deliverySaid,
+  doingNow,
   type FailureWords,
   failureOf,
   hasSpoken,
@@ -819,7 +821,7 @@ function Forming(p: FormingProps) {
   const working = !held && atWork(status)
   // The lines before the one it is on now: the one it is on is said large, and once only, while it
   // works. Once it is not at work, the last of them is done with, and is one of the lines before
-  const current = working ? w.doing : null
+  const current = working ? doingNow(w) : null
   const before = current
     ? p.doings.filter((d) => d.at < current.at)
     : w.doing && !p.doings.some((d) => d.at === w.doing?.at)
@@ -895,6 +897,7 @@ function Forming(p: FormingProps) {
                   </div>
                 ) : t.said.who === 'agent' ? (
                   <p key={t.said.id} className="ws-words" dir="auto">
+                    <Speaker name={app} />
                     {t.said.text}
                   </p>
                 ) : (
@@ -960,7 +963,7 @@ function Forming(p: FormingProps) {
         <div className="ws-dock ws-dock--screen">
           <div className="ws-dock-screen">
             <Who w={w} tone={tone} />
-            <span>{w.doing && working ? w.doing.text : `${app} ${stateWord(status, waits, true, p.failed, held)}`}</span>
+            <span>{current ? current.text : `${app} ${stateWord(status, waits, true, p.failed, held)}`}</span>
           </div>
         </div>
       )}

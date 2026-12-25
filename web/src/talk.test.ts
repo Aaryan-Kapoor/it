@@ -183,7 +183,7 @@ describe('the box a person types to a page’s agent in', () => {
     await act(async () => send().click())
     await act(async () => answer!.refuse(new ConvexError({ code: 'unavailable', message: 'Not now.' })))
     expect(box()!.value).toBe('')
-    expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('Add a soupSaved on this browser, and sent when It is back')
+    expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('You: Add a soupSaved on this browser, and sent when It is back')
     expect(host.querySelector('.page-talk .error')).toBeNull()
     const id = messageMutation.mock.calls[0]![1].clientActionId
     await tick()
@@ -229,7 +229,7 @@ describe('the box a person types to a page’s agent in', () => {
       expect(status()).toBe('Saved on this browser, not sent yet')
       // Said above the box, which is empty for the next message: what is typed now is not written onto this one
       expect(box()!.value).toBe('')
-      expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('are you thereSaved on this browser, and sent when It is back')
+      expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('You: are you thereSaved on this browser, and sent when It is back')
       await type('and the next')
       await act(async () => answer!.accept({ actionId: 'a1' }))
       expect(box()!.value).toBe('and the next')

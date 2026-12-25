@@ -9,7 +9,7 @@ import { appChoiceName } from './appmark'
 import { agentName } from './lib'
 import { atWorkNow, quietAtWork, type Work } from './pages'
 import { atWork, type PageRow, type ScreenRow, standing, type WorkspaceRow } from './start-data'
-import { failureOf, type Held, heldBy } from './workspace-words'
+import { doingNow, failureOf, type Held, heldBy } from './workspace-words'
 
 /** One page as `artifacts.list` gives it, with what a card reads of its call and of its agent's work. */
 export interface PageCardRow extends PageRow {
@@ -166,7 +166,7 @@ export function cardOfWorkspace(w: WorkspaceCardRow, face: PageCardRow | null, s
   // A start that waits its turn or its machine is not at work yet, nor is one that is being stopped, as its own view says of them
   const held = heldBy(w.facts, status, now)
   const state: CardState = call ? 'needs' : atWork(status) && !held ? 'working' : 'rest'
-  const doing = w.doing?.text.trim() || null
+  const doing = doingNow(w)?.text.trim() || null
   const sentence = state === 'needs' ? (call?.sentence ?? null) : state === 'working' && face ? doing : null
   const mark =
     status === 'failed'

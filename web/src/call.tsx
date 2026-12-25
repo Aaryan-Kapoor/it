@@ -613,7 +613,20 @@ function PutAwayButton({ onPress, still }: { onPress: () => unknown; still: bool
  * agent wrote it, or nothing where the call is its sentence alone. `shows` is false where this
  * browser is not shown the small page, as a screen is not shown a workspace's own call.
  */
-export function CallCard({ call, shows = true, most, className }: { call: Call; shows?: boolean; most?: number; className?: string }) {
+export function CallCard({
+  call,
+  shows = true,
+  most,
+  className,
+  barSays = false,
+}: {
+  call: Call
+  shows?: boolean
+  most?: number
+  className?: string
+  /** Whether it is under the bar of its page, which says aloud that the answer went as it does of anything done there: the card does not say it as well. */
+  barSays?: boolean
+}) {
   const now = useNow(30_000)
   const [answered, setAnswered] = useState(false)
   // Put away from here: it goes once It says the call is over, and says so until then
@@ -672,7 +685,7 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
           />
         )}
         {/* What became of it is said aloud in the words the window of calls says it in */}
-        <Aloud>{away.away ? (away.waiting ? PUT_AWAY_WAITS : 'Put away') : answered ? 'Sent' : waiting ? CALL_WAITS : ''}</Aloud>
+        <Aloud>{away.away ? (away.waiting ? PUT_AWAY_WAITS : 'Put away') : answered ? (barSays ? '' : 'Sent') : waiting ? CALL_WAITS : ''}</Aloud>
       </div>
       {call.framed &&
         (shows ? (
