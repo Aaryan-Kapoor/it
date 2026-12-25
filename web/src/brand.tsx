@@ -85,6 +85,13 @@ export const IconX = () => (
   </svg>
 )
 
+/** Deleting, on a card and in a page's menu: a bin, and not the cross that closes what it sits on, which a tray opened by a tap would be taken to have. */
+export const IconBin = () => (
+  <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" {...stroke} strokeWidth="2">
+    <path d="M4 7h16M10 3h4M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M10 11v6M14 11v6" />
+  </svg>
+)
+
 export const IconSay = () => (
   <svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true" {...stroke} strokeWidth="2">
     <path d="M21 12a8 8 0 0 1-11.8 7L4 20.5l1.4-4.6A8 8 0 1 1 21 12Z" />
