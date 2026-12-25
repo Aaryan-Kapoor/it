@@ -551,6 +551,19 @@ describe('showings', () => {
     }
   })
 
+  test('a link in a page to a file it has not got leads to a word that says so, with the way back to the page, and what is no document is answered with nothing', async () => {
+    const { at } = await open()
+    const gone = await show(`${at}/v/1/%3Cb%3Egone.html`, { headers: DOCUMENT })
+    expect([gone.status, gone.headers.get('content-type')]).toEqual([404, 'text/html; charset=utf-8'])
+    expect(gone.text).toContain('This page has no such file.')
+    expect(gone.text).toContain(`<a href="${at}/v/1/index.html">Back to the page</a>`)
+    // Nothing of the address that was asked for is in it, and it is held to what the page is held to
+    expect(gone.text).not.toMatch(/gone\.html|<b>|<script/)
+    const page = await show(`${at}/v/1/index.html`, { headers: DOCUMENT })
+    expect(gone.headers.get('content-security-policy')).toBe(page.headers.get('content-security-policy'))
+    expect((await show(`${at}/v/1/gone.html`)).buf.length).toBe(0)
+  })
+
   test('a token is good for the page and the version its ticket named, and for no other', async () => {
     const mine = await open()
     const theirs = await other()

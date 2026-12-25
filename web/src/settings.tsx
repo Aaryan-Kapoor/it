@@ -2,45 +2,54 @@
 // and erasing everything.
 
 import { QUOTA, TAKES } from '@it/protocol'
-import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
+import { useConvex, useMutation, useQuery } from 'convex/react'
 import { ConvexError } from 'convex/values'
 import qrcode from 'qrcode-generator'
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { version } from '../package.json'
 import { About } from './about'
+import { Aloud } from './aloud'
+import { type Act, giveName, handsOn, orLetGo, useAct, useChosen, useLock } from './asked'
+import { askNow } from './backend'
 import { useChoices } from './composer-choices'
-import { keepStay, stayKept } from './composer-data'
-import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid } from './composer-menus'
-import { breakable, Dialog, useAsk, Why } from './dialog'
+import { anyStarts, keepStay, startBlocked, stayKept } from './composer-data'
+import { AsksMenu, FolderMenu, MachineMenu, MachineSaid, type MenuName, ModelMenu, ModelSaid, NoAppSaid, opens } from './composer-menus'
+import { breakable, Copyable, Dialog, useAsk, useTaking, Why } from './dialog'
 import { Glyph } from './glyphs'
-import { keepLiveFirst, liveFirstNow } from './grid-data'
+import { byCardName, keepLiveFirst, liveFirstNow } from './grid-data'
+import { composing } from './keys'
 import {
   agentName,
   ago,
   api,
   doneLeaving,
   forgetAll,
+  heardBy,
   type Id,
   NOT_YET_REVOKED,
   navigate,
   noteErased,
+  opensChosen,
   refusal,
-  renaming as refusedAs,
-  serverNow,
   startLeaving,
+  switchMade,
   useBackendTakes,
   useNow,
   useOpener,
 } from './lib'
-import { LinkChoice, NetworkSwitch, NoAddress, OtherAddresses, PhoneNote, useNetwork, useWhere } from './network'
-import { orWaits } from './notifications'
+import { Full, LinkChoice, NetworkSwitch, NoAddress, NoCode, OtherAddresses, PhoneNote, useCode, useNetwork, useWhere } from './network'
+import { say } from './notifications'
 import { thisPairing } from './outbox'
+import { NotYetHere } from './pages'
 import { goesAlong, type Paired, PairedBrowsers } from './paired'
-import { pushSupport, turnOffPush, turnOnPush } from './push'
+import { answerPush, NOT_SECURE, notSecure, OVERTAKEN, pushAsksFirst, pushRefused, pushSupport, turnOffPush, turnOnPush } from './push'
+import { useKept } from './quietly'
 import { MediaGrants } from './recording'
 import type { MachineRow } from './start-data'
 import './pill.css'
 import { current, signOut as endSession, recheck, spaced } from './session'
+import { theirs } from './theirs'
+import { SENDING_SAID_MS } from './workspace-words'
 
 interface DisplayRow {
   id: string
@@ -54,6 +63,8 @@ interface DisplayRow {
   agents?: boolean
   /** The page the display is locked to, or null. An earlier backend leaves it out. */
   lockedTo?: { id: string; slug: string; title: string } | null
+  /** Whether its lock ended because its page was deleted, and no other page has come up there since. An earlier backend leaves it out where every display is listed. */
+  lockEnded?: boolean
 }
 
 /** A page a display can be locked to, as the list of pages gives it. */
@@ -64,10 +75,12 @@ interface Lockable {
   agent?: string | null
   machine?: string | null
   updatedAt?: number
+  workspace?: string | null
+  face?: boolean
 }
 
 /**
- * The pages a display can be locked to, each by its title, and where two share a title, with its
+ * The pages a display can be locked to, each by its name, and where two share a name, with its
  * agent app, its machine and when it last changed beside it, so that the two can be told apart.
  */
 export function lockChoices(pages: Lockable[], now: number): { id: string; said: string }[] {
@@ -77,7 +90,9 @@ export function lockChoices(pages: Lockable[], now: number): { id: string; said:
     id: p.id,
     said:
       (titles.get(p.title) ?? 0) > 1
-        ? [p.title, agentName(p.agent ?? null), p.machine, p.updatedAt === undefined ? null : ago(p.updatedAt, now)].filter(Boolean).join(' · ')
+        ? [theirs(p.title), agentName(p.agent ?? null), p.machine && theirs(p.machine), p.updatedAt === undefined ? null : ago(p.updatedAt, now)]
+            .filter(Boolean)
+            .join(' · ')
         : p.title,
   }))
 }
@@ -85,17 +100,22 @@ export function lockChoices(pages: Lockable[], now: number): { id: string; said:
 /** Turning notifications on here, refused in a sentence that says what stands in the way, and what to do, where they could not be turned on. */
 function pushOn(convex: ReturnType<typeof useConvex>): Promise<void> {
   return turnOnPush(convex).then((r) => {
-    if (r === 'on') return
-    const said: Record<string, string> = {
-      'Blocked in this browser’s settings': 'Notifications are blocked for It in this browser’s settings. Allow them there, then turn this on again.',
-      'Not allowed': 'The browser was not allowed to show notifications. Allow them for It when it asks, or in its settings, then turn this on again.',
-    }
-    throw new ConvexError({ code: 'unavailable', message: said[r] ?? `${r}.` })
+    if (r === OVERTAKEN) return
+    if (r === 'on') return answerPush(true)
+    throw new ConvexError({ code: 'unavailable', message: pushRefused(r) })
   })
+}
+/** Turning them off here, for the session that asked and for no later one. It is a no, and the bar does not ask past it. */
+function pushOff(convex: ReturnType<typeof useConvex>): Promise<void> {
+  const began = thisPairing()
+  answerPush(false)
+  return turnOffPush(convex, () => thisPairing() === began)
 }
 
 /** What is said under a notifications switch where the browser has them blocked for It: turning it on cannot work until they are allowed there. */
 const PUSH_BLOCKED = 'Blocked in this browser’s settings'
+/** And what has to be done first on an iPhone or an iPad. */
+const PUSH_NEEDS_INSTALL = 'On an iPhone or iPad, add this site to the Home Screen first'
 
 /**
  * One display in a list. The browser it is being read on may turn its own notifications on and
@@ -111,6 +131,7 @@ function DisplayItem({
   now,
   along = '',
   pages,
+  awake = false,
 }: {
   d: DisplayRow
   here: boolean
@@ -119,44 +140,64 @@ function DisplayItem({
   along?: string
   /** The pages a display can be locked to, where the owner is offered that. */
   pages?: Lockable[]
+  /** Whether it has the site open and in view now, where that is known of another display than this one. */
+  awake?: boolean
 }) {
-  const [error, act] = useAct()
+  const { act, refused, forget: forgetRefusal } = useAct()
   const [ask, asking] = useAsk()
-  const refused = useRef<HTMLParagraphElement>(null)
-  useEffect(() => {
-    if (error) refused.current?.scrollIntoView?.({ block: 'nearest' })
-  }, [error])
   const convex = useConvex()
   const rename = useMutation(api.displays.rename)
-  const forget = useMutation(api.displays.forget)
   const allowAgents = useMutation(api.displays.allowAgents)
-  const lock = useAction(api.displays.lock)
-  const unlock = useMutation(api.displays.unlock)
+  const lock = useLock(d)
   const lockable = useBackendTakes(TAKES.displayLock)
   // Offered only where the backend has the switch: one whose functions are older has none
   const switchable = useBackendTakes(TAKES.agentsSwitch)
   const [name, setName] = useState<string | null>(null)
-  const renaming = useOpener<HTMLButtonElement>(name !== null)
+  const renaming = useOpener<HTMLButtonElement>(name !== null, () => setName(null))
+  // A name that was refused and is given up takes what was said of it along with its field. One refused
+  // only after that, as over a slow connection, is said nowhere (`refused` below), nor of the next name typed
+  const typing = name !== null
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each time the field comes or goes
+  useEffect(forgetRefusal, [typing, forgetRefusal])
   const support = pushSupport()
+  const push = useChosen(d.push)
+  const agents = useChosen(d.agents !== false)
+  const lockedTo = useChosen(d.lockedTo?.id ?? '')
+  const switchAgents = (allowed: boolean) =>
+    orLetGo(
+      allowAgents({ displayId: d.id as Id<'displays'>, allowed, ...switchMade() }),
+      () =>
+        `“${theirs(d.name)}” was ${allowed ? 'closed to agents on another screen meanwhile, and stays closed' : 'opened to agents on another screen meanwhile, and stays open'}.`,
+    )
+  // Its name heads it, as a machine's does: under Displays on its own, and in Settings under the group it is in there
+  const Name = owner ? 'h2' : 'h3'
   return (
-    <li className="row row--display">
+    <li ref={handsOn} className="row row--display">
       {name !== null ? (
         <form
           className="inline row-main"
           onSubmit={(e) => {
             e.preventDefault()
-            void act(refusedAs(rename({ displayId: d.id as Id<'displays'>, name }), name).then(() => setName(null)))
+            // Another name that is being typed by the time It has answered stays as it is
+            void act(
+              giveName('display', d, name, (over) => rename({ displayId: d.id as Id<'displays'>, name, ...over })).then(() =>
+                setName((now) => (now === name ? null : now)),
+              ),
+              'name',
+            )
           }}
         >
           <input
             // biome-ignore lint/a11y/noAutofocus: opened by the person a moment ago
             autoFocus
+            ref={opensChosen}
             aria-label="Display name"
+            dir="auto"
             placeholder="Kitchen TV"
             maxLength={60}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && setName(null)}
+            onKeyDown={(e) => e.key === 'Escape' && !composing(e) && setName(null)}
           />
           <button type="submit" disabled={!name.trim()}>
             Save
@@ -166,12 +207,12 @@ function DisplayItem({
           </button>
         </form>
       ) : (
-        <span className="row-main">
-          <span className="row-name">
-            {d.name}
+        <div className="row-main">
+          <Name className="row-name">
+            <bdi>{d.name}</bdi>
             {here && <span className="chip quiet">This display</span>}
             {d.paired === false && (
-              <span className="chip quiet" title="Its browser’s pairing has ended. It shows nothing until that browser is paired again.">
+              <span className="chip quiet" title="Its browser’s pairing has ended. The display shows nothing until that browser is paired again.">
                 Not paired
               </span>
             )}
@@ -180,17 +221,30 @@ function DisplayItem({
                 Closed to agents
               </span>
             )}
-          </span>
+          </Name>
           <span className="row-sub">
-            {here ? 'Open now' : d.paired === false ? 'Shows nothing until its browser is paired again' : `Last open ${ago(d.lastSeenAt, now)}`}
+            {here || (awake && d.paired !== false)
+              ? 'Open now'
+              : d.paired === false
+                ? 'Shows nothing until its browser is paired again'
+                : `Last open ${ago(d.lastSeenAt, now)}`}
             {/* Said beside when it was open, and not as another mark beside its name, where there is seldom room for it */}
-            {lockable && d.lockedTo && <span title="It keeps to this page, and agents show no other page here."> · Locked to “{d.lockedTo.title}”</span>}
+            {lockable && d.lockedTo && (
+              <span title="The display keeps to this page, and agents show no other page there.">
+                {' '}
+                · Locked to “<bdi>{d.lockedTo.title}</bdi>”
+              </span>
+            )}
+            {/* On the display itself it is said over the view already */}
+            {lockable && !here && d.lockEnded && (
+              <span title="It keeps to no page now, and agents may show any there."> · Its page was deleted, so it is not locked any more</span>
+            )}
           </span>
-        </span>
+        </div>
       )}
       <span className="row-actions">
         {(owner || here) && name === null && (
-          <button ref={renaming} type="button" className="link" aria-label={`Rename ${d.name}`} onClick={() => setName(d.named ? d.name : '')}>
+          <button ref={renaming} type="button" className="link" aria-label={`Rename ${theirs(d.name)}`} onClick={() => setName(d.named ? d.name : '')}>
             Rename
           </button>
         )}
@@ -198,17 +252,30 @@ function DisplayItem({
           <button
             type="button"
             className="link danger"
-            aria-label={`Forget ${d.name}`}
-            onClick={async () => {
+            aria-label={`Forget ${theirs(d.name)}`}
+            onClick={() => {
+              // What becomes of its place in the list is said as well: ending its pairing, under Paired browsers, asks nearly the same and leaves it there
               const said = [
                 here
                   ? 'This browser is signed out, and has to be paired again before it can be used.'
-                  : 'It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used.',
+                  : d.paired === false
+                    ? 'Its browser is no longer paired, so nothing is open on it.'
+                    : 'Its browser is signed out, and has to be paired again before it can be used. Pages open on it stop working, usually at once.',
+                'The display leaves this list, and its name and its settings go with it.',
                 along,
               ]
-              const title = here ? 'Forget this display?' : `Forget “${d.name}”?`
-              if (await ask({ title, said: said.filter(Boolean).join(' '), act: 'Forget', danger: true }))
-                void act(forget({ displayId: d.id as Id<'displays'> }))
+              const title = here ? 'Forget this display?' : `Forget “${theirs(d.name)}”?`
+              void ask({
+                title,
+                said: said.filter(Boolean).join(' '),
+                act: 'Forget',
+                danger: true,
+                now: {
+                  what: 'this display',
+                  was: 'forgotten',
+                  take: (asker) => askNow(convex, api.displays.forget, { displayId: d.id as Id<'displays'> }, asker),
+                },
+              })
             }}
           >
             Forget
@@ -216,70 +283,84 @@ function DisplayItem({
         )}
       </span>
       {/* What was refused, under its name and before its settings, and brought into sight */}
-      {error && (
-        <p ref={refused} className="error row-error" role="alert">
-          {error}
-        </p>
-      )}
-      {/* What can be set for the display, a line each under its name */}
+      {refused()}
+      {typing && refused('name')}
+      {/* What can be set for the display, a line each under its name, with what it does said where it can be read: a phone has no pointer to rest on a title */}
       <div className="row-settings">
         {here && support !== 'unsupported' && (
           <label className="switch">
             {/* What has to be done first is said where it can be read: an iPhone has no pointer to rest on a title */}
             <span className="switch-text">
               Notifications
-              {support === 'needs-install' && <small className="switch-sub">On an iPhone or iPad, add this site to the Home Screen first</small>}
+              {support === 'needs-install' && <small className="switch-sub">{PUSH_NEEDS_INSTALL}</small>}
               {support === 'denied' && !d.push && <small className="switch-sub">{PUSH_BLOCKED}</small>}
             </span>
             <input
               type="checkbox"
               role="switch"
-              aria-label={`Notifications, ${d.name}`}
-              aria-checked={d.push}
-              checked={d.push}
-              onChange={() => {
-                // Turned off for the session that asked, and for no later one
-                const began = thisPairing()
-                return act(d.push ? turnOffPush(convex, () => thisPairing() === began) : pushOn(convex))
-              }}
+              aria-label={`Notifications, ${theirs(d.name)}`}
+              aria-checked={push.shown}
+              checked={push.shown}
+              onChange={() => push.choose(!push.shown, act(push.shown ? pushOff(convex) : pushOn(convex), undefined, !push.shown && pushAsksFirst()))}
             />
           </label>
         )}
+        {/* No switch where it could not work, and why in its place: this is where one looks for it */}
+        {here && notSecure() && (
+          <div className="switch">
+            <span className="switch-text">
+              Notifications
+              <small className="switch-sub">{NOT_SECURE}</small>
+            </span>
+          </div>
+        )}
         {switchable && (owner || here) && d.agents !== undefined && (
-          <label className="switch" title="Whether agents may show pages and send notifications here. A page already open here stays as it is.">
-            <span>Open to agents</span>
+          <label className="switch">
+            <span className="switch-text">
+              Open to agents
+              <small className="switch-sub">Whether agents may show pages and send notifications here. A page already open here stays as it is.</small>
+            </span>
             <input
               type="checkbox"
               role="switch"
-              aria-label={`Open to agents, ${d.name}`}
-              aria-checked={d.agents}
-              checked={d.agents}
-              onChange={() => act(allowAgents({ displayId: d.id as Id<'displays'>, allowed: !d.agents }))}
+              aria-label={`Open to agents, ${theirs(d.name)}`}
+              aria-checked={agents.shown}
+              checked={agents.shown}
+              onChange={() => agents.choose(!agents.shown, act(switchAgents(!agents.shown)))}
             />
           </label>
         )}
         {lockable && owner && pages && d.paired !== false && d.lockedTo !== undefined && (
-          <label className="switch lock-pick" title="Lock this display to a page: it keeps to that page, and agents show no other page there">
-            <span>Locked to</span>
+          <label className="switch lock-pick">
+            <span className="switch-text">
+              {!lockedTo.waiting ? 'Locked to' : lockedTo.shown ? 'Locking to…' : 'Unlocking…'}
+              <small className="switch-sub">
+                Keeps the display to one page, also after its browser was closed and opened again. Agents show no other there.
+              </small>
+            </span>
             <select
-              aria-label={`Locked to, ${d.name}`}
-              value={d.lockedTo?.id ?? ''}
+              aria-label={`Locked to, ${theirs(d.name)}`}
+              value={lockedTo.shown}
               onChange={(e) =>
-                act(
-                  e.target.value
-                    ? lock({ displayId: d.id as Id<'displays'>, artifactId: e.target.value as Id<'artifacts'> }).then((r) =>
-                        r.revoked ? undefined : Promise.reject(new ConvexError({ code: 'unavailable', message: NOT_YET_REVOKED })),
-                      )
-                    : unlock({ displayId: d.id as Id<'displays'> }),
+                lockedTo.choose(
+                  e.target.value,
+                  act(
+                    lock(d.lockedTo?.id ?? null, e.target.value || null).then((r) =>
+                      r?.revoked === false ? Promise.reject(new ConvexError({ code: 'unavailable', message: NOT_YET_REVOKED })) : undefined,
+                    ),
+                  ),
                 )
               }
             >
               <option value="">No page</option>
               {lockChoices(
-                pages.filter((p) => p.version !== null || p.id === d.lockedTo?.id),
+                // The one it is locked to by the name the lock has, as the row says it: a workspace that is archived is in no list of names here
+                pages
+                  .filter((p) => p.version !== null || p.id === d.lockedTo?.id)
+                  .map((p) => (p.id === d.lockedTo?.id ? { ...p, title: d.lockedTo.title } : p)),
                 now,
               ).map((p) => (
-                <option key={p.id} value={p.id}>
+                <option key={p.id} value={p.id} dir="auto">
                   {p.said}
                 </option>
               ))}
@@ -293,38 +374,21 @@ function DisplayItem({
 }
 
 /** What the settings of a display locked to a page say of it: the page, the way back to it, and unlocking it. */
-function LockedHere({
-  display,
-  lockedTo,
-  act,
-}: {
-  display: DisplayRow
-  lockedTo: { slug: string; title: string }
-  act: (p: Promise<unknown>) => Promise<void>
-}) {
-  const unlock = useMutation(api.displays.unlock)
+function LockedHere({ display, lockedTo, act }: { display: DisplayRow; lockedTo: { id: string; slug: string; title: string }; act: Act }) {
+  const lock = useLock({ id: display.id })
   return (
     <p className="notice" role="status">
-      <span>This display is locked to “{lockedTo.title}”: it keeps to that page, and agents show no other page here.</span>
+      <span>
+        This display is locked to “<bdi>{lockedTo.title}</bdi>”: it keeps to that page, and agents show no other page here.
+      </span>
       <button type="button" onClick={() => navigate(`/p/${encodeURIComponent(lockedTo.slug)}`)}>
         Back to the page
       </button>
-      <button type="button" onClick={() => void act(unlock({ displayId: display.id as Id<'displays'> }))}>
+      <button type="button" onClick={() => void act(lock(lockedTo.id, null))}>
         Unlock
       </button>
     </p>
   )
-}
-
-/** Says what went wrong with the last thing asked, until something asked after it works. */
-function useAct(): [string, (p: Promise<unknown>) => Promise<void>] {
-  const [error, setError] = useState('')
-  const act = (p: Promise<unknown>) =>
-    orWaits(p).then(
-      () => setError(''),
-      (err) => setError(refusal(err).message),
-    )
-  return [error, act]
 }
 
 /** Every display there is, for the owner: each can be named or forgotten, and another can be added. */
@@ -335,19 +399,26 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
   const me = paired?.find((s) => s.mine)?.id
   // And so does forgetting one whose browser signed itself out: what that browser let in stayed then, and goes now
   const left = useQuery(api.sessions.leftBehind, {}) as { display: string; along: Paired['along'] }[] | undefined
-  // The pages a display can be locked to
-  const pages = useQuery(api.artifacts.list, {}) as Lockable[] | undefined
+  // The pages a display can be locked to, by the names their cards have
+  const listed = useKept(api.artifacts.list, {}, true) as Lockable[] | undefined
+  const takesWorkspaces = useBackendTakes(TAKES.workspaces)
+  const workspaces = useKept(api.workspaces.list, takesWorkspaces ? {} : 'skip', true) as { key: string; title: string }[] | undefined
+  const pages = useMemo(() => listed && byCardName(listed, workspaces), [listed, workspaces])
+  // Which of them have the site open and in view, and until when that is taken to be so
+  const takesScreens = useBackendTakes(TAKES.screens)
+  const screens = useQuery(api.displays.screens, takesScreens ? {} : 'skip') as { id: string; awakeUntil: number | null }[] | undefined
   const alongWith = (display: string) =>
     goesAlong(paired?.find((s) => s.displays.some((d) => d.id === display))?.along ?? left?.find((l) => l.display === display)?.along, me)
   const now = useNow()
   const [adding, setAdding] = useState(false)
   const done = useCallback(() => setAdding(false), [])
   // Forget also ends descendants. Their counts must be known before its confirmation is offered.
-  if (displays === undefined || paired === undefined || left === undefined) return <main className="list-view" role="status" />
+  if (displays === undefined || paired === undefined || left === undefined)
+    return <NotYetHere className="list-view" title="Displays" comes="Your displays are shown" />
   return (
     <main className="list-view">
       <header className="list-head">
-        <h2>Displays</h2>
+        <h1>Displays</h1>
         <button type="button" className="primary" onClick={() => setAdding(true)}>
           Add a display
         </button>
@@ -355,7 +426,16 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
       <ul className="rows panel">
         {/* The display it is read on first, where it is found without looking for it */}
         {[...displays.filter((d) => d.id === thisDisplay), ...displays.filter((d) => d.id !== thisDisplay)].map((d) => (
-          <DisplayItem key={d.id} d={d} here={d.id === thisDisplay} owner now={now} along={alongWith(d.id)} pages={pages} />
+          <DisplayItem
+            key={d.id}
+            d={d}
+            here={d.id === thisDisplay}
+            owner
+            now={now}
+            along={alongWith(d.id)}
+            pages={pages}
+            awake={(screens?.find((s) => s.id === d.id)?.awakeUntil ?? 0) > now}
+          />
         ))}
       </ul>
       <Network />
@@ -375,17 +455,18 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
 function Network() {
   const net = useNetwork()
   if (!net.offered) return null
+  const others = net.addresses.length - 1
   return (
     <section>
       <div className="section-head">
-        <h3>Network</h3>
+        <h2>Network</h2>
       </div>
       <div className="panel panel-pad">
         <NetworkSwitch />
         {net.addresses.length > 0 && (
           <p className="panel-said">
             Another device opens It at <span className="mono">{net.addresses[0]}</span>
-            {net.addresses.length > 1 ? `, or at one of ${net.addresses.length - 1} more that “Add a display” lists.` : '.'}
+            {others > 0 ? `, or at ${others > 1 ? `one of ${others} more` : 'one more'} that “Add a display” lists.` : '.'}
           </p>
         )}
         <PhoneNote className="panel-said" />
@@ -406,7 +487,7 @@ function Links() {
   return (
     <section>
       <div className="section-head section-head--why">
-        <h3>Links agents give</h3>
+        <h2>Links agents give</h2>
         <Why about="Links agents give">
           The address in the link an agent gives you for a page. A browser is paired for one address, so open the link in a browser that was paired at it.
         </Why>
@@ -418,9 +499,6 @@ function Links() {
   )
 }
 
-/** How long a code to pair with lasts when the backend does not say. */
-const CODE_MS = 10 * 60_000
-
 /**
  * Adding a display: the backend makes a code that pairs one browser as a screen, once. It is
  * shown as an address to open on the other screen, as a QR code of that address, and in
@@ -431,103 +509,69 @@ const CODE_MS = 10 * 60_000
 function AddDisplay({ onClose, displays = [] }: { onClose: () => void; displays?: DisplayRow[] }) {
   const convex = useConvex()
   const where = useWhere()
-  const [made, setMade] = useState<{ code: string; expiresAt: number } | null>(null)
-  // The displays there were when the code was made: one more since is the screen it paired, and
-  // the code, which works once, is shown no longer. (Or another screen paired by another code
-  // meanwhile, which the person would be as glad to hear of.)
-  const before = useRef<Set<string> | null>(null)
-  if (made && before.current === null) before.current = new Set(displays.map((d) => d.id))
-  const paired = before.current ? displays.find((d) => !before.current!.has(d.id)) : undefined
-  const [error, setError] = useState('')
-  const now = useNow(5_000)
-  const add = useCallback(async () => {
-    try {
-      const r: { code: string; expiresAt?: number } = await convex.mutation(api.sessions.inviteScreen, {})
-      setMade({ code: r.code, expiresAt: typeof r.expiresAt === 'number' ? r.expiresAt : serverNow() + CODE_MS })
-      setError('')
-    } catch (err) {
-      setError(refusal(err).message)
-    }
-  }, [convex])
-  // A code is made as the dialog opens: opening it is the asking
-  const asked = useRef(false)
-  useEffect(() => {
-    if (asked.current) return
-    asked.current = true
-    void add()
-  }, [add])
-  const ranOut = made !== null && made.expiresAt <= now
-  const address = made && where.address ? `${where.address}/pair#${encodeURIComponent(made.code)}` : null
+  const of = useCode(() => convex.mutation(api.sessions.inviteScreen, {}), displays)
+  const address = of.code && where.address ? `${where.address}/pair#${encodeURIComponent(of.code)}` : null
   return (
     <Dialog title="Add a display" onClose={onClose} className="pairing">
-      {paired ? (
+      {of.letIn ? (
         <p className="modal-lede" role="status">
-          {`${paired.name} is paired as a screen. Give it a name of its own with Rename, under Displays.`}
+          {`${theirs(of.letIn.name)} is paired as a screen. Give it a name of its own with Rename, under Displays. How long it stays lit is set on the device itself.`}
         </p>
-      ) : ranOut ? (
-        <>
-          <p className="modal-lede">That code has run out.</p>
-          <button type="button" className="primary" onClick={() => void add()}>
-            Make another
-          </button>
-        </>
-      ) : !made ? (
-        // Refused, it can be asked for again from here, and the dialog is not left with nothing to do in it
-        error ? (
-          <button type="button" className="primary" onClick={() => void add()}>
-            Try again
-          </button>
-        ) : (
-          <p className="modal-lede">Making a code…</p>
-        )
-      ) : address ? (
-        <>
-          {displays.length >= QUOTA.displays && <FullOfDisplays />}
-          <p className="modal-lede">Scan this on the other screen, or open the address there.</p>
-          <Qr text={address} />
-          <p className="mono pair-address">{breakable(address)}</p>
-          <OtherAddresses where={where} />
-          <p className="pair-or">
-            Or open <span className="mono">{breakable(where.address ?? '')}</span> and type
-          </p>
-          <p className="mono pair-code">{spaced(made.code)}</p>
-          <PhoneNote />
-        </>
+      ) : !of.code ? (
+        <NoCode of={of} />
       ) : (
         <>
-          {displays.length >= QUOTA.displays && <FullOfDisplays />}
-          <NoAddress where={where} />
-          <p className="pair-or">
-            A browser on this machine can use <span className="mono">{location.origin}</span> with
+          {displays.length >= QUOTA.displays && (
+            <Full>{`It has ${QUOTA.displays} displays, the most it keeps, so the screen this code pairs is refused until you forget one you no longer use, under Displays.`}</Full>
+          )}
+          {address ? (
+            <>
+              <p className="modal-lede">Scan this on the other screen, or open the address there.</p>
+              <Qr text={address} />
+              <div className="pair-address">
+                <Copyable text={address} about="The address" />
+              </div>
+              <OtherAddresses where={where} />
+              <p className="pair-or">
+                Or open <span className="mono">{breakable(where.address ?? '')}</span> and type
+              </p>
+            </>
+          ) : (
+            <>
+              <NoAddress where={where} />
+              <p className="pair-or">
+                A browser on this machine can use <span className="mono">{location.origin}</span> with
+              </p>
+            </>
+          )}
+          <div className="pair-code">
+            <Copyable text={spaced(of.code)} title="The code" />
+          </div>
+          {/* "Add your phone" on the first screen leads here, and a phone is where someone would want to start an agent.
+              Without --no-open the link is opened on that machine, which uses its code up there, and is one only that machine can open */}
+          <p className="modal-sub pair-only">
+            A screen paired with this cannot start an agent, or answer one you started from Pages. For a phone that can, run <code>it site --no-open</code> on
+            the machine It runs on, and open the link it prints on the phone.
           </p>
-          <p className="mono pair-code">{spaced(made.code)}</p>
+          {address && <PhoneNote />}
         </>
       )}
-      {error && (
+      {of.error && (
         <p className="error" role="alert">
-          {error}
+          {of.error}
         </p>
       )}
       <div className="modal-actions">
         <button type="button" onClick={onClose}>
-          {made ? 'Done' : 'Close'}
+          {of.any ? 'Done' : 'Close'}
         </button>
-        {made && !ranOut && !paired && (
+        {of.code && (
           <span className="modal-sub">
             This code pairs one screen, once, within ten minutes. That screen can open and answer every page, so pair only your own.
           </span>
         )}
       </div>
     </Dialog>
-  )
-}
-
-/** Said where a code is given while It has the most displays it keeps: the screen paired with it is refused until one is forgotten. */
-function FullOfDisplays() {
-  return (
-    <p className="modal-lede error" role="status">
-      {`It has ${QUOTA.displays} displays, the most it keeps, so the screen this code pairs is refused until you forget one you no longer use, under Displays.`}
-    </p>
   )
 }
 
@@ -558,11 +602,12 @@ function Qr({ text }: { text: string }) {
   )
 }
 
-/** One switch on a line of its own, by its name, with what stands in its way under the name where something does. */
-function SwitchRow({ name, on, onChange, title, sub }: { name: string; on: boolean; onChange: () => void; title?: string; sub?: string }) {
+/** One switch on a line of its own, by its name, with what stands in its way under the name where something does. With nothing to change, there is no switch on the line. */
+function SwitchRow({ name, on, onChange, sub, refused }: { name: string; on?: boolean; onChange?: () => void; sub?: string; refused?: ReactNode }) {
+  const Line = onChange ? 'label' : 'div'
   return (
     <li className="row">
-      <label className="switch switch--row" title={title}>
+      <Line className="switch switch--row">
         {sub ? (
           <span className="switch-text">
             <span className="row-name">{name}</span>
@@ -571,29 +616,36 @@ function SwitchRow({ name, on, onChange, title, sub }: { name: string; on: boole
         ) : (
           <span className="row-name">{name}</span>
         )}
-        <input type="checkbox" role="switch" aria-checked={on} checked={on} onChange={onChange} />
-      </label>
+        {onChange && <input type="checkbox" role="switch" aria-checked={on} checked={on} onChange={onChange} />}
+      </Line>
+      {refused}
     </li>
   )
 }
 
+/** Under the name of a group that is this browser's alone: over what is the person's everywhere it would be taken to be so too. */
+const HereAlone = () => <p className="list-here">In this browser</p>
+
 /**
  * What the person chose for Pages, at the top of the owner's Settings: whether the cards whose
  * agent is at work and the cards that need the person come before the rest, whether the person
- * stays on Pages when something starts, and whether this browser is notified when a page needs
- * them. The first two are kept in this browser, and read by Pages when it is next drawn; in a
- * browser that keeps nothing they hold for as long as Settings is open. The third is this
- * display's notifications, as its row under This browser and on the Displays page have them.
+ * stays on Pages when something starts, and whether this display is sent notifications, as when a
+ * page needs them. The first two are kept in this browser, and read by Pages when it is next
+ * drawn; in a browser that keeps nothing they hold for as long as Settings is open. The third is
+ * the one its row under This browser and on the Displays page has, by the same name.
  */
-function PagesChoices({ display, act }: { display: DisplayRow | null; act: (p: Promise<unknown>) => Promise<void> }) {
+function PagesChoices({ display }: { display: DisplayRow | null }) {
   const convex = useConvex()
+  const { act, refused } = useAct()
+  const push = useChosen(display?.push ?? false)
   const [first, setFirst] = useState(() => liveFirstNow())
   const [stay, setStay] = useState(() => stayKept())
   const support = pushSupport()
   return (
     // Named as every other group of Settings is, over the panel it names
     <section>
-      <h3>Pages</h3>
+      <h2>Pages</h2>
+      <HereAlone />
       <ul className="rows panel">
         <SwitchRow
           name="Working and Needs you first"
@@ -611,17 +663,14 @@ function PagesChoices({ display, act }: { display: DisplayRow | null; act: (p: P
             setStay(!stay)
           }}
         />
+        {display && notSecure() && <SwitchRow name="Notifications on this display" sub={NOT_SECURE} />}
         {display && support !== 'unsupported' && (
           <SwitchRow
-            name="Notify when a page needs you"
-            on={display.push}
-            title={support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : undefined}
-            sub={support === 'denied' && !display.push ? PUSH_BLOCKED : undefined}
-            onChange={() => {
-              // Turned off for the session that asked, and for no later one
-              const began = thisPairing()
-              void act(display.push ? turnOffPush(convex, () => thisPairing() === began) : pushOn(convex))
-            }}
+            name="Notifications on this display"
+            on={push.shown}
+            sub={support === 'needs-install' ? PUSH_NEEDS_INSTALL : support === 'denied' && !display.push ? PUSH_BLOCKED : undefined}
+            refused={refused()}
+            onChange={() => push.choose(!push.shown, act(push.shown ? pushOff(convex) : pushOn(convex), undefined, !push.shown && pushAsksFirst()))}
           />
         )}
       </ul>
@@ -634,14 +683,13 @@ function PagesChoices({ display, act }: { display: DisplayRow | null; act: (p: P
  * what is remembered from one start to the next, which are the model with its effort, how it
  * asks, the machine and the folder. They change the same remembered choices the composer does.
  */
-function StartsWith() {
-  const machines = useQuery(api.machines.list, {}) as MachineRow[] | undefined
+function StartsWith({ machines }: { machines: MachineRow[] }) {
   const now = useNow(5_000)
-  if (!machines?.length) return null
-  return <StartsRow machines={machines} now={now} />
+  if (!machines.length) return null
+  return <StartsRow machines={machines} now={heardBy(now)} />
 }
 function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
-  const c = useChoices(machines, now)
+  const c = useChoices(machines, now, { follows: true })
   const [menu, setMenu] = useState<MenuName | null>(null)
   const anchors = useRef<Partial<Record<MenuName, HTMLElement | null>>>({})
   const close = (refocus: boolean) => {
@@ -664,7 +712,7 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
           anchors.current[name] = el
         }}
         data-menu={name}
-        aria-haspopup="menu"
+        aria-haspopup={opens(name)}
         aria-expanded={menu === name}
         aria-labelledby={`${named}${name}-kind ${named}${name}`}
         data-lit={more.lit ? '' : undefined}
@@ -679,12 +727,14 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
   const props = { c, anchor: menu ? (anchors.current[menu] ?? null) : null, below: true, onClose: close }
   return (
     <section className="starts">
-      <h3 className="starts-name">New pages start with</h3>
-      <div className="starts-row">
+      <h2>New pages start with</h2>
+      <HereAlone />
+      <div className="starts-row panel">
         {control('model', 'cp-b', 'Model', <ModelSaid c={c} />, { lit: c.lit === 'model' })}
         {c.asking && control('asks', 'cp-b cp-asks', 'How it asks', <span>{c.asking.name}</span>, { danger: c.asking.never })}
+        <Aloud>{c.notice?.text}</Aloud>
         {c.notice && (
-          <span className="cp-note" role="status">
+          <span className="cp-note">
             <span>{c.notice.text}</span>
             <button type="button" onClick={c.notice.undo}>
               Undo
@@ -692,7 +742,7 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
           </span>
         )}
         <span className="cp-grow" />
-        {control('machine', 'cp-w', 'Machine', <span className="cp-cut">{machineSaid(c, now)}</span>, { lit: c.lit === 'machine' })}
+        {control('machine', 'cp-w', 'Machine', <MachineSaid c={c} now={now} />, { lit: c.lit === 'machine' })}
         {control(
           'folder',
           'cp-w cp-w--path',
@@ -702,6 +752,15 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
           </span>,
         )}
       </div>
+      {/* The composer says this once Start is pressed, and there is no Start here: what is in the way on the machine chosen, where another has an app to start */}
+      {!c.app && (
+        <p className="notice" role="status">
+          <span>{anyStarts(c.machines) ? startBlocked(c.machine, c.app, now)?.text : <NoAppSaid machine={c.machine} />}</span>
+          <button type="button" onClick={() => navigate('/machines')}>
+            Open Machines
+          </button>
+        </p>
+      )}
       {menu === 'model' && <ModelMenu {...props} />}
       {menu === 'asks' && <AsksMenu {...props} />}
       {menu === 'machine' && <MachineMenu {...props} />}
@@ -709,6 +768,12 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
     </section>
   )
 }
+
+/** How long It is given to make a download ready: longer than that takes it, which is a moment. */
+const DOWNLOAD_MS = 30_000
+/** Said while it has not answered, and where it answered nothing a person could use. */
+const DOWNLOAD_ASKED = 'Asked of It, which has not answered yet. The download starts once it does. Keep this tab open.'
+const NO_DOWNLOAD = 'The download could not start. Try again in a moment.'
 
 /** What the person types to confirm, which is also the word the backend asks for with a request of that weight. */
 const PHRASE = 'erase everything'
@@ -727,11 +792,12 @@ export function Settings({
   /** Whether the owner starts agents from Pages here, which has settings of its own at the top. */
   starting?: boolean
 }) {
-  const requestDeletion = useMutation(api.account.requestDeletion)
+  const convex = useConvex()
+  const machines = useQuery(api.machines.list, starting && owner ? {} : 'skip') as MachineRow[] | undefined
   const now = useNow()
-  const [rowError, act] = useAct()
+  const { act, refused } = useAct()
+  /** Whether the download is being made ready. Nothing else waits for it. */
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const [typed, setTyped] = useState('')
 
   const [downloadNote, setDownloadNote] = useState('')
@@ -746,6 +812,13 @@ export function Settings({
     setBusy(true)
     setDownloadNote('')
     setDownloadError('')
+    // An answer within a moment is not preceded by words that come and go with it, and one that never comes is given up on
+    const late = setTimeout(() => setDownloadNote(DOWNLOAD_ASKED), SENDING_SAID_MS)
+    let over = false
+    const limit = setTimeout(() => {
+      over = true
+      stop.abort()
+    }, DOWNLOAD_MS)
     try {
       const response = await fetch('/session/export/start', {
         method: 'POST',
@@ -755,33 +828,38 @@ export function Settings({
         body: JSON.stringify({ session: began }),
         signal: stop.signal,
       })
-      const answer = await response.json()
+      // What stands in front of It, as Tailscale's server does, answers for it where it is not there, and in nothing that It would say
+      const answer = (await response.json().catch(() => null)) as { error?: unknown; download?: unknown } | null
       stop.signal.throwIfAborted()
-      if (current().session !== began) return
-      if (!response.ok) throw new Error(answer.error || 'The download could not start. Try again shortly.')
-      if (typeof answer.download !== 'string' || !/^\/session\/export\/[a-f0-9]{48}$/.test(answer.download)) throw new Error('The download could not start.')
+      if (current().session !== began) return setDownloadNote('')
+      // It refuses a download in a sentence, and a request it takes for no download at all in one word, which is for a programmer
+      if (!response.ok) throw new Error(typeof answer?.error === 'string' && answer.error.includes(' ') ? answer.error : NO_DOWNLOAD)
+      if (typeof answer?.download !== 'string' || !/^\/session\/export\/[a-f0-9]{48}$/.test(answer.download)) throw new Error(NO_DOWNLOAD)
       const link = Object.assign(document.createElement('a'), { href: answer.download, download: '' })
       document.body.append(link)
       link.click()
       link.remove()
       setDownloadNote('Check Downloads in your browser for progress or to cancel. If the download fails, discard any partial file and try again.')
     } catch (err) {
+      if (stop.signal.aborted && !over) return
+      setDownloadNote('')
       // A request that never reached It is the browser's own words, as "Failed to fetch": said as what it means
-      if (!stop.signal.aborted)
-        setDownloadError(
-          err instanceof TypeError
-            ? 'It could not be reached, so the download did not start. Try again when it is back.'
-            : err instanceof Error
-              ? err.message
-              : 'The download could not start. Try again shortly.',
-        )
+      setDownloadError(
+        over
+          ? 'It did not answer, so the download did not start. Try again in a moment.'
+          : err instanceof TypeError
+            ? 'Can’t reach It, so the download did not start. Try again when It is back.'
+            : (err as Error).message,
+      )
     } finally {
-      if (!stop.signal.aborted) setBusy(false)
+      clearTimeout(late)
+      clearTimeout(limit)
+      if (!stop.signal.aborted || over) setBusy(false)
       if (preparing.current === stop) preparing.current = null
     }
   }
+  const { taking, held, take, stop, said } = useTaking()
   const erase = async () => {
-    setBusy(true)
     try {
       // From here this browser is on its way out by its own doing: the rest of the site must
       // not sign it out from under the steps that follow
@@ -789,7 +867,14 @@ export function Settings({
       // Whose records are erased is fixed now: the person this browser was paired for when they
       // confirmed. The backend refuses a request that names anyone but whoever is asking.
       const began = thisPairing()
-      await requestDeletion({ confirm: PHRASE, user: user as Id<'users'> })
+      // Now or not at all: it cannot be undone, so it is never kept to be done once It is back
+      const erased = await take({
+        what: 'everything',
+        was: 'erased',
+        take: (asker) => askNow(convex, api.account.requestDeletion, { confirm: PHRASE, user }, asker),
+      })
+      // Where it did erase everything, and was lost before it could say so, this browser is signed out once It is back
+      if (!erased) return doneLeaving()
       // Everything It held is being erased. What this browser kept goes at once: which display
       // it is, what was done on a page and not yet sent, and the rest. Nothing that is still
       // under way for the person keeps any of it again, and the browser's other tabs are told.
@@ -813,31 +898,32 @@ export function Settings({
       }
     } catch (err) {
       doneLeaving()
-      setError(refusal(err).message)
-      setBusy(false)
+      stop()
+      say(refusal(err).message, 'error')
     }
   }
   const [erasing, setErasing] = useState(false)
   const closeErase = useCallback(() => {
+    // Nothing is erased that It had not been asked to by the time the question was closed
+    stop()
     setErasing(false)
     setTyped('')
-  }, [])
+  }, [stop])
+  // Drawn once the machines are known, as Machines and Displays are once their lists are: what new
+  // pages start with is at the top, and put in later it moves all that is under it from under the pointer
+  if (starting && owner && !machines) return <NotYetHere className="list-view" title="Settings" comes="Your settings are shown" />
   return (
     <main className="list-view">
       <header className="list-head">
-        <h2>Settings</h2>
+        <h1>Settings</h1>
       </header>
-      {starting && owner && <StartsWith />}
-      {starting && <PagesChoices display={display} act={act} />}
+      {machines && <StartsWith machines={machines} />}
+      {starting && <PagesChoices display={display} />}
       {/* A display locked to a page leads back to it from here, and to nowhere else, and is unlocked here */}
       {display?.lockedTo && <LockedHere display={display} lockedTo={display.lockedTo} act={act} />}
-      {rowError && (
-        <p className="error" role="alert">
-          {rowError}
-        </p>
-      )}
+      {refused()}
       <section>
-        <h3>This browser</h3>
+        <h2>This browser</h2>
         <ul className="rows panel">
           {display && <DisplayItem d={display} here owner={false} now={now} />}
           <li className="row">
@@ -851,7 +937,9 @@ export function Settings({
             ) : (
               <span className="row-main">
                 <span className="row-name">Paired as a screen</span>
-                <span className="row-sub">It can open every page and answer on it.</span>
+                <span className="row-sub">
+                  {display?.lockedTo ? 'Unlocked, it can open every page and answer on it.' : 'This browser can open every page and answer on it.'}
+                </span>
               </span>
             )}
             <span className="row-actions">
@@ -866,7 +954,7 @@ export function Settings({
       {owner && (
         <>
           <section>
-            <h3>Data</h3>
+            <h2>Data</h2>
             <ul className="rows panel">
               <li className="row">
                 <span className="row-main">
@@ -874,8 +962,9 @@ export function Settings({
                   <span className="row-sub">Pages, their state and what was done on them, as JSON. The files are not in it.</span>
                 </span>
                 <span className="row-actions">
-                  <button type="button" disabled={busy} onClick={() => void download()}>
-                    Download my data
+                  {/* Not disabled while it is asked, which would take the keyboard from it: it is pressed again where the download did not start */}
+                  <button type="button" aria-disabled={busy || undefined} onClick={() => busy || void download()}>
+                    Download the records
                   </button>
                 </span>
               </li>
@@ -885,8 +974,8 @@ export function Settings({
                   <span className="row-sub">Every page, file and record, and every pairing.</span>
                 </span>
                 <span className="row-actions">
-                  <button type="button" className="danger" onClick={() => setErasing(true)}>
-                    Erase…
+                  <button type="button" className="link danger" onClick={() => setErasing(true)}>
+                    Erase
                   </button>
                 </span>
               </li>
@@ -901,11 +990,6 @@ export function Settings({
           <About />
         </>
       )}
-      {error && !erasing && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
       <p className="list-foot">
         <span>{`It ${version}`}</span>
         <a href="/LICENSE.md" target="_blank" rel="noreferrer">
@@ -916,7 +1000,7 @@ export function Settings({
         </a>
       </p>
       {erasing && (
-        <Dialog title="Erase everything" onClose={closeErase}>
+        <Dialog title="Erase everything" onClose={closeErase} className="asking" held={held}>
           <p className="modal-lede">
             This removes every page, its files and every record of them, and signs out every display and machine. It cannot be undone. Afterwards, run{' '}
             <code>it setup</code> to use It again.
@@ -927,10 +1011,11 @@ export function Settings({
           </p>
           {/* Enter erases once the words are right, so that a phone's keyboard need not be put away to reach the button */}
           <form
-            className="inline erase-confirm"
+            id="erase-confirm"
+            className="inline"
             onSubmit={(e) => {
               e.preventDefault()
-              if (!busy && typed.trim().toLowerCase() === PHRASE) void erase()
+              if (!taking && typed.trim().toLowerCase() === PHRASE) void erase()
             }}
           >
             <input
@@ -944,15 +1029,22 @@ export function Settings({
               autoComplete="off"
               spellCheck={false}
             />
-            <button type="submit" className="danger solid" disabled={busy || typed.trim().toLowerCase() !== PHRASE}>
+          </form>
+          {said}
+          <div className="modal-actions">
+            <button
+              type="submit"
+              form="erase-confirm"
+              className="danger solid"
+              disabled={typed.trim().toLowerCase() !== PHRASE}
+              aria-disabled={taking || undefined}
+            >
               Erase everything
             </button>
-          </form>
-          {error && (
-            <p className="error" role="alert">
-              {error}
-            </p>
-          )}
+            <button type="button" aria-disabled={held || undefined} onClick={() => held || closeErase()}>
+              Cancel
+            </button>
+          </div>
         </Dialog>
       )}
     </main>

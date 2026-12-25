@@ -644,6 +644,28 @@
   outline: 2px solid var(--fg);
   outline-offset: 2px;
 }
+/* As tall as the buttons of the site's other dialogs, where a finger presses and on a phone */
+@media (pointer: coarse) {
+  .wn-back,
+  .wn-next {
+    height: 40px;
+    border-radius: 20px;
+  }
+  .wn-dots {
+    gap: 0;
+  }
+  .wn-dot {
+    width: 26px;
+    height: 40px;
+  }
+}
+@media (max-width: 560px) {
+  .wn-back,
+  .wn-next {
+    height: 44px;
+    border-radius: 22px;
+  }
+}
 /* Each picture is made as small as the stage it is on needs, so that all of it is always in sight */
 @container (max-width: 479px) {
   .wn-stage > .pl[data-shape="composer"] {

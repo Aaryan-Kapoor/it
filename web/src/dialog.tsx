@@ -1,12 +1,21 @@
 // The one box every dialog of the site is built to, the question asked in it before a step that
 // cannot be taken back, and a button that copies what is beside it.
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { createPortal, flushSync } from 'react-dom'
+import { type Asker, notDone, type Step, Unanswered } from './backend'
 import { copy, IconCopy, IconX } from './brand'
+import { say } from './notifications'
 import { useDialogKeys } from './overlay'
+import { SENDING_SAID_MS } from './workspace-words'
 
 /**
  * A dialog over whatever is on screen, named by its title. Escape closes it, and so does a click
- * outside the box. `eyebrow`, where a dialog has one, says over the title what kind of thing it is.
+ * outside the box, but for one that is `held`, whose step has gone to It and is not answered yet.
+ * `eyebrow`, where a dialog has one, says over the title what kind of thing it is.
+ *
+ * It is drawn in the body, whatever opened it, as a menu of the composer's is (pop.tsx). Drawn where
+ * it was opened, it was laid in the bar over a page, whose blur holds what is fixed inside it, or in
+ * the open seat, and not over the window; and from the first screen it lay under the pill.
  */
 export function Dialog({
   title,
@@ -14,28 +23,36 @@ export function Dialog({
   onClose,
   children,
   className = '',
+  held = false,
 }: {
   title: string
   eyebrow?: string
   onClose: () => void
   children: ReactNode
   className?: string
+  held?: boolean
 }) {
   // Drawn hidden and shown a moment later, so that it eases in
   const [shown, setShown] = useState(false)
   const panel = useRef<HTMLDivElement>(null)
   const named = useId()
-  useDialogKeys(panel, onClose)
+  const close = () => held || onClose()
+  useDialogKeys(panel, onClose, true, undefined, held)
   useEffect(() => {
     const timer = requestAnimationFrame(() => setShown(true))
     return () => cancelAnimationFrame(timer)
   }, [])
-  return (
+  // It opens at its top, with its title and its cross in sight, whatever in it has the keyboard:
+  // on a short screen the browser had scrolled to the button at its foot that does
+  useLayoutEffect(() => {
+    if (panel.current) panel.current.scrollTop = 0
+  }, [])
+  return createPortal(
     // biome-ignore lint/a11y/useKeyWithClickEvents: Escape closes it, wherever the keyboard is
     // biome-ignore lint/a11y/noStaticElementInteractions: the box itself is the dialog
-    <div className={`modal-overlay${shown ? ' modal-overlay--visible' : ''}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
+    <div className={`modal-overlay${shown ? ' modal-overlay--visible' : ''}`} onClick={(e) => e.target === e.currentTarget && close()}>
       <div ref={panel} tabIndex={-1} className={`modal-panel ${className}`} role="dialog" aria-modal="true" aria-labelledby={named}>
-        <button type="button" className="modal-close" aria-label="Close" onClick={onClose}>
+        <button type="button" className="modal-close" title="Close (esc)" aria-label="Close" aria-disabled={held || undefined} onClick={close}>
           <IconX />
         </button>
         {eyebrow && <div className="modal-eyebrow">{eyebrow}</div>}
@@ -44,9 +61,15 @@ export function Dialog({
         </h2>
         {children}
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
+
+/** Said by a dialog that shows a code to pair with, opened while It is not there to make one. */
+export const CODE_WAITS = 'Can’t reach It. The code is made when It is back.'
+/** And where a code it showed has run out meanwhile. */
+export const NO_CODE_NOW = 'Can’t reach It to make another.'
 
 /** A question asked before a step that cannot be taken back: what the step is, what follows from it, and the button that takes it, named for the step. */
 export interface Asked {
@@ -56,6 +79,88 @@ export interface Asked {
   act: string
   /** Drawn in red, for a step that loses something */
   danger?: boolean
+  /**
+   * The step itself, where it cannot be undone. `take` takes it, now or not at all (`askNow`),
+   * with the question still open: that closes once it is done, and where it was not, says why and
+   * stays to be answered again.
+   */
+  now?: Now
+}
+/** A step that cannot be undone, and taking it: for whom, it is told (`askNow`). */
+export interface Now extends Step {
+  take: (asker: Asker) => Promise<unknown>
+}
+
+/**
+ * Taking a step that cannot be undone from the question asked before it. Until it has gone to It,
+ * which over a poor connection can take seconds, `stop` keeps it from going, as closing the question
+ * does. Once it has gone it can be called back no more, and the question is `held` open until It has
+ * answered or is given up on. `take` answers whether the step was done. `said` is what the question
+ * says of it meanwhile, and why it was not done where it was not.
+ */
+export function useTaking(): { taking: boolean; held: boolean; take: (now: Now) => Promise<boolean>; stop: () => void; said: ReactNode } {
+  const [at, setAt] = useState<'rest' | 'looking' | 'gone' | 'done'>('rest')
+  const [failed, setFailed] = useState('')
+  // An answer within a moment is not preceded by words that come and go with it, as with a stop
+  const [late, setLate] = useState(false)
+  const onItsWay = at === 'looking' || at === 'gone'
+  useEffect(() => {
+    if (!onItsWay) return setLate(false)
+    const timer = setTimeout(() => setLate(true), SENDING_SAID_MS)
+    return () => clearTimeout(timer)
+  }, [onItsWay])
+  const mine = useRef<object | null>(null)
+  // Nothing goes that was still to go as the component went
+  useEffect(
+    () => () => {
+      mine.current = null
+    },
+    [],
+  )
+  const stop = useCallback(() => {
+    mine.current = null
+    setAt('rest')
+    setFailed('')
+  }, [])
+  const take = useCallback(async (now: Now): Promise<boolean> => {
+    if (mine.current) return false
+    const me = {}
+    mine.current = me
+    const wanted = () => mine.current === me
+    setAt('looking')
+    setFailed('')
+    try {
+      await now.take({ wanted, gone: () => wanted() && setAt('gone') })
+      // Drawn before anything that follows the step: once everything is erased this browser lets go of what it keeps, and drawn after that the site would write some of it anew
+      if (wanted()) flushSync(() => setAt('done'))
+      return true
+    } catch (err) {
+      if (wanted()) {
+        mine.current = null
+        setAt('rest')
+        setFailed(notDone(err, now))
+      }
+      // The question went with the step on its way, as the person did to another view: said over the
+      // screen, unless it never went to It
+      else if (!(err instanceof Unanswered) || err.sent) say(notDone(err, now), 'error')
+      return false
+    }
+  }, [])
+  const said = (
+    <>
+      {failed && (
+        <p className="error" role="alert">
+          {failed}
+        </p>
+      )}
+      {late && onItsWay && (
+        <p className="modal-sub step-said" role="status">
+          {at === 'gone' ? 'Asked of It, which has not answered yet. This can no longer be stopped.' : 'Trying to reach It. Cancel still stops this.'}
+        </p>
+      )}
+    </>
+  )
+  return { taking: at !== 'rest', held: at === 'gone' || at === 'done', take, stop, said }
 }
 
 /**
@@ -63,17 +168,20 @@ export interface Asked {
  * everything does, and not in the browser's grey box, which is drawn outside the site's look and
  * names its buttons OK and Cancel. `ask` answers true once the person presses the button named
  * for the step, and false where they cancel, close the dialog or press Escape, or where another
- * question takes its place. The keyboard starts on Cancel, so that Enter pressed on the way does
- * no harm, and goes back where it was once the dialog closes. Draw what is returned beside the
- * rest of the component, which renders nothing while no question is asked:
+ * question takes its place. A step that cannot be undone is given with the question, as `now`, and
+ * true is then answered once it is done. What is answered last lets the question go, as no, where what
+ * it asks about has gone by itself, and leaves one whose step has gone to It. The keyboard starts on Cancel, so that Enter pressed on the
+ * way does no harm, and goes back where it was once the dialog closes. Draw what is returned beside
+ * the rest of the component, which renders nothing while no question is asked:
  *
  *   const [ask, asking] = useAsk()
- *   if (await ask({ title: `Delete “${title}”?`, said: 'It will leave every display.', act: 'Delete', danger: true })) remove()
+ *   if (await ask({ title: 'Turn on Auto-wake?', said: 'You can turn it off under Machines.', act: 'Turn on Auto-wake' })) turnOn()
  *   return <>{…}{asking}</>
  */
-export function useAsk(): [(asked: Asked) => Promise<boolean>, ReactNode] {
+export function useAsk(): [(asked: Asked) => Promise<boolean>, ReactNode, () => void] {
   const [open, setOpen] = useState<(Asked & { answer: (yes: boolean) => void }) | null>(null)
   const pending = useRef<((yes: boolean) => void) | null>(null)
+  const { taking, held, take, stop, said } = useTaking()
   // A question left open as the component goes is answered no, so that nothing waits on it for ever
   useEffect(() => () => pending.current?.(false), [])
   const ask = useCallback(
@@ -83,29 +191,36 @@ export function useAsk(): [(asked: Asked) => Promise<boolean>, ReactNode] {
         const answer = (yes: boolean) => {
           if (pending.current !== answer) return
           pending.current = null
+          stop()
           setOpen(null)
           resolve(yes)
         }
         pending.current = answer
         setOpen({ ...asked, answer })
       }),
-    [],
+    [stop],
   )
+  const letGo = useCallback(() => void (held || pending.current?.(false)), [held])
+  const press = async ({ now, answer }: NonNullable<typeof open>) => {
+    if (!now || (await take(now))) answer(true)
+  }
   const asking = open && (
-    <Dialog title={open.title} onClose={() => open.answer(false)} className="asking">
+    <Dialog title={open.title} onClose={() => open.answer(false)} className="asking" held={held}>
       <p className="modal-lede">{open.said}</p>
+      {said}
       <div className="modal-actions">
-        <button type="button" className={open.danger ? 'danger solid' : 'primary'} onClick={() => open.answer(true)}>
+        {/* None is disabled while the step is taken, which would take the keyboard from it: it is pressed again where the step was not done */}
+        <button type="button" className={open.danger ? 'danger solid' : 'primary'} aria-disabled={taking || undefined} onClick={() => void press(open)}>
           {open.act}
         </button>
         {/* biome-ignore lint/a11y/noAutofocus: the safe choice has the keyboard as the question opens */}
-        <button type="button" autoFocus onClick={() => open.answer(false)}>
+        <button type="button" autoFocus aria-disabled={held || undefined} onClick={() => held || open.answer(false)}>
           Cancel
         </button>
       </div>
     </Dialog>
   )
-  return [ask, asking]
+  return [ask, asking, letGo]
 }
 
 /**

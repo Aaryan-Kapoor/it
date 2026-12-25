@@ -4,12 +4,16 @@
 // is ready finds it. Both are drawn only in the owner's browser, which alone may ask for an update.
 // Where an update stands is worked out here once, for these and for the note on the Machines page.
 import { ALIVE, newer, UPGRADE_MS } from '@it/protocol'
-import { useMutation, useQuery } from 'convex/react'
-import { Component, type ReactNode, useRef, useSyncExternalStore } from 'react'
+import { type ConvexReactClient, useConvex, useQuery } from 'convex/react'
+import { type ReactNode, useRef, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
+import { askNow, notDone, type Step } from './backend'
 import { Glyph } from './glyphs'
-import { api, type Id, navigate, refusal, useNow } from './lib'
+import { api, heardBy, type Id, navigate, useNow } from './lib'
+import { orWaits, say } from './notifications'
+import { Quietly } from './quietly'
 import { STAR_URL } from './star'
+import { theirs } from './theirs'
 import { used, useShown } from './used'
 import { openWhatsNew } from './whatsnew'
 
@@ -44,7 +48,8 @@ const DONE_SAID_MS = 6 * 60 * 60_000
 const DONE_OVER_GRID_MS = 30 * 60_000
 
 /** Whether a machine's connector is there to be asked now. */
-export const isOnline = (m: Updatable, now: number): boolean => !m.off && now - m.lastSeenAt < ALIVE.onlineMs && m.connectorVersion !== null
+export const isOnline = (m: Pick<Updatable, 'off' | 'lastSeenAt' | 'connectorVersion'>, now: number): boolean =>
+  !m.off && heardBy(now) - m.lastSeenAt < ALIVE.onlineMs && m.connectorVersion !== null
 
 /**
  * Where an update of a machine stands and the version it is to, or null where there is nothing to
@@ -171,13 +176,32 @@ export function offerOf(machines: readonly Updatable[], now: number, done = ''):
   return null
 }
 
+/**
+ * Has a machine update to the newest It it knows of, now or not at all: there is no way back from
+ * it here, and as It starts again it stops the agents it runs there, which done later than it was
+ * asked would be others than the person was told of. Pressed again before It has answered, and
+ * wherever, it is the one asking. One that is not answered soon is said to be on its way.
+ */
+export function askUpdate(convex: ConvexReactClient, machine: string): Promise<unknown> {
+  const going = askedFor.get(machine)
+  if (going) return going
+  const asked = orWaits(askNow(convex, api.machines.upgrade, { machineId: machine as Id<'machines'> }), { now: true })
+  askedFor.set(machine, asked)
+  const over = () => void askedFor.delete(machine)
+  asked.then(over, over)
+  return asked
+}
+const askedFor = new Map<string, Promise<unknown>>()
+/** And what is said to have been done, or not. */
+export const updating = (name: string): Step => ({ what: name, was: 'updated' })
+
 /** Where an update stands when there is a button to ask for it. */
 const PRESSED: ReadonlySet<Standing> = new Set(['out', 'failed', 'cut-short', 'not-heard'])
 
 function useOffer(empty = false) {
   const machines = useQuery(api.machines.list, {}) as Updatable[] | undefined
   const now = useNow(15_000)
-  const upgrade = useMutation(api.machines.upgrade)
+  const convex = useConvex()
   const kept = useSyncExternalStore(listen, readLater, () => '')
   const done = useSyncExternalStore(listen, readDone, () => '')
   const refusedNow = useSyncExternalStore(
@@ -200,17 +224,25 @@ function useOffer(empty = false) {
       used('upgrade_pressed')
       refused = ''
       tell()
-      const path = location.pathname
-      upgrade({ machineId: m.id as Id<'machines'> }).catch((err: unknown) => {
-        refused = refusal(err).message
+      askUpdate(convex, m.id).catch((err: unknown) => {
+        const why = notDone(err, updating(m.name))
+        refused = why
         tell()
-        if (path === location.pathname && path !== '/' && path !== '/pages') toBar()
+        // Said in the bar where that is there, once it is drawn, and otherwise over whatever the person is at:
+        // taken to the bar, they lost the view they were in and what they were typing in it
+        setTimeout(() => {
+          if (!document.getElementById(SAID_ID)) say(why, 'error')
+        }, 0)
       })
     },
   }
 }
 
 const SAID_ID = 'it-update'
+/** The bar goes at a press in it, and the keys go to the button that says the same in the top bar, or where there is none to the first there is in the view. */
+function fromBar() {
+  setTimeout(() => (document.querySelector<HTMLElement>('.update-top') ?? document.querySelector<HTMLElement>('main button:not(:disabled)'))?.focus(), 0)
+}
 /** Brings the bar up over Pages, with the keys on it. */
 function toBar() {
   putOff('')
@@ -225,27 +257,31 @@ export function stopWarning(m: Updatable): string {
   return runs ? `Updating now stops ${runs === 1 ? 'an agent' : `${runs} agents`} that It started.` : ''
 }
 
+/** Whether the update is over and this tab still has the site of the version before, which only loading it again changes. */
+const isStale = ({ is, to }: Offer): boolean => is === 'done' && newer(to, version)
+
 /** What the bar says: a few words that stand out, and a sentence after them. */
-function wordsOf({ m, is, to }: Offer): [string, string] {
-  const on = m.runsIt ? '' : ` on ${m.name}`
+function wordsOf(offer: Offer): [string, string] {
+  const { m, is, to } = offer
+  const name = theirs(m.name)
+  const on = m.runsIt ? '' : ` on ${name}`
   switch (is) {
     case 'out':
       return [
-        m.runsIt ? 'A new version of It is out' : `${m.name} can update to It ${to}`,
-        m.runs?.length ? '' : `${m.runsIt ? `${m.connectorVersion} to ${to}` : `It has ${m.connectorVersion}`}. Your pages stay as they are.`,
+        m.runsIt ? 'A new version of It is out' : `${name} can update to It ${to}`,
+        m.runs?.length ? '' : `${m.runsIt ? `${m.connectorVersion} to ${to}` : `That machine has ${m.connectorVersion}`}. Your pages stay as they are.`,
       ]
     case 'working':
     case 'restarting':
-      return [`Updating It${on} to ${to}…`, 'You can leave this page.']
+      return [`Updating It${on} to ${to}…`, 'This goes on by itself.']
     case 'installed':
-      return [`It ${to} is installed${on}`, `Restart It on ${m.name} to finish.`]
+      return [`It ${to} is installed${on}`, `Restart It on ${name} to finish.`]
     case 'done':
-      // A tab that was open through the update still has the site of the version before
-      return [`It is updated to ${to}`, newer(to, version) ? 'Reload this tab to use it.' : '']
+      return [`It is updated to ${to}`, isStale(offer) ? 'Reload this tab to use it.' : '']
     case 'not-heard':
-      return [`It ${to} is installed and has not started`, `Run \`it service logs\` on ${m.name} to see why.`]
+      return [`It ${to} is installed and has not started`, `Run \`it service logs\` on ${name} to see why.`]
     default:
-      return ['The update did not finish', `${m.name} still runs ${m.connectorVersion}. ${(is === 'failed' && m.upgrade?.why) || ''}`.trim()]
+      return ['The update did not finish', `${name} still runs ${m.connectorVersion}. ${(is === 'failed' && m.upgrade?.why) || ''}`.trim()]
   }
 }
 
@@ -261,8 +297,7 @@ function Bar({ empty }: { empty?: boolean }) {
   const pressable = PRESSED.has(is)
   const warning = pressable ? stopWarning(m) : ''
   const detail = [problem || rest, warning].filter(Boolean).join(' ')
-  // This tab still has the site of the version before
-  const stale = is === 'done' && newer(to, version)
+  const stale = isStale(offer)
   const on = isOnline(m, now)
   return (
     <section className="update-bar" id={SAID_ID} ref={bar} tabIndex={-1} aria-label="Update of It" data-is={is} data-more={bad || warning ? '' : undefined}>
@@ -286,7 +321,14 @@ function Bar({ empty }: { empty?: boolean }) {
         )}
       </p>
       {(is === 'out' || (is === 'done' && !stale)) && (
-        <button type="button" className="update-later" onClick={() => putOff(`${to} ${Date.now()}`, is === 'done' ? DONE : LATER)}>
+        <button
+          type="button"
+          className="update-later"
+          onClick={() => {
+            putOff(`${to} ${Date.now()}`, is === 'done' ? DONE : LATER)
+            fromBar()
+          }}
+        >
           {is === 'done' ? 'Done' : 'Later'}
         </button>
       )}
@@ -295,7 +337,7 @@ function Bar({ empty }: { empty?: boolean }) {
           type="button"
           className="update-go"
           disabled={!on}
-          title={on ? undefined : `${m.name} is off`}
+          title={on ? undefined : `${theirs(m.name)} is off`}
           onClick={() => {
             press(m)
             // The button goes as the update begins, and the keys stay on the bar that says so
@@ -334,6 +376,8 @@ function TopButton({ barHere, empty }: { barHere: boolean; empty?: boolean }) {
       type="button"
       className="update-top"
       data-is={working ? 'working' : undefined}
+      // Where the bar is too narrow for the word, the arrow stands for it
+      aria-label={word}
       title={[...wordsOf(offer), PRESSED.has(is) && stopWarning(m)].filter(Boolean).join(' ').replaceAll('`', '')}
       onClick={() => {
         // Straight away where it costs nothing. Where it would stop an agent, and where there is more to say than fits here, the bar says so first
@@ -342,34 +386,24 @@ function TopButton({ barHere, empty }: { barHere: boolean; empty?: boolean }) {
       }}
     >
       {working ? <i className="update-turn" aria-hidden="true" /> : <Glyph name="up" size={14} />}
-      {word}
+      <span className="update-top-word">{word}</span>
     </button>
   )
 }
 
-/**
- * Around the bar and the button: where the backend refuses the machines for a moment, they are left
- * out and asked for again half a minute on, and nothing else on the site is taken down with them.
- * A refusal as from nobody is passed on, to be answered as the site answers it anywhere.
- */
-class Quietly extends Component<{ children: ReactNode }, { error: unknown }> {
-  override state = { error: null as unknown }
-  private timer: ReturnType<typeof setTimeout> | undefined
-  static getDerivedStateFromError(error: unknown) {
-    return { error }
-  }
-  override componentDidCatch() {
-    clearTimeout(this.timer)
-    this.timer = setTimeout(() => this.setState({ error: null }), 30_000)
-  }
-  override componentWillUnmount() {
-    clearTimeout(this.timer)
-  }
-  override render() {
-    if (this.state.error && refusal(this.state.error).code === 'unauthenticated') throw this.state.error
-    return this.state.error ? null : this.props.children
-  }
+/** What asks in the top bar for this tab to be reloaded, left out while the bar over the grid asks for it. */
+function NotInBar({ children }: { children: ReactNode }) {
+  const { offer } = useOffer()
+  return offer && isStale(offer) ? null : children
 }
+export const UnlessBarReloads = ({ barHere, children }: { barHere: boolean; children: ReactNode }) =>
+  barHere ? (
+    <Quietly instead={children}>
+      <NotInBar>{children}</NotInBar>
+    </Quietly>
+  ) : (
+    children
+  )
 
 /** The bar that says a newer It is out, over the grid on Pages. */
 export const UpdateBar = (where: { empty?: boolean }) => (

@@ -6,7 +6,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { closeSync, constants, copyFileSync, fsyncSync, ftruncateSync, linkSync, lstatSync, openSync, rmSync, writeSync } from 'node:fs'
 import path from 'node:path'
 import { UPLOAD, uploadBudgetMs } from '@it/protocol'
-import { api, call, direct, doorRefusal, Problem, throughDoor } from './lib'
+import { api, call, direct, doorRefusal, dropName, Problem, throughDoor } from './lib'
 
 interface Readable {
   url: string
@@ -74,7 +74,7 @@ export async function saveAttached(id: string, number: number, to: string): Prom
   try {
     named(temp, at)
   } finally {
-    rmSync(temp, { force: true })
+    dropName(temp)
   }
   return { file: at, number: file.number, name: file.name, type: file.type, bytes: file.bytes }
 }
