@@ -1,9 +1,9 @@
 // Safari itself, on the It a stack runs (e2e/stack.mjs): the Safari of the Mac this runs on, or
 // the one in an iOS Simulator, each driven through safaridriver, which speaks WebDriver and which
 // Playwright cannot drive. The browser is paired as the owner's with the address `it site`
-// prints, a page is opened, and it is held to rendering in its frame with It's script in it. Its
-// button is then pressed as a person presses it, and the action is to be accepted, and to be one
-// that It holds for the page.
+// prints, a page is opened, and it is held to rendering in its frame with It's script in it, and
+// to being drawn. Its button is then pressed as a person presses it, and the action is to be
+// accepted, and to be one that It holds for the page.
 //
 //   node e2e/safari.mjs [--simulator <udid>] [--driver <address>] [--out <folder>] [--tries <n>] [--within <seconds>]
 //
@@ -118,6 +118,18 @@ async function attempt(n) {
       30_000,
     )
     said('rendered, with It’s script')
+    // A page that is laid out may still not be drawn, and nothing the page can be asked tells the
+    // two apart. So its background is given one colour and then another: the driver's pictures of
+    // the two are the same only where the person would see nothing of the page
+    const inColour = async (colour) => {
+      await run(`document.body.style.background = '${colour}'; return true`)
+      await sleep(700)
+      return driver('GET', s('/screenshot'))
+    }
+    const drawn = (await inColour('rgb(255, 210, 210)')) !== (await inColour('rgb(210, 210, 255)'))
+    await run("document.body.style.background = ''; return true")
+    if (!drawn) throw new Error('nothing of the page is drawn: two pictures of it, taken in two colours, are the same')
+    said('drawn')
     // WebDriver's own click, as a person's click on a Mac, and on iOS as a tap. On the simulator
     // it has more often than not arrived as a long press, which selects the button's text and is
     // no click, and so has a short tap with a finger made through WebDriver's actions. So on the
