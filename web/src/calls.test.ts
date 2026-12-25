@@ -98,9 +98,11 @@ let root: Root
 let host: HTMLElement
 const turn = () => new Promise<void>((r) => setTimeout(r, 1))
 const after = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)))
+/** The time as it is, also while a test moves the clock. By turns it was twenty seconds on one system and under two on another. */
+const clock = performance.now.bind(performance)
 async function arrived(what: () => boolean): Promise<void> {
-  for (let turns = 0; !what(); turns++) {
-    if (turns > 1500) throw new Error('what the test waited for did not arrive')
+  for (const end = clock() + 20_000; !what(); ) {
+    if (clock() > end) throw new Error('what the test waited for did not arrive')
     await act(turn)
   }
 }

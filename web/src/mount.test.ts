@@ -118,9 +118,11 @@ async function renderHeld() {
 const realTimeout = setTimeout
 const turn = () => new Promise<void>((r) => realTimeout(r, 1))
 /** Waits, in turns of the machine's own, for something that is on its way and takes no time by the clock. */
+/** The time as it is, also while a test moves the clock. */
+const clock = performance.now.bind(performance)
 async function arrived(what: () => boolean): Promise<void> {
-  for (let turns = 0; !what(); turns++) {
-    if (turns > 2000) throw new Error('what the test waited for did not arrive')
+  for (const end = clock() + 20_000; !what(); ) {
+    if (clock() > end) throw new Error('what the test waited for did not arrive')
     await act(turn)
   }
 }
