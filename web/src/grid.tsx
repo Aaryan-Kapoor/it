@@ -381,7 +381,8 @@ export function PagesGrid({
   useEffect(() => {
     if (tray === null) return
     const onEscape = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      // One that has closed something over the card, as the composer opened with the slash, closes nothing more
+      if (e.key !== 'Escape' || e.defaultPrevented) return
       setTray(null)
       document.querySelector<HTMLElement>('.page-card.is-menu-open .card-more')?.focus()
     }

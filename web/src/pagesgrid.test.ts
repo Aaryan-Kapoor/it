@@ -581,6 +581,24 @@ describe('a card’s tray', () => {
     expect(document.activeElement).toBe(button)
   })
 
+  test('Escape closes the composer or the window of calls that was opened over it, and leaves it for the next', async () => {
+    data['attention:open'] = [{ ...CALL, framed: false, name: 'Pull request 557', page: null, workspace: PR.key }]
+    await draw()
+    await click(more('Outage note to customers'))
+    const open = () => item('Outage note to customers').classList.contains('is-menu-open')
+    expect(open()).toBe(true)
+    await key(action('Outage note to customers', 'Copy link'), '/')
+    expect(box()).not.toBeNull()
+    await key(box()!, 'Escape')
+    expect([box(), open()]).toEqual([null, true])
+    await click(host.querySelector('.pl-need')!)
+    expect(host.querySelector('.cw')).not.toBeNull()
+    await key(host.querySelector('.cw')!, 'Escape')
+    expect([host.querySelector('.cw'), open()]).toEqual([null, true])
+    await key(document.body, 'Escape')
+    expect(open()).toBe(false)
+  })
+
   test('pins and unpins a page and a workspace, each as the backend takes it, and opens nothing', async () => {
     await draw()
     await click(action('Outage note to customers', 'Pin'))
