@@ -1291,12 +1291,12 @@ describe('the screen it is shown on', () => {
 })
 
 describe('what is remembered', () => {
-  test('a screen that was locked since, and a model that its machine offers no more, are said to be passed over, and the start goes without them', async () => {
+  test('a screen that was locked since, and a model that its machine does not offer, are said to be passed over, and the start goes without them', async () => {
     const said = () => host.querySelector('.cp-said')?.textContent ?? null
     localStorage.setItem('it.start.choices', JSON.stringify({ model: { 'claude-code': 'opus-4' } }))
     await shown()
     await open()
-    expect(said()).toBe('opus-4 is not offered on studio any more, so Claude Code’s default is used instead.')
+    expect(said()).toBe('opus-4 is not offered on studio, so Claude Code’s default is used instead.')
     await click(control('show'))
     await click(row('TV'))
     await click(control('model'))
@@ -1312,6 +1312,17 @@ describe('what is remembered', () => {
     await settle()
     expect(starts()[0]!.args).not.toHaveProperty('showOn')
     expect(starts()[0]!.args).toMatchObject({ model: 'opus' })
+  })
+
+  test('a model chosen on one machine is not said to have been offered on another that never had it', async () => {
+    const said = () => host.querySelector('.cp-said')?.textContent ?? null
+    localStorage.setItem('it.start.choices', JSON.stringify({ model: { 'claude-code': 'sonnet' } }))
+    await shown([machine, { ...laptop, startModels: { 'claude-code': { models: [machine.startModels['claude-code'].models[0]], efforts: [] } } }])
+    await open()
+    expect(said()).toBeNull()
+    await click(control('machine'))
+    await click(row('laptop'))
+    expect(said()).toBe('sonnet is not offered on laptop, so Claude Code’s default is used instead.')
   })
 
   test('every choice but the screen is there in a composer drawn afresh', async () => {

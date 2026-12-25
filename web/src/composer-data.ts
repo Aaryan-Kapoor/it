@@ -140,9 +140,9 @@ export function startsInstead(kept: AppChoice, app: AppChoice, machine: string):
   return `${appChoiceName(kept.harness, kept.via)} ${why} on ${machine}, so ${appChoiceName(app.harness, app.via)} starts instead.`
 }
 
-/** The same of a model chosen last for an app that its machine offers no more, by its own name, since what it was called there has gone with it. */
+/** The same of a model chosen last for an app, on this machine or another, that this one does not offer: by its own name, since what it was called is said only where it is offered. */
 export const defaultInstead = (model: string, harness: string, machine: string): string =>
-  `${model} is not offered on ${machine} any more, so ${defaultName(harness)} is used instead.`
+  `${model} is not offered on ${machine}, so ${defaultName(harness)} is used instead.`
 
 /** And of a screen chosen for a start that cannot show a page now: its name, where it is still one of the person's, and why. */
 export const shownHereInstead = (screen: ScreenChoice | undefined): string =>
