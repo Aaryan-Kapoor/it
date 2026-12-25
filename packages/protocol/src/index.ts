@@ -2312,13 +2312,16 @@ export type PageToSite =
   /** The answer to `it:arrive`: what was carried over has been put back, and the document is as it is to be seen. */
   | { type: 'it:settled'; requestId: string }
 
+/** Whether this is a browser of Apple's systems, where shortcuts are made with ⌘ and not with Ctrl. */
+export const isApple = (): boolean => /Mac|iPhone|iPad/.test((globalThis as { navigator?: { platform?: string } }).navigator?.platform ?? '')
 /**
  * Whether a key is the one that opens It's finder: K with Ctrl, or with ⌘ on a Mac, and nothing
- * else held. On a keyboard laid out for letters other than Latin ones, such as Russian or Greek,
+ * else held. In a Mac's fields Ctrl K is the system's own, and deletes to the end of the line: it
+ * is left to them. On a keyboard laid out for letters other than Latin ones, such as Russian or Greek,
  * the key says the letter of that layout, and is known by where it is: the key where K is.
  */
 export const isFindKey = (e: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }): boolean =>
-  (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === 'k' || (e.code === 'KeyK' && !/^[a-z]$/i.test(e.key)))
+  (e.metaKey || (e.ctrlKey && !isApple())) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === 'k' || (e.code === 'KeyK' && !/^[a-z]$/i.test(e.key)))
 
 /** The keys a site that shows calls one after another goes by: the arrows from one call to the next, and Escape to close. */
 export const CALL_KEYS = ['Escape', 'ArrowLeft', 'ArrowRight'] as const

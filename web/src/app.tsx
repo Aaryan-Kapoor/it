@@ -1,6 +1,6 @@
 // The site: pairing, this display's registration, and the frame around everything else.
 
-import { isFindKey, isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
+import { isApple, isFindKey, isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
 import { useConvex, useConvexAuth, useMutation, useQuery } from 'convex/react'
 import { Activity, Component, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
@@ -23,6 +23,7 @@ import {
   connectionIs,
   displayKey,
   doneLeaving,
+  FIND_KEY,
   forgetDisplayKey,
   hasSignOutToken,
   type Id,
@@ -176,9 +177,6 @@ function Connecting({ stuck }: { stuck: boolean }) {
   }, [stuck])
   return <Splash note="Connecting…" waits />
 }
-
-/** The keys that open the finder, as they are named on this system's keyboard */
-const FIND_KEYS = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘K' : 'Ctrl K'
 
 /** How long a wait for It is shown as the mark alone before the person is told what is waited for. */
 const QUIET_MS = 8000
@@ -1448,16 +1446,16 @@ function TopBar({
             value={search.query}
             onChange={(e) => search.onQuery(e.target.value)}
           />
-          {/* The keys as this system has them: Command on a Mac, Control elsewhere, and either opens it */}
+          {/* The keys as this system has them: Command on a Mac, whose fields have Control K for something of their own, and Control elsewhere */}
           <button
             type="button"
             className="grid-kbd"
-            title={`${FIND_PAGE} (${FIND_KEYS})`}
-            aria-label={`${FIND_PAGE} (${FIND_KEYS})`}
-            aria-keyshortcuts="Meta+K Control+K"
+            title={`${FIND_PAGE} (${FIND_KEY})`}
+            aria-label={`${FIND_PAGE} (${FIND_KEY})`}
+            aria-keyshortcuts={isApple() ? 'Meta+K' : 'Control+K'}
             onClick={search.onFind}
           >
-            {FIND_KEYS}
+            {FIND_KEY}
           </button>
         </span>
       )}

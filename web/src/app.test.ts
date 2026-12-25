@@ -1557,6 +1557,26 @@ describe('the owner, where It has workspaces', () => {
     expect(location.pathname).toBe('/p/plan')
   })
 
+  test('on a Mac ⌘K alone opens the finder, and Control K is left to the field it is pressed in, which deletes to the end of the line with it', async () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    expect([field().parentElement!.querySelector('.grid-kbd')!.textContent, host.querySelector('.grid-kbd')!.getAttribute('aria-keyshortcuts')]).toEqual([
+      '⌘K',
+      'Meta+K',
+    ])
+    const pressed = async (how: KeyboardEventInit) => {
+      const e = new KeyboardEvent('keydown', { key: 'k', bubbles: true, cancelable: true, ...how })
+      await act(async () => {
+        field().dispatchEvent(e)
+        await tick()
+      })
+      return [e.defaultPrevented, host.querySelector('.finder-overlay') !== null]
+    }
+    expect(await pressed({ ctrlKey: true })).toEqual([false, false])
+    expect(await pressed({ metaKey: true })).toEqual([true, true])
+  })
+
   test('Ctrl K opens the finder on a keyboard laid out for other letters than Latin ones, by the key where K is, and the browser does not take it', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/')

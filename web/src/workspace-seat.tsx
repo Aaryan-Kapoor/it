@@ -4,7 +4,7 @@
 // the bar over the page (workspace.tsx), whose menu is here too. What is typed in the seat is sent by
 // the site, never by the page.
 
-import { LIMITS, TAKES } from '@it/protocol'
+import { isApple, LIMITS, TAKES } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type CSSProperties, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Aloud } from './aloud'
@@ -194,7 +194,7 @@ export const STOP_KEY = FIND_KEY.startsWith('⌘') ? '⌘.' : 'Ctrl .'
 export const stopTitle = (quiet: boolean): string => (quiet ? 'Stop when its machine is back' : `Stop (${STOP_KEY})`)
 
 /** Opens the finder over what is shown, as ⌘K does anywhere on the site. */
-export const openSearch = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: !/Mac|iP/.test(navigator.platform) }))
+export const openSearch = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: isApple(), ctrlKey: !isApple() }))
 
 /** The app's mark with the state's dot on its corner. */
 export function Who({ w, tone, size = 16 }: { w: Pick<Workspace, 'harness' | 'via'>; tone: Tone; size?: number }) {
