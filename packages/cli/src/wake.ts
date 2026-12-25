@@ -387,8 +387,8 @@ export interface Carrying {
  *   `user` (`CODEX_NOT_REVIEWED`), so that a reviewer the person chose in their own settings
  *   does not approve anything either. Given on the command line, these win over the person's own.
  * - Pi, OpenCode and Hermes are run as they are in a window, with whatever their own settings
- *   allow there. Nothing can ask the person for more, since they are not there. A conversation
- *   that Hermes's gateway holds also keeps the approvals the person gave it, YOLO among them.
+ *   allow there. Nothing can ask the person for more, since they are not there. A Hermes
+ *   conversation begun with `--yolo` is still in YOLO when it is reopened.
  */
 export function carrying(
   harness: string,
