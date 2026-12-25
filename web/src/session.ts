@@ -622,7 +622,7 @@ export async function pair(typed: string, tries = 1): Promise<boolean> {
     return false
   }
   // Whatever else came of it, a code that was held is held no more: it is spent, or was refused
-  if (held !== null && code === held) screensCode = true
+  if (code === held && state.code === 'screen') screensCode = true
   held = null
   if (outcome !== 'paired') {
     set({ ...state, code: outcome, wait: null })

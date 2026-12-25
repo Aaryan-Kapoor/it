@@ -1116,6 +1116,20 @@ describe('pairing with a code', () => {
     expect(d.asked.length).toBe(asked)
   })
 
+  test('the person’s own code that was used up without pairing this browser does not make it one that was a screen', async () => {
+    vi.useFakeTimers()
+    history.replaceState(null, '', `/pair#${CODE}`)
+    let tries = 0
+    // It took the code, the answer was lost on the way, and put again the code is refused as used
+    door((a) => (a.path === '/session/code' ? isFor('owner') : a.path !== '/session/redeem' ? refused : ++tries === 1 ? new Error('no connection') : refused))
+    const session = await load()
+    const beginning = session.begin()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await beginning
+    expect(session.current()).toMatchObject({ paired: false, code: 'refused' })
+    expect(session.wasScreen()).toBe(false)
+  })
+
   test('a screen’s code that It could answer for only once this browser was found to be the owner’s is left unused, and that is said', async () => {
     vi.useFakeTimers()
     history.replaceState(null, '', `/pair#${CODE}`)

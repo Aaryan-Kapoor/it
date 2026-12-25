@@ -842,7 +842,7 @@ export const OPEN_WITHOUT_ADDON =
   'its conversation is open without It’s add-on, as when it was open before It was installed, so It did not start a second copy of it: type /reload-plugins in it, or open it again if you closed it, and what you did reaches it'
 /**
  * The same of a Pi conversation, whose add-on Pi loads with `/reload`. Shown after "Couldn't
- * wake Pi:", well within the 300 characters the backend keeps.
+ * reopen Pi:", well within the 300 characters the backend keeps.
  */
 export const PI_OPEN_WITHOUT_ADDON =
   'its conversation is open without It’s add-on, as when it was open before It was installed, so It did not start a second copy of it: type /reload in it, or open it again if you closed it, and what you did reaches it'
