@@ -7,6 +7,7 @@ import { ConvexError } from 'convex/values'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { appChoiceName, appName } from './appmark'
 import { admit, endingOf, kindOf } from './attach'
+import { connectionIs } from './lib'
 import { messageWorkspace, outboxBelongsTo, pendingMessages, workspaceOutbox } from './outbox'
 import { fillComposer, isStartFill, takeStartFill } from './startfill'
 import {
@@ -482,6 +483,19 @@ describe('the seat', () => {
     })
     expect(seatLine(ws(), 'cut', NOW)).toEqual({ kind: 'cut', text: 'Cut off when It stopped', after: 'type to carry on' })
     expect(seatLine(ws({ said: { text: 'Done', at: NOW - 240_000 } }), 'idle', NOW)).toEqual({ kind: 'idle', text: 'Done', after: '4 min ago' })
+  })
+
+  test('while It is away, the age of the agent’s last words goes on, and its machine is as it was last heard', () => {
+    const LOST = NOW - 3_600_000
+    connectionIs(false, LOST)
+    try {
+      expect(seatLine(ws({ said: { text: 'Done', at: LOST - 900_000 } }), 'idle', NOW).after).toBe('1 h ago')
+      expect(seatLine(ws({ machineSeenAt: LOST - 1000 }), 'waiting', NOW).text).toBe('Waiting for studio to start Claude Code')
+      // Off already when It was last heard from, it is so still
+      expect(seatLine(ws({ machineSeenAt: LOST - ALIVE.onlineMs }), 'waiting', NOW).text).toBe('Waiting for studio to come online')
+    } finally {
+      connectionIs(true, LOST + 60_000)
+    }
   })
 
   test('a turn that ended on its page without a call is said quietly, in the agent’s last words, and not as waiting for the person', () => {

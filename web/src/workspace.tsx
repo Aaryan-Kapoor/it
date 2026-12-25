@@ -264,7 +264,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const placement = { placed: seat.placed, style: seat.placed ? seat.style : {} }
   // The seat drawn otherwise (opened or closed, with a call or without, in another state)
   // settles again, shielded, before it takes a press: a press aimed at what was there lands nowhere
-  const seatLook = w && status ? `${seatOpen}|${seatLine(w, status, heard).kind}|${w.call?.id ?? ''}` : ''
+  const seatLook = w && status ? `${seatOpen}|${seatLine(w, status, now).kind}|${w.call?.id ?? ''}` : ''
   const { spot } = seat
   useLayoutEffect(() => {
     if (seatLook) spot.unsettle()
@@ -454,7 +454,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   // While It cannot be reached nothing here is new, which the bar says, and no clock runs on
   const since = unreachable ? null : clockSince(w, statusNow)
   const clock = seatClock(since, now)
-  const line = seatLine(w, statusNow, heard, failure)
+  const line = seatLine(w, statusNow, now, failure)
   // Said first, where nothing cuts it short. Where its machine is not answering, that is said after it
   const lineSaid = !stopSending
     ? startSending && line.kind === 'failed'

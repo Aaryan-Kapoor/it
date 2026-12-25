@@ -809,9 +809,11 @@ export const beforeKept = (line: SeatLine): boolean => line.waits === true || BE
  * The collapsed seat's look and line. A call its agent made comes first, in its sentence; then a
  * failure, in its own words; then the agent at work, with its line, or that it is being stopped,
  * whatever it said last; then what It cannot know of it, as the page's bar would say it; then the agent's last words, quietly, as a turn that ended
- * without a call is said everywhere.
+ * without a call is said everywhere. How long ago those words were said goes by the time itself, `now`,
+ * as everywhere else, and only whether its machine is there by what was last heard (`heardBy`).
  */
 export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, failure: WorkspaceFailure | null = w.failure): SeatLine {
+  const heard = heardBy(now)
   const app = appName(w.harness)
   const machine = w.machine.name && theirs(w.machine.name)
   if (w.call) return { kind: 'call', text: w.call.sentence }
@@ -819,14 +821,14 @@ export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, fai
     const words = failureOf(w, failure)
     return { kind: 'failed', text: `${app} ${words.state}`, after: words.short || undefined }
   }
-  if (heldBy(w.facts, status, now) === 'stopping') return { kind: 'stopping', text: 'Stopping' }
+  if (heldBy(w.facts, status, heard) === 'stopping') return { kind: 'stopping', text: 'Stopping' }
   if (status === 'working' || status === 'starting' || status === 'waiting') {
     const doing = doingNow(w)
     if (doing) return { kind: 'working', text: doing.text }
     if (status === 'waiting')
       return {
         kind: 'working',
-        text: !machineOnline(w, now)
+        text: !machineOnline(w, heard)
           ? `Waiting for ${machine ?? 'its machine'} to come online`
           : queued(w.facts)
             ? `Waiting for one of ${machine ?? 'its machine'}’s other starts to end`
