@@ -4,6 +4,7 @@
 // five that a person runs to look after It (`it setup`, `it status`, `it site`, `it network`
 // and `it service status`) print a few plain sentences where standard output is a terminal, and
 // the same JSON as ever where it is not, or when `--json` is given.
+import { spawnSync } from 'node:child_process'
 import {
   appendFileSync,
   chmodSync,
@@ -81,7 +82,6 @@ import {
   tooOldToReload,
 } from './arrives'
 import { openPairing } from './browser'
-import { runSync } from './child'
 import { CODEX_SAVE_ESCALATE } from './codex-settings'
 import { choices, conversationIds, local, type Route, refusedFor, T3_THREAD_CLAIM } from './connector'
 import { deletePage, deletionStatus } from './delete'
@@ -1772,7 +1772,7 @@ async function pathLine(): Promise<string | undefined> {
 function inPowerShell(script: string): { said: string } | { why: string } {
   const began = Date.now()
   try {
-    const ran = runSync(
+    const ran = spawnSync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(`${service.PS_QUIET}\n${script}`, 'utf16le').toString('base64')],
       {

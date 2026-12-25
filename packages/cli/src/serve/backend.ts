@@ -32,7 +32,6 @@ import path from 'node:path'
 import { STORAGE } from '@it/protocol'
 import { ConvexHttpClient } from 'convex/browser'
 import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate'
-import { runSync, unlessCutShort } from '../child'
 import { backendEnded, step } from '../failing'
 import { FUNCTIONS_HASH, functions } from '../functions.generated'
 import { ask, backendAt, direct, inHome, Problem, plainWord, psQuote, readJson, tookSaid, VERSION } from '../lib'
@@ -413,7 +412,7 @@ export function startOf(pid: number): string | null | undefined {
       `$c = $null; try { $c = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' -ErrorAction Stop } catch { 'unknown'; exit 0 }`,
       `if (-not $c) { 'none' } elseif ($c.CreationDate) { $c.CreationDate.ToFileTimeUtc() } else { 'unknown' }`,
     ].join('\n')
-    const ran = runSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+    const ran = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
       encoding: 'utf8',
       windowsHide: true,
       timeout: 30_000,
@@ -424,7 +423,7 @@ export function startOf(pid: number): string | null | undefined {
   } else {
     for (const ps of ['/bin/ps', 'ps']) {
       // Asked for in one language and one time zone, so that it is told in the same words whenever it is asked
-      const ran = runSync(ps, ['-o', 'stat=', '-o', 'lstart=', '-p', String(pid)], {
+      const ran = spawnSync(ps, ['-o', 'stat=', '-o', 'lstart=', '-p', String(pid)], {
         encoding: 'utf8',
         env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
         timeout: 30_000,
@@ -853,10 +852,7 @@ function notListed(ran: SpawnSyncReturns<string>): string {
  * `notListed`) and how many tries of this list there were. Nothing PowerShell printed is said,
  * here or in the log.
  *
- * A child that the runtime ended before its limit is run again, as `runSync` runs it (see
- * `child.ts`): always at the first asking, as every child with a limit is, and at a later one
- * only where a second run of the whole limit still fits in what is left. `run`, `clock` and
- * `pause` are what a test stands in for.
+ * `run`, `clock` and `pause` are what a test stands in for.
  */
 export function listedByWindows(
   script: string,
@@ -871,12 +867,7 @@ export function listedByWindows(
     // left, in whole milliseconds, which is all a child's limit may be given in
     const limit = tries === 1 ? LIST_EACH_MS : Math.min(LIST_EACH_MS, Math.floor(LIST_MS - budget.lost))
     const began = clock()
-    const ran = unlessCutShort(
-      () => run(limit),
-      limit,
-      () => tries === 1 || LIST_MS - budget.lost - (clock() - began) >= limit,
-      clock,
-    )
+    const ran = run(limit)
     if (!ran.error && ran.status === 0) {
       const rows = String(ran.stdout)
         .split(/\r?\n/)
@@ -1155,7 +1146,7 @@ export function programsHere(
       if (!hidden) return here
     } else {
       for (const ps of ['/bin/ps', 'ps']) {
-        const ran = runSync(ps, ['-axww', '-o', 'pid=', '-o', 'uid=', '-o', 'stat=', '-o', 'command='], {
+        const ran = spawnSync(ps, ['-axww', '-o', 'pid=', '-o', 'uid=', '-o', 'stat=', '-o', 'command='], {
           encoding: 'utf8',
           env: { ...process.env, LC_ALL: LISTED_IN },
           timeout: 30_000,
@@ -1237,7 +1228,7 @@ function runsProgram(pid: number): boolean {
   if (process.platform === 'win32') {
     const coded = (what: string) => `[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]${what}))`
     const script = `$p = Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}"; if ($p) { 'is {0} {1}' -f ${coded('$p.Name')}, ${coded('$p.ExecutablePath')} } else { 'none' }`
-    const ran = runSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+    const ran = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
       encoding: 'utf8',
       windowsHide: true,
       timeout: 30_000,
@@ -1247,7 +1238,7 @@ function runsProgram(pid: number): boolean {
     return told(plain(file)) || (!file && told(plain(name)))
   }
   for (const ps of ['/bin/ps', 'ps']) {
-    const ran = runSync(ps, ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8', env: { ...process.env, LC_ALL: LISTED_IN }, timeout: 30_000 })
+    const ran = spawnSync(ps, ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8', env: { ...process.env, LC_ALL: LISTED_IN }, timeout: 30_000 })
     if (ran.error) continue
     return ran.status === 0 && told(ran.stdout.trim())
   }
@@ -2087,19 +2078,16 @@ function interrupt(pid: number): Unasked | undefined {
     'Start-Sleep -Milliseconds 500',
     'exit 0',
   ].join('\n')
-  // A helper whose limit ended it before its time is not run again. It may have raised the
-  // event already, and the program may have stopped on it since and its number gone to another
-  // program, whose console a second helper would then reach; and nothing it printed can be
-  // counted on to say how far it got, since what a child printed is not always all read once it
-  // is ended. So it is taken for a helper that failed and may have asked: the program is given
+  // A helper whose limit ended it is not run again. It may have raised the event already, and
+  // the program may have stopped on it since and its number gone to another program, whose
+  // console a second helper would then reach; and nothing it printed can be counted on to say
+  // how far it got, since what a child printed is not always all read once it is ended. So it is taken for a helper that failed and may have asked: the program is given
   // its while to go, and is then ended (see `halt`).
   const began = performance.now()
-  const ran = runSync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
-    { windowsHide: true, timeout: HELPER_MS },
-    () => false,
-  )
+  const ran = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+    windowsHide: true,
+    timeout: HELPER_MS,
+  })
   return helped(ran, performance.now() - began, HELPER_MS)
 }
 
