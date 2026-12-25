@@ -172,6 +172,13 @@ jobs:
             console.log(`${r.numPassedTests} passed, ${r.numFailedTests} failed, ${r.numPendingTests + r.numTodoTests} skipped`)
             if (r.numPendingTests + r.numTodoTests > 0) { console.log("A test that asks the real Codex was skipped"); process.exit(1) }
           ' "$RUNNER_TEMP/codex-tests.json"
+      # A Codex published since the last green run may be the reason, so a red run of the newest says
+      # on its first page which Codex it was and when it was published
+      - name: Say which Codex this was
+        if: ${{ failure() && matrix.which == 'newest' && env.CODEX_VERSION != '' }}
+        run: |
+          published=$(npm view @openai/codex time --json | node -p 'JSON.parse(require("fs").readFileSync(0, "utf8"))[process.env.CODEX_VERSION] ?? ""' || true)
+          echo "::notice title=Codex $CODEX_VERSION::Published ${published:-at a time npm did not say}"
       - name: Keep what the run wrote down
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
