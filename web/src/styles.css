@@ -1431,7 +1431,8 @@ div.switch {
   overflow-x: auto;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
-  /* Its last name fades out where there are more past it */
+  /* Its last name fades out where there are more past it: at its end, what fades is this room and no name */
+  padding-right: 20px;
   mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
 }
 /* The agent apps to filter by: plain words, the chosen one lightly filled and outlined, lighter than the sections over the site */

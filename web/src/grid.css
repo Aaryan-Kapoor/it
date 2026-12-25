@@ -102,8 +102,10 @@
     inset 0 0 0 4px color-mix(in oklab, var(--bg) 70%, transparent);
 }
 
-/* A workspace's agent's latest words, where it has no picture yet: the oldest go out of sight at the top first */
+/* A workspace's agent's latest words, where it has no picture yet: the oldest go out of sight at the
+   top first, fading, so that no line is cut through its letters */
 .card-words {
+  mask-image: linear-gradient(to bottom, transparent, #000 18px);
   position: absolute;
   inset: 34px 0 0;
   display: flex;
