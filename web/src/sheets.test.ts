@@ -110,6 +110,23 @@ describe('the site’s stylesheets', () => {
     expect(box.map((r) => /top: auto;\s*bottom: calc\(12px/.test(r.rule))).toEqual([true, false])
   })
 
+  test('the box over a page ends in the window, over a keyboard too: what was said gives up its room, whole while there is room, and never the box or Send', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    /** All that the sheet says of just that selector. */
+    const rule = (selector: string) =>
+      [...shared.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+        .filter((m) => m[1]!.trim() === selector)
+        .map((m) => m[2]!)
+        .join('\n')
+    expect(rule('.page-talk--open')).toMatch(/max-height: calc\(100dvh - var\(--bar-h[^;]*var\(--kb, 0px\)\)/)
+    expect(rule('.page-talk-thread')).toMatch(/flex: 0 1 auto;[^}]*min-height: 0;/)
+    for (const kept of ['.page-talk-head', '.page-talk-form']) expect(rule(kept)).toContain('flex: none')
+    expect(rule('.page-talk-thread .page-talk-said .page-talk-text')).toContain('max-height: none')
+    // The small card is cut through a line where it holds more: a whole number of its lines looked like all there was
+    const lines = /max-height: min\(([\d.]+)em/.exec(rule('.page-talk-said .page-talk-text'))![1]
+    expect((Number(lines) / 1.5) % 1).toBeGreaterThan(0.2)
+  })
+
   test('what a page’s bar says of an error or of clicks refused has a row of its own, and moves none of the bar’s buttons', () => {
     const shared = sheets.find((s) => s.file === 'styles.css')!.text
     expect(/\n\.page-nav > \.status \{([^}]*)\}/.exec(shared)![1]).toContain('flex-basis: 100%')

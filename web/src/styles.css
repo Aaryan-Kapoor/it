@@ -2778,13 +2778,17 @@ input.card-title::selection {
   background: color-mix(in oklab, var(--fg) 88%, var(--bg));
 }
 
-/* Opened: who the agent is, what it said and what was sent to it, and the box to type in */
+/* Opened: who the agent is, what it said and what was sent to it, and the box to type in. It ends in
+   the window, and over a keyboard that lies over it, however low that is: what was said gives up its
+   room first, so that the box and Send are in view */
 .page-talk--open {
   display: flex;
   flex-direction: column;
+  max-height: calc(100dvh - var(--bar-h, var(--nav-h)) - 14px - var(--kb, 0px));
   overflow: hidden;
 }
 .page-talk-head {
+  flex: none;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -2822,9 +2826,11 @@ input.card-title::selection {
   font-weight: 600;
 }
 .page-talk-thread {
+  flex: 0 1 auto;
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-height: 0;
   max-height: 42vh;
   overflow-y: auto;
   padding: 12px;
@@ -2890,6 +2896,7 @@ input.card-title::selection {
   color: var(--fg-muted);
 }
 .page-talk-form {
+  flex: none;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
@@ -2897,13 +2904,13 @@ input.card-title::selection {
   padding: 8px;
   border-top: 1px solid var(--line-soft);
 }
-/* As tall as what is typed in it, up to a few lines */
+/* As tall as what is typed in it, up to a few lines, and in a low window up to what the head leaves */
 .page-talk-box {
   flex: 1;
   min-width: 0;
   height: 40px;
   min-height: 40px;
-  max-height: calc(5 * 1.4em + 20px);
+  max-height: min(calc(5 * 1.4em + 20px), calc(100dvh - var(--bar-h, var(--nav-h)) - 114px - var(--kb, 0px)));
   padding: 9px 12px;
   font: inherit;
   font-size: var(--t-body);
