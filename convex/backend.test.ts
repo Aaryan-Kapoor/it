@@ -5318,6 +5318,7 @@ describe('displays and machines', () => {
         'attention.putAway',
         'displays.screens',
         'displays.showOn',
+        'workspaces.stop.expected',
         'workspaces.archived',
         'workspaces.prompt',
         'workspaces.showOn',

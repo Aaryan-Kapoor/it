@@ -757,6 +757,10 @@ export const showOn = mutation({
   },
 })
 
+/** Which run this is among all there are of any conversation, as the site is told it and names it in a stop. */
+const runIdentity = (machineId: Id<'machines'>, r: { harness: string; sessionId: string; run?: string; since: number }): string =>
+  JSON.stringify([machineId, r.harness, r.sessionId, r.run ?? r.since])
+
 /** One workspace in full: its messages, the pages of its conversation, the one it shows, and how its agent stands. Archived ones too. */
 export const get = query({
   args: { key: v.string() },
@@ -818,9 +822,7 @@ export const get = query({
       }),
       pages: pages.map((a) => ({ slug: a.slug, title: a.title, version: a.currentVersion!, updatedAt: a.updatedAt })),
       turn: ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }) : null,
-      run: run
-        ? { since: run.since, stopping: run.stop === true, identity: JSON.stringify([ws.machineId, run.harness, run.sessionId, run.run ?? run.since]) }
-        : null,
+      run: run ? { since: run.since, stopping: run.stop === true, identity: runIdentity(ws.machineId, run) } : null,
       // Where what was sent to the workspace has got to, newest first, in the shape `actions.forArtifact` gives for a page
       actions: actions.map((x) => ({
         id: x._id,
@@ -914,10 +916,21 @@ export const message = mutation({
  * among its machine's stops (`machines.me`), under its conversation or, until It knows that, under
  * the workspace's id, and its machine's connector puts it to the thread as T3 Code's own Stop.
  * What is typed afterwards sets it going again. Answers whether there was anything to stop.
+ *
+ * `expectedRun` and `expectedTurn` say what was at work as Stop was pressed, by the run's name and
+ * by when the turn began, each nothing where there was none. A stop pressed while It cannot be
+ * reached comes once it can, and what has begun since is none of what the person stopped: it goes
+ * on, and the answer is that there was nothing to stop, as of Stop above a page. The start's own
+ * work is what every stop was pressed after, whatever had been said of it by then.
  */
 export const stop = mutation({
-  args: { key: v.string(), expectedSession: v.optional(v.string()) },
-  handler: async (ctx, { key, expectedSession }) => {
+  args: {
+    key: v.string(),
+    expectedRun: v.optional(v.union(v.string(), v.null())),
+    expectedTurn: v.optional(v.union(v.number(), v.null())),
+    expectedSession: v.optional(v.string()),
+  },
+  handler: async (ctx, { key, expectedRun, expectedTurn, expectedSession }) => {
     const { user } = await requireOwner(ctx, expectedSession)
     const ws = await ownWorkspace(ctx, user._id, key)
     await rateLimit(ctx, 'workspaceEdit', user._id)
@@ -928,13 +941,21 @@ export const stop = mutation({
     const turn = ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }) : null
     const start = ws.start ? await ctx.db.get(ws.start) : null
     const begun = !start || start.delivery === 'handed_off'
+    const lastHeard = (await nowOf(ctx, ws._id))?.heardAt ?? 0
+    if (begun && expectedRun !== undefined) {
+      const turning = turn !== null && turn.endedAt === null
+      // The run its start began, and of a thread of T3 Code, whose runs It does not hold, whatever came of the start before the person sent more
+      const ofStart = run ? ws.run !== undefined && ws.run.name === run.run : ws.via === 't3' && lastHeard <= (start?.createdAt ?? 0)
+      const seen = run ? runIdentity(ws.machineId, run) === expectedRun : turning ? turn.since === expectedTurn : expectedRun === null && expectedTurn == null
+      // Nothing is known to run in a thread of T3 Code where no turn is: a stop is put to it all the same
+      if (!ofStart && !seen && (run || turning || ws.via !== 't3')) return { stopping: false }
+    }
     // A thread of T3 Code is no run of It's, and It cannot tell whether it is at work: once T3 Code
     // has launched it, a stop is always put to it, through the stops its machine is told of
     const inThread = ws.via === 't3' && begun && ws.ended !== undefined && ws.ended.outcome !== 'failed'
     if (begun && !run && !inThread && !(turn && turn.endedAt === null) && !page.waiting && !(await pagesWait(ctx, ws))) return { stopping: false }
     const now = Date.now()
     // A stop asked again before anything was typed to it or ran since the last one is the same stop: it is counted once
-    const lastHeard = ws.stoppedAt !== undefined ? ((await nowOf(ctx, ws._id))?.heardAt ?? 0) : 0
     const stoppedBefore = ws.stoppedAt !== undefined && Math.max(turn?.since ?? 0, run?.since ?? 0, lastHeard) <= ws.stoppedAt
     if (start && !begun) await dropStopped(ctx, start)
     await ctx.db.patch(ws._id, { stoppedAt: now, updatedAt: now })

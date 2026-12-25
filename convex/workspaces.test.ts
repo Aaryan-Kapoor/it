@@ -1107,6 +1107,65 @@ describe('stopping a workspace', () => {
     expect((await f.owner.query(api.workspaces.get, { key })).status).toBe('working')
   })
 
+  test('that says which run and turn it was pressed for stops those, and the start’s own work whatever was said of it by then, and nothing that began since', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex' })
+    const seen = async () => {
+      const { run, turn } = await f.owner.query(api.workspaces.get, { key })
+      return { expectedRun: run?.identity ?? null, expectedTurn: turn?.endedAt === null ? turn.since : null }
+    }
+    const stop = async (what: Awaited<ReturnType<typeof seen>>) => {
+      vi.advanceTimersByTime(1000)
+      return (await f.owner.mutation(api.workspaces.stop, { key, ...what })).stopping
+    }
+    const of = { harness: 'codex', id: 'thread-7' }
+    const waiting = async () => (await f.inbox()).clicks.map((c) => c.id)
+    // Pressed as the start waited for its machine, and arrived once its run had begun: the person meant that very work
+    const early = await seen()
+    await begin(f, key, 'run-1', of.id)
+    const first = await seen()
+    expect(await stop(early)).toBe(true)
+    expect((await f.laptop.query(api.machines.me, {})).runs).toMatchObject([{ run: 'run-1', stop: true }])
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'stopped' })
+    // What is typed since sets it going again: a stop of the run before is for nothing that runs or waits now
+    vi.advanceTimersByTime(1000)
+    const { actionId } = await f.message(key, 'Carry on after all', 'typed-after-stop-1')
+    expect([await stop(first), await waiting()]).toEqual([false, [actionId]])
+    await f.laptop.mutation(api.machines.runBegan, { for: of, run: 'run-2', ids: [actionId], modes: ['codex'] })
+    expect([await stop(first), await stop(early)]).toEqual([false, false])
+    expect((await f.laptop.query(api.machines.me, {})).runs).toMatchObject([{ run: 'run-2' }])
+    expect((await f.owner.query(api.workspaces.get, { key })).stopping).toBe(false)
+    expect(await stop(await seen())).toBe(true)
+    await f.laptop.mutation(api.machines.runEnded, { for: of, run: 'run-2', ok: true })
+    // The same of a turn in the person's own window of the app, which is no run of It's
+    await f.laptop.mutation(api.turns.say, { for: of, running: true })
+    const turn = await seen()
+    expect(turn).toEqual({ expectedRun: null, expectedTurn: Date.now() })
+    await f.laptop.mutation(api.turns.say, { for: of, running: false })
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.turns.say, { for: of, running: true })
+    expect([await stop(turn), await stop(await seen())]).toEqual([false, true])
+  })
+
+  test('of a thread of T3 Code pressed as it started stops its first turn, and none that the person set going by typing since', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex', via: 't3' })
+    const of = { harness: 'codex', id: 'thread-t3' }
+    await begin(f, key, 'run-t3')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-t3', outcome: 'ok' })
+    await f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: of.id })
+    const stop = () => f.owner.mutation(api.workspaces.stop, { key, expectedRun: null, expectedTurn: null })
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.turns.say, { for: of, running: true })
+    vi.advanceTimersByTime(1000)
+    expect(await stop()).toEqual({ stopping: true })
+    await f.laptop.mutation(api.turns.say, { for: of, running: false })
+    vi.advanceTimersByTime(1000)
+    await f.message(key, 'Carry on after all', 'typed-after-t3-stop')
+    await f.laptop.mutation(api.turns.say, { for: of, running: true })
+    expect(await stop()).toEqual({ stopping: false })
+  })
+
   test('before its conversation is known, the run noted under its id is told to end, and what was typed goes with it', async () => {
     const f = await fixture()
     const { key } = await f.start({ harness: 'pi' })

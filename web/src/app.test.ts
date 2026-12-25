@@ -1562,6 +1562,31 @@ describe('the owner, where It has workspaces', () => {
       expect(toast()).toBe('“The board” was deleted.')
       expect(location.pathname).toBe(`/w/${KEY}`)
     })
+
+    test('has Stop say which run and which turn it was pressed for, to a backend that takes that, and nothing more to an older one', async () => {
+      const facts = { ...open().facts, run: { since: Date.now(), stopping: false } }
+      watched['workspaces:get'] = { ...open({ facts }), run: { since: 5, stopping: false, identity: 'run-5' }, turn: { since: 7, endedAt: null } }
+      answers['workspaces:stop'] = () => ({ stopping: false })
+      const pressStop = () =>
+        act(async () => {
+          document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '.', ctrlKey: true, bubbles: true, cancelable: true }))
+          await tick()
+        })
+      await start(`/w/${KEY}`)
+      const { learnTakes } = await import('./lib')
+      const { TAKES } = await import('@it/protocol')
+      asked.length = 0
+      await pressStop()
+      await act(async () => learnTakes([TAKES.workspaces, TAKES.workspaceStopFor]))
+      await pressStop()
+      // Its turn over by then, that is no turn it could be for
+      watched['workspaces:get'] = { ...open({ facts }), turn: { since: 7, endedAt: 9 } }
+      await again()
+      await pressStop()
+      const said = asked.filter((a) => a.what === 'workspaces:stop').map(({ args: { key: _, expectedSession: __, ...what } }) => what)
+      expect(said).toEqual([{}, { expectedRun: 'run-5', expectedTurn: 7 }, { expectedRun: null, expectedTurn: null }])
+      expect(toast()).toBe('Nothing was running to stop.')
+    })
   })
 
   describe('the page a workspace shows', () => {

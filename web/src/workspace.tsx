@@ -157,6 +157,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const listed = useQuery(api.workspaces.list, w ? 'skip' : {}) as { key: string; title: string }[] | undefined
   const phone = usePhone()
   const takesLock = useBackendTakes(TAKES.displayLock)
+  const takesStopFor = useBackendTakes(TAKES.workspaceStopFor)
   const connected = useConnected()
   const display = useQuery(api.displays.mine, { key: displayKey() })
   const machines = useQuery(api.machines.list, allowed.retry ? {} : 'skip') as MachineRow[] | undefined
@@ -333,11 +334,13 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     // Not asked a second time while one is on its way
     if (!w || !allowed.stop || controls.stopping || w.stopping) return
     used('stop_pressed')
-    void controls.stop({ key: w.key }).then(
+    // With what was at work as it was pressed: one that waits for It is no word against what begins after it
+    const of = takesStopFor ? { expectedRun: w.run?.identity ?? null, expectedTurn: w.turn?.endedAt === null ? w.turn.since : null } : {}
+    void controls.stop({ key: w.key, ...of }).then(
       (r) => r.stopping || say(NOTHING_TO_STOP),
       (err) => say(refusal(err).message, 'error'),
     )
-  }, [w, allowed.stop, controls])
+  }, [w, allowed.stop, controls, takesStopFor])
   const stopSending = useStopSending(controls.stopping, w?.stopping === true)
   const startSending = useLate(remedies.sending)
   useEffect(() => {
