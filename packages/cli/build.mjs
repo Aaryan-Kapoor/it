@@ -10,7 +10,8 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 await import('./addons.mjs')
 await import('./tour.mjs')
 await import('./site.mjs')
-await import('../../scripts/functions.mjs')
+// `npm run generate` sees to the functions itself, beside what else takes long, and says so in the address it loads this by
+if (!import.meta.url.endsWith('?functions=written')) await import('../../scripts/functions.mjs')
 await build({
   entryPoints: [path.join(here, 'src/main.ts')],
   bundle: true,
