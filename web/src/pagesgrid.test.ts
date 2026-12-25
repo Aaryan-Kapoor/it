@@ -1294,6 +1294,18 @@ describe('the keys', () => {
     expect(document.activeElement).toBe(lie[lie.findIndex((c) => titleOf(c)?.textContent === next) - 1])
   })
 
+  test('the last card, where it goes by itself with the keys on it, hands them to the one before it, and to the way it opens its page and none of its buttons', async () => {
+    await draw()
+    await key(document.body, 'Tab')
+    const [before, last] = names().slice(-2)
+    card(last!).focus()
+    data['workspaces:list'] = (data['workspaces:list'] as { title: string }[]).filter((w) => w.title !== last)
+    await draw()
+    expect(names()).not.toContain(last)
+    expect(document.activeElement).toBe(card(before!))
+    expect(document.activeElement!.classList.contains('card-preview')).toBe(true)
+  })
+
   test('back from a page whose card is out of sight, as one come to by the finder, Pages is scrolled to it, and stays where it was left for one in sight', async () => {
     const { noteOpen } = await import('./grid')
     await draw()
