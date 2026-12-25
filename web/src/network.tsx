@@ -4,10 +4,14 @@
 // and tells the backend whether the network is on and at which addresses it is reached; the
 // owner's browser reads that here, and what it shows changes by itself when `it network on` or
 // `it network off` is run.
-import { useMutation, useQuery } from 'convex/react'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { Copyable, useAsk } from './dialog'
-import { api, pairingAddress, refusal, useNow } from './lib'
+import { useConvex, useMutation, useQuery } from 'convex/react'
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { type Asker, askNow, notDone } from './backend'
+import { CODE_WAITS, Copyable, NO_CODE_NOW, type Now, useAsk } from './dialog'
+import { api, onThatMachine, pairingAddress, refusal, serverNow, useNow } from './lib'
+import { orWaits } from './notifications'
+import { useUnreachable } from './pages'
+import { useConnected } from './workspace-data'
 
 export interface Where {
   /**
@@ -29,9 +33,10 @@ const ownAddress = (): string | null => (pairingAddress('') === null ? null : lo
 /**
  * The addresses another device can open It at. The address this browser itself reached the
  * site by comes first when another device could use it, since it is known to work; then the
- * ones the service gave, in its order.
+ * ones the service gave, in its order. A machine that joins asks It over plain http and refuses
+ * any other address (`it login`), so with `toJoin` those over https are left out.
  */
-export function useWhere(): Where {
+export function useWhere(toJoin = false): Where {
   const said = useQuery(api.network.get, {}) as { on: boolean; addresses: string[] } | undefined
   const [chosen, choose] = useState<string | null>(null)
   const here = ownAddress()
@@ -40,6 +45,7 @@ export function useWhere(): Where {
   const origins = new Map<string, string>()
   for (const address of [...(here ? [here] : []), ...(said?.addresses ?? [])]) {
     const origin = new URL(address).origin
+    if (toJoin && !origin.startsWith('http://')) continue
     if (!origins.has(origin)) origins.set(origin, address)
   }
   const all = [...origins.values()]
@@ -94,12 +100,12 @@ export const GIVEN_UP_MS = 30_000
 /** What is said of an asking that came to nothing, by the service's one word for why. */
 const WHY_NOT: Record<string, string> = {
   cannot_listen:
-    'It could not listen on that machine’s network addresses, so the network is left off. Another program may have one of the ports It listens on there.',
-  no_tailnet: 'That machine is on no tailnet, so there is none to keep It to.',
-  too_late: 'It was not running to do that. Try it again.',
+    'It could not listen on the network addresses of the machine It runs on, so the network is left off. Another program may have one of the ports It listens on there.',
+  no_tailnet: 'The machine It runs on is on no tailnet, so there is none to keep It to.',
+  too_late: 'It was not running to do that. Try again.',
 }
-/** Whether this browser reached the site at a name that only means the machine It runs on. */
-const onThatMachine = () => ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
+/** What a choice of who can reach It does, for what is said where it was not done. */
+const CHANGED = { what: 'the network', was: 'changed' }
 
 /**
  * The network as the owner turns it on and off from the site. Nothing is changed by the
@@ -108,12 +114,7 @@ const onThatMachine = () => ['localhost', '127.0.0.1', '[::1]'].includes(locatio
  */
 export function useNetwork() {
   const said = useQuery(api.network.get, {}) as Stands | undefined
-  const asking = useMutation(api.network.ask)
-  // Looked at again every second, for the two waits below. The time `useNow` gives is the
-  // backend's, and is not what they are counted by: an asking is timed from when this browser
-  // made it, by this browser's own clock, and one that is ahead of the backend's would
-  // otherwise wait as much longer as it is ahead
-  useNow(1000)
+  const convex = useConvex()
   /**
    * What was asked here and is not yet over: for which way, when by this browser's clock, and
    * the name the backend gave the asking, once it has. An answer is this asking's only if it
@@ -121,6 +122,16 @@ export function useNetwork() {
    * for the answer to this, and what the other was refused is not said here.
    */
   const [mine, setMine] = useState<{ to: Way; at: number; id: number | null } | null>(null)
+  // Looked at again every second while something asked is waited for, for the two waits below, and
+  // not otherwise: all of Displays was drawn anew each second. An asking is timed from when this
+  // browser made it, by this browser's own clock, and not by the backend's: by a clock that is
+  // ahead of the backend's, it would otherwise be waited for as much longer as it is ahead
+  const [, look] = useState(0)
+  useEffect(() => {
+    if (!mine) return
+    const t = setInterval(() => look((n) => n + 1), 1000)
+    return () => clearInterval(t)
+  }, [mine])
   /** When the last asking was made here, which is the one a refusal has to be of to be said here. */
   const last = useRef(0)
   /** Why what was last asked here did not come about, in a sentence, until something else is asked. */
@@ -133,7 +144,7 @@ export function useNetwork() {
     // Answered: it is over, and where it did not come about, why is said
     if (answered && answered.asked === mine.id) {
       setMine(null)
-      setFailed(answered.ok ? '' : (WHY_NOT[answered.why ?? ''] ?? 'It could not do that.'))
+      setFailed(answered.ok ? '' : (WHY_NOT[answered.why ?? ''] ?? 'It could not do that. Try again in a moment.'))
     }
     // Another asking took its place before the service came to it, here or in another tab: it
     // is over too, and nothing is said of it. The choice shows how the network stands
@@ -148,8 +159,13 @@ export function useNetwork() {
   }, [givenUp])
   const waiting = mine !== null
   const ask = useCallback(
-    async (to: Way, first: (loses: string) => Promise<boolean> = async () => true) => {
+    async (to: Way, first: (loses: string, now: Now) => Promise<boolean>) => {
       if (!said || waiting) return
+      // Now or not at all: done once It was back, it would change who can reach It long after the choice was given up on here
+      const asks = async (asker?: Asker): Promise<number | null> => {
+        const given = (await askNow(convex, api.network.ask, { to }, asker)) as { asked?: number } | null
+        return given?.asked ?? null
+      }
       // What a browser that came over the network loses with the way it came by is said before it is done: with the
       // network off, kept to the tailnet, and, where It answers the internet too, kept to the network the machine is on
       if ((to !== 'on' || said.internet === true) && said.on && !onThatMachine()) {
@@ -159,25 +175,33 @@ export function useNetwork() {
             : to === 'tailscale'
               ? 'Kept to your tailnet, It answers this browser only if it reached It over the tailnet.'
               : 'Kept to the network the machine It runs on is on, It answers this browser only if it reached It there, and not over the internet. If it did not, it loses It, and the internet is opened to again only at that machine.'
-        if (!(await first(loses))) return
+        let id: number | null = null
+        const take = async (asker: Asker) => {
+          id = await asks(asker)
+        }
+        if (!(await first(loses, { ...CHANGED, take }))) return
+        setFailed('')
+        last.current = Date.now()
+        setMine({ to, at: last.current, id })
+        return
       }
       setFailed('')
       const at = Date.now()
       last.current = at
       setMine({ to, at, id: null })
-      asking({ to }).then(
+      asks().then(
         // The name the backend gave it, by which its answer is known
-        (given) => setMine((was) => (was && was.at === at ? { ...was, id: (given as { asked?: number } | null)?.asked ?? null } : was)),
+        (id) => setMine((was) => (was && was.at === at ? { ...was, id } : was)),
         (err) => {
           // Refused only after it was given up on and something else was asked: that asking
           // goes on, and what is said is its own
           if (last.current !== at) return
           setMine(null)
-          setFailed(refusal(err).message)
+          setFailed(notDone(err, CHANGED))
         },
       )
     },
-    [asking, said, waiting],
+    [convex, said, waiting],
   )
   return {
     /** How it stands now: undefined until the backend has said. */
@@ -203,19 +227,45 @@ export function useNetwork() {
 
 const WAYS: Way[] = ['off', 'on', 'tailscale']
 
+/** Which way each arrow goes in a list of ways to choose from. */
+const STEPS: Record<string, 1 | -1 | undefined> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }
+/**
+ * How the keyboard goes through a list of ways to choose from, each of which is done as it is chosen.
+ * Left to the browser, an arrow chooses what it comes to, and so opened It to everyone on the network
+ * on the way to the tailnet. Here the arrows move and choose nothing, and Space or Enter chooses.
+ */
+const movesOnly = (e: KeyboardEvent<HTMLFieldSetElement>) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+  const at = e.target as HTMLInputElement
+  const step = STEPS[e.key]
+  if (e.key !== 'Enter' && !step) return
+  e.preventDefault()
+  if (!step) return at.click()
+  const ways = [...e.currentTarget.querySelectorAll<HTMLInputElement>('input:not(:disabled)')]
+  ways[(ways.indexOf(at) + step + ways.length) % ways.length]?.focus()
+}
+
 /**
  * What a person adding a phone over the network the machine is on is told: who else can open
  * the same pairing screen, that shared Wi-Fi often keeps devices from reaching each other, and
- * that the tailnet is the way for a phone.
+ * that the tailnet is the way for a phone, with what it takes where it cannot be chosen yet.
  */
-export const PHONE_ON_NETWORK =
-  'Anyone on this network can open It’s pairing screen, and on shared Wi-Fi, such as a venue’s, that is everyone there. Shared Wi-Fi also often keeps devices from reaching each other, and then the address does not open at all. For a phone, choose “My tailnet only”.'
+const phoneSaid = ({ internet, canTailnet }: { internet: boolean; canTailnet: boolean }): string =>
+  [
+    internet
+      ? 'Anyone who can reach the machine It runs on, over the internet too, can open It’s pairing screen.'
+      : 'Anyone on this network can open It’s pairing screen, and on shared Wi-Fi, such as a venue’s, that is everyone there.',
+    'Shared Wi-Fi also often keeps devices from reaching each other, and then the address does not open at all.',
+    canTailnet
+      ? 'For a phone, choose “My tailnet only”.'
+      : 'For a phone, set up Tailscale on the machine It runs on and on the phone. “My tailnet only” can then be chosen.',
+  ].join(' ')
 
 /** That, where It answers the network the machine is on or the internet, and nothing where it is kept to the machine or the tailnet. */
 export function PhoneNote({ className = 'modal-sub' }: { className?: string }) {
   const net = useNetwork()
   if (net.way !== 'on' && net.way !== 'internet') return null
-  return <p className={`${className} pair-phone`}>{PHONE_ON_NETWORK}</p>
+  return <p className={`${className} pair-phone`}>{phoneSaid(net)}</p>
 }
 
 /**
@@ -239,12 +289,20 @@ export function NetworkSwitch() {
   const group = useId()
   if (net.way === undefined) return null
   const label: Record<Way, string> = {
-    off: 'This computer only',
+    off: 'Only the machine It runs on',
     on: 'Anyone on this network',
     tailscale: 'My tailnet only',
   }
-  const hint: Record<Way, string> = {
-    off: 'Nothing but the machine It runs on can open It.',
+  // Tailscale goes on handing It what comes to the address over https, whichever of the three is chosen
+  const https = net.addresses.find((address) => address.startsWith('https://'))
+  const hint: Record<Way, ReactNode> = {
+    off: https ? (
+      <>
+        Only the machine It runs on can open It, and devices on your tailnet at {https}, until <code>it https off</code> is run on that machine.
+      </>
+    ) : (
+      'Nothing but the machine It runs on can open It.'
+    ),
     on: 'Any device on the same Wi-Fi or wired network can open It and its pairing screen, over plain http. On shared Wi-Fi that is everyone there. Not the internet.',
     tailscale: net.canTailnet
       ? 'Only your own devices that are signed in to Tailscale, wherever they are. The choice for a phone.'
@@ -270,7 +328,8 @@ export function NetworkSwitch() {
           {net.exposed ? `, and that machine ${net.exposed}` : ''}. Choosing one of these stops that.
         </p>
       )}
-      <fieldset className="net-ways" disabled={net.turning !== null}>
+      {/* Said to be disabled while it turns, and not made so, which would take the keyboard from the way just chosen. Nothing is asked for meanwhile (`ask`) */}
+      <fieldset className="net-ways" aria-disabled={net.turning !== null || undefined} onKeyDown={movesOnly}>
         <legend className="sr-only">Who can reach It</legend>
         {WAYS.map((to) => (
           <label key={to} className="net-way" data-on={shown === to || undefined}>
@@ -280,7 +339,7 @@ export function NetworkSwitch() {
               name={group}
               checked={shown === to}
               disabled={to === 'tailscale' && !net.canTailnet}
-              onChange={() => void net.ask(to, (loses) => askFirst({ ...question[to], said: loses, danger: to === 'off' }))}
+              onChange={() => void net.ask(to, (loses, now) => askFirst({ ...question[to], said: loses, danger: to === 'off', now }))}
             />
             <span>
               <b>{label[to]}</b>
@@ -323,12 +382,12 @@ export function NoAddress({ where }: { where: Where }) {
   if (where.state === 'off')
     return net.offered ? (
       <>
-        <p className="modal-lede">Only this computer can reach It. Choose who else can:</p>
+        <p className="modal-lede">Only the machine It runs on can reach It. Choose who else can:</p>
         <NetworkSwitch />
       </>
     ) : (
       <>
-        <p className="modal-lede">Only this computer can reach It. Turn the network on there:</p>
+        <p className="modal-lede">Only the machine It runs on can reach It. Turn the network on there:</p>
         <Copyable prompt text="it network on" />
       </>
     )
@@ -365,9 +424,10 @@ export function LinkChoice() {
   const ways = LINK_WAYS.filter((to) => offered.includes(to) || to === unreachable)
   const shown = turning ?? said.link
   const choose = (to: LinkWay) => {
+    if (turning) return
     setFailed('')
     setTurning(to)
-    choosing({ to }).then(
+    orWaits(choosing({ to })).then(
       () => setTurning(null),
       (err) => {
         setTurning(null)
@@ -376,7 +436,7 @@ export function LinkChoice() {
     )
   }
   const label: Record<LinkWay, string> = {
-    local: 'This computer',
+    local: 'The machine It runs on',
     tailnet: 'My tailnet',
     network: 'This network',
   }
@@ -387,7 +447,7 @@ export function LinkChoice() {
   }
   return (
     <div className="net">
-      <fieldset className="link-ways" disabled={turning !== null}>
+      <fieldset className="link-ways" aria-disabled={turning !== null || undefined} onKeyDown={movesOnly}>
         <legend className="sr-only">Where the links agents give are</legend>
         {ways.map((to) => (
           <label key={to} className="link-way" data-on={shown === to || undefined}>
@@ -408,7 +468,7 @@ export function LinkChoice() {
               {links[to] && <small className="mono">{links[to]}</small>}
               <small>
                 {to === unreachable
-                  ? 'It cannot be reached there as the network stands, so agents give this computer’s link until it can. Choose This computer to keep the links there.'
+                  ? 'It cannot be reached there as the network stands, so until it can, links are at the machine It runs on. Choose that to keep them there.'
                   : hint[to]}
               </small>
             </span>
@@ -422,5 +482,102 @@ export function LinkChoice() {
         </p>
       )}
     </div>
+  )
+}
+
+/** How long a code to pair or to join with lasts when the backend does not say. */
+const CODE_MS = 10 * 60_000
+
+/**
+ * The code that "Add a display" and "Add a machine" give, asked for with `invite`. It is made as
+ * the dialog opens, since opening it is the asking. `there` are the displays or the machines there
+ * are: one that was not there when the code was made is what the code let in, and the code, which
+ * works once, is shown no longer. (Or another let in by another code meanwhile, which the person
+ * would be as glad to hear of.)
+ */
+export function useCode<T extends { id: string }>(invite: () => Promise<{ code: string; expiresAt?: number }>, there: T[]) {
+  const [made, setMade] = useState<{ code: string; expiresAt: number } | null>(null)
+  const before = useRef<Set<string> | null>(null)
+  if (made && before.current === null) before.current = new Set(there.map((x) => x.id))
+  const [error, setError] = useState('')
+  const now = useNow(5_000)
+  const asking = useRef(invite)
+  asking.current = invite
+  /** Whether one is being made. Each is as good as the last for as long as it lasts, so another is not asked for meanwhile, however often that is pressed. */
+  const [making, setMaking] = useState(false)
+  const going = useRef(false)
+  const make = useCallback(async () => {
+    if (going.current) return
+    going.current = true
+    setMaking(true)
+    setError('')
+    try {
+      const r = await asking.current()
+      setMade({ code: r.code, expiresAt: typeof r.expiresAt === 'number' ? r.expiresAt : serverNow() + CODE_MS })
+    } catch (err) {
+      setError(refusal(err).message)
+    } finally {
+      going.current = false
+      setMaking(false)
+    }
+  }, [])
+  // It is asked for only once It is there, so that a dialog closed again while it was away leaves no
+  // code to be made that nobody is shown
+  const connected = useConnected()
+  const unreachable = useUnreachable()
+  const asked = useRef(false)
+  /** Whether it is asked for again, by the person, and not as the dialog opened. */
+  const [again, setAgain] = useState(false)
+  useEffect(() => {
+    if (asked.current || !connected) return
+    asked.current = true
+    void make()
+  }, [make, connected])
+  const makeAgain = useCallback(() => {
+    setAgain(true)
+    void make()
+  }, [make])
+  const letIn = before.current ? there.find((x) => !before.current!.has(x.id)) : undefined
+  const ranOut = made !== null && made.expiresAt <= now
+  return {
+    /** The code, while it can still be used. */
+    code: made && !ranOut && !letIn ? made.code : null,
+    /** The display or the machine it let in, once it has. */
+    letIn,
+    ranOut,
+    /** Whether any code was made: what closes the dialog is then Done, and before then Close. */
+    any: made !== null,
+    error,
+    making,
+    again,
+    makeAgain,
+    /** Whether It is there to make one now, and whether it has been away long enough to be said so. */
+    connected,
+    unreachable,
+  }
+}
+
+/** Said where a code is given while It has as many as it keeps of what the code lets in: what is let in with it is refused until one of them goes. */
+export function Full({ children }: { children: string }) {
+  return (
+    <p className="modal-lede error" role="status">
+      {children}
+    </p>
+  )
+}
+
+/** What stands in a code's place while there is none to use: that it is being made, or that it has run out or was refused, with the button that asks for another. */
+export function NoCode({ of }: { of: Pick<ReturnType<typeof useCode>, 'ranOut' | 'error' | 'making' | 'again' | 'makeAgain' | 'connected' | 'unreachable'> }) {
+  const being = <p className="modal-lede">{of.unreachable ? CODE_WAITS : 'Making a code…'}</p>
+  if (!of.ranOut && !of.error && !of.again) return being
+  // Refused, it can be asked for again from here, and the dialog is not left with nothing to do in it.
+  // The button keeps the keyboard while another is made, as it is the one to press if that is refused too
+  return (
+    <>
+      {of.making ? being : of.ranOut && <p className="modal-lede">That code has run out.{of.unreachable && ` ${NO_CODE_NOW}`}</p>}
+      <button type="button" className="primary" disabled={!of.connected} aria-disabled={of.making || undefined} onClick={() => of.making || of.makeAgain()}>
+        {of.ranOut ? 'Make another' : 'Try again'}
+      </button>
+    </>
   )
 }

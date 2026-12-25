@@ -1298,20 +1298,35 @@ describe('a display locked to a page', () => {
     for (const id of [h.tv.id, tv2.id]) expect((await h.row(id)).lockedTo?.artifactId).toBe(h.workout)
   })
 
-  test('deleting the page ends the lock, whoever deletes it, and the display is told', async () => {
+  test('deleting the page ends the lock, whoever deletes it, and the display and the owner are told', async () => {
     const h = await locked()
+    const listed = async () => (await h.laptop.as.query(api.displays.list, {})).filter((d) => d.lockEnded).map((d) => d.id)
     await h.tv.as.action(api.displays.lock, { displayId: h.tv.id, artifactId: h.workout })
+    expect(await listed()).toEqual([])
     await h.agent.mutation(api.artifacts.remove, { slug: 'workout' })
     expect((await h.row(h.tv.id)).lockedTo).toBeUndefined()
     expect(await h.tv.as.query(api.displays.mine, { key: h.tv.key })).toMatchObject({ lockedTo: null, lockEnded: true })
-    // An agent's page goes there again
-    expect((await h.agent.mutation(api.displays.show, { slug: 'review', displayId: h.tv.id })).displayIds).toEqual([h.tv.id])
+    expect(await listed()).toEqual([h.tv.id])
     await h.tv.as.mutation(api.displays.lockEndedSeen, { key: h.tv.key })
     expect((await h.tv.as.query(api.displays.mine, { key: h.tv.key }))?.lockEnded).toBe(false)
+    expect(await listed()).toEqual([])
     // The owner's browser deleting it ends a lock in the same way
     await h.laptop.as.action(api.displays.lock, { displayId: h.tv.id, artifactId: h.review })
     await h.laptop.as.mutation(api.artifacts.remove, { slug: 'review' })
     expect(await h.tv.as.query(api.displays.mine, { key: h.tv.key })).toMatchObject({ lockedTo: null, lockEnded: true })
+  })
+
+  test('that a lock ended is said no more once another page is asked onto the display, by an agent or by the owner', async () => {
+    const h = await locked()
+    const said = async () => (await h.tv.as.query(api.displays.mine, { key: h.tv.key }))?.lockEnded
+    const end = () => h.t.run((ctx) => ctx.db.patch(h.tv.id, { lockedTo: undefined, lockEnded: Date.now() }))
+    await end()
+    expect(await said()).toBe(true)
+    expect((await h.agent.mutation(api.displays.show, { slug: 'review', displayId: h.tv.id })).displayIds).toEqual([h.tv.id])
+    expect(await said()).toBe(false)
+    await end()
+    await h.laptop.as.mutation(api.displays.showOn, { displayId: h.tv.id, slug: 'workout' })
+    expect(await said()).toBe(false)
   })
 
   test('a locked display is listed with its page, for the owner and for an agent', async () => {

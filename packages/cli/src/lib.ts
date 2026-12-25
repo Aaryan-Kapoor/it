@@ -1641,7 +1641,7 @@ export async function token(
     // nothing of whether the machine was revoked, and is not taken for it
     throw new Problem('It refused this machine’s proof of who it is, and did not say why in words this program knows. Try again in a moment.', 'refused')
   }
-  if (r.status === 429) throw new Problem('Too many requests from this machine. Try again shortly.', 'rate_limited')
+  if (r.status === 429) throw new Problem('Too many requests from this machine. Try again in a moment.', 'rate_limited')
   // Trouble on the backend's side, not a refusal: a burst of commands all asking for a token at
   // the same instant can trip over each other there. Asked again, a moment later, a few times,
   // and after that said as trouble that will pass, not as an error of the caller's.

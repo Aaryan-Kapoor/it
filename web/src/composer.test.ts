@@ -120,10 +120,14 @@ async function shown(machines: unknown[] = [machine], screens: unknown[] = SCREE
 const settle = (ms = 30) => act(async () => new Promise((r) => setTimeout(r, ms)))
 const click = (el: Element | null | undefined) => act(async () => (el as HTMLElement).click())
 const rest = () => host.querySelector('.pl-words') as HTMLButtonElement | null
+/** What the composer says aloud, from the region of its own that is there before there is anything to say. */
+const aloud = () => host.querySelector('.cp > [role="status"]')!.textContent
 /** The words the pill says at rest, as they are drawn, and its name as the keyboard and a reader of the screen have it. */
 const restSays = () => host.querySelector('.pl-say')?.textContent ?? null
 const restName = () => rest()?.getAttribute('aria-label') ?? null
 const composer = () => host.querySelector('.cp') as HTMLElement | null
+/** An input method's own keys: as most browsers say them, and as Safari says the Enter that ended a word. */
+const INPUT_METHOD: KeyboardEventInit[] = [{ isComposing: true }, { keyCode: 229 }]
 const area = () => host.querySelector('.cp-words') as HTMLTextAreaElement
 const open = async () => {
   await click(rest())
@@ -246,6 +250,19 @@ describe('the pill at rest', () => {
     expect(pressed).toHaveBeenCalledOnce()
     expect(composer()).not.toBeNull()
     expect(document.activeElement).toBe(area())
+  })
+
+  test('files left in it without a word are a draft too, said by how many they are', async () => {
+    const { changeDraft } = await import('./attach')
+    const picked = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `f${i}`, file: new File(['x'], `${i}.txt`, { type: 'text/plain' }) }))
+    changeDraft('it:new', () => ({ text: '', files: picked(1), failed: null }))
+    await shown()
+    expect([restSays(), restName()]).toEqual(['Draft1 file', 'Draft: 1 file'])
+    await act(async () => changeDraft('it:new', (d) => ({ ...d, files: picked(3) })))
+    expect([restSays(), restName()]).toEqual(['Draft3 files', 'Draft: 3 files'])
+    // Where there are words, they are what is said
+    await act(async () => changeDraft('it:new', (d) => ({ ...d, text: 'Compare these' })))
+    expect(restName()).toBe('Draft: Compare these')
   })
 
   test('with a backend that takes no files it has no plus, and says nothing of dropping one', async () => {
@@ -499,6 +516,36 @@ describe('how it moves', () => {
       Object.defineProperty(HTMLElement.prototype, 'offsetWidth', wide)
     }
   })
+
+  test('where a tablet’s keyboard lies over the window, a menu is in what is left in view, and goes with its control as the keyboard does', async () => {
+    drawn()
+    const tall = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 200 })
+    vi.stubGlobal('innerHeight', 768)
+    // A keyboard 400 tall, which leaves 368 of the window in view
+    const view = Object.assign(new EventTarget(), { height: 368, scale: 1, offsetTop: 0 })
+    vi.stubGlobal('visualViewport', view)
+    try {
+      await shown()
+      await open()
+      const at = (y: number) => vi.spyOn(control('asks') as HTMLElement, 'getBoundingClientRect').mockReturnValue(new DOMRect(500, y, 120, 36))
+      // With no room over its control or under it, it ends over the keyboard and not behind it
+      at(150)
+      await click(control('asks'))
+      expect(pop()!.style.top).toBe(`${368 - 200 - 8}px`)
+      // The keys went to one of its rows, so the keyboard goes, which changes what is in view and not the window
+      at(650)
+      view.height = 768
+      await act(async () => void view.dispatchEvent(new Event('resize')))
+      expect(pop()!.style.top).toBe(`${650 - 200 - 8}px`)
+      // Its control was not scrolled away by that, and a scroll that moves nothing closes nothing
+      await act(async () => void document.body.dispatchEvent(new Event('scroll')))
+      expect(pop()).not.toBeNull()
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', tall)
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 describe('the composer’s keys', () => {
@@ -711,6 +758,35 @@ describe('the model', () => {
     expect(row('Claude Code’s default').getAttribute('aria-checked')).toBe('true')
     expect([...pop()!.querySelectorAll('.pop-seg button')].map((b) => b.textContent)).toEqual(['Low', 'High', 'Max'])
     expect(pop()!.querySelectorAll('.pop-star')).toHaveLength(3)
+    // With a field and buttons in it, it is a dialog to a screen reader and not a menu, whose models are one choice, and is the composer's own
+    expect([pop()!.getAttribute('role'), control('model')!.getAttribute('aria-haspopup'), composer()!.getAttribute('aria-owns')]).toEqual([
+      'dialog',
+      'dialog',
+      pop()!.id,
+    ])
+    expect(rows().every((r) => r.getAttribute('role') === 'radio' && r.closest('[role="radiogroup"]'))).toBe(true)
+    expect(pop()!.querySelector('[role^="menuitem"]')).toBeNull()
+  })
+
+  test('the arrows change the effort from anywhere in the menu, and the new one is said aloud', async () => {
+    await shown()
+    await open()
+    await click(control('model'))
+    const region = pop()!.querySelector('[role="status"]')!
+    expect(region.textContent).toBe('')
+    await key(row('Claude Code’s default'), 'ArrowRight')
+    expect(region.textContent).toBe('Effort: Low')
+    await key(row('Claude Code’s default'), 'ArrowRight')
+    expect(region.textContent).toBe('Effort: High')
+  })
+
+  test('Enter with nothing written says so, to the eye and aloud, until something is written', async () => {
+    await shown()
+    await open()
+    await key(area(), 'Enter')
+    expect([host.querySelector('.cp-said')!.textContent, aloud()]).toEqual(['Write what you need first.', 'Write what you need first.'])
+    await type('A dashboard')
+    expect([host.querySelector('.cp-said'), aloud()]).toEqual([null, ''])
   })
 
   test('a model and an effort chosen go with the start, and are remembered for that app alone', async () => {
@@ -780,8 +856,13 @@ describe('the model', () => {
     await field('zz')
     expect(rows()).toHaveLength(0)
     expect(pop()!.querySelector('.pop-none')!.textContent).toBe('No match')
-    // Enter takes the first that was found
+    // Enter takes the first that was found, and not where it takes a word from an input method, whose Escape is its own too
     await field('gpt')
+    for (const own of INPUT_METHOD) {
+      await key(f, 'Enter', own)
+      await key(f, 'Escape', own)
+    }
+    expect([pop() !== null, composer() !== null, control('model')!.textContent === 'GPT-6.2-Sol']).toEqual([true, true, false])
     await key(f, 'Enter')
     expect(control('model')!.textContent).toBe('GPT-6.2-Sol')
   })
@@ -804,6 +885,21 @@ describe('the model', () => {
     // The star again takes it away
     await click(row('Opus 5.5').parentElement!.querySelector('.pop-star'))
     expect(rows().map((r) => r.textContent)).toEqual(['GPT-6.2-Sol'])
+  })
+
+  test('a favourite taken off among the favourites takes its row and leaves the keyboard in the menu, which Escape closes and not the composer', async () => {
+    localStorage.setItem('it.start.favourites', JSON.stringify(['claude-code:opus']))
+    await shown()
+    await open()
+    await click(control('model'))
+    await click(side('Favourites'))
+    const star = pop()!.querySelector('.pop-star') as HTMLElement
+    star.focus()
+    await click(star)
+    expect(rows()).toHaveLength(0)
+    expect(pop()!.contains(document.activeElement)).toBe(true)
+    await key(document.activeElement!, 'Escape')
+    expect([pop(), composer() !== null]).toEqual([null, true])
   })
 
   test('where the app chosen last is switched off for It on its machine, it says that another starts instead, and the menu says the app is off', async () => {
@@ -834,7 +930,7 @@ describe('the model', () => {
     expect(control('folder')!.textContent).toBe('/Users/ana/notes')
     const note = host.querySelector('.cp-note') as HTMLElement
     expect(note.querySelector('span')!.textContent).toBe('Moved to laptop')
-    expect(note.getAttribute('role')).toBe('status')
+    expect(aloud()).toBe(note.querySelector('span')!.textContent)
     expect(kept().machine).toBe('m2')
     await click(note.querySelector('button'))
     expect(note.isConnected).toBe(false)
@@ -873,6 +969,8 @@ describe('how it asks', () => {
     await open()
     await click(control('asks'))
     expect(rows().map((r) => r.textContent)).toEqual(['Asks first', 'Asks to run', 'Approve for me', 'Never asks'])
+    // A long name is cut short in a menu, and is whole under the pointer
+    expect(rows().map((r) => r.querySelector('.pop-name')!.getAttribute('title'))).toEqual(rows().map((r) => r.textContent))
     await click(row('Asks first'))
     await type('go')
     await key(area(), 'Enter')
@@ -909,7 +1007,7 @@ describe('the machine', () => {
     expect(rows().map(said)).toEqual([
       ['studio', null],
       ['laptop', 'no Codex'],
-      ['tower', 'offline'],
+      ['tower', 'off'],
       ['shed', 'off'],
       ['attic', 'no agent app'],
     ])
@@ -956,11 +1054,14 @@ describe('the machine', () => {
     await shown([threads])
     await open()
     await click(control('machine'))
-    const sw = pop()!.querySelector('.pop-switch button') as HTMLButtonElement
-    expect(pop()!.querySelector('.pop-switch span')!.textContent).toBe('In T3 Code')
-    expect(sw.getAttribute('aria-checked')).toBe('false')
-    await click(sw)
-    expect(sw.getAttribute('aria-checked')).toBe('true')
+    // The switch is an input, and no field to type in: the keys go to the machine that is chosen
+    expect(document.activeElement).toBe(row('studio'))
+    const sw = pop()!.querySelector('input[role="switch"]') as HTMLInputElement
+    expect(sw.labels![0]!.textContent).toBe('In T3 Code')
+    expect(sw.checked).toBe(false)
+    // Its words are part of it, as those of every other switch are
+    await click(sw.labels![0]!.querySelector('span'))
+    expect(sw.checked).toBe(true)
     expect(control('machine')!.textContent).toBe('studio · T3')
     await key(document.activeElement!, 'Escape')
     await type('go')
@@ -977,22 +1078,22 @@ describe('the machine', () => {
     expect(pop()!.querySelector('.pop-switch')).toBeNull()
   })
 
-  test('a machine that is offline says so on its control, and Enter starts nothing and opens the machines', async () => {
+  test('a machine that is off says so on its control, and Enter starts nothing and opens the machines', async () => {
     localStorage.setItem('it.start.choices', JSON.stringify({ machine: 'm3' }))
     await shown([machine, tower])
     await open()
-    expect(control('machine')!.textContent).toBe('tower · offline')
+    expect(control('machine')!.textContent).toBe('tower · off')
     await type('Make me a dashboard')
     await key(area(), 'Enter')
     expect(starts()).toHaveLength(0)
     // It says why, in the menu where the person is looking, and to a reader of the screen at once
     const why = pop()!.querySelector('.pop-said')!
-    expect(why.textContent).toBe('tower is offline. Start It there, or choose another machine.')
+    expect(why.textContent).toBe('tower is off. Start It there, or choose another machine.')
     expect(why.getAttribute('role')).toBe('alert')
     expect(pop()!.getAttribute('aria-describedby')).toBe(why.id)
     expect(rows().map(said)).toEqual([
       ['studio', null],
-      ['tower', 'offline'],
+      ['tower', 'off'],
     ])
     await click(row('studio'))
     expect(control('machine')!.textContent).toBe('studio')
@@ -1010,10 +1111,10 @@ describe('with no agent app', () => {
     await type('Make me a dashboard')
     await key(area(), 'Enter')
     expect(pop()).toBeNull()
-    expect(note()!.getAttribute('role')).toBe('status')
+    expect(aloud()).toBe(note()!.querySelector('span')!.textContent)
     expect(note()!.dataset.tone).toBe('wait')
     expect(note()!.querySelector('span')!.textContent).toBe(
-      'No agent app is connected yet. Install one and run it setup, or add a machine that has one. What you wrote stays here.',
+      'None of the agent apps It connects to was found on studio. Install one and run it setup, or add a machine that has one. What you wrote stays here.',
     )
     await click(host.querySelector('.cp-send'))
     expect(pop()).toBeNull()
@@ -1025,14 +1126,27 @@ describe('with no agent app', () => {
     expect(location.pathname).toBe('/machines')
   })
 
-  test('where the apps are only switched off for It, it says so, and where to turn one on', async () => {
+  test('where the only app there is too old, it says so and what to do, and not to install one', async () => {
+    const detail = 'It needs Codex 0.160.0 or newer, and this one is 0.90.0. Update Codex, then run `it setup` again.'
+    await shown([{ ...bare, wanted: ['codex'], harnesses: [{ id: 'codex', version: '0.90.0', addon: 'too_old', detail }] }])
+    await open()
+    await type('Water the plants')
+    await key(area(), 'Enter')
+    expect(starts()).toHaveLength(0)
+    expect(note()!.querySelector('span')!.textContent).toBe(
+      'It needs Codex 0.160.0 or newer, and this one is 0.90.0. Update Codex, then run it setup again. What you wrote stays here.',
+    )
+    expect(note()!.querySelector('button')!.textContent).toBe('Open Machines')
+  })
+
+  test('where the apps are only switched off for It, it says so, and where to connect one', async () => {
     await shown([{ ...machine, wanted: [] }])
     await open()
     await type('Water the plants')
     await key(area(), 'Enter')
     expect(starts()).toHaveLength(0)
     expect(note()!.querySelector('span')!.textContent).toBe(
-      'Claude Code, Codex and Hermes Agent are off for It on studio. Turn one on under Machines. What you wrote stays here.',
+      'Claude Code, Codex and Hermes Agent are on studio and not connected to It. Connect one under Machines. What you wrote stays here.',
     )
     expect(note()!.querySelector('button')!.textContent).toBe('Open Machines')
   })
@@ -1102,7 +1216,10 @@ describe('the folder', () => {
     const f = pop()!.querySelector('input')!
     expect(f.getAttribute('aria-label')).toBe('Path')
     expect(document.activeElement).toBe(f)
-    expect(hint().textContent).toBe('Choose the folder Claude Code works in, or type its whole path. It makes the folder if it is not there yet.')
+    // There is none to choose here, so it gives one to follow, which can be typed as it stands
+    expect(hint().textContent).toBe(
+      'Type the whole path of the folder Claude Code is to work in, such as ~/projects. It makes the folder if it is not there yet.',
+    )
     expect(hint().getAttribute('role')).toBe('status')
     expect(f.getAttribute('aria-describedby')).toBe(hint().id)
     expect(pop()!.getAttribute('aria-describedby')).toBe(hint().id)
@@ -1122,7 +1239,9 @@ describe('the folder', () => {
     expect(rows()).toHaveLength(0)
     f = await field('C:\\')
     expect(rows().map((r) => r.textContent)).toEqual(['C:\\'])
-    expect(hint().textContent).toBe('Choose the folder Claude Code works in, or type its whole path. It makes the folder if it is not there yet.')
+    expect(hint().textContent).toBe(
+      'Type the whole path of the folder Claude Code is to work in, such as ~\\projects. It makes the folder if it is not there yet.',
+    )
     await key(f, 'Enter')
     expect(control('folder')!.textContent).toBe('C:\\')
     // Chosen, the menu has nothing to say until what is typed is in the way
@@ -1151,11 +1270,15 @@ describe('the screen it is shown on', () => {
     await click(control('show'))
     expect(rows().map(said)).toEqual([
       ['this screen', null],
-      ['TV', null],
+      // It can be chosen all the same, and shows the page once it wakes
+      ['TV', 'asleep'],
       ['Desk tablet', 'locked'],
       ['Old laptop', 'not paired'],
     ])
     expect(rows().map((r) => r.getAttribute('aria-disabled'))).toEqual([null, null, 'true', 'true'])
+    // The tick is at the right end of the row, after what is said of it, and its place is kept where it is not
+    expect(rows().map((r) => [r.lastElementChild!.className, r.lastElementChild!.childElementCount])).toEqual(rows().map((_, i) => ['menu-tick', i ? 0 : 1]))
+    expect(rows()[1]!.lastElementChild!.previousElementSibling!.className).toBe('menu-said')
     await click(row('Desk tablet'))
     expect(control('show')!.textContent).toBe('this screen')
   })
@@ -1184,6 +1307,40 @@ describe('the screen it is shown on', () => {
 })
 
 describe('what is remembered', () => {
+  test('a screen that was locked since, and a model that its machine does not offer, are said to be passed over, and the start goes without them', async () => {
+    const said = () => host.querySelector('.cp-said')?.textContent ?? null
+    localStorage.setItem('it.start.choices', JSON.stringify({ model: { 'claude-code': 'opus-4' } }))
+    await shown()
+    await open()
+    expect(said()).toBe('opus-4 is not offered on studio, so Claude Code’s default is used instead.')
+    await click(control('show'))
+    await click(row('TV'))
+    await click(control('model'))
+    await click(row('Opus 5.5'))
+    expect(said()).toBeNull()
+    const { Pill } = await import('./pill')
+    const screens = [SCREENS[0], screen({ id: 'd-tv', name: 'TV', lockedTo: { slug: 'brief', title: 'Brief', workspace: null } })]
+    await act(async () => root.render(createElement(Pill, { machines: [machine] as never, screens: screens as never, now: Date.now(), onStarted: () => {} })))
+    expect(control('show')!.textContent).toBe('this screen')
+    expect(said()).toBe('TV is locked to another page, so this is shown on this screen instead.')
+    await type('Go')
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts()[0]!.args).not.toHaveProperty('showOn')
+    expect(starts()[0]!.args).toMatchObject({ model: 'opus' })
+  })
+
+  test('a model chosen on one machine is not said to have been offered on another that never had it', async () => {
+    const said = () => host.querySelector('.cp-said')?.textContent ?? null
+    localStorage.setItem('it.start.choices', JSON.stringify({ model: { 'claude-code': 'sonnet' } }))
+    await shown([machine, { ...laptop, startModels: { 'claude-code': { models: [machine.startModels['claude-code'].models[0]], efforts: [] } } }])
+    await open()
+    expect(said()).toBeNull()
+    await click(control('machine'))
+    await click(row('laptop'))
+    expect(said()).toBe('sonnet is not offered on laptop, so Claude Code’s default is used instead.')
+  })
+
   test('every choice but the screen is there in a composer drawn afresh', async () => {
     await shown([machine, laptop])
     await open()
@@ -1225,6 +1382,126 @@ describe('what is remembered', () => {
       window.dispatchEvent(new StorageEvent('storage', { key: 'it.start.choices' }))
     })
     expect(control('folder')!.textContent).toBe('/srv/mine')
+  })
+})
+
+describe('something half written', () => {
+  /** What another tab of this browser chooses, which it keeps and this one is told of. */
+  const elsewhere = (choices: Record<string, unknown>) =>
+    act(async () => {
+      localStorage.setItem('it.start.choices', JSON.stringify(choices))
+      window.dispatchEvent(new StorageEvent('storage', { key: 'it.start.choices' }))
+    })
+  const says = () => ['model', 'asks', 'machine', 'folder', 'show'].map((c) => control(c)!.textContent)
+  const OTHERS = {
+    machine: 'm2',
+    app: { m1: 'codex', m2: 'claude-code' },
+    folder: { m1: '/srv/other' },
+    mode: { 'claude-code': 'bypassPermissions' },
+    model: { 'claude-code': 'sonnet' },
+    effort: { 'claude-code': 'max' },
+  }
+  const note = () => host.querySelector('.cp-said > span')?.textContent ?? null
+  /** The machines the pill is given from now on. */
+  const now = async (machines: unknown[]) => {
+    const { Pill } = await import('./pill')
+    await act(async () => root.render(createElement(Pill, { machines: machines as never, screens: SCREENS as never, now: Date.now(), onStarted: () => {} })))
+  }
+
+  test('starts with the choices it was begun with, whatever is chosen in another tab meanwhile, and the next takes up those', async () => {
+    await shown([machine, laptop])
+    await open()
+    const begun = says()
+    await type('Tidy up the photos')
+    await elsewhere(OTHERS)
+    expect(says()).toEqual(begun)
+    // Closed and opened again, and with one choice made in it, it keeps the rest
+    await key(area(), 'Escape')
+    await open()
+    await click(control('model'))
+    await click([...pop()!.querySelectorAll('.pop-seg button')].find((b) => b.textContent === 'High'))
+    expect(says().slice(1)).toEqual(begun.slice(1))
+    // What was chosen in the other tab is not undone by the choice made here
+    expect(kept()).toMatchObject({ machine: 'm2', folder: { m1: '/srv/other' } })
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts()[0]!.args).toMatchObject({ machineId: 'm1', harness: 'claude-code', folder: '~/code/it-site', effort: 'high' })
+    expect(starts()[0]!.args.mode).not.toBe('bypassPermissions')
+    await open()
+    expect([control('machine')!.textContent, control('folder')!.textContent]).toEqual(['laptop', '/Users/ana/notes'])
+  })
+
+  test('a file alone holds them too, and once it is emptied the composer follows the other tabs again', async () => {
+    await shown([machine, laptop])
+    await drop([new File(['sketch'], 'sketch.png', { type: 'image/png' })])
+    const begun = says()
+    await elsewhere(OTHERS)
+    expect(says()).toEqual(begun)
+    await click(host.querySelector('[aria-label="Take off sketch.png"]'))
+    expect(control('machine')!.textContent).toBe('laptop')
+    await elsewhere({ machine: 'm1', folder: { m1: '/srv/third' } })
+    expect([control('machine')!.textContent, control('folder')!.textContent]).toEqual(['studio', '/srv/third'])
+  })
+
+  test('keeps to its folder and its machine where neither was ever chosen and another becomes the first there is', async () => {
+    const off = { ...machine, lastSeenAt: NOW - 3_600_000 }
+    await shown([laptop, machine])
+    await open()
+    expect([control('machine')!.textContent, control('folder')!.textContent]).toEqual(['laptop', '/Users/ana/notes'])
+    await type('Tidy up the photos')
+    await now([machine, { ...laptop, folders: [{ path: '/Users/ana/started-since', name: 'started-since', at: NOW }, ...laptop.folders] }])
+    expect([control('machine')!.textContent, control('folder')!.textContent]).toEqual(['laptop', '/Users/ana/notes'])
+    await now([off, laptop])
+    expect(control('machine')!.textContent).toBe('laptop')
+  })
+
+  test('says so where what it is held to cannot be had any more: an app turned off on its machine, and a machine that was removed', async () => {
+    await shown([machine, laptop])
+    await open()
+    await type('Tidy up the photos')
+    await now([{ ...machine, wanted: ['codex', 'hermes'] }, laptop])
+    expect(control('machine')!.textContent).toBe('studio')
+    expect(note()).toBe('Claude Code is off for It on studio, so Codex starts instead.')
+    await now([laptop])
+    expect(control('machine')!.textContent).toBe('laptop')
+    expect(note()).toBe('studio is not one of your machines any more, so this starts on laptop instead.')
+    // Pressed, that is the machine it is held to from then on, and nothing is said of the first
+    await click(control('machine'))
+    await click(row('laptop'))
+    expect([control('machine')!.textContent, note()]).toEqual(['laptop', null])
+    // And so is any other: what is chosen here is what it goes by
+    await now([{ ...machine, id: 'm3', name: 'attic' }, laptop])
+    await click(control('machine'))
+    await click(row('attic'))
+    expect([control('machine')!.textContent, note()]).toEqual(['attic', null])
+  })
+
+  test('keeps them with its words, the screen among them, and nothing of them once those are gone', async () => {
+    const { changeDraft, draftOf } = await import('./attach')
+    await shown([machine, laptop])
+    await open()
+    await type('Tidy up the photos')
+    await click(control('show'))
+    await click(row('TV'))
+    expect(draftOf('it:new').held).toMatchObject({ machine: 'studio', show: 'd-tv', choices: { machine: 'm1', folder: { m1: '~/code/it-site' } } })
+    // Emptied, nothing of them is left with it
+    changeDraft('it:new', (d) => ({ ...d, text: '' }))
+    expect(draftOf('it:new').held).toBeUndefined()
+  })
+
+  test('and what was put aside for a failed start comes back with its own', async () => {
+    const { fillComposer } = await import('./startfill')
+    await shown([machine, laptop])
+    await open()
+    const begun = says()
+    await type('Tidy up the photos')
+    await act(async () => fillComposer({ prompt: 'Fix the build', machineId: 'm2', harness: 'claude-code', via: null, folder: '/srv/failed', mode: null }))
+    expect([control('machine')!.textContent, control('folder')!.textContent]).toEqual(['laptop', '/srv/failed'])
+    await elsewhere(OTHERS)
+    expect([control('machine')!.textContent, control('folder')!.textContent]).toEqual(['laptop', '/srv/failed'])
+    await click([...host.querySelectorAll('.cp-said button')].find((b) => b.textContent === 'Bring it back'))
+    expect(area().value).toBe('Tidy up the photos')
+    expect(says()).toEqual(begun)
   })
 })
 
@@ -1346,7 +1623,58 @@ describe('what goes with it', () => {
   })
 })
 
+describe('the words of a start', () => {
+  test('past the most a start takes are said to be too many as they are typed, as a message to an agent is, and nothing is started until they are fewer', async () => {
+    await shown()
+    await open()
+    const button = () => host.querySelector('.cp-send')!
+    const long = 'x'.repeat(16_000)
+    await type(long)
+    expect([button().getAttribute('aria-disabled'), button().getAttribute('title')]).toEqual(['false', 'Start (enter)'])
+    await type(`${long}yz`)
+    const said = host.querySelector<HTMLElement>('.cp-said')!
+    expect([said.dataset.tone, said.textContent]).toEqual(['wait', 'This is 16,002 characters, and what you ask is at most 16,000. Shorten it to start.'])
+    expect([button().getAttribute('aria-disabled'), button().hasAttribute('data-ready')]).toEqual(['true', false])
+    await key(area(), 'Enter')
+    await click(button())
+    expect(starts()).toHaveLength(0)
+    expect(area().value).toHaveLength(16_002)
+    await type(long)
+    expect(host.querySelector('.cp-said')).toBeNull()
+    await key(area(), 'Enter')
+    expect(starts()).toHaveLength(1)
+  })
+
+  test('have the next key when the keyboard was left on nothing, as by a press on the composer’s bare ground, and Escape closes it from there', async () => {
+    await shown()
+    await open()
+    expect(area().dir).toBe('auto')
+    area().blur()
+    expect(document.activeElement).toBe(document.body)
+    await key(document.body, 'h')
+    expect(document.activeElement).toBe(area())
+    area().blur()
+    await key(document.body, 'Escape')
+    expect(host.querySelector('.cp')).toBeNull()
+  })
+})
+
 describe('a start', () => {
+  test('is not made by the Enter that takes a word from an input method, nor is the composer closed by its Escape', async () => {
+    await shown()
+    await open()
+    await type('ダッシュボード')
+    for (const own of INPUT_METHOD) {
+      await key(area(), 'Enter', own)
+      await key(area(), 'Escape', own)
+    }
+    await settle()
+    expect([starts().length, area().value]).toEqual([0, 'ダッシュボード'])
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts()).toHaveLength(1)
+  })
+
   test('that is refused says why in the composer, which stays open with the words', async () => {
     const { ConvexError } = await import('convex/values')
     answer = async () => {
@@ -1368,7 +1696,7 @@ describe('a start', () => {
   test('for a screen that cannot show it is refused in the backend’s own words', async () => {
     const { ConvexError } = await import('convex/values')
     answer = async () => {
-      throw new ConvexError({ code: 'conflict', message: 'That screen is locked to another page. Unlock it there first.', locked: true })
+      throw new ConvexError({ code: 'conflict', message: 'That screen is locked to another page. Unlock it under Displays.', locked: true })
     }
     await shown()
     await open()
@@ -1377,28 +1705,44 @@ describe('a start', () => {
     await type('A scoreboard')
     await key(area(), 'Enter')
     await settle()
-    expect(host.querySelector('.cp [role="alert"]')!.textContent).toBe('That screen is locked to another page. Unlock it there first.')
+    expect(host.querySelector('.cp [role="alert"]')!.textContent).toBe('That screen is locked to another page. Unlock it under Displays.')
     // Not started, the screen stays chosen
     expect(control('show')!.textContent).toBe('TV')
   })
 
-  test('pressed again after a lost answer is the same start, and one changed meanwhile is another', async () => {
+  test('that meets trouble is asked for once more by itself, pressed again after that is the same start, and one changed meanwhile is another', async () => {
+    let troubles = 3
     answer = async () => {
-      throw new Error('The connection was lost.')
+      if (troubles-- > 0) throw new Error('The connection was lost.')
+      return { key: 'wabcdefghijklmnop' }
     }
     await shown()
     await open()
     await type('Make me a dashboard')
-    await key(area(), 'Enter')
-    await settle()
-    await key(area(), 'Enter')
-    await settle()
-    expect(starts()).toHaveLength(2)
-    expect(starts()[1]!.args.clientId).toBe(starts()[0]!.args.clientId)
+    const ids = () => starts().map((s) => s.args.clientId)
+    /** Enter, and the second or two that the site leaves before it asks again. */
+    const enter = async () => {
+      vi.useFakeTimers()
+      try {
+        await key(area(), 'Enter')
+        await act(async () => void (await vi.advanceTimersByTimeAsync(2100)))
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+    await enter()
+    expect([ids().length, new Set(ids()).size]).toEqual([2, 1])
+    expect(host.querySelector('.cp-said')!.textContent).toBe('That did not start. Try again in a moment.')
+    // The third asking meets it too, and the fourth, which nobody pressed for, makes the start
+    await enter()
+    expect([ids().length, new Set(ids()).size, started.length]).toEqual([4, 1, 1])
+    troubles = 2
+    await open()
+    await type('Make me a dashboard')
+    await enter()
     await type('Make me a dashboard of Q4')
-    await key(area(), 'Enter')
-    await settle()
-    expect(starts()[2]!.args.clientId).not.toBe(starts()[0]!.args.clientId)
+    await enter()
+    expect([ids().length, ids()[5] === ids()[4], new Set(ids()).size]).toEqual([7, true, 3])
   })
 
   test('two presses before the first is answered send one start', async () => {
@@ -1437,9 +1781,30 @@ describe('a start', () => {
     await settle()
     expect(starts()).toHaveLength(1)
     expect(started).toEqual([['wabcdefghijklmnop', false]])
-    expect(restName()).toBe('Draft: And then the November detail')
-    await open()
+    // Its composer stays, where the next letter goes
+    expect(document.activeElement).toBe(area())
+    expect(area().value).toBe('And then the November detail')
     expect(chips()).toEqual(['november.csv'])
+  })
+
+  test('that finishes while the person writes on after its words clears those, and keeps what came after them', async () => {
+    const held = slow()
+    await shown()
+    await open()
+    await type('Show the Q4 numbers')
+    await key(area(), 'Enter')
+    await type('Show the Q4 numbers And then the November detail')
+    await act(async () => held.make())
+    await settle()
+    expect(area().value).toBe('And then the November detail')
+    expect(document.activeElement).toBe(area())
+    // Words of their own that begin with the same letters are nothing of what was sent
+    await type('Plan')
+    await key(area(), 'Enter')
+    await type('Planning is for later')
+    await act(async () => held.make())
+    await settle()
+    expect(area().value).toBe('Planning is for later')
   })
 
   /** A backend whose answer to a start waits until it is let through, or refused. */
@@ -1487,10 +1852,63 @@ describe('a start', () => {
     await type('Sort the photos')
     await key(area(), 'Enter')
     const note = host.querySelector('.cp-said') as HTMLElement
-    expect(note.getAttribute('role')).toBe('status')
-    expect(note.textContent).toBe('It cannot be reached just now. The start goes as soon as it can be.')
+    expect(aloud()).toBe(note.querySelector('span')!.textContent)
+    expect(note.textContent).toBe('Can’t reach It. The start goes when It is back. Keep this tab open.')
     expect(starts()).toHaveLength(1)
     online = true
+    await act(async () => held.make())
+    await settle()
+    expect(started).toEqual([['wabcdefghijklmnop', false]])
+  })
+
+  test('with a file, pressed while It cannot be reached, it says that the file and the start go when It is back, and so over a connection that carries nothing', async () => {
+    const said = () => host.querySelector('.cp-said')?.textContent ?? null
+    for (const there of [false, true]) {
+      const held = slow()
+      online = there
+      await shown()
+      await open()
+      await type('Sort the photos')
+      await drop([new File(['x'], 'album.zip')])
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        await key(area(), 'Enter')
+        for (let i = 0; i < 40 && starts().length === 0; i++) await act(async () => new Promise<void>((r) => setImmediate(r)))
+        if (there) expect(said()).toBeNull()
+        await act(async () => void vi.advanceTimersByTime(4100))
+        expect(said()).toBe(
+          there
+            ? 'It has not answered yet. The start is made once it does.'
+            : 'Can’t reach It. The files go when It is back, and the start with them. Keep this tab open.',
+        )
+      } finally {
+        vi.useRealTimers()
+      }
+      online = true
+      await act(async () => held.make())
+      await settle()
+      expect(said()).toBeNull()
+      asked.length = 0
+      act(() => root.unmount())
+      host.remove()
+    }
+  })
+
+  test('not answered for a few seconds over a connection that says it is there, it says so, and once it is answered no more', async () => {
+    const held = slow()
+    await shown()
+    await open()
+    await type('Sort the photos')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await key(area(), 'Enter')
+      await act(async () => void (await vi.advanceTimersByTimeAsync(3_000)))
+      expect(host.querySelector('.cp-said')).toBeNull()
+      await act(async () => void (await vi.advanceTimersByTimeAsync(1_500)))
+      expect(host.querySelector('.cp-said')!.textContent).toBe('It has not answered yet. The start is made once it does.')
+    } finally {
+      vi.useRealTimers()
+    }
     await act(async () => held.make())
     await settle()
     expect(started).toEqual([['wabcdefghijklmnop', false]])
@@ -1560,6 +1978,86 @@ describe('a start', () => {
     expect(history.state).toBeNull()
     expect(kept().machine).toBeUndefined()
   })
+
+  test('filled in with the model, the effort, how it asks and the screen of a failed start, it is made with them, and none of them is what a later start begins with', async () => {
+    const { fillComposer } = await import('./startfill')
+    localStorage.setItem(
+      'it.start.choices',
+      JSON.stringify({ machine: 'm1', model: { 'claude-code': 'sonnet' }, effort: { 'claude-code': 'low' }, mode: { 'claude-code': 'default' } }),
+    )
+    const was = kept()
+    const failed = { prompt: 'Book the hotel', machineId: 'm1', harness: 'claude-code', folder: '~/gone', mode: 'bypassPermissions' }
+    const fill = (more: object) => act(async () => fillComposer({ ...failed, ...more }))
+    const says = () => ['model', 'asks', 'show'].map((name) => control(name)!.textContent)
+    await shown([machine, laptop])
+    await open()
+    const own = says()
+    await click(control('show'))
+    await click(row('TV'))
+    // Emptied and closed, what it brought is gone, and the screen chosen before is back
+    await fill({ model: 'opus', effort: 'max', showOn: null })
+    expect(says()).toEqual(['Opus 5.5Max', 'Never asks', 'this screen'])
+    await type('')
+    await key(area(), 'Escape')
+    await open()
+    expect(says()).toEqual([own[0], own[1], 'TV'])
+    await click(control('show'))
+    await click(row('this screen'))
+    // The app's own model and effort are carried over as well as chosen ones, and so is another screen
+    await fill({ model: null, effort: null, showOn: 'd-tv' })
+    expect(says()).toEqual(['Claude Code’s default', 'Never asks', 'TV'])
+    expect(host.querySelector('.cp-said')).toBeNull()
+    await fill({ model: 'opus', effort: 'max', showOn: 'd-tv' })
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts().at(-1)!.args).toMatchObject({ model: 'opus', effort: 'max', mode: 'bypassPermissions', showOn: 'd-tv', folder: '~/gone' })
+    await open()
+    expect(says()).toEqual(own)
+    expect(kept()).toEqual(was)
+    // The screen it was for is the one this is
+    await fill({ model: 'opus', effort: 'max', showOn: 'd-here' })
+    expect([control('show')!.textContent, host.querySelector('.cp-said')]).toEqual(['this screen', null])
+    // What it brought was for that app on that machine: with another chosen, what is remembered counts again
+    await click(control('machine'))
+    await click(row('laptop'))
+    expect(says()[0]).toBe(own[0])
+  })
+
+  test('filled in over a draft, it puts the draft and its files aside, says so, sends none of them, and has them back once the start is made', async () => {
+    const { fillComposer } = await import('./startfill')
+    const { ASIDE_SAYS } = await import('./composer')
+    const names = () => [...host.querySelectorAll('.cp-att b')].map((b) => b.textContent)
+    const fill = (prompt: string, files: File[] = []) =>
+      act(async () => fillComposer({ prompt, machineId: 'm1', harness: 'claude-code', folder: '~/code/it-site' }, files))
+    await shown([machine, laptop])
+    await open()
+    await type('Write the long letter')
+    await drop([new File(['x'], 'contract.pdf')])
+    await fill('Book the hotel', [new File(['y'], 'dates.txt')])
+    await settle()
+    expect([area().value, names()]).toEqual(['Book the hotel', ['dates.txt']])
+    expect(host.querySelector('.cp-said')!.textContent).toContain(ASIDE_SAYS)
+    // Changed for it and back, neither is lost: what was typed into the filled words is somebody's words
+    await type('Book the hotel by the sea')
+    await click([...host.querySelectorAll('.cp button')].find((b) => b.textContent === 'Bring it back'))
+    expect([area().value, names()]).toEqual(['Write the long letter', ['contract.pdf']])
+    await click([...host.querySelectorAll('.cp button')].find((b) => b.textContent === 'Bring it back'))
+    expect([area().value, names()]).toEqual(['Book the hotel by the sea', ['dates.txt']])
+    // Filled in once more over words nobody changed, those are not kept as if they were the person's
+    await click([...host.querySelectorAll('.cp-att-x')][0])
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts().at(-1)!.args).toMatchObject({ prompt: 'Book the hotel by the sea' })
+    expect(restName()).toBe('Draft: Write the long letter')
+    await open()
+    expect(names()).toEqual(['contract.pdf'])
+    expect(host.querySelector('.cp-said')).toBeNull()
+    await fill('Book the train')
+    await fill('Book the plane')
+    await type('')
+    await key(area(), 'Escape')
+    expect(restName()).toBe('Draft: Write the long letter')
+  })
 })
 
 describe('on a phone', () => {
@@ -1573,6 +2071,16 @@ describe('on a phone', () => {
     expect(host.querySelector('[aria-label="More room"]')).toBeNull()
     expect(control('folder')!.textContent).toBe('…/it')
     expect(control('folder')!.querySelector('.cp-path')!.getAttribute('title')).toBe('/home/ana/programming/it')
+  })
+
+  test('how it asks is told before Start is pressed: it is named to a reader of the screen, and each way has a picture of its own', async () => {
+    await shown()
+    await open()
+    expect(nameOf(control('asks')!)).toBe('How it asks: Auto')
+    const { askings } = await import('./composer-data')
+    const { askGlyph } = await import('./composer-menus')
+    const pictures = (harness: string) => askings(harness).map((a) => askGlyph(a))
+    for (const harness of ['claude-code', 'codex']) expect([harness, new Set(pictures(harness)).size]).toEqual([harness, askings(harness).length])
   })
 
   test('a menu is a sheet with a handle, which asks for no keyboard, tells the composer how tall it is, and closes on a press behind it', async () => {
@@ -1590,6 +2098,50 @@ describe('on a phone', () => {
     expect(pop()).toBeNull()
     expect(document.documentElement.dataset.sheet).toBeUndefined()
     expect(document.activeElement).toBe(area())
+  })
+
+  test('a sheet goes down with the finger that draws it, and closes as it is let go far enough down; brought back up first, it stays', async () => {
+    await shown()
+    await open()
+    await click(control('model'))
+    const sheet = pop()!
+    const finger = (type: string, y: number) =>
+      act(async () => void sheet.querySelector('.pop-handle')!.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: 195, clientY: y })))
+    await finger('pointerdown', 500)
+    await finger('pointermove', 620)
+    // It is still there under the finger, as far down as that is
+    expect([pop(), sheet.style.translate]).toEqual([sheet, '0 120px'])
+    await finger('pointermove', 510)
+    await finger('pointerup', 510)
+    expect([pop(), sheet.style.translate]).toEqual([sheet, ''])
+    // Drawn up it goes nowhere
+    await finger('pointerdown', 500)
+    await finger('pointermove', 400)
+    expect(sheet.style.translate).toBe('0 0px')
+    await finger('pointermove', 560)
+    await finger('pointerup', 560)
+    expect(pop()).toBeNull()
+  })
+
+  test('Back closes the sheet, and then the composer with what is written in it kept, and only then leaves Pages', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: /720px|pointer: coarse/.test(q), addEventListener() {}, removeEventListener() {} }))
+    history.replaceState(null, '', '/machines')
+    history.pushState(null, '', '/')
+    const back = () =>
+      act(async () => {
+        history.back()
+        await new Promise((r) => setTimeout(r, 40))
+      })
+    await shown()
+    await open()
+    await type('Plan the week')
+    await click(control('folder'))
+    await back()
+    expect([pop(), area()?.value, location.pathname]).toEqual([null, 'Plan the week', '/'])
+    await back()
+    expect([composer(), restName(), location.pathname]).toEqual([null, 'Draft: Plan the week', '/'])
+    await back()
+    expect(location.pathname).toBe('/machines')
   })
 
   test('a sheet whose field is typed in takes the whole height, and the window’s change of size closes nothing', async () => {

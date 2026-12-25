@@ -844,14 +844,14 @@ export const OPEN_WITHOUT_ADDON =
   'its conversation is open without It’s add-on, as when it was open before It was installed, so It did not start a second copy of it: type /reload-plugins in it, or open it again if you closed it, and what you did reaches it'
 /**
  * The same of a Pi conversation, whose add-on Pi loads with `/reload`. Shown after "Couldn't
- * wake Pi:", well within the 300 characters the backend keeps.
+ * reopen Pi:", well within the 300 characters the backend keeps.
  */
 export const PI_OPEN_WITHOUT_ADDON =
   'its conversation is open without It’s add-on, as when it was open before It was installed, so It did not start a second copy of it: type /reload in it, or open it again if you closed it, and what you did reaches it'
 /**
  * What the page says of why a conversation could not be reopened, where its app's last words
  * show that the app is signed out on this machine (`signedOut`): in It's words, and not the
- * app's, which for Codex are a status code and a request's id. Shown after "Couldn't wake <app>:".
+ * app's, which for Codex are a status code and a request's id. Shown after "Couldn't reopen <app>:".
  */
 export const signedOutWhy = (app: string): string => `${app} is signed out on this machine, so it could not run: open ${app} and sign in`
 /** What the page says of a click for a Codex conversation that is open and whose last turn the person interrupted (`CODEX_INTERRUPTED` in the protocol). */
@@ -1385,6 +1385,25 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     if (w.want !== before) w.generation++
     void tellTurns()
   }
+  /** Whether It takes the word that a run was cut off (`TAKES.turnCut`), as it says at its door. */
+  let cutTaken: boolean | undefined
+  /**
+   * Tells It of each conversation whose run was cut off as It stopped here, so that its workspace
+   * says so also where its app tells nothing of its turns. Told as this connector stops, where
+   * there is time, and otherwise by the one that starts next.
+   */
+  const tellCut = async (): Promise<void> => {
+    if (over || cutTaken === undefined || !cutUntold.size) return
+    for (const key of [...cutUntold]) {
+      // An It that does not take it is not told later either, when it may long have run again
+      if (cutTaken) {
+        const [harness, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)]
+        for (const s of conversationIds({ harness, id })) await call('mutation', api.turns.say, { for: s, cut: true })
+      }
+      cutUntold.delete(key)
+    }
+    keepCutOff()
+  }
   let tellingTurns = false
   /** Whether a pass has come round since It was last told: what waits for a turn to begin is taken back with a pass, and not the moment its last turn ends, since the next one mostly begins at once. */
   let turnsSettle = false
@@ -1412,6 +1431,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         await call('mutation', api.turns.say, {})
         turnsForgotten = true
       }
+      // Kept for the next pass where it could not be told, and holds back no other word
+      await tellCut().catch(() => {})
       for (const id of handedTo.keys()) if (!toConfirm.has(id)) handedTo.delete(id)
       // What is no longer running is told first: where It takes only so much at once, a turn that
       // ended is not left said to be running behind turns that have begun
@@ -2857,11 +2878,18 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * conversation is written as `{ key, left: 'unknown' }`, and every other by its key alone.
    */
   const mayRun = new Set<string>()
+  /**
+   * And those It is still to be told of (`tellCut`): each was cut off as It stopped here, and not
+   * for a reason of the run's own. As this connector stops they are written with the conversation,
+   * as `{ key, untold: true }`, for the one that starts next where this one cannot say it in time.
+   */
+  const cutUntold = new Set<string>()
   for (const noted of readJson<unknown[]>(cutOffFile()) ?? []) {
     const key = typeof noted === 'string' ? noted : (noted as { key?: unknown } | null)?.key
     if (typeof key !== 'string') continue
     cutOff.add(key)
     if (typeof noted !== 'string' && (noted as { left?: unknown }).left === 'unknown') mayRun.add(key)
+    if (typeof noted !== 'string' && (noted as { untold?: unknown }).untold === true) cutUntold.add(key)
   }
   // Each is owed until its conversation has been told, which may be several starts of this
   // connector later: so the list is kept in its file for as long as anything is on it
@@ -2871,12 +2899,16 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     try {
       while (cutOff.size > 200) cutOff.delete(cutOff.values().next().value!)
       // What is said of a turn's leavings goes with the word that it was cut off
-      for (const key of mayRun) if (!cutOff.has(key)) mayRun.delete(key)
+      for (const also of [mayRun, cutUntold]) for (const key of also) if (!cutOff.has(key)) also.delete(key)
       if (over) return
       if (cutOff.size)
         writePrivate(
           cutOffFile(),
-          [...cutOff].map((key) => (mayRun.has(key) ? { key, left: 'unknown' } : key)),
+          [...cutOff].map((key) =>
+            mayRun.has(key) || (closing && cutUntold.has(key))
+              ? { key, ...(mayRun.has(key) ? { left: 'unknown' } : {}), ...(closing && cutUntold.has(key) ? { untold: true } : {}) }
+              : key,
+          ),
         )
       else rmSync(cutOffFile(), { force: true })
       cutOffKept = true
@@ -2933,8 +2965,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     click?: string
   }
   /** The workspaces' runs from before this connector that were found cut off and ended, whose ending It is still to be told (`sendStartEnds`). */
-  const startsCut: { key: string; run: string; click?: string }[] = []
-  const startCutOff = (key: string, run: string, click?: string) => void startsCut.push({ key, run, ...(click ? { click } : {}) })
+  const startsCut: { key: string; harness: string; run: string; click?: string }[] = []
+  const startCutOff = (key: string, harness: string, run: string, click?: string) => void startsCut.push({ key, harness, run, ...(click ? { click } : {}) })
   /** Whether a run's key names the workspace it was begun for, and no conversation. */
   const unboundRun = (key: string, run: Run): boolean => run.workspace !== undefined && key.slice(key.indexOf(':') + 1) === run.workspace
   /** The note of runs from before could not be read, as this connector found when it started: it reopens nothing, whatever became of the file since. */
@@ -3111,6 +3143,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if (cutOff.delete(key)) keepCutOff()
     } else if (!unbound) {
       cutOff.add(key)
+      cutUntold.add(key)
       // Nothing of the run is left, as this look has made sure: where a clear of it had already
       // written down that something may still be running, and was cut short before it let go of
       // the run's note, that word no longer holds
@@ -3124,7 +3157,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     // A workspace's run that was cut off with the connector that ran it is over, and It is told so,
     // as of a run that ended: its conversation, where it has one, is reopened for what is typed to
     // it next, told that its turn was cut off
-    if (was.workspace && was.run) startCutOff(was.workspace, was.run, was.click)
+    if (was.workspace && was.run) startCutOff(was.workspace, key.slice(0, colon), was.run, was.click)
     // What was set aside for it while it was held is tried again
     revive(key.slice(0, colon), key.slice(colon + 1))
     return true
@@ -4550,17 +4583,27 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     [...startsNow.values()].some((s) => s.key === key || (s.conversation !== undefined && follow(s.conversation) === key))
 
   /** How each start's run ended, by the run's name, until It has been told. */
-  const startEnds = new Map<string, { key: string; outcome: 'ok' | 'failed' | 'stopped'; failure?: string; click?: string; code?: number }>()
+  const startEnds = new Map<string, { key: string; outcome: 'ok' | 'failed' | 'stopped'; failure?: string; click?: string; code?: number; cut?: string }>()
   for (const told of startsUntold()) startEnds.set(told.run, told)
   let sendingEnds = false
   /** Tells It how each start's run that has ended ended, and tries again with each pass for any it could not tell. */
   const sendStartEnds = async (): Promise<void> => {
     for (const cut of startsCut.splice(0))
-      if (!startEnds.has(cut.run)) startEnds.set(cut.run, { key: cut.key, outcome: 'ok', ...(cut.click ? { click: cut.click } : {}) })
+      if (!startEnds.has(cut.run)) startEnds.set(cut.run, { key: cut.key, outcome: 'ok', cut: cut.harness, ...(cut.click ? { click: cut.click } : {}) })
     if (sendingEnds || over || recovery.erased || !startEnds.size) return
     sendingEnds = true
     try {
       for (const [run, end] of [...startEnds]) {
+        // One that was found cut off is told so first, by its workspace: the connector that died with it may not have known its conversation
+        if (end.cut) {
+          if (cutTaken === undefined) continue
+          const told =
+            !cutTaken ||
+            (await call('mutation', api.turns.say, { for: { harness: end.cut, id: end.key }, cut: true })
+              .then(() => true)
+              .catch(() => false))
+          if (!told) continue
+        }
         const done = await call('mutation', api.workspaces.ended, {
           key: end.key,
           run,
@@ -4976,7 +5019,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // Ended with this connector, or because this machine does not fit the It it joined: the conversation is there, cut off
       if (entry.conversation) {
         cutOff.add(follow(entry.conversation))
+        cutUntold.add(follow(entry.conversation))
         keepCutOff()
+        // Before its run is said to have ended, so that its workspace is not said to have finished in between
+        await tellCut().catch(() => {})
       }
       return { outcome: 'ok' }
     }
@@ -6549,6 +6595,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     // told the older way after a while, and only the door's answer would say that It keeps more
     turnsTaken = door?.takes.includes(TAKES.turnReports)
     notLoadedTaken = door?.takes.includes(TAKES.notLoadedReports)
+    cutTaken = door?.takes.includes(TAKES.turnCut)
     if (door === undefined) return seldom('door', 'could not ask It at its door which later forms of a call it takes; asked again in a minute')
     // Whether It takes workspaces: its starts are then asked for, and what this machine can start is reported
     const startsTaken = door.takes.includes(TAKES.workspaces)
@@ -7274,7 +7321,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   // (Not the run a person has just stopped, which is ending for that reason and is noted as
   // stopped. That is told by the run's own name: the conversation may still be owed the word
   // that the run before this one was stopped, which says nothing of why this one is ending)
-  for (const key of reopenedNow.keys()) if (stoppedRun.get(key) === undefined || stoppedRun.get(key) !== runNames.get(key)) cutOff.add(key)
+  for (const key of reopenedNow.keys())
+    if (stoppedRun.get(key) === undefined || stoppedRun.get(key) !== runNames.get(key)) {
+      cutOff.add(key)
+      cutUntold.add(key)
+    }
   keepCutOff()
   for (const run of reopenedNow.values()) run.abort()
   // What it started for a workspace ends with it too, and It is told so before this connector goes
@@ -7301,6 +7352,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       ...(asked ? [call('mutation', api.machines.stopping, {})] : []),
       ...givenBack.map((id) => release(id)),
       confirmAll(),
+      tellCut().catch(() => {}),
       ...queues.values(),
       ...startsGoing,
     ]),

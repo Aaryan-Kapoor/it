@@ -77,7 +77,7 @@ const stand = vi.hoisted(() => ({
   unknown: new Set<string>(),
   profiles: true,
   /** What It says at its door of whether it takes every later form of a call this program knows: undefined where the door cannot be asked. */
-  takes: true as boolean | undefined,
+  takes: true as boolean | readonly string[] | undefined,
   /** Where a test holds It's door from answering until it lets it: the door answers once this is settled. */
   doorHeld: null as null | Promise<void>,
   /** How the live connection tells the connector that It refused this machine as nobody, with the refusal: a test tells it so as the connection would. */
@@ -382,7 +382,9 @@ vi.mock('./src/lib', async (original) => {
     backendDoor: async () => {
       await stand.doorHeld
       stand.doorAnswered++
-      return stand.takes === undefined ? undefined : { takes: stand.takes ? Object.values(TAKES) : [], now: Date.now() - stand.fast }
+      return stand.takes === undefined
+        ? undefined
+        : { takes: Array.isArray(stand.takes) ? stand.takes : stand.takes ? Object.values(TAKES) : [], now: Date.now() - stand.fast }
     },
     live: (onNotKnown?: (why: unknown) => void) => ({
       onUpdate: (fn: any, args: unknown, heard: (value: any) => void) => {
@@ -1232,7 +1234,7 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     offered({ ...click(1), session: { harness: 'pi', id: 'session-one' } })
     expect(await local('/clicks', { method: 'POST', body: report })).toMatchObject({ ok: false, clicks: [], runtime: { state: 'incompatible' } })
     const health = await local<{ addons: Record<string, { detail: string }> }>('/health')
-    expect(health?.addons.pi?.detail).toMatch(/restart the agent app/)
+    expect(health?.addons.pi?.detail).toMatch(/restart the app/)
     expect(stand.calls.filter((c) => c.name === 'delivery:claim')).toEqual([])
     report.addon = { ...report.addon, api: 1, version: ADDONS.pi!.build }
     const heard = await local<{ clicks: unknown[] }>('/clicks', { method: 'POST', body: report })
@@ -9014,6 +9016,12 @@ process.stdin.on('end', () => {
     expect(existsSync(path.join(home, 'runs.json'))).toBe(false)
     expect(said.some((line) => /^a codex conversation \([0-9a-f]{8}\) was still running from before this started/.test(line))).toBe(true)
     expect(said.some((line) => line.includes('could not be checked on or ended'))).toBe(false)
+    // It is told so, for the workspace of an app that tells nothing of its turns
+    await until(() => stand.calls.some((c) => c.name === 'turns:say' && c.args.cut === true), 90_000)
+    expect(stand.calls.filter((c) => c.name === 'turns:say' && c.args.cut).map((c) => c.args)).toEqual([
+      { for: { harness: 'codex', id: 'thread-1' }, cut: true },
+      { for: { harness: 'codex', id: 'thread-2' }, cut: true },
+    ])
     // Reopened for something, it is told that its turn was cut off
     stand.closed.add('thread-1')
     me('codex')
@@ -10090,6 +10098,39 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(calls('workspaces:ended')).toMatchObject([{ key: KEY, outcome: 'ok' }])
   }, 30_000)
 
+  for (const [what, takes] of [
+    ['is said to have been cut off before it is said to have ended', true],
+    ['is said only to have ended to an It that does not take the word that it was cut off', false],
+  ] as const)
+    test(`a run in a known conversation that ends with the service ${what}`, async () => {
+      const app = standInApp('codex', 120)
+      const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+      made.push(folder)
+      if (!takes) stand.takes = Object.values(TAKES).filter((t) => t !== TAKES.turnCut)
+      await start('socket', { wanted: ['codex'] })
+      await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+      offer(startClick(folder))
+      await until(() => app.started(), 20_000)
+      await local('/heard', { method: 'POST', body: { workspace: KEY, harness: 'codex', session: 'thread-9' } })
+      await stop?.()
+      stop = null
+      const told = stand.calls.filter((c) => c.name === 'workspaces:ended' || (c.name === 'turns:say' && c.args.cut))
+      expect(told.map((c) => c.name)).toEqual(takes ? ['turns:say', 'workspaces:ended'] : ['workspaces:ended'])
+      if (takes) expect(told[0]!.args).toEqual({ for: { harness: 'codex', id: 'thread-9' }, cut: true })
+      // Its conversation is owed the word either way, and It is owed none any more
+      expect(JSON.parse(readFileSync(path.join(home, 'cut-off.json'), 'utf8'))).toEqual(['codex:thread-9'])
+    }, 30_000)
+
+  test('a conversation that the connector before this one could not say was cut off is said to be as this one starts, once', async () => {
+    await start('socket', { wanted: ['codex'] }, (home) =>
+      writeFileSync(path.join(home, 'cut-off.json'), JSON.stringify(['codex:thread-1', { key: 'codex:thread-2', untold: true }])),
+    )
+    const cut = () => calls('turns:say').filter((c) => c.cut)
+    await until(() => cut().length > 0, 20_000)
+    await until(() => JSON.stringify(readJson(path.join(home, 'cut-off.json'))) === JSON.stringify(['codex:thread-1', 'codex:thread-2']))
+    expect(cut()).toEqual([{ for: { harness: 'codex', id: 'thread-2' }, cut: true }])
+  }, 30_000)
+
   test('a run of a workspace that a connector which died left running is ended as the connector starts, and It is told it is over', async () => {
     standInApp('codex')
     const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
@@ -10115,6 +10156,9 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(alive(left.pid!)).toBe(false)
     await until(() => calls('workspaces:ended').length > 0, 20_000)
     expect(calls('workspaces:ended')[0]).toEqual({ key: KEY, run: 'run-before', outcome: 'ok' })
+    // Said by its workspace to have been cut off, and first: its conversation was not known here
+    const told = stand.calls.filter((c) => c.name === 'workspaces:ended' || (c.name === 'turns:say' && c.args.cut))
+    expect(told[0]).toMatchObject({ name: 'turns:say', args: { for: { harness: 'codex', id: KEY }, cut: true } })
     // No conversation is owed a word for it: none was known
     expect(existsSync(path.join(home, 'cut-off.json')) ? readFileSync(path.join(home, 'cut-off.json'), 'utf8') : '').not.toContain(KEY)
   }, 30_000)
