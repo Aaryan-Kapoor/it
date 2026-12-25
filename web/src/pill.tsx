@@ -92,6 +92,12 @@ const ASIDE = `${DRAFT} aside`
 let filledWith: string | null = null
 const holdsWords = (key: string): boolean => draftOf(key).text.trim() !== '' || draftOf(key).files.length > 0
 
+/** What is left of a draft once `sent` has gone: what was written on after it, and the whole of a draft that only begins with the same letters. */
+const writtenAfter = (text: string, sent: string): string => {
+  const after = text.startsWith(sent) ? text.slice(sent.length) : null
+  return after === null || !/^(\s|$)/.test(after) ? text : after.trimStart()
+}
+
 /** Which menu a failed start's choice to change opens. */
 const PICKS: Record<NonNullable<StartFill['pick']>, MenuName> = { app: 'model', mode: 'asks', machine: 'machine', folder: 'folder' }
 
@@ -175,10 +181,9 @@ export function Pill({
 
   /**
    * A start was made. What it sent is let go of, from the draft as it stands now: words written
-   * since, and files added since, stay. The composer closes where it is the one that sent the
-   * start, or where nothing else has been written; one opened since, with other words in it, is
-   * left as it is. The start may be answered long after the composer that sent it was drawn, so
-   * everything here is read as it is now.
+   * since, and files added since, stay, and so does the composer they are in, where the person may
+   * still be typing. Else it closes, but for one opened since, with other words in it. The start may
+   * be answered long after the composer that sent it was drawn, so everything here is read as it is now.
    */
   const startedNow = useRef(onStarted)
   startedNow.current = onStarted
@@ -193,12 +198,17 @@ export function Pill({
     const untouched = draftOf(DRAFT).text === sent.text
     // Put aside as it was on its way, it went all the same
     for (const key of [DRAFT, ASIDE])
-      changeDraft(key, (d) => ({ ...d, text: d.text === sent.text ? '' : d.text, files: d.files.filter((p) => !sent.files.includes(p.id)) }))
-    if (!holdsWords(DRAFT)) bringBack()
+      changeDraft(key, (d) => ({
+        ...d,
+        text: writtenAfter(d.text, sent.text),
+        files: d.files.filter((p) => !sent.files.includes(p.id)),
+      }))
+    const more = holdsWords(DRAFT)
+    if (!more) bringBack()
     // The screen it is shown on is chosen for one start, and goes back to this one
     setShow(null)
     if (!here.current) return
-    if ((sent.here || untouched) && holdsNow.current === 'composer') {
+    if (!more && (sent.here || untouched) && holdsNow.current === 'composer') {
       // The composer is gone at once, and its glass flies to the card the start made, where the person stays on Pages for it
       const box = shell.current?.getBoundingClientRect()
       if (box && !open && stayKept()) takeOff(key, box)

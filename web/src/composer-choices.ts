@@ -70,7 +70,7 @@ export interface Choices {
   app: AppChoice | null
   /** The app chosen last on this machine, where it cannot be started there now and another is started instead. */
   instead: AppChoice | null
-  /** The model chosen last for this app, by its id, where its machine offers it no more and the app's default is used. */
+  /** The model chosen last for this app, by its id, where the chosen machine does not offer it and the app's default is used. */
   modelGone: string | null
   /** The apps of the model menu's side list. */
   rows: AppRow[]

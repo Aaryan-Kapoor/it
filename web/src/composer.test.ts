@@ -887,6 +887,21 @@ describe('the model', () => {
     expect(rows().map((r) => r.textContent)).toEqual(['GPT-6.2-Sol'])
   })
 
+  test('a favourite taken off among the favourites takes its row and leaves the keyboard in the menu, which Escape closes and not the composer', async () => {
+    localStorage.setItem('it.start.favourites', JSON.stringify(['claude-code:opus']))
+    await shown()
+    await open()
+    await click(control('model'))
+    await click(side('Favourites'))
+    const star = pop()!.querySelector('.pop-star') as HTMLElement
+    star.focus()
+    await click(star)
+    expect(rows()).toHaveLength(0)
+    expect(pop()!.contains(document.activeElement)).toBe(true)
+    await key(document.activeElement!, 'Escape')
+    expect([pop(), composer() !== null]).toEqual([null, true])
+  })
+
   test('where the app chosen last is switched off for It on its machine, it says that another starts instead, and the menu says the app is off', async () => {
     localStorage.setItem('it.start.choices', JSON.stringify({ app: { m1: 'codex' } }))
     await shown([{ ...machine, wanted: ['claude-code', 'pi', 'hermes'] }])
@@ -1289,12 +1304,12 @@ describe('the screen it is shown on', () => {
 })
 
 describe('what is remembered', () => {
-  test('a screen that was locked since, and a model that its machine offers no more, are said to be passed over, and the start goes without them', async () => {
+  test('a screen that was locked since, and a model that its machine does not offer, are said to be passed over, and the start goes without them', async () => {
     const said = () => host.querySelector('.cp-said')?.textContent ?? null
     localStorage.setItem('it.start.choices', JSON.stringify({ model: { 'claude-code': 'opus-4' } }))
     await shown()
     await open()
-    expect(said()).toBe('opus-4 is not offered on studio any more, so Claude Code’s default is used instead.')
+    expect(said()).toBe('opus-4 is not offered on studio, so Claude Code’s default is used instead.')
     await click(control('show'))
     await click(row('TV'))
     await click(control('model'))
@@ -1310,6 +1325,17 @@ describe('what is remembered', () => {
     await settle()
     expect(starts()[0]!.args).not.toHaveProperty('showOn')
     expect(starts()[0]!.args).toMatchObject({ model: 'opus' })
+  })
+
+  test('a model chosen on one machine is not said to have been offered on another that never had it', async () => {
+    const said = () => host.querySelector('.cp-said')?.textContent ?? null
+    localStorage.setItem('it.start.choices', JSON.stringify({ model: { 'claude-code': 'sonnet' } }))
+    await shown([machine, { ...laptop, startModels: { 'claude-code': { models: [machine.startModels['claude-code'].models[0]], efforts: [] } } }])
+    await open()
+    expect(said()).toBeNull()
+    await click(control('machine'))
+    await click(row('laptop'))
+    expect(said()).toBe('sonnet is not offered on laptop, so Claude Code’s default is used instead.')
   })
 
   test('every choice but the screen is there in a composer drawn afresh', async () => {
@@ -1632,9 +1658,30 @@ describe('a start', () => {
     await settle()
     expect(starts()).toHaveLength(1)
     expect(started).toEqual([['wabcdefghijklmnop', false]])
-    expect(restName()).toBe('Draft: And then the November detail')
-    await open()
+    // Its composer stays, where the next letter goes
+    expect(document.activeElement).toBe(area())
+    expect(area().value).toBe('And then the November detail')
     expect(chips()).toEqual(['november.csv'])
+  })
+
+  test('that finishes while the person writes on after its words clears those, and keeps what came after them', async () => {
+    const held = slow()
+    await shown()
+    await open()
+    await type('Show the Q4 numbers')
+    await key(area(), 'Enter')
+    await type('Show the Q4 numbers And then the November detail')
+    await act(async () => held.make())
+    await settle()
+    expect(area().value).toBe('And then the November detail')
+    expect(document.activeElement).toBe(area())
+    // Words of their own that begin with the same letters are nothing of what was sent
+    await type('Plan')
+    await key(area(), 'Enter')
+    await type('Planning is for later')
+    await act(async () => held.make())
+    await settle()
+    expect(area().value).toBe('Planning is for later')
   })
 
   /** A backend whose answer to a start waits until it is let through, or refused. */

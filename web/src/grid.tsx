@@ -333,11 +333,16 @@ export function PagesGrid({
 
   const ready = pages !== undefined && list !== undefined
   const all = useMemo(() => (ready ? cardsOf(pages, list, screens, heard, seen) : []), [ready, pages, list, screens, heard, seen])
-  const renamed = renaming === null || !ready || all.some((c) => c.key === renaming)
-  // Left noted, a card brought back later would open its field by itself, and take the keyboard with it
+  const there = (key: string | null | undefined) => key == null || !ready || all.some((c) => c.key === key)
+  const renamed = there(renaming)
+  const menuThere = there(cardMenu?.key)
+  const trayThere = there(tray)
+  // Left noted, a card brought back later would open its field, its menu or its tray by itself, and take the keyboard with it
   useEffect(() => {
     if (!renamed) setRenaming(null)
-  }, [renamed])
+    if (!menuThere) setCardMenu(null)
+    if (!trayThere) setTray(null)
+  }, [renamed, menuThere, trayThere])
   const machineCount = useMemo(() => new Set(all.map((c) => c.machine).filter(Boolean)).size, [all])
   const filter: Filter = showing === 'archived' ? 'all' : showing
   useLayoutEffect(() => {
@@ -381,7 +386,8 @@ export function PagesGrid({
     return () => document.removeEventListener('keydown', key)
   }, [])
 
-  // What was just started is the first card, and the keys are on it as soon as the grid has it
+  // What was just started is the first card, and the keys are on it as soon as the grid has it, but
+  // where the person is typing or has opened something meanwhile, which keeps them
   const freshThere = fresh !== null && shown.some((c) => c.key === fresh)
   useLayoutEffect(() => {
     if (!fresh || !freshThere) return
@@ -389,7 +395,8 @@ export function PagesGrid({
     const card = cardEl(grid.current, fresh)
     // The glass the start left where its composer was flies to the card, which then comes in
     if (card && fresh.startsWith('w:')) flightFor(fresh.slice(2))?.land(card)
-    card?.focus({ preventScroll: true })
+    const typing = document.activeElement?.closest('input, textarea, select, [contenteditable="true"]')
+    if (!typing && !openInSight(DIALOG_OR_MENU)) card?.focus({ preventScroll: true })
     setFresh(null)
   }, [fresh, freshThere])
 
@@ -403,7 +410,8 @@ export function PagesGrid({
   useEffect(() => {
     if (tray === null) return
     const onEscape = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
+      // One that has closed something over the card, as the composer opened with the slash, closes nothing more
+      if (e.key !== 'Escape' || e.defaultPrevented) return
       setTray(null)
       document.querySelector<HTMLElement>('.page-card.is-menu-open .card-more')?.focus()
     }

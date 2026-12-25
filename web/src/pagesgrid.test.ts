@@ -19,6 +19,8 @@ const asked: { name: string; args: Record<string, unknown> }[] = []
 let data: Record<string, unknown> = {}
 /** Whether It is away: what is asked of it is answered by nobody. */
 let away = false
+/** What the answer to a start waits for, where a test goes on meanwhile. */
+let made: Promise<void> | undefined
 /** Whether that has gone on for a while, as the connection counts its tries. */
 let lost = false
 vi.mock('convex/react', async () => ({
@@ -27,6 +29,7 @@ vi.mock('convex/react', async () => ({
     query: async (fn: unknown) => data[getFunctionName(fn as never)] ?? {},
     mutation: async (fn: unknown, args: Record<string, unknown>) => {
       asked.push({ name: getFunctionName(fn as never), args })
+      await made
       return { key: 'wnewaaaaaaaaaaaaaaaa' }
     },
     subscribeToConnectionState: () => () => {},
@@ -579,6 +582,24 @@ describe('a card’s tray', () => {
     await key(document.activeElement!, 'Escape')
     expect(item('Outage note to customers').classList.contains('is-menu-open')).toBe(false)
     expect(document.activeElement).toBe(button)
+  })
+
+  test('Escape closes the composer or the window of calls that was opened over it, and leaves it for the next', async () => {
+    data['attention:open'] = [{ ...CALL, framed: false, name: 'Pull request 557', page: null, workspace: PR.key }]
+    await draw()
+    await click(more('Outage note to customers'))
+    const open = () => item('Outage note to customers').classList.contains('is-menu-open')
+    expect(open()).toBe(true)
+    await key(action('Outage note to customers', 'Copy link'), '/')
+    expect(box()).not.toBeNull()
+    await key(box()!, 'Escape')
+    expect([box(), open()]).toEqual([null, true])
+    await click(host.querySelector('.pl-need')!)
+    expect(host.querySelector('.cw')).not.toBeNull()
+    await key(host.querySelector('.cw')!, 'Escape')
+    expect([host.querySelector('.cw'), open()]).toEqual([null, true])
+    await key(document.body, 'Escape')
+    expect(open()).toBe(false)
   })
 
   test('pins and unpins a page and a workspace, each as the backend takes it, and opens nothing', async () => {
@@ -1385,6 +1406,19 @@ describe('a card’s menu', () => {
       expect((link as unknown as { style: { WebkitTouchCallout?: string } }).style.WebkitTouchCallout).toBe('none')
   })
 
+  test('goes with its card, and does not come up by itself once that is back', async () => {
+    await draw()
+    await ask(card('Three days in Lisbon'))
+    expect(menu()).not.toBeNull()
+    data['workspaces:list'] = [NOTES, PR, RUNS]
+    await draw()
+    expect(menu()).toBeNull()
+    data['workspaces:list'] = [LISBON, NOTES, PR, RUNS]
+    await draw()
+    expect(card('Three days in Lisbon')).toBeDefined()
+    expect(menu()).toBeNull()
+  })
+
   test('closes when the person scrolls the grid under it, rather than come to lie over another card, and not when the browser moves the grid by itself as a card comes', async () => {
     await draw()
     await ask(card('Three days in Lisbon'))
@@ -1833,14 +1867,15 @@ describe('the archived pages', () => {
 
 describe('what starts an agent', () => {
   const NEW = ws('wnewaaaaaaaaaaaaaaaa', 'A scoreboard for Friday', { facts: working, updatedAt: NOW })
-  /** Writes in the composer and sends it. */
-  const send = async (words: string, more: KeyboardEventInit = {}) => {
-    await click(host.querySelector('.pl-words') as HTMLElement)
-    const set = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!
-    await act(async () => {
-      set.call(box(), words)
+  /** Writes in the composer, and sends what is written. */
+  const write = (words: string) =>
+    act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box(), words)
       box()!.dispatchEvent(new Event('input', { bubbles: true }))
     })
+  const send = async (words: string, more: KeyboardEventInit = {}) => {
+    await click(host.querySelector('.pl-words') as HTMLElement)
+    await write(words)
     await key(box()!, 'Enter', more)
     await act(async () => new Promise((r) => setTimeout(r, 20)))
   }
@@ -1914,6 +1949,32 @@ describe('what starts an agent', () => {
     await draw()
     expect(names().slice(0, 2)).toEqual(['This morning’s brief', 'A scoreboard for Friday'])
     expect(document.activeElement).toBe(card('A scoreboard for Friday'))
+  })
+
+  test('what is written on while a start is on its way keeps its composer and the keyboard, as the start is made and as its card comes', async () => {
+    const { guardTyping } = await import('./keys')
+    const stop = guardTyping()
+    let make!: () => void
+    made = new Promise((ok) => {
+      make = ok
+    })
+    try {
+      await draw()
+      await send('A scoreboard for Friday')
+      await write('And then the November detail')
+      await key(box()!, 'l')
+      await act(async () => make())
+      // What it sent is gone, and the next letter goes where the one before it did
+      expect(document.activeElement).toBe(box())
+      expect(box()!.value).toBe('And then the November detail')
+      data['workspaces:list'] = [NEW, LISBON, NOTES, PR, RUNS]
+      await draw()
+      expect(card('A scoreboard for Friday')).toBeDefined()
+      expect(document.activeElement).toBe(box())
+    } finally {
+      made = undefined
+      stop()
+    }
   })
 
   test('Ctrl and Enter opens the new page, and so does every start once staying on Pages is switched off', async () => {

@@ -4291,8 +4291,8 @@ iframe.page-frame.is-loaded {
   flex-direction: column;
   gap: 10px;
 }
-/* A group's name, over the panel it names. A dialog opened from here is drawn in here too, and its title has a look of its own */
-.list-view h2:where(:not(.modal-title)) {
+/* A group's name, over the panel it names */
+.list-view h2 {
   font-size: var(--t-base);
   font-weight: 600;
   letter-spacing: -0.01em;
