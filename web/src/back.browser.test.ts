@@ -260,8 +260,12 @@ describe.each(BROWSERS)('with something open over the view, in %s', (_name, type
     async () => {
       const tab = await come()
       await tab.click('#open')
+      const anew = tab.waitForEvent('load')
       await tab.evaluate(() => void setTimeout(() => location.reload()))
-      await tab.waitForTimeout(700)
+      await anew
+      // The site has gone back over the step of what was open by itself, however long the browser took to load it
+      await tab.waitForFunction(() => (window as unknown as { seen?: unknown }).seen !== undefined && !(history.state as { itOpen?: true } | null)?.itOpen)
+      await pause(tab)
       expect(await seen(tab)).toEqual(['', '/'])
       await back(tab)
       expect(await seen(tab)).toEqual([null, '/before'])

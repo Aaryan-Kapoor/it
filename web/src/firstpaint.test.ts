@@ -14,7 +14,10 @@ test('the page itself has the mark the site draws, and the site takes its place'
   const page = new DOMParser().parseFromString(readFileSync(path.join(import.meta.dirname, '../index.html'), 'utf8'), 'text/html')
   const root = page.getElementById('root')!
   expect(root.innerHTML).toBe(
-    renderToStaticMarkup(createElement('main', { className: 'splash', role: 'status' }, createElement('span', { className: 'mark' }, createElement(Mark)))),
+    // By its name `first.js` finds it, to say in it that a browser is too old for the site
+    renderToStaticMarkup(
+      createElement('main', { id: 'first', className: 'splash', role: 'status' }, createElement('span', { className: 'mark' }, createElement(Mark))),
+    ),
   )
   document.body.append(document.adoptNode(root))
   await act(async () => createRoot(root).render(createElement('p', null, 'The site')))

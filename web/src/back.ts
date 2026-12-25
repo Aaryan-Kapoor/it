@@ -96,8 +96,13 @@ window.addEventListener('popstate', (e) => {
   // Once what was closed has gone
   setTimeout(settle)
 })
-// Loaded anew with the step there, as after a phone put the tab away: nothing is open any more
-if (onStep()) setTimeout(settle)
+// Loaded anew with the step there, as after a phone put the tab away: nothing is open any more. Gone
+// back over once all of it has loaded: Firefox makes a step of its own of a frame that is still
+// loading as the site goes, and the next Back would seem to do nothing
+if (onStep()) {
+  if (document.readyState === 'complete') setTimeout(settle)
+  else window.addEventListener('load', () => setTimeout(settle), { once: true })
+}
 
 /**
  * Notes that something is open over the view, which Back then closes with `close`, unless it is `held`
