@@ -5,7 +5,7 @@
 // Where an update stands is worked out here once, for these and for the note on the Machines page.
 import { ALIVE, newer, UPGRADE_MS } from '@it/protocol'
 import { type ConvexReactClient, useConvex, useQuery } from 'convex/react'
-import { useRef, useSyncExternalStore } from 'react'
+import { type ReactNode, useRef, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
 import { askNow, notDone, type Step } from './backend'
 import { Glyph } from './glyphs'
@@ -237,8 +237,12 @@ export function stopWarning(m: Updatable): string {
   return runs ? `Updating now stops ${runs === 1 ? 'an agent' : `${runs} agents`} that It started.` : ''
 }
 
+/** Whether the update is over and this tab still has the site of the version before, which only loading it again changes. */
+const isStale = ({ is, to }: Offer): boolean => is === 'done' && newer(to, version)
+
 /** What the bar says: a few words that stand out, and a sentence after them. */
-function wordsOf({ m, is, to }: Offer): [string, string] {
+function wordsOf(offer: Offer): [string, string] {
+  const { m, is, to } = offer
   const on = m.runsIt ? '' : ` on ${m.name}`
   switch (is) {
     case 'out':
@@ -252,8 +256,7 @@ function wordsOf({ m, is, to }: Offer): [string, string] {
     case 'installed':
       return [`It ${to} is installed${on}`, `Restart It on ${m.name} to finish.`]
     case 'done':
-      // A tab that was open through the update still has the site of the version before
-      return [`It is updated to ${to}`, newer(to, version) ? 'Reload this tab to use it.' : '']
+      return [`It is updated to ${to}`, isStale(offer) ? 'Reload this tab to use it.' : '']
     case 'not-heard':
       return [`It ${to} is installed and has not started`, `Run \`it service logs\` on ${m.name} to see why.`]
     default:
@@ -273,8 +276,7 @@ function Bar({ empty }: { empty?: boolean }) {
   const pressable = PRESSED.has(is)
   const warning = pressable ? stopWarning(m) : ''
   const detail = [problem || rest, warning].filter(Boolean).join(' ')
-  // This tab still has the site of the version before
-  const stale = is === 'done' && newer(to, version)
+  const stale = isStale(offer)
   const on = isOnline(m, now)
   return (
     <section className="update-bar" id={SAID_ID} ref={bar} tabIndex={-1} aria-label="Update of It" data-is={is} data-more={bad || warning ? '' : undefined}>
@@ -358,6 +360,20 @@ function TopButton({ barHere, empty }: { barHere: boolean; empty?: boolean }) {
     </button>
   )
 }
+
+/** What asks in the top bar for this tab to be reloaded, left out while the bar over the grid asks for it. */
+function NotInBar({ children }: { children: ReactNode }) {
+  const { offer } = useOffer()
+  return offer && isStale(offer) ? null : children
+}
+export const UnlessBarReloads = ({ barHere, children }: { barHere: boolean; children: ReactNode }) =>
+  barHere ? (
+    <Quietly instead={children}>
+      <NotInBar>{children}</NotInBar>
+    </Quietly>
+  ) : (
+    children
+  )
 
 /** The bar that says a newer It is out, over the grid on Pages. */
 export const UpdateBar = (where: { empty?: boolean }) => (

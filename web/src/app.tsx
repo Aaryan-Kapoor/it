@@ -83,7 +83,7 @@ import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
 import { StillsProvider } from './stills'
 import { tabBelongsTo } from './tab'
-import { UpdateBar, UpdateTop } from './update'
+import { UnlessBarReloads, UpdateBar, UpdateTop } from './update'
 import { pageTiming, useUsedSender } from './used'
 import { TourDialog, useTourOpens } from './welcome'
 import { openWhatsNew, useWhatsNew, WhatsNew } from './whatsnew'
@@ -1376,7 +1376,11 @@ function TopBar({
       {/* How things stand and the few buttons are one end of the bar, and go to a second row together where the first has no room for them */}
       <div className="grid-end">
         <div className={`grid-meta${live ? ' online' : ''}`}>
-          {newer(service?.version, version) && <Updated to={service?.version as string} />}
+          {newer(service?.version, version) && (
+            <UnlessBarReloads barHere={barHere}>
+              <Updated to={service?.version as string} />
+            </UnlessBarReloads>
+          )}
           {display && <Reminders display={display} />}
           {search && count !== undefined && <span className="grid-meta-count">{`${count} ${count === 1 ? NOUN.one : NOUN.many}`}</span>}
           <span className="grid-meta-live" role="status">
@@ -1523,7 +1527,7 @@ function Reminders({ display }: { display: DisplayView }) {
               support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : 'Get a notification here when the site is closed'
             }
             onClick={async () => {
-              const result = await turnOnPush(convex)
+              const result = await orWaits(turnOnPush(convex), { asksPerson: true })
               if (result === 'on') setPushAsked('yes')
               else setPushNote(result)
             }}

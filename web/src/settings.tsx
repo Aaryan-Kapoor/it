@@ -40,7 +40,7 @@ import { say } from './notifications'
 import { thisPairing } from './outbox'
 import { NotYetHere } from './pages'
 import { goesAlong, type Paired, PairedBrowsers } from './paired'
-import { pushSupport, turnOffPush, turnOnPush } from './push'
+import { NOT_SECURE, notSecure, pushSupport, turnOffPush, turnOnPush } from './push'
 import { MediaGrants } from './recording'
 import type { MachineRow } from './start-data'
 import './pill.css'
@@ -148,6 +148,7 @@ function DisplayItem({
   }, [name, forgetRefusal])
   const support = pushSupport()
   const push = useChosen(d.push)
+  const agents = useChosen(d.agents !== false)
   const lockedTo = useChosen(d.lockedTo?.id ?? '')
   // Its name heads it, as a machine's does: under Displays on its own, and in Settings under the group it is in there
   const Name = owner ? 'h2' : 'h3'
@@ -272,6 +273,15 @@ function DisplayItem({
             />
           </label>
         )}
+        {/* No switch where it could not work, and why in its place: this is where one looks for it */}
+        {here && notSecure() && (
+          <div className="switch">
+            <span className="switch-text">
+              Notifications
+              <small className="switch-sub">{NOT_SECURE}</small>
+            </span>
+          </div>
+        )}
         {switchable && (owner || here) && d.agents !== undefined && (
           <label className="switch">
             <span className="switch-text">
@@ -282,9 +292,9 @@ function DisplayItem({
               type="checkbox"
               role="switch"
               aria-label={`Open to agents, ${d.name}`}
-              aria-checked={d.agents}
-              checked={d.agents}
-              onChange={() => act(allowAgents({ displayId: d.id as Id<'displays'>, allowed: !d.agents }))}
+              aria-checked={agents.shown}
+              checked={agents.shown}
+              onChange={() => agents.choose(!agents.shown, act(allowAgents({ displayId: d.id as Id<'displays'>, allowed: !agents.shown })))}
             />
           </label>
         )}
@@ -551,11 +561,12 @@ function Qr({ text }: { text: string }) {
   )
 }
 
-/** One switch on a line of its own, by its name, with what stands in its way under the name where something does. */
-function SwitchRow({ name, on, onChange, sub, refused }: { name: string; on: boolean; onChange: () => void; sub?: string; refused?: ReactNode }) {
+/** One switch on a line of its own, by its name, with what stands in its way under the name where something does. With nothing to change, there is no switch on the line. */
+function SwitchRow({ name, on, onChange, sub, refused }: { name: string; on?: boolean; onChange?: () => void; sub?: string; refused?: ReactNode }) {
+  const Line = onChange ? 'label' : 'div'
   return (
     <li className="row">
-      <label className="switch switch--row">
+      <Line className="switch switch--row">
         {sub ? (
           <span className="switch-text">
             <span className="row-name">{name}</span>
@@ -564,8 +575,8 @@ function SwitchRow({ name, on, onChange, sub, refused }: { name: string; on: boo
         ) : (
           <span className="row-name">{name}</span>
         )}
-        <input type="checkbox" role="switch" aria-checked={on} checked={on} onChange={onChange} />
-      </label>
+        {onChange && <input type="checkbox" role="switch" aria-checked={on} checked={on} onChange={onChange} />}
+      </Line>
       {refused}
     </li>
   )
@@ -607,6 +618,7 @@ function PagesChoices({ display }: { display: DisplayRow | null }) {
             setStay(!stay)
           }}
         />
+        {display && notSecure() && <SwitchRow name="Notifications on this display" sub={NOT_SECURE} />}
         {display && support !== 'unsupported' && (
           <SwitchRow
             name="Notifications on this display"
