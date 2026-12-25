@@ -191,6 +191,13 @@ describe('the site’s stylesheets', () => {
     expect(/\n\.pop-handle \{([^}]*)\}/.exec(sheets.find((s) => s.file === 'pill.css')!.text)![1]).toContain('height: 40px')
   })
 
+  test('the count in the site’s bar is as tall under a finger as the buttons after it', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    const coarse = shared.slice(shared.indexOf('@media (pointer: coarse) {'))
+    expect(coarse).toMatch(/\.grid-icon-btn,[^{}]*\{\s*width: 40px;\s*height: 40px;/)
+    expect(coarse).toMatch(/\.grid-actions \.need-others \{\s*height: 40px;/)
+  })
+
   test('where a page’s bar has room for one word of a lock, it is the one that says what a press does', () => {
     const shared = sheets.find((s) => s.file === 'styles.css')!.text
     const hidden = [...shared.matchAll(/([^{}]*\.lock-mark[^{}]*)\{\s*display: none;\s*\}/g)].map((m) => m[1]!.trim())

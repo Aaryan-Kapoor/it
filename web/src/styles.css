@@ -2663,6 +2663,7 @@ input.card-title::selection {
   font: inherit;
 }
 
+/* Where there is room for one of the two, it is the word that says what a press does: the lock beside it says the rest */
 @media (max-width: 520px) {
   .lock-mark > span:not(.lock-mark-how) {
     display: none;
@@ -7060,6 +7061,10 @@ fieldset.media-bar {
   }
   .switch-row {
     min-height: 40px;
+  }
+  /* As tall as the buttons after it in the site's bar */
+  .grid-actions .need-others {
+    height: 40px;
   }
   .page-talk-x,
   .page-talk-close,
