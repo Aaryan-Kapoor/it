@@ -427,22 +427,19 @@ describe.skipIf(!program || process.platform === 'win32')('`it network`, run as 
     return { exit: code, ...(JSON.parse(ran.err().trim().split('\n').pop()!).error as { code: string; message: string; hint?: string }) }
   }
   afterEach(async () => {
-    for (const child of children.splice(0)) {
-      if (child.exitCode === null && child.signalCode === null) {
-        child.kill('SIGTERM')
-        // This is given ten seconds. A service that has not ended shortly before says what holds it
-        const late = setTimeout(() => console.log(`The service has not ended eight seconds after it was asked to. Its log:\n${log()}`), 8000)
-        await new Promise((resolve) => child.once('exit', resolve))
-        clearTimeout(late)
-      }
-    }
+    const left = children.splice(0).filter((child) => child.exitCode === null && child.signalCode === null)
+    for (const child of left) child.kill('SIGTERM')
+    // A service waits for the backend program to close its database, which on a busy machine is seconds.
+    // One that takes longer than that keeps its folder and its ports, and its log says what holds it
+    if (!(await until(() => left.every((child) => child.exitCode !== null || child.signalCode !== null))))
+      throw new Error(`The service a test started had not stopped 20 seconds after it was asked to. Its log:\n${log()}`)
     // Where nobody asked for it, no service a test here started has had its door open on every address of the machine
     const opened = lines().filter((line) => line.includes('the network is on'))
     rmSync(folder, { recursive: true, force: true })
     // Given back last, when everything the test started on it has stopped
     await ports.release()
     if (!process.env.CI && process.env.IT_E2E_NETWORK !== '1') expect(opened).toEqual([])
-  })
+  }, 30_000)
   const settings = () => JSON.parse(readFileSync(path.join(folder, 'service.json'), 'utf8')) as { network: boolean; adminKey: string }
   const log = () => (existsSync(path.join(folder, 'service.log')) ? readFileSync(path.join(folder, 'service.log'), 'utf8') : '')
   const lines = () =>
