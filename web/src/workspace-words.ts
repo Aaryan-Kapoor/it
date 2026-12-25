@@ -95,6 +95,20 @@ export const OUT_OF_REACH = 'It cannot be reached just now, so this may be out o
  */
 export const queued = (facts: Pick<WorkspaceFacts, 'ahead'> | null | undefined): boolean => (facts?.ahead ?? 0) >= STARTS_AT_ONCE
 
+/**
+ * Why a start or a run that is not over is not at work all the same: its start `waits`, for one of
+ * its machine's other starts to end or for the machine to be back; or it is `stopping`, as the
+ * person asked and its machine has not said yet that it has. Null where it is at work, or is over.
+ * Its card, the counts and its own view all go by this, so that they say the same of it.
+ */
+export type Held = 'waits' | 'stopping'
+export function heldBy(facts: WorkspaceFacts | null | undefined, status: WorkspaceStatus, now: number): Held | null {
+  if (!facts) return null
+  const { seenAt, off } = facts.machine
+  if (status === 'waiting' && (queued(facts) || off || seenAt === null || now - seenAt >= ALIVE.onlineMs)) return 'waits'
+  return (status === 'working' || status === 'starting') && facts.run?.stopping === true ? 'stopping' : null
+}
+
 /** Whether the workspace's machine has been heard from lately. */
 export const machineOnline = (w: Pick<Workspace, 'machineSeenAt'>, now: number): boolean => w.machineSeenAt !== null && now - w.machineSeenAt < ALIVE.onlineMs
 
@@ -147,9 +161,17 @@ export function clockSince(w: Workspace, status: WorkspaceStatus): number | null
  * What the agent is doing, in a word, beside its name before the page: "is working", or "is
  * starting" while it runs and has said nothing yet. One that failed is said as its failure has
  * it (`FailureWords.state`), and one the person stopped as stopped: the two are not one word.
+ * One that is `held` is not at work, and is said to be what holds it.
  */
-export function stateWord(status: WorkspaceStatus, waitsForYou: boolean, spoken = true, failed: Pick<FailureWords, 'state'> | null = null): string {
+export function stateWord(
+  status: WorkspaceStatus,
+  waitsForYou: boolean,
+  spoken = true,
+  failed: Pick<FailureWords, 'state'> | null = null,
+  held: Held | null = null,
+): string {
   if (waitsForYou) return 'is waiting for you'
+  if (held) return held === 'waits' ? 'is waiting to start' : 'is stopping'
   switch (status) {
     case 'waiting':
     case 'starting':
@@ -161,7 +183,7 @@ export function stateWord(status: WorkspaceStatus, waitsForYou: boolean, spoken 
     case 'stopped':
       return 'stopped'
     case 'unreachable':
-      return 'is out of reach'
+      return 'is not answering'
     case 'cut':
       return 'was cut off when It stopped'
     default:
@@ -171,8 +193,9 @@ export function stateWord(status: WorkspaceStatus, waitsForYou: boolean, spoken 
 
 /** The tone of a state's dot, in the one vocabulary the site uses for a workspace's state. */
 export type Tone = 'working' | 'needs' | 'failed' | 'idle' | 'stopped'
-export function toneOf(status: WorkspaceStatus, waitsForYou: boolean): Tone {
+export function toneOf(status: WorkspaceStatus, waitsForYou: boolean, held: Held | null = null): Tone {
   if (waitsForYou) return 'needs'
+  if (held) return 'idle'
   if (status === 'working' || status === 'starting' || status === 'waiting') return 'working'
   if (status === 'failed') return 'failed'
   if (status === 'stopped' || status === 'cut') return 'stopped'
@@ -726,7 +749,7 @@ export function foldedSteps(lines: { text: string; at: number }[]): string {
 }
 
 /** What the collapsed seat shows: which of its looks, and its line. */
-export type SeatKind = 'working' | 'call' | 'failed' | 'idle' | 'stopped' | 'unreachable' | 'cut'
+export type SeatKind = 'working' | 'stopping' | 'call' | 'failed' | 'idle' | 'stopped' | 'unreachable' | 'cut'
 export interface SeatLine {
   kind: SeatKind
   /** The main words, said first and in full weight. */
@@ -737,8 +760,8 @@ export interface SeatLine {
 
 /**
  * The collapsed seat's look and line. A call its agent made comes first, in its sentence; then a
- * failure, in its own words; then the agent at work, with its line; then what It cannot know of
- * it, as the page's bar would say it; then the agent's last words, quietly, as a turn that ended
+ * failure, in its own words; then the agent at work, with its line, or that it is being stopped,
+ * whatever it said last; then what It cannot know of it, as the page's bar would say it; then the agent's last words, quietly, as a turn that ended
  * without a call is said everywhere.
  */
 export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, failure: WorkspaceFailure | null = w.failure): SeatLine {
@@ -748,6 +771,7 @@ export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, fai
     const words = failureOf(w, failure)
     return { kind: 'failed', text: `${app} ${words.state}`, after: words.short }
   }
+  if (heldBy(w.facts, status, now) === 'stopping') return { kind: 'stopping', text: 'Stopping' }
   if (status === 'working' || status === 'starting' || status === 'waiting') {
     if (w.doing) return { kind: 'working', text: w.doing.text }
     if (status === 'waiting')
@@ -760,7 +784,7 @@ export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, fai
             : `Waiting for ${w.machine.name ?? 'its machine'} to start ${app}`,
       }
     if (status === 'starting') return { kind: 'working', text: `Starting ${app}` }
-    return { kind: 'working', text: w.stopping ? 'Stopping' : `${app} is working` }
+    return { kind: 'working', text: `${app} is working` }
   }
   if (status === 'unreachable')
     return {

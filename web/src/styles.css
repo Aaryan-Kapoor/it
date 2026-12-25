@@ -1743,9 +1743,10 @@ a.card-preview {
   .card-fallback-title {
     -webkit-line-clamp: 2;
   }
-  .card-preview:has(.card-state) .card-fallback-kind {
-    display: none;
-  }
+}
+/* The mark of how its agent stands takes the foot of the picture, and its app is named under it */
+.card-preview:has(.card-state) .card-fallback-kind {
+  display: none;
 }
 
 /* What is said over a card's picture: that it changed a moment ago, and what waits on it */
@@ -1974,16 +1975,31 @@ input.card-title::selection {
 }
 
 .card-sub > span {
+  flex: none;
   white-space: nowrap;
 }
 .card-sub {
+  display: flex;
   font-size: var(--t-sm);
   color: var(--fg-muted);
   line-height: 1.4;
   white-space: nowrap;
   overflow: hidden;
-  text-overflow: ellipsis;
   max-width: 100%;
+}
+.card-sub > .card-sep {
+  margin-left: 0.28em;
+}
+/* Where there is no room for the whole line, the display it is on is cut short first, beside its mark, and then the machine */
+.card-sub > .card-screen {
+  flex: 0 1000 auto;
+  min-width: 48px;
+}
+.card-sub > .card-where {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .card-pin {

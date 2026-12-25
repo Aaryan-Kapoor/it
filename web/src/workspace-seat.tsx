@@ -232,7 +232,7 @@ export interface SeatProps {
   onOpen: (open: boolean) => void
   onSend: (text: string, files: File[]) => Promise<boolean>
   onStop: () => void
-  /** Whether a stop asked here is on its way to It, which has not answered: it is not asked again meanwhile. */
+  /** Whether a stop asked here is on its way to It, which has not answered, or is still being carried out: it is not asked again meanwhile. */
   stopAsked: boolean
   /** Starts a start that failed again, where that can be done. */
   onRetry: (() => void) | null
@@ -706,10 +706,10 @@ function MediaAllowedSlot({ user, page, title }: { user: string; page: string | 
 /** The open seat's strip that says how the agent stands now. */
 function StateStrip(p: SeatProps & { app: string }) {
   const { line } = p
-  if (line.kind === 'working')
+  if (line.kind === 'working' || line.kind === 'stopping')
     return (
       <div className="ws-p-state">
-        <span className="ws-sdot" data-s="working" />
+        <span className="ws-sdot" data-s={line.kind === 'stopping' ? p.tone : 'working'} />
         <span className="ws-p-state-t" role="status">
           <Line text={line.text} />
         </span>
@@ -719,7 +719,7 @@ function StateStrip(p: SeatProps & { app: string }) {
             {I.stop()} {p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}
-        <span className="ws-prog" aria-hidden="true" />
+        {line.kind === 'working' && <span className="ws-prog" aria-hidden="true" />}
       </div>
     )
   if (line.kind === 'call') {
@@ -757,7 +757,7 @@ function StateStrip(p: SeatProps & { app: string }) {
         </span>
         {p.working && p.allowed.stop && (
           <button type="button" className="ws-stopb" disabled={p.stopAsked || p.w.stopping} onClick={p.onStop} title="Stop when its machine is back">
-            {I.stop()} {p.stopAsked || p.w.stopping ? 'Stopping…' : 'Stop'}
+            {I.stop()} {p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}
       </div>

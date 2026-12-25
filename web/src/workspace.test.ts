@@ -1,7 +1,7 @@
 // A workspace's view: the words for its state and its failures, the steps of its start, where
 // each thing the person typed has got to, what each screen may do with it, its menu, the command
 // that continues its conversation in a terminal, and what is typed kept until It has it.
-import { START_FAILURES, type WorkspaceFacts } from '@it/protocol'
+import { ALIVE, START_FAILURES, type WorkspaceFacts } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
@@ -16,6 +16,7 @@ import {
   deliverySaid,
   failureWords,
   folderSaid,
+  heldBy,
   menuFor,
   promptAgain,
   resumeCommand,
@@ -101,11 +102,41 @@ describe('what a workspace says of its state', () => {
   })
 
   test('what It cannot know of the agent is said as that: its machine not answering, or It stopping while it worked', () => {
-    expect(stateWord('unreachable', false)).toBe('is out of reach')
+    // In the words its card on Pages has for it
+    expect(stateWord('unreachable', false)).toBe('is not answering')
     expect(stateWord('cut', false)).toBe('was cut off when It stopped')
     // Neither is amber, and neither is at work; Stop is kept for a machine that is not answering
     expect([toneOf('unreachable', false), toneOf('cut', false)]).toEqual(['idle', 'stopped'])
     expect([stoppable('unreachable'), stoppable('cut')]).toEqual([true, false])
+  })
+
+  test('a start that waits its turn or its machine, and a run being stopped, are not at work, and are said to be what they are', () => {
+    const pending = { ...FACTS, start: 'pending' as const, bound: false, run: null }
+    const held = (over: Partial<WorkspaceFacts>, status = 'waiting') => heldBy({ ...pending, ...over }, status as never, NOW)
+    expect(held({ ahead: 3 })).toBe('waits')
+    expect(held({ machine: { seenAt: NOW - ALIVE.onlineMs, off: false, revoked: false } })).toBe('waits')
+    expect(held({ machine: { seenAt: NOW, off: true, revoked: false } })).toBe('waits')
+    // Its machine is there and has room: it is on its way
+    expect(held({ ahead: 2 })).toBeNull()
+    expect(heldBy(FACTS, 'working', NOW)).toBeNull()
+    const run = { since: NOW - 60_000, stopping: true }
+    expect(heldBy({ ...FACTS, run }, 'working', NOW)).toBe('stopping')
+    // Over, or on a machine that is not there to say, it is said as that
+    expect([heldBy({ ...FACTS, run }, 'stopped', NOW), heldBy({ ...FACTS, run }, 'unreachable', NOW), heldBy(undefined, 'working', NOW)]).toEqual([
+      null,
+      null,
+      null,
+    ])
+    expect([stateWord('waiting', false, false, null, 'waits'), stateWord('working', false, true, null, 'stopping')]).toEqual([
+      'is waiting to start',
+      'is stopping',
+    ])
+    expect([toneOf('waiting', false, 'waits'), toneOf('working', false, 'stopping'), toneOf('working', true, 'stopping')]).toEqual(['idle', 'idle', 'needs'])
+    // The seat says so whatever its agent said last
+    expect(seatLine(ws({ facts: { ...FACTS, run }, stopping: true, doing: { text: 'Matching rows', at: NOW } }), 'working', NOW)).toEqual({
+      kind: 'stopping',
+      text: 'Stopping',
+    })
   })
 
   test('it waits for the person on a call alone, and says so first: one that finished its turn has finished', () => {

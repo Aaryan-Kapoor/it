@@ -837,7 +837,7 @@ export default defineSchema({
      */
     held: v.optional(v.object({ attachment: v.id('attachments'), prompt: v.string() })),
     createdAt: v.number(),
-    /** When something the person or its machine did last changed it, beside what its agent says (`workspaceNow`). */
+    /** When something the person or its machine did last set it going, beside what its agent says (`workspaceNow`): not its name, its pin or its being put away. */
     updatedAt: v.number(),
     archivedAt: v.optional(v.number()),
   })

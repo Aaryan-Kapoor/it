@@ -49,7 +49,7 @@ import { ago, api, displayKey, type Id, navigate, refusal, serverNow, useBackend
 import { Menu, type MenuAt, type MenuRow } from './menu'
 import { flightFor } from './morph'
 import { orWaits, say } from './notifications'
-import { agentName, DeletionStatus, NoneFound, PageCover } from './pages'
+import { agentName, DeletionStatus, NoneFound, PageCover, StandIn } from './pages'
 import { openPill, Pill } from './pill'
 import type { MachineRow, ScreenRow } from './start-data'
 import { sayArchived } from './workspace-data'
@@ -110,6 +110,7 @@ export function PagesGrid({
   const [cardMenu, setCardMenu] = useState<{ key: string; at: MenuAt; keys: boolean } | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
   const grid = useRef<HTMLUListElement>(null)
+  const filters = useRef<HTMLDivElement>(null)
   /** The card of what was just started, which gets the keys once the grid has it. */
   const [fresh, setFresh] = useState<string | null>(null)
   /**
@@ -360,7 +361,8 @@ export function PagesGrid({
     if (to !== null) cards[to]?.focus()
   }
 
-  const lit = (f: Filter) => all.some((c) => inFilter(c, f))
+  // With an agent app chosen too, by what of that app's is in it: the two narrow the grid together
+  const lit = (f: Filter) => all.some((c) => inFilter(c, f) && (app === null || c.agent === app))
   // The cards as they lie, with the place of one that has just left kept empty, while it has left and the grid is drawn for what it was then
   const hole = gap && gap.for === drawnFor && gap.at >= 0 && !shown.some((c) => c.key === gap.key) ? gap.at : -1
   const laid: (GridCard | null)[] = hole < 0 ? shown : [...shown.slice(0, hole), null, ...shown.slice(hole)]
@@ -380,7 +382,7 @@ export function PagesGrid({
         <main className="grid-view grid-view--pill">
           <DeletionStatus />
           <div className="grid-toolbar">
-            <div className="grid-toolbar-left">
+            <div className="grid-toolbar-left" ref={filters}>
               {/* biome-ignore lint/a11y/useSemanticElements: a row of toggles, which a fieldset would draw a box around */}
               <div className="grid-filters" role="group" aria-label="Filter by agent app">
                 <button type="button" className={`grid-chip${!filtered ? ' grid-chip--active' : ''}`} aria-pressed={!filtered} onClick={everything}>
@@ -394,7 +396,7 @@ export function PagesGrid({
                       className={`grid-chip${app === a ? ' grid-chip--active' : ''}`}
                       aria-pressed={app === a}
                       onClick={() => {
-                        setBy(a)
+                        setBy(app === a ? null : a)
                         if (showing === 'archived') setShowing('all')
                       }}
                     >
@@ -560,6 +562,8 @@ export function PagesGrid({
             setBy(null)
             setShowing('working')
             grid.current?.closest('.site')?.scrollTo?.({ top: 0 })
+            // On a phone the filters go on past the edge, and the one that did this may be out of sight there
+            filters.current?.querySelector('[data-dot="working"]')?.closest('button')?.scrollIntoView?.({ inline: 'center', block: 'nearest' })
           }}
           onStarted={started}
         />
@@ -640,8 +644,8 @@ interface Tray {
   actions: ReactNode
 }
 
-/** One card: the picture, its marks and its tray, and under it the name and the line of who made it, where and when. */
-function Card({
+/** One card, of either grid: the picture, its marks and its tray, and under it the name and the line of who made it, where and when. */
+export function Card({
   c,
   now,
   onOpen,
@@ -670,6 +674,9 @@ function Card({
   const held = useRef(false)
   const began = useRef({ x: 0, y: 0 })
   useEffect(() => () => clearTimeout(hold.current), [])
+  // One that was archived goes by when that was, which is no news of its page
+  const live = !bringBack && now - c.at < LIVE_MS
+  const about = [c.app, ago(c.at, now), machines > 1 ? c.machine : null].filter((part): part is string => Boolean(part))
   const said = c.state === 'needs' ? 'Needs you' : c.state === 'working' ? 'Working' : c.mark
   const open = (e: { preventDefault: () => void; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; button: number }) => {
     // A card is a link: one pressed with Ctrl, ⌘, Shift or Alt opens as the browser opens a link so, in a new tab or window or as a download, and Pages stays
@@ -687,21 +694,15 @@ function Card({
   const trayId = `card-actions-${c.key}`
   return (
     <li className={`card page-card${tray?.open ? ' is-menu-open' : ''}`} data-state={c.state}>
-      <div className="card-frame-box">
+      {/* The agent's sentence is cut to the picture's width, and told whole to a pointer that rests on it, as the name under it is. Not on the link, whose name has it already */}
+      <div className="card-frame-box" title={c.sentence ?? undefined}>
         <a
           // `cover` is the name every card's link has had, which scripts find a page's card by
           className="cover card-preview"
           href={c.href}
           data-key={c.key}
           // Named for the page, how it stands, and what its badges say, which a name in place of the link's content would hide
-          aria-label={[
-            c.title,
-            said,
-            c.sentence,
-            c.unseen ? 'Finished' : null,
-            now - c.at < LIVE_MS ? 'live' : null,
-            c.pending > 0 ? `${c.pending} waiting` : null,
-          ]
+          aria-label={[c.title, said, c.sentence, c.unseen ? 'Finished' : null, live ? 'live' : null, c.pending > 0 ? `${c.pending} waiting` : null]
             .filter(Boolean)
             .join(', ')}
           onClick={open}
@@ -736,15 +737,19 @@ function Card({
         >
           {c.picture ? (
             <PageCover page={c.picture} agent={c.agent} />
+          ) : c.words.length === 0 ? (
+            <StandIn id={c.id} agent={c.agent} />
           ) : (
             <span className="card-words" data-live={c.state === 'working' ? '' : undefined}>
               {c.words.map((line, i) => (
                 // biome-ignore lint/suspicious/noArrayIndexKey: a few lines, in their order
-                <span key={i}>{line}</span>
+                <span key={i} dir="auto">
+                  {line}
+                </span>
               ))}
             </span>
           )}
-          {now - c.at < LIVE_MS && <span className="card-live">live</span>}
+          {live && <span className="card-live">live</span>}
           {c.pending > 0 && (
             <span className="badge card-badge" title="Waiting for your agent">
               {c.pending > 9 ? '9+' : c.pending}
@@ -754,7 +759,7 @@ function Card({
           {c.sentence ? (
             <span className="card-state">
               <i />
-              <span>{c.sentence}</span>
+              <span dir="auto">{c.sentence}</span>
             </span>
           ) : (
             c.mark && (
@@ -794,27 +799,25 @@ function Card({
               {c.title}
             </a>
           )}
-          {/* Who made it, when, and where, each kept whole on its line, with what parts them breaking between them.
-              When comes before where, which is the first to go where there is no room */}
-          <span className="card-meta card-sub">
-            {[c.app, ago(c.at, now), machines > 1 ? c.machine : null]
-              .filter((part): part is string => Boolean(part))
-              .flatMap((part, i) =>
-                i === 0
-                  ? [<span key={part}>{part}</span>]
-                  : // The dot goes with what follows it, and the line breaks before it if at all
-                    [
-                      ' ',
-                      <span key={`by-${part}`} className="card-sep">
-                        {'·\u00a0'}
-                      </span>,
-                      <span key={part}>{part}</span>,
-                    ],
-              )}
+          {/* Who made it, when, and where, and the display it is on, which are cut short in turn from the last where there is no room: the whole of it is in the line's title */}
+          <span className="card-meta card-sub" title={[...about, c.screen].filter(Boolean).join(' · ')}>
+            {about.flatMap((part, i) =>
+              i === 0
+                ? [<span key={part}>{part}</span>]
+                : [
+                    ' ',
+                    <span key={`by-${part}`} className="card-sep">
+                      {'·\u00a0'}
+                    </span>,
+                    <span key={part} className={part === c.machine ? 'card-where' : undefined}>
+                      {part}
+                    </span>,
+                  ],
+            )}
             {c.screen && (
               <span className="card-screen">
                 <Glyph name="display" size={12} />
-                {c.screen}
+                <span>{c.screen}</span>
               </span>
             )}
           </span>

@@ -11,7 +11,6 @@ import {
   IconLeaveFullscreen,
   IconLink,
   IconLock,
-  IconMore,
   IconPin,
   IconSay,
   IconSend,
@@ -25,7 +24,8 @@ import { OthersNeed } from './calls'
 import { useAsk } from './dialog'
 import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
-import { found, stepFrom } from './grid-data'
+import { Card as GridCard } from './grid'
+import { found, type PageCardRow, pageCards, SORTS, type Sort, sorted, stepFrom, type WorkspaceCardRow } from './grid-data'
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
@@ -72,14 +72,20 @@ export { agentName }
 export function PageCover({ page, agent }: { page: Pick<Card, 'id' | 'title'>; agent: string | null }) {
   return (
     <>
-      {/* Until there is a picture, the shape of a page in its own colour: never its name alone, which is under the card and in its link */}
-      <span className="card-fallback" style={{ '--seed-h': hueOf(page.id) } as CSSProperties}>
-        <span className="card-fallback-page" aria-hidden="true" />
-        <span className="card-fallback-kind">{agentName(agent) ?? NOUN.One}</span>
-      </span>
+      <StandIn id={page.id} agent={agent} />
       {/* The page's still picture, where there is one of it as it is now (stills.tsx), over its cover */}
       <StillPicture artifactId={page.id} />
     </>
+  )
+}
+
+/** Until there is a picture, the shape of a page in its own colour: never its name alone, which is under the card and in its link. */
+export function StandIn({ id, agent }: { id: string; agent: string | null }) {
+  return (
+    <span className="card-fallback" style={{ '--seed-h': hueOf(id) } as CSSProperties}>
+      <span className="card-fallback-page" aria-hidden="true" />
+      <span className="card-fallback-kind">{agentName(agent) ?? NOUN.One}</span>
+    </span>
   )
 }
 
@@ -90,27 +96,22 @@ export function hueOf(id: string): number {
   return (h >>> 0) % 360
 }
 
-type Sort = 'newest' | 'oldest' | 'az' | 'za'
-const SORTS: Record<Sort, (a: Card, b: Card) => number> = {
-  newest: (a, b) => b.updatedAt - a.updatedAt,
-  oldest: (a, b) => a.updatedAt - b.updatedAt,
-  az: (a, b) => a.title.localeCompare(b.title),
-  za: (a, b) => b.title.localeCompare(a.title),
-}
-
-/** A page changed this lately is marked as live on its card. */
-const LIVE_MS = 60_000
-
-/** Every page there is. Pinning one and deleting one are the owner's to do, and a screen is not offered them. */
+/**
+ * Every page there is, each as the owner's own grid draws its card (grid.tsx), with how its agent
+ * stands: `workspaces` says it of the pages they show. Pinning one and deleting one are the owner's
+ * to do, and a screen is not offered them.
+ */
 export function Grid({
   pages,
+  workspaces,
   owner,
   query,
   onQuery,
   onOpen,
 }: {
-  onOpen?: (card: Card) => void
-  pages: Card[] | undefined
+  onOpen?: (card: PageCardRow) => void
+  pages: PageCardRow[] | undefined
+  workspaces?: WorkspaceCardRow[] | undefined
   owner: boolean
   query: string
   onQuery: (q: string) => void
@@ -152,17 +153,20 @@ export function Grid({
     document.addEventListener('keydown', fromNowhere)
     return () => document.removeEventListener('keydown', fromNowhere)
   })
+  const cards = useMemo(() => pageCards(pages ?? [], workspaces, now), [pages, workspaces, now])
   // The agent apps that made these pages, offered as a filter when there is more than one
-  const agents = useMemo(() => [...new Set((pages ?? []).map((p) => p.agent).filter((a): a is string => a !== null))].sort(), [pages])
+  const agents = useMemo(() => [...new Set(cards.map((c) => c.agent).filter((a): a is string => a !== null))].sort(), [cards])
   // A card names the machine its page came from only where the pages come from more than one: the same name on every card says nothing
-  const machines = useMemo(() => new Set((pages ?? []).map((p) => p.machine).filter(Boolean)).size, [pages])
+  const machines = useMemo(() => new Set(cards.map((c) => c.machine).filter(Boolean)).size, [cards])
   const filter = by !== null && agents.includes(by) ? by : null
   const shown = useMemo(
     () =>
-      (pages ?? [])
-        .filter((p) => found({ id: p.slug, title: p.title, app: agentName(p.agent), machine: p.machine }, query) && (filter === null || p.agent === filter))
-        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || SORTS[sort](a, b)),
-    [pages, query, sort, filter],
+      sorted(
+        cards.filter((c) => found(c, query) && (filter === null || c.agent === filter)),
+        sort,
+        false,
+      ),
+    [cards, query, sort, filter],
   )
   useEffect(() => {
     if (menu === null) return
@@ -210,17 +214,18 @@ export function Grid({
                 type="button"
                 className={`grid-chip${filter === a ? ' grid-chip--active' : ''}`}
                 aria-pressed={filter === a}
-                onClick={() => setBy(a)}
+                onClick={() => setBy(filter === a ? null : a)}
               >
                 {a === null ? 'All' : agentName(a)}
               </button>
             ))}
         </div>
         <select className="grid-sort" aria-label={`Sort ${NOUN.many}`} value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
-          <option value="newest">Newest</option>
-          <option value="oldest">Oldest</option>
-          <option value="az">A–Z</option>
-          <option value="za">Z–A</option>
+          {SORTS.map((s) => (
+            <option key={s.id} value={s.id}>
+              {s.name}
+            </option>
+          ))}
         </select>
       </div>
       <ul
@@ -231,135 +236,66 @@ export function Grid({
         }}
       >
         {shown.length === 0 && <NoneFound query={query} filtered={filter !== null} onClear={() => onQuery('')} onAll={() => setBy(null)} />}
-        {shown.map((p) => (
-          <li key={p.id} className={`card page-card${menu === p.id ? ' is-menu-open' : ''}`}>
-            <div className="card-frame-box">
-              <a
-                href={`/p/${p.slug}`}
-                className="cover card-preview"
-                // Named for the page, and for what its badges say, which a name in place of the link's content would hide
-                aria-label={[p.title, now - p.updatedAt < LIVE_MS && 'live', p.pending > 0 && `${p.pending} waiting`].filter(Boolean).join(', ')}
-                onClick={(e) => {
-                  e.preventDefault()
-                  onOpen?.(p)
-                  navigate(`/p/${p.slug}`)
-                }}
-              >
-                <PageCover page={p} agent={p.agent} />
-                {now - p.updatedAt < LIVE_MS && <span className="card-live">live</span>}
-                {p.pending > 0 && (
-                  <span className="badge card-badge" title="Waiting for your agent">
-                    {p.pending > 9 ? '9+' : p.pending}
-                    <span className="offscreen"> waiting</span>
-                  </span>
-                )}
-              </a>
-              {owner && (
-                <span className="tray card-actions" id={`card-actions-${p.id}`}>
-                  <button
-                    type="button"
-                    className="card-action"
-                    title="Copy link"
-                    aria-label="Copy link"
-                    onClick={async (e) => {
-                      close(e.currentTarget)
-                      say((await copy(`${location.origin}/p/${p.slug}`)) ? 'Link copied' : 'Copy failed')
-                    }}
-                  >
-                    <IconLink />
-                  </button>
-                  <button
-                    type="button"
-                    className="card-action"
-                    aria-pressed={p.pinned}
-                    title={p.pinned ? 'Unpin' : 'Pin to the front'}
-                    aria-label={p.pinned ? 'Unpin' : 'Pin'}
-                    onClick={(e) => act(e.currentTarget, organize({ artifactId: p.id as Id<'artifacts'>, pinned: !p.pinned }))}
-                  >
-                    <IconPin />
-                  </button>
-                  <button
-                    type="button"
-                    className="card-action card-action--danger"
-                    title="Delete"
-                    aria-label="Delete"
-                    onClick={async (e) => {
-                      const from = e.currentTarget
-                      if (await ask({ title: `Delete “${p.title}”?`, said: 'It will leave every display.', act: 'Delete', danger: true }))
-                        act(from, remove({ artifactId: p.id as Id<'artifacts'> }))
-                      else close(from)
-                    }}
-                  >
-                    <IconX />
-                  </button>
-                </span>
-              )}
-            </div>
-            <div className="caption card-body">
-              <div className="card-text">
-                {/* The title opens the page as its picture does: it is what a person reads, and so what they press. Not a second stop for the keyboard, which has the picture's */}
-                <a
-                  href={`/p/${p.slug}`}
-                  className="card-title"
-                  title={p.title}
-                  tabIndex={-1}
-                  onClick={(e) => {
-                    e.preventDefault()
-                    onOpen?.(p)
-                    navigate(`/p/${p.slug}`)
-                  }}
-                >
-                  {/* The pin of the owner's own grid, whose styles this one has too */}
-                  {p.pinned && (
-                    <span className="card-pin" role="img" aria-label="Pinned">
-                      <IconPin />
-                    </span>
-                  )}
-                  {p.title}
-                </a>
-                {/* Who made it, when, and where, each kept whole on its line, with what parts them breaking between them.
-                    When comes before where, which is the first to go where there is no room */}
-                <span className="card-meta card-sub">
-                  {[agentName(p.agent), ago(p.updatedAt, now), machines > 1 ? p.machine : null]
-                    .filter((part): part is string => Boolean(part))
-                    .flatMap((part, i) =>
-                      i === 0
-                        ? [<span key={part}>{part}</span>]
-                        : // The dot goes with what follows it, and the line breaks before it if at all
-                          [
-                            ' ',
-                            <span key={`by-${part}`} className="card-sep">
-                              {'·\u00a0'}
-                            </span>,
-                            <span key={part}>{part}</span>,
-                          ],
-                    )}
-                </span>
-              </div>
-              {/* A screen that cannot hover is shown this in place of the tray, which it opens. Opened from the keyboard, it takes the focus to the first action */}
-              {owner && (
-                <button
-                  type="button"
-                  className="card-more"
-                  title="Actions"
-                  aria-label={`Actions for ${p.title}`}
-                  aria-expanded={menu === p.id}
-                  aria-controls={`card-actions-${p.id}`}
-                  onClick={(e) => {
-                    const opening = menu !== p.id
-                    setMenu(opening ? p.id : null)
-                    if (opening && e.detail === 0) {
-                      const first = e.currentTarget.closest('.page-card')?.querySelector<HTMLElement>('.card-action')
-                      requestAnimationFrame(() => first?.focus())
+        {shown.map((c) => {
+          const p = c.page!
+          return (
+            <GridCard
+              key={c.key}
+              c={c}
+              now={now}
+              onOpen={onOpen}
+              machines={machines}
+              tray={
+                owner
+                  ? {
+                      open: menu === p.id,
+                      onToggle: (opening) => setMenu(opening ? p.id : null),
+                      actions: (
+                        <>
+                          <button
+                            type="button"
+                            className="card-action"
+                            title="Copy link"
+                            aria-label="Copy link"
+                            onClick={async (e) => {
+                              close(e.currentTarget)
+                              say((await copy(`${location.origin}/p/${p.slug}`)) ? 'Link copied' : 'Copy failed')
+                            }}
+                          >
+                            <IconLink />
+                          </button>
+                          <button
+                            type="button"
+                            className="card-action"
+                            aria-pressed={p.pinned}
+                            title={p.pinned ? 'Unpin' : 'Pin to the front'}
+                            aria-label={p.pinned ? 'Unpin' : 'Pin'}
+                            onClick={(e) => act(e.currentTarget, organize({ artifactId: p.id as Id<'artifacts'>, pinned: !p.pinned }))}
+                          >
+                            <IconPin />
+                          </button>
+                          <button
+                            type="button"
+                            className="card-action card-action--danger"
+                            title="Delete"
+                            aria-label="Delete"
+                            onClick={async (e) => {
+                              const from = e.currentTarget
+                              if (await ask({ title: `Delete “${p.title}”?`, said: 'It will leave every display.', act: 'Delete', danger: true }))
+                                act(from, remove({ artifactId: p.id as Id<'artifacts'> }))
+                              else close(from)
+                            }}
+                          >
+                            <IconX />
+                          </button>
+                        </>
+                      ),
                     }
-                  }}
-                >
-                  <IconMore />
-                </button>
-              )}
-            </div>
-          </li>
-        ))}
+                  : undefined
+              }
+            />
+          )
+        })}
       </ul>
       {asking}
     </main>
@@ -1069,10 +1005,17 @@ export function turnFor(
  * gone quiet, which may have ended the turn without being able to say so.
  */
 export function atWorkNow(work: Work | undefined, now: number): boolean {
+  return turning(work) && work?.machineSeenAt != null && now - work.machineSeenAt < ALIVE.onlineMs
+}
+/** Whether the machine has gone quiet with such a turn running, so that whether the agent still works is not known. */
+export function quietAtWork(work: Work | undefined, now: number): boolean {
+  return turning(work) && !atWorkNow(work, now)
+}
+/** Whether a turn of the page's conversation was running when its machine last spoke of it, begun after the last stop the person asked for. */
+function turning(work: Work | undefined): boolean {
   const turn = work?.turn
   if (!turn || turn.endedAt !== null) return false
-  if (work.stoppedAt != null && work.stoppedAt >= turn.since) return false
-  return work.machineSeenAt != null && now - work.machineSeenAt < ALIVE.onlineMs
+  return work.stoppedAt == null || work.stoppedAt < turn.since
 }
 /**
  * What the bar says while a turn of the page's conversation runs, which It did not start and so

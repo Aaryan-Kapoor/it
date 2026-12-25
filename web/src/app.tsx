@@ -1129,7 +1129,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
           </button>
         </main>
       ) : (
-        <Grid onOpen={openCard} pages={gridPages} owner={owner} query={query} onQuery={setQuery} />
+        <Grid onOpen={openCard} pages={gridPages as PageCardRow[] | undefined} workspaces={workspaceList} owner={owner} query={query} onQuery={setQuery} />
       )}
     </Guard>
   )
