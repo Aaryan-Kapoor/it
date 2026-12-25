@@ -809,6 +809,43 @@ describe('the order', () => {
     ])
   })
 
+  test('back from Machines, Displays or Settings the grid is in order as things stand now, and back from a page every card is where it was', async () => {
+    await draw()
+    const before = names()
+    // Meanwhile Lisbon's agent, whose card is the last, calls for the person, and the outage note is changed
+    const meanwhile = () => {
+      data['workspaces:list'] = [{ ...LISBON, call: CALL, updatedAt: Date.now() }, NOTES, PR, RUNS]
+      data['artifacts:list'] = PAGES.map((p) => (p.slug === 'outage' ? { ...p, updatedAt: Date.now() } : p))
+    }
+    await goTo('/p/outage')
+    vi.setSystemTime(NOW + MIN)
+    meanwhile()
+    await goTo('/')
+    expect(names()).toEqual(before)
+    await goTo('/machines')
+    await goTo('/')
+    expect(names()).toEqual([
+      'This morning’s brief',
+      'Three days in Lisbon',
+      'Pull request 557',
+      'Test run time',
+      'Release notes for version 50',
+      'Outage note to customers',
+    ])
+    // And what comes while the person was away is in its place at once
+    await goTo('/settings')
+    data['workspaces:list'] = [LISBON, NOTES, { ...PR, call: null }, RUNS]
+    await goTo('/')
+    expect(names()).toEqual([
+      'This morning’s brief',
+      'Test run time',
+      'Release notes for version 50',
+      'Outage note to customers',
+      'Pull request 557',
+      'Three days in Lisbon',
+    ])
+  })
+
   test('with Working and Needs you first switched off in this browser, the pinned lead and every other card is in the chosen order alone', async () => {
     localStorage.setItem('it.grid.liveFirst', 'off')
     await draw()

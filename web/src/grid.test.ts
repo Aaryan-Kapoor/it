@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { getFunctionName } from 'convex/server'
-import { act, createElement } from 'react'
+import { Activity, act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -174,6 +174,37 @@ describe('the button that opens a card’s actions', () => {
       expect([cardOf('Trains').dataset.state, cardOf('Trains').querySelector('.card-state')?.textContent]).toEqual(['working', 'Checking train times'])
     } finally {
       connectionIs(true, NOW)
+    }
+  })
+
+  test('a screen’s cards keep their places while their agents speak, as the owner’s do, and are in order again after the screen’s settings', async () => {
+    const { Grid } = await import('./pages')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    /** The grid with what each page's agent last said, so long ago, in minutes. */
+    const said = (ago: Record<string, number>, mode: 'visible' | 'hidden' = 'visible') =>
+      act(async () => {
+        const pages = Object.entries(ago).map(([id, min]) => ({ ...card(id, id), saidAt: NOW - min * 60_000 }))
+        root.render(createElement(Activity, { mode }, createElement(Grid, { pages, owner: false, query: '', onQuery: () => {} })))
+      })
+    const names = () => [...host.querySelectorAll('.card-title')].map((t) => t.textContent)
+    await said({ plan: 1, list: 2, trip: 3 })
+    expect(names()).toEqual(['plan', 'list', 'trip'])
+    // The last one's agent says a line, and then the second's: a finger on its way to a card opens the one it went for
+    await said({ plan: 1, list: 2, trip: 0 })
+    await said({ plan: 1, list: 0, trip: 0.5 })
+    expect(names()).toEqual(['plan', 'list', 'trip'])
+    // A page that was not there goes first, and the others keep their order
+    await said({ plan: 1, list: 0, trip: 0.5, new: 0 })
+    expect(names()).toEqual(['new', 'plan', 'list', 'trip'])
+    try {
+      history.replaceState(null, '', '/settings')
+      await said({ plan: 1, list: 0.2, trip: 0.5, new: 0 }, 'hidden')
+      history.replaceState(null, '', '/')
+      await said({ plan: 1, list: 0.2, trip: 0.5, new: 0 })
+      expect(names()).toEqual(['new', 'list', 'trip', 'plan'])
+    } finally {
+      history.replaceState(null, '', '/')
     }
   })
 

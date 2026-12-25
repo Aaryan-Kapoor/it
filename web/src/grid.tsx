@@ -76,6 +76,42 @@ const LIVE_MS = 60_000
 /** A filter of the grid by state, or the pages that were archived, which the grid's foot leads to. */
 type Showing = Filter | 'archived'
 
+/**
+ * The cards of either grid, `cards`, in an order that is settled once and held: as the grid is
+ * drawn for `drawnFor`, which is its filters, its search and its order, as one of `all` its cards
+ * is pinned or unpinned, and as the person comes back to Pages from another section, where nobody
+ * was looking. Until then a card stays where it is, whatever its agent does, and a new one goes
+ * first after the pinned. Back from a page every card is where it was, with the keys on the one
+ * that was open.
+ */
+export function useSettled(cards: readonly GridCard[], all: readonly GridCard[], drawnFor: string, sort: Sort, liveFirst: boolean): GridCard[] {
+  /** How often the person has come back to the grid from another section. */
+  const [back, setBack] = useState(0)
+  const pinned = all
+    .filter((c) => c.pinned)
+    .map((c) => c.key)
+    .sort()
+    .join(' ')
+  const settledFor = `${drawnFor}\n${pinned}\n${back}`
+  const held = useRef<{ for: string; order: string[] | null }>({ for: settledFor, order: null })
+  if (held.current.for !== settledFor) held.current = { for: settledFor, order: null }
+  // Told once what the grid asks for has been read again, which it was not while it was hidden, so that the order is of the cards as they are now
+  const toSection = useRef(false)
+  useEffect(() => {
+    if (toSection.current) setBack((n) => n + 1)
+    return () => {
+      toSection.current = !/^\/[pw]\//.test(location.pathname)
+    }
+  }, [])
+  // `settledFor` stands for all the held order is let go of with
+  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
+  return useMemo(() => {
+    const got = arranged(cards, held.current.order, sort, liveFirst)
+    held.current.order = got.order
+    return got.cards
+  }, [cards, sort, liveFirst, settledFor])
+}
+
 export function PagesGrid({
   pages,
   query,
@@ -143,30 +179,9 @@ export function PagesGrid({
   const agents = useMemo(() => [...new Set(all.map((c) => c.agent).filter((a): a is string => a !== null))].sort(), [all])
   const app = by !== null && agents.includes(by) ? by : null
 
-  // The order is held from one drawing to the next, and let go of when the grid is drawn for
-  // another filter, search or order, or the person pins or unpins a card: until then a card stays
-  // where it is, whatever its agent does
-  const pinned = all
-    .filter((c) => c.pinned)
-    .map((c) => c.key)
-    .sort()
-    .join(' ')
-  const drawnFor = `${showing}\n${app}\n${query.trim().toLowerCase()}\n${sort}\n${liveFirst}\n${pinned}`
-  const held = useRef<{ for: string; order: string[] | null }>({ for: drawnFor, order: null })
-  if (held.current.for !== drawnFor) held.current = { for: drawnFor, order: null }
-  // `drawnFor` stands for the filters, the search, the order and the pins, with which the held order is let go of
-  // biome-ignore lint/correctness/useExhaustiveDependencies: see above
-  const shown = useMemo(() => {
-    if (!ready) return []
-    const got = arranged(
-      all.filter((c) => inFilter(c, filter) && (app === null || c.agent === app) && found(c, query)),
-      held.current.order,
-      sort,
-      liveFirst,
-    )
-    held.current.order = got.order
-    return got.cards
-  }, [ready, all, filter, app, query, sort, liveFirst, drawnFor])
+  const drawnFor = `${showing}\n${app}\n${query.trim().toLowerCase()}\n${sort}\n${liveFirst}`
+  const wanted = useMemo(() => all.filter((c) => inFilter(c, filter) && (app === null || c.agent === app) && found(c, query)), [all, filter, app, query])
+  const shown = useSettled(wanted, all, drawnFor, sort, liveFirst)
   /** The cards as they lie now, for what goes on once a question asked over them is answered. */
   const laidNow = useRef({ shown, drawnFor })
   laidNow.current = { shown, drawnFor }
