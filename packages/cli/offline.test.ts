@@ -787,12 +787,56 @@ describe('the walls of a browser, tried each time it starts', () => {
     60_000,
   )
 
+  /** What the browser is asked of WebRTC, set going so much later than it is asked to be, the first `times` times: as on a machine that is slow. */
+  const late = (times: number, ms: number) => (begun: Awaited<ReturnType<typeof launch>>) => {
+    const send = begun.send.bind(begun)
+    let asked = 0
+    begun.send = (method, params, session) =>
+      method === 'Runtime.evaluate' && ++asked <= times
+        ? send(
+            method,
+            { ...params, expression: String(params?.expression).replace('pc.setLocalDescription()', `setTimeout(() => pc.setLocalDescription(), ${ms})`) },
+            session,
+          )
+        : send(method, params, session)
+  }
+  test.runIf(using)(
+    'refuse it where WebRTC offers an address only after a while, as on a slow machine, and never take its silence for a wall',
+    async () => {
+      // This machine is on a network, whatever the one that runs this is on
+      const has = vi
+        .spyOn(os, 'networkInterfaces')
+        .mockReturnValue({ net: [{ family: 'IPv4', internal: false, address: '192.0.2.7' } as os.NetworkInterfaceInfo] })
+      try {
+        await expect(launch({ browser: using!.browser }, ['--webrtc-ip-handling-policy=default'], late(1, 4000))).rejects.toThrow(/WebRTC offered an address/)
+        // One that never says is not used either, though nothing was seen of it: it may be tried again when the machine is less busy
+        await expect(launch({ browser: using!.browser }, [], late(Number.POSITIVE_INFINITY, 60_000))).rejects.toBeInstanceOf(OutOfTime)
+      } finally {
+        has.mockRestore()
+      }
+    },
+    90_000,
+  )
+
+  test.runIf(using)(
+    'let one through that is sound and slow to say so',
+    async () => {
+      const browser = await launch({ browser: using!.browser }, [], late(1, 4000))
+      await browser.end()
+    },
+    60_000,
+  )
+
   test.runIf(using && sandboxed)(
     'are no reason to refuse it where there is no network to try them on',
     async () => {
       // The browser and what starts it in a network of their own, with nothing on it: as this machine with its network off
       const offline = program(`exec '${(renderer as { bwrap: string }).bwrap}' --dev-bind / / --unshare-net -- '${using!.browser}' "$@"`)
+      const none = vi
+        .spyOn(os, 'networkInterfaces')
+        .mockReturnValue({ link: [{ family: 'IPv6', internal: false, address: 'fe80::1' } as os.NetworkInterfaceInfo] })
       const started = await launch({ browser: offline }).catch((err: unknown) => err)
+      none.mockRestore()
       // Where a system lets nothing in bubblewrap make a sandbox of its own, this cannot be tried so
       if (refused) expect(started).toBeInstanceOf(NoSandbox)
       else await (started as Awaited<ReturnType<typeof launch>>).end()
