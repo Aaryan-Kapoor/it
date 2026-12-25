@@ -28,16 +28,15 @@ import {
   START,
   TAKES,
 } from '@it/protocol'
-import { type ConvexReactClient, useConvex, useMutation } from 'convex/react'
+import { useConvex, useMutation } from 'convex/react'
 import { type CSSProperties, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { actedIn, attendance, frameSays } from './attended'
-import { askTwice } from './backend'
+import { askTwice, unlessAnswered } from './backend'
 import { ago, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow } from './lib'
 import { didNotLoad, NotShown, Opening, READY_MS, SLOW_MS, useTriedAgain } from './mount'
 import { say } from './notifications'
 import { thisSession } from './outbox'
-import { ON_ITS_WAY_MS } from './workspace-words'
 
 export type Call = AttentionCall
 
@@ -508,26 +507,6 @@ export function CallFrame({
       )}
     </div>
   )
-}
-
-/**
- * Tells `waits` that what is asked of It now waits for it: at once where It cannot be reached, and
- * where it has not answered within a few seconds whatever the connection says of itself, since one
- * can say that it is there and carry nothing. Gives back what is called once It has answered,
- * which says that it waits no more.
- */
-function unlessAnswered(convex: ConvexReactClient, waits: (waiting: boolean) => void): () => void {
-  let said = false
-  const say = () => {
-    said = true
-    waits(true)
-  }
-  const late = setTimeout(say, ON_ITS_WAY_MS)
-  if (!convex.connectionState().isWebSocketConnected) say()
-  return () => {
-    clearTimeout(late)
-    if (said) waits(false)
-  }
 }
 
 /** What a screen that is not the person's own browser is told of a call it shows and cannot answer. */

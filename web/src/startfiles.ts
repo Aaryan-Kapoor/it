@@ -5,7 +5,7 @@
 // start's one id goes with every step, so that each may be done again after a lost connection or
 // a second press, and goes on from where it stopped.
 import type { ConvexReactClient } from 'convex/react'
-import { askTwice } from './backend'
+import { askTwice, unlessAnswered } from './backend'
 import { api, type Id, refusal } from './lib'
 import { type Carried, carried, settled, thisSession, upload } from './outbox'
 
@@ -53,11 +53,11 @@ export async function startWith(
 ): Promise<{ key: string }> {
   const session = thisSession()
   const expected = session ? { expectedSession: session } : {}
+  // What is asked while It cannot be reached, or over a connection that carries nothing, waits for It, and the composer says so
+  const heard = <T>(asked: Promise<T>): Promise<T> => asked.finally(unlessAnswered(convex, (waiting) => hear({ sent: 0, waiting })))
   if (!files.length) {
-    // Asked while It cannot be reached, it waits for the connection, and the composer says so
-    if (!convex.connectionState().isWebSocketConnected) hear({ sent: 0, waiting: true })
     // Under the one id it is the same start, so it is asked once more where the first asking met trouble, as with something the machine said in that moment
-    return askTwice(convex, (calls) => calls.mutation(api.workspaces.start, { ...ask, ...expected }), still)
+    return heard(askTwice(convex, (calls) => calls.mutation(api.workspaces.start, { ...ask, ...expected }), still))
   }
   if (!described.has(ask.clientId)) described.set(ask.clientId, carried([...files]))
   const what = await described.get(ask.clientId)!
@@ -65,14 +65,14 @@ export async function startWith(
   for (let tries = 0; ; tries++) {
     try {
       // (1) The workspace, held for its files, or the start already made where it was asked for before
-      const first = await convex.mutation(api.workspaces.start, { ...ask, files: what, ...expected })
+      const first = await heard(convex.mutation(api.workspaces.start, { ...ask, files: what, ...expected }))
       if (!first.attachment) {
         described.delete(ask.clientId)
         return { key: first.key }
       }
       // (2) to (4): It takes the files, the uploads, and It finds them whole
       for (let round = 0; ; round++) {
-        const taken = await convex.action(api.files.prepare, { workspace: first.key, clientActionId: ask.clientId, files: what, ...expected })
+        const taken = await heard(convex.action(api.files.prepare, { workspace: first.key, clientActionId: ask.clientId, files: what, ...expected }))
         if (taken.stored) break
         if (round >= 2) throw Object.assign(new Error('The files were not all taken.'), { trouble: true })
         let again = false
@@ -89,7 +89,7 @@ export async function startWith(
         if (!again) hear({ sent: 1, waiting: false })
       }
       // (5) The start, made with them
-      const made = await convex.mutation(api.workspaces.start, { ...ask, attachment: first.attachment, ...expected })
+      const made = await heard(convex.mutation(api.workspaces.start, { ...ask, attachment: first.attachment, ...expected }))
       described.delete(ask.clientId)
       return { key: made.key }
     } catch (err) {

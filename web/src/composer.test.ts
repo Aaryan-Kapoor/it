@@ -1603,6 +1603,35 @@ describe('a start', () => {
     expect(started).toEqual([['wabcdefghijklmnop', false]])
   })
 
+  test('with a file, pressed while It cannot be reached, it says that the file and the start go when It is back, and so over a connection that carries nothing', async () => {
+    const said = () => host.querySelector('.cp-said')?.textContent ?? null
+    for (const there of [false, true]) {
+      const held = slow()
+      online = there
+      await shown()
+      await open()
+      await type('Sort the photos')
+      await drop([new File(['x'], 'album.zip')])
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+      try {
+        await key(area(), 'Enter')
+        for (let i = 0; i < 40 && starts().length === 0; i++) await act(async () => new Promise<void>((r) => setImmediate(r)))
+        if (there) expect(said()).toBeNull()
+        await act(async () => void vi.advanceTimersByTime(4100))
+        expect(said()).toBe('Can’t reach It. The files go when It is back, and the start with them.')
+      } finally {
+        vi.useRealTimers()
+      }
+      online = true
+      await act(async () => held.make())
+      await settle()
+      expect(said()).toBeNull()
+      asked.length = 0
+      act(() => root.unmount())
+      host.remove()
+    }
+  })
+
   test('answered after the composer was closed and something else written, it leaves those words and the composer as they are, and what is sent next is another start', async () => {
     const held = slow()
     await shown()
