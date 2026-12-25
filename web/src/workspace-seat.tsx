@@ -8,6 +8,7 @@ import { isApple, LIMITS, TAKES } from '@it/protocol'
 import { useMutation } from 'convex/react'
 import {
   type CSSProperties,
+  memo,
   type ReactNode,
   type RefObject,
   useCallback,
@@ -972,6 +973,10 @@ function Talk({
   /** Sends what a stop took again, where this browser may type to the agent. */
   onSend: SeatProps['onSend'] | null
 }) {
+  // The view makes what sends anew each time it is drawn: a message is given one that lasts, which calls the newest
+  const newest = useRef(onSend)
+  newest.current = onSend
+  const send = useCallback<SeatProps['onSend']>(async (text, files) => (await newest.current?.(text, files)) ?? false, [])
   const rows: ReactNode[] = []
   for (const told of toldInOrder(conversation, doings)) {
     if ('doing' in told) {
@@ -980,42 +985,74 @@ function Talk({
     }
     const m = told.said
     rows.push(
-      m.who === 'person' ? (
-        <div key={m.id} className="ws-m-you" dir="auto">
-          <Speaker name="You" />
-          {m.text}
-          <FilesSent files={m.files} className="ws-m-files" />
-          {/* The site's own words in a bubble that may run from right to left keep their own way too */}
-          <small>
-            <bdi>
-              {timeOf(m.at)}
-              {m.delivery && (
-                <span className={`ws-delivery is-${m.delivery.is}`}>
-                  {' · '}
-                  {deliverySaid(m.delivery, app)}
-                </span>
-              )}
-            </bdi>
-            <SendAgain m={m} onSend={onSend} />
-          </small>
-        </div>
-      ) : (
-        <div key={m.id} className="ws-m-agent" dir="auto">
-          <Speaker name={app} />
-          {m.text}
-          <small>
-            <bdi>{timeOf(m.at)}</bdi>
-          </small>
-        </div>
-      ),
+      <Message
+        key={m.id}
+        who={m.who}
+        by={m.who === 'person' ? 'You' : app}
+        text={m.text}
+        files={m.files}
+        time={timeOf(m.at)}
+        is={m.delivery?.is}
+        delivery={m.delivery && deliverySaid(m.delivery, app)}
+        again={m.again}
+        onSend={m.again && onSend ? send : null}
+      />,
     )
   }
   void now
   return <>{rows}</>
 }
 
+/**
+ * One message in the open seat. It is given what it shows, and not the message, which is made anew
+ * each second with the seat's clock: so it is drawn again only where what it shows is another, and
+ * a long conversation is not drawn whole every second.
+ */
+const Message = memo(function Message(p: {
+  who: Said['who']
+  by: string
+  text: string
+  files: Said['files']
+  time: string
+  is?: string
+  delivery?: string
+  again?: true
+  onSend: SeatProps['onSend'] | null
+}) {
+  if (p.who === 'agent')
+    return (
+      <div className="ws-m-agent" dir="auto">
+        <Speaker name={p.by} />
+        {p.text}
+        <small>
+          <bdi>{p.time}</bdi>
+        </small>
+      </div>
+    )
+  return (
+    <div className="ws-m-you" dir="auto">
+      <Speaker name={p.by} />
+      {p.text}
+      <FilesSent files={p.files} className="ws-m-files" />
+      {/* The site's own words in a bubble that may run from right to left keep their own way too */}
+      <small>
+        <bdi>
+          {p.time}
+          {p.is && (
+            <span className={`ws-delivery is-${p.is}`}>
+              {' · '}
+              {p.delivery}
+            </span>
+          )}
+        </bdi>
+        <SendAgain m={p} onSend={p.onSend} />
+      </small>
+    </div>
+  )
+})
+
 /** Sends a message that a stop took once more, from beside where it says so. The words stay there whatever becomes of that. */
-export function SendAgain({ m, onSend }: { m: Said; onSend: SeatProps['onSend'] | null }) {
+export function SendAgain({ m, onSend }: { m: Pick<Said, 'text' | 'again'>; onSend: SeatProps['onSend'] | null }) {
   const [going, setGoing] = useState(false)
   if (!m.again || !onSend) return null
   const send = async () => {
@@ -1047,6 +1084,27 @@ function Steps({ lines }: { lines: Doing[] }) {
   )
 }
 
+/** How long the formats below are used before they are made anew. */
+const FORMATS_MS = 10_000
+let formats: { madeAt: number; time: Intl.DateTimeFormat; weekday: Intl.DateTimeFormat; day: Intl.DateTimeFormat; dayAndYear: Intl.DateTimeFormat } | undefined
+/**
+ * The formats a message's time is written with. Making one takes far longer than writing a time
+ * with it, and a conversation has hundreds of messages, so they are kept from one to the next, but
+ * only for a moment: a format goes on writing times for the zone it was made in, and the device may
+ * be taken to another.
+ */
+function formatsAt(now: number) {
+  if (!formats || Math.abs(now - formats.madeAt) >= FORMATS_MS)
+    formats = {
+      madeAt: now,
+      time: new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' }),
+      weekday: new Intl.DateTimeFormat(undefined, { weekday: 'short' }),
+      day: new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short' }),
+      dayAndYear: new Intl.DateTimeFormat(undefined, { day: 'numeric', month: 'short', year: 'numeric' }),
+    }
+  return formats
+}
+
 /**
  * When a message was sent, as its time of day, with the day where it was not today: yesterday,
  * the day of the week within the week, and the date before that, so that messages of different
@@ -1055,14 +1113,12 @@ function Steps({ lines }: { lines: Doing[] }) {
 export function timeOf(at: number, now = Date.now()): string {
   const d = new Date(at)
   const today = new Date(now)
-  const time = d.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' }).toLowerCase()
+  const as = formatsAt(now)
+  const time = as.time.format(d).toLowerCase()
   if (d.toDateString() === today.toDateString()) return time
   const yesterday = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
   if (d.toDateString() === yesterday.toDateString()) return `yesterday, ${time}`
-  const day =
-    now - at < 6 * 24 * 3_600_000
-      ? d.toLocaleDateString(undefined, { weekday: 'short' })
-      : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(d.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }) })
+  const day = (now - at < 6 * 24 * 3_600_000 ? as.weekday : d.getFullYear() === today.getFullYear() ? as.day : as.dayAndYear).format(d)
   return `${day}, ${time}`
 }
 
