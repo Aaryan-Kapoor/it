@@ -618,14 +618,18 @@ describe('the box a person types to a page’s agent in', () => {
     expect(mine()).toEqual([['No fish, please', 'Waits until the laptop is on']])
   })
 
-  test('a page a workspace shows is said to have been deleted by the name its bar had for it, which is the workspace’s', async () => {
+  test('a page a workspace shows is said to have changed, and to have been deleted, by the name its bar has for it, which is the workspace’s', async () => {
     const { PageView, sayDeleted } = await import('./pages')
     const { Toasts } = await import('./notifications')
     host = document.body.appendChild(document.createElement('div'))
     root = createRoot(host)
     const shows = { slug: 'plan', user: 'user-1', owner: false, name: 'A week in Lisbon', face: true }
-    await act(async () => root.render([createElement(PageView, { ...shows, key: 'page' }), createElement(Toasts, { key: 'said' })]))
+    const draw = () => act(async () => root.render([createElement(PageView, { ...shows, key: 'page' }), createElement(Toasts, { key: 'said' })]))
+    await draw()
     expect(host.querySelector('.page-nav-title')!.textContent).toBe('A week in Lisbon')
+    page = { ...page, version: 2 }
+    await draw()
+    expect([...host.querySelectorAll('.page-view > [role="status"]')].map((r) => r.textContent)).toContain('A week in Lisbon was changed')
     await act(async () => sayDeleted('plan'))
     expect(host.querySelector('.toast-text')!.textContent).toBe('The page of “A week in Lisbon” was deleted.')
   })

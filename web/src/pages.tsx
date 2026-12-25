@@ -855,7 +855,7 @@ export function PageView({
   const allowed = { ...allowedFor(owner ? 'owner' : 'screen'), ...(face ? { pin: false, archive: false } : {}) }
   const menu: MenuProps = {
     w: {
-      title: page.title,
+      title: title ?? page.title,
       face: { slug, title: page.title, version: page.version ?? 0 },
       pinned: page.pinned,
       harness: page.agent ?? '',
@@ -1014,7 +1014,7 @@ export function PageView({
       {call ? <CallCard call={call} most={320} className="page-call" barSays /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} />}
       {/* It is said aloud as it comes, as a workspace's seat says it, from a region that is there before it */}
       <Aloud>{over || called ? needsYouSaid({ sentence: [over?.sentence, called?.sentence].filter(Boolean).join(' ') }) : ''}</Aloud>
-      <ChangedAloud of={page.id} version={page.version} title={page.title} />
+      <ChangedAloud of={page.id} version={page.version} title={title ?? page.title} />
       {page.version === null ? (
         <div className="page-frame-unavailable">This {NOUN.one} has nothing published yet.</div>
       ) : (
