@@ -117,9 +117,9 @@ async function renderHeld() {
 /** A turn of the machine's own, whatever the clock a test holds says: what was posted between a page and the site arrives in such turns. */
 const realTimeout = setTimeout
 const turn = () => new Promise<void>((r) => realTimeout(r, 1))
-/** Waits, in turns of the machine's own, for something that is on its way and takes no time by the clock. */
 /** The time as it is, also while a test moves the clock. */
 const clock = performance.now.bind(performance)
+/** Waits, in turns of the machine's own, for something that is on its way and takes no time by the clock. */
 async function arrived(what: () => boolean): Promise<void> {
   for (const end = clock() + 20_000; !what(); ) {
     if (clock() > end) throw new Error('what the test waited for did not arrive')
