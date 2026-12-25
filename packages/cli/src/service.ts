@@ -1215,9 +1215,12 @@ export function install(): ServiceStatus {
 /**
  * Takes the service away from the system. On Windows the service that is running is asked to
  * stop first and waited for, for as long as `patience` says: while it has not stopped, its
- * task is neither ended nor taken away, and that is said.
+ * task is neither ended nor taken away, and that is said. On macOS launchd asks it, and says
+ * so at once while the service is still stopping: it is waited for as long, and its definition
+ * is kept until launchd holds it no more. Where that takes more than a few seconds, `slow` is
+ * called once, for a person who would otherwise see nothing happen.
  */
-export function uninstall(patience = STOP_MS): void {
+export function uninstall(patience = STOP_MS, slow: () => void = () => {}): void {
   if (process.platform === 'linux') {
     // Where there is a definition, the service is stopped before the definition goes. Where
     // it could not be stopped, or could not be asked, the definition stays and that is said:
@@ -1238,10 +1241,26 @@ export function uninstall(patience = STOP_MS): void {
       rmSync(lingerNote(), { force: true })
     }
   } else if (process.platform === 'darwin') {
-    const out = run('launchctl', ['bootout', `${launchdDomain()}/${LABEL}`])
-    // Still loaded after being asked to go: its definition stays, and that is said
-    if (!out.ok && run('launchctl', ['print', `${launchdDomain()}/${LABEL}`]).ok)
-      throw new Error(`the background service could not be stopped${out.out ? ` (${out.out.split('\n')[0]})` : ''}, so its definition was left where it is`)
+    const defined = existsSync(plistPath())
+    const out = run('launchctl', ['bootout', launchdTarget()])
+    // Asked to stop, or stopping already (36, "Operation now in progress"), it is waited for.
+    // Any other refusal is one that waiting does not change, and is looked at again only for a moment
+    const stopping = out.ok || out.status === 36
+    const most = stopping ? patience : Math.min(patience, 3000)
+    let said = false
+    for (const began = Date.now(); (defined || !out.ok) && run('launchctl', ['print', launchdTarget()]).ok; sleep(200)) {
+      const waited = Date.now() - began
+      // Still loaded once it has been waited for: its definition stays, and that is said
+      if (waited >= most)
+        throw new Error(
+          stopping
+            ? 'the background service was asked to stop and is still stopping, so its definition was left where it is. Run this again once it has stopped'
+            : `the background service could not be stopped${out.out ? ` (${out.out.split('\n')[0]})` : ''}, so its definition was left where it is`,
+        )
+      if (said || waited < 3000) continue
+      said = true
+      slow()
+    }
     rmSync(plistPath(), { force: true })
   } else if (process.platform === 'win32') {
     // The service is asked to stop and waited for first, as before its task is replaced

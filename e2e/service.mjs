@@ -348,16 +348,31 @@ process.once('SIGTERM', () => {
 `,
     )
     const xml = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
-    writeFileSync(
-      macDefinition,
-      savedDefinition.replace(
-        /<key>ProgramArguments<\/key>\s*<array>[\s\S]*?<\/array>/,
-        `<key>ProgramArguments</key><array><string>${xml(process.execPath)}</string><string>${xml(slow)}</string><string>--log</string><string>${xml(path.join(home, 'logs', 'it.log'))}</string></array>`,
-      ),
+    const runSlow = async () => {
+      for (const file of [ready, stopped]) rmSync(file, { force: true })
+      writeFileSync(
+        macDefinition,
+        savedDefinition.replace(
+          /<key>ProgramArguments<\/key>\s*<array>[\s\S]*?<\/array>/,
+          `<key>ProgramArguments</key><array><string>${xml(process.execPath)}</string><string>${xml(slow)}</string><string>--log</string><string>${xml(path.join(home, 'logs', 'it.log'))}</string></array>`,
+        ),
+      )
+      registered = true
+      execFileSync('launchctl', ['bootstrap', `gui/${process.getuid()}`, macDefinition], { timeout: 30_000 })
+      return until(() => existsSync(ready), 20_000, 100)
+    }
+    const ran = await runSlow()
+    const taken = it(['service', 'uninstall', '--json'], 180_000)
+    const still = spawnSync('launchctl', ['print', `gui/${process.getuid()}/dev.it`], { encoding: 'utf8', timeout: 30_000 })
+    check(
+      'taken away while it is slow to stop, the service has stopped before that is said, and launchd has it no more',
+      ran && taken.code === 0 && existsSync(stopped) && still.status === 113 && !existsSync(macDefinition),
+      `${taken.said.slice(-600)}\nlaunchctl print ended with ${still.status}`,
     )
-    registered = true
-    execFileSync('launchctl', ['bootstrap', `gui/${process.getuid()}`, macDefinition], { timeout: 30_000 })
-    const started = await until(() => existsSync(ready), 20_000, 100)
+    // One that was not taken away is still loaded, and would be refused a second time
+    if (still.status !== 113) spawnSync('launchctl', ['bootout', `gui/${process.getuid()}/dev.it`], { timeout: 60_000 })
+    await until(() => spawnSync('launchctl', ['print', `gui/${process.getuid()}/dev.it`], { timeout: 30_000 }).status === 113, 30_000, 200)
+    const started = await runSlow()
     const began = Date.now()
     const replacement = it(['service', 'install', '--json'])
     const took = Date.now() - began
