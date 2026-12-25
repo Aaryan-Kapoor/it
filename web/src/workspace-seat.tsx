@@ -907,8 +907,8 @@ export function toldInOrder(conversation: Said[], doings: Doing[]): Told[] {
   return out
 }
 
-/** Who said a message, for whoever does not see its side and colour, which say so to the eye. */
-export const Speaker = ({ name }: { name: string }) => <span className="sr-only">{`${name}: `}</span>
+/** Who said a message, for whoever does not see its side and colour, which say so to the eye. Kept apart from the message, which would else run the way of this name, that comes first in it. */
+export const Speaker = ({ name }: { name: string }) => <bdi className="sr-only">{`${name}: `}</bdi>
 
 /** The conversation in the open seat: the person's words with where each has got to, the agent's words, and its lines of what it was doing folded among them, each run where it came. */
 function Talk({

@@ -567,8 +567,9 @@ test('an agent’s words that run from right to left are kept from the site’s 
   await seat({ w, tone: 'working', line: { kind: 'working', text: said }, open: true, conversation: [{ id: 'm1', who: 'agent', text: said, at: NOW }] })
   expect(host.querySelector<HTMLElement>('.ws-p-state-t')!.title).toBe(said)
   expect(own('.ws-p-state-t')).toEqual([said])
-  // The time under its message is the site's, in a bubble that runs the message's way
-  expect(own('.ws-m-agent')).toEqual([host.querySelector('.ws-m-agent small')!.textContent])
+  // Who said it and when are the site's, and are kept out of what says which way the bubble runs, which goes by the first letter in it that is in no such element
+  expect(own('.ws-m-agent')).toEqual(['Claude Code: ', host.querySelector('.ws-m-agent small')!.textContent])
+  expect([...host.querySelector('.ws-m-agent')!.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!.textContent).toBe(said)
   expect(host.querySelector('.ws-where')!.closest<HTMLElement>('[title]')!.title).toBe(host.querySelector('.ws-where')!.textContent)
 })
 
