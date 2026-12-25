@@ -165,10 +165,16 @@ export function runtimeNotice(notices, version) {
   if (moving.length)
     throw new Error(`Bun’s statement links to a branch, which moves on: ${moving.join(', ')}. Say in ${where}, under links, which commit each is to be`)
 
+  // A release can be built from another commit than the one its tag is on
+  const tagged =
+    bun.tagged === bun.commit
+      ? `The tag \`${bun.tag}\` of that repository is that commit.`
+      : `The tag \`${bun.tag}\` of that repository is another commit, \`${bun.tagged}\`. Bun's statement, and the build files of Bun's that name the commits below, are the same at both.`
+
   return [
     `## The runtime inside the standalone programs: Bun ${version}`,
     '',
-    `The standalone programs are built with \`bun build --compile\`, which puts the \`it\` program's code inside a copy of the Bun runtime. The Bun they are built with reports itself as \`${bun.reports}\`: version ${version}, built from commit \`${bun.commit}\` of <${bun.repository}>. The tag \`${bun.tag}\` of that repository is another commit, \`${bun.tagged}\`. Bun's statement, and the build files of Bun's that name the commits below, are the same at both.`,
+    `The standalone programs are built with \`bun build --compile\`, which puts the \`it\` program's code inside a copy of the Bun runtime. The Bun they are built with reports itself as \`${bun.reports}\`: version ${version}, built from commit \`${bun.commit}\` of <${bun.repository}>. ${tagged}`,
     '',
     `What follows is Bun's own statement of its license and of what it links, \`LICENSE.md\` at that commit. Where the statement links to a branch of a library, which moves on, the link is given here as one to the commit that the library's text below is from.`,
     '',
