@@ -2670,12 +2670,13 @@ input.card-title::selection {
 }
 
 /* A display locked to its page has no More to hold the bar's buttons, which all stay in it: on a phone
-   the mark, which leads nowhere there, makes room for them, and the lock says less */
+   the mark, which leads nowhere there, makes room for them, and of the lock's two words the one that
+   says what a press does is kept, since the lock beside it says the rest. With the microphone or the
+   camera on, the lock alone is left */
 @media (max-width: 520px) {
-  .lock-mark-how,
-  .lock-mark-here,
+  .lock-mark-said,
   .page-nav:has(.lock-mark) .page-nav-mark,
-  .page-nav:has(.media-live) .lock-mark-said {
+  .page-nav:has(.media-live) .lock-mark-how {
     display: none;
   }
 }
@@ -3731,7 +3732,8 @@ iframe.page-frame.is-loaded {
 }
 
 .finder-results {
-  max-height: 46vh;
+  /* Its end is over a keyboard that lies over the window, as an iPhone's does: under the field, which begins 14vh down and is 52px tall */
+  max-height: min(46vh, calc(100dvh - 14vh - 52px - 16px - var(--kb, 0px)));
   overflow-y: auto;
   padding: 6px;
 }
@@ -4053,7 +4055,8 @@ iframe.page-frame.is-loaded {
   top: calc(var(--bar-h, calc(var(--header-h) + env(safe-area-inset-top, 0px))) + 6px);
   right: var(--gutter);
   width: min(400px, calc(100vw - 32px));
-  max-height: min(72vh, 640px);
+  /* It ends over the window's foot, also on a phone held sideways, where the bar has a third of the height */
+  max-height: min(72vh, 640px, calc(100dvh - var(--bar-h, calc(var(--header-h) + env(safe-area-inset-top, 0px))) - 14px - env(safe-area-inset-bottom, 0px)));
   overflow-y: auto;
   background: var(--surface-2);
   border: 1px solid var(--line-strong);
@@ -7250,6 +7253,10 @@ fieldset.media-bar {
   }
   .switch-row {
     min-height: 40px;
+  }
+  /* As tall as the buttons after it in the site's bar */
+  .grid-actions .need-others {
+    height: 40px;
   }
   .page-talk-x,
   .page-talk-close,

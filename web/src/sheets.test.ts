@@ -242,6 +242,34 @@ describe('the site’s stylesheets', () => {
     expect(block('grid.css')).toMatch(/\.pl-dock\[data-shape="room"\] \{\s*top: 8px;/)
   })
 
+  test('the finder’s list ends over a keyboard that lies over the window', () => {
+    const list = /\n\.finder-results \{([^}]*)\}/.exec(sheets.find((s) => s.file === 'styles.css')!.text)![1]
+    expect(list).toMatch(/max-height: min\(46vh, calc\([^;]*var\(--kb, 0px\)\)\)/)
+  })
+
+  test('the notifications end over the foot of a phone held sideways, measured from where the bar ends', () => {
+    const tray = /\n\.notif-panel \{([^}]*)\}/.exec(sheets.find((s) => s.file === 'styles.css')!.text)![1]
+    expect(tray).toMatch(/max-height: min\([^;]*100dvh - var\(--bar-h[^;]*safe-area-inset-bottom/)
+  })
+
+  test('the handle of a sheet is as tall as a finger', () => {
+    expect(/\n\.pop-handle \{([^}]*)\}/.exec(sheets.find((s) => s.file === 'pill.css')!.text)![1]).toContain('height: 40px')
+  })
+
+  test('the count in the site’s bar is as tall under a finger as the buttons after it', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    const coarse = shared.slice(shared.indexOf('@media (pointer: coarse) {'))
+    expect(coarse).toMatch(/\.grid-icon-btn,[^{}]*\{\s*width: 40px;\s*height: 40px;/)
+    expect(coarse).toMatch(/\.grid-actions \.need-others \{\s*height: 40px;/)
+  })
+
+  test('where a page’s bar has room for one word of a lock, it is the one that says what a press does', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    const hidden = [...shared.matchAll(/([^{}]*\.lock-mark[^{}]*)\{\s*display: none;\s*\}/g)].flatMap((m) => m[1]!.split(',').map((one) => one.trim()))
+    expect(hidden).toContain('.lock-mark-said')
+    expect(hidden).not.toContain('.lock-mark-how')
+  })
+
   test('the composer under a sheet that is typed in can take the keyboard back as the sheet closes: it is clear, and not hidden', () => {
     const rule = /:root\[data-sheet="typing"\] \.pl-dock[^{]*\{([^}]*)\}/.exec(sheets.find((s) => s.file === 'pill.css')!.text)![1]!
     expect(rule).toContain('opacity: 0')

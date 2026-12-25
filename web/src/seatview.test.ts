@@ -1312,6 +1312,9 @@ describe('on a phone', () => {
     expect(opened).toEqual([])
     await finger('pointerdown', 400)
     await finger('pointermove', 460)
+    // It goes down with the finger, and closes as that lets go of it
+    expect([opened, host.querySelector<HTMLElement>('.ws-panel')!.style.translate]).toEqual([[], '0 60px'])
+    await finger('pointerup', 460)
     expect(opened).toEqual([false])
     await act(async () => (host.querySelector('.ws-ground') as HTMLElement).click())
     expect(opened).toEqual([false, false])
@@ -1320,6 +1323,31 @@ describe('on a phone', () => {
     await seat({ ...props, key: 'computer' })
     expect(host.querySelector('.ws-seat--open')).not.toBeNull()
     expect(host.querySelector('.pop-handle, .ws-ground')).toBeNull()
+  })
+
+  test('the button steps aside for a keyboard while the person types in the page, and not for a page drawn larger by two fingers', async () => {
+    const view = Object.assign(new EventTarget(), { height: 844, scale: 1 })
+    vi.stubGlobal('visualViewport', view)
+    // The page's frame has the keyboard, as it has once the page was pressed
+    const face = document.body.appendChild(document.createElement('div'))
+    face.className = 'ws-face'
+    const frame = face.appendChild(document.createElement('iframe'))
+    try {
+      await seat(idle)
+      frame.focus()
+      expect(document.activeElement).toBe(frame)
+      const sees = (height: number, scale: number) => act(async () => void Object.assign(view, { height, scale }).dispatchEvent(new Event('resize')))
+      await sees(844 / 1.5, 1.5)
+      expect(rest()).not.toBeNull()
+      await sees(844, 1)
+      await sees(500, 1)
+      expect(rest()).toBeNull()
+      await sees(844, 1)
+      expect(rest()).not.toBeNull()
+    } finally {
+      face.remove()
+      vi.unstubAllGlobals()
+    }
   })
 
   test('a page that says where the seat goes has it there, as on a computer', async () => {

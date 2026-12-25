@@ -455,8 +455,9 @@ const MOVE_ENDS_MS = 400
 /**
  * Whether the person is typing in the page with a phone's keyboard up: the page's frame has the
  * keyboard, and what is in view of the window is a quarter shorter than it was at its tallest at
- * this width, as a keyboard makes it whether it makes the window smaller or lies over it. Turning
- * the phone starts it afresh.
+ * this width, as a keyboard makes it whether it makes the window smaller or lies over it. A page
+ * drawn larger by two fingers shows less of the window with no keyboard there, so the height is
+ * counted as it would be at its own size, as `keyboardOver` counts it. Turning the phone starts it afresh.
  */
 function useTypingInPage(): boolean {
   const [typing, setTyping] = useState(false)
@@ -465,7 +466,7 @@ function useTypingInPage(): boolean {
     let width = innerWidth
     let tallest = 0
     const look = () => {
-      const height = view?.height ?? innerHeight
+      const height = view ? view.height * view.scale : innerHeight
       if (innerWidth !== width) {
         width = innerWidth
         tallest = 0
