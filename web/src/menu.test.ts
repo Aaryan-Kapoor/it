@@ -174,3 +174,32 @@ test('what is open and no menu, as the notifications, closes on the same presses
   await pressed(host.querySelector('#words')!)
   expect(closed).toHaveLength(2)
 })
+
+test('it closes as the page’s frame takes the keyboard in a browser that says nothing of it to the window, as Firefox', async () => {
+  await opened()
+  const drawn = () => act(async () => new Promise((r) => setTimeout(r, 50)))
+  await drawn()
+  expect(menu()).not.toBeNull()
+  host.querySelector('iframe')!.focus()
+  await drawn()
+  expect(menu()).toBeNull()
+  expect(document.activeElement?.tagName).toBe('IFRAME')
+  // A frame that has the keyboard as something opens closes nothing: it closes at the next turn to one
+  let went = 0
+  const { hearFrame } = await import('./keyboard')
+  const deaf = hearFrame(() => went++)
+  await drawn()
+  expect(went).toBe(0)
+  more().focus()
+  await drawn()
+  host.querySelector('iframe')!.focus()
+  await drawn()
+  expect(went).toBe(1)
+  // And nothing is looked at once nobody goes by it
+  deaf()
+  more().focus()
+  await drawn()
+  host.querySelector('iframe')!.focus()
+  await drawn()
+  expect(went).toBe(1)
+})
