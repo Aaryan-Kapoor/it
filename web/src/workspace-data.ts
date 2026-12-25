@@ -9,7 +9,7 @@ import { appChoiceName, appName } from './appmark'
 import { draftOf, type FileSaid, giveBack } from './attach'
 import { askTwice } from './backend'
 import { api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, useBackendTakes, useNow } from './lib'
-import { orWaits, say } from './notifications'
+import { orWaits, say, UNDO } from './notifications'
 import { dismissMessage, messageWorkspace, outboxChanges, pendingMessages, sendingProgress, thisSession, watchOutbox, workspaceOutbox } from './outbox'
 import { holdPending } from './pending'
 import { alternativesFor, type MachineRow, machineOnline } from './start-data'
@@ -407,7 +407,7 @@ export const refused = (err: unknown): string => refusal(err).message
  */
 export function sayArchived(title: string, bringBack: () => Promise<unknown>): void {
   say(`Archived “${title}”.`, 'info', {
-    label: 'Undo',
+    label: UNDO,
     run: () =>
       void orWaits(bringBack()).then(
         () => say(backSaid(title)),
