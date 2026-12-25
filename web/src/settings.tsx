@@ -43,6 +43,7 @@ import { thisPairing } from './outbox'
 import { NotYetHere } from './pages'
 import { goesAlong, type Paired, PairedBrowsers } from './paired'
 import { answerPush, NOT_SECURE, notSecure, OVERTAKEN, pushAsksFirst, pushRefused, pushSupport, turnOffPush, turnOnPush } from './push'
+import { useKept } from './quietly'
 import { MediaGrants } from './recording'
 import type { MachineRow } from './start-data'
 import './pill.css'
@@ -393,9 +394,9 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
   // And so does forgetting one whose browser signed itself out: what that browser let in stayed then, and goes now
   const left = useQuery(api.sessions.leftBehind, {}) as { display: string; along: Paired['along'] }[] | undefined
   // The pages a display can be locked to, by the names their cards have
-  const listed = useQuery(api.artifacts.list, {}) as Lockable[] | undefined
+  const listed = useKept(api.artifacts.list, {}, true) as Lockable[] | undefined
   const takesWorkspaces = useBackendTakes(TAKES.workspaces)
-  const workspaces = useQuery(api.workspaces.list, takesWorkspaces ? {} : 'skip') as { key: string; title: string }[] | undefined
+  const workspaces = useKept(api.workspaces.list, takesWorkspaces ? {} : 'skip', true) as { key: string; title: string }[] | undefined
   const pages = useMemo(() => listed && byCardName(listed, workspaces), [listed, workspaces])
   // Which of them have the site open and in view, and until when that is taken to be so
   const takesScreens = useBackendTakes(TAKES.screens)

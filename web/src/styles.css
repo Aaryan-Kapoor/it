@@ -1032,6 +1032,9 @@ div.switch {
 .grid-meta-count {
   font-variant-numeric: tabular-nums;
 }
+.grid-meta-old {
+  color: var(--wait);
+}
 
 .grid-actions {
   display: flex;

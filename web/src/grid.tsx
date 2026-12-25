@@ -63,6 +63,7 @@ import { flightFor } from './morph'
 import { copyLink, orWaits, say } from './notifications'
 import { agentName, awaySaid, DeletionStatus, deletedSaid, NoneAloud, NoneFound, NotYetHere, PageCover, StandIn, useAskDelete, useUnreachable } from './pages'
 import { openPill, Pill } from './pill'
+import { useKept } from './quietly'
 import type { MachineRow, ScreenRow } from './start-data'
 import { theirs } from './theirs'
 import { backSaid, giveName, pinnedSaid, sayArchived, useConnected, useNameField } from './workspace-data'
@@ -273,15 +274,15 @@ export function PagesGrid({
   query: string
   onQuery: (q: string) => void
 }) {
-  const list = useQuery(api.workspaces.list, {}) as WorkspaceCardRow[] | undefined
-  const machines = useQuery(api.machines.list, {}) as MachineRow[] | undefined
+  const list = useKept(api.workspaces.list, {}) as WorkspaceCardRow[] | undefined
+  const machines = useKept(api.machines.list, {}) as MachineRow[] | undefined
   const takesScreens = useBackendTakes(TAKES.screens)
-  const screensSaid = useQuery(api.displays.screens, takesScreens ? { key: displayKey() } : 'skip') as ScreenRow[] | undefined
+  const screensSaid = useKept(api.displays.screens, takesScreens ? { key: displayKey() } : 'skip', true) as ScreenRow[] | undefined
   // On Back the screen names may still be loading. Keep the cards in place so the
   // browser keeps the scroll position and the card that has the keyboard.
   const screens = screensSaid ?? NO_SCREENS
   const takesArchived = useBackendTakes(TAKES.archived)
-  const archivedCount = (useQuery(api.workspaces.archived, takesArchived ? { numItems: 0 } : 'skip') as { count: number } | undefined)?.count ?? 0
+  const archivedCount = (useKept(api.workspaces.archived, takesArchived ? { numItems: 0 } : 'skip', true) as { count: number } | undefined)?.count ?? 0
   const pins = useBackendTakes(TAKES.pins)
   const now = useNow(5_000)
   /** The time machines are judged by, and so whether the agents on them are at work. */

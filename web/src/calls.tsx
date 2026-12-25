@@ -15,7 +15,6 @@
 // Put away ends a call unanswered, for every browser, and its agent is told: it says so as Sent does.
 // Nothing behind the window is dimmed, and Escape closes it with every call still counted.
 import { TAKES } from '@it/protocol'
-import { useQuery } from 'convex/react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { IconX } from './brand'
 import {
@@ -57,7 +56,7 @@ import { Glyph } from './glyphs'
 import { composing, DIALOG_OR_MENU, openInSight, stillTyping } from './keys'
 import { api, navigate, useBackendTakes, whenLetGo } from './lib'
 import { type Look, lookOf, morph } from './morph'
-import { Quietly } from './quietly'
+import { Quietly, useKept } from './quietly'
 import { useSession } from './session'
 import { theirs } from './theirs'
 import { used } from './used'
@@ -72,7 +71,7 @@ export const FAULT_MS = 7000
 /** The calls that are open, the one that has waited longest first, for the owner's own browser. Nothing until they are known, or where they are not this browser's to know. */
 export function useOpenCalls(on = true): OpenCall[] | undefined {
   const takes = useBackendTakes(TAKES.attention)
-  return useQuery(api.attention.open, on && takes ? {} : 'skip') as OpenCall[] | undefined
+  return useKept(api.attention.open, on && takes ? {} : 'skip', true) as OpenCall[] | undefined
 }
 
 // ── What was put off with Later, which is this browser's alone ──────────────────────────────────

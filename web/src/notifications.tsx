@@ -14,7 +14,7 @@ import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from '.
 import { useDialogKeys } from './overlay'
 import { unusedFor } from './presence'
 import { answerPush, NOT_SECURE, notSecure, OVERTAKEN, pushAsksFirst, pushDeclined, pushRefused, pushSupport, turnOnPush } from './push'
-import { Quietly } from './quietly'
+import { Quietly, useKept } from './quietly'
 import { useSession } from './session'
 import { useVisible } from './stills'
 import { theirs } from './theirs'
@@ -49,7 +49,7 @@ const shownAt = ({ call }: Note, path: string): boolean =>
  * but that page on a display locked to one, which keeps to it and is offered no way to what it cannot open.
  */
 function useLeads(): (n: Note) => boolean {
-  const lockedTo = (useQuery(api.displays.mine, { key: displayKey() }) as { lockedTo?: { slug: string } | null } | null | undefined)?.lockedTo?.slug
+  const lockedTo = (useKept(api.displays.mine, { key: displayKey() }, true) as { lockedTo?: { slug: string } | null } | null | undefined)?.lockedTo?.slug
   return (n) => (lockedTo === undefined ? n.slug !== null || Boolean(n.workspace) : n.slug === lockedTo && !n.workspace)
 }
 
@@ -682,7 +682,7 @@ function BellAndTray({ compact = false }: { compact?: boolean }) {
   const seen = useMutation(api.notifications.seen)
   const dismiss = useMutation(api.notifications.dismiss)
   const [open, setOpen] = useState(false)
-  const display = useQuery(api.displays.mine, open ? { key: displayKey() } : 'skip') as { push: boolean } | null | undefined
+  const display = useKept(api.displays.mine, open ? { key: displayKey() } : 'skip', true) as { push: boolean } | null | undefined
   const now = useNow()
   const path = usePath()
   // What told of the call that is in front of the person is not counted as something new beside it

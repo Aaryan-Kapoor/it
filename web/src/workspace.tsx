@@ -50,6 +50,7 @@ import {
 } from './pages'
 import { usePhone } from './pop'
 import { progressFor } from './progress'
+import { useKept } from './quietly'
 import type { PageConnection } from './readiness'
 import { MediaAllowed, MediaBar } from './recording'
 import { useSeat } from './seat'
@@ -154,12 +155,12 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const typing = useTyping(user, wkey, w?.messages)
   const controls = useControls(user, wkey)
   // The name its card has, for the bar and the browser's tab while the workspace itself is asked for
-  const listed = useQuery(api.workspaces.list, w ? 'skip' : {}) as { key: string; title: string }[] | undefined
+  const listed = useKept(api.workspaces.list, w ? 'skip' : {}, true) as { key: string; title: string }[] | undefined
   const phone = usePhone()
   const takesLock = useBackendTakes(TAKES.displayLock)
   const connected = useConnected()
-  const display = useQuery(api.displays.mine, { key: displayKey() })
-  const machines = useQuery(api.machines.list, allowed.retry ? {} : 'skip') as MachineRow[] | undefined
+  const display = useKept(api.displays.mine, { key: displayKey() }, true)
+  const machines = useKept(api.machines.list, allowed.retry ? {} : 'skip', true) as MachineRow[] | undefined
   const machine = machines?.find((m) => m.id === w?.machine.id)
   // A screen is not given the machines: the workspace says it there. (Functions from before they said it say nothing of it)
   const system = machine?.system ?? w?.machine.system ?? null
