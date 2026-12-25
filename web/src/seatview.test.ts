@@ -619,6 +619,19 @@ describe('a call its agent made, in the seat', () => {
     expect(host.querySelector('.ws-dockbox-top b')!.getAttribute('title')).toBe(CALL.sentence)
     await act(async () => (host.querySelector('.ws-dockbox-top [aria-label="Put this away"]') as HTMLButtonElement).click())
     expect(put).toBe(2)
+    // What went wrong since, and that a stop waits for the tab to be kept open, are said there before it
+    const placed = { ...props, w: over.w, placement: { placed: true, style: {} } }
+    const head = () => [host.querySelector('.ws-dockbox-top b')!.textContent, host.querySelector('.ws-dockbox-top .call-dot') !== null]
+    for (const line of [
+      { kind: 'failed', text: 'Claude Code stopped with an error' },
+      { kind: 'unreachable', text: 'studio is not answering' },
+      { kind: 'working', text: 'Sending the stop. Keep this tab open', waits: true },
+    ]) {
+      await seat({ ...placed, line })
+      expect(head()).toEqual([line.text, false])
+    }
+    await seat({ ...placed, line: { kind: 'working', text: 'Reading' } })
+    expect(head()).toEqual([CALL.sentence, true])
     // Another call that is open is said, and not the one that was seen before it
     await seat({ ...props, w: { ...W, call: { ...plain, id: 'call2', sentence: 'Which bank?' } }, line: { kind: 'call', text: 'Which bank?' } })
     expect(host.querySelector('.call-seen')).toBeNull()

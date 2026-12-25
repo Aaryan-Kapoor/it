@@ -19,6 +19,7 @@ import { copyAndSay, orWaits, say } from './notifications'
 import { SheetHandle } from './pop'
 import {
   type Allowed,
+  beforeKept,
   clockOf,
   deliverySaid,
   foldedSteps,
@@ -581,8 +582,9 @@ function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
 function SeatPlaced(p: SeatProps & { app: string; opener: RefObject<HTMLButtonElement | null> }) {
   const last = [...p.conversation].reverse().find((m) => m.who === 'agent')
   // The page gave it only so much room: a sentence that is kept stands in its head, as it did while the call was open.
+  // But what went wrong since, or waits for the tab to be kept open, is said there first, and the sentence is in the open seat.
   // The agent's last words are whole under the head, which then says how it stands and not the same words cut short
-  const kept = keptCall(p)
+  const kept = beforeKept(p.line) ? null : keptCall(p)
   const says = kept ? kept.sentence : p.line.text === last?.text ? finishedSaid(p.app) : p.line.text
   return (
     <section ref={p.box} className="ws-seat ws-seat--placed" style={p.placement.style} aria-label={`${p.app}, in this workspace`} {...shielded(p.settling)}>

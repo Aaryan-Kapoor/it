@@ -758,6 +758,9 @@ export interface SeatLine {
 }
 
 /**
+/** The lines that report a fault, or what became of a stop: each is read where the seat has one place for its line and the sentence of a call it keeps. */
+const BEFORE_KEPT: ReadonlySet<SeatKind> = new Set(['failed', 'unreachable', 'cut', 'stopping'])
+export const beforeKept = (line: SeatLine): boolean => line.waits === true || BEFORE_KEPT.has(line.kind)
  * The collapsed seat's look and line. A call its agent made comes first, in its sentence; then a
  * failure, in its own words; then the agent at work, with its line, or that it is being stopped,
  * whatever it said last; then what It cannot know of it, as the page's bar would say it; then the agent's last words, quietly, as a turn that ended

@@ -440,12 +440,12 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   // Said first, where nothing cuts it short. Where its machine is not answering, that is said after it
   const lineSaid = !stopSending
     ? startSending && line.kind === 'failed'
-      ? { ...line, text: START_SENDING }
+      ? { ...line, text: START_SENDING, waits: true as const }
       : line
     : line.kind === 'working'
-      ? { ...line, text: STOP_SENDING }
+      ? { ...line, text: STOP_SENDING, waits: true as const }
       : line.kind === 'unreachable'
-        ? { ...line, text: STOP_SENDING, after: line.text }
+        ? { ...line, text: STOP_SENDING, after: line.text, waits: true as const }
         : line
   const conversationId = w.conversation
 
