@@ -6419,7 +6419,8 @@ fieldset.media-bar {
   position: absolute;
   top: calc(100% + 6px);
   right: 0;
-  z-index: 3;
+  /* Over the box to type to the agent in, where that is open and hangs from the bar too: nobody takes a photo of what they cannot see */
+  z-index: 6;
   display: block;
   padding: 3px;
   border-radius: var(--r-md);

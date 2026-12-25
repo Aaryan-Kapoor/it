@@ -229,4 +229,18 @@ describe.skipIf(!installed)('the bar over a page on a phone', () => {
     }
     await page.close()
   }, 60_000)
+
+  test('shows the camera’s picture over the box to type to the agent in, while a photo is taken', async () => {
+    const page = await drawn('')
+    await page.locator('.talk-btn').click()
+    await page.locator('.page-talk--open').waitFor()
+    await page.evaluate('photo()')
+    await page.locator('.media-photo-video').waitFor()
+    const over = await page.locator('.media-photo-video').evaluate((v) => {
+      const r = v.getBoundingClientRect()
+      return [0.1, 0.5, 0.9].map((n) => document.elementFromPoint(r.left + r.width * n, r.top + r.height * n) === v)
+    })
+    expect(over).toEqual([true, true, true])
+    await page.close()
+  }, 60_000)
 })
