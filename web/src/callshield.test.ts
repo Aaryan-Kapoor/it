@@ -332,11 +332,27 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
     servers.push(siteServer, pagesServer)
     expect(origin).not.toBe('')
     browser = await type.launch({ timeout: 0 })
-  }, 120_000)
+    // The first page a browser shows can take Firefox on Windows most of the time a test is
+    // given, so one is shown here, where there is time for it
+    const first = await browser.newPage()
+    try {
+      await first.goto(origin, { timeout: 0 })
+    } finally {
+      await first.close()
+    }
+  }, 300_000)
+  // Firefox can take longer to close on Windows than the ten seconds a hook is given. Every
+  // connection it left open is then ended, since a server that is closed waits for those
   afterAll(async () => {
-    await browser?.close()
-    for (const s of servers) await new Promise((resolve) => s.close(resolve))
-  })
+    try {
+      await browser?.close()
+    } finally {
+      for (const s of servers) {
+        s.closeAllConnections()
+        await new Promise((resolve) => s.close(resolve))
+      }
+    }
+  }, 120_000)
 
   /** The site drawn as the test asks, with the small page of its call shown, as tall as it first says, and settled. */
   async function drawn(draw: keyof typeof FRAME): Promise<Page> {

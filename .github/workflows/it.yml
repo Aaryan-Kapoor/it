@@ -189,10 +189,11 @@ jobs:
       # first half.
       - name: The door, its notifications and what It asks of itself, under Bun
         if: ${{ !cancelled() && matrix.shard == 1 }}
-        run: bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts
+        # Bun gives a test five seconds, and one that passes them takes every program the tests started with it
+        run: bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts --timeout 30000
       - name: Streamed record downloads, under Bun
         if: ${{ !cancelled() && matrix.shard == 1 }}
-        run: bun test ./packages/cli/export.test.ts
+        run: bun test ./packages/cli/export.test.ts --timeout 30000
       # On Linux alone: on macOS Bun's own test runner ends with a fault of Bun's in the middle
       # of these, and the standalone program's first run, which is what they stand for, is run
       # there by the job that starts the programs

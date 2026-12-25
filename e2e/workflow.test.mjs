@@ -197,8 +197,10 @@ describe('what the jobs are held to running', () => {
     const service = steps('test').find((step) => step.includes('bun test ./packages/cli/serve.test.ts'))
     const content = steps('test').find((step) => step.includes('test:bun'))
     expect(door).toBeDefined()
-    expect(door).toMatch(/run: bun test \.\/packages\/cli\/door\.test\.ts \.\/packages\/cli\/push\.test\.ts \.\/packages\/cli\/direct\.test\.ts$/m)
-    expect(exports).toMatch(/run: bun test \.\/packages\/cli\/export\.test\.ts$/m)
+    expect(door).toMatch(
+      /run: bun test \.\/packages\/cli\/door\.test\.ts \.\/packages\/cli\/push\.test\.ts \.\/packages\/cli\/direct\.test\.ts --timeout 30000$/m,
+    )
+    expect(exports).toMatch(/run: bun test \.\/packages\/cli\/export\.test\.ts --timeout 30000$/m)
     expect(exports).toMatch(/if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 \}\}/)
     expect(exports).not.toMatch(/runner\.os|matrix\.os/)
     // The service's are a step of their own, run on Linux, and not allowed to fail either

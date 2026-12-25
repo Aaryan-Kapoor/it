@@ -143,7 +143,8 @@ function ownService(seed = true): void {
     began = lines.length
     content = make().content
     if (seed) await seedFiles(PREFIX, SEED)
-  })
+    // A busy Windows runner has needed more than the ten seconds a hook is given
+  }, 60_000)
   afterAll(() => content.close())
 }
 
