@@ -10,17 +10,28 @@ import { nowOf, UNBOUND, workspaceByKey, workspaceOf } from './workspace'
 /** The conversation a workspace's runs are noted under on its machine: its own, or its id until It knows that. */
 export const noted = (ws: Doc<'workspaces'>) => ({ harness: ws.harness, sessionId: ws.conversation ?? ws.key })
 
+/** How many starts each machine is running, by its id, for whoever works out many workspaces at once: counted once for each. */
+export type Running = Map<string, Promise<number>>
+
 /** What a workspace's status is worked out from (`workspaceStatus`). */
-export async function factsOf(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machines'> | null, now: Doc<'workspaceNow'> | null): Promise<WorkspaceFacts> {
-  const start = ws.start ? await ctx.db.get(ws.start) : null
+export async function factsOf(
+  ctx: QueryCtx,
+  ws: Doc<'workspaces'>,
+  machine: Doc<'machines'> | null,
+  now: Doc<'workspaceNow'> | null,
+  running: Running = new Map(),
+): Promise<WorkspaceFacts> {
   const at = noted(ws)
+  const [start, turn] = await Promise.all([
+    ws.start ? ctx.db.get(ws.start) : null,
+    ws.conversation ? turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }, true) : null,
+  ])
   const live = machine && !machine.revoked ? machine : null
   const run = live ? (live.runs ?? []).find((r) => r.harness === at.harness && r.sessionId === at.sessionId) : undefined
-  const turn = ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }, true) : null
   // What its machine last said of not being able to reopen it: the page's bar says the same (`artifacts.list`)
   const woke = live ? (live.fails ?? []).find((f) => f.harness === at.harness && f.sessionId === at.sessionId) : undefined
   return {
-    ...(start?.delivery === 'pending' && live ? { ahead: await startsAhead(ctx, live, start) } : {}),
+    ...(start?.delivery === 'pending' && live ? { ahead: await startsAhead(ctx, live, start, running) } : {}),
     start: start ? start.delivery : null,
     startStopped: start?.route === 'stopped',
     bound: ws.conversation !== undefined,
@@ -76,8 +87,10 @@ async function startsRunning(ctx: QueryCtx, machine: Doc<'machines'>): Promise<n
  * which it takes first. So as one run ends, the next start alone is about to begin and the rest
  * wait on. Counted no further than what leaves no room.
  */
-async function startsAhead(ctx: QueryCtx, machine: Doc<'machines'>, start: Doc<'actions'>): Promise<number> {
-  let n = await startsRunning(ctx, machine)
+async function startsAhead(ctx: QueryCtx, machine: Doc<'machines'>, start: Doc<'actions'>, running: Running): Promise<number> {
+  const counted = running.get(machine._id) ?? startsRunning(ctx, machine)
+  running.set(machine._id, counted)
+  let n = await counted
   if (n >= STARTS_AT_ONCE) return n
   const earlier = ctx.db.query('actions').withIndex('by_harness_made', (q) =>
     q

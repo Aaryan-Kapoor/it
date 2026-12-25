@@ -57,12 +57,12 @@ import { removeLater } from './content'
 import { asked, takeFiles } from './files'
 import { stillPaired } from './lib/aim'
 import { findDisplay, ownDisplay, ownMachine, requireBrowser, requireMachine, requireOwner } from './lib/authz'
-import { callSaid, endCallOn, openCall } from './lib/calls'
+import { callSaid, endCallOn, MOST_OPEN, openCall } from './lib/calls'
 import { agentWord, counted } from './lib/counted'
 import { fail } from './lib/errors'
 import { forgetCounts, rateLimit } from './lib/limits'
 import { log } from './lib/log'
-import { factsOf, milestonesOf, noted } from './lib/stands'
+import { factsOf, milestonesOf, noted, type Running } from './lib/stands'
 import { bump } from './lib/tally'
 import { addMessage, faceOf, faceOnBinding, nowOf, pageSlugOf, saidIn, setNow, showOnDisplay, UNBOUND, workspaceByKey, workspaceOf } from './lib/workspace'
 import { RUNS_MOST } from './machines'
@@ -129,11 +129,18 @@ async function startedAgainAs(ctx: QueryCtx, userId: Id<'users'>, key: string): 
  * The call a workspace shows: the one its agent made for the workspace itself, or else the one it
  * made for the page the workspace shows. None for one that is archived, or whose machine was
  * removed: such a call ends with that (`archive`, `revokeMachine`), and one an It from before left
- * open is not shown.
+ * open is not shown. `calls` are all that are open, by the page of each, where they were read already.
  */
-async function callOf(ctx: QueryCtx, ws: Doc<'workspaces'>, face: Doc<'artifacts'> | null, machine: Doc<'machines'> | null): Promise<AttentionCall | null> {
+async function callOf(
+  ctx: QueryCtx,
+  ws: Doc<'workspaces'>,
+  face: Doc<'artifacts'> | null,
+  machine: Doc<'machines'> | null,
+  calls?: ReadonlyMap<string, Doc<'calls'>>,
+): Promise<AttentionCall | null> {
   if (ws.archivedAt !== undefined || !machine || machine.revoked) return null
-  const c = (await openCall(ctx, ws.page)) ?? (face ? await openCall(ctx, face._id) : null)
+  const open = (page: Id<'artifacts'>) => (calls ? (calls.get(page) ?? null) : openCall(ctx, page))
+  const c = (await open(ws.page)) ?? (face ? await open(face._id) : null)
   return c ? callSaid(c) : null
 }
 /**
@@ -176,13 +183,19 @@ async function waitsOnOf(
   return answered > heard ? 'page' : null
 }
 
-/** A workspace as Pages lists it, and as the top of its own view says it, with the newest `doings` of the lines its agent gave of what it was doing. */
-async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machines'> | null, doings = 2) {
-  const now = await nowOf(ctx, ws._id)
-  const facts = await factsOf(ctx, ws, machine, now)
+/** A workspace as Pages lists it, and as the top of its own view says it, with the newest `doings` of the lines its agent gave of what it was doing. `read` is what was read once for all of a list. */
+async function summary(
+  ctx: QueryCtx,
+  ws: Doc<'workspaces'>,
+  machine: Doc<'machines'> | null,
+  doings = 2,
+  read: { calls?: ReadonlyMap<string, Doc<'calls'>>; running?: Running } = {},
+) {
+  // Side by side, and not each after the last: a list of many workspaces waited for some hundreds of
+  // small readings one by one, which on a computer that is busy took longer than a question may
+  const [now, face] = await Promise.all([nowOf(ctx, ws._id), faceOf(ctx, ws)])
+  const [facts, call] = await Promise.all([factsOf(ctx, ws, machine, now, read.running), callOf(ctx, ws, face, machine, read.calls)])
   const { status, failure, stopping } = workspaceStatus(facts, Date.now())
-  const face = await faceOf(ctx, ws)
-  const call = await callOf(ctx, ws, face, machine)
   const waitsOn = await waitsOnOf(ctx, ws, now, face, status, call)
   return {
     key: ws.key,
@@ -545,6 +558,22 @@ export const forgetMessages = internalMutation({
   },
 })
 
+/** Workspaces as a list has them, in the order given: what several of them share, their machines and the calls that are open, is read once. */
+async function listed(ctx: QueryCtx, userId: Id<'users'>, all: Doc<'workspaces'>[]) {
+  if (!all.length) return []
+  const machines = new Map<string, Doc<'machines'> | null>()
+  const [open] = await Promise.all([
+    ctx.db
+      .query('calls')
+      .withIndex('by_user_open', (q) => q.eq('userId', userId).eq('open', true))
+      .take(MOST_OPEN),
+    ...[...new Set(all.map((ws) => ws.machineId))].map(async (id) => machines.set(id, await ctx.db.get(id))),
+  ])
+  const calls = new Map<string, Doc<'calls'>>(open.map((c) => [c.artifactId, c]))
+  const running: Running = new Map()
+  return Promise.all(all.map((ws) => summary(ctx, ws, machines.get(ws.machineId) ?? null, 2, { calls, running })))
+}
+
 /** Every workspace of the person's that is not archived, the one most lately active first. */
 export const list = query({
   args: {},
@@ -555,14 +584,9 @@ export const list = query({
       .withIndex('by_user_archived', (q) => q.eq('userId', user._id).eq('archivedAt', undefined))
       .order('desc')
       .take(LIMITS.workspaces)
-    const machines = new Map<string, Doc<'machines'> | null>()
-    const out = []
-    for (const ws of all) {
-      // Its start waits for the files sent with it, and it is nobody's to see yet
-      if (ws.held) continue
-      if (!machines.has(ws.machineId)) machines.set(ws.machineId, await ctx.db.get(ws.machineId))
-      out.push(await summary(ctx, ws, machines.get(ws.machineId) ?? null))
-    }
+    // One whose start waits for the files sent with it is nobody's to see yet
+    const shown = all.filter((ws) => !ws.held)
+    const out = await listed(ctx, user._id, shown)
     return out.sort((a, b) => b.updatedAt - a.updatedAt)
   },
 })
@@ -602,12 +626,7 @@ export const archived = query({
       from = after === -1 ? sorted.length : after
     }
     const shown = sorted.slice(from, from + n)
-    const machines = new Map<string, Doc<'machines'> | null>()
-    const workspaces = []
-    for (const ws of shown) {
-      if (!machines.has(ws.machineId)) machines.set(ws.machineId, await ctx.db.get(ws.machineId))
-      workspaces.push(await summary(ctx, ws, machines.get(ws.machineId) ?? null))
-    }
+    const workspaces = await listed(ctx, user._id, shown)
     const last = shown.at(-1)
     return { count: all.length, workspaces, next: n > 0 && last && from + n < sorted.length ? archivedCursor(last) : null }
   },
