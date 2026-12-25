@@ -447,7 +447,7 @@ function Empty({ owner, notice, children }: { owner: boolean; notice?: ReactNode
  * over: the screen then goes back to the person's pages, and is not left saying that there is
  * no such page, which is for an address that never led anywhere.
  */
-export const wasShown = new Map<string, { id: string; title: string; user: string }>()
+export const wasShown = new Map<string, { id: string; title: string; user: string; tour?: string | null }>()
 /** What a page's box to its agent keeps what is typed in it under, in this tab. */
 const talkDraft = (user: string, page: string): string => `page ${user} ${page}`
 /** Lets go of what was typed to the agents of pages that are there no more. The page on the screen is `sayDeleted`'s, which offers its words to be copied. */
@@ -459,7 +459,9 @@ export function dropGoneDrafts(user: string, pages: readonly { id: string }[]): 
 /**
  * A page that was on this screen was deleted while it was: said in a word as the screen goes
  * back to the pages, with what the person had typed in it and to its agent, to copy, where they
- * had typed anything.
+ * had typed anything. Not of a page of the tour, which goes because the person is done with it: that
+ * it was deleted would be the first thing It says to someone who has just met it. Only words of
+ * theirs in it are worth a notice then.
  */
 export function sayDeleted(slug: string): void {
   const was = wasShown.get(slug)
@@ -468,7 +470,7 @@ export function sayDeleted(slug: string): void {
   const key = talkDraft(was.user, was.id)
   const typed = [typedIn(was.user, was.id), draftOf(key).text.trim()].filter(Boolean).join('\n\n')
   dropDrafts((k) => k === key)
-  if (takenAway.has(was.id)) return
+  if (takenAway.has(was.id) || (was.tour && !typed)) return
   say(`“${was.title}” was deleted.`, 'info', typed ? { label: 'Copy what you typed', run: () => void copyAndSay(typed, 'Copied') } : undefined)
 }
 
@@ -650,7 +652,7 @@ export function PageView({
   const title = (display?.lockedTo?.slug === slug ? display.lockedTo.title : name) ?? page?.title
   const now = useNow()
   useEffect(() => {
-    if (page) wasShown.set(slug, { id: page.id, title: page.title, user })
+    if (page) wasShown.set(slug, { id: page.id, title: page.title, user, tour: page.tour })
   }, [page, slug, user])
   /** What the page's own script last failed with, and which version of the page that was. */
   const [fault, setFault] = useState<{ of: string; message: string; agentTold: boolean } | null>(null)

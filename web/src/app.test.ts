@@ -667,34 +667,52 @@ describe('something that failed while the site was being shown', () => {
     expect(host.querySelector('.hello-eyebrow')?.textContent).toBe('No agent app is connected yet')
   })
 
-  test('a page that is taken away while it is on the screen, as a tour’s pages are when the tour is over, sends the screen back to the person’s pages and not to "No such page"', async () => {
-    cookie = CODES.ownercode00000000001!
-    const { ConvexError } = await import('convex/values')
-    let there = true
-    watched['artifacts:get'] = () => {
-      if (!there) throw new ConvexError({ code: 'not_found', message: 'No such page.' })
-      return { id: 'page-1', slug: 'tour-menu', title: 'The It tour', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 }
-    }
-    await start('/p/tour-menu')
-    expect(location.pathname).toBe('/p/tour-menu')
-    expect(host.textContent).toContain('The It tour')
-    // The agent takes the page away, and the site is told as it is told of anything it watches
-    there = false
-    const steps = history.length
-    const react = await import('react')
-    const { App } = await import('./app')
-    await act(async () => {
-      root.render(react.createElement(App))
-      await tick()
-    })
-    await settle()
-    // In its place: the browser's way back does not lead to a page that is not there
-    expect([location.pathname, history.length]).toEqual(['/', steps])
-    expect(host.textContent).not.toContain('No such page')
-    // And says why, in a word over the pages, with nothing to copy where nothing was typed
-    const said = [...host.querySelectorAll('.toast--own')].map((t) => t.textContent)
-    expect(said).toEqual(['“The It tour” was deleted.'])
-  })
+  // The tour's own pages go because the person has let go of them: nothing is said of that
+  test.each([
+    ['that it was deleted', null, ['“The It tour” was deleted.']],
+    ['nothing where it is a page of the tour, which is over', 'menu', []],
+  ])(
+    'a page that is taken away while it is on the screen sends the screen back to the person’s pages and not to "No such page", and says %s',
+    async (_what, tour, says) => {
+      cookie = CODES.ownercode00000000001!
+      const { ConvexError } = await import('convex/values')
+      let there = true
+      watched['artifacts:get'] = () => {
+        if (!there) throw new ConvexError({ code: 'not_found', message: 'No such page.' })
+        return {
+          id: 'page-1',
+          slug: 'tour-menu',
+          title: 'The It tour',
+          version: 1,
+          updatedAt: Date.now(),
+          agent: 'pi',
+          machine: 'here',
+          run: null,
+          pending: 0,
+          tour,
+        }
+      }
+      await start('/p/tour-menu')
+      expect(location.pathname).toBe('/p/tour-menu')
+      expect(host.textContent).toContain('The It tour')
+      // The agent takes the page away, and the site is told as it is told of anything it watches
+      there = false
+      const steps = history.length
+      const react = await import('react')
+      const { App } = await import('./app')
+      await act(async () => {
+        root.render(react.createElement(App))
+        await tick()
+      })
+      await settle()
+      // In its place: the browser's way back does not lead to a page that is not there
+      expect([location.pathname, history.length]).toEqual(['/', steps])
+      expect(host.textContent).not.toContain('No such page')
+      // And says why, where it says anything, in a word over the pages, with nothing to copy where nothing was typed
+      const said = [...host.querySelectorAll('.toast--own')].map((t) => t.textContent)
+      expect(said).toEqual(says)
+    },
+  )
 
   test('the site does not load itself afresh while something done on a page is in this tab alone: the person is told it would be lost, and it is done once that has been sent', async () => {
     cookie = CODES.ownercode00000000001!
