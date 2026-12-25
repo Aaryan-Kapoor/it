@@ -244,6 +244,38 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
   )
 
   test.skipIf(!here(type))(
+    'is no more a choice in what comes up while the first is still held down, as a menu does under a finger that rests, and a field is ticked by its words however long they are held',
+    async () => {
+      const { tab, press, got, run } = await come()
+      await run((site) => addEventListener('pointerdown', () => setTimeout(() => site.draw('over', '<button class="ask">Pin</button>'), 100), { once: true }))
+      await tab.mouse.move(200, 322)
+      await tab.mouse.down()
+      await tab.waitForTimeout(300)
+      await tab.mouse.up()
+      // With a mouse the click is on what holds both. A finger's is on what lies there as it lifts, as the browsers say it differently
+      await tab.evaluate(() =>
+        document
+          .querySelector('#over .ask')!
+          .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: 200, clientY: 322 })),
+      )
+      expect(await got()).toEqual([])
+      await tab.waitForTimeout(CALL_STILL_MS + 150)
+      await press()
+      expect(await got()).toEqual(['Pin'])
+      await run((site) => {
+        site.draw('over', '')
+        site.draw('view', '<label class="ask" for="far">Open to agents</label><input type="checkbox" id="far" style="left: 10px; top: 10px" />')
+      })
+      await tab.waitForTimeout(CALL_STILL_MS + 150)
+      await tab.mouse.down()
+      await tab.waitForTimeout(700)
+      await tab.mouse.up()
+      expect(await tab.locator('#far').isChecked()).toBe(true)
+    },
+    60_000,
+  )
+
+  test.skipIf(!here(type))(
     'is taken at once where it holds nobody up: on what was there all along, further off, or with the keys',
     async () => {
       const { tab, press, got, run } = await come()

@@ -105,6 +105,8 @@ export function guardPresses(): () => void {
   let first: Press | null = null
   /** Until when what the browser makes of the press that was taken is taken with it. */
   let taking = 0
+  /** Whether the press the browser speaks of now is the first itself. */
+  let its = false
   let frame = 0
   // A press in a frame is heard by the frame alone, so what a frame shows is kept from one by a
   // cover: the page that a card opens, or the one under a box that closed. The first press was heard
@@ -137,25 +139,34 @@ export function guardPresses(): () => void {
     const at = performance.now()
     return { x: e.clientX, y: e.clientY, near, at, until: at + CALL_STILL_MS, address: location.pathname, on, in: holds, there, was, under: on }
   }
-  /** Looks at what lies there on each frame the browser draws: what comes later than at once, and what is still on its way up, counts from when it came. */
+  /** Looks at what lies there now: what comes later than at once, and what is still on its way up, counts from when it came. */
   const look = () => {
+    if (!first || cover) return
+    const el = document.elementFromPoint(first.x, first.y)
+    const under = el && thingOf(el)
+    if (!under || under === first.under) return
+    first.under = under
+    if (!isNew(under, first.x, first.y, first)) return
+    first.until = performance.now() + CALL_STILL_MS
+    if (under.tagName === 'IFRAME') cover = coverOver(first.x - first.near, first.y - first.near, 2 * first.near, 2 * first.near)
+  }
+  // As soon as anything is drawn, so that no press finds a frame that has come and no cover yet, and
+  // on each frame the browser draws, as what is on its way up moves with nothing drawn anew
+  const drawn = new MutationObserver(look)
+  const rest = () => {
+    drawn.disconnect()
+    cancelAnimationFrame(frame)
     frame = 0
-    if (!first || performance.now() >= first.until) return uncover()
-    if (!cover) {
-      const el = document.elementFromPoint(first.x, first.y)
-      const under = el && thingOf(el)
-      if (under && under !== first.under) {
-        first.under = under
-        if (isNew(under, first.x, first.y, first)) {
-          first.until = performance.now() + CALL_STILL_MS
-          if (under.tagName === 'IFRAME') cover = coverOver(first.x - first.near, first.y - first.near, 2 * first.near, 2 * first.near)
-        }
-      }
-    }
-    frame = requestAnimationFrame(look)
+    uncover()
   }
   const watch = () => {
-    if (!frame) frame = requestAnimationFrame(look)
+    if (frame) return
+    drawn.observe(document.body, { subtree: true, childList: true, attributes: true })
+    frame = requestAnimationFrame(function looked() {
+      if (!first || performance.now() >= first.until) return rest()
+      look()
+      frame = requestAnimationFrame(looked)
+    })
   }
 
   const take = (e: Event) => {
@@ -164,6 +175,7 @@ export function guardPresses(): () => void {
   }
   const down = (e: PointerEvent) => {
     taking = 0
+    its = false
     if (!e.isPrimary || e.button !== 0 || !(e.target instanceof Element)) return
     const now = performance.now()
     // What is pressed on a cover is neither a first press nor one on what is under it
@@ -175,6 +187,7 @@ export function guardPresses(): () => void {
     } else if (!covered) {
       uncover()
       first = note(e)
+      its = true
       return watch()
     }
     taking = Number.POSITIVE_INFINITY
@@ -190,21 +203,31 @@ export function guardPresses(): () => void {
     taking = now + CLICK_COMES_MS
     if (e.type === 'pointerup') take(e)
   }
-  const rest = (e: MouseEvent) => {
+  /**
+   * Whether a press that is not over yet falls on what came up under it meanwhile. A finger that rests
+   * on a card opens its menu, and as it lifts, some browsers click what lies there by then: a row of it.
+   */
+  const cameUnder = (e: MouseEvent): boolean => {
+    if (!its || !first || !(e.target instanceof Element) || !isNew(e.target, e.clientX, e.clientY, first)) return false
+    // The click that a label gives its field is no press on what is under the finger
+    const under = document.elementFromPoint(e.clientX, e.clientY)
+    return under !== null && thingOf(under) === thingOf(e.target)
+  }
+  const after = (e: MouseEvent) => {
     // A click that no pointer made is the keyboard's, or a script's
-    if (performance.now() < taking && !(e.type === 'click' && e.detail === 0)) take(e)
+    if (e.type === 'click' && e.detail === 0) return
+    if (performance.now() < taking || cameUnder(e)) take(e)
   }
   const heard = [
     ['pointerdown', down],
     ['pointerup', up],
     ['pointercancel', up],
-    ...(['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu'] as const).map((kind) => [kind, rest] as const),
+    ...(['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu'] as const).map((kind) => [kind, after] as const),
   ] as const
   // Before anything else of the site hears them
   for (const [kind, then] of heard) window.addEventListener(kind, then as EventListener, true)
   return () => {
     for (const [kind, then] of heard) window.removeEventListener(kind, then as EventListener, true)
-    cancelAnimationFrame(frame)
-    uncover()
+    rest()
   }
 }
