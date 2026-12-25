@@ -6,6 +6,7 @@
 // has allowed, where it is taken back too.
 import type { MediaKind } from '@it/protocol'
 import { useEffect, useRef, useState } from 'react'
+import { Aloud } from './aloud'
 import { IconStop } from './brand'
 import { Why } from './dialog'
 import { ago, useNow } from './lib'
@@ -136,7 +137,7 @@ function BrowserAsks({ page }: { page: string }) {
   const asking = useBrowserAsking()
   if (!asking || asking.page !== page) return null
   return (
-    <div className="media-bar media-waiting" role="status">
+    <div className="media-bar media-waiting">
       <span className="media-bar-icon">
         <IconFor kinds={asking.kinds} />
       </span>
@@ -170,6 +171,10 @@ function View({ stream, className, onView }: { stream: MediaStream; className: s
   )
 }
 
+const cameraIs = (c: LiveCamera): string => (c.kinds.includes('mic') ? 'The camera and the microphone are' : 'The camera is')
+/** That what a page has is live to it, or paused, as it is said aloud. */
+const liveSaid = (what: string, of: { state: string; title: string }): string => `${what} ${of.state === 'paused' ? 'paused' : 'live'} to “${of.title}”.`
+
 /**
  * The camera live to a page, in the bar: a red dot, that the page sees the camera as it happens,
  * and Stop. No picture of the camera is shown here, since the page shows the picture itself.
@@ -180,14 +185,12 @@ function View({ stream, className, onView }: { stream: MediaStream; className: s
 function CameraLive({ c }: { c: LiveCamera }) {
   const paused = c.state === 'paused'
   const sound = c.kinds.includes('mic')
-  const what = sound ? 'The camera and the microphone are' : 'The camera is'
+  const what = cameraIs(c)
   return (
     <span
       className="media-bar media-live media-cam"
       data-state={c.state}
       data-sound={sound ? '' : undefined}
-      role="status"
-      aria-label={`${what} ${paused ? 'paused' : 'live'} to “${c.title}”`}
       title={
         paused
           ? `${what} paused while the screen does not show It`
@@ -195,7 +198,7 @@ function CameraLive({ c }: { c: LiveCamera }) {
       }
     >
       <span className="media-live-dot" aria-hidden="true" />
-      <span className="media-live-what" data-short="Cam" aria-hidden="true">
+      <span className="media-live-what" data-short="Cam">
         {sound ? 'Camera and mic' : 'Camera'} {paused ? 'paused' : 'live'}
       </span>
       <button
@@ -224,12 +227,10 @@ function MicLive({ m }: { m: LiveMicrophone }) {
     <span
       className="media-bar media-live media-mic"
       data-state={m.state}
-      role="status"
-      aria-label={`The microphone is ${paused ? 'paused' : 'live'} to “${m.title}”`}
       title={paused ? 'The microphone is paused while the screen does not show It' : `The microphone is live to “${m.title}”: the page hears it as it happens`}
     >
       <span className="media-live-dot" aria-hidden="true" />
-      <span className="media-live-what" data-short="Mic" aria-hidden="true">
+      <span className="media-live-what" data-short="Mic">
         Mic {paused ? 'paused' : 'live'}
       </span>
       <button
@@ -292,17 +293,22 @@ export function MediaBar({ page }: { page: string }) {
   const shooting = useShooting()
   const c = cameraFor(page)
   const m = microphoneFor(page)
+  const asks = asking?.page === page ? asking : null
+  const theirs = !asks && browser?.page === page ? browser : null
   return (
     <>
+      {/* The keyboard is in the page as it asks, and what the bar then shows is said aloud, from where the person is not */}
+      <Aloud>
+        {asks
+          ? `“${asks.title}” asks to use ${kindsSaid(asks.kinds)} on this screen. Allow and Not now are in the bar over the page.`
+          : theirs
+            ? `“${theirs.title}” asks to use ${kindsSaid(theirs.kinds)}. Answer your browser.`
+            : ''}
+      </Aloud>
+      <Aloud>{[c && liveSaid(cameraIs(c), c), m && liveSaid('The microphone is', m)].filter(Boolean).join(' ')}</Aloud>
       {c && <CameraLive c={c} />}
       {m && <MicLive m={m} />}
-      {asking?.page === page ? (
-        <Ask page={page} />
-      ) : browser?.page === page ? (
-        <BrowserAsks page={page} />
-      ) : shooting?.page === page ? (
-        <Photo page={page} />
-      ) : null}
+      {asks ? <Ask page={page} /> : theirs ? <BrowserAsks page={page} /> : shooting?.page === page ? <Photo page={page} /> : null}
     </>
   )
 }
