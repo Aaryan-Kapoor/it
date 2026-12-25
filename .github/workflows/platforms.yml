@@ -149,6 +149,7 @@ jobs:
         env:
           # `cancelled` where a newer push ended the job, or its own time limit did
           JOB: ${{ job.status }}
+          CAME_UP: ${{ steps.stack.outcome }}
         run: |
           # Windows ends the stack together with a job that is cut off, and nothing writes down how
           # it ended. That says nothing of whether It stops when it is asked to
@@ -168,6 +169,11 @@ jobs:
           echo "set-aside=yes" >> "$GITHUB_OUTPUT"
           ended="$(cat it-stack.ended)"
           echo "the stack ended with $ended"
+          # Where It had never come up, its stopping says nothing: why it did not is in the step that starts it
+          if [ "$ended" != 0 ] && [ "${CAME_UP:-success}" != success ]; then
+            echo "::error::The stack ended with $ended, and It had not come up before that. The step that starts It says why"
+            exit 1
+          fi
           [ "$ended" = 0 ] || { echo "::error::The stack ended with $ended: It did not stop when it was asked to, or the stack had stopped by itself"; exit 1; }
       # Nothing of what was written is shown or kept unless it is first found to hold no
       # credential, as in the main workflow: what a run prints here can be read by whoever

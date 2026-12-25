@@ -537,6 +537,7 @@ jobs:
           # How many seconds the stack is given to end: more than it gives setup, the service
           # and the backend program together
           WAITS: 300
+          CAME_UP: ${{ steps.stack.outcome }}
         run: |
           [ -f it-stack.pid ] && kill "$(cat it-stack.pid)" 2>/dev/null || true
           for _ in $(seq 1 "$WAITS"); do [ -s it-stack.ended ] && break; sleep 1; done
@@ -545,6 +546,11 @@ jobs:
           [ -d it-logs ] && cp -R it-logs/. it-kept/
           echo "set-aside=yes" >> "$GITHUB_OUTPUT"
           ended="$(cat it-stack.ended)"
+          # Where It had never come up, its stopping says nothing: why it did not is in the step that starts it
+          if [ "$ended" != 0 ] && [ "${CAME_UP:-success}" != success ]; then
+            echo "::error::The stack ended with $ended, and It had not come up before that. The step that starts It says why"
+            exit 1
+          fi
           [ "$ended" = 0 ] || { echo "::error::The stack ended with $ended: It did not stop when it was asked to, or the stack had stopped by itself"; exit 1; }
       # Every file of the copy is read to its end, for anything shaped like a credential, the
       # credentials the run noted that it held, and what a page or a person sent. If the run's

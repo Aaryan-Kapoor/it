@@ -689,8 +689,12 @@ describe.skipIf(!shell || process.platform === 'win32').each([
       temp,
       alive,
       // Where the step says for itself how long it waits, it is run with this in its place
-      stops: (waits) =>
-        asRunner(stop.replace(/seq 1 \d+/, `seq 1 ${waits}`), { env: { ...env, WAITS: String(waits) }, cwd: temp, stdio: ['ignore', 'pipe', 'pipe'] }),
+      stops: (waits, cameUp = 'success') =>
+        asRunner(stop.replace(/seq 1 \d+/, `seq 1 ${waits}`), {
+          env: { ...env, WAITS: String(waits), CAME_UP: cameUp },
+          cwd: temp,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        }),
       kept: () => (existsSync(path.join(temp, 'it-kept')) ? readdirSync(path.join(temp, 'it-kept')).sort() : null),
       setAside: () => readFileSync(output, 'utf8'),
     }
@@ -720,6 +724,17 @@ describe.skipIf(!shell || process.platform === 'win32').each([
     const ran = it.stops(20)
     expect(ran.status).toBe(1)
     expect(ran.stdout).toMatch(/::error::The stack ended with 3/)
+    expect(it.setAside()).toBe('set-aside=yes\n')
+  }, 60_000)
+
+  test('a stack in which It never came up fails the step as that, and not as an It that did not stop, and what it wrote is set aside', async () => {
+    expect(own.find((step) => step.includes('id: stop'))).toMatch(/^ {10}CAME_UP: \$\{\{ steps\.stack\.outcome \}\}$/m)
+    const it = runner('at once')
+    for (const end = Date.now() + 10_000; !existsSync(path.join(it.temp, 'it-stack.ended')) && Date.now() < end; ) await new Promise((r) => setTimeout(r, 50))
+    const ran = it.stops(20, 'failure')
+    expect(ran.status).toBe(1)
+    expect(ran.stdout).toMatch(/::error::The stack ended with 3, and It had not come up before that/)
+    expect(ran.stdout).not.toContain('did not stop')
     expect(it.setAside()).toBe('set-aside=yes\n')
   }, 60_000)
 
