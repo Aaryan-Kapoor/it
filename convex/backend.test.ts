@@ -4888,6 +4888,37 @@ describe('still pictures of pages', () => {
     expect(await t.run((ctx) => ctx.db.query('undrawn').collect())).toEqual([])
   })
 
+  test('a display with a page open is told what is kept of that page alone, and the same after its state changes', async () => {
+    const { t, alice, m, p, key, keep, revision } = await opened()
+    const card = { displayKey: key, artifactId: p.artifactId }
+    const ofPage = () => alice.browser.query(api.pictures.ofPage, card)
+    expect(await ofPage()).toEqual([])
+    await keep()
+    await keep({ scheme: 'light' })
+    const both = ['dark', 'light'].map((scheme) => ({ scheme, version: 1, revision: 0 }))
+    expect(await ofPage()).toEqual(both)
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":2}' })
+    expect(await ofPage()).toEqual(both)
+    expect(await keep({ revision: await revision() })).toEqual({ kept: true })
+    expect(await ofPage()).toEqual([{ ...both[0], revision: 1 }, both[1]])
+    // The machine's picture for both schemes is said as the one of each, so that no screen draws one of its own beside it
+    await t.mutation(internal.pictures._keepOffline, {
+      artifactId: p.artifactId as Id<'artifacts'>,
+      version: 1,
+      revision: 1,
+      scheme: 'light',
+      both: true,
+      bytes: PNG,
+    })
+    expect(await ofPage()).toEqual(['light', 'dark'].map((scheme) => ({ scheme, version: 1, revision: 1 })))
+    // Nobody else's page, and nothing on a display that is locked
+    const bob = await person(t, 'bob')
+    expect(await bob.browser.query(api.pictures.ofPage, { ...card, displayKey: displayKey('bob') })).toEqual([])
+    expect(await code(t.query(api.pictures.ofPage, card))).toBe('unauthenticated')
+    await alice.browser.action(api.displays.lock, { displayId: alice.display.id, artifactId: p.artifactId as Id<'artifacts'> })
+    expect(await ofPage()).toBeNull()
+  })
+
   test('a still copy is given only under a page opened on this display, as a still copy of the newest version', async () => {
     const { t, alice, m, p, key, mountId } = await opened()
     const { ticket, version } = await alice.browser.action(api.pictures.still, { mountId })
@@ -5229,7 +5260,7 @@ describe('still pictures of pages', () => {
       Object.keys(pictures)
         .filter((name) => pictures[name]?.isPublic === true)
         .sort(),
-    ).toEqual(['files', 'grid', 'index', 'keep', 'keepGrid', 'still', 'wanted'])
+    ).toEqual(['files', 'grid', 'index', 'keep', 'keepGrid', 'ofPage', 'still', 'wanted'])
     for (const name of ['_offlineWanted', '_keepOffline', '_offlineDraws', '_offlineCouldNot'])
       expect([name, pictures[name]?.isPublic]).toEqual([name, undefined])
   })
@@ -5515,6 +5546,7 @@ describe('displays and machines', () => {
         'mounts.openPage',
         'pictures.still',
         'pictures.grid',
+        'pictures.ofPage',
         'displays.show.displayId',
         'notifications.send.displayId',
         'displays.report',
