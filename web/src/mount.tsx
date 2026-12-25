@@ -73,7 +73,7 @@ import type { SeatSpot } from './seat'
 import { pages, pagesPort, useStillMaker } from './stills'
 import { pageOpened, pageTiming } from './used'
 
-type Phase = { is: 'loading' } | { is: 'shown' } | { is: 'failed'; why: string }
+type Phase = { is: 'loading' } | { is: 'shown' } | { is: 'failed'; why: string; over?: boolean }
 /** What the site asks of the document in a frame and is answered, before the request is named. */
 type Asking =
   | Omit<Extract<SiteToPage, { type: 'it:version' }>, 'requestId'>
@@ -145,28 +145,48 @@ export function whyNotShown(err: unknown): string {
   if (code === 'rate_limited') return 'It is busy just now.'
   return code === 'error' || code === 'conflict' ? 'It could not open this just now.' : message
 }
-/** What is said in place of one that cannot be shown: why, and the way to try again now. */
-export const NotShown = ({ why, onAgain }: { why: string; onAgain: () => void }) => (
+/** What is said in place of one that cannot be shown: why, and the way to try again now. `over` where it is no longer tried again by itself, which `why` then says. */
+export const NotShown = ({ why, over = false, onAgain }: { why: string; over?: boolean; onAgain: () => void }) => (
   <div className="mount-note" role="alert">
     <p className="mount-why">{why}</p>
-    <p className="muted">It will try again by itself.</p>
+    {!over && <p className="muted">It will try again by itself.</p>}
     <button type="button" onClick={onAgain}>
       Try again now
     </button>
   </div>
 )
 /**
- * A display nobody is standing at puts itself right: a showing that failed is tried again, less
- * and less often, and at once when the connection or the tab comes back. Gives what tries it now
- * at the person's word, after which it is tried as often as at first.
+ * How often the document in front is asked whether it is still there, while the page is in view. A
+ * browser ends the process of a page's frame, as where the page has used up its memory, and tells
+ * nobody: the frame is a grey area from then on, and the site hears nothing of it.
  */
-export function useTriedAgain(is: 'loading' | 'shown' | 'failed', again: () => void): () => void {
+const STILL_THERE_MS = 30_000
+/**
+ * How many askings in a row go unanswered before the document is taken to have ended. One that is
+ * only busy, as with a long script, has each of them waiting for it and answers as it is done.
+ */
+const SILENT_MOST = 4
+/** How much later than it was due the next asking may come and still count: on a computer that slept, or has too much to do, a page has not had its time to answer either. */
+const LATE_MS = 5_000
+/** How often in a row a page that ends is shown again by itself, and how long it has to have been there for its ending to count as the first. */
+const ENDED_MOST = 5
+const LASTED_MS = 600_000
+/** Said in the place of a page that ended, and where it did so each time it was shown again. */
+export const ENDED = 'This page stopped working.'
+export const ENDED_EACH_TIME = 'This page stopped working each time it was shown, so It does not show it again by itself until there is a new version of it.'
+/**
+ * A display nobody is standing at puts itself right: a showing that failed is tried again, less
+ * and less often, and at once when the connection or the tab comes back. `before` is how often it
+ * failed in a row after it was shown, each of which counts as one more. Gives what tries it now at
+ * the person's word, after which it is tried as often as at first.
+ */
+export function useTriedAgain(is: 'loading' | 'shown' | 'failed' | 'over', again: () => void, before = 0): () => void {
   const failures = useRef(0)
   useEffect(() => {
     if (is === 'shown') failures.current = 0
     if (is !== 'failed') return
     failures.current += 1
-    const wait = Math.min(5000 * 2 ** (failures.current - 1), 300_000)
+    const wait = Math.min(5000 * 2 ** (Math.max(failures.current, before) - 1), 300_000)
     const timer = setTimeout(again, wait)
     const now = () => document.visibilityState === 'visible' && navigator.onLine && again()
     window.addEventListener('online', now)
@@ -176,7 +196,7 @@ export function useTriedAgain(is: 'loading' | 'shown' | 'failed', again: () => v
       window.removeEventListener('online', now)
       document.removeEventListener('visibilitychange', now)
     }
-  }, [is, again])
+  }, [is, again, before])
   return useCallback(() => {
     failures.current = 0
     again()
@@ -344,8 +364,10 @@ interface Lasting {
   refused: boolean
   /** The version of the page whose agent has been told that its script failed: it is told once for a version. */
   faulted: number | null
+  /** How often in a row the page ended soon after it was shown, as where its frame crashes each time. */
+  ended: number
 }
-const nothingYet = (): Lasting => ({ shownAgain: 0, refused: false, faulted: null })
+const nothingYet = (): Lasting => ({ shownAgain: 0, refused: false, faulted: null, ended: 0 })
 
 export type Opening = (id: Id<'artifacts'>) => { request: ReturnType<typeof askForPage>; timing: ReturnType<typeof pageTiming> } | undefined
 
@@ -1114,6 +1136,45 @@ export function Mount({
     }
     /** What the document on the channel last said, unasked, that the person has typed in it, or null where it has said nothing of it. */
     let stands: string | null = null
+    /** When the document in the frame first said hello, and how many askings in a row whether it is there it has not answered, with when the next is due. */
+    let readyAt = 0
+    let silent = 0
+    let nextAt = 0
+    let lookTimer: ReturnType<typeof setTimeout> | undefined
+    /** The page ended where it stood. It is shown again as one that did not load is, with what was typed in it to copy, and not for ever where it ends each time. */
+    const pageEnded = () => {
+      const { current } = lasting
+      const lasted = performance.now() - readyAt > LASTED_MS + SILENT_MOST * STILL_THERE_MS
+      current.ended = lasted ? 1 : current.ended + 1
+      documentGone()
+      offerTyped(user, artifactId, ENDED)
+      const over = current.ended > ENDED_MOST
+      setPhase({ is: 'failed', why: over ? ENDED_EACH_TIME : ENDED, over })
+    }
+    /**
+     * Asks the document in front whether it is there. Not one out of view, which is not to be woken
+     * for it and has nobody before it, nor one that is no document of It's, which never answers.
+     */
+    const lookWhetherThere = () => {
+      clearTimeout(lookTimer)
+      const now = performance.now()
+      if (isBehind.current || document.visibilityState !== 'visible' || port.current === null || now - nextAt > LATE_MS) silent = 0
+      else if (silent >= SILENT_MOST) return pageEnded()
+      if (!isBehind.current && document.visibilityState === 'visible' && port.current !== null) {
+        silent += 1
+        frame.current?.contentWindow?.postMessage({ type: 'it:who', nonce: '' }, '*')
+      }
+      nextAt = now + STILL_THERE_MS
+      lookTimer = setTimeout(lookWhetherThere, STILL_THERE_MS)
+    }
+    /** Looked at as it comes back into view, from the first asking again. */
+    const comesIntoView = () => {
+      if (!ready || document.visibilityState !== 'visible') return
+      silent = 0
+      nextAt = performance.now()
+      lookWhetherThere()
+    }
+    document.addEventListener('visibilitychange', comesIntoView)
     const fromPage = async (from: MessagePort, message: PageToSite) => {
       // Only the channel of the document the frame shows now is heard: one whose document is gone was closed, and nothing on it is taken
       if (!message || typeof message !== 'object' || from !== port.current) return
@@ -1444,6 +1505,7 @@ export function Mount({
     const onMessage = (e: MessageEvent) => {
       // Only this frame. What is in it has no origin to be known by: the window it came from is what tells
       if (!live || e.source !== frame.current?.contentWindow) return
+      silent = 0
       const type = (e.data as { type?: unknown } | null)?.type
       if (type === 'it:open') {
         openAsked(e, presence, allowed)
@@ -1512,6 +1574,9 @@ export function Mount({
         if (!ready) {
           // The page's own script is running: the page is there to be seen
           ready = true
+          readyAt = performance.now()
+          nextAt = readyAt + STILL_THERE_MS
+          lookTimer = setTimeout(lookWhetherThere, STILL_THERE_MS)
           clearTimeout(timer)
           setPhase({ is: 'shown' })
         }
@@ -1676,6 +1741,8 @@ export function Mount({
       clearTimeout(slowly)
       clearTimeout(timer)
       clearTimeout(later)
+      clearTimeout(lookTimer)
+      document.removeEventListener('visibilitychange', comesIntoView)
       presence.stop()
       window.removeEventListener('message', onMessage)
       document.removeEventListener('securitypolicyviolation', frameRefused)
@@ -1816,7 +1883,19 @@ export function Mount({
   const owner = madeBy?.owner ?? ''
   useEffect(() => ownerMoved.current?.(owner), [owner])
 
-  const tryNow = useTriedAgain(phase.is, again)
+  const isOver = phase.is === 'failed' && phase.over === true
+  const tryAgain = useTriedAgain(isOver ? 'over' : phase.is, again, lasting.current.ended)
+  const tryNow = useCallback(() => {
+    lasting.current.ended = 0
+    tryAgain()
+  }, [tryAgain])
+  // One that is no longer shown again by itself is, once its agent has published it anew
+  const overAt = useRef<number | null>(null)
+  useEffect(() => {
+    if (!isOver) overAt.current = null
+    else if (overAt.current === null) overAt.current = version ?? 0
+    else if (overAt.current !== (version ?? 0)) tryNow()
+  }, [isOver, version, tryNow])
 
   return (
     // A showing behind another is not the page yet: nothing in it is reached by the keyboard or read out
@@ -1839,7 +1918,7 @@ export function Mount({
       )}
       <div className="embeds" ref={layer} />
       {phase.is === 'loading' && !behind && <Opening slow={mount !== null && slow} />}
-      {phase.is === 'failed' && !behind && <NotShown why={phase.why} onAgain={tryNow} />}
+      {phase.is === 'failed' && !behind && <NotShown why={phase.why} over={phase.over} onAgain={tryNow} />}
     </div>
   )
 }

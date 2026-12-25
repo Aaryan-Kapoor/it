@@ -79,14 +79,25 @@ const asked = (fn: string) => calls.filter((c) => c.fn === fn)
  */
 async function documentIn(
   frame: HTMLIFrameElement,
-  does: { live?: boolean; advanced?: (m: any) => unknown; carry?: unknown | (() => unknown); settles?: boolean; stands?: (given: any) => unknown } = {},
+  does: {
+    live?: boolean
+    advanced?: (m: any) => unknown
+    carry?: unknown | (() => unknown)
+    settles?: boolean
+    stands?: (given: any) => unknown
+    /** Whether it answers the site's asking which document it is, as one that ended or is busy does not. */
+    answers?: () => boolean
+    /** Told of each such asking. */
+    whoAsked?: () => void
+  } = {},
 ) {
   const inside = frame.contentWindow as Window
   const name = `doc-${Math.random().toString(36).slice(2)}`
   const heard: any[] = []
   let port: MessagePort | null = null
   inside.postMessage = ((data: any, _to: string, ports: MessagePort[] = []) => {
-    if (data?.type === 'it:who')
+    if (data?.type === 'it:who') does.whoAsked?.()
+    if (data?.type === 'it:who' && does.answers?.() !== false)
       queueMicrotask(() =>
         window.dispatchEvent(new MessageEvent('message', { data: { type: 'it:here', nonce: data.nonce, doc: name }, origin: 'null', source: inside })),
       )
@@ -782,6 +793,114 @@ describe('a page whose showing is over with nobody having asked for it', () => {
     expect(offered).toEqual([[AGAIN, 'Two adults']])
     expect(takeTyped('alice', 'page1')).toBe('')
   })
+})
+
+describe('a page whose frame the browser ended, as where it had used up its memory', () => {
+  const later = async (ms: number) => {
+    await act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+    await settled(30)
+  }
+  const note = () => host.querySelector('.mount-note')?.textContent ?? null
+  const STOPPED = 'This page stopped working.It will try again by itself.Try again now'
+  beforeEach(() => void vi.useFakeTimers())
+
+  test('is said to have stopped, with what was typed in it to copy, and is shown again by itself', async () => {
+    let there = true
+    await render(1)
+    const doc = await documentIn(frames()[0]!, { answers: () => there })
+    const field = { name: '#who', at: null, was: '', now: 'Two adults', text: true }
+    await doc.send({ type: 'it:carry', carry: { typed: { fields: [field] } } })
+    await later(3_600_000)
+    expect([frames().length, note(), offered]).toEqual([1, null, []])
+    there = false
+    // A minute without an answer may be a page that is busy
+    await later(60_000)
+    expect([frames().length, note()]).toEqual([1, null])
+    await later(90_000)
+    expect([frames().length, note(), offered]).toEqual([0, STOPPED, [['This page stopped working.', 'Two adults']]])
+    expect(reported.at(-1)).toEqual(['failed', 'mount-1'])
+    await later(5000)
+    expect(asked('mounts:create').length).toBe(2)
+    await documentIn(frames()[0]!)
+    expect([frames().length, note(), reported.at(-1)]).toEqual([1, null, ['shown', 'mount-2']])
+    await later(600_000)
+    expect(asked('mounts:create').length).toBe(2)
+  })
+
+  test('is not taken for one that is busy for a while, is out of view, or runs on a computer that has too much to do', async () => {
+    let answers = true
+    let asks = 0
+    await render(1)
+    const doc = await documentIn(frames()[0]!, { answers: () => answers, whoAsked: () => asks++ })
+    // A long script: what it was asked meanwhile it answers as it is done
+    for (let n = 0; n < 5; n++) {
+      answers = false
+      await later(100_000)
+      answers = true
+      await act(async () => {
+        const source = frames()[0]?.contentWindow as Window
+        window.dispatchEvent(new MessageEvent('message', { data: { type: 'it:here', nonce: '', doc: 'busy' }, origin: 'null', source }))
+      })
+      await later(30_000)
+    }
+    expect(frames().length).toBe(1)
+    // Out of view it is not asked, and not judged by what it did not answer
+    const seen = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    answers = false
+    asks = 0
+    await later(3_600_000)
+    expect([frames().length, asks]).toEqual([1, 0])
+    seen.mockReturnValue('visible')
+    answers = true
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+    expect(asks).toBe(1)
+    // Where the site's own asking comes ten seconds late each time, the page has not had its time either
+    answers = false
+    const clock = performance.now.bind(performance)
+    let behind = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => clock() + behind)
+    for (let n = 0; n < 12; n++) {
+      behind += 10_000
+      await later(30_000)
+    }
+    expect([frames().length, note()]).toEqual([1, null])
+    await doc.send(click('click-0201'))
+    expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0201' })
+  })
+
+  test('is not shown again for ever where it ends each time it is, says so, and is shown again at the person’s word or as there is a new version of it', async () => {
+    const EACH_TIME =
+      'This page stopped working each time it was shown, so It does not show it again by itself until there is a new version of it.Try again now'
+    /** Shows it, has it end at once, and waits for as long as it may take to be shown again. */
+    const ends = async () => {
+      await documentIn(frames()[0]!, { answers: () => false })
+      await later(150_000)
+      const said = note()
+      await later(80_000)
+      return said
+    }
+    await render(1)
+    for (let n = 0; n < 5; n++) expect([n, await ends()]).toEqual([n, STOPPED])
+    expect(await ends()).toBe(EACH_TIME)
+    await later(86_400_000)
+    expect([frames().length, asked('mounts:create').length]).toEqual([0, 6])
+    newest = 2
+    await render(2)
+    await settled()
+    expect([frames().length, asked('mounts:create').length]).toEqual([1, 7])
+    // Counted from the first again
+    for (let n = 0; n < 5; n++) expect([n, await ends()]).toEqual([n, STOPPED])
+    expect(await ends()).toBe(EACH_TIME)
+    await act(async () => {
+      ;[...host.querySelectorAll('button')].find((b) => b.textContent === 'Try again now')!.click()
+      await pause()
+    })
+    expect(frames().length).toBe(1)
+    // One that was there for hours before it ended is shown again as at first
+    await documentIn(frames()[0]!)
+    await later(3_600_000)
+    expect(frames().length).toBe(1)
+  }, 30_000)
 })
 
 describe('a page shown again in the tab after another took its place', () => {
