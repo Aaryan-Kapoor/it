@@ -663,6 +663,17 @@ describe('a call that ends from elsewhere', () => {
     await act(async () => arrows()[1]!.click())
     expect(name()).toBe('Page b')
     expect(head()).toBe('This call has an error in its small page, so it may not send your answer. Tell your agent: total is not defined')
+    // It stands there as long as a notice does, and is said again as the call comes back into view
+    const { FAULT_MS } = await import('./calls')
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      await act(async () => arrows()[0]!.click())
+      expect(head()).toContain('rows is not defined')
+      await act(async () => void (await vi.advanceTimersByTimeAsync(FAULT_MS)))
+      expect([name(), head()]).toEqual(['Page a', null])
+    } finally {
+      vi.useRealTimers()
+    }
     expect(said).not.toHaveBeenCalled()
     vi.restoreAllMocks()
   })
