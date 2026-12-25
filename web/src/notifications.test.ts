@@ -387,7 +387,8 @@ test('what is copied is said to be, and what could not be is said as every failu
     refuse = true
     await act(async () => copyAndSay('x', 'Link copied'))
     expect(own().slice(-2)).toEqual([
-      ['Link copied', false, 'status'],
+      // The stack they come into is said aloud, and one that is a status of its own in it would be said twice
+      ['Link copied', false, null],
       ['Copy failed', true, 'alert'],
     ])
   } finally {

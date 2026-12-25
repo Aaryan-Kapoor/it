@@ -1828,7 +1828,8 @@ describe('the owner, where It has workspaces', () => {
           throw new ConvexError({ code: 'conflict', message: 'Another display has that name.' })
         }
         await press('Save')
-        expect(host.querySelector('.name-refused')).not.toBeNull()
+        // Said aloud too, as the same is under Displays
+        expect(host.querySelector('.name-refused[role="alert"]')!.textContent).toBe('Another display has that name.')
         delete answers['displays:rename']
       }
       if (leave === 'Escape') await act(async () => void f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
@@ -2644,6 +2645,10 @@ describe('what was done here and given up with nobody there to be told', () => {
     await start()
     await settle()
     expect(host.textContent).toContain(SAID)
+    // It is lost, and is said aloud as that, once
+    expect(
+      [...host.querySelectorAll('[role="alert"], [role="status"]')].filter((r) => r.textContent!.includes(SAID)).map((r) => r.getAttribute('role')),
+    ).toEqual(['alert'])
     expect(host.textContent).not.toContain('what-the-person-typed')
     expect(Object.keys(localStorage).filter((k) => k.startsWith('it.outbox.'))).toEqual([])
     await press('OK')
