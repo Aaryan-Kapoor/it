@@ -202,7 +202,7 @@ export function pressedAt(c: Browser, said: number | undefined, within: number |
   return now - at < HELD_MS ? now : at
 }
 /** How many of the clicks that came while a stop waited are looked at to find its place, of those nobody has and of those a machine holds. */
-const HELD_MOST = 50
+export const HELD_MOST = 50
 /**
  * When a stop was made and its place in the order the person's clicks and stops are written in.
  * One that was pressed while It could not be reached is written long after what the person did

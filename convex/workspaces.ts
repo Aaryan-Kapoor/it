@@ -52,7 +52,20 @@ import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
 import { internalMutation, type MutationCtx, mutation, type QueryCtx, query } from './_generated/server'
-import { behindArg, dropStopped, madeAt, madeOf, noLongerWaiting, pressedAt, record, replayAllowed, stoppedSince } from './actions'
+import {
+  behindArg,
+  dropMissed,
+  dropStopped,
+  HELD_MOST,
+  madeAt,
+  madeOf,
+  noLongerWaiting,
+  pressedAt,
+  record,
+  replayAllowed,
+  stopAsPressed,
+  stoppedSince,
+} from './actions'
 import { prefixOf, STOPS_KEPT, stopConversation } from './artifacts'
 import { removeLater } from './content'
 import { asked, takeFiles } from './files'
@@ -968,6 +981,8 @@ export const stop = mutation({
           ].slice(-STOPS_KEPT),
         })
       dropped = await dropOwnWaiting(ctx, page._id, pressed)
+      // And what was typed before the press in a browser that held it, and came before the stop did
+      if (pressed < now) await dropMissed(ctx, (await stopAsPressed(ctx, user._id, pressed)).missed)
     }
     log('workspace.stop_asked', { userId: user._id, workspaceId: ws._id, running: run !== undefined, dropped })
     return { stopping: true }
@@ -992,6 +1007,12 @@ async function waitsSince(ctx: QueryCtx, ws: Doc<'workspaces'>, own: Doc<'artifa
         .withIndex('by_artifact_delivery', (q) => q.eq('artifactId', p._id).eq('delivery', delivery).lte('createdAt', before))
         .first()
       if (first) return true
+      // One the browser held as well was made before that moment, and came after it
+      const since = await ctx.db
+        .query('actions')
+        .withIndex('by_artifact_delivery', (q) => q.eq('artifactId', p._id).eq('delivery', delivery).gt('createdAt', before))
+        .take(HELD_MOST)
+      if (since.some((x) => madeOf(x) <= before)) return true
     }
   }
   return false
