@@ -2306,7 +2306,8 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
     let lost = limited === 'publish:resume' ? 3 : 1
     let blocked = true
     const b = await backend(m, ({ path: fn }) => {
-      if (fn === limited && committed && lost <= 0 && blocked) return new Refusal({ code: 'rate_limited', message: 'Too many requests. Try again shortly.' })
+      if (fn === limited && committed && lost <= 0 && blocked)
+        return new Refusal({ code: 'rate_limited', message: 'Too many requests. Try again in a moment.' })
       if (fn === 'publish:begin' || fn === 'publish:resume')
         return { artifactId: 'artifact-1', slug: 'plan', version: 1, upload: { url: `${b.url}/upload/`, grant: committed ? '' : 'a-grant' } }
       if (fn === 'publish:finish') {

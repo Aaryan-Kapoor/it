@@ -533,7 +533,7 @@ describe('a page published again while it is on the screen', () => {
     let refusals = 2
     const answer = advance
     advance = (mountId) => {
-      if (refusals-- > 0) throw new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again shortly.', retryAfterMs: 30 })
+      if (refusals-- > 0) throw new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again in a moment.', retryAfterMs: 30 })
       return answer(mountId)
     }
     newest = 2

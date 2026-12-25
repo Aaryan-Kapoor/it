@@ -6382,7 +6382,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const staying = began(await open('owner'))
   const stayingAs = await sessionOf(staying.page)
   const COULD_NOT =
-    'This browser could not be signed out, because It could not be reached to end its pairing. It is still paired with It: try again when the connection is back, or stay paired.'
+    'This browser could not be signed out, because It could not be reached to end its pairing. The browser is still paired: try again when the connection is back, or stay paired.'
   const saysItCouldNot = () => until(() => staying.page.getByRole('alert').filter({ hasText: COULD_NOT }).isVisible(), 30_000)
   const asksToSignOut = async () => {
     await staying.page.locator('button[aria-label="More"]').click()
@@ -6721,7 +6721,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   nowPairedOrClosed(one)
   await it(B, ['create', marked('Second page'), '--id', `${slug}-b`, '--html', '<p>b</p>', '--state', `{"k":"${PRIVATE_MARK}v"}`])
   await page.goto(`${APP}/settings`)
-  const [download] = await Promise.all([page.waitForEvent('download', { timeout: 30_000 }), page.getByRole('button', { name: 'Download my data' }).click()])
+  const [download] = await Promise.all([page.waitForEvent('download', { timeout: 30_000 }), page.getByRole('button', { name: 'Download the records' }).click()])
   const exported = JSON.parse(readFileSync(await download.path(), 'utf8'))
   check(
     'an export holds the pages with their state, the machines, the revoked one among them, the displays and retained deletion receipts, and says it is complete',

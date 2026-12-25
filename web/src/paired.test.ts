@@ -162,7 +162,7 @@ describe('the paired browsers on the Displays page', () => {
     expect(calls).toEqual([{ fn: 'sessions:end', args: { session: 'session-3' } }])
     // Nothing came from that one, and nothing is said to go with it
     expect(asked[1]).toBe(
-      'End this paired browser? It is signed out at once, and pages open on it stop working. It has to be paired again before it can be used.',
+      'End this paired browser? That browser is signed out, and has to be paired again before it can be used. Pages open on it stop working, usually at once.',
     )
     // Ending the browser the person is at says that it is this one, and that the screen it paired goes with it
     await press(button('End', rows()[0]))
@@ -185,7 +185,7 @@ describe('the paired browsers on the Displays page', () => {
     await show(createElement(PairedBrowsers))
     await press(button('End', rows()[2]))
     expect(asked[0]).toBe(
-      'End this paired browser? It is signed out at once, and pages open on it stop working. It has to be paired again before it can be used. 2 paired browsers and 2 machines came from it, and are ended with it. This browser is one of them.',
+      'End this paired browser? That browser is signed out, and has to be paired again before it can be used. Pages open on it stop working, usually at once. 2 paired browsers and 2 machines came from it, and are ended with it. This browser is one of them.',
     )
     // One that is displays is named by them
     await press(button('End', rows()[1]))

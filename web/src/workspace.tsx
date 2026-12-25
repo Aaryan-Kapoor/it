@@ -1055,7 +1055,10 @@ export function OpensOn({ w }: { w: Workspace }) {
   const pick = (id: string | null) => {
     shut()
     void orWaits(choose({ key: w.key, displayId: id as Id<'displays'> | null, expectedSession: thisSession() })).then(
-      () => say(id ? `It opens on ${theirs(others.find((d) => d.id === id)?.name ?? 'that screen')} as well, once its page is ready.` : 'It opens here only.'),
+      () =>
+        say(
+          id ? `The page opens on ${theirs(others.find((d) => d.id === id)?.name ?? 'that screen')} as well, once it is ready.` : 'The page opens here only.',
+        ),
       (err) => {
         const r = refusal(err) as ReturnType<typeof refusal> & { locked?: unknown; notPaired?: unknown }
         say(r.locked ? 'That screen is locked to another page. Unlock it under Displays.' : r.message, 'error')
@@ -1066,7 +1069,7 @@ export function OpensOn({ w }: { w: Workspace }) {
     <span className="ws-opens">
       {chosen && (
         <>
-          It opens on <b dir="auto">{chosen.name}</b> as well.{' '}
+          The page opens on <b dir="auto">{chosen.name}</b> as well.{' '}
         </>
       )}
       <button type="button" className="ws-opens-b" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen(!open)}>

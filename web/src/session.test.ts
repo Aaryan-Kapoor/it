@@ -1312,7 +1312,7 @@ describe('pairing with a code', () => {
   test('told to wait only a moment, or told so by anything but the door’s own count of wrong codes, a code is taken to have met trouble', async () => {
     for (const answer of [
       tooMany(1),
-      { status: 429, body: { error: 'Too many requests. Try again shortly.' } },
+      { status: 429, body: { error: 'Too many requests. Try again in a moment.' } },
       { status: 429, body: { error: 'too_many_wrong_codes' } },
     ] as Answer[]) {
       vi.resetModules()

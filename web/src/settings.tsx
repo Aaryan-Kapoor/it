@@ -203,7 +203,7 @@ function DisplayItem({
             <bdi>{d.name}</bdi>
             {here && <span className="chip quiet">This display</span>}
             {d.paired === false && (
-              <span className="chip quiet" title="Its browser’s pairing has ended. It shows nothing until that browser is paired again.">
+              <span className="chip quiet" title="Its browser’s pairing has ended. The display shows nothing until that browser is paired again.">
                 Not paired
               </span>
             )}
@@ -221,7 +221,7 @@ function DisplayItem({
                 : `Last open ${ago(d.lastSeenAt, now)}`}
             {/* Said beside when it was open, and not as another mark beside its name, where there is seldom room for it */}
             {lockable && d.lockedTo && (
-              <span title="It keeps to this page, and agents show no other page here.">
+              <span title="The display keeps to this page, and agents show no other page there.">
                 {' '}
                 · Locked to “<bdi>{d.lockedTo.title}</bdi>”
               </span>
@@ -251,8 +251,8 @@ function DisplayItem({
                   ? 'This browser is signed out, and has to be paired again before it can be used.'
                   : d.paired === false
                     ? 'Its browser is no longer paired, so nothing is open on it.'
-                    : 'It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used.',
-                'It leaves this list, and its name and its settings go with it.',
+                    : 'Its browser is signed out, and has to be paired again before it can be used. Pages open on it stop working, usually at once.',
+                'The display leaves this list, and its name and its settings go with it.',
                 along,
               ]
               const title = here ? 'Forget this display?' : `Forget “${theirs(d.name)}”?`
@@ -766,7 +766,7 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
 const DOWNLOAD_MS = 30_000
 /** Said while it has not answered, and where it answered nothing a person could use. */
 const DOWNLOAD_ASKED = 'Asked of It, which has not answered yet. The download starts once it does. Keep this tab open.'
-const NO_DOWNLOAD = 'The download could not start. Try again shortly.'
+const NO_DOWNLOAD = 'The download could not start. Try again in a moment.'
 
 /** What the person types to confirm, which is also the word the backend asks for with a request of that weight. */
 const PHRASE = 'erase everything'
@@ -931,7 +931,7 @@ export function Settings({
               <span className="row-main">
                 <span className="row-name">Paired as a screen</span>
                 <span className="row-sub">
-                  {display?.lockedTo ? 'Unlocked, it can open every page and answer on it.' : 'It can open every page and answer on it.'}
+                  {display?.lockedTo ? 'Unlocked, it can open every page and answer on it.' : 'This browser can open every page and answer on it.'}
                 </span>
               </span>
             )}
@@ -957,7 +957,7 @@ export function Settings({
                 <span className="row-actions">
                   {/* Not disabled while it is asked, which would take the keyboard from it: it is pressed again where the download did not start */}
                   <button type="button" aria-disabled={busy || undefined} onClick={() => busy || void download()}>
-                    Download my data
+                    Download the records
                   </button>
                 </span>
               </li>

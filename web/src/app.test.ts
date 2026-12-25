@@ -209,7 +209,7 @@ afterEach(async () => {
 describe('a browser that is not paired', () => {
   test('it is shown how to pair it, and asks the backend for nothing', async () => {
     await start()
-    expect(host.textContent).toContain('Connect this browser')
+    expect(host.textContent).toContain('Pair this browser')
     // On the machine It runs on, and on any other screen
     expect(host.querySelector('.copyable-text')!.textContent).toBe('it site')
     expect(host.textContent).toContain('open Displays and choose Add a display')
@@ -246,7 +246,7 @@ describe('a browser that is not paired', () => {
     // Opened, and nothing redeemed: the browser is shown what the address is for, and how to pair it otherwise
     expect(names()).toEqual(['/session/code', '/session/token'])
     expect(host.querySelector('.offer')!.textContent).toContain('This address pairs one screen, once.')
-    expect(host.textContent).toContain('Connect this browser')
+    expect(host.textContent).toContain('Pair this browser')
     await press('Make this browser a screen of It')
     expect(asked.slice(2, 5)).toEqual([
       { what: '/session/redeem', args: { code: 'screencode0000000002' } },
@@ -260,7 +260,7 @@ describe('a browser that is not paired', () => {
     const steps = () => [...host.querySelectorAll('.door-step h2')].map((h) => h.textContent)
     const commands = () => [...host.querySelectorAll('.copyable-text')].map((c) => c.textContent)
     const AS_A_SCREEN = ['On a browser that is paired as yours, open Displays and choose Add a display', 'Open the address it shows, or type its code here']
-    const AS_YOURS = ['Run this on the computer where It is installed', 'Open the link it prints, or type its code here']
+    const AS_YOURS = ['Run this on the machine It runs on', 'Open the link it prints, or type its code here']
     const ended = async (session: Awaited<ReturnType<typeof start>>) => {
       cookie = null
       await act(async () => void (await session.recheck()))
@@ -338,7 +338,7 @@ describe('a browser that is not paired', () => {
     expect(host.querySelector('[role="alert"]')!.textContent).toBe(
       'That code is wrong, has already been used, or has run out. Get a new one where it came from, and try again.',
     )
-    expect(host.textContent).toContain('Connect this browser')
+    expect(host.textContent).toContain('Pair this browser')
     expect(names()).not.toContain('displays:register')
   })
 
@@ -415,7 +415,7 @@ describe('a code that It could not be asked about for trouble', () => {
     triesAtOnce()
     await press('Make this browser a screen of It')
     await settle()
-    expect(host.querySelector('.offer [role="alert"]')!.textContent).toBe('That code could not be checked just now. Try it again in a moment.')
+    expect(host.querySelector('.offer [role="alert"]')!.textContent).toBe('That code could not be checked just now. Try again in a moment.')
     codesFail = false
     await press('Make this browser a screen of It')
     expect(sections()).toEqual(['Pages'])
@@ -433,7 +433,7 @@ describe('what the site keeps in this browser', () => {
       await press('More')
       await press('Sign out')
       await settle()
-      expect(host.textContent).toContain('Connect this browser')
+      expect(host.textContent).toContain('Pair this browser')
       expect(written).toEqual([])
       expect(document.cookie).toBe('')
       // What it does keep is in the storage a browser holds apart for each port
@@ -487,7 +487,7 @@ describe('a display the person forgot', () => {
     expect(asked.filter((a) => a.what === 'displays:register').length).toBe(1)
     expect(names()).toContain('/session/end')
     expect(localStorage.getItem('it.display')).toBeNull()
-    expect(host.textContent).toContain('Connect this browser')
+    expect(host.textContent).toContain('Pair this browser')
   })
 })
 
@@ -767,7 +767,7 @@ describe('what each kind of session is shown', () => {
     // The session is named to the backend only after it refused the browser a token, for that session's cookie to be cleared
     expect(asked.filter((a) => a.what === '/session/end')).toEqual([{ what: '/session/end', args: { session: 'session-1' } }])
     expect(names().lastIndexOf('/session/token')).toBeLessThan(names().indexOf('/session/end'))
-    expect(host.textContent).toContain('Connect this browser')
+    expect(host.textContent).toContain('Pair this browser')
     expect(errors).toEqual([])
   })
 
@@ -1509,7 +1509,7 @@ describe('the owner, where It has workspaces', () => {
       return [bars, shown.map((m) => m.querySelector('h1')?.textContent), shown[0]?.querySelector('.muted')?.textContent]
     }
     const deleted = 'It may have been deleted, or the address is wrong.'
-    const removed = 'It may have been removed to make room for a new one, since It keeps five hundred workspaces, or the address is wrong.'
+    const removed = 'It may have been removed to make room for a new one, or the address is wrong.'
     // Opened at such an address, with no Pages under it yet
     await start('/p/none')
     await settle()
@@ -3288,9 +3288,9 @@ describe('a display locked to a page', () => {
     expect(names()).toContain('displays:lockEndedSeen')
     // Refused, the notice stays, and it is said why
     const { ConvexError } = await import('convex/values')
-    answers['displays:lockEndedSeen'] = () => Promise.reject(new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again shortly.' }))
+    answers['displays:lockEndedSeen'] = () => Promise.reject(new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again in a moment.' }))
     await press('OK')
-    await vi.waitFor(() => expect(host.querySelector('.toast--error[role="alert"]')?.textContent).toBe('Too many requests. Try again shortly.'))
+    await vi.waitFor(() => expect(host.querySelector('.toast--error[role="alert"]')?.textContent).toBe('Too many requests. Try again in a moment.'))
   })
 
   test('and says it no more once whoever is there opens another page, but not for going about the site', async () => {
@@ -3599,7 +3599,7 @@ describe('erasing everything', () => {
       await tick()
     })
     await settle()
-    expect(host.textContent).toContain('Connect this browser')
+    expect(host.textContent).toContain('Pair this browser')
     // Whoever is at this tab is told why it is no longer paired
     expect(host.textContent).toContain('This browser was signed out from another tab or another of your browsers')
     expect(kept()).toEqual([])
@@ -3653,7 +3653,7 @@ describe('signing out', () => {
     // The session is ended last. It is named once more when the browser is found not to be paired, in case its cookie was given again meanwhile
     expect(order).toEqual(['displays:signOut', 'displays:signOutConfirmed', '/session/end', '/session/end'])
     expect(asked.find((a) => a.what === 'displays:signOut')!.args).toEqual({ key: localStorage.getItem('it.display') })
-    expect(host.textContent).toContain('Connect this browser')
+    expect(host.textContent).toContain('Pair this browser')
     // It was confirmed that the pages had stopped, so nothing is said about their going on a while, nor of being signed out from elsewhere
     expect(host.textContent).not.toContain('may go on working')
     expect(host.textContent).not.toContain('another of your browsers')
@@ -3685,7 +3685,7 @@ describe('signing out', () => {
     await signOut()
     expect(names()).not.toContain('/session/end')
     expect(host.textContent).toContain(
-      'This browser could not be signed out, because It could not be reached to end its pairing. It is still paired with It: try again when the connection is back, or stay paired.',
+      'This browser could not be signed out, because It could not be reached to end its pairing. The browser is still paired: try again when the connection is back, or stay paired.',
     )
   })
 
@@ -3696,7 +3696,7 @@ describe('signing out', () => {
     await signOut()
     expect(names()).toContain('/session/end')
     expect(host.textContent).toContain(
-      'This browser could not be signed out, because It could not be reached to end its pairing. It is still paired with It: try again when the connection is back, or stay paired.',
+      'This browser could not be signed out, because It could not be reached to end its pairing. The browser is still paired: try again when the connection is back, or stay paired.',
     )
     expect(button('Try again')).toBeDefined()
     expect(button('Stay paired')).toBeDefined()
@@ -3749,7 +3749,7 @@ describe('what was done here and given up with nobody there to be told', () => {
     await press('More')
     await press('Sign out')
     await settle()
-    expect(host.textContent).toContain('Connect this browser')
+    expect(host.textContent).toContain('Pair this browser')
     expect(host.textContent).not.toContain('could not be sent')
     expect(Object.keys(localStorage).filter((k) => k.startsWith('it.givenup.'))).toEqual([])
   })

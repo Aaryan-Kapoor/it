@@ -30,8 +30,11 @@ export const standing = (conversations: readonly NotLoaded[], now: number, withi
 /** What the notice says, on a page whose conversation has not loaded the add-on, or elsewhere on the site, of those that have not. */
 export function reloadWords(conversations: readonly NotLoaded[], slug?: string): string | null {
   if (slug !== undefined)
-    return conversations.some((c) => c.slugs.includes(slug)) ? 'Your Claude Code chat can’t hear this page yet. Type /reload-plugins in that chat.' : null
+    return conversations.some((c) => c.slugs.includes(slug))
+      ? 'Your Claude Code conversation cannot hear this page yet. Type /reload-plugins in that conversation.'
+      : null
   if (conversations.length === 0) return null
-  if (conversations.length === 1) return `Your Claude Code chat can’t hear “${theirs(conversations[0]!.title)}” yet. Type /reload-plugins in that chat.`
-  return `${conversations.length} of your Claude Code chats can’t hear their pages yet. Type /reload-plugins in each of them.`
+  if (conversations.length === 1)
+    return `Your Claude Code conversation cannot hear “${theirs(conversations[0]!.title)}” yet. Type /reload-plugins in that conversation.`
+  return `${conversations.length} of your Claude Code conversations cannot hear their pages yet. Type /reload-plugins in each of them.`
 }

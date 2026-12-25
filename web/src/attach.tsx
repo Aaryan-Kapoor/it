@@ -449,7 +449,7 @@ export function useAttach(onRefused: (why: string | null) => void, held?: FilesH
 /** The button that opens the browser's own way of choosing files. */
 export function AttachButton({ onClick, className, size = 16 }: { onClick: () => void; className: string; size?: number }) {
   return (
-    <button type="button" className={className} title="Attach files or pictures" aria-label="Attach files or pictures" onClick={onClick}>
+    <button type="button" className={className} title="Attach files" aria-label="Attach files" onClick={onClick}>
       <Glyph name="clip" size={size} />
     </button>
   )

@@ -108,10 +108,10 @@ test('a new name It refuses is said to be, beside its field, and not once the fi
   const said = () => host.querySelector('.row-error')?.textContent ?? null
   const save = () => act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Machine name"]')!.form!.requestSubmit())
   await shown()
-  refuses = 'It could not do that.'
+  refuses = 'It could not do that. Try again in a moment.'
   await act(async () => buttons(host, 'Rename')[0]!.click())
   await save()
-  expect(said()).toBe('It could not do that.')
+  expect(said()).toBe('It could not do that. Try again in a moment.')
   // Refused only after Cancel
   waiting = []
   await save()
@@ -428,10 +428,10 @@ describe('a switch or a choice of an app, from when it is pressed', () => {
     machines = [ready()]
     await shown()
     await press(0)
-    refuses = 'It could not do that.'
+    refuses = 'It could not do that. Try again in a moment.'
     await act(async () => waiting![0]!())
     expect(switches()[0]!.checked).toBe(true)
-    expect(row('Codex').querySelector('[role="alert"]')!.textContent).toBe('It could not do that.')
+    expect(row('Codex').querySelector('[role="alert"]')!.textContent).toBe('It could not do that. Try again in a moment.')
   })
 
   test('how an app is reopened is shown as chosen, with what that mode does, until It has answered', async () => {
@@ -554,14 +554,14 @@ describe('the Machines page', () => {
   })
 
   test('says what It refused where it was asked: of an app in the app’s row, and of a name under the name, which takes it along when it is given up', async () => {
-    refuses = 'It could not do that.'
+    refuses = 'It could not do that. Try again in a moment.'
     await shown()
     const said = () => [...host.querySelectorAll('[role="alert"]')].map((e) => [e.closest('li.row, .panel-head'), e.textContent])
     await act(async () => row('Codex').querySelector<HTMLInputElement>('input[role="switch"]')!.click())
-    expect(said()).toEqual([[row('Codex'), 'It could not do that.']])
+    expect(said()).toEqual([[row('Codex'), 'It could not do that. Try again in a moment.']])
     await act(async () => buttons(host, 'Rename')[0]!.click())
     await act(async () => buttons(host, 'Save')[0]!.click())
-    expect(said()).toEqual([[host.querySelector('.panel-head'), 'It could not do that.']])
+    expect(said()).toEqual([[host.querySelector('.panel-head'), 'It could not do that. Try again in a moment.']])
     await act(async () => buttons(host, 'Cancel')[0]!.click())
     expect(said()).toEqual([])
   })

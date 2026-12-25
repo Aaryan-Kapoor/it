@@ -133,7 +133,7 @@ export function PairedBrowsers() {
                   const said = [
                     s.mine
                       ? 'This browser is signed out, and has to be paired again before it can be used.'
-                      : 'It is signed out at once, and pages open on it stop working. It has to be paired again before it can be used.',
+                      : 'That browser is signed out, and has to be paired again before it can be used. Pages open on it stop working, usually at once.',
                     // What Forget, which asks nearly the same of a display, takes away as well
                     s.displays.length > 1
                       ? 'Its displays stay in the list, under their names, until you forget them.'

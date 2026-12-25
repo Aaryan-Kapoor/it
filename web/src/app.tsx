@@ -235,7 +235,7 @@ const waitFirst = (seconds: number): string =>
 
 /** Said where It was in trouble as it was asked of a code, which says nothing of the code. */
 const NOT_CHECKED = 'That code could not be checked just now.'
-const CHECK_AGAIN = `${NOT_CHECKED} Try it again in a moment.`
+const CHECK_AGAIN = `${NOT_CHECKED} Try again in a moment.`
 
 /**
  * Said where the code this browser was opened with could not be checked. It is nowhere on the
@@ -354,7 +354,7 @@ function NotPaired() {
         <h1 className="mark door-mark">
           <Mark />
         </h1>
-        <p className="door-line">Connect this browser</p>
+        <p className="door-line">Pair this browser</p>
         {note === '1' && (
           <p className="door-note" role="status">
             This browser is signed out. A page that was open on this display may go on working for a moment yet; close its tab to be sure.
@@ -384,7 +384,7 @@ function NotPaired() {
                 </div>
               ) : (
                 <div className="door-step">
-                  <h2>Run this on the computer where It is installed</h2>
+                  <h2>Run this on the machine It runs on</h2>
                   {/* After an erasing, two commands, one after the other: joined with &&, they were one line that Windows PowerShell refuses whole */}
                   {erased && <Copyable prompt text="it setup" />}
                   <Copyable prompt text="it site" />
@@ -569,7 +569,7 @@ function LockEnded({ onSeen }: { onSeen: () => void }) {
 function CodeForAnotherScreen() {
   return (
     <p className="notice" role="status">
-      <span>This browser is already paired with It as the owner’s, so the code was not used here. Open the address on the other screen.</span>
+      <span>This browser is already paired as yours, so the code was not used here. Open the address on the other screen.</span>
       <button type="button" onClick={codeSeen}>
         OK
       </button>
@@ -1224,8 +1224,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
           <Mark />
         </span>
         <p>
-          This browser could not be signed out, because It could not be reached to end its pairing. It is still paired with It: try again when the connection is
-          back, or stay paired.
+          This browser could not be signed out, because It could not be reached to end its pairing. The browser is still paired: try again when the connection
+          is back, or stay paired.
         </p>
         <button
           type="button"
@@ -1295,7 +1295,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
                 !none
                   ? 'This address is not one of It’s.'
                   : openWorkspace
-                    ? 'It may have been removed to make room for a new one, since It keeps five hundred workspaces, or the address is wrong.'
+                    ? 'It may have been removed to make room for a new one, or the address is wrong.'
                     : NOT_THERE
               }
               onBack={() => navigate('/')}
@@ -1622,7 +1622,7 @@ function Reminders({ display }: { display: DisplayView }) {
             // biome-ignore lint/a11y/noAutofocus: opened by the person a moment ago
             autoFocus
             ref={opensChosen}
-            aria-label="Name for this display"
+            aria-label="Display name"
             dir="auto"
             placeholder="Kitchen TV"
             maxLength={60}
@@ -1958,7 +1958,7 @@ export class Guard extends Component<{ children: ReactNode; shown?: string; onNo
       <main className="empty" role="alert">
         <h1>That did not work</h1>
         <p className="muted">{r.message}</p>
-        {hasPending() && <p>Waiting for your pending request before trying this view again.</p>}
+        {hasPending() && <p>Something you did here has not been sent yet. This is tried again once it has.</p>}
         <button type="button" className="primary" onClick={again} disabled={hasPending()}>
           Try again
         </button>

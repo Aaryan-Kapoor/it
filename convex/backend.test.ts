@@ -831,7 +831,7 @@ describe('what a paired screen may do, and what it may not', () => {
     expect(refusalCode(refused)).toBe('limit')
     // And is told what can be done, which is the owner's to do
     expect(String(refused)).toContain(
-      `It already has the most displays it can have (${QUOTA.displays}). Ask the person whose It this is to forget a display they no longer use, under Displays, and then try again.`,
+      `It has ${QUOTA.displays} displays, the most it keeps. Ask the person whose It this is to forget a display they no longer use, under Displays, and then try again.`,
     )
     await settle(t)
     expect(await displays()).toEqual(before)
@@ -1368,7 +1368,7 @@ describe('publishing', () => {
     )
     expect(refusalCode(refused)).toBe('limit')
     expect(String(refused)).toContain(
-      `It already has the most pages it can have (${QUOTA.artifacts}). Tell the user, who can delete pages they no longer need from a card’s menu on Pages, or delete pages of yours that are done with \`it delete <id>\`.`,
+      `It has ${QUOTA.artifacts} pages, the most it keeps. Tell the user, who can delete pages they no longer need from a card’s menu on Pages, or delete pages of yours that are done with \`it delete <id>\`.`,
     )
   })
 

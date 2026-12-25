@@ -800,7 +800,7 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
             </div>
           </div>
         ) : (
-          <p className="ws-p-screen">This screen shows the workspace. You type to {p.app} from your own browsers.</p>
+          <p className="ws-p-screen">This screen shows the workspace. You type to {p.app} from a browser paired as yours.</p>
         )}
       </div>
     </section>
@@ -1355,7 +1355,7 @@ export function Rename({ title, onDone }: { title: string; onDone: (title: strin
     <input
       ref={field}
       className="ws-rename"
-      aria-label="The workspace’s name"
+      aria-label="Page name"
       dir="auto"
       // biome-ignore lint/a11y/noAutofocus: it opens because the person asked to rename, and is where they type
       autoFocus

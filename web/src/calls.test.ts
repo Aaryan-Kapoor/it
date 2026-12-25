@@ -709,7 +709,7 @@ describe('Put away', () => {
     await opened()
     expect([later()!.textContent, away()!.textContent]).toEqual(['Later', 'Put away'])
     // The two say how they differ, to the pointer and to a screen reader
-    expect(later()!.title).toBe('Show it after the others, in this browser. It still needs you')
+    expect(later()!.title).toBe('Show it after the others, in this browser. The page still needs you')
     expect(away()!.getAttribute('aria-description')).toBe('Close it unanswered. Its agent is told you put it away')
     await act(async () => away()!.click())
     expect(asked.filter((a) => a.fn === 'attention:putAway').map((a) => a.args.call)).toEqual(['a'])

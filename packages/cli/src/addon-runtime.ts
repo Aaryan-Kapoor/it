@@ -33,7 +33,7 @@ const RECENT_MS = 30_000
 /** What a person is told of an app that refused to load It's add-on: OpenCode alone says so, in its log (see `opencode-refused.ts`). */
 const REFUSED: Record<string, string> = {
   opencode:
-    'OpenCode refused to load It’s add-on, as its log says, so what is done on a page does not reach an open OpenCode conversation by itself, and Auto-wake does not reopen one that may be open. Update It and OpenCode, then restart OpenCode. Until then clicks wait in the inbox, where `it wait` and the site take them.',
+    'OpenCode refused to load It’s add-on, as its log says, so what is done on a page does not reach an open OpenCode conversation by itself, and Auto-wake does not reopen one that may be open. Update It and OpenCode, then restart OpenCode. Until then clicks wait, and `it wait` in the conversation takes them.',
 }
 
 /**
@@ -44,7 +44,7 @@ const REFUSED: Record<string, string> = {
  */
 const NOT_ALLOWED: Record<string, string> = {
   hermes:
-    'Hermes has loaded It’s add-on and refuses what it hands over, because that has not been allowed, so what is done on a page does not reach a Hermes conversation by itself. Run `hermes config set plugins.entries.it-bridge.allow_gateway_injection true` once to allow it. Until then clicks wait in the inbox, where `it wait` and the site take them.',
+    'Hermes has loaded It’s add-on and refuses what it hands over, because that has not been allowed, so what is done on a page does not reach a Hermes conversation by itself. Run `hermes config set plugins.entries.it-bridge.allow_gateway_injection true` once to allow it. Until then clicks wait, and `it wait` in the conversation takes them.',
 }
 
 export class AddonRuntimes {
@@ -94,8 +94,8 @@ export class AddonRuntimes {
     const names: Record<string, string> = {
       session: 'identify a conversation',
       submit: 'submit a message',
-      clock: 'schedule polling',
-      dispatch: 'dispatch a message',
+      clock: 'look for clicks',
+      dispatch: 'send a message',
       settings: 'read its settings',
     }
     const missing = Array.isArray(v.missing)
@@ -118,7 +118,7 @@ export class AddonRuntimes {
         ? {
             state: 'incompatible',
             version: v.version,
-            detail: 'The loaded add-on and connector use different delivery APIs. Update It and restart the agent app.',
+            detail: 'The add-on this app has loaded does not work with It on this machine. Update It, then restart the app.',
           }
         : v.delivery !== true
           ? {
@@ -126,7 +126,7 @@ export class AddonRuntimes {
               version: v.version,
               detail: notAllowed
                 ? NOT_ALLOWED[harness]!
-                : `The agent app is missing a delivery API${missing ? ` to ${missing}` : ' the add-on needs'}. Update the app and It, then restart the app. Clicks stay in the inbox.`,
+                : `This app does not let It’s add-on ${missing || 'do what it has to'}. Update the app and It, then restart the app. Until then clicks wait.`,
             }
           : {
               state: 'active',
@@ -137,7 +137,7 @@ export class AddonRuntimes {
                 outdated
                   ? 'The app is running an earlier build of It’s add-on than the one installed, and it still takes clicks. Restart the app to load the build It installed.'
                   : v.idle === true
-                    ? 'The loaded add-on reports the required delivery APIs.'
+                    ? 'The add-on is loaded and works with this It.'
                     : '',
                 v.idle === true
                   ? 'Each conversation must still listen for its own clicks.'
@@ -177,14 +177,14 @@ export class AddonRuntimes {
         ? {
             state: 'unverified',
             idle: false,
-            detail: 'More app instances have reported than It can track. Auto-wake waits until their recent reports expire.',
+            detail: 'More windows of this app are open than It can follow. Auto-wake waits until there are fewer.',
           }
         : undefined) ??
       // And one that is current cannot conceal another that runs an earlier build and wants the app restarted
       entries.find((r) => r.outdated) ??
       entries[0] ?? {
         state: 'inactive',
-        detail: 'Installed. No loaded add-on has reported its delivery APIs recently. The app may be closed or waiting for its first turn.',
+        detail: 'Installed. The add-on has not been heard from lately. The app may be closed or waiting for its first turn.',
       }
     )
   }

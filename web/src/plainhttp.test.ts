@@ -610,7 +610,7 @@ describe('the whole site, paired, on plain http', () => {
       'displays:signOutConfirmed',
       '/session/end',
     ])
-    expect(host.textContent).toContain('Connect this browser')
+    expect(host.textContent).toContain('Pair this browser')
     expect(wrong()).toEqual([])
   })
 })

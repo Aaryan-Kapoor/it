@@ -186,7 +186,7 @@ describe('the bar over the grid', () => {
     const buttons = () => [...bar()!.querySelectorAll('button')].map((b) => b.textContent)
     machines = [desk({ upgrade: { at: NOW, state: 'working' } })]
     await shown()
-    expect(said()).toBe('Updating It to 9.1.44… You can leave this page.')
+    expect(said()).toBe('Updating It to 9.1.44… This goes on by itself.')
     expect(buttons()).toEqual([])
     machines = [desk({ upgrade: { at: NOW, state: 'failed', why: 'No room is left. Run `it upgrade` there.' } })]
     await shown()
@@ -309,16 +309,16 @@ describe('the button in the top bar', () => {
     const { ConvexError } = await import('convex/values')
     history.replaceState(null, '', '/displays')
     await shown(false)
-    refuses = new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again shortly.' }) as Error
+    refuses = new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again in a moment.' }) as Error
     await act(async () => top()!.click())
     await act(async () => new Promise((r) => setTimeout(r, 5)))
-    expect([location.pathname, over()]).toEqual(['/displays', ['Too many requests. Try again shortly.']])
+    expect([location.pathname, over()]).toEqual(['/displays', ['Too many requests. Try again in a moment.']])
     // On Pages the bar says it, and it is not said twice
     history.replaceState(null, '', '/')
     await shown()
     await press('Update')
     await act(async () => new Promise((r) => setTimeout(r, 5)))
-    expect(said()).toContain('Too many requests. Try again shortly.')
+    expect(said()).toContain('Too many requests. Try again in a moment.')
     await press('Later')
   })
 

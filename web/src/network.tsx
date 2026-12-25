@@ -100,9 +100,9 @@ export const GIVEN_UP_MS = 30_000
 /** What is said of an asking that came to nothing, by the service's one word for why. */
 const WHY_NOT: Record<string, string> = {
   cannot_listen:
-    'It could not listen on that machine’s network addresses, so the network is left off. Another program may have one of the ports It listens on there.',
-  no_tailnet: 'That machine is on no tailnet, so there is none to keep It to.',
-  too_late: 'It was not running to do that. Try it again.',
+    'It could not listen on the network addresses of the machine It runs on, so the network is left off. Another program may have one of the ports It listens on there.',
+  no_tailnet: 'The machine It runs on is on no tailnet, so there is none to keep It to.',
+  too_late: 'It was not running to do that. Try again.',
 }
 /** What a choice of who can reach It does, for what is said where it was not done. */
 const CHANGED = { what: 'the network', was: 'changed' }
@@ -144,7 +144,7 @@ export function useNetwork() {
     // Answered: it is over, and where it did not come about, why is said
     if (answered && answered.asked === mine.id) {
       setMine(null)
-      setFailed(answered.ok ? '' : (WHY_NOT[answered.why ?? ''] ?? 'It could not do that.'))
+      setFailed(answered.ok ? '' : (WHY_NOT[answered.why ?? ''] ?? 'It could not do that. Try again in a moment.'))
     }
     // Another asking took its place before the service came to it, here or in another tab: it
     // is over too, and nothing is said of it. The choice shows how the network stands

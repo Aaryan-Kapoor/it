@@ -287,12 +287,12 @@ describe('what the page’s bar says of the last thing the person did', () => {
     // With no turn known to run, the conversation may as well have just closed, which looks the same for a few seconds: said as either
     Object.assign(PAGE, { turn: { since: NOW - 60_000, endedAt: NOW - 30_000 } })
     await shown()
-    expect(said()).toBe('Sent. Pi has not taken it yet. It may be busy, or its conversation may have just closed')
+    expect(said()).toBe('Sent. Pi has not taken it yet. The agent may be busy, or its conversation may have just closed')
     await act(async () => root.unmount())
     host.remove()
     Object.assign(PAGE, { turn: null })
     await shown()
-    expect(said()).toBe('Sent. Pi has not taken it yet. It may be busy, or its conversation may have just closed')
+    expect(said()).toBe('Sent. Pi has not taken it yet. The agent may be busy, or its conversation may have just closed')
     await act(async () => root.unmount())
     host.remove()
     Object.assign(PAGE, { wakeFailed: { at: NOW - 1000, why: 'the folder its conversation was held in is not known on this machine, or is gone' } })
@@ -378,7 +378,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     await shown()
     expect(day(NOW - 8000 + MONTH)).toContain('14')
     expect(said()).toBe(
-      `Couldn’t hand it to Pi. It won’t try again until its conversation next runs, and deletes it on ${day(NOW - 8000 + MONTH)} if that hasn’t happened by then`,
+      `Couldn’t hand it to Pi. It does not try again until its conversation next runs, and deletes it on ${day(NOW - 8000 + MONTH)} if that has not happened by then`,
     )
     expect(host.querySelector('.status')?.getAttribute('data-tone')).toBe('bad')
     // The conversation was heard from again (or its page changed hands), and its machine has the click back to try
@@ -404,7 +404,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     try {
       await shown()
       expect(said()).toBe(
-        `Couldn’t reopen Pi (2): its command ended with an error. It won’t try again until its conversation next runs, and starts deleting them on ${day(NOW - 3 * 86_400_000 + MONTH)} if that hasn’t happened by then. Open its conversation in Pi yourself, and what you did reaches it there`,
+        `Couldn’t reopen Pi (2): its command ended with an error. It does not try again until its conversation next runs, and starts deleting them on ${day(NOW - 3 * 86_400_000 + MONTH)} if that has not happened by then. Open its conversation in Pi yourself, and what you did reaches it there`,
       )
     } finally {
       Object.assign(PAGE, { wakeFailed: null })
@@ -424,7 +424,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
       // Set aside: Auto-wake would bring back nothing that no machine is offered, and Try again is what does
       recent = [{ ...recent[0]!, parked: true }]
       await drawnAgain()
-      expect(said()).toMatch(/^Couldn’t hand it to Pi\. It won’t try again until its conversation next runs/)
+      expect(said()).toMatch(/^Couldn’t hand it to Pi\. It does not try again until its conversation next runs/)
       expect(buttons('Try again')).toHaveLength(1)
       expect(buttons('Wake it')).toHaveLength(0)
       // A paired screen is told the same, and offered neither
@@ -1185,7 +1185,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     Object.assign(PAGE, { machineSeenAt: NOW, agent: 'pi', pending: 1, wake: { machineId: 'machine-1', harness: 'pi', on: false }, machinePaused: 'unfit' })
     await shown()
     expect(said()).toBe(
-      'Sent. the laptop and It are of versions that do not work together, so Pi gets it once the one that is behind is updated. The Machines page says more',
+      'Sent. the laptop and It are of versions that do not work together, so Pi gets it once the one that is behind is updated. Machines says more',
     )
     expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Wake it')).toBe(false)
     await act(async () => root.unmount())
@@ -2221,7 +2221,7 @@ describe('fullscreen from the bar', () => {
 test('a refused pre-upgrade request stays visible after reopening without being sent again', async () => {
   const outbox = await shown()
   const key = 'it.outbox.user-1.page-1.legacy-request'
-  const message = 'Reload It before sending new requests. This saved request has no replay deadline. Check what your agent received before sending it again.'
+  const message = 'This tab still has the site of an older It. Reload it, and check what your agent received before you do this again.'
   localStorage.setItem(key, JSON.stringify({ user: 'user-1', artifactId: 'page-1', envelope: envelope('legacy-request'), at: NOW - 60_000 }))
   const mutation = vi.fn(async () => {
     throw new ConvexError({ code: 'conflict', message })

@@ -289,8 +289,8 @@ describe('what each kind of session is offered', () => {
     await forget(1)
     await forget(0)
     expect(asked).toEqual([
-      'Forget “Kitchen TV”? It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used. It leaves this list, and its name and its settings go with it. 2 paired browsers and 1 machine came from it, and are ended with it. This browser is one of them.',
-      'Forget this display? This browser is signed out, and has to be paired again before it can be used. It leaves this list, and its name and its settings go with it.',
+      'Forget “Kitchen TV”? Its browser is signed out, and has to be paired again before it can be used. Pages open on it stop working, usually at once. The display leaves this list, and its name and its settings go with it. 2 paired browsers and 1 machine came from it, and are ended with it. This browser is one of them.',
+      'Forget this display? This browser is signed out, and has to be paired again before it can be used. The display leaves this list, and its name and its settings go with it.',
     ])
     expect(calls).toEqual([])
   })
@@ -317,7 +317,7 @@ describe('what each kind of session is offered', () => {
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
     await act(async () => [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll('li')][1]!.querySelectorAll('button')[1]!.click())
     expect(question()).toBe(
-      'Forget “Kitchen TV”? Its browser is no longer paired, so nothing is open on it. It leaves this list, and its name and its settings go with it. 1 paired browser and 1 machine came from it, and are ended with it.',
+      'Forget “Kitchen TV”? Its browser is no longer paired, so nothing is open on it. The display leaves this list, and its name and its settings go with it. 1 paired browser and 1 machine came from it, and are ended with it.',
     )
     await answer(false)
     expect(calls).toEqual([])
@@ -337,8 +337,8 @@ describe('what each kind of session is offered', () => {
     await show(createElement(Settings, { user: 'user-1', owner: false, display: mine, onSignOut }))
     // What can be pressed to do something; a why button only shows words that are there already
     expect([...host.querySelectorAll('button:not(.why)')].map((b) => b.textContent)).toEqual(['Rename', 'Sign out'])
-    expect(host.textContent).toContain('Paired as a screenIt can open every page and answer on it.')
-    for (const theOwners of ['Download my data', 'Erase everything', 'Forget', 'Add a display']) expect(host.textContent).not.toContain(theOwners)
+    expect(host.textContent).toContain('Paired as a screenThis browser can open every page and answer on it.')
+    for (const theOwners of ['Download the records', 'Erase everything', 'Forget', 'Add a display']) expect(host.textContent).not.toContain(theOwners)
     await press('Rename')
     await type(host.querySelector('input[aria-label="Display name"]') as HTMLInputElement, 'Kitchen TV')
     await press('Save')
@@ -844,14 +844,14 @@ describe('what It refuses of a display', () => {
     const asking = holds('displays:allowAgents')
     await shownHere()
     const flip = () => act(async () => host.querySelector<HTMLInputElement>('input[aria-label^="Open to agents"]')!.click())
-    const refuse = () => act(async () => asking.no(new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again shortly.' })))
+    const refuse = () => act(async () => asking.no(new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again in a moment.' })))
     await flip()
     await refuse()
-    expect(said()).toBe('Too many requests. Try again shortly.')
+    expect(said()).toBe('Too many requests. Try again in a moment.')
     await flip()
     expect(said()).toBeNull()
     await refuse()
-    expect(said()).toBe('Too many requests. Try again shortly.')
+    expect(said()).toBe('Too many requests. Try again in a moment.')
     learnTakes([])
   })
 
@@ -895,7 +895,7 @@ describe('downloading the records', () => {
     const { Settings } = await import('./settings')
     const { current } = await import('./session')
     await show(createElement(Settings, { user: 'user-1', owner: true, display: DISPLAYS[0]!, onSignOut: () => {} }))
-    await press('Download my data')
+    await press('Download the records')
     expect(fetch).toHaveBeenCalledWith(
       '/session/export/start',
       expect.objectContaining({
@@ -916,10 +916,10 @@ describe('downloading the records', () => {
     const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
     const { Settings } = await import('./settings')
     await show(createElement(Settings, { user: 'user-1', owner: true, display: null, onSignOut: () => {} }))
-    await press('Download my data')
+    await press('Download the records')
     expect(click).not.toHaveBeenCalled()
     expect(host.querySelector('[role="alert"]')!.textContent).toBe('This browser has been paired again.')
-    expect(button('Download my data')!.ariaDisabled).toBeNull()
+    expect(button('Download the records')!.ariaDisabled).toBeNull()
   })
 
   test('a download that cannot reach It says so in words, under its button, and not as the browser’s Failed to fetch', async () => {
@@ -928,11 +928,11 @@ describe('downloading the records', () => {
     })
     const { Settings } = await import('./settings')
     await show(createElement(Settings, { user: 'user-1', owner: true, display: null, onSignOut: () => {} }))
-    await press('Download my data')
+    await press('Download the records')
     const said = host.querySelector('[role="alert"]')!
     expect(said.textContent).toBe('Can’t reach It, so the download did not start. Try again when It is back.')
     // In the same group as the button, and not under the rest of the page
-    expect(said.closest('section')).toBe(button('Download my data')!.closest('section'))
+    expect(said.closest('section')).toBe(button('Download the records')!.closest('section'))
   })
 
   test.each([
@@ -944,9 +944,9 @@ describe('downloading the records', () => {
     vi.stubGlobal('fetch', async () => answered())
     const { Settings } = await import('./settings')
     await show(createElement(Settings, { user: 'user-1', owner: true, display: null, onSignOut: () => {} }))
-    await press('Download my data')
-    expect(host.querySelector('[role="alert"]')!.textContent).toBe('The download could not start. Try again shortly.')
-    expect(button('Download my data')!.ariaDisabled).toBeNull()
+    await press('Download the records')
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe('The download could not start. Try again in a moment.')
+    expect(button('Download the records')!.ariaDisabled).toBeNull()
   })
 
   test('not answered, it is said to be on its way, keeps nothing else from being pressed, and is given up on in the end', async () => {
@@ -958,10 +958,10 @@ describe('downloading the records', () => {
     )
     const { Settings } = await import('./settings')
     await show(createElement(Settings, { user: 'user-1', owner: true, display: null, onSignOut: () => {} }))
-    button('Download my data')!.focus()
-    await press('Download my data')
-    expect(button('Download my data')!.ariaDisabled).toBe('true')
-    const status = () => button('Download my data')!.closest('section')!.querySelector('p[role="status"]')?.textContent ?? null
+    button('Download the records')!.focus()
+    await press('Download the records')
+    expect(button('Download the records')!.ariaDisabled).toBe('true')
+    const status = () => button('Download the records')!.closest('section')!.querySelector('p[role="status"]')?.textContent ?? null
     const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
     // An answer within a moment has no words before it
     expect(status()).toBeNull()
@@ -973,7 +973,7 @@ describe('downloading the records', () => {
     expect((button('Erase everything') as HTMLButtonElement).disabled).toBe(false)
     await press('Cancel')
     await pass(30_000)
-    expect([status(), host.querySelector('[role="alert"]')!.textContent, button('Download my data')!.ariaDisabled]).toEqual([
+    expect([status(), host.querySelector('[role="alert"]')!.textContent, button('Download the records')!.ariaDisabled]).toEqual([
       null,
       'It did not answer, so the download did not start. Try again shortly.',
       null,
@@ -988,7 +988,7 @@ describe('downloading the records', () => {
     })
     const { Settings } = await import('./settings')
     await show(createElement(Settings, { user: 'user-1', owner: true, display: null, onSignOut: () => {} }))
-    await press('Download my data')
+    await press('Download the records')
     await act(async () => root.render(null))
     expect(signal!.aborted).toBe(true)
   })

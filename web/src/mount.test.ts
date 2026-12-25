@@ -277,7 +277,7 @@ describe('where a page is shown', () => {
   test('why a page is not given is said once, before it is said to be tried again, and what is so of the page itself in It’s own words', async () => {
     const { whyNotShown } = await import('./mount')
     const why = (code: string, message: string) => whyNotShown(new ConvexError({ code, message }))
-    expect(why('rate_limited', 'Too many requests. Try again shortly.')).toBe('It is busy just now.')
+    expect(why('rate_limited', 'Too many requests. Try again in a moment.')).toBe('It is busy just now.')
     expect(why('forbidden', 'This display is locked to another page.')).toBe('This display is locked to another page.')
     expect(why('not_found', 'That page has nothing published yet.')).toBe('That page has nothing published yet.')
   })
@@ -751,13 +751,13 @@ describe('the frame around a page', () => {
       },
     ])
     // Refused for coming too fast, the page is told how long to wait, as the backend said
-    storeRefusal = { code: 'rate_limited', message: 'Too many requests. Try again shortly.', retryAfterMs: 1234 }
+    storeRefusal = { code: 'rate_limited', message: 'Too many requests. Try again in a moment.', retryAfterMs: 1234 }
     const slow = await page.send(port, { type: 'it:store', requestId: 'r-slow', changes: [['a', '1']] })
     expect(slow.find((m) => m.requestId === 'r-slow')).toEqual({
       type: 'it:result',
       requestId: 'r-slow',
       ok: false,
-      error: 'Too many requests. Try again shortly.',
+      error: 'Too many requests. Try again in a moment.',
       retryAfterMs: 1234,
     })
     // Refused for good, it is told why and no more

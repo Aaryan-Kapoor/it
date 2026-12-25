@@ -523,8 +523,7 @@ export const stop = mutation({
     const c = await requireBrowser(ctx, expectedSession)
     const { user, session } = c
     const a = await ownArtifact(ctx, user._id, artifactId)
-    if (session.role !== 'owner' && (await workspaceOfPage(ctx, a)) !== null)
-      fail('forbidden', 'Only a browser paired with `it site` can stop a workspace’s agent.')
+    if (session.role !== 'owner' && (await workspaceOfPage(ctx, a)) !== null) fail('forbidden', 'Only a browser paired as yours can stop a workspace’s agent.')
     const machine = a.machineId ? await ctx.db.get(a.machineId) : null
     const run = running(machine, a)
     if (!machine || !run) return { stopping: false }

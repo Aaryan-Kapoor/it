@@ -1080,8 +1080,8 @@ export function Card({
           <button
             type="button"
             className="card-more"
-            title="Actions"
-            aria-label={`Actions for ${theirs(c.title)}`}
+            title="More"
+            aria-label={`More for ${theirs(c.title)}`}
             aria-expanded={tray.open}
             aria-controls={trayId}
             onClick={(e) => {
@@ -1128,7 +1128,7 @@ function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: (byK
     <input
       ref={field}
       className="card-title"
-      aria-label="Name"
+      aria-label="Page name"
       dir="auto"
       value={name}
       maxLength={200}

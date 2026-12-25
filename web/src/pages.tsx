@@ -726,7 +726,7 @@ export function BarMeta({ parts }: { parts: readonly (string | null | undefined)
 export function BarFault({ message, agentTold }: { message: string; agentTold: boolean }) {
   return (
     <span className="status" data-tone="bad" title={message} role="alert">
-      This {NOUN.one} has an error in it, so it may not send what you do. {agentTold ? 'It has been sent to your agent' : 'Tell your agent'}: {message}
+      This {NOUN.one} has an error in it, so it may not send what you do. {agentTold ? 'The error has been sent to your agent' : 'Tell your agent'}: {message}
     </span>
   )
 }
@@ -1662,8 +1662,8 @@ function Talk({
           <button
             type="button"
             className="page-talk-x"
-            aria-label="Dismiss"
-            title="Dismiss"
+            aria-label="Put this away"
+            title="Put this away"
             onClick={() => {
               sessionStorage.setItem(closedKey, String(line.at))
               setClosed(line.at)
@@ -2274,12 +2274,12 @@ function useStatusSaid({
     // When what became of it cannot be told, the person is told exactly that, so they can decide whether to do it again
     const said =
       last.outcome === 'failed'
-        ? 'Your agent could not do that'
+        ? `${agent ?? 'Your agent'} could not do that`
         : last.outcome === 'succeeded'
           ? 'Done'
           : last.outcome === 'unknown'
-            ? 'Your agent got it; whether it finished is not known'
-            : 'Your agent has it'
+            ? `${agent ?? 'Your agent'} got it; whether it finished is not known`
+            : `${agent ?? 'Your agent'} has it`
     const alsoSaid =
       failedToo === 0 || last.outcome === 'failed'
         ? ''
@@ -2295,7 +2295,7 @@ function useStatusSaid({
   if (machineGone)
     return (
       <span className="status" data-tone="wait">
-        {`${machine ?? 'Its machine'} was removed from It. Your agent gets this when its conversation is open on one of your machines${waiting > 1 ? ` (${waiting})` : ''}`}
+        {`${machine ?? 'Its machine'} was removed from It. ${agent ?? 'Your agent'} gets this when its conversation is open on one of your machines${waiting > 1 ? ` (${waiting})` : ''}`}
       </span>
     )
   // Judged against the backend's clock, and again every second: a machine that goes quiet changes nothing in the data
@@ -2310,7 +2310,7 @@ function useStatusSaid({
         {machinePaused === 'unchecked'
           ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. ${machine ?? 'Its machine'} is still asking It whether the two work together, and hands it to ${agent ?? 'your agent'} once it knows`
           : // Which of the two is behind is not known here: it may be this machine, or the one It runs on
-            `Sent${waiting > 1 ? ` (${waiting})` : ''}. ${machine ?? 'Its machine'} and It are of versions that do not work together, so ${agent ?? 'your agent'} gets it once the one that is behind is updated. The Machines page says more${yours}`}
+            `Sent${waiting > 1 ? ` (${waiting})` : ''}. ${machine ?? 'Its machine'} and It are of versions that do not work together, so ${agent ?? 'your agent'} gets it once the one that is behind is updated. Machines says more${yours}`}
       </span>
     )
   // Sent, and not taken for a while: its conversation may be closed. The owner can switch on
@@ -2346,10 +2346,10 @@ function useStatusSaid({
     const reason =
       readiness.state === 'needs_approval'
         ? readiness.queue
-          ? `${app}’s hooks need approval. Its open conversation can still receive queued clicks. ${CODEX_TRUST}. ${NOTHING_IN_T3}`
+          ? `${app}’s hooks need approval. A conversation that is open there still gets what you do. ${CODEX_TRUST}. ${NOTHING_IN_T3}`
           : `${app}’s add-on needs approval. ${readiness.harness === 'codex' ? `${CODEX_TRUST}. ${NOTHING_IN_T3}` : 'Open the app to review it'}`
         : readiness.state === 'disabled'
-          ? `${app}’s It add-on is turned off on ${machine ?? 'its machine'}, so it does not get this by itself. Turn it back on under Machines${yours}`
+          ? `It’s add-on is turned off in ${app} on ${machine ?? 'its machine'}, so ${app} does not get this by itself. Turn it back on under Machines${yours}`
           : readiness.state === 'connecting'
             ? `${app} is still connecting on ${machine ?? 'its machine'}. Check Machines${yours && `${yours},`} if it does not finish`
             : readiness.state === 'too_old'
@@ -2436,7 +2436,7 @@ function useStatusSaid({
     return (
       <>
         <span className="status" data-tone="bad">
-          {`${tried}. It won’t try again until its conversation next runs${Number.isFinite(goes) ? `, and ${aside.length > 1 ? 'starts deleting them' : 'deletes it'} on ${dayOf(goes)} if that hasn’t happened by then` : ''}${woke ? `. ${openItYourself(agent)}` : ''}`}
+          {`${tried}. It does not try again until its conversation next runs${Number.isFinite(goes) ? `, and ${aside.length > 1 ? 'starts deleting them' : 'deletes it'} on ${dayOf(goes)} if that has not happened by then` : ''}${woke ? `. ${openItYourself(agent)}` : ''}`}
         </span>
         {retryOffered}
       </>
@@ -2466,7 +2466,7 @@ function useStatusSaid({
             // here for the few seconds until its machine stops trusting what it last heard
             working
             ? `Sent. ${agent ?? 'Your agent'} is busy, and gets it when it is free${waiting > 1 ? ` (${waiting})` : ''}`
-            : `Sent. ${agent ?? 'Your agent'} has not taken it yet${waiting > 1 ? ` (${waiting})` : ''}. It may be busy, or its conversation may have just closed`
+            : `Sent. ${agent ?? 'Your agent'} has not taken it yet${waiting > 1 ? ` (${waiting})` : ''}. The agent may be busy, or its conversation may have just closed`
           : // No conversation of an app It knows has the page, so no add-on is there to check: it reaches an agent that waits on it, however long ago it was done
             slow && !conversation
             ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. Your agent gets this when it next waits on this page: it wait --id ${slug}`
@@ -2480,7 +2480,7 @@ function useStatusSaid({
                   ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. Auto-wake is off for ${agent ?? 'its agent app'} on ${machine ?? 'its machine'}, so this waits until its conversation is open. ${mayWake ? 'You can turn Auto-wake on' : 'It can be turned on'} under Machines${yours}`
                   : slow && !wakes?.on
                     ? `Sent. ${agent ?? 'Your agent'} is not listening${waiting > 1 ? ` (${waiting})` : ''}. Open its conversation and check the add-on under Machines${yours}`
-                    : `Sent. Waiting for your agent${waiting > 1 ? ` (${waiting})` : ''}`}
+                    : `Sent. Waiting for ${agent ?? 'your agent'}${waiting > 1 ? ` (${waiting})` : ''}`}
       </span>
       {offer && (
         <button

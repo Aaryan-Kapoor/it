@@ -234,7 +234,7 @@ describe('What’s new', () => {
     expect(document.querySelectorAll('.wn-stage .wn-look-screen')).toHaveLength(3)
     await click(button('Next'))
     expect(title()).toBe('Smoother scrolling')
-    expect(line()).toBe('Cards show a still picture of each page, opened or not; a page drawn by its scripts needs a browser on the computer It runs on.')
+    expect(line()).toBe('Cards show a still picture of each page, opened or not; a page drawn by its scripts needs a browser on the machine It runs on.')
     // Each card a picture of its page, with its name under it and not in its place
     expect(document.querySelectorAll('.wn-speed .wn-speed-page')).toHaveLength(9)
     expect([...document.querySelectorAll('.wn-speed-page')].every((p) => p.textContent === '')).toBe(true)

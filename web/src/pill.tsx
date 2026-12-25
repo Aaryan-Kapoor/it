@@ -462,7 +462,12 @@ export function Pill({
                     />
                   )}
                   {working > 0 && (
-                    <button type="button" className="pl-n pl-working" aria-label={`${working} working. Show them`} onClick={onWorking}>
+                    <button
+                      type="button"
+                      className="pl-n pl-working"
+                      aria-label={`${working} working. Show ${working === 1 ? 'it' : 'them'}`}
+                      onClick={onWorking}
+                    >
                       <i aria-hidden="true" />
                       <b>
                         {working}

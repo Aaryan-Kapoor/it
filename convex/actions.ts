@@ -476,13 +476,9 @@ export async function replayAllowed(
       .first()
   if (await has(clientActionId)) return
   if (until === undefined)
-    fail(
-      'conflict',
-      'Reload It before sending new requests. This saved request has no replay deadline. Check what your agent received before sending it again.',
-      { reload: true },
-    )
+    fail('conflict', 'This tab still has the site of an older It. Reload it, and check what your agent received before you do this again.', { reload: true })
   if (until <= Date.now() || !(c.session.replayUntil ?? []).includes(until))
-    fail('conflict', 'This saved request is too old to retry safely. Check what your agent received before sending it again.')
+    fail('conflict', 'This was done too long ago to be sent safely. Check what your agent received before you do it again.')
   // The browser sends it again once it has heard what became of the one before: taken now, it would be ahead of it for good
   if (behind !== undefined && !(await has(behind))) fail('behind', 'What was done before this has not arrived yet.')
 }
@@ -557,7 +553,7 @@ async function takeMessage(
   // Only the owner's own browsers type to a workspace's agent, here as in the workspace itself:
   // a page of a workspace's conversation, whenever it was made, takes words from no screen
   const screen = c.session.role !== 'owner'
-  if (screen && (await workspaceOfPage(ctx, artifact)) !== null) fail('forbidden', 'Only a browser paired with `it site` can type to a workspace’s agent.')
+  if (screen && (await workspaceOfPage(ctx, artifact)) !== null) fail('forbidden', 'Only a browser paired as yours can type to a workspace’s agent.')
   const typed = text.trim()
   if (!typed) fail('invalid', 'There is nothing to send.')
   if (typed.length > LIMITS.messageText) fail('limit', `A message is at most ${LIMITS.messageText} characters.`)

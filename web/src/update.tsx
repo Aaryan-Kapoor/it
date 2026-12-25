@@ -269,11 +269,11 @@ function wordsOf(offer: Offer): [string, string] {
     case 'out':
       return [
         m.runsIt ? 'A new version of It is out' : `${name} can update to It ${to}`,
-        m.runs?.length ? '' : `${m.runsIt ? `${m.connectorVersion} to ${to}` : `It has ${m.connectorVersion}`}. Your pages stay as they are.`,
+        m.runs?.length ? '' : `${m.runsIt ? `${m.connectorVersion} to ${to}` : `That machine has ${m.connectorVersion}`}. Your pages stay as they are.`,
       ]
     case 'working':
     case 'restarting':
-      return [`Updating It${on} to ${to}…`, 'You can leave this page.']
+      return [`Updating It${on} to ${to}…`, 'This goes on by itself.']
     case 'installed':
       return [`It ${to} is installed${on}`, `Restart It on ${name} to finish.`]
     case 'done':

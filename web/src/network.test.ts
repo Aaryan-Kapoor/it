@@ -381,12 +381,12 @@ describe('what is said of an agent app on a machine', () => {
     await show(createElement(Machines))
     expect(notes()).toEqual(['Add-on needs attention'])
     expect(host.textContent).toContain('Restart the agent app')
-    installed[0]!.runtime = { state: 'active', detail: 'The loaded add-on reports the required delivery APIs.' }
+    installed[0]!.runtime = { state: 'active', detail: 'The add-on is loaded and works with this It.' }
     await act(async () => root.render(createElement(Machines)))
     expect(notes()).toEqual(['Add-on loaded'])
     // No conversation of the app has spoken lately, as between Codex's turns: said plainly, with no
     // tone and no paragraph that would move what is under it as the line flips to and from loaded
-    const resting = 'Installed. No loaded add-on has reported its delivery APIs recently. The app may be closed or waiting for its first turn.'
+    const resting = 'Installed. The add-on has not been heard from lately. The app may be closed or waiting for its first turn.'
     installed[0]!.runtime = { state: 'inactive', detail: resting }
     await act(async () => root.render(createElement(Machines)))
     expect(notes()).toEqual(['Installed'])
@@ -544,7 +544,7 @@ describe('what is said of an agent app on a machine', () => {
       { ...laptop, latest: '0.1.1', upgrade: { at: 1, state: 'installed', version: '0.1.1' } },
     ])
     expect(said()).toEqual([
-      'It 0.1.1 is installed on the laptop. It runs once It is started again there. If you started It in a terminal with it serve, stop it and start it again. Otherwise run it setup in a terminal on that machine, which starts It again and lets the next update start it again by itself. As it starts it brings the add-ons in the agent apps there up to date. An app that is already running goes on with the add-on it loaded until it is restarted, and its line on this page then says so.',
+      'It 0.1.1 is installed on the laptop. It runs once It is started again there. If you started It in a terminal with it serve, stop it and start it again. Otherwise run it setup in a terminal on that machine, which starts It again and lets the next update start it again by itself. As it starts it brings the add-ons in the agent apps there up to date. An app that is already running goes on with the add-on it loaded until it is restarted, and its line here then says so.',
     ])
     // Where Claude Code has It's add-on there, that its conversations that were open go on with the add-on they loaded, and only
     // one whose page says it cannot hear it needs /reload-plugins: an open conversation was seen to go on getting clicks across an update
@@ -554,12 +554,12 @@ describe('what is said of an agent app on a machine', () => {
       { ...laptop, ...claude, latest: '0.1.1', upgrade: { at: 1, state: 'installed', version: '0.1.1' } },
     ])
     expect(said()[0]).toMatch(
-      /up to date\. A Claude Code chat that was already open there goes on with the add-on it loaded, which still takes clicks\. Type \/reload-plugins only in one whose page says it cannot hear it\.$/,
+      /up to date\. A Claude Code conversation that was already open there goes on with the add-on it loaded, which still takes clicks\. Type \/reload-plugins only in one whose page says it cannot hear it\.$/,
     )
     // And once the update the site asked for is over, it says that the new version runs, and the same of Claude Code, for a few hours
     await showing([{ ...desk, connectorVersion: '0.1.1', latest: '0.1.1', ...claude, upgrade: { at: Date.now(), state: 'done', version: '0.1.1' } }])
     expect(said()).toEqual([
-      'It 0.1.1 is running on the desk. A Claude Code chat that was already open there goes on with the add-on it loaded, which still takes clicks. Type /reload-plugins only in one whose page says it cannot hear it.',
+      'It 0.1.1 is running on the desk. A Claude Code conversation that was already open there goes on with the add-on it loaded, which still takes clicks. Type /reload-plugins only in one whose page says it cannot hear it.',
     ])
     await showing([{ ...desk, connectorVersion: '0.1.1', latest: '0.1.1', upgrade: { at: Date.now(), state: 'done', version: '0.1.1' } }])
     expect(said()).toEqual(['It 0.1.1 is running on the desk.'])
@@ -992,7 +992,7 @@ describe('the network as a switch', () => {
     await pick(1)
     await networkStands({ canTailnet: true, answered: { to: 'on', at: Date.now() + 1000, ok: false, why: 'cannot_listen', asked: ASKED } })
     expect(ways().map((w) => w.checked)).toEqual([true, false, false])
-    expect(said()).toContain('It could not listen on that machine’s network addresses, so the network is left off.')
+    expect(said()).toContain('It could not listen on the network addresses of the machine It runs on, so the network is left off.')
   })
 
   test('an answer is this asking’s only if it names it: one for an earlier asking, or for what another tab asked, is not taken for it', async () => {
@@ -1107,7 +1107,7 @@ describe('the network as a switch', () => {
     expect(turns()).toBe(true)
     // And the second is still known by its name when the service answers it
     await networkStands({ answered: { to: 'on', at: Date.now() + 1000, ok: false, why: 'cannot_listen', asked: ASKED } })
-    expect(said()).toContain('It could not listen on that machine’s network addresses, so the network is left off.')
+    expect(said()).toContain('It could not listen on the network addresses of the machine It runs on, so the network is left off.')
     expect(turns()).toBe(false)
   })
 

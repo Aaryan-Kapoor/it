@@ -433,7 +433,7 @@ type Grant = { until: number; asked?: ClockReading }
 function grantFor(convex: ConvexReactClient, key: string): Grant | { pending: Promise<{ until: number }>; asked: ClockReading } {
   const saved = memoryGrants.get(key)
   if (!saved && localStorage.getItem(key) === null && memoryGrants.size >= MAX)
-    throw new Error('Too many requests could not be saved. Keep this tab open and retry them before sending more.')
+    throw new Error('Too much done here could not be saved on this browser. Keep this tab open until it is sent, before you do more.')
   if (saved?.session === session) return { until: saved.until }
   // The backend gives one deadline to all it is asked for on one day. So one this tab was given
   // a short while ago is as good as another: with quick presses, asking for each was half of
@@ -458,7 +458,7 @@ function keepGrant(e: Entry, key: string, grant: Grant, mine: () => boolean): vo
   if (e.replayUntil !== undefined) return
   if (localStorage.getItem(key) === null) {
     if (!memoryGrants.has(key) && memoryGrants.size >= MAX)
-      throw new Error('Too many requests could not be saved. Keep this tab open and retry them before sending more.')
+      throw new Error('Too much done here could not be saved on this browser. Keep this tab open until it is sent, before you do more.')
     memoryGrants.set(key, { session, until })
   } else {
     try {
@@ -848,7 +848,7 @@ const cannotSend = () =>
 /** What an upload the door did not take comes to: 'again' where the grant has run out, and otherwise thrown as what the click is told. */
 async function refused(answered: Response): Promise<'again'> {
   if (answered.status === 401) return 'again'
-  if (answered.status === 429) throw new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again shortly.', retryAfterMs: 2000 })
+  if (answered.status === 429) throw new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again in a moment.', retryAfterMs: 2000 })
   if (answered.status === 507) {
     const keepFree = ((await answered.json().catch(() => ({}))) as { keepFree?: unknown }).keepFree
     throw new ConvexError({
@@ -1609,7 +1609,7 @@ async function sendNow(
       // With It there, the page has sent faster than It answers, and the connection is not to blame
       convex.connectionState().isWebSocketConnected
         ? TOO_MANY_WAITING
-        : 'Too many actions are still waiting to be sent from this browser. Check the connection.',
+        : 'Too many clicks are still waiting to be sent from this browser. Check the connection.',
     )
   let kept = false
   /** What its files come to, which wait in this tab's memory if this browser will not keep them. */

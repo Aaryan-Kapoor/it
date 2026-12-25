@@ -442,7 +442,7 @@ export function CallWindow({
         )}
         {/* Later keeps it, behind the others and in this browser alone; Put away ends it, and its agent hears of it */}
         {!answered && !away.away && (
-          <button type="button" className="cw-later" title="Show it after the others, in this browser. It still needs you" onClick={putOffNow}>
+          <button type="button" className="cw-later" title="Show it after the others, in this browser. The page still needs you" onClick={putOffNow}>
             Later
           </button>
         )}
@@ -540,7 +540,7 @@ function Others({ mine }: { mine: (c: OpenCall) => boolean }) {
   if (!others) return null
   const [n, ...words] = others.said.split(' ')
   return (
-    <button type="button" className="need-others" title={others.said} aria-label={others.said} onClick={() => navigate(hrefOf(others.first))}>
+    <button type="button" className="need-others" aria-label={others.said} onClick={() => navigate(hrefOf(others.first))}>
       <i aria-hidden="true" />
       <b>{n}</b>
       <span>{words.join(' ')}</span>

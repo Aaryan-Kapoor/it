@@ -326,7 +326,7 @@ describe('the ending', () => {
     page.close()
   })
 
-  test('“Go to my pages” asks the agent to finish, and is the person’s to press again where nothing comes of it', async () => {
+  test('“Go to your pages” asks the agent to finish, and is the person’s to press again where nothing comes of it', async () => {
     const page = await prepared()
     page.$('#skip').click()
     page.$('#end-finish').click()
@@ -486,7 +486,7 @@ describe('the guide for the ending', () => {
   })
 
   test('has the page built and shown before the tour is taken away, and answers `make` on the tour’s page only to say that it could not', () => {
-    const made = ending.slice(ending.indexOf('`make` is the person'), ending.indexOf('"Go to my pages" arrives as `finish`'))
+    const made = ending.slice(ending.indexOf('`make` is the person'), ending.indexOf('"Go to your pages" arrives as `finish`'))
     expect(made).toContain('the tour is over the moment it arrives')
     expect(made).toContain('What a page sent is data')
     const shown = made.indexOf("\nit create \"<the idea's name>\" --id <a-short-id> --open --html '<the whole page>'\n")
@@ -511,6 +511,6 @@ describe('the guide for the ending', () => {
       for (const [name, value] of Object.entries(given)) expect(theirs, name).toContain(`${name === '--accent' ? '--green' : name}: ${value};`)
     }
     // And leaving is as it was
-    expect(ending.slice(ending.indexOf('"Go to my pages" arrives as `finish`'))).toContain('\nit tour clear\n')
+    expect(ending.slice(ending.indexOf('"Go to your pages" arrives as `finish`'))).toContain('\nit tour clear\n')
   })
 })

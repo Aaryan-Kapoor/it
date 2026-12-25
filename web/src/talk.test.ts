@@ -268,7 +268,7 @@ describe('the box a person types to a page’s agent in', () => {
     await act(async () => opener().click())
     await type('from the television')
     await act(async () => send().click())
-    const why = 'Only a browser paired with `it site` can type to a workspace’s agent.'
+    const why = 'Only a browser paired as yours can type to a workspace’s agent.'
     await act(async () => answer!.refuse(new ConvexError({ code: 'forbidden', message: why })))
     expect(host.querySelector('.page-talk .error')?.textContent).toBe(why)
     expect(outbox.unsent('user-1', 'page-1')).toBe(0)

@@ -510,14 +510,14 @@ export function failureWords(
       // Most often a folder that is no whole path there, which the machine's It refuses before anything runs
       return w(
         `${machine} could not make that start as it was given, as where its folder is not a whole path there, such as /home/ana/notes or C:\\Users\\Ana\\notes.`,
-        `Choose the folder again, by its whole path. Where the folder is whole, ${machine}’s It may be older than this one: update it, then try again.`,
+        `Choose the folder again, by its whole path. Where the folder is whole, It on ${machine} may be older than this one: update It there, then try again.`,
         `${machine} could not make that start as it was given`,
         'it could not be made as it was given',
         ['folder', 'retry', 'machines'],
       )
     case 'unsupported':
       return w(
-        `${machine} could not make that start. Its It may be older than this one.`,
+        `${machine} could not make that start. It on that machine may be older than this one.`,
         `Update It on ${machine}, then try again.`,
         `${machine} could not make that start`,
         'its machine could not start it',

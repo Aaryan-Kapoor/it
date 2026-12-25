@@ -36,6 +36,7 @@ export const pushRefused = (why: string): string =>
   ({
     'Blocked in this browser’s settings': 'Notifications are blocked for It in this browser’s settings. Allow them there, then turn this on again.',
     'Not allowed': 'The browser was not allowed to show notifications. Allow them for It when it asks, or in its settings, then turn this on again.',
+    'Could not turn on notifications': 'Notifications could not be turned on. Try again in a moment.',
   })[why] ?? `${why}.`
 
 /**
@@ -74,7 +75,7 @@ export async function turnOnPush(convex: ConvexReactClient, off = localStorage.g
   const overtaken = () => generation !== started || attempt !== mine || keptFor() !== person || localStorage.getItem(PUSH_OFF) !== off
   const support = pushSupport()
   if (notSecure()) return 'Needs a secure address'
-  if (support === 'needs-install') return 'Add It to your Home Screen first'
+  if (support === 'needs-install') return 'Add this site to the Home Screen first'
   if (support === 'unsupported') return 'Not available in this browser'
   if (support === 'denied') return 'Blocked in this browser’s settings'
   if (person === null) return 'Signed out'

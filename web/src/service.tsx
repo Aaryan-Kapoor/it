@@ -9,15 +9,15 @@ export function ServiceNotice() {
   return (
     <p className="notice" data-tone="wait" role="status">
       <span>
-        It is using older backend functions. Some pages or controls may not work.
+        Part of It is still from an older version, so some pages or buttons may not work.
         {role === 'owner' ? (
           <>
             {' '}
-            Run <code>it status</code> on the machine It runs on for the reason. <code>it service logs</code> shows what the service met. After resolving the
-            reported problem, restart It to retry.
+            Run <code>it status</code> on the machine It runs on to see why, or <code>it service logs</code> to read its log. Once that is put right, start It
+            again.
           </>
         ) : (
-          ' Open It in your owner browser for recovery steps.'
+          ' Open It in a browser paired as yours to see what to do.'
         )}
       </span>
     </p>

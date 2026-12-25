@@ -436,7 +436,7 @@ async function makeRoom(ctx: MutationCtx, userId: Id<'users'>): Promise<void> {
     .first()
   if (!oldest) {
     log('quota.reached', { what: 'workspaces', who: userId, max: LIMITS.workspaces }, 'warn')
-    fail('limit', `You have ${LIMITS.workspaces} workspaces. Archive one to make room for another.`)
+    fail('limit', `It has ${LIMITS.workspaces} workspaces, the most it keeps, and none is archived. Archive one to make room for another.`)
   }
   await removeWorkspace(ctx, oldest)
   log('workspace.removed', { userId, workspaceId: oldest._id, why: 'room' })

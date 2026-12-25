@@ -100,7 +100,7 @@ function standing(h: Harness, wanted: boolean, online: boolean): { word: string;
   // Turned off here while it waited for an approval in the app: what is asked of the person is that no more, but that it goes
   if (!wanted && h.addon === 'needs_approval') return { word: online ? 'Disconnecting…' : 'Disconnects when online', tone: 'wait' }
   if (h.addon === 'needs_approval')
-    return { word: 'Needs your approval', tone: 'wait', detail: h.detail ?? 'It is waiting for your approval inside the agent app.' }
+    return { word: 'Needs your approval', tone: 'wait', detail: h.detail ?? 'It’s add-on is waiting for your approval inside the agent app.' }
   // In the app, and turned off there, perhaps on purpose: not connecting, and never turned on again but by the person
   if (wanted && h.addon === 'disabled')
     return {
@@ -130,7 +130,7 @@ function standing(h: Harness, wanted: boolean, online: boolean): { word: string;
   return {
     word: 'Installed, not verified',
     tone: 'wait',
-    detail: h.runtime?.detail ?? 'No loaded add-on has reported its delivery APIs yet. Open the app and its conversation.',
+    detail: h.runtime?.detail ?? 'The add-on has not been heard from yet. Open the app and its conversation.',
   }
 }
 
@@ -307,7 +307,7 @@ function AddMachine({ onClose, machines }: { onClose: () => void; machines: Mach
 
 /** What becomes of a Claude Code chat that was open across an update: nothing needs doing in it but where its page says so. */
 const CLAUDE_OPEN =
-  'A Claude Code chat that was already open there goes on with the add-on it loaded, which still takes clicks. Type /reload-plugins only in one whose page says it cannot hear it.'
+  'A Claude Code conversation that was already open there goes on with the add-on it loaded, which still takes clicks. Type /reload-plugins only in one whose page says it cannot hear it.'
 
 /**
  * A newer It is out, as this machine has learned: said under its name, with the button that has
@@ -337,7 +337,7 @@ function NewerOut({ m, host, online, act }: { m: Machine; host: string | null; o
         itself. As it starts it brings the add-ons in the agent apps there up to date.
         {claude
           ? ` ${CLAUDE_OPEN}`
-          : ' An app that is already running goes on with the add-on it loaded until it is restarted, and its line on this page then says so.'}
+          : ' An app that is already running goes on with the add-on it loaded until it is restarted, and its line here then says so.'}
       </p>
     )
   // An update the site asked for is over: said for a few hours, with what is left to do there
@@ -457,7 +457,7 @@ function TurnBackOn({ m, h, online, act }: { m: Machine; h: Harness; online: boo
  */
 export const pausedFor = (why: string, machine: string): string =>
   why === 'unchecked'
-    ? `${theirs(machine)} has not yet been able to ask It whether the two are of versions that work together. Until it has, nothing done on a page is handed to an agent there. It asks again every minute.`
+    ? `${theirs(machine)} has not yet been able to ask It whether the two are of versions that work together. Until it has, nothing done on a page is handed to an agent there. ${theirs(machine)} asks again every minute.`
     : `${theirs(machine)} and It are of versions that do not work together. Until It is updated on the one that is behind, nothing done on a page is handed to an agent there, and no conversation is reopened. Run \`it status\` on ${theirs(machine)} to see which to update.`
 
 function MachineCard({ m, now, host }: { m: Machine; now: number; host: string | null }) {
@@ -648,10 +648,7 @@ function AppRow({ m, h, online, act, refused }: { m: Machine; h: Harness; online
       )}
       {wakeable && (
         <div className="row-detail wake">
-          <label
-            className="switch-row wake-row"
-            title="Runs this agent on this machine, with nobody watching, when you use a page whose conversation is closed."
-          >
+          <label className="switch-row wake-row">
             <span className="switch-text">
               <span className="wake-name">Auto-wake</span>
               {/* Said where it can be read, and not only where a pointer rests, before it is turned on as well as after: it runs an agent with nobody there */}
