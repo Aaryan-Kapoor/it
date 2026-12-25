@@ -148,6 +148,7 @@ function DisplayItem({
   }, [name, forgetRefusal])
   const support = pushSupport()
   const push = useChosen(d.push)
+  const agents = useChosen(d.agents !== false)
   const lockedTo = useChosen(d.lockedTo?.id ?? '')
   // Its name heads it, as a machine's does: under Displays on its own, and in Settings under the group it is in there
   const Name = owner ? 'h2' : 'h3'
@@ -282,9 +283,9 @@ function DisplayItem({
               type="checkbox"
               role="switch"
               aria-label={`Open to agents, ${d.name}`}
-              aria-checked={d.agents}
-              checked={d.agents}
-              onChange={() => act(allowAgents({ displayId: d.id as Id<'displays'>, allowed: !d.agents }))}
+              aria-checked={agents.shown}
+              checked={agents.shown}
+              onChange={() => agents.choose(!agents.shown, act(allowAgents({ displayId: d.id as Id<'displays'>, allowed: !agents.shown })))}
             />
           </label>
         )}

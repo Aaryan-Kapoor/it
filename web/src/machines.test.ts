@@ -15,12 +15,15 @@ let machines: Record<string, unknown>[]
 const asked: { name: string; args: unknown }[] = []
 /** What the stand-in backend refuses everything with, where it does. */
 let refuses = ''
+/** Where a test has It answer only when it says so: what is asked waits here, each to be answered by itself. */
+let waiting: (() => void)[] | null = null
 /** Whether It is there. */
 let online = true
 vi.mock('convex/react', () => ({
   useConvex: () => ({ connectionState: () => ({ isWebSocketConnected: online }) }),
   useMutation: (fn: unknown) => async (args: unknown) => {
     asked.push({ name: getFunctionName(fn as never), args })
+    if (waiting) await new Promise<void>((answer) => waiting!.push(answer))
     if (refuses) throw new ConvexError({ code: 'invalid', message: refuses })
   },
   useQuery: (fn: unknown) => (getFunctionName(fn as never) === 'machines:list' ? machines : undefined),
@@ -81,6 +84,7 @@ beforeEach(() => {
   vi.spyOn(Date, 'now').mockReturnValue(NOW)
   asked.length = 0
   refuses = ''
+  waiting = null
   machines = [machine()]
 })
 afterEach(() => {
@@ -341,6 +345,73 @@ describe('how a reopened conversation runs, chosen beside an app’s Auto-wake',
     await shown()
     expect(pick('Codex')).toBeNull()
     expect(pick('Claude Code')).toBeNull()
+  })
+})
+
+describe('a switch or a choice of an app, from when it is pressed', () => {
+  const ready = (over: Record<string, unknown> = {}) =>
+    machine({
+      harnesses: [{ id: 'codex', version: '0.167.2', addon: 'connected' }],
+      wanted: ['codex'],
+      wakes: [{ harness: 'codex', since: NOW }],
+      modes: ['codex'],
+      ...over,
+    })
+  const switches = () => [...row('Codex').querySelectorAll<HTMLInputElement>('input[role="switch"]')]
+  const press = (at: number) => act(async () => switches()[at]!.click())
+  const again = async () => {
+    const { Machines } = await import('./machines')
+    await act(async () => root.render(createElement(Machines)))
+  }
+
+  test.each([
+    ['an app', 0, 'machines:toggle'],
+    ['Auto-wake', 1, 'machines:wake'],
+  ])('%s: what was pressed is shown until It has answered, and pressed again it is taken back', async (_, at, name) => {
+    waiting = []
+    machines = [ready()]
+    await shown()
+    await press(at)
+    expect([switches()[at]!.checked, switches()[at]!.getAttribute('aria-checked')]).toEqual([false, 'false'])
+    await press(at)
+    expect(switches()[at]!.checked).toBe(true)
+    expect(asked.map((a) => [a.name, (a.args as { on: boolean }).on])).toEqual([
+      [name, false],
+      [name, true],
+    ])
+    // The first answered, the second is still what is shown
+    await act(async () => waiting![0]!())
+    expect(switches()[at]!.checked).toBe(true)
+    await act(async () => waiting![1]!())
+    expect(switches()[at]!.checked).toBe(true)
+  })
+
+  test('what It refuses goes back to how it stands, with why', async () => {
+    waiting = []
+    machines = [ready()]
+    await shown()
+    await press(0)
+    refuses = 'It could not do that.'
+    await act(async () => waiting![0]!())
+    expect(switches()[0]!.checked).toBe(true)
+    expect(row('Codex').querySelector('[role="alert"]')!.textContent).toBe('It could not do that.')
+  })
+
+  test('how an app is reopened is shown as chosen, with what that mode does, until It has answered', async () => {
+    waiting = []
+    machines = [ready()]
+    await shown()
+    const pick = () => row('Codex').querySelector<HTMLSelectElement>('.wake-modes select')!
+    const line = () => row('Codex').querySelector('.wake-mode-say')!.textContent
+    await act(async () => {
+      pick().value = 'read-only'
+      pick().dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect([pick().value, line()]).toEqual(['read-only', 'Reads and answers on the page; only commands you have allowed can change anything.'])
+    machines = [ready({ wakeModes: [{ harness: 'codex', mode: 'read-only' }] })]
+    await act(async () => waiting![0]!())
+    await again()
+    expect(pick().value).toBe('read-only')
   })
 })
 
