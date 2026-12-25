@@ -5,6 +5,7 @@
 // start's one id goes with every step, so that each may be done again after a lost connection or
 // a second press, and goes on from where it stopped.
 import type { ConvexReactClient } from 'convex/react'
+import { askTwice } from './backend'
 import { api, type Id, refusal } from './lib'
 import { type Carried, carried, settled, thisSession, upload } from './outbox'
 
@@ -55,7 +56,8 @@ export async function startWith(
   if (!files.length) {
     // Asked while It cannot be reached, it waits for the connection, and the composer says so
     if (!convex.connectionState().isWebSocketConnected) hear({ sent: 0, waiting: true })
-    return convex.mutation(api.workspaces.start, { ...ask, ...expected })
+    // Under the one id it is the same start, so it is asked once more where the first asking met trouble, as with something the machine said in that moment
+    return askTwice(convex, (calls) => calls.mutation(api.workspaces.start, { ...ask, ...expected }), still)
   }
   if (!described.has(ask.clientId)) described.set(ask.clientId, carried([...files]))
   const what = await described.get(ask.clientId)!

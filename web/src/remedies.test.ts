@@ -14,14 +14,15 @@ const MIN = 60_000
 const asked: { name: string; args: Record<string, unknown> }[] = []
 let data: Record<string, unknown> = {}
 let answers: Record<string, unknown> = {}
+const mutation = async (fn: unknown, args: Record<string, unknown>) => {
+  const name = getFunctionName(fn as never)
+  asked.push({ name, args })
+  const a = answers[name]
+  return typeof a === 'function' ? (a as (x: unknown) => unknown)(args) : a
+}
 vi.mock('convex/react', () => ({
-  useConvex: () => ({ query: async (fn: unknown) => data[getFunctionName(fn as never)] ?? {} }),
-  useMutation: (fn: unknown) => async (args: Record<string, unknown>) => {
-    const name = getFunctionName(fn as never)
-    asked.push({ name, args })
-    const a = answers[name]
-    return typeof a === 'function' ? (a as (x: unknown) => unknown)(args) : a
-  },
+  useConvex: () => ({ query: async (fn: unknown) => data[getFunctionName(fn as never)] ?? {}, mutation }),
+  useMutation: (fn: unknown) => (args: Record<string, unknown>) => mutation(fn, args),
   useQuery: (fn: unknown, args: unknown) => (args === 'skip' ? undefined : data[getFunctionName(fn as never)]),
 }))
 const went: { to: string; state: unknown }[] = []
@@ -183,15 +184,23 @@ describe('a failed start, as its workspace offers to put it right', () => {
     })
     expect(starts()).toHaveLength(1)
     expect(button('Try again').disabled).toBe(true)
-    // The answer is lost on the way: pressed again, it is the same start
-    await act(async () => answer.no(new Error('The connection was lost.')))
+    // The answer is lost on the way: it is asked for once more by itself, and then pressed again, and is the same start
+    vi.useFakeTimers()
+    try {
+      await act(async () => answer.no(new Error('The connection was lost.')))
+      await act(async () => void (await vi.advanceTimersByTimeAsync(2100)))
+      expect([starts().length, button('Try again').disabled]).toEqual([2, true])
+      await act(async () => answer.no(new Error('The connection was lost.')))
+    } finally {
+      vi.useRealTimers()
+    }
     await act(async () => button('Try again').click())
-    expect(starts()).toHaveLength(2)
-    expect(starts()[1]!.args.clientId).toBe(starts()[0]!.args.clientId)
+    expect(new Set(starts().map((s) => s.args.clientId)).size).toBe(1)
+    expect(starts()).toHaveLength(3)
     // Refused for good: what is pressed next is another start
     await act(async () => answer.no(new ConvexError({ code: 'invalid', message: 'No.' })))
     await act(async () => button('Try again').click())
-    expect(starts()[2]!.args.clientId).not.toBe(starts()[0]!.args.clientId)
+    expect(starts()[3]!.args.clientId).not.toBe(starts()[0]!.args.clientId)
     await act(async () => answer.ok({ key: 'wagainaaaaaaaaaaaaaa' }))
     expect(went.map((w) => w.to)).toEqual(['/w/wagainaaaaaaaaaaaaaa'])
   })

@@ -391,6 +391,12 @@ describe('starting an agent', () => {
     // The folder is the first the machine offers from now on
     const [laptop] = (await f.owner.query(api.machines.list, {})).filter((m) => m.name === 'laptop')
     expect(laptop!.folders[0]).toMatchObject({ path: '/home/ana/projects/garden', name: 'garden' })
+    // Another start in it leaves the machine's record alone, which every report of the machine writes too
+    const record = () => f.t.run((ctx) => ctx.db.get(f.ids.laptop))
+    const before = await record()
+    vi.advanceTimersByTime(5000)
+    await f.start()
+    expect(await record()).toEqual(before)
   })
 
   test('a workspace’s own record is no page: no list shows it, and nothing that finds a page finds it', async () => {

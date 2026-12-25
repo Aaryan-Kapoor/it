@@ -1451,23 +1451,39 @@ describe('a start', () => {
     expect(control('show')!.textContent).toBe('TV')
   })
 
-  test('pressed again after a lost answer is the same start, and one changed meanwhile is another', async () => {
+  test('that meets trouble is asked for once more by itself, pressed again after that is the same start, and one changed meanwhile is another', async () => {
+    let troubles = 3
     answer = async () => {
-      throw new Error('The connection was lost.')
+      if (troubles-- > 0) throw new Error('The connection was lost.')
+      return { key: 'wabcdefghijklmnop' }
     }
     await shown()
     await open()
     await type('Make me a dashboard')
-    await key(area(), 'Enter')
-    await settle()
-    await key(area(), 'Enter')
-    await settle()
-    expect(starts()).toHaveLength(2)
-    expect(starts()[1]!.args.clientId).toBe(starts()[0]!.args.clientId)
+    const ids = () => starts().map((s) => s.args.clientId)
+    /** Enter, and the second or two that the site leaves before it asks again. */
+    const enter = async () => {
+      vi.useFakeTimers()
+      try {
+        await key(area(), 'Enter')
+        await act(async () => void (await vi.advanceTimersByTimeAsync(2100)))
+      } finally {
+        vi.useRealTimers()
+      }
+    }
+    await enter()
+    expect([ids().length, new Set(ids()).size]).toEqual([2, 1])
+    expect(host.querySelector('.cp-said')!.textContent).toBe('That did not start. Try again in a moment.')
+    // The third asking meets it too, and the fourth, which nobody pressed for, makes the start
+    await enter()
+    expect([ids().length, new Set(ids()).size, started.length]).toEqual([4, 1, 1])
+    troubles = 2
+    await open()
+    await type('Make me a dashboard')
+    await enter()
     await type('Make me a dashboard of Q4')
-    await key(area(), 'Enter')
-    await settle()
-    expect(starts()[2]!.args.clientId).not.toBe(starts()[0]!.args.clientId)
+    await enter()
+    expect([ids().length, ids()[5] === ids()[4], new Set(ids()).size]).toEqual([7, true, 3])
   })
 
   test('two presses before the first is answered send one start', async () => {

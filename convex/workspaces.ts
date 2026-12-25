@@ -513,8 +513,10 @@ async function begin(ctx: MutationCtx, ws: Doc<'workspaces'>, page: Doc<'artifac
   const now = Date.now()
   await ctx.db.patch(ws._id, { start: actionId, held: undefined, updatedAt: now })
   await addMessage(ctx, ws, 'person', prompt, actionId, undefined, files?.files)
+  // Written only where another folder heads the list: every report of the machine's writes the same
+  // record, and starts and reports that write it in one moment are in each other's way
   const machine = await ctx.db.get(ws.machineId)
-  if (machine)
+  if (machine && machine.folders?.[0]?.path !== ws.folder)
     await ctx.db.patch(machine._id, {
       folders: [{ path: ws.folder, name: nameOfFolder(ws.folder), at: now }, ...(machine.folders ?? []).filter((f) => f.path !== ws.folder)].slice(
         0,

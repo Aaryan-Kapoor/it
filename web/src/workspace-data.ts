@@ -7,6 +7,7 @@ import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { appChoiceName, appName } from './appmark'
 import { draftOf, type FileSaid, giveBack } from './attach'
+import { askTwice } from './backend'
 import { api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, useBackendTakes, useNow } from './lib'
 import { orWaits, say } from './notifications'
 import { dismissMessage, messageWorkspace, outboxChanges, pendingMessages, sendingProgress, thisSession, watchOutbox, workspaceOutbox } from './outbox'
@@ -243,7 +244,6 @@ export function useRemedies(
   const convex = useConvex()
   const takesPrompt = useBackendTakes(TAKES.startPrompt)
   const asked = useQuery(api.workspaces.prompt, owner && takesPrompt ? { key: w.key } : 'skip') as { prompt: string | null; files: FileSaid[] } | undefined
-  const start = useMutation(api.workspaces.start)
   const archive = useMutation(api.workspaces.archive)
   const [busy, setBusy] = useState(false)
   /** Whether a start again asked here is on its way to It, which has not answered. */
@@ -299,7 +299,8 @@ export function useRemedies(
         againIds.set(named, id)
         let key: string
         try {
-          key = await startAgain((args) => start(args), w, asked, w.harness, w.via, id)
+          // Under its one id it is the same start, so that it is asked once more where the first asking met trouble
+          key = await startAgain((args) => askTwice(convex, (calls) => calls.mutation(api.workspaces.start, args)), w, asked, w.harness, w.via, id)
         } catch (err) {
           if (forGood(err)) againIds.delete(named)
           throw err

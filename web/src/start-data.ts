@@ -155,7 +155,8 @@ export function startRefusal(
   if (said.code === 'rate_limited') return 'Starts came too fast. Try again in a moment.'
   if (said.code === 'forbidden') return 'Only a browser paired as yours can start an agent.'
   if (said.code === 'not_found') return `${machine} is not one of your machines any more. Choose another.`
-  return said.message || 'That did not start. Try again in a moment.'
+  // Trouble of the backend's own, which says nothing of the start: none was made
+  return (said.code !== 'error' && said.message) || 'That did not start. Try again in a moment.'
 }
 
 // ---------- another way to start what failed ----------
