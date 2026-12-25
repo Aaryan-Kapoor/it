@@ -51,22 +51,17 @@ env:
 
 jobs:
   codex:
-    name: Codex ${{ matrix.which }} on ${{ matrix.os }}
+    name: Codex on ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 35 || 20 }}
     strategy:
       fail-fast: false
       matrix:
-        which: [oldest, newest]
-        # Linux and macOS here, and Windows below.
-        os: [ubuntu-latest, macos-latest]
         # On Windows Codex's terminal runs in a pseudo console of Windows's own, through pywinpty.
         # The newest Codex alone: GitHub's Windows runners run as an administrator, and Codex
         # 0.160.0 refuses to start its background server there ("start the Windows daemon from a
         # non-elevated terminal"). It passed on a Windows laptop, run as a person runs it.
-        include:
-          - os: windows-latest
-            which: newest
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -104,82 +99,118 @@ jobs:
         run: for n in 1 2 3; do npx playwright install --with-deps chromium && exit 0; sleep 20; done; exit 1
       # The oldest is read from the source, where setup takes it from, and the
       # newest from what npm publishes as Codex's latest
-      - name: Fetch the ${{ matrix.which }} Codex
-        run: |
-          if [ "${{ matrix.which }}" = oldest ]; then
-            version=$(sed -n "s/^export const CODEX_MIN_VERSION = '\([0-9.]*\)'.*/\1/p" packages/protocol/src/index.ts)
-          else
-            version=$(npm view @openai/codex dist-tags.latest)
-          fi
-          if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
-            echo "No Codex version could be read for ${{ matrix.which }}: '$version'"
-            exit 1
-          fi
-          # Codex's npm package fetches its program for this system as an
-          # optional package, which npm skips without failing where it cannot
-          # have it. In the minutes after a release that package can be listed
-          # and not yet be served, so the install is tried again until the
-          # program runs and says this version, for up to five minutes.
-          folder="$RUNNER_TEMP/codex-$version"
-          asked="$RUNNER_TEMP/codex-version-home"
-          mkdir -p "$asked"
-          for n in 1 2 3 4 5 6; do
-            rm -rf "$folder"
-            npm install --prefix "$folder" --prefer-online --no-save --no-audit --no-fund "@openai/codex@$version"
-            said=$(HOME="$asked" CODEX_HOME="$asked" "$folder/node_modules/.bin/codex" --version 2>/dev/null || true)
-            case "$said" in *" $version"*) break ;; esac
-            said=""
-            [ "$n" = 6 ] || { echo "Codex $version does not run here yet; trying again in a minute"; sleep 60; }
-          done
-          if [ -z "$said" ]; then
-            echo "Codex $version was installed from npm and does not run on this system: its program for this system was not there."
-            exit 1
-          fi
-          echo "CODEX_VERSION=$version" >> "$GITHUB_ENV"
-          echo "IT_E2E_CODEX=$folder/node_modules/.bin/codex" >> "$GITHUB_ENV"
-          echo "Codex $version"
-      - name: The add-on, approved, and a click back in the conversation
-        env:
-          IT_PORT: '5700'
-          IT_E2E_CODEX_LOGS: ${{ runner.temp }}/codex-logs
-        run: node e2e/apps/codex.mjs "$IT_E2E_CODEX" --version "$CODEX_VERSION"
-      # The same again for a person whose account's folder has a space in its name, as a Windows
-      # account named "Ana Lee" has: the run's home and It's folder are in C:\Users\Ana Lee. Codex
+      - parallel:
+          - name: Fetch the oldest Codex
+            id: oldest
+            if: runner.os != 'Windows'
+            env:
+              WHICH: oldest
+            run: &fetch |
+              if [ "$WHICH" = oldest ]; then
+                version=$(sed -n "s/^export const CODEX_MIN_VERSION = '\([0-9.]*\)'.*/\1/p" packages/protocol/src/index.ts)
+              else
+                version=$(npm view @openai/codex dist-tags.latest)
+              fi
+              if ! printf '%s' "$version" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+                echo "No Codex version could be read for $WHICH: '$version'"
+                exit 1
+              fi
+              # Codex's npm package fetches its program for this system as an
+              # optional package, which npm skips without failing where it cannot
+              # have it. In the minutes after a release that package can be listed
+              # and not yet be served, so the install is tried again until the
+              # program runs and says this version, for up to five minutes.
+              folder="$RUNNER_TEMP/codex-$WHICH"
+              asked="$RUNNER_TEMP/codex-version-home-$WHICH"
+              mkdir -p "$asked"
+              for n in 1 2 3 4 5 6; do
+                rm -rf "$folder"
+                npm install --prefix "$folder" --prefer-online --no-save --no-audit --no-fund "@openai/codex@$version"
+                said=$(HOME="$asked" CODEX_HOME="$asked" "$folder/node_modules/.bin/codex" --version 2>/dev/null || true)
+                case "$said" in *" $version"*) break ;; esac
+                said=""
+                [ "$n" = 6 ] || { echo "Codex $version does not run here yet; trying again in a minute"; sleep 60; }
+              done
+              if [ -z "$said" ]; then
+                echo "Codex $version was installed from npm and does not run on this system: its program for this system was not there."
+                exit 1
+              fi
+              echo "version=$version" >> "$GITHUB_OUTPUT"
+              echo "program=$folder/node_modules/.bin/codex" >> "$GITHUB_OUTPUT"
+              echo "Codex $version"
+          - name: Fetch the newest Codex
+            id: newest
+            env:
+              WHICH: newest
+            run: *fetch
+      # One of the runs below is for a person whose account's folder has a space in its name, as a
+      # Windows account named "Ana Lee" has: its home and It's folder are in C:\Users\Ana Lee. Codex
       # runs a hook in PowerShell, which does not run a program whose path is in quotes, so It
       # names its launcher there by the folder's short name, which Windows gives a new folder on
       # a drive that has short names on, as the system's drive of a person's computer has. A
       # runner may have them off, and they are turned on here first.
-      - name: The same, for an account whose folder has a space in its name
-        if: ${{ !cancelled() && runner.os == 'Windows' && env.IT_E2E_CODEX != '' }}
-        env:
-          IT_PORT: '5700'
-          IT_E2E_ROOT: C:\Users\Ana Lee
-          IT_E2E_CODEX_LOGS: ${{ runner.temp }}/codex-logs-space
+      - name: Turn on the short names of folders
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
         run: |
           fsutil 8dot3name query C: || true
           fsutil 8dot3name set C: 0
-          node e2e/apps/codex.mjs "$IT_E2E_CODEX" --version "$CODEX_VERSION"
+      # Side by side on one runner, since a run mostly waits: each has a home, an It and ports of
+      # its own, and one that fails stops no other
+      - parallel:
+          - name: The add-on, approved, and a click back in the conversation, with the oldest Codex
+            if: ${{ !cancelled() && steps.oldest.outputs.program != '' }}
+            env:
+              IT_PORT: '5700'
+              IT_E2E_CODEX_LOGS: ${{ runner.temp }}/codex-logs/oldest
+              IT_E2E_CODEX: ${{ steps.oldest.outputs.program }}
+              CODEX_VERSION: ${{ steps.oldest.outputs.version }}
+            run: node e2e/apps/codex.mjs "$IT_E2E_CODEX" --version "$CODEX_VERSION"
+          - name: The add-on, approved, and a click back in the conversation, with the newest Codex
+            if: ${{ !cancelled() && steps.newest.outputs.program != '' }}
+            env:
+              IT_PORT: '5800'
+              IT_E2E_CODEX_LOGS: ${{ runner.temp }}/codex-logs/newest
+              IT_E2E_CODEX: ${{ steps.newest.outputs.program }}
+              CODEX_VERSION: ${{ steps.newest.outputs.version }}
+            run: node e2e/apps/codex.mjs "$IT_E2E_CODEX" --version "$CODEX_VERSION"
+          - name: The same, for an account whose folder has a space in its name
+            if: ${{ !cancelled() && runner.os == 'Windows' && steps.newest.outputs.program != '' }}
+            env:
+              IT_PORT: '5900'
+              IT_E2E_ROOT: C:\Users\Ana Lee
+              IT_E2E_CODEX_LOGS: ${{ runner.temp }}/codex-logs/space
+              IT_E2E_CODEX: ${{ steps.newest.outputs.program }}
+              CODEX_VERSION: ${{ steps.newest.outputs.version }}
+            run: node e2e/apps/codex.mjs "$IT_E2E_CODEX" --version "$CODEX_VERSION"
       # Each of these tests is skipped where no Codex is found, so the run
-      # fails here if any of them was
-      - name: Codex's flags, and what codex execpolicy makes of It's rules
-        # Not yet tried on Windows
-        if: ${{ !cancelled() && env.IT_E2E_CODEX != '' && runner.os != 'Windows' }}
-        run: |
-          export PATH="$(dirname "$IT_E2E_CODEX"):$PATH"
-          npx vitest run packages/cli/codex-rules.test.ts e2e/apps/codex/flags.test.mjs --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/codex-tests.json"
-          node -e '
-            const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))
-            console.log(`${r.numPassedTests} passed, ${r.numFailedTests} failed, ${r.numPendingTests + r.numTodoTests} skipped`)
-            if (r.numPendingTests + r.numTodoTests > 0) { console.log("A test that asks the real Codex was skipped"); process.exit(1) }
-          ' "$RUNNER_TEMP/codex-tests.json"
-      - name: Keep what the run wrote down
+      # fails here if any of them was. Not yet tried on Windows
+      - parallel:
+          - name: The oldest Codex's flags, and what codex execpolicy makes of It's rules
+            if: ${{ !cancelled() && runner.os != 'Windows' && steps.oldest.outputs.program != '' }}
+            env:
+              WHICH: oldest
+              IT_E2E_CODEX: ${{ steps.oldest.outputs.program }}
+            run: &flags |
+              export PATH="$(dirname "$IT_E2E_CODEX"):$PATH"
+              npx vitest run packages/cli/codex-rules.test.ts e2e/apps/codex/flags.test.mjs --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/codex-tests-$WHICH.json"
+              node -e '
+                const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))
+                console.log(`${r.numPassedTests} passed, ${r.numFailedTests} failed, ${r.numPendingTests + r.numTodoTests} skipped`)
+                if (r.numPendingTests + r.numTodoTests > 0) { console.log("A test that asks the real Codex was skipped"); process.exit(1) }
+              ' "$RUNNER_TEMP/codex-tests-$WHICH.json"
+          - name: The newest Codex's flags, and what codex execpolicy makes of It's rules
+            if: ${{ !cancelled() && runner.os != 'Windows' && steps.newest.outputs.program != '' }}
+            env:
+              WHICH: newest
+              IT_E2E_CODEX: ${{ steps.newest.outputs.program }}
+            run: *flags
+      - name: Keep what the runs wrote down
         if: ${{ failure() }}
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:
-          name: codex-${{ matrix.which }}-${{ matrix.os }}-logs
+          name: codex-${{ matrix.os }}-logs
           path: |
             ${{ runner.temp }}/codex-logs
-            ${{ runner.temp }}/codex-logs-space
-            ${{ runner.temp }}/codex-tests.json
+            ${{ runner.temp }}/codex-tests-*.json
           retention-days: 7
           if-no-files-found: ignore

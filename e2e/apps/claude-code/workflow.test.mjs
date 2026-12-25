@@ -29,7 +29,9 @@ describe('the workflow that runs the real Claude Code', () => {
   test('runs on pull requests, on pushes to master, every night and by hand, and blocks nothing by its own leave', () => {
     expect(workflow).toMatch(/^on:\n {2}pull_request:\n {2}push:\n {4}branches: \[master\]\n {2}schedule:\n {4}- cron: '[^']+'\n {2}workflow_dispatch:\n/m)
     expect(workflow).not.toMatch(/continue-on-error/)
-    expect(workflow).toMatch(/which: \[oldest, newest\]/)
+    // Both versions, side by side on each system, by the same commands and each on ports of its own
+    expect(workflow).toMatch(/WHICH: oldest\n\s+IT_PORT: 5700\n\s+run: &claude-code \|/)
+    expect(workflow).toMatch(/WHICH: newest\n\s+IT_PORT: 5800\n\s+run: \*claude-code\n/)
   })
 
   // The line is run by the shell a runner runs it with, against the source as it is

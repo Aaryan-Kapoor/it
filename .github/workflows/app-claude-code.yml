@@ -52,20 +52,14 @@ env:
 
 jobs:
   claude-code:
-    name: Claude Code, ${{ matrix.which }} (${{ matrix.os }})
+    name: Claude Code (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 45 || 15 }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
-        which: [oldest, newest]
         # On Windows too, where the add-on and the agent app run as participants run them
-        include:
-          - os: windows-latest
-            which: oldest
-          - os: windows-latest
-            which: newest
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -99,20 +93,30 @@ jobs:
         # Fetching a browser fails on a runner now and then, before anything of It has run: it is tried three times
         run: for n in 1 2 3; do npx playwright install --with-deps chromium && exit 0; sleep 20; done; exit 1
       # As a person installs it, from the official package, into a folder of the job's own
-      - name: Install Claude Code from its official package
-        env:
-          WHICH: ${{ matrix.which }}
-        run: |
-          set -euo pipefail
-          if [ "$WHICH" = oldest ]; then
-            version="$(sed -n "s/.*'claude-code': { label: 'Claude Code', bin: 'claude', min: '\([0-9.]*\)'.*/\1/p" packages/cli/src/setup.ts)"
-          else
-            version="$(npm view @anthropic-ai/claude-code version)"
-          fi
-          [ -n "$version" ] || { echo "::error::no version of Claude Code was found to install for \"$WHICH\""; exit 1; }
-          npm install --global --prefix "$RUNNER_TEMP/claude-code" --no-audit --no-fund "@anthropic-ai/claude-code@$version"
-          # On Windows npm puts the command in the folder itself, and the program is the package's own claude.exe
-          if [ "$RUNNER_OS" = Windows ]; then "$RUNNER_TEMP/claude-code/node_modules/@anthropic-ai/claude-code/bin/claude.exe" --version; else "$RUNNER_TEMP/claude-code/bin/claude" --version; fi
-      - name: It's add-on in the real Claude Code, and a click that comes back as a turn
-        timeout-minutes: ${{ runner.os == 'Windows' && 25 || 10 }}
-        run: node e2e/apps/claude-code.mjs "$RUNNER_TEMP/claude-code"
+      #
+      # Both versions on one runner, side by side, since a run mostly waits: each has a home, an It and
+      # ports of its own, and one that fails stops no other
+      - parallel:
+          - name: It's add-on in the oldest real Claude Code, and a click that comes back as a turn
+            timeout-minutes: ${{ runner.os == 'Windows' && 25 || 10 }}
+            env:
+              WHICH: oldest
+              IT_PORT: 5700
+            run: &claude-code |
+              set -euo pipefail
+              if [ "$WHICH" = oldest ]; then
+                version="$(sed -n "s/.*'claude-code': { label: 'Claude Code', bin: 'claude', min: '\([0-9.]*\)'.*/\1/p" packages/cli/src/setup.ts)"
+              else
+                version="$(npm view @anthropic-ai/claude-code version)"
+              fi
+              [ -n "$version" ] || { echo "::error::no version of Claude Code was found to install for \"$WHICH\""; exit 1; }
+              npm install --global --prefix "$RUNNER_TEMP/claude-code-$WHICH" --no-audit --no-fund "@anthropic-ai/claude-code@$version"
+              # On Windows npm puts the command in the folder itself, and the program is the package's own claude.exe
+              if [ "$RUNNER_OS" = Windows ]; then "$RUNNER_TEMP/claude-code-$WHICH/node_modules/@anthropic-ai/claude-code/bin/claude.exe" --version; else "$RUNNER_TEMP/claude-code-$WHICH/bin/claude" --version; fi
+              node e2e/apps/claude-code.mjs "$RUNNER_TEMP/claude-code-$WHICH"
+          - name: It's add-on in the newest real Claude Code, and a click that comes back as a turn
+            timeout-minutes: ${{ runner.os == 'Windows' && 25 || 10 }}
+            env:
+              WHICH: newest
+              IT_PORT: 5800
+            run: *claude-code

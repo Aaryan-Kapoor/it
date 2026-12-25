@@ -48,26 +48,14 @@ env:
 
 jobs:
   opencode:
-    name: OpenCode (${{ matrix.which }})
-    runs-on: ${{ matrix.os || 'ubuntu-latest' }}
+    name: OpenCode (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
     timeout-minutes: ${{ matrix.os == 'windows-latest' && 30 || 15 }}
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - which: oldest It accepts
-            package: oldest
-          - which: newest 1.x
-            package: opencode-ai@1
-          - which: newest published
-            package: '@opencode/cli@latest'
-          # On Windows too, where OpenCode runs its shell tool in Windows PowerShell
-          - which: oldest It accepts, on Windows
-            package: oldest
-            os: windows-latest
-          - which: newest published, on Windows
-            package: '@opencode/cli@latest'
-            os: windows-latest
+        # On Windows too, where OpenCode runs its shell tool in Windows PowerShell
+        os: [ubuntu-latest, windows-latest]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -101,8 +89,23 @@ jobs:
         run: for n in 1 2 3; do npx playwright install --with-deps chromium && exit 0; sleep 20; done; exit 1
       # OpenCode is installed from npm into the run's own folder, beside a home folder, XDG
       # folders and an It that are the run's own, and all of it is removed at the end
-      - name: OpenCode loads It's add-on, and a click comes back as a turn
-        env:
-          PACKAGE: ${{ matrix.package }}
-          IT_OC_ROOT: ${{ runner.temp }}
-        run: node e2e/apps/opencode.mjs --package "$PACKAGE"
+      #
+      # Every version on one runner, side by side, since a run mostly waits: each has a home, an It and
+      # ports of its own, and one that fails stops no other
+      - parallel:
+          - name: The oldest OpenCode It accepts loads It's add-on, and a click comes back as a turn
+            env:
+              IT_OC_ROOT: ${{ runner.temp }}
+              IT_PORT: 5900
+            run: node e2e/apps/opencode.mjs --package oldest
+          - name: The newest OpenCode 1.x loads It's add-on, and a click comes back as a turn
+            if: runner.os != 'Windows'
+            env:
+              IT_OC_ROOT: ${{ runner.temp }}
+              IT_PORT: 6100
+            run: node e2e/apps/opencode.mjs --package opencode-ai@1
+          - name: The newest OpenCode published loads It's add-on, and a click comes back as a turn
+            env:
+              IT_OC_ROOT: ${{ runner.temp }}
+              IT_PORT: 6200
+            run: node e2e/apps/opencode.mjs --package '@opencode/cli@latest'

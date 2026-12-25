@@ -266,7 +266,7 @@ try {
       // A reopened turn does what the owner's did not get to do: it writes a file in its project's
       // folder with Claude Code's own Write tool, runs an ordinary command there, and then changes the page
       const reply = writes(path.join(folders.work, `woken-${n}.txt`), `written by reopened turn ${n}\n`, `toolu_wake_write_${n}`)
-      return n === slowTurn ? { ...reply, after: patience(8000) } : reply
+      return n === slowTurn ? { ...reply, after: 8000 } : reply
     }
     if (result && String(result.tool_use_id).startsWith('toolu_wake_')) {
       const [, , step, n] = result.tool_use_id.split('_')
