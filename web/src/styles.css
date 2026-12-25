@@ -3432,6 +3432,8 @@ iframe.page-frame.is-loaded {
   font-size: 20px;
   color: var(--fg);
   line-height: 1.25;
+  /* The name asked about is whole, though it has no space to break at */
+  overflow-wrap: anywhere;
   letter-spacing: -0.022em;
   margin: 0 40px 8px 0;
 }

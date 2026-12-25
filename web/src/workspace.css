@@ -1259,6 +1259,8 @@
 }
 .ws-scr b {
   display: block;
+  /* A name with no space in it breaks where it must, as on Displays */
+  overflow-wrap: anywhere;
   font-size: 13px;
   font-weight: 550;
 }
