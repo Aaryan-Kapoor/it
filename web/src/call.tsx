@@ -31,6 +31,7 @@ import {
 import { type ConvexReactClient, useConvex, useMutation } from 'convex/react'
 import { type CSSProperties, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
+import { Aloud } from './aloud'
 import { actedIn, attendance, frameSays } from './attended'
 import { askTwice } from './backend'
 import { ago, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow } from './lib'
@@ -612,7 +613,20 @@ function PutAwayButton({ onPress, still }: { onPress: () => unknown; still: bool
  * agent wrote it, or nothing where the call is its sentence alone. `shows` is false where this
  * browser is not shown the small page, as a screen is not shown a workspace's own call.
  */
-export function CallCard({ call, shows = true, most, className }: { call: Call; shows?: boolean; most?: number; className?: string }) {
+export function CallCard({
+  call,
+  shows = true,
+  most,
+  className,
+  barSays = false,
+}: {
+  call: Call
+  shows?: boolean
+  most?: number
+  className?: string
+  /** Whether it is under the bar of its page, which says aloud that the answer went as it does of anything done there: the card does not say it as well. */
+  barSays?: boolean
+}) {
   const now = useNow(30_000)
   const [answered, setAnswered] = useState(false)
   // Put away from here: it goes once It says the call is over, and says so until then
@@ -622,6 +636,16 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
   /** How tall its small page last said it is, which changes the card's size as it is drawn. */
   const [tall, setTall] = useState(0)
   const box = useRef<HTMLElement>(null)
+  // As the card goes, with the keyboard in it or in its small page, the keyboard goes to what the card was drawn in, and not to nothing
+  useLayoutEffect(() => {
+    const el = box.current
+    return () => {
+      const holder = el?.contains(document.activeElement) ? el.parentElement?.closest<HTMLElement>('section, main') : null
+      if (!holder) return
+      holder.tabIndex = -1
+      holder.focus({ preventScroll: true })
+    }
+  }, [])
   // Another call in this one's place is a new one, not yet answered
   // biome-ignore lint/correctness/useExhaustiveDependencies: the call's id is what it is reset for
   useEffect(() => {
@@ -635,6 +659,7 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
   return (
     <section
       ref={box}
+      tabIndex={-1}
       className={`call${className ? ` ${className}` : ''}`}
       aria-label="Needs you"
       data-answered={answered || undefined}
@@ -649,7 +674,18 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
           {away.away ? (away.waiting ? 'Waiting for It' : 'Put away') : answered ? 'Sent' : waiting ? 'Waiting for It' : ago(call.at, now)}
         </span>
         {/* Where this browser may answer it, and until it is answered or put away */}
-        {shows && away.offered && !answered && !away.away && <PutAwayButton onPress={away.putAway} still={!fresh} />}
+        {shows && away.offered && !answered && !away.away && (
+          <PutAwayButton
+            onPress={() => {
+              // The cross goes from under the keyboard as it is pressed, which stays on the card
+              box.current?.focus({ preventScroll: true })
+              void away.putAway()
+            }}
+            still={!fresh}
+          />
+        )}
+        {/* What became of it is said aloud in the words the window of calls says it in */}
+        <Aloud>{away.away ? (away.waiting ? PUT_AWAY_WAITS : 'Put away') : answered ? (barSays ? '' : 'Sent') : waiting ? CALL_WAITS : ''}</Aloud>
       </div>
       {call.framed &&
         (shows ? (
@@ -693,16 +729,10 @@ export function useSeen(call: Call | null | undefined, owner: boolean): { kept: 
   return { kept, putAway: () => setKept(null) }
 }
 
-/**
- * What a call is for, said aloud after the words that say the agent needs the person, where those do
- * not say it: the card that shows its sentence is put in place with it, which is often not said.
- */
-export const ForWhat = ({ call }: { call: Call | null }) => (call ? <span className="sr-only">{`. ${call.sentence}`}</span> : null)
-
-/** A call that was its sentence alone, which ended when the person opened this view: its sentence, in sight until it is put away. `said` is where the view has said it aloud already, as the call came. */
-export function SeenCall({ call, onPutAway, className, said = false }: { call: Call; onPutAway: () => void; className?: string; said?: boolean }) {
+/** A call that was its sentence alone, which ended when the person opened this view: its sentence, in sight until it is put away. It was said aloud as the call came, and is not said again as it is kept. */
+export function SeenCall({ call, onPutAway, className }: { call: Call; onPutAway: () => void; className?: string }) {
   return (
-    <p className={`call-seen${className ? ` ${className}` : ''}`} role={said ? undefined : 'status'}>
+    <p className={`call-seen${className ? ` ${className}` : ''}`}>
       <i className="call-dot" aria-hidden="true" />
       <span>{call.sentence}</span>
       <button type="button" className="call-away" aria-label="Put this away" title="Put this away" onClick={onPutAway}>

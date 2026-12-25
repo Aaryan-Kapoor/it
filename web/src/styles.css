@@ -244,6 +244,10 @@ button {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
 }
+/* A name takes the keyboard only to be said, and to have the keys go on from it */
+h1:focus-visible {
+  outline: none;
+}
 /* The ring follows what it is round, and words that have no corners of their own are given these.
    It gives way to every other rule, so that a round button that has the keys stays round */
 :where(:focus-visible) {
@@ -1048,14 +1052,15 @@ div.switch {
   transition: color 0.3s var(--ease-swift);
 }
 
+/* Drawn, and not read: the word there to be said says it */
 .grid-meta-live::after {
-  content: "offline";
+  content: "offline" / "";
 }
 .grid-meta.online .grid-meta-live {
   color: var(--fg-muted);
 }
 .grid-meta.online .grid-meta-live::after {
-  content: "online";
+  content: "online" / "";
 }
 /* Where the bar has no room to spare, as on a tablet held upright, the light says it alone: with the word, the bar goes onto a third row */
 @media (max-width: 800px) {
@@ -1935,7 +1940,7 @@ a.card-preview {
   background: var(--danger-solid);
   color: #fff;
 }
-.card-action[aria-pressed="true"] {
+.card-action[data-on] {
   background: var(--chip-hover);
   color: var(--chip-fg);
 }

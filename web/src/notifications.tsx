@@ -394,7 +394,8 @@ function Own({ s, waiting }: { s: Said; waiting: boolean }) {
     <div
       ref={box}
       className={`toast toast--own${s.tone === 'error' ? ' toast--error' : ''}${s.action ? ' toast--act' : ''}`}
-      role={s.tone === 'error' ? 'alert' : 'status'}
+      // The stack is said aloud as it is: a status in it would have the same words said twice
+      role={s.tone === 'error' ? 'alert' : undefined}
       {...on}
     >
       <p className="toast-text">{s.text}</p>

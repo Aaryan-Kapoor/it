@@ -773,7 +773,8 @@ export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, fai
   }
   if (heldBy(w.facts, status, now) === 'stopping') return { kind: 'stopping', text: 'Stopping' }
   if (status === 'working' || status === 'starting' || status === 'waiting') {
-    if (w.doing) return { kind: 'working', text: w.doing.text }
+    const doing = doingNow(w)
+    if (doing) return { kind: 'working', text: doing.text }
     if (status === 'waiting')
       return {
         kind: 'working',
@@ -795,7 +796,42 @@ export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, fai
   if (status === 'cut') return { kind: 'cut', text: 'Cut off when It stopped', after: 'type to carry on' }
   if (status === 'stopped') return { kind: 'stopped', text: 'Stopped', ...(w.said ? { after: w.said.text } : {}) }
   if (w.said) return { kind: 'idle', text: w.said.text, after: ago(w.said.at, now) }
-  return { kind: 'idle', text: `${app} has finished its turn` }
+  return { kind: 'idle', text: finishedSaid(app) }
+}
+
+/**
+ * What the agent is doing in the turn or the run that is going on: the line it gave since that
+ * began. The line stays with It until the agent gives another, and one from the turn before is not
+ * what it does now.
+ */
+export function doingNow(w: { doing?: Workspace['doing']; facts?: WorkspaceFacts }): Workspace['doing'] {
+  const turn = w.facts?.turn?.endedAt === null ? w.facts.turn.since : 0
+  return w.doing && w.doing.at >= Math.max(turn, w.facts?.run?.since ?? 0) ? w.doing : null
+}
+
+/** What is said of an agent whose turn is over, where its last words are in view already, or are said by themselves. */
+export const finishedSaid = (app: string): string => `${app} has finished its turn`
+
+/**
+ * How the agent stands, as it is said aloud: the seat's line, but that an agent at rest has
+ * finished or was stopped, since its words are said by themselves as they come, and
+ * never with how long ago that was, which would have it all read again each minute.
+ */
+export function standsSaid(line: SeatLine, app: string): string {
+  if (line.kind === 'idle') return finishedSaid(app)
+  if (line.kind === 'stopped') return line.text
+  return [line.text, line.after].filter(Boolean).join(' · ')
+}
+
+/**
+ * Where what the person last typed has got to, as it is said aloud until the agent answers it: in
+ * the words under it, but for how much of its files has gone, which changes all the while, and for
+ * what was refused, which the box says.
+ */
+export function typedSaid(conversation: Said[], app: string): string {
+  const last = conversation.at(-1)
+  if (last?.who !== 'person' || !last.delivery || last.delivery.is === 'refused') return ''
+  return last.delivery.is === 'uploading' ? 'Sending the files' : deliverySaid(last.delivery, app)
 }
 
 /** What a screen may do with a workspace. Only the owner's own browsers type to it, stop it, rename, archive or send it elsewhere. */

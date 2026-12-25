@@ -421,10 +421,17 @@ describe('what It’s bar shows of the microphone and the camera', () => {
     const asked = askPerson({ page: 'page-1', title: 'Voice notes', agent: null, machine: null, kinds: ['mic'] })
     await act(async () => root.render(createElement(MediaBar, { page: 'page-2' })))
     expect(host.querySelector('.media-ask')).toBeNull()
+    // It is said aloud too, with where it is answered, from a region that was there before it: the keyboard is in the page
+    const region = host.querySelector('[role="status"]')!
+    expect(region.textContent).toBe('')
     await act(async () => root.render(createElement(MediaBar, { page: 'page-1' })))
     expect(host.querySelector('.media-ask')?.textContent).toContain('wants the mic')
+    expect(region.isConnected && region.textContent).toBe(
+      '“Voice notes” asks to use the microphone on this screen. Allow and Not now are in the bar over the page.',
+    )
     await act(async () => button('Not now')!.click())
     expect(await asked.answer).toBe(false)
+    expect(region.textContent).toBe('')
   })
 
   test('a photo is Take and Cancel in the bar, with the camera’s picture inside the bar’s own element, and Take waits a moment too', async () => {
@@ -715,6 +722,9 @@ function standInSound(options: { rate?: number; starts?: boolean; gathers?: bool
     piece: (given: unknown = new Float32Array(960)) => nodes.at(-1)!.port.onmessage?.({ data: given }),
   }
 }
+
+/** What the bar says aloud, from regions that are there before their words. */
+const aloud = (host: Element) => [...host.querySelectorAll('[role="status"]')].map((r) => r.textContent).join('')
 
 describe('the camera, live to a page', () => {
   const camera = { user: 'person-1', page: 'page-1', owner: OWNER, title: 'Page page-1' }
@@ -1121,7 +1131,7 @@ describe('the camera, live to a page', () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     await act(async () => root.render(createElement(MediaBar, { page: 'page-1' })))
     expect(host.querySelector('.media-cam')?.textContent).toBe('Camera liveStop')
-    expect(host.querySelector('.media-cam')?.getAttribute('aria-label')).toBe('The camera is live to “Page page-1”')
+    expect(aloud(host)).toBe('The camera is live to “Page page-1”.')
     expect(host.querySelector('video, .media-rec, [role="dialog"]')).toBeNull()
     await act(async () => (host.querySelector('button[aria-label="Stop the camera"]') as HTMLButtonElement).click())
     expect(told).toHaveBeenCalledWith('ended', 'person')
@@ -1313,7 +1323,7 @@ describe('the camera, live to a page', () => {
       await act(async () => root.render(createElement(MediaBar, { page: 'page-1' })))
       expect(host.querySelectorAll('.media-live')).toHaveLength(1)
       expect(host.querySelector('.media-cam')?.textContent).toBe('Camera and mic liveStop')
-      expect(host.querySelector('.media-cam')?.getAttribute('aria-label')).toBe('The camera and the microphone are live to “Page page-1”')
+      expect(aloud(host)).toBe('The camera and the microphone are live to “Page page-1”.')
       // Marked as the wider chip, which on a phone shows only the square of its Stop
       expect(host.querySelector('.media-cam')?.hasAttribute('data-sound')).toBe(true)
       await act(async () => (host.querySelector('button[aria-label="Stop the camera and the microphone"]') as HTMLButtonElement).click())
@@ -1614,7 +1624,7 @@ describe('the microphone, live to a page', () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     await act(async () => root.render(createElement(MediaBar, { page: 'page-1' })))
     expect(host.querySelector('.media-mic')?.textContent).toBe('Mic liveStop')
-    expect(host.querySelector('.media-mic')?.getAttribute('aria-label')).toBe('The microphone is live to “Page page-1”')
+    expect(aloud(host)).toBe('The microphone is live to “Page page-1”.')
     expect(host.querySelector('.media-mic')?.getAttribute('title')).toBe('The microphone is live to “Page page-1”: the page hears it as it happens')
     // What it says in place of its words on a phone, beside the camera's chip or a question
     expect(host.querySelector('.media-mic .media-live-what')?.getAttribute('data-short')).toBe('Mic')

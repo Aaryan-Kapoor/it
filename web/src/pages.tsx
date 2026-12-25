@@ -3,10 +3,25 @@
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, type MessageFate, NOUN, QUOTA, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { type ConvexReactClient, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Aloud, ChangedAloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark } from './appmark'
 import { draftOf, dropDrafts, tooLongSaid, useDraft } from './attach'
 import { askNow, askTillAnswered } from './backend'
-import { IconBack, IconFullscreen, IconLeaveFullscreen, IconLink, IconLock, IconPin, IconSay, IconSend, IconSettings, IconStop, IconX, Mark } from './brand'
+import {
+  IconBack,
+  IconFullscreen,
+  IconLeaveFullscreen,
+  IconLink,
+  IconLock,
+  IconPin,
+  IconSay,
+  IconSend,
+  IconSettings,
+  IconStop,
+  IconX,
+  Mark,
+  PagesHeading,
+} from './brand'
 import { type Call, CallCard, SeenCall, useSeen } from './call'
 import { OthersNeed } from './calls'
 import { type Asked, useAsk } from './dialog'
@@ -16,7 +31,7 @@ import { Go } from './go'
 import { Card as GridCard } from './grid'
 import { found, type PageCardRow, pageCards, SORTS, type Sort, sorted, stepFrom, type WorkspaceCardRow } from './grid-data'
 import { composing, openInSight } from './keys'
-import { agentName, ago, api, dayOf, heardBy, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, useBackendTakes, useNow, useTitle } from './lib'
+import { agentName, ago, api, dayOf, headed, heardBy, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, useBackendTakes, useNow, useTitle } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { useAway } from './menu'
@@ -199,6 +214,8 @@ export function Grid({
   }
   return (
     <main className="grid-view">
+      <PagesHeading />
+      <NoneAloud none={shown.length === 0} query={query} filtered={filter !== null} />
       {owner && <DeletionStatus />}
       <div className="grid-toolbar">
         {/* biome-ignore lint/a11y/useSemanticElements: a row of toggles, which a fieldset would draw a box around */}
@@ -252,7 +269,7 @@ export function Grid({
                             type="button"
                             className="card-action"
                             title="Copy link"
-                            aria-label="Copy link"
+                            aria-label={`Copy link to ${c.title}`}
                             onClick={(e) => {
                               close(e.currentTarget)
                               void copyLink(`/p/${p.slug}`)
@@ -263,9 +280,9 @@ export function Grid({
                           <button
                             type="button"
                             className="card-action"
-                            aria-pressed={p.pinned}
+                            data-on={p.pinned || undefined}
                             title={p.pinned ? 'Unpin' : 'Pin'}
-                            aria-label={p.pinned ? 'Unpin' : 'Pin'}
+                            aria-label={`${p.pinned ? 'Unpin' : 'Pin'} ${c.title}`}
                             onClick={(e) => act(e.currentTarget, organize({ artifactId: p.id as Id<'artifacts'>, pinned: !p.pinned }))}
                           >
                             <IconPin />
@@ -274,7 +291,7 @@ export function Grid({
                             type="button"
                             className="card-action card-action--danger"
                             title="Delete"
-                            aria-label="Delete"
+                            aria-label={`Delete ${c.title}`}
                             onClick={async (e) => {
                               const from = e.currentTarget
                               await ask(deleteAsked(convex, p))
@@ -302,6 +319,14 @@ export function Grid({
  * that filter alone and may well be another page's, so it says that much and no more, and
  * `onAll` looks for them in every page. `children` is what a grid offers for words that no page has.
  */
+const noneSaid = (query: string, filtered: boolean): string => {
+  const typed = query.trim()
+  return !typed ? 'Nothing in this filter' : filtered ? `Nothing in this filter matches “${typed}”` : `No ${NOUN.many} match “${typed}”`
+}
+/** The same said aloud, beside the grid, where it is there before there is nothing to show. */
+export const NoneAloud = ({ none, query, filtered }: { none: boolean; query: string; filtered: boolean }) => (
+  <Aloud>{none ? noneSaid(query, filtered) : ''}</Aloud>
+)
 export function NoneFound({
   query,
   filtered,
@@ -318,9 +343,7 @@ export function NoneFound({
   const typed = query.trim()
   return (
     <li className="grid-empty">
-      <p className="grid-empty-line">
-        {!typed ? 'Nothing in this filter' : filtered ? `Nothing in this filter matches “${typed}”` : `No ${NOUN.many} match “${typed}”`}
-      </p>
+      <p className="grid-empty-line">{noneSaid(query, filtered)}</p>
       {typed && (
         <span className="grid-empty-acts">
           <button type="button" className="grid-empty-reset" onClick={onClear}>
@@ -431,6 +454,7 @@ function Empty({ owner, notice, children }: { owner: boolean; notice?: ReactNode
     )
   return notice ? (
     <main className="grid-view">
+      <PagesHeading />
       {notice}
       <p className="grid-empty">No pages to show. Ask your agent to make a page.</p>
       {children}
@@ -792,7 +816,7 @@ export function PageView({
         <div className="page-nav-mid">
           <div className="page-nav-titlewrap">
             {/* A long name is cut short in the bar, and is whole here */}
-            <h1 className="page-title page-nav-title" title={title}>
+            <h1 ref={headed} className="page-title page-nav-title" title={title}>
               {title}
             </h1>
             <BarMeta parts={[agentName(page.agent), page.machine, ago(page.updatedAt, now)]} />
@@ -902,11 +926,10 @@ export function PageView({
       </header>
       {asking}
       {/* The call its agent has open for the page, under the bar: its sentence, and its small page in a frame of its own, as its agent wrote it */}
-      {call ? <CallCard call={call} most={320} className="page-call" /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} said />}
+      {call ? <CallCard call={call} most={320} className="page-call" barSays /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} />}
       {/* It is said aloud as it comes, as a workspace's seat says it, from a region that is there before it */}
-      <span className="sr-only" role="status">
-        {called ? `Needs you. ${called.sentence}` : ''}
-      </span>
+      <Aloud>{called ? needsYouSaid(called) : ''}</Aloud>
+      <ChangedAloud of={page.id} version={page.version} title={page.title} />
       {page.version === null ? (
         <div className="page-frame-unavailable">This {NOUN.one} has nothing published yet.</div>
       ) : (
@@ -1131,9 +1154,10 @@ export const workingSaid = (agent: string | null): string => `${agent ?? 'Your a
  */
 export const MAY_WAIT_MS = 30_000
 export const workingOrWaiting = (agent: string | null): string => `${workingSaid(agent)}, or waiting for you in its own window`
-function WorkingNow({ agent, mayWait = false }: { agent: string | null; mayWait?: boolean }) {
+function WorkingNow({ agent, seated, mayWait = false }: { agent: string | null; seated: boolean; mayWait?: boolean }) {
   return (
-    <span className="working">
+    // In a workspace that it works is said aloud with what it is doing (workspace.tsx), and is not said by the bar as well
+    <span className="working" aria-hidden={(seated && !mayWait) || undefined}>
       <span className="working-dot" />
       <span className="working-long">{mayWait ? workingOrWaiting(agent) : workingSaid(agent)}</span>
       <span className="working-short">Working</span>
@@ -1395,12 +1419,8 @@ function Talk({
   }, [text, open])
   const name = agent ?? 'Your agent'
   const typeTo = `Type to ${agent ?? 'your agent'}`
-  // Each new line is said aloud once, as it comes, from a region that is there before it, to whoever cannot see it
-  const heard = (
-    <span className="sr-only" role="status">
-      {line ? `${name}: ${line.text}` : ''}
-    </span>
-  )
+  // Each new line is said aloud once, as it comes and as a workspace says it, from a region that is there before it, to whoever cannot see it
+  const heard = <Aloud>{line ? wordsSaid(name, line.text) : ''}</Aloud>
   // The region stays where it is as what is beside it comes and goes, so that it is not made afresh with the line already in it
   if (!open && !line)
     return (
@@ -1414,9 +1434,7 @@ function Talk({
   const above = kept
     .filter((m) => !m.refused || m.text !== text)
     .map((m) => ({ id: m.id, who: 'person' as const, text: m.text, at: m.at, delivery: heldDelivery(m, Date.now(), connected) }))
-  // One that has not gone yet, and is not only on its way
-  const waits = above.filter((m) => m.delivery.is !== 'sending').at(-1)
-  const last = sent.at(-1)
+  const turnedDown = above.findLast((m) => m.delivery.is === 'refused')
   const answered = (m: Said) => said !== null && said.at > m.at
   const send = async () => {
     const typed = text.trim()
@@ -1457,6 +1475,7 @@ function Talk({
   /** What the person typed, as their own bubble with where it has got to, drawn as not yet gone where it waits in this browser. */
   const mine = (m: Said) => (
     <p className={`page-talk-mine${m.delivery?.is === 'saved' || m.delivery?.is === 'refused' ? ' page-talk-mine--held' : ''}`} key={m.id}>
+      <span className="sr-only">You: </span>
       <span className="page-talk-text" dir="auto">
         {m.text}
       </span>
@@ -1607,16 +1626,9 @@ function Talk({
             <button type="submit" className="page-talk-send" disabled={!text.trim() || tooLong} aria-label="Send" title="Send (enter)">
               <IconSend />
             </button>
-            {waits && <span className="sr-only" role="status">{`${deliverySaid(waits.delivery, agent)}: ${waits.text}`}</span>}
-            {/* That it went is said aloud as well as shown, from a region that is there before it */}
-            <span className="sr-only" role="status">
-              {last && !answered(last) && !kept.length ? `Sent: ${last.text}` : ''}
-            </span>
-            {tooLong && (
-              <span className="page-talk-long" role="alert">
-                {tooLongSaid(text.length)}
-              </span>
-            )}
+            {/* That it is on its way, waits here or went the bar says aloud, as of anything done on the page. What was refused is said here, with why, and what is too long to send */}
+            <Aloud>{tooLong ? tooLongSaid(null) : turnedDown ? `${deliverySaid(turnedDown.delivery, agent)}: ${turnedDown.text}` : ''}</Aloud>
+            {tooLong && <span className="page-talk-long">{tooLongSaid(text.length)}</span>}
             {/* Why words It refused were refused, beside them where they are in the box to be mended. Not in it, they are said above it, with why */}
             {(error || (refused && refused.text === text)) && (
               <span className="error" role="alert">
@@ -1757,7 +1769,7 @@ function Working({
   const notSent = unsent(user, artifactId)
   return (
     <>
-      <span className="working" role="status">
+      <span className="working">
         <span className="working-dot" data-ending={ending || undefined} />
         <span className="working-words">
           {ending ? 'Stopping' : more ? `Working, ${more} more waiting` : 'Working'}
@@ -1953,7 +1965,7 @@ export function ActionStatus({
   // (What the bar says beside this of a page's fault and of clicks refused asks something of the person too, and the agent is not said to be working beside it)
   const working =
     !faulted && refusedClick(user, artifactId) === null && refusedLately(user, artifactId) === null && atWorkNow({ turn, machineSeenAt, stoppedAt }, heard)
-  if (!last) return working ? <WorkingNow agent={agent} /> : null
+  if (!last) return working ? <WorkingNow agent={agent} seated={workspace} /> : null
   // Everything among the last things done was dealt with, and something older still waits
   if (last.delivery === 'handed_off' && waiting > 0)
     return (
@@ -1966,7 +1978,8 @@ export function ActionStatus({
   // can be done about it: gone from the bar, it looked done when nothing had come of it.
   // (An agent that is still at work on it is neither: its turn is said for as long as it runs)
   const atWork = turnFor(last, { turn, machineSeenAt, stoppedAt, stoppedSequence }, heard)
-  if (now - last.at > 10 * 60_000 && last.delivery === 'handed_off' && atWork !== 'running') return working ? <WorkingNow agent={agent} /> : null
+  if (now - last.at > 10 * 60_000 && last.delivery === 'handed_off' && atWork !== 'running')
+    return working ? <WorkingNow agent={agent} seated={workspace} /> : null
   // The agent was stopped after the last thing done here: said as that, whatever became of it.
   // What was waiting then went with the stop, and the next thing done reopens the conversation.
   // (Not of something its agent had already said was done, or could not be done: a stop that
@@ -1977,7 +1990,7 @@ export function ActionStatus({
   // (And so is what that very stop dropped as it arrived: something a browser held from before the stop and sent after it)
   const withThatStop = last.route === 'stopped' && stoppedSequence !== null && (last as { stoppedSequence?: number | null }).stoppedSequence === stoppedSequence
   const stopped = stoppedAt !== null && (beforeStop(last, { stoppedAt, stoppedSequence }) || withThatStop)
-  if (stopped && !settled && working) return <WorkingNow agent={agent} />
+  if (stopped && !settled && working) return <WorkingNow agent={agent} seated={workspace} />
   if (stopped && !settled) {
     // Everything of that conversation's that was waiting went with the stop, and is said to have.
     // Each is counted by the stop it went with: what an earlier stop of the same conversation
@@ -1994,7 +2007,7 @@ export function ActionStatus({
   }
   // Dropped by a stop the page no longer says the time of, having changed conversation or machine
   // since. The person stopped it all the same, and it is never said as something the agent could not do
-  if (last.route === 'stopped') return working ? <WorkingNow agent={agent} /> : <span className="status">Stopped</span>
+  if (last.route === 'stopped') return working ? <WorkingNow agent={agent} seated={workspace} /> : <span className="status">Stopped</span>
   if (last.delivery === 'handed_off') {
     // The agent has changed the page since: its answer is on the page, and the bar has nothing to add.
     // Left up, "Your agent has it" read as an agent still at work, minutes after it had answered.
@@ -2027,7 +2040,7 @@ export function ActionStatus({
     const handed = last.handedAt ?? last.at
     const begunByIt = turn !== null && turn.since >= last.at && turn.since <= handed + 10_000
     const mayWait = atWork === 'running' && begunByIt && !changed && (last.outcome === null || last.outcome === 'running') && now - handed > MAY_WAIT_MS
-    if (working && !failed && !failedToo) return <WorkingNow agent={agent} mayWait={mayWait} />
+    if (working && !failed && !failedToo) return <WorkingNow agent={agent} seated={workspace} mayWait={mayWait} />
     if ((last.outcome === null || last.outcome === 'running' || (last.outcome === 'failed' && !failed)) && changed && !failedToo) return null
     // Its turn ended after it was handed over, and the page is as it was: said as that. Left as
     // "Your agent has it", it read as an agent still at work on something it had finished with
@@ -2298,6 +2311,7 @@ export function NotYetHere({ className, title, comes }: { className: string; tit
         </>
       ) : (
         <div className="grid-empty">
+          <PagesHeading />
           <p className="grid-empty-line">{awaySaid(comes)}</p>
         </div>
       )}

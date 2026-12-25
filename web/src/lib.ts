@@ -671,6 +671,17 @@ export function useStored(key: string, initial = ''): [string, (v: string) => vo
   return [value, set]
 }
 
+/**
+ * Given as the `ref` of the name of what is opened: it takes the keyboard where nothing has it, as
+ * after a card was opened, whose grid goes from under the keys. So a screen reader says what was
+ * opened, and the keys go on from there. It takes it from nothing the person is in.
+ */
+export const headed = (name: HTMLElement | null): void => {
+  if (!name || (document.activeElement && document.activeElement !== document.body)) return
+  name.tabIndex = -1
+  name.focus({ preventScroll: true })
+}
+
 /** The name of a page's agent app, as everything else on the site names it (appmark.tsx), or nothing where the page has none. */
 export const agentName = (a: string | null) => (a ? appName(a) : null)
 /**

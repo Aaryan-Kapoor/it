@@ -13,14 +13,28 @@
 import { LIMITS, TAKES } from '@it/protocol'
 import { useConvex } from 'convex/react'
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Aloud } from './aloud'
 import { isPasted, type Picked, Thumb, tooLongSaid, type useAttach } from './attach'
 import type { Choices } from './composer-choices'
 import { folderShort, screenChoices, startBlocked, startsInstead } from './composer-data'
-import { AsksMenu, askGlyph, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, NoAppSaid, PlusMenu, ShowMenu } from './composer-menus'
+import {
+  AsksMenu,
+  askGlyph,
+  FolderMenu,
+  MachineMenu,
+  type MenuName,
+  ModelMenu,
+  ModelSaid,
+  machineSaid,
+  NoAppSaid,
+  opens,
+  PlusMenu,
+  ShowMenu,
+} from './composer-menus'
 import { Glyph } from './glyphs'
 import { composing } from './keys'
 import { displayKey, type Id, navigate, refusal, useBackendTakes, whenLetGo } from './lib'
-import { usePhone } from './pop'
+import { POP_ID, usePhone } from './pop'
 import { appChoices, newClientId, type ScreenRow, startRefusal } from './start-data'
 import { type StartGoing, startWith } from './startfiles'
 import { used } from './used'
@@ -204,11 +218,20 @@ export function Composer({
     setBlocked(null)
   }
 
+  /** Whether Enter or Start was pressed with nothing written, which the shake of the composer says to the eye alone. */
+  const [empty, setEmpty] = useState(false)
+  const written = Boolean(typed)
+  useEffect(() => {
+    if (written) setEmpty(false)
+  }, [written])
   // ---------- starting ----------
   const go = async (open: boolean) => {
     // One start at a time, whichever composer sent the one that is on its way
     if (sending.busy) return
-    if (!typed) return onNope()
+    if (!typed) {
+      setEmpty(true)
+      return onNope()
+    }
     if (tooLong) return
     // With no agent app on any machine there is nothing to choose: the composer says how to connect one, and keeps the words and files
     if (!c.app && !c.machines.some((m) => appChoices(m).some((a) => a.startable))) {
@@ -301,6 +324,7 @@ export function Composer({
       tone: 'wait',
       text: goingFiles ? 'Can’t reach It. The files go when It is back, and the start with them.' : 'Can’t reach It. The start goes when It is back.',
     }
+  else if (empty && !typed) note = { tone: 'wait', text: 'Write what you need first.' }
   else if (filled) note = { tone: 'wait', text: filled }
   else if (c.instead && c.app && c.machine)
     note = { tone: 'wait', text: startsInstead(c.instead, c.app, c.machine.name), act: { label: 'Open Machines', run: () => navigate('/machines') } }
@@ -323,7 +347,7 @@ export function Composer({
           anchors.current[name] = el
         }}
         data-menu={name}
-        aria-haspopup="menu"
+        aria-haspopup={opens(name)}
         aria-expanded={menu === name}
         title={name === 'plus' ? label : undefined}
         aria-label={name === 'plus' ? label : undefined}
@@ -339,7 +363,7 @@ export function Composer({
     </>
   )
   const notice = c.notice && (
-    <span className="cp-note" role="status">
+    <span className="cp-note">
       <span>{c.notice.text}</span>
       <button type="button" onClick={c.notice.undo}>
         Undo
@@ -355,6 +379,8 @@ export function Composer({
       role="dialog"
       aria-modal="true"
       aria-label="Make something new"
+      // Its menus are drawn outside it, and nothing outside it is there to a screen reader but what it says is its own
+      aria-owns={menu ? POP_ID : undefined}
       data-big={big ? '' : undefined}
       data-files={takesFiles && att.files.length ? '' : undefined}
       data-busy={busy ? '' : undefined}
@@ -381,7 +407,6 @@ export function Composer({
             className="cp-mark"
             title={big ? 'Less room' : 'More room'}
             aria-label={big ? 'Less room' : 'More room'}
-            aria-pressed={big}
             onClick={() => onBig(!big)}
           >
             <Glyph name={big ? 'shrink' : 'expand'} size={15} />
@@ -475,8 +500,10 @@ export function Composer({
           <Glyph name="up" size={18} />
         </button>
       </div>
+      {/* What is said under the words and beside the choices is said aloud from here, which is there before it. What went wrong is an alert of its own */}
+      <Aloud>{tooLong ? tooLongSaid(null, 'start') : note && note.tone !== 'bad' ? note.text : c.notice?.text}</Aloud>
       {note && (
-        <p className="cp-said" data-tone={note.tone} role={note.tone === 'bad' ? 'alert' : 'status'}>
+        <p className="cp-said" data-tone={note.tone} role={note.tone === 'bad' ? 'alert' : undefined}>
           <i />
           <span>{note.text}</span>
           {note.act && (

@@ -4,6 +4,7 @@ import { isFindKey, isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
 import { useConvex, useConvexAuth, useMutation, useQuery } from 'convex/react'
 import { Activity, Component, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
+import { Aloud } from './aloud'
 import { askTwice } from './backend'
 import { IconGuide, IconMore, Mark } from './brand'
 import { OthersNeed } from './calls'
@@ -531,20 +532,24 @@ function CodeForAnotherScreen() {
 function GivenUp({ user }: { user: string }) {
   useSyncExternalStore(watchOutbox, outboxChanges)
   const given = givenUpFor(user)
-  if (!given) return null
+  if (!given) return <Aloud now>{''}</Aloud>
   const counted = (n: number, what: string) => (n === 1 ? `a ${what}` : `${n} ${what}s`)
   const what = [given.clicks && counted(given.clicks, 'click'), given.messages && counted(given.messages, 'typed message')].filter(Boolean).join(' and ')
   const one = given.clicks + given.messages === 1
+  const said = `${what.charAt(0).toUpperCase() + what.slice(1)} from this browser could not be sent, and ${one ? 'was' : 'were'} given up. ${
+    one ? 'Do it again if it is still wanted.' : 'Do them again if they are still wanted.'
+  }`
+  // What was given up is lost, and is said aloud from a region that was there before it
   return (
-    <p className="notice" data-tone="bad" role="status">
-      <span>
-        {what.charAt(0).toUpperCase() + what.slice(1)} from this browser could not be sent, and {one ? 'was' : 'were'} given up.{' '}
-        {one ? 'Do it again if it is still wanted.' : 'Do them again if they are still wanted.'}
-      </span>
-      <button type="button" onClick={() => seenGivenUp(user)}>
-        OK
-      </button>
-    </p>
+    <>
+      <Aloud now>{said}</Aloud>
+      <p className="notice" data-tone="bad">
+        <span>{said}</span>
+        <button type="button" onClick={() => seenGivenUp(user)}>
+          OK
+        </button>
+      </p>
+    </>
   )
 }
 
@@ -1123,7 +1128,6 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       {/* Under a page and under the other sections the grid is drawn and hidden, with its filter, its order and what is open in it as they were left */}
       {(onGrid || keepGrid) && (
         <Activity mode={onGrid ? 'visible' : 'hidden'}>
-          <h1 className="sr-only">{NOUN.Many}</h1>
           <Guard>
             {owners ? (
               <PagesGrid pages={pages} query={query} onQuery={setQuery} onOpen={openCard} active={onGrid} />
@@ -1497,7 +1501,11 @@ function Reminders({ display }: { display: DisplayView }) {
           <button type="button" className="link" onClick={() => setEditing(false)}>
             Cancel
           </button>
-          {error && <span className="error name-refused">{error}</span>}
+          {error && (
+            <span className="error name-refused" role="alert">
+              {error}
+            </span>
+          )}
         </form>
       ) : (
         <button

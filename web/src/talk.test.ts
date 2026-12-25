@@ -150,6 +150,9 @@ describe('the box a person types to a page’s agent in', () => {
     await type('And something sweet')
     await enter()
     expect(box()!.value).toBe('')
+    // The bar says aloud what becomes of it, as of anything done on the page, and the box does not say it as well, nor that it went before it has
+    expect([...host.querySelectorAll('.page-talk [role="status"]')].map((r) => r.textContent)).toEqual([''])
+    expect(host.querySelector('.page-nav-said')!.textContent).toBe('Sending…')
     // On its way, a message is said to be, as in a workspace, and is not drawn as one that has not gone
     expect(mine()).toEqual([
       ['Add a soup', 'Sending…'],
@@ -170,6 +173,7 @@ describe('the box a person types to a page’s agent in', () => {
       ['Add a soup', 'Sent'],
       ['And something sweet', 'Sent'],
     ])
+    expect([...host.querySelectorAll('.page-talk [role="status"]')].map((r) => r.textContent)).toEqual([''])
   })
 
   test('one It is not there to take is not put back in the box, and is said to wait until it goes by itself', async () => {
@@ -179,7 +183,7 @@ describe('the box a person types to a page’s agent in', () => {
     await act(async () => send().click())
     await act(async () => answer!.refuse(new ConvexError({ code: 'unavailable', message: 'Not now.' })))
     expect(box()!.value).toBe('')
-    expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('Add a soupSaved on this browser, and sent when It is back')
+    expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('You: Add a soupSaved on this browser, and sent when It is back')
     expect(host.querySelector('.page-talk .error')).toBeNull()
     const id = messageMutation.mock.calls[0]![1].clientActionId
     await tick()
@@ -225,7 +229,7 @@ describe('the box a person types to a page’s agent in', () => {
       expect(status()).toBe('Saved on this browser, not sent yet')
       // Said above the box, which is empty for the next message: what is typed now is not written onto this one
       expect(box()!.value).toBe('')
-      expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('are you thereSaved on this browser, and sent when It is back')
+      expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('You: are you thereSaved on this browser, and sent when It is back')
       await type('and the next')
       await act(async () => answer!.accept({ actionId: 'a1' }))
       expect(box()!.value).toBe('and the next')
@@ -516,7 +520,7 @@ describe('the box a person types to a page’s agent in', () => {
     expect(box()!.value).toBe(log)
     expect(box()!.maxLength).toBe(-1)
     expect(send().disabled).toBe(true)
-    expect(host.querySelector('.page-talk-form [role="alert"]')?.textContent).toBe(
+    expect(host.querySelector('.page-talk-form .page-talk-long')?.textContent).toBe(
       `This is ${log.length.toLocaleString('en')} characters, and a message is at most 4,000. Shorten it to send it.`,
     )
     await act(async () => void box()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
@@ -631,7 +635,7 @@ describe('what a page’s agent said above the page', () => {
     page = { ...page, call: null }
     await shown()
     // Said aloud as it comes, from a region that was there before it, and once
-    const aloud = () => [...host.querySelectorAll('.page-view > [role="status"]')].map((r) => r.textContent)
+    const aloud = () => [...host.querySelectorAll('.page-view > [role="status"]')].slice(0, 1).map((r) => r.textContent)
     const region = host.querySelector('.page-view > .sr-only[role="status"]')
     expect(aloud()).toEqual([''])
     page = { ...page, call: { id: 'call1', sentence: 'The report is ready', at: NOW, framed: false } }

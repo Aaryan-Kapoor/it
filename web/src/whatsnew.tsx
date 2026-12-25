@@ -3,6 +3,7 @@
 // bar's More menu, and from the pill's first word to someone who has not used it yet (pillhint.tsx),
 // and never by itself. Another change adds its own panel to NEWS, in the place it should be read.
 import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
+import { Aloud } from './aloud'
 import { AppMark } from './appmark'
 import { Dialog } from './dialog'
 import { Glyph } from './glyphs'
@@ -402,10 +403,15 @@ export function WhatsNew({ onClose: close, news: all = NEWS, owner = true }: { o
     })
   }
   const [at, setAt] = useState(0)
+  /** Whether the person has gone from the first thing, which is read as the dialog opens: each after it is said aloud as it comes, since the keyboard stays where it is. */
+  const [moved, setMoved] = useState(false)
   const item = news[Math.min(at, news.length - 1)]
   const last = at >= news.length - 1
   if (!item) return null
-  const to = (n: number) => setAt(Math.max(0, Math.min(news.length - 1, n)))
+  const to = (n: number) => {
+    setMoved(true)
+    setAt(Math.max(0, Math.min(news.length - 1, n)))
+  }
   const Picture = item.picture
   /** The next thing, or on the last, Done: What's new read to its end, which is counted (used.ts). */
   const next = () => {
@@ -434,6 +440,7 @@ export function WhatsNew({ onClose: close, news: all = NEWS, owner = true }: { o
           </div>
         )}
         <p className="wn-line">{item.sentence}</p>
+        <Aloud>{moved ? `${item.headline}. ${item.sentence}` : ''}</Aloud>
         <div className="wn-foot">
           <span className="wn-dots">
             {news.map((n, i) => (

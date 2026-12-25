@@ -7,14 +7,15 @@
 import { LIMITS, TAKES } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Aloud } from './aloud'
 import { AppMark, appChoiceName, appName } from './appmark'
 import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, giveBack, type Picked, tooLongSaid, useAttach, useDraft, useDropped } from './attach'
 import { askTillAnswered } from './backend'
-import { type Call, CallCard, ForWhat, SeenCall } from './call'
+import { type Call, CallCard, SeenCall } from './call'
 import { FIND_PAGE } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { composing } from './keys'
-import { ago, api, displayKey, FIND_KEY, type Id, NOT_YET_REVOKED, refusal, serverNow, useBackendTakes } from './lib'
+import { ago, api, displayKey, FIND_KEY, headed, type Id, NOT_YET_REVOKED, refusal, serverNow, useBackendTakes } from './lib'
 import { useMenu } from './menu'
 import { copyAndSay, copyLink, orWaits, say } from './notifications'
 import { SheetHandle } from './pop'
@@ -22,6 +23,7 @@ import {
   type Allowed,
   clockOf,
   deliverySaid,
+  finishedSaid,
   foldedSteps,
   folderSaid,
   type MenuItem,
@@ -328,7 +330,8 @@ function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonE
   const kept = keptCall(p)
   const unsent = useUnsent(p)
   // A call's sentence is said once: in the head over its small page where it has one, where it is kept once it is seen, and here where it is neither
-  const says = p.w.call && (p.w.call.framed || kept) ? 'Needs you' : line.text
+  // What it says while it works comes out in place of what it does, for as long as it comes out beside the button on a phone: the line is its own again after that
+  const says = p.w.call && (p.w.call.framed || kept) ? 'Needs you' : kind === 'working' && p.words.out ? p.words.out : line.text
   return (
     <section
       ref={p.box}
@@ -338,13 +341,12 @@ function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonE
     >
       <Shield on={p.settling} />
       {p.w.call?.framed && <CallCard call={p.w.call} shows={p.allowed.answer} most={360} className="ws-cap-call" />}
-      {kept && <SeenCall call={kept} onPutAway={p.onPutAway} className="ws-cap-call" said />}
+      {kept && <SeenCall call={kept} onPutAway={p.onPutAway} className="ws-cap-call" />}
       <div className="ws-cap">
         <Who w={p.w} tone={p.tone} />
         {/* What is cut short here is whole in its title, as in the bar */}
-        <span className="ws-cap-line" role="status" aria-live="polite" title={[says, line.after].filter(Boolean).join(' · ')}>
+        <span className="ws-cap-line" title={[says, line.after].filter(Boolean).join(' · ')}>
           <Line text={says} className="ws-cap-main" />
-          <ForWhat call={says === line.text ? null : p.w.call} />
           {line.after && <small> · {line.after}</small>}
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}
@@ -501,8 +503,8 @@ function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
     >
       <Shield on={p.settling} />
       {framed && <CallCard call={framed} shows={p.allowed.answer} most={Math.round(Math.min(360, innerHeight * 0.4))} className="ws-cap-call" />}
-      {/* What the agent is doing and says is said aloud as it changes, as the capsule says it, and how it stands is what the button is described by */}
-      <span className="sr-only" id={describedBy} role="status" aria-live="polite">
+      {/* How it stands is what the button is described by. As it changes it is said aloud by the view, whatever the seat's look (workspace.tsx) */}
+      <span className="sr-only" id={describedBy}>
         {framed ? `Needs you. ${framed.sentence}` : said}
       </span>
       {!aside && (
@@ -590,7 +592,7 @@ function SeatPlaced(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
         <div className="ws-dockbox-top">
           <Who w={p.w} tone={p.tone} size={14} />
           {kept && <i className="call-dot" aria-hidden="true" />}
-          <b role="status" title={says}>
+          <b title={says}>
             <Line text={says} />
           </b>
           {kept && (
@@ -691,9 +693,6 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
   )
 }
 
-/** What is said of an agent whose turn is over, where its last words are in view already. */
-const finishedSaid = (app: string): string => `${app} has finished its turn`
-
 /** The open seat's strip that says how the agent stands now. */
 function StateStrip(p: SeatProps & { app: string }) {
   const { line } = p
@@ -701,7 +700,7 @@ function StateStrip(p: SeatProps & { app: string }) {
     return (
       <div className="ws-p-state">
         <span className="ws-sdot" data-s={line.kind === 'stopping' ? p.tone : 'working'} />
-        <span className="ws-p-state-t" role="status">
+        <span className="ws-p-state-t">
           <Line text={line.text} />
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}
@@ -718,10 +717,7 @@ function StateStrip(p: SeatProps & { app: string }) {
     return (
       <div className="ws-p-state">
         <span className="ws-sdot" data-s="needs" />
-        <span className="ws-p-state-t" role="status">
-          Needs you
-          <ForWhat call={p.w.call} />
-        </span>
+        <span className="ws-p-state-t">Needs you</span>
         <span className="ws-ago">{ago(since, p.now)}</span>
         {/* Its agent may work on while it waits: the run is stopped from here, as while it works */}
         {p.working && p.allowed.stop && (
@@ -840,6 +836,9 @@ export function toldInOrder(conversation: Said[], doings: Doing[]): Told[] {
   return out
 }
 
+/** Who said a message, for whoever does not see its side and colour, which say so to the eye. */
+export const Speaker = ({ name }: { name: string }) => <span className="sr-only">{`${name}: `}</span>
+
 /** The conversation in the open seat: the person's words with where each has got to, the agent's words, and its lines of what it was doing folded among them, each run where it came. */
 function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings: Doing[]; app: string; now: number }) {
   const rows: ReactNode[] = []
@@ -852,6 +851,7 @@ function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings
     rows.push(
       m.who === 'person' ? (
         <div key={m.id} className="ws-m-you" dir="auto">
+          <Speaker name="You" />
           {m.text}
           <FilesSent files={m.files} className="ws-m-files" />
           <small>
@@ -866,6 +866,7 @@ function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings
         </div>
       ) : (
         <div key={m.id} className="ws-m-agent" dir="auto">
+          <Speaker name={app} />
           {m.text}
           <small>{timeOf(m.at)}</small>
         </div>
@@ -1028,6 +1029,7 @@ export function TypeBox({
       }}
     >
       {takesFiles && <DropHint shown={dropping} text={`Drop to send with what you type to ${app}`} />}
+      <Aloud>{tooLong ? tooLongSaid(null) : ''}</Aloud>
       {failed && !compact && (
         <div className="ws-box-failed" role="alert">
           <span>Not sent: “{failed.text.trim() || `${failed.files.length} ${failed.files.length === 1 ? 'file' : 'files'}`}”</span>
@@ -1078,11 +1080,7 @@ export function TypeBox({
               </button>
             </p>
           )}
-          {tooLong && (
-            <p className="ws-box-refused" role="alert">
-              {tooLongSaid(text.length)}
-            </p>
-          )}
+          {tooLong && <p className="ws-box-refused">{tooLongSaid(text.length)}</p>}
         </div>
       )}
       {takesFiles && !compact && <AttachButton className="ws-tool" onClick={att.choose} />}
@@ -1164,7 +1162,7 @@ export function Title({
     )
   // A long name is cut short in the bar, and is whole in its title
   return (
-    <h1 className="page-title page-nav-title" title={allowed.rename ? undefined : w.title}>
+    <h1 ref={headed} className="page-title page-nav-title" title={allowed.rename ? undefined : w.title}>
       {allowed.rename ? (
         <button ref={name} type="button" className="ws-title-btn" title={`${w.title}. Rename`} onClick={() => setRenaming(true)}>
           {w.title}
@@ -1401,7 +1399,8 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                         )
                       }}
                     >
-                      <span className="ws-scr-mini" data-kind={d.kind ?? 'computer'} data-awake={awake || undefined}>
+                      {/* A picture of what the line under the name says */}
+                      <span className="ws-scr-mini" aria-hidden="true" data-kind={d.kind ?? 'computer'} data-awake={awake || undefined}>
                         {shows && <span className="ws-scr-shows">{shows.title}</span>}
                       </span>
                       <span>
