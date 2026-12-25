@@ -2766,6 +2766,17 @@ describe('the microphone and the camera, on a site that does not open them for a
     expect(askedOf(port)).toEqual([])
   })
 
+  test('the small page of a call, which no site gives either, is told that, and not to reload It, which would change nothing', async () => {
+    const p = page()
+    const early = p.It.photo()
+    const port = p.answer(APP, p.w.parent, CHANNEL_VERSION, { call: true, opens: true })
+    const why = 'The small page of a call has no microphone and no camera. Use them on the page the call is for.'
+    await expect(atOnce(early)).rejects.toThrow(why)
+    await expect(atOnce(p.It.camera())).rejects.toThrow(why)
+    await expect(atOnce(p.It.microphone())).rejects.toThrow(why)
+    expect(askedOf(port)).toEqual([])
+  })
+
   test('a site from before It passed a page the microphone’s sound, as 0.1.39 was, says so of the camera and not of sound: It.microphone and a camera with sound are refused at once, saying what to do, and a photo and a camera with no sound are asked for as before', async () => {
     const p = page()
     const early = p.It.microphone()

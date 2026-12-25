@@ -92,6 +92,8 @@ let channel = 0
 let siteDoes: { media: boolean; sound: boolean; opens: boolean; loaded: boolean; finds: boolean } | null = null
 /** What a page is told where the site that framed it does not do what it asked of the microphone or the camera. */
 const RELOAD_FOR_MEDIA = 'Reload It in this browser to use the microphone and camera: It was updated while it was open here.'
+/** And in the small page of a call, which is given neither by any site, however new it is. */
+const NO_MEDIA_IN_A_CALL = 'The small page of a call has no microphone and no camera. Use them on the page the call is for.'
 /** What opens the microphone or the camera, which such a site would never answer: each is refused there instead. */
 const BEGINS_MEDIA: ReadonlySet<string> = new Set(['it:photo', 'it:camera', 'it:microphone'])
 /** Whether the site, having said what it does, does not take this: anything of the microphone or the camera, or the microphone's sound alone. */
@@ -106,7 +108,7 @@ const siteOpens = () => siteDoes?.opens !== false
 function refuseMedia(requestId: string): void {
   const answer = waiting.get(requestId)
   waiting.delete(requestId)
-  answer?.({ type: 'it:result', requestId, ok: false, error: RELOAD_FOR_MEDIA })
+  answer?.({ type: 'it:result', requestId, ok: false, error: framesCall ? NO_MEDIA_IN_A_CALL : RELOAD_FOR_MEDIA })
 }
 /** The state as It last sent it. */
 let sent: State = {}
