@@ -3314,8 +3314,8 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
       // the machine has been told the new one, which is where it asks whether the two fit
       process.env.IT_URL = at
       await start('socket', {}, (home) => writeFileSync(path.join(home, 'machine.json'), JSON.stringify({ at: 'http://127.0.0.1:9' })))
-      expect(said.some((line) => line.includes('versions that do not work together') && line.includes('Nothing done on a page is handed to an agent'))).toBe(
-        true,
+      await until(() =>
+        said.some((line) => line.includes('versions that do not work together') && line.includes('Nothing done on a page is handed to an agent')),
       )
       expect((await local<{ ok: boolean; unfit?: string }>('/health'))?.unfit).toContain('versions that do not work together')
       // It is told with the machine's report, so that the site says it beside the machine and on its pages
