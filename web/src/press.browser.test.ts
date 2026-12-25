@@ -61,7 +61,9 @@ const SITE = `<!doctype html><html><head><style>
   window.heard = []
   window.came = 0
   window.reached = 0
+  window.downs = 0
   addEventListener('message', (e) => {
+    if (e.data === 'down') downs++
     if (e.data !== 'pressed') return
     reached++
     // One that a frame took is heard of here alone
@@ -83,6 +85,8 @@ const SITE = `<!doctype html><html><head><style>
 </script></body></html>`
 /** A page that an agent wrote, all of it one button, which says that it was pressed. */
 const PAGE = `<!doctype html><body style="margin: 0"><button style="width: 100vw; height: 100vh" onclick="parent.postMessage('pressed', '*')">Send</button>`
+/** The same, which says as well when it hears a press begin. */
+const HEARS = PAGE.replace('onclick=', `onpointerdown="parent.postMessage('down', '*')" onclick=`)
 
 interface Site {
   got: string[]
@@ -90,8 +94,9 @@ interface Site {
   /** When the site heard of each. */
   heard: number[]
   came: number
-  /** How many presses reached a page in a frame. */
+  /** How many presses reached a page in a frame, and how many it heard begin. */
   reached: number
+  downs: number
   draw(where: 'view' | 'over', html: string): void
   does(words: string, then: () => void): void
 }
@@ -124,7 +129,7 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
     const script = output.output[0].code
     server = http.createServer((req, res) => {
       if (req.url === '/press.js') return res.writeHead(200, { 'content-type': 'text/javascript' }).end(script)
-      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(req.url === '/page' ? PAGE : SITE)
+      res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(req.url === '/page' ? PAGE : req.url === '/hears' ? HEARS : SITE)
     })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     origin = `http://127.0.0.1:${(server.address() as AddressInfo).port}`
@@ -272,9 +277,9 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
   const PLAYER = '<div class="player"><iframe src="/page"></iframe><div class="embed-shield"></div></div>'
   const QUESTION = '<div class="ground"></div><button class="ask">Yes, forget it</button>'
   /** The site with a player of a page's in it, its shield up. `reached` says how many presses came to the player, and `lower` takes the shield down. */
-  async function player(finger = false) {
+  async function player(finger = false, drawn = PLAYER) {
     const site = await come(finger)
-    await site.tab.evaluate((html) => (window as unknown as Site).draw('view', html), PLAYER)
+    await site.tab.evaluate((html) => (window as unknown as Site).draw('view', html), drawn)
     await site.tab.frameLocator('iframe').locator('button').waitFor()
     return site
   }
@@ -881,6 +886,48 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
           if (all >= CALL_STILL_MS && tries > 1) continue
           expect(all).toBeLessThan(CALL_STILL_MS)
           expect(await got()).toEqual(expected)
+          return
+        }
+      },
+      60_000,
+    )
+
+  for (const [end, name] of [
+    ['touchEnd', 'was tapped'],
+    ['touchCancel', 'was touched, which became a scroll'],
+  ] as const)
+    test.skipIf(!here(type) || type !== chromium)(
+      `leaves no cover over a page in a frame whose shield ${name} just before it went: the page hears the whole of the next press`,
+      async () => {
+        for (let tries = 10; ; tries--) {
+          const { tab, press } = await player(true, PLAYER.replace('/page', '/hears'))
+          const cdp = await tab.context().newCDPSession(tab)
+          // Gone by itself, a little after the finger came down
+          await tab.evaluate(() =>
+            addEventListener('pointerup', () => setTimeout(() => document.querySelector('.embed-shield')!.setAttribute('hidden', ''), 60), {
+              once: true,
+              capture: true,
+            }),
+          )
+          await tab.evaluate(() =>
+            addEventListener('pointercancel', () => document.querySelector('.embed-shield')!.setAttribute('hidden', ''), { once: true, capture: true }),
+          )
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 200, y: 322 }] })
+          await tab.waitForTimeout(40)
+          await cdp.send('Input.dispatchTouchEvent', { type: end, touchPoints: [] })
+          await tab.waitForTimeout(120)
+          const covers = await tab.locator('.press-cover').count()
+          await press()
+          await tab.waitForTimeout(100)
+          const apart = await tab.evaluate(() => {
+            const { made } = window as unknown as Site
+            return made.at(-1)! - made[0]!
+          })
+          // Within the while in which a click of the first might yet come
+          if (apart >= 400 && tries > 1) continue
+          expect(apart).toBeLessThan(400)
+          expect(covers).toBe(0)
+          expect(await tab.evaluate(() => [(window as unknown as Site).downs, (window as unknown as Site).reached])).toEqual([1, 1])
           return
         }
       },
