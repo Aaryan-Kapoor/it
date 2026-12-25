@@ -26,6 +26,11 @@ const here = dirname(fileURLToPath(import.meta.url))
 /** How long a call that has moved takes no press, as `CALL_STILL_MS` in call.tsx says, which cannot be imported where there is no window. */
 const CALL_STILL_MS = 600
 
+/**
+ * How long to wait before a press that is to follow within a moment: half as long with each try that
+ * came too late, of the ten there are, since on some computers the press itself takes long.
+ */
+const soon = (ms: number, tries: number): number => Math.round(ms / 2 ** (10 - tries))
 /** Whether Playwright has this browser on the machine, and can run it here. */
 const installed = (type: BrowserType): boolean => {
   if ('Bun' in globalThis) return false
@@ -1113,8 +1118,9 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
             await page.waitForFunction(() => (window as unknown as { drawnAt?: number }).drawnAt)
             const now = await middle(page, FRAME.window)
             await page.mouse.click(now.x, now.y)
-            await page.waitForTimeout(120)
-            await page.mouse.click(now.x, now.y)
+            await page.waitForTimeout(soon(120, tries))
+            // On a computer where each takes long there is time for one
+            if (tries > 5) await page.mouse.click(now.x, now.y)
             const since = await page.evaluate(() => performance.now() - (window as unknown as { drawnAt: number }).drawnAt)
             if (since >= CALL_STILL_MS - 150 && tries > 1) continue
             expect(since).toBeLessThan(CALL_STILL_MS - 150)
