@@ -40,11 +40,22 @@ const SITE = `<!doctype html><html><head><style>
   .beside { left: 304px; top: 300px; width: 60px; height: 44px }
   .far { left: 100px; top: 200px; width: 200px; height: 44px }
   .ground { inset: 0 }
+  /* A player over a page, and the shield over it (embeds.ts) */
+  .player { left: 100px; top: 300px; width: 200px; height: 44px }
+  .player > * { position: absolute; inset: 0; width: 100%; height: 100%; border: 0 }
+  .embed-shield[hidden] { display: none }
 </style></head><body><div id="view"></div><div id="over"></div><script src="/press.js"></script><script>
   window.got = []
   // When each press was made, noted before the guard hears it, and when something was drawn last
   window.made = []
   window.came = 0
+  window.reached = 0
+  addEventListener('message', (e) => {
+    if (e.data !== 'pressed') return
+    reached++
+    // One that a frame took is heard of here alone
+    made.push(performance.now())
+  })
   addEventListener('pointerdown', (e) => made.push(e.timeStamp), true)
   itsPress.guardPresses()
   document.addEventListener('click', (e) => e.target.closest('button') && got.push(e.target.textContent))
@@ -63,6 +74,8 @@ interface Site {
   got: string[]
   made: number[]
   came: number
+  /** How many presses reached a page in a frame. */
+  reached: number
   draw(where: 'view' | 'over', html: string): void
   does(words: string, then: () => void): void
 }
@@ -114,6 +127,27 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
     }
   }, 120_000)
 
+  /**
+   * Waits until what is there has been there for more than a moment, as the site counts it: by the
+   * frames it draws, each for a tenth of a second at most, since a computer that stands still
+   * meanwhile shows nobody anything (`stood` in press.ts).
+   */
+  const rested = (tab: Page) =>
+    tab.evaluate(
+      (ms) =>
+        new Promise<void>((go) => {
+          let left = ms
+          let was = performance.now()
+          requestAnimationFrame(function drawn() {
+            const now = performance.now()
+            left -= Math.min(100, now - was)
+            was = now
+            if (left > 0) requestAnimationFrame(drawn)
+            else go()
+          })
+        }),
+      CALL_STILL_MS + 150,
+    )
   /** The site, with a button to press in it, by a finger or with a mouse. */
   async function come(
     finger = false,
@@ -147,7 +181,7 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
           if (later >= CALL_STILL_MS && tries > 1) return pressed(apart, tries - 1)
           expect(later, 'the computer was too slow to press twice within the moment').toBeLessThan(CALL_STILL_MS)
           expect(await got()).toEqual(['Forget'])
-          await tab.waitForTimeout(CALL_STILL_MS + 150)
+          await rested(tab)
           await press()
           expect(await got()).toEqual(['Forget', 'Yes, forget it'])
         }
@@ -178,12 +212,168 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
         await new Promise((resolve) => setTimeout(resolve, 200))
         await Promise.all([first, press()])
         expect(await got()).toEqual(['Forget'])
-        await tab.waitForTimeout(CALL_STILL_MS + 150)
+        await rested(tab)
         await press()
         expect(await got()).toEqual(['Forget', 'Yes, forget it'])
       },
       60_000,
     )
+
+  const PLAYER = '<div class="player"><iframe src="/page"></iframe><div class="embed-shield"></div></div>'
+  const QUESTION = '<div class="ground"></div><button class="ask">Yes, forget it</button>'
+  /** The site with a player of a page's in it, its shield up. `reached` says how many presses came to the player, and `lower` takes the shield down. */
+  async function player(finger = false) {
+    const site = await come(finger)
+    await site.tab.evaluate((html) => (window as unknown as Site).draw('view', html), PLAYER)
+    await site.tab.frameLocator('iframe').locator('button').waitFor()
+    return site
+  }
+  const reached = (tab: Page) => tab.evaluate(() => (window as unknown as Site).reached)
+  const lower = (tab: Page) => tab.evaluate(() => document.querySelector('.embed-shield')!.setAttribute('hidden', ''))
+  /** Waits until a button that says this is there, and then for so long: in the page, which knows it at once. */
+  const onceThere = (tab: Page, words: string, ms: number) =>
+    tab.evaluate(
+      ([words, ms]) =>
+        new Promise<void>((go) => {
+          const look = () => ([...document.querySelectorAll('button')].some((b) => b.textContent === words) ? setTimeout(go, ms) : requestAnimationFrame(look))
+          look()
+        }),
+      [words, ms] as const,
+    )
+  /** How long after something was drawn last the last press was made. */
+  const later = (tab: Page) => tab.evaluate(() => (window as unknown as Site).made.at(-1)! - (window as unknown as Site).came)
+
+  for (const finger of [false, true])
+    test.skipIf(!here(type))(
+      `reaches a player whose shield took the first as soon as the shield is down, ${finger ? 'by a finger' : 'with a mouse'}, since nothing has come up there`,
+      async () => {
+        const pressed = async (tries = 10): Promise<void> => {
+          const { tab, press } = await player(finger)
+          await press()
+          await lower(tab)
+          await tab.evaluate(() => {
+            const site = window as unknown as Site
+            site.came = performance.now()
+          })
+          await tab.waitForTimeout(60)
+          await press()
+          await tab.waitForTimeout(100)
+          // As above: one that comes later than the moment says nothing here, since it reaches the player anyway
+          if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return pressed(tries - 1)
+          expect(await later(tab)).toBeLessThan(CALL_STILL_MS)
+          expect(await reached(tab)).toBe(1)
+        }
+        await pressed()
+      },
+      60_000,
+    )
+
+  test.skipIf(!here(type))(
+    'does not answer a question that comes up over a player whose shield took the first, and answers it once it has been there for a moment',
+    async () => {
+      const pressed = async (tries = 10): Promise<void> => {
+        const { tab, press, got } = await player()
+        await press()
+        await tab.evaluate((html) => (window as unknown as Site).draw('over', html), QUESTION)
+        await tab.waitForTimeout(100)
+        await press()
+        // As above: on a slow computer it may come too late to be the second of two
+        if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return pressed(tries - 1)
+        expect(await got()).toEqual([])
+        await rested(tab)
+        await press()
+        expect(await got()).toEqual(['Yes, forget it'])
+        expect(await reached(tab)).toBe(0)
+      }
+      await pressed()
+    },
+    60_000,
+  )
+
+  test.skipIf(!here(type))(
+    'does not answer a question that comes a while after what lay over a frame has gone, and answers it once it has been there for a moment',
+    async () => {
+      const pressed = async (what: 'a player' | 'a page', tries = 10): Promise<void> => {
+        const { tab, press, got } = await player()
+        if (what === 'a page') await lower(tab)
+        await tab.evaluate((question) => {
+          const site = window as unknown as Site
+          site.draw('over', '<button class="ask">Delete</button>')
+          site.does('Delete', () => {
+            site.draw('over', '')
+            setTimeout(() => site.draw('over', question), 400)
+          })
+        }, QUESTION)
+        await rested(tab)
+        await press()
+        // Longer after the first than a moment, and not as long after the question came
+        await onceThere(tab, 'Yes, forget it', 230)
+        await press()
+        await tab.waitForTimeout(100)
+        if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return pressed(what, tries - 1)
+        expect(await got(), what).toEqual(['Delete'])
+        await rested(tab)
+        await press()
+        expect(await got(), what).toEqual(['Delete', 'Yes, forget it'])
+      }
+      await Promise.all([pressed('a player'), pressed('a page')])
+    },
+    60_000,
+  )
+
+  for (const shield of ['up', 'down'] as const) {
+    test.skipIf(!here(type))(
+      `does not reach a player that a question lay over which the first answered, with its shield ${shield}`,
+      async () => {
+        const pressed = async (tries = 10): Promise<void> => {
+          const { tab, press, got, run } = await player()
+          if (shield === 'down') await lower(tab)
+          await tab.evaluate((html) => (window as unknown as Site).draw('over', html), QUESTION)
+          await run((site) => site.does('Yes, forget it', () => site.draw('over', '')))
+          await press()
+          // The shield goes meanwhile, as it does by itself: the player is as new under the pointer as it was
+          if (shield === 'up') await lower(tab)
+          await tab.waitForTimeout(100)
+          await press()
+          await tab.waitForTimeout(100)
+          if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return pressed(tries - 1)
+          expect(await got()).toEqual(['Yes, forget it'])
+          expect(await reached(tab)).toBe(0)
+          await rested(tab)
+          await press()
+          await expect.poll(() => reached(tab)).toBe(1)
+        }
+        await pressed()
+      },
+      60_000,
+    )
+
+    test.skipIf(!here(type))(
+      `does not reach a player that the first has just brought up, ${shield === 'up' ? 'and whose shield goes before the second' : 'with its shield down'}`,
+      async () => {
+        const pressed = async (tries = 10): Promise<void> => {
+          const { tab, press } = await come()
+          await tab.evaluate(
+            (html) => (window as unknown as Site).does('Forget', () => (window as unknown as Site).draw('over', html)),
+            shield === 'up' ? PLAYER : PLAYER.replace('embed-shield"', 'embed-shield" hidden'),
+          )
+          await press()
+          await tab.frameLocator('iframe').locator('button').waitFor()
+          // While it is up it takes the second itself, whatever the site does
+          await lower(tab)
+          await press()
+          await tab.waitForTimeout(100)
+          if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return pressed(tries - 1)
+          expect(await reached(tab)).toBe(0)
+          await rested(tab)
+          await press()
+          await expect.poll(() => reached(tab)).toBe(1)
+        }
+        await pressed()
+      },
+      60_000,
+    )
+  }
 
   test.skipIf(!here(type))(
     'falls neither on what lay under a box that has just closed, nor on the ground of a sheet that has just opened',
@@ -199,7 +389,7 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
       await tab.waitForTimeout(150)
       await press(203, 325)
       expect(await got()).toEqual(['Close'])
-      await tab.waitForTimeout(CALL_STILL_MS + 150)
+      await rested(tab)
       await run((site) => site.does('Put away', () => site.draw('over', '<div class="ground"></div>')))
       await press()
       await tab.waitForTimeout(150)
@@ -218,16 +408,20 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
       await tab.waitForTimeout(200)
       await press()
       expect(await got()).toEqual(['Forget'])
-      await tab.waitForTimeout(CALL_STILL_MS + 150)
       // Late: It answered a moment after the press, and the second falls longer after that press than what comes at once is kept from it
-      await run((site) => {
-        site.draw('view', '<button class="ask">Try again</button>')
-        site.does('Try again', () => setTimeout(() => site.draw('over', '<button class="ask">Stop</button>'), 400))
-      })
-      await press()
-      await tab.waitForTimeout(CALL_STILL_MS + 150)
-      await press()
-      expect(await got()).toEqual(['Forget', 'Try again'])
+      const late = async (tries = 10): Promise<void> => {
+        const { tab, press, got, run } = await come(true)
+        await run((site) => {
+          site.draw('view', '<button class="ask">Try again</button>')
+          site.does('Try again', () => setTimeout(() => site.draw('over', '<button class="ask">Stop</button>'), 400))
+        })
+        await press()
+        await onceThere(tab, 'Stop', 230)
+        await press()
+        if ((await later(tab)) >= CALL_STILL_MS && tries > 1) return late(tries - 1)
+        expect(await got()).toEqual(['Try again'])
+      }
+      await late()
     },
     60_000,
   )
@@ -245,7 +439,7 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
       await press()
       await tab.waitForTimeout(100)
       expect(await got()).toEqual(['Forget'])
-      await tab.waitForTimeout(CALL_STILL_MS + 150)
+      await rested(tab)
       expect(await tab.locator('.press-cover').count()).toBe(0)
       await press()
       await tab.waitForFunction(() => (window as unknown as Site).got.length === 2)
@@ -301,14 +495,14 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
           .dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: 200, clientY: 322 })),
       )
       expect(await got()).toEqual([])
-      await tab.waitForTimeout(CALL_STILL_MS + 150)
+      await rested(tab)
       await press()
       expect(await got()).toEqual(['Pin'])
       await run((site) => {
         site.draw('over', '')
         site.draw('view', '<label class="ask" for="far">Open to agents</label><input type="checkbox" id="far" style="left: 10px; top: 10px" />')
       })
-      await tab.waitForTimeout(CALL_STILL_MS + 150)
+      await rested(tab)
       await tab.mouse.down()
       await tab.waitForTimeout(700)
       await tab.mouse.up()

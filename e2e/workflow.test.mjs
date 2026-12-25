@@ -744,6 +744,32 @@ describe.skipIf(!shell || process.platform === 'win32').each([
 describe.skipIf(!shell || process.platform === 'win32')('the browser suite on macOS and Windows', () => {
   const stackAt = flow.findIndex((step) => step.includes('node e2e/stack.mjs'))
 
+  test('says that the job was cut off where Windows ended the stack with it, and waits for a stack everywhere else', () => {
+    const stop = flow.find((step) => step.includes('id: stop'))
+    expect(stop).toMatch(/^ {10}JOB: \$\{\{ job\.status \}\}$/m)
+    const temp = mkdtempSync(path.join(os.tmpdir(), 'it-platforms-test-'))
+    try {
+      // The step as it is written, where no stack wrote down how it ended, and it waits for a second only
+      const ran = (system, job) =>
+        asRunner(scriptOf(stop).replace(/seq 1 \d+/, 'seq 1 1'), {
+          env: { ...process.env, RUNNER_OS: system, JOB: job, IT_STACK_LOGS: temp, GITHUB_OUTPUT: path.join(temp, 'output') },
+          cwd: temp,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+      const cut = ran('Windows', 'cancelled')
+      expect([cut.status, cut.stdout]).toEqual([1, expect.stringMatching(/^::error::The job was cut off/)])
+      for (const [system, job] of [
+        ['Windows', 'failure'],
+        ['macOS', 'cancelled'],
+      ]) {
+        const waited = ran(system, job)
+        expect([waited.status, waited.stdout], `${system}, ${job}`).toEqual([1, expect.stringMatching(/^::error::The stack had not ended/)])
+      }
+    } finally {
+      rmSync(temp, { recursive: true, force: true })
+    }
+  })
+
   test('leaves the folder It is started in empty until the stack starts It there', () => {
     const before = flow.slice(0, stackAt).filter((step) => step.includes('it-programs/$PROGRAM'))
     expect(before.length).toBeGreaterThan(0)

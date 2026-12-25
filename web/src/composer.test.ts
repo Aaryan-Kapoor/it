@@ -14,7 +14,8 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
-const NOW = Date.now()
+/** When the machines, the folders and the screens below were heard from last: as each test begins, however long the ones before it took. */
+let NOW = Date.now()
 const asked: { name: string; args: Record<string, unknown> }[] = []
 let answer: (name: string, args: Record<string, unknown>) => Promise<unknown> = async () => ({ key: 'wabcdefghijklmnop' })
 const call = async (fn: unknown, args: Record<string, unknown>) => {
@@ -195,6 +196,12 @@ function sized(name: string, size: number, type = 'application/octet-stream'): F
 const chips = () => [...host.querySelectorAll('.cp-att b')].map((n) => n.textContent)
 
 beforeEach(async () => {
+  NOW = Date.now()
+  for (const m of [machine, laptop]) {
+    m.lastSeenAt = NOW
+    for (const f of m.folders) f.at = NOW
+  }
+  for (const s of SCREENS) s.lastSeenAt = NOW
   asked.length = 0
   started.length = 0
   localStorage.clear()
@@ -434,14 +441,23 @@ describe('how it moves', () => {
     drawn()
     await shown()
     await open()
-    expect(host.querySelector('.pl-veil')!.hasAttribute('data-going')).toBe(false)
-    await key(area(), 'Escape')
-    expect(host.querySelector('.pl-veil')!.hasAttribute('data-going')).toBe(true)
-    // As it goes it takes a press and does nothing with it
-    await click(host.querySelector('.pl-veil'))
-    expect(composer()).toBeNull()
-    await settle(300)
-    expect(host.querySelector('.pl-veil')).toBeNull()
+    const veil = () => host.querySelector('.pl-veil')
+    expect(veil()!.hasAttribute('data-going')).toBe(false)
+    // Its time passes only as it is told to here: on a slow computer it could be gone before it was looked at
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await key(area(), 'Escape')
+      expect(veil()!.hasAttribute('data-going')).toBe(true)
+      // As it goes it takes a press and does nothing with it
+      await click(veil())
+      expect(composer()).toBeNull()
+      await act(async () => void vi.advanceTimersByTime(250))
+      expect(veil()!.hasAttribute('data-going')).toBe(true)
+      await act(async () => void vi.advanceTimersByTime(50))
+      expect(veil()).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   test('where the system asks for stillness, nothing changes shape, the dim goes at once and nothing shakes', async () => {
@@ -996,8 +1012,13 @@ describe('how it asks', () => {
 })
 
 describe('the machine', () => {
-  const tower = { ...machine, id: 'm3', name: 'tower', runsIt: false, lastSeenAt: NOW - 2 * 3_600_000 }
-  const bare = { ...machine, id: 'm4', name: 'attic', runsIt: false, harnesses: [], wanted: [], starts: [] }
+  let tower: typeof machine
+  let bare: typeof machine
+  // Copied as each test begins, so that they were heard from as lately as the one they are copied from
+  beforeEach(() => {
+    tower = { ...machine, id: 'm3', name: 'tower', runsIt: false, lastSeenAt: NOW - 2 * 3_600_000 }
+    bare = { ...machine, id: 'm4', name: 'attic', runsIt: false, harnesses: [], wanted: [], starts: [] }
+  })
 
   test('lists the machines, one that cannot be used dim with its state, and one that lacks the chosen app with that said', async () => {
     localStorage.setItem('it.start.choices', JSON.stringify({ app: { m1: 'codex' } }))
@@ -1101,7 +1122,10 @@ describe('the machine', () => {
 })
 
 describe('with no agent app', () => {
-  const bare = { ...machine, harnesses: [], wanted: [], starts: [] }
+  let bare: typeof machine
+  beforeEach(() => {
+    bare = { ...machine, harnesses: [], wanted: [], starts: [] }
+  })
   const note = () => host.querySelector('.cp-said') as HTMLElement | null
 
   test('on any machine, Enter and Start say how to connect one, keep the words and files, and start nothing', async () => {
