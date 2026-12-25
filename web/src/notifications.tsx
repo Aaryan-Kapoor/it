@@ -175,7 +175,8 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
                   },
                   (err) => {
                     setSending(null)
-                    setError(refusal(err).message)
+                    // One that is kept goes again by itself, as is said of it: only one refused for good is there to be pressed again
+                    if (pendingAnswer(n.id) === null) setError(refusal(err).message)
                   },
                 )
               }}
@@ -196,11 +197,11 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
         {sending !== null && n.answer === null && (
           <span className="note-answered">
             “{n.buttons.find((b) => b.action === sending)?.label ?? sending}” is not confirmed yet.{' '}
-            {saved ? 'Saved on this browser and retried when It is back' : 'Keep this tab open until it is sent'}
+            {saved ? 'Saved on this browser, and sent again by itself' : 'Keep this tab open until it is sent'}
           </span>
         )}
       </span>
-      {error && (
+      {error && n.answer === null && (
         <span className="error" role="alert">
           {error}
         </span>

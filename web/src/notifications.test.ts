@@ -104,7 +104,7 @@ test('what became of an answer given in the tray is said aloud: that it is on it
   const where = host.querySelector('.notif-item [role="status"]')!
   expect(where.textContent).toBe('')
   await act(async () => button('Fine').click())
-  expect(where.textContent).toBe('“Fine” is not confirmed yet. Saved on this browser and retried when It is back')
+  expect(where.textContent).toBe('“Fine” is not confirmed yet. Saved on this browser, and sent again by itself')
   // Refused: said as an alert, and the choice can be made again
   await act(async () => answer!.refuse(new ConvexError({ code: 'conflict', message: 'That could not be sent.' })))
   expect(where.textContent).toBe('')
@@ -203,6 +203,18 @@ test('closing and reopening the tray restores the pending choice without allowin
   notes = [{ ...notes[0], answer: 'ok' }]
   await drawn()
   expect(host.querySelector('.notif-item [role="status"]')?.textContent).toBe('Sent to your agent: Fine')
+})
+
+test('an answer It does not take yet is said to go again by itself, and not in red that it was refused', async () => {
+  await drawn()
+  await act(async () => bell().click())
+  await act(async () => button('Fine').click())
+  await act(async () => answer!.refuse(new ConvexError({ code: 'limit', message: 'Too many actions are waiting for your agents.', retryAfterMs: 60_000 })))
+  const row = () => host.querySelector('.notif-item')!
+  expect([row().querySelector('.error'), row().querySelector('[role="status"]')!.textContent]).toEqual([
+    null,
+    '“Fine” is not confirmed yet. Saved on this browser, and sent again by itself',
+  ])
 })
 
 test('one about a page that a workspace shows is opened in the workspace, from the tray and from its toast, and one about any other page at the page, as from an older backend', async () => {
