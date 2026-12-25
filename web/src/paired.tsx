@@ -6,6 +6,7 @@ import { handsOn } from './asked'
 import { askNow } from './backend'
 import { useAsk } from './dialog'
 import { ago, api, type Id, useNow } from './lib'
+import { theirs } from './theirs'
 import { withCode } from './update'
 
 export interface Paired {
@@ -59,14 +60,14 @@ function endingOthers(paired: Paired[]): string {
 }
 
 /** A paired browser by the displays it is, or null for one that is none. */
-const browserName = (s: Paired): string | null => (s.displays.length ? s.displays.map((d) => d.name).join(', ') : null)
+const browserName = (s: Paired): string | null => (s.displays.length ? s.displays.map((d) => theirs(d.name)).join(', ') : null)
 
 /** What asked for the code a browser was paired with, as the end of a sentence. */
 function letInBy(by: Paired['invitedBy']): string {
   if (!by) return ''
-  if (by.kind === 'machine') return ` with a code the machine “${by.name}” asked for`
+  if (by.kind === 'machine') return ` with a code the machine “${theirs(by.name)}” asked for`
   if (!by.paired) return ' with a code asked for by a browser whose pairing has ended since'
-  return by.name === null ? ' with a code a paired browser asked for' : ` with a code the browser “${by.name}” asked for`
+  return by.name === null ? ' with a code a paired browser asked for' : ` with a code the browser “${theirs(by.name)}” asked for`
 }
 
 /**
@@ -139,8 +140,8 @@ export function PairedBrowsers() {
                       : s.displays.length === 1 && 'Its display stays in the list, under its name, until you forget it.',
                     goesAlong(s.along, me),
                   ]
-                  const name = browserName(s)
-                  const title = s.mine ? 'End this browser’s pairing?' : name ? `End “${name}”?` : 'End this paired browser?'
+                  const called = browserName(s)
+                  const title = s.mine ? 'End this browser’s pairing?' : called ? `End “${called}”?` : 'End this paired browser?'
                   void ask({
                     title,
                     said: said.filter(Boolean).join(' '),
@@ -201,10 +202,10 @@ export function RevokeMachine({ m }: { m: Revocable }) {
       <button
         type="button"
         className="link danger"
-        aria-label={`Revoke ${m.name}`}
+        aria-label={`Revoke ${theirs(m.name)}`}
         onClick={() =>
           void ask({
-            title: `Revoke “${m.name}”?`,
+            title: `Revoke “${theirs(m.name)}”?`,
             said: withCode(revoking(m)),
             act: 'Revoke',
             danger: true,

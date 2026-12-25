@@ -23,6 +23,7 @@ import { displayKey, type Id, navigate, refusal, useBackendTakes, whenLetGo } fr
 import { usePhone } from './pop'
 import { appChoices, newClientId, type ScreenRow, startRefusal } from './start-data'
 import { type StartGoing, startWith } from './startfiles'
+import { theirs } from './theirs'
 import { used } from './used'
 
 /**
@@ -398,7 +399,9 @@ export function Composer({
               <span className="cp-att-pic" data-file={p.file.type.startsWith('image/') ? undefined : ''}>
                 {p.file.type.startsWith('image/') ? <Thumb file={p.file} label={p.file.name} /> : <Glyph name="file" size={14} />}
               </span>
-              <b title={p.file.name}>{p.file.name}</b>
+              <b dir="auto" title={p.file.name}>
+                {p.file.name}
+              </b>
               {isPasted(p.file) && !busy && (
                 <button type="button" className="cp-att-edit" onClick={() => void edit(p)}>
                   Edit
@@ -408,7 +411,7 @@ export function Composer({
                 <button
                   type="button"
                   className="cp-att-x"
-                  aria-label={`Take off ${p.file.name}`}
+                  aria-label={`Take off ${theirs(p.file.name)}`}
                   title="Take it off"
                   onClick={() => {
                     att.remove(p.id)

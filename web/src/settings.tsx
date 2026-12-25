@@ -46,6 +46,7 @@ import { MediaGrants } from './recording'
 import type { MachineRow } from './start-data'
 import './pill.css'
 import { current, signOut as endSession, recheck, spaced } from './session'
+import { theirs } from './theirs'
 
 interface DisplayRow {
   id: string
@@ -84,7 +85,9 @@ export function lockChoices(pages: Lockable[], now: number): { id: string; said:
     id: p.id,
     said:
       (titles.get(p.title) ?? 0) > 1
-        ? [p.title, agentName(p.agent ?? null), p.machine, p.updatedAt === undefined ? null : ago(p.updatedAt, now)].filter(Boolean).join(' · ')
+        ? [theirs(p.title), agentName(p.agent ?? null), p.machine && theirs(p.machine), p.updatedAt === undefined ? null : ago(p.updatedAt, now)]
+            .filter(Boolean)
+            .join(' · ')
         : p.title,
   }))
 }
@@ -168,6 +171,7 @@ function DisplayItem({
             autoFocus
             ref={opensChosen}
             aria-label="Display name"
+            dir="auto"
             placeholder="Kitchen TV"
             maxLength={60}
             value={name}
@@ -184,7 +188,7 @@ function DisplayItem({
       ) : (
         <div className="row-main">
           <Name className="row-name">
-            {d.name}
+            <bdi>{d.name}</bdi>
             {here && <span className="chip quiet">This display</span>}
             {d.paired === false && (
               <span className="chip quiet" title="Its browser’s pairing has ended. It shows nothing until that browser is paired again.">
@@ -204,13 +208,18 @@ function DisplayItem({
                 ? 'Shows nothing until its browser is paired again'
                 : `Last open ${ago(d.lastSeenAt, now)}`}
             {/* Said beside when it was open, and not as another mark beside its name, where there is seldom room for it */}
-            {lockable && d.lockedTo && <span title="It keeps to this page, and agents show no other page here."> · Locked to “{d.lockedTo.title}”</span>}
+            {lockable && d.lockedTo && (
+              <span title="It keeps to this page, and agents show no other page here.">
+                {' '}
+                · Locked to “<bdi>{d.lockedTo.title}</bdi>”
+              </span>
+            )}
           </span>
         </div>
       )}
       <span className="row-actions">
         {(owner || here) && name === null && (
-          <button ref={renaming} type="button" className="link" aria-label={`Rename ${d.name}`} onClick={() => setName(d.named ? d.name : '')}>
+          <button ref={renaming} type="button" className="link" aria-label={`Rename ${theirs(d.name)}`} onClick={() => setName(d.named ? d.name : '')}>
             Rename
           </button>
         )}
@@ -218,7 +227,7 @@ function DisplayItem({
           <button
             type="button"
             className="link danger"
-            aria-label={`Forget ${d.name}`}
+            aria-label={`Forget ${theirs(d.name)}`}
             onClick={() => {
               // What becomes of its place in the list is said as well: ending its pairing, under Paired browsers, asks nearly the same and leaves it there
               const said = [
@@ -230,7 +239,7 @@ function DisplayItem({
                 'It leaves this list, and its name and its settings go with it.',
                 along,
               ]
-              const title = here ? 'Forget this display?' : `Forget “${d.name}”?`
+              const title = here ? 'Forget this display?' : `Forget “${theirs(d.name)}”?`
               void ask({
                 title,
                 said: said.filter(Boolean).join(' '),
@@ -263,7 +272,7 @@ function DisplayItem({
             <input
               type="checkbox"
               role="switch"
-              aria-label={`Notifications, ${d.name}`}
+              aria-label={`Notifications, ${theirs(d.name)}`}
               aria-checked={push.shown}
               checked={push.shown}
               onChange={() => {
@@ -292,7 +301,7 @@ function DisplayItem({
             <input
               type="checkbox"
               role="switch"
-              aria-label={`Open to agents, ${d.name}`}
+              aria-label={`Open to agents, ${theirs(d.name)}`}
               aria-checked={agents.shown}
               checked={agents.shown}
               onChange={() => agents.choose(!agents.shown, act(allowAgents({ displayId: d.id as Id<'displays'>, allowed: !agents.shown })))}
@@ -306,7 +315,7 @@ function DisplayItem({
               <small className="switch-sub">Keeps the display to one page, and agents show no other there.</small>
             </span>
             <select
-              aria-label={`Locked to, ${d.name}`}
+              aria-label={`Locked to, ${theirs(d.name)}`}
               value={lockedTo.shown}
               onChange={(e) =>
                 lockedTo.choose(
@@ -329,7 +338,7 @@ function DisplayItem({
                   .map((p) => (p.id === d.lockedTo?.id ? { ...p, title: d.lockedTo.title } : p)),
                 now,
               ).map((p) => (
-                <option key={p.id} value={p.id}>
+                <option key={p.id} value={p.id} dir="auto">
                   {p.said}
                 </option>
               ))}
@@ -347,7 +356,9 @@ function LockedHere({ display, lockedTo, act }: { display: DisplayRow; lockedTo:
   const unlock = useMutation(api.displays.unlock)
   return (
     <p className="notice" role="status">
-      <span>This display is locked to “{lockedTo.title}”: it keeps to that page, and agents show no other page here.</span>
+      <span>
+        This display is locked to “<bdi>{lockedTo.title}</bdi>”: it keeps to that page, and agents show no other page here.
+      </span>
       <button type="button" onClick={() => navigate(`/p/${encodeURIComponent(lockedTo.slug)}`)}>
         Back to the page
       </button>
@@ -482,7 +493,7 @@ function AddDisplay({ onClose, displays = [] }: { onClose: () => void; displays?
     <Dialog title="Add a display" onClose={onClose} className="pairing">
       {of.letIn ? (
         <p className="modal-lede" role="status">
-          {`${of.letIn.name} is paired as a screen. Give it a name of its own with Rename, under Displays. How long it stays lit is set on the device itself.`}
+          {`${theirs(of.letIn.name)} is paired as a screen. Give it a name of its own with Rename, under Displays. How long it stays lit is set on the device itself.`}
         </p>
       ) : !of.code ? (
         <NoCode of={of} />

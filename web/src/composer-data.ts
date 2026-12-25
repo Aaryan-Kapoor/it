@@ -8,6 +8,7 @@ import { startModes } from '@it/protocol'
 import { appChoiceName, appName } from './appmark'
 import { type AppChoice, appChoices, effortsFor, type MachineRow, machineOnline, modelShort, modelsOffered, type ScreenRow, shortPath } from './start-data'
 import { keptInTab, tabChanged } from './tab'
+import { theirs } from './theirs'
 
 // ---------- how it asks ----------
 
@@ -133,13 +134,13 @@ const together = (names: readonly string[]): string => (names.length > 1 ? `${na
 export function appsOffSaid(machine: MachineRow | null): string | null {
   const off = machine ? appChoices(machine).filter((a) => a.word === 'Found, not connected' && a.harness !== 'openclaw') : []
   if (!machine || !off.length) return null
-  return `${together(off.map((a) => a.name))} ${off.length > 1 ? 'are' : 'is'} off for It on ${machine.name}. Turn ${off.length > 1 ? 'one' : 'it'} on under Machines.`
+  return `${together(off.map((a) => a.name))} ${off.length > 1 ? 'are' : 'is'} off for It on ${theirs(machine.name)}. Turn ${off.length > 1 ? 'one' : 'it'} on under Machines.`
 }
 
 /** What the composer says where the app chosen last on a machine cannot be started there now, and another is started instead. */
 export function startsInstead(kept: AppChoice, app: AppChoice, machine: string): string {
   const why = kept.word === 'Found, not connected' ? 'is off for It' : kept.word === 'Turned off' ? 'has It’s add-on turned off' : 'cannot be started'
-  return `${appChoiceName(kept.harness, kept.via)} ${why} on ${machine}, so ${appChoiceName(app.harness, app.via)} starts instead.`
+  return `${appChoiceName(kept.harness, kept.via)} ${why} on ${theirs(machine)}, so ${appChoiceName(app.harness, app.via)} starts instead.`
 }
 
 // ---------- the models ----------
@@ -264,7 +265,7 @@ export function machineChoices(machines: readonly MachineRow[], harness: string 
  */
 export function startBlocked(machine: MachineRow | null, app: AppChoice | null, now: number): { menu: 'machine' | 'model'; text: string } | null {
   if (!machine) return { menu: 'machine', text: 'Choose the machine the agent works on.' }
-  const name = machine.name
+  const name = theirs(machine.name)
   const down = machineState(machine, now)
   if (down === 'paused') return { menu: 'machine', text: `${name} hands nothing to an agent for now. Update It there, or choose another machine.` }
   if (down) return { menu: 'machine', text: `${name} is off. Start It there, or choose another machine.` }

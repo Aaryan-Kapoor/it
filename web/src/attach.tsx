@@ -9,6 +9,7 @@ import { type ClipboardEvent, type ReactNode, useCallback, useEffect, useRef, us
 import { Glyph } from './glyphs'
 import { whenLetGo } from './lib'
 import { keptInTab, tabChanged } from './tab'
+import { theirs } from './theirs'
 
 /** A file the person has added. */
 export interface Picked {
@@ -53,12 +54,12 @@ export function admit<T extends { name: string; size: number; folder?: boolean }
   let total = has.reduce((n, f) => n + f.size, 0)
   let tooMany = 0
   for (const f of adding) {
-    if (f.folder) said.push(`“${f.name}” is a folder. Add the files in it instead.`)
+    if (f.folder) said.push(`“${theirs(f.name)}” is a folder. Add the files in it instead.`)
     else if (f.size > LIMITS.actionFileBytes)
-      said.push(`“${f.name}” is ${sizeSaid(f.size)}, and a file that goes with a message is at most ${sizeSaid(LIMITS.actionFileBytes)}.`)
+      said.push(`“${theirs(f.name)}” is ${sizeSaid(f.size)}, and a file that goes with a message is at most ${sizeSaid(LIMITS.actionFileBytes)}.`)
     else if (has.length + taken.length >= LIMITS.actionFiles) tooMany++
     else if (total + f.size > LIMITS.actionFilesBytes)
-      said.push(`“${f.name}” would take the files past ${sizeSaid(LIMITS.actionFilesBytes)}, the most that goes with one message.`)
+      said.push(`“${theirs(f.name)}” would take the files past ${sizeSaid(LIMITS.actionFilesBytes)}, the most that goes with one message.`)
     else {
       taken.push(f)
       total += f.size
@@ -421,7 +422,7 @@ export function FileChip({
     <span className={`att-chip${compact ? ' att-chip--compact' : ''}${going ? ' is-sending' : ''}`}>
       <span className="att-th">{p.file.type.startsWith('image/') ? <Thumb file={p.file} label={p.file.name} /> : endingOf(p.file.name)}</span>
       <span className="att-text">
-        <span className="att-name" title={p.file.name}>
+        <span className="att-name" dir="auto" title={p.file.name}>
           {p.file.name}
         </span>
         <small>{going ? (sent >= 1 ? 'Sent, waiting for It to take it' : `Sending, ${Math.floor(sent * 100)}%`) : `${kind} · ${sizeSaid(p.file.size)}`}</small>
@@ -432,7 +433,7 @@ export function FileChip({
         </button>
       )}
       {onRemove && !going && (
-        <button type="button" className="att-x" aria-label={`Take off ${p.file.name}`} title="Take it off" onClick={onRemove}>
+        <button type="button" className="att-x" aria-label={`Take off ${theirs(p.file.name)}`} title="Take it off" onClick={onRemove}>
           <Glyph name="x" size={12} />
         </button>
       )}
@@ -489,7 +490,7 @@ export function FilesSent({ files, className = '' }: { files: FileSaid[] | null 
         const own = thumbFor(f)
         return (
           // biome-ignore lint/suspicious/noArrayIndexKey: two files of one message may share a name
-          <span key={`${i}:${f.name}`} className="att-sent-one" title={`${f.name} · ${kindOf(f.type, f.name)} · ${sizeSaid(f.size)}`}>
+          <span key={`${i}:${f.name}`} className="att-sent-one" title={`${theirs(f.name)} · ${kindOf(f.type, f.name)} · ${sizeSaid(f.size)}`}>
             {own ? <Thumb file={own} label={f.name} /> : <span className="att-ending">{endingOf(f.name)}</span>}
           </span>
         )

@@ -20,6 +20,7 @@ import {
   workspaceStatus,
 } from '@it/protocol'
 import { appChoiceName, appName } from './appmark'
+import { theirs } from './theirs'
 
 // ---------- what the backend gives ----------
 
@@ -146,15 +147,16 @@ export function startRefusal(
   machine: string,
 ): string {
   if (said.code === 'invalid' && said.notConnected)
-    return `${app} is not connected to It on ${machine} any more. Choose another app, or connect it under Machines.`
-  if (said.code === 'invalid' && said.cannotStart) return `It on ${machine} is too old to start ${app} from here. Update It there, or choose another machine.`
-  if (said.code === 'unavailable' && said.paused) return `${machine} hands nothing to an agent for now. Update It there, or choose another machine.`
-  if (said.code === 'unavailable' && said.off) return `${machine} is off. Start It there, or choose another machine.`
+    return `${app} is not connected to It on ${theirs(machine)} any more. Choose another app, or connect it under Machines.`
+  if (said.code === 'invalid' && said.cannotStart)
+    return `It on ${theirs(machine)} is too old to start ${app} from here. Update It there, or choose another machine.`
+  if (said.code === 'unavailable' && said.paused) return `${theirs(machine)} hands nothing to an agent for now. Update It there, or choose another machine.`
+  if (said.code === 'unavailable' && said.off) return `${theirs(machine)} is off. Start It there, or choose another machine.`
   if (said.code === 'conflict' && said.filesGone) return 'The files sent with this start are not kept any more. Attach them again, and start it again.'
   if (said.code === 'unavailable') return 'It could not be reached for long enough to finish the start. Start it again, and it goes on from where it stopped.'
   if (said.code === 'rate_limited') return 'Starts came too fast. Try again in a moment.'
   if (said.code === 'forbidden') return 'Only a browser paired as yours can start an agent.'
-  if (said.code === 'not_found') return `${machine} is not one of your machines any more. Choose another.`
+  if (said.code === 'not_found') return `${theirs(machine)} is not one of your machines any more. Choose another.`
   return said.message || 'That did not start. Try again in a moment.'
 }
 
@@ -216,7 +218,7 @@ export function appStanding(m: MachineRow, h: AppOnMachine): AppChoice {
       word: 'Turned off',
       tone: 'off',
       startable: false,
-      detail: `It’s add-on is turned off in ${name} on ${m.name}.`,
+      detail: `It’s add-on is turned off in ${name} on ${theirs(m.name)}.`,
       fix: { kind: 'turnOn', label: 'Turn back on' },
     }
   if (wanted && h.addon === 'needs_approval')
@@ -245,7 +247,7 @@ export function appChoices(m: MachineRow): AppChoice[] {
         startable: false,
         word: 'Update It there',
         tone: 'wait',
-        detail: `It on ${m.name} is too old to start ${s.name} from here.`,
+        detail: `It on ${theirs(m.name)} is too old to start ${s.name} from here.`,
         fix: { kind: 'machines', label: 'Open Machines' },
       }
     return s

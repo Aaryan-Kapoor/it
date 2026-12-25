@@ -42,6 +42,7 @@ import {
   startingChoices,
 } from './start-data'
 import type { StartFill } from './startfill'
+import { theirs } from './theirs'
 
 /** What the person chose here that is not, or not yet, what the browser remembers: as a failed start's fill sets it. */
 interface Over {
@@ -209,7 +210,7 @@ export function useChoices(machines: readonly MachineRow[], now: number): Choice
       model: { ...r.model, [id]: x.id },
     }))
     if (moved) {
-      say(`Moved to ${to.name}`, was)
+      say(`Moved to ${theirs(to.name)}`, was)
       light('machine')
     }
   }
@@ -236,7 +237,7 @@ export function useChoices(machines: readonly MachineRow[], now: number): Choice
       ...(next ? { app: { ...r.app, [to.id]: choiceId(next.harness, next.via) } } : {}),
     }))
     if (app && !same && next) {
-      say(`No ${appName(app.harness)} on ${to.name}`, was)
+      say(`No ${appName(app.harness)} on ${theirs(to.name)}`, was)
       light('model')
     }
   }
