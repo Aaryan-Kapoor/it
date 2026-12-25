@@ -11,6 +11,7 @@
 // The stand-in browser is at the address of a machine on the network, as such a screen is:
 // @vitest-environment-options {"url": "http://workstation.lan:4700/"}
 import { createHash } from 'node:crypto'
+import { TAKES } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -347,7 +348,8 @@ describe('the whole site, paired, on plain http', () => {
     copied.length = 0
     Object.assign(answers, {
       'displays:register': () => DISPLAY,
-      'displays:heartbeat': () => ({ now: Date.now() }),
+      // It names what it takes, by which a question in the tray is said to be read there and not put away
+      'displays:heartbeat': () => ({ now: Date.now(), takes: [TAKES.notificationsOpened] }),
       'displays:signOutToken': () => ({ token: 'sign-out-token', raisesTo: 1, display: 'display-1' }),
       'displays:signOut': () => ({ job: 'job-1' }),
       'displays:signOutConfirmed': () => true,
