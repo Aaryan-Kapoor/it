@@ -362,10 +362,20 @@ export default defineSchema({
      * The last few conversations a person stopped, when, and where the stop stands in the order
      * the person's clicks and stops are written in (`sequence`): what was waiting for one by then
      * is not reopened for. A stop with no place in that order was made before stops had one, and
-     * is before every click that has one.
+     * is before every click that has one. One that waited in a browser for It says when it was
+     * pressed as well, before the moment It had it.
      */
     stops: v.optional(
-      v.array(v.object({ harness: v.string(), sessionId: v.string(), at: v.number(), run: v.optional(v.string()), sequence: v.optional(v.number()) })),
+      v.array(
+        v.object({
+          harness: v.string(),
+          sessionId: v.string(),
+          at: v.number(),
+          pressed: v.optional(v.number()),
+          run: v.optional(v.string()),
+          sequence: v.optional(v.number()),
+        }),
+      ),
     ),
     /**
      * That the stops kept here from before stops had a place in that order have been seen to:

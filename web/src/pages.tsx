@@ -5,7 +5,7 @@ import { type ConvexReactClient, useConvex, useMutation, useQuery } from 'convex
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Aloud, ChangedAloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark } from './appmark'
-import { draftOf, dropDrafts, tooLongSaid, useDraft } from './attach'
+import { draftOf, dropDrafts, NotSent, pastedFiles, type SentFrom, together, tooLongSaid, useDraft, useDropped } from './attach'
 import { askNow, askTillAnswered } from './backend'
 import {
   IconBack,
@@ -31,7 +31,23 @@ import { Go } from './go'
 import { Card as GridCard, usePlaces, useSettled } from './grid'
 import { found, type PageCardRow, pageCards, SORTS, type Sort, stepFrom, type WorkspaceCardRow } from './grid-data'
 import { composing, openInSight } from './keys'
-import { agentName, ago, api, dayOf, headed, heardBy, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, useBackendTakes, useNow, useTitle } from './lib'
+import {
+  agentName,
+  ago,
+  api,
+  dayOf,
+  headed,
+  heardBy,
+  type Id,
+  NOT_YET_REVOKED,
+  navigate,
+  refusal,
+  serverNow,
+  stopMade,
+  useBackendTakes,
+  useNow,
+  useTitle,
+} from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { useAway } from './menu'
@@ -64,7 +80,7 @@ import { useSession } from './session'
 import { StillPicture } from './stills'
 import { Starters, useTour, Welcome } from './welcome'
 import { NOTHING_TO_STOP, pinnedSaid, useConnected } from './workspace-data'
-import { type MenuProps, MoreButton, useNewest } from './workspace-seat'
+import { I, type MenuProps, MoreButton, useNewest } from './workspace-seat'
 import { allowedFor, type Delivery, deliveryOf, deliverySaid, heldDelivery, type Said, SENDING_SAID_MS } from './workspace-words'
 
 export interface Card {
@@ -725,6 +741,9 @@ export function PageView({
   const [talking, setTalking] = useState(false)
   // A line of the agent's tucked into the bubble, waiting to be read: said in the bubble's name and drawn as a dot on it
   const [talkWaiting, setTalkWaiting] = useState(false)
+  // Whether the box to its agent holds something that was not sent, which the bubble says as the pill and the closed seat do
+  const [typedTo] = useDraft(talkDraft(user, page?.id ?? ''))
+  const talkKept = typedTo.text.trim() !== '' || typedTo.failed !== null
   const talkButton = useRef<HTMLButtonElement>(null)
   // Who hears that the person has just typed in the page: the agent's line, which then goes back into the bubble
   const typers = useRef(new Set<() => void>())
@@ -933,13 +952,15 @@ export function PageView({
               type="button"
               className="nav-action talk-btn"
               data-waiting={talkWaiting || undefined}
+              data-draft={talkKept && !talking ? '' : undefined}
               aria-expanded={talking}
               aria-controls={talking ? 'page-talk' : undefined}
               title={mayTalk ? `${talkSaid} (/)` : talkSaid}
-              aria-label={`${talkSaid}${talkWaiting ? ', a new line waits' : ''}`}
+              aria-label={`${talkSaid}${talkWaiting ? ', a new line waits' : ''}${talkKept && !talking ? ', a draft is kept' : ''}`}
               onClick={() => setTalking(!talking)}
             >
               <IconSay />
+              {talkKept && !talking && <small className="talk-draft">{I.pencil(8)}</small>}
             </button>
           )}
           {!inMore && display && takesLock && page.version !== null && <Lock display={display} page={{ id: page.id }} here={lockedHere} />}
@@ -1275,6 +1296,9 @@ function Thread({ typed, children }: { typed: Said[]; children: ReactNode }) {
   )
 }
 
+/** Said where a file is dropped or pasted on the box above a page. */
+const NO_FILES = 'A file cannot go with what you type here. Start something new on Pages to send one with it.'
+
 function Talk({
   user,
   artifactId,
@@ -1329,6 +1353,8 @@ function Talk({
   const text = draft.text
   const setText = useCallback((typed: string) => change((d) => ({ ...d, text: typed })), [change])
   const [error, setError] = useState('')
+  // No file goes with what is typed here: said, where the browser would open one that is dropped in a tab of its own
+  useDropped(open && mayType, () => setError(NO_FILES))
   const box = useRef<HTMLTextAreaElement>(null)
   const peek = useRef<HTMLElement>(null)
   const edits = useRef(0)
@@ -1378,6 +1404,12 @@ function Talk({
           : undefined
       return { id: m.id, who: 'person' as const, text: m.text, at: x?.at ?? m.at, ...(delivery ? { delivery } : {}) }
     })
+  // One that went by itself after the tab was loaded again, or from another tab, is known by the id it
+  // was sent under. What It made of it is noted with it, as of any other, once It says so
+  useEffect(() => {
+    const made = (m: SentFrom) => (m.actionId ? undefined : recent?.find((a) => (a as { typedAs?: string }).typedAs === m.id)?.id)
+    if (draft.sent?.some(made)) change((d) => ({ ...d, sent: d.sent?.map((m) => ({ ...m, actionId: m.actionId ?? made(m) })) }))
+  }, [recent, draft.sent, change])
   const lineAt = line?.at ?? null
   // Whether a call is open now, as a new line comes: it is read there and not passed in, since a new line is what this answers to
   const callingNow = useRef(calling)
@@ -1478,20 +1510,27 @@ function Talk({
         {null}
       </>
     )
-  const tooLong = text.length > LIMITS.messageText
+  const length = text.trim().length
+  const tooLong = length > LIMITS.messageText
   // Said above the box, but for refused words that are in it to be mended. Timed by this browser's own clock, as they were made by it
   const above = kept
     .filter((m) => !m.refused || m.text !== text)
     .map((m) => ({ id: m.id, who: 'person' as const, text: m.text, at: m.at, delivery: heldDelivery(m, Date.now(), connected) }))
   const turnedDown = above.findLast((m) => m.delivery.is === 'refused')
   const answered = (m: Said) => said !== null && said.at > m.at
-  const send = async () => {
+  const send = () => {
+    // The keys go back to the words from the button they were pressed on, also where nothing is sent, as by the second click of two
+    box.current?.focus({ preventScroll: true })
     const typed = text.trim()
     if (!typed || tooLong) return
     const held = boxHolds.current
     boxHolds.current = null
     if (refused) dismissMessage(user, artifactId, refused.id)
-    const id = held?.again && held.text === typed ? held.id : fresh()
+    // Refused words that found something else typed here are kept beside the box, and are not gone with the next that is sent
+    if (refused && held?.id !== refused.id) change((d) => ({ ...d, failed: together(d.failed, { text: refused.text, files: [] }) }))
+    void go(typed, held?.again && held.text === typed ? held.id : fresh())
+  }
+  const go = async (typed: string, id: string) => {
     setError('')
     // The box is emptied as the message goes: it is kept in this browser until It has it, and
     // said above the box meanwhile, so that what is typed next is a message of its own and not
@@ -1499,11 +1538,9 @@ function Talk({
     // after this one, as everything done on a page does (outbox.ts)
     change((d) => ({
       ...d,
-      text: '',
+      text: d.text.trim() === typed ? '' : d.text,
       sent: [...(d.sent ?? []).filter((m) => m.id !== id && m.id !== refused?.id), { id, text: typed, at: serverNow() }].slice(-SENT_MOST),
     }))
-    // The button turns off as the box empties, with the keyboard on it where it was pressed: the keys go back to the words
-    box.current?.focus({ preventScroll: true })
     try {
       const { actionId } = await message(convex, user, artifactId, id, typed)
       if (actionId) change((d) => ({ ...d, sent: d.sent?.map((m) => (m.id === id ? { ...m, actionId } : m)) }))
@@ -1511,10 +1548,10 @@ function Talk({
       const still = pendingMessages(user, artifactId).find((m) => m.id === id)
       // Kept, and sent again by itself: said above the box, and not put back to be sent a second time
       if (still && !still.refused) return
-      // Not sent: the words are put back to be mended, where nothing has been typed since
+      // Not sent: the words are put back to be mended, or are kept beside the box, where something has been typed since. One that It refused is still said above the box
       change((was) => {
         const d = { ...was, sent: was.sent?.filter((m) => m.id !== id) }
-        if (d.text) return d
+        if (d.text) return still ? d : { ...d, failed: together(d.failed, { text: typed, files: [] }) }
         boxHolds.current = { id, edits: edits.current, text: typed, again: !still }
         return { ...d, text: typed }
       })
@@ -1640,9 +1677,24 @@ function Talk({
             className="page-talk-form"
             onSubmit={(e) => {
               e.preventDefault()
-              void send()
+              send()
             }}
           >
+            {draft.failed && (
+              <NotSent
+                unsent={draft.failed}
+                onAgain={() => {
+                  const words = draft.failed!.text
+                  change((d) => ({ ...d, failed: null }))
+                  box.current?.focus({ preventScroll: true })
+                  void go(words, fresh())
+                }}
+                onLetGo={() => {
+                  change((d) => ({ ...d, failed: null }))
+                  box.current?.focus({ preventScroll: true })
+                }}
+              />
+            )}
             <textarea
               ref={box}
               className="page-talk-box"
@@ -1653,16 +1705,22 @@ function Talk({
               dir="auto"
               enterKeyHint="send"
               value={text}
+              onPaste={(e) => {
+                if (!pastedFiles(e).length) return
+                e.preventDefault()
+                setError(NO_FILES)
+              }}
               onChange={(e) => {
                 edits.current++
                 setText(e.target.value)
+                if (error === NO_FILES) setError('')
               }}
               onKeyDown={(e) => {
                 if (composing(e)) return
                 // Enter sends, and Shift and Enter starts a new line
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
-                  void send()
+                  send()
                   return
                 }
                 // Escape closes the box, and does not leave the page as it does anywhere else on the bar
@@ -1672,12 +1730,12 @@ function Talk({
                 onClose()
               }}
             />
-            <button type="submit" className="page-talk-send" disabled={!text.trim() || tooLong} aria-label="Send" title="Send (enter)">
+            <button type="submit" className="page-talk-send" aria-disabled={!text.trim() || tooLong || undefined} aria-label="Send" title="Send (enter)">
               <IconSend />
             </button>
             {/* That it is on its way, waits here or went the bar says aloud, as of anything done on the page. What was refused is said here, with why, and what is too long to send */}
             <Aloud>{tooLong ? tooLongSaid(null) : turnedDown ? `${deliverySaid(turnedDown.delivery, agent)}: ${turnedDown.text}` : ''}</Aloud>
-            {tooLong && <span className="page-talk-long">{tooLongSaid(text.length)}</span>}
+            {tooLong && <span className="page-talk-long">{tooLongSaid(length)}</span>}
             {/* Why words It refused were refused, beside them where they are in the box to be mended. Not in it, they are said above it, with why */}
             {(error || (refused && refused.text === text)) && (
               <span className="error" role="alert">
@@ -1758,7 +1816,7 @@ function Working({
   const askStop = () => {
     setSending(true)
     const release = holdPending(user)
-    stop({ artifactId, expectedRun, expectedSession: thisSession() })
+    stop({ artifactId, expectedRun, ...stopMade(), expectedSession: thisSession() })
       .then(
         (said) => {
           setSending(false)
@@ -1847,8 +1905,24 @@ function OutOfReach({ saved }: { saved: boolean }) {
   )
 }
 
+/**
+ * Where the last thing the person did has got to, with what can be asked of It about it. The
+ * question asked before that is held here, beside whatever is said: that changes as the agent takes
+ * the click or the connection is lost, and the question stays until it is answered.
+ */
+export function ActionStatus(of: Omit<Parameters<typeof StatusSaid>[0], 'ask'>) {
+  const [ask, asking] = useAsk()
+  return (
+    <>
+      <StatusSaid {...of} ask={ask} />
+      {asking}
+    </>
+  )
+}
+
 /** Where the last thing the person did has got to: saved here, accepted, or with the agent. */
-export function ActionStatus({
+function StatusSaid({
+  ask,
   artifactId,
   user,
   machine,
@@ -1873,6 +1947,8 @@ export function ActionStatus({
   conversation = true,
   workspace = false,
 }: {
+  /** Asks the person before a step, in a question that outlives what is said here. */
+  ask: ReturnType<typeof useAsk>[0]
   artifactId: Id<'artifacts'>
   user: string
   machine: string | null
@@ -1923,7 +1999,6 @@ export function ActionStatus({
   const convex = useConvex()
   const setWake = useMutation(api.machines.wake)
   const retry = useMutation(api.actions.retry)
-  const [ask, asking] = useAsk()
   const recent = useQuery(api.actions.forArtifact, { artifactId })
   // Asking for what was set aside to be tried again is It's to keep once It has answered, and is
   // said to be on its way until then, as a stop is, once it has been for a moment
@@ -2221,7 +2296,6 @@ export function ActionStatus({
           Try again
         </button>
       )}
-      {asking}
     </>
   )
   // Its machine will not start its conversation for it, and says why, with what to do: as for a
@@ -2317,7 +2391,6 @@ export function ActionStatus({
           Wake it
         </button>
       )}
-      {asking}
     </>
   )
 }

@@ -216,7 +216,8 @@
   font-size: 15px;
 }
 .ws-delivery.is-refused,
-.ws-delivery.is-dropped {
+.ws-delivery.is-dropped,
+.ws-delivery.is-never {
   color: var(--danger);
 }
 .ws-delivery.is-waits,
@@ -598,7 +599,7 @@
   flex: none;
   transition: opacity 0.14s var(--ease-swift);
 }
-.ws-send:disabled {
+.ws-send[aria-disabled="true"] {
   opacity: 0.35;
 }
 .ws-dock-note {
@@ -1624,6 +1625,12 @@
   gap: 6px;
   padding: 4px 0 2px;
 }
+/* Two rows of files, and the next begun: what is past them scrolls here, as in the composer */
+.ws-box-files .att-chips {
+  max-height: 104px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .ws-dock-in .ws-box-files {
   margin-left: -10px;
 }
@@ -1733,6 +1740,9 @@
 }
 .ws-box-again:hover {
   color: var(--fg);
+}
+.ws-delivery + .ws-box-again {
+  margin-left: 8px;
 }
 .ws-box-count {
   flex: none;

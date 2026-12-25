@@ -12,7 +12,7 @@ import { Aloud } from './aloud'
 import { type Act, handsOn, useAct, useChosen } from './asked'
 import { askNow, askTillAnswered } from './backend'
 import { useChoices } from './composer-choices'
-import { keepStay, stayKept } from './composer-data'
+import { anyStarts, keepStay, startBlocked, stayKept } from './composer-data'
 import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, NoAppSaid, opens } from './composer-menus'
 import { breakable, Copyable, Dialog, useAsk, useTaking, Why } from './dialog'
 import { Glyph } from './glyphs'
@@ -42,7 +42,7 @@ import { say } from './notifications'
 import { thisPairing } from './outbox'
 import { NotYetHere } from './pages'
 import { goesAlong, type Paired, PairedBrowsers } from './paired'
-import { NOT_SECURE, notSecure, pushSupport, turnOffPush, turnOnPush } from './push'
+import { NOT_SECURE, notSecure, OVERTAKEN, pushSupport, turnOffPush, turnOnPush } from './push'
 import { MediaGrants } from './recording'
 import type { MachineRow } from './start-data'
 import './pill.css'
@@ -95,7 +95,7 @@ export function lockChoices(pages: Lockable[], now: number): { id: string; said:
 /** Turning notifications on here, refused in a sentence that says what stands in the way, and what to do, where they could not be turned on. */
 function pushOn(convex: ReturnType<typeof useConvex>): Promise<void> {
   return turnOnPush(convex).then((r) => {
-    if (r === 'on') return
+    if (r === 'on' || r === OVERTAKEN) return
     const said: Record<string, string> = {
       'Blocked in this browser’s settings': 'Notifications are blocked for It in this browser’s settings. Allow them there, then turn this on again.',
       'Not allowed': 'The browser was not allowed to show notifications. Allow them for It when it asks, or in its settings, then turn this on again.',
@@ -721,12 +721,10 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
           </span>,
         )}
       </div>
-      {/* The composer says this once Start is pressed, and there is no Start here */}
+      {/* The composer says this once Start is pressed, and there is no Start here: what is in the way on the machine chosen, where another has an app to start */}
       {!c.app && (
         <p className="notice" role="status">
-          <span>
-            <NoAppSaid machine={c.machine} />
-          </span>
+          <span>{anyStarts(c.machines) ? startBlocked(c.machine, c.app, now)?.text : <NoAppSaid machine={c.machine} />}</span>
           <button type="button" onClick={() => navigate('/machines')}>
             Open Machines
           </button>

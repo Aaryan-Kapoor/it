@@ -45,6 +45,8 @@ const b64u = (buf: ArrayBuffer | null) =>
 let generation = 0
 let attempt = 0
 const PUSH_OFF = 'it.pushOff'
+/** What an attempt to turn notifications on answers once Off, signing out or a later attempt has overtaken it: nothing went wrong, and nothing is said of it. */
+export const OVERTAKEN = 'Overtaken'
 /** Asks for permission, subscribes this browser, and gives the subscription to this display. Returns 'on' or a short reason. */
 export async function turnOnPush(convex: ConvexReactClient, off = localStorage.getItem(PUSH_OFF)): Promise<string> {
   const started = generation
@@ -68,11 +70,11 @@ export async function turnOnPush(convex: ConvexReactClient, off = localStorage.g
       // subscription afterwards, while it still belongs to this person's attempt.
       if (subscribed && keptFor() === person && localStorage.getItem(PUSH_OFF) !== off)
         await convex.mutation(api.push.unsubscribe, { key: subscribed }).catch(() => {})
-      if (attempt !== mine) return 'Signed out'
+      if (attempt !== mine) return OVERTAKEN
       await made.subscription?.unsubscribe().catch(() => {})
       if (attempt === mine) await made.script?.unregister().catch(() => {})
     }
-    return 'Signed out'
+    return OVERTAKEN
   }
   try {
     // Permission that already stands is not asked for again: a browser may answer no to an

@@ -585,17 +585,24 @@ function BellAndTray({ compact = false }: { compact?: boolean }) {
   /**
    * Why what was last put away here is still there, said at the head of the tray for as long as it
    * is open: the site's own words over the screen wait behind the tray, and would say it too late.
+   * With the tray closed, or gone with the page it was over, it is said over the screen.
    */
   const [failed, setFailed] = useState('')
+  const openNow = useRef(false)
   useEffect(() => {
+    openNow.current = open
     if (!open) setFailed('')
+    return () => {
+      openNow.current = false
+    }
   }, [open])
   const putAway = useCallback(
     (ids: string[]) => {
       setFailed('')
-      void orWaits(dismiss({ key: displayKey(), ids: ids as Id<'notifications'>[] }), { tell: setFailed }).then(
+      const tell = (words: string) => (openNow.current ? setFailed(words) : say(words, 'error'))
+      void orWaits(dismiss({ key: displayKey(), ids: ids as Id<'notifications'>[] }), { tell }).then(
         () => setFailed(''),
-        (err) => setFailed(refusal(err).message),
+        (err) => tell(refusal(err).message),
       )
     },
     [dismiss],

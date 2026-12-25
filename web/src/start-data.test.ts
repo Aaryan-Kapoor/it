@@ -94,6 +94,8 @@ describe('the words', () => {
   })
 
   test('a refused start reads as what to do about it', () => {
+    // Trouble of the backend's own says nothing of the start, as where two writes to a machine's record kept clashing
+    expect(startRefusal({ code: 'error', message: 'Something went wrong. Try again.' }, 'Codex', 'tower')).toBe('That did not start. Try again in a moment.')
     expect(startRefusal({ code: 'unavailable', off: true }, 'Codex', 'tower')).toBe('tower is off. Start It there, or choose another machine.')
     expect(startRefusal({ code: 'invalid', notConnected: true }, 'Codex', 'tower')).toContain('not connected to It on tower')
     expect(startRefusal({ code: 'invalid', cannotStart: true }, 'Codex', 'tower')).toContain('too old to start Codex')

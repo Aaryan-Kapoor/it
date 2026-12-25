@@ -390,6 +390,17 @@ test('the keyboard is back in the words after Send is pressed, and after a file 
     await act(async () => button.click())
     expect(box().value).toBe('')
     expect(document.activeElement).toBe(box())
+    // The second click of two finds nothing to send, and leaves the keyboard there all the same
+    button.focus()
+    expect([document.activeElement === button, button.getAttribute('aria-disabled')]).toEqual([true, 'true'])
+    await act(async () => button.click())
+    expect(document.activeElement).toBe(box())
+    // And so does Stop, which goes as it is pressed
+    await seat({ open: true, working: true, line: { kind: 'working', text: 'Reading' }, w: { ...W, call: null, waitsOn: null } })
+    const stop = host.querySelector('.ws-stopb') as HTMLButtonElement
+    stop.focus()
+    await act(async () => stop.click())
+    expect([stopped, document.activeElement === box()]).toEqual([[1], true])
     await act(async () => changeDraft(W.key, (d) => ({ ...d, files: [{ id: 'f1', file: new File(['x'], 'june.csv') }] })))
     const off = host.querySelector('.att-x') as HTMLButtonElement
     off.focus()
@@ -419,8 +430,10 @@ test('more than a message takes is kept whole in the box, said to be too long, a
   await act(async () => box().form!.requestSubmit())
   expect(sent).toEqual([])
   expect(box().value).toBe(log)
-  await type(log.slice(-3000))
+  // Counted as it is sent, without the blank lines at its end
+  await type(`${log.slice(-3995)}${'\n'.repeat(12)}`)
   expect(host.querySelector('.ws-box-refused')).toBeNull()
+  await type(log.slice(-3000))
   await act(async () => box().form!.requestSubmit())
   expect(sent).toEqual([log.slice(-3000)])
 })
@@ -517,6 +530,37 @@ test('an agent that stopped with an error and gave no code says that alone in th
   expect(said()).toEqual(Array(2).fill('Claude Code stopped with an error'))
   await seat({ ...failed, line: { kind: 'failed', text: 'Claude Code stopped with an error', after: 'its turn ended with code 1' } })
   expect(said()).toEqual(Array(2).fill('Claude Code stopped with an error · its turn ended with code 1'))
+})
+
+test('the open seat says when the agent was stopped or finished, and not when it last said something', async () => {
+  const MIN = 60_000
+  const w = { ...W, call: null, waitsOn: null, said: { text: 'Starting', at: NOW - 15 * MIN } }
+  const facts = { ...FACTS, run: null, turn: { since: NOW - 16 * MIN, endedAt: NOW - 2 * MIN }, stoppedAt: NOW - 1000 }
+  const when = () => host.querySelector('.ws-p-state .ws-ago')?.textContent ?? null
+  await seat({ open: true, line: { kind: 'stopped', text: 'Stopped' }, w: { ...w, facts } })
+  expect(when()).toBe('just now')
+  await seat({ open: true, line: { kind: 'idle', text: 'Starting' }, w: { ...w, facts } })
+  expect(when()).toBe('2 min ago')
+  await seat({ open: true, line: { kind: 'idle', text: 'Starting' }, w: { ...w, said: null } })
+  expect(when()).toBeNull()
+})
+
+test('a message that a stop took is sent again from where it says so, to a person who may type to the agent', async () => {
+  const sent: string[] = []
+  send = async (t) => {
+    sent.push(t)
+    return true
+  }
+  const { allowedFor } = await import('./workspace-words')
+  const m = { id: 'm1', who: 'person', text: 'Prices in pounds', at: NOW, delivery: { is: 'dropped' }, again: true }
+  const over = { open: true, w: { ...W, call: null, waitsOn: null }, line: { kind: 'stopped', text: 'Stopped' }, conversation: [m] }
+  const again = () => [...host.querySelectorAll<HTMLButtonElement>('.ws-m-you button')].find((b) => b.textContent === 'Send again')
+  await seat(over)
+  expect(host.querySelector('.ws-m-you small')!.textContent).toContain('Not given to Claude Code: you stopped it first')
+  await act(async () => again()!.click())
+  expect(sent).toEqual(['Prices in pounds'])
+  await seat({ ...over, allowed: allowedFor('screen') })
+  expect(again()).toBeUndefined()
 })
 
 describe('an agent whose machine is not answering', () => {
@@ -632,6 +676,19 @@ describe('a call its agent made, in the seat', () => {
     expect(host.querySelector('.ws-dockbox-top b')!.getAttribute('title')).toBe(CALL.sentence)
     await act(async () => (host.querySelector('.ws-dockbox-top [aria-label="Put this away"]') as HTMLButtonElement).click())
     expect(put).toBe(2)
+    // What went wrong since, and that a stop waits for the tab to be kept open, are said there before it
+    const placed = { ...props, w: over.w, placement: { placed: true, style: {} } }
+    const head = () => [host.querySelector('.ws-dockbox-top b')!.textContent, host.querySelector('.ws-dockbox-top .call-dot') !== null]
+    for (const line of [
+      { kind: 'failed', text: 'Claude Code stopped with an error' },
+      { kind: 'unreachable', text: 'studio is not answering' },
+      { kind: 'working', text: 'Sending the stop. Keep this tab open', waits: true },
+    ]) {
+      await seat({ ...placed, line })
+      expect(head()).toEqual([line.text, false])
+    }
+    await seat({ ...placed, line: { kind: 'working', text: 'Reading' } })
+    expect(head()).toEqual([CALL.sentence, true])
     // Another call that is open is said, and not the one that was seen before it
     await seat({ ...props, w: { ...W, call: { ...plain, id: 'call2', sentence: 'Which bank?' } }, line: { kind: 'call', text: 'Which bank?' } })
     expect(host.querySelector('.call-seen')).toBeNull()
@@ -699,6 +756,24 @@ describe('what is given to a workspace’s box', () => {
     // A file of the person's own is no words of theirs to put back
     await drop([new File(['a,b'], 'sales.csv', { type: 'text/csv' })])
     expect(host.querySelector('.att-edit')).toBeNull()
+  })
+
+  test('cells copied from a spreadsheet are pasted as their words, though a picture of them comes along, and a picture or a file copied by itself is added', async () => {
+    await seat({ ...over, open: true })
+    const paste = async (files: File[], text: Record<string, string>) => {
+      const e = new Event('paste', { bubbles: true, cancelable: true })
+      Object.defineProperty(e, 'clipboardData', { value: { files, getData: (kind: string) => text[kind] ?? '' } })
+      await act(async () => void box().dispatchEvent(e))
+      return e.defaultPrevented
+    }
+    const picture = new File(['x'], 'image.png', { type: 'image/png' })
+    // Left to the box, which puts the words in as it does any
+    expect(await paste([picture], { 'text/plain': 'Item\tPrice', 'text/html': '<table>' })).toBe(false)
+    expect(chips()).toEqual([])
+    expect(await paste([picture], { 'text/html': '<img src="x">' })).toBe(true)
+    // Copied in the system's own window, a file has its name beside it
+    expect(await paste([new File(['x'], 'notes.pdf', { type: 'application/pdf' })], { 'text/plain': 'notes.pdf' })).toBe(true)
+    expect(chips()).toEqual(['image.png', 'notes.pdf'])
   })
 
   test('files that are left out are said to have been in a word where the page placed the seat, with why as its title', async () => {

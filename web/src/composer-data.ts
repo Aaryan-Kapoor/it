@@ -142,6 +142,14 @@ export function startsInstead(kept: AppChoice, app: AppChoice, machine: string):
   return `${appChoiceName(kept.harness, kept.via)} ${why} on ${machine}, so ${appChoiceName(app.harness, app.via)} starts instead.`
 }
 
+/** The same of a model chosen last for an app that its machine offers no more, by its own name, since what it was called there has gone with it. */
+export const defaultInstead = (model: string, harness: string, machine: string): string =>
+  `${model} is not offered on ${machine} any more, so ${defaultName(harness)} is used instead.`
+
+/** And of a screen chosen for a start that cannot show a page now: its name, where it is still one of the person's, and why. */
+export const shownHereInstead = (screen: ScreenChoice | undefined): string =>
+  `${screen ? `${screen.name} is ${screen.state === 'locked' ? 'locked to another page' : 'not paired now'}` : 'The screen you chose is not one of yours any more'}, so this is shown on this screen instead.`
+
 // ---------- the models ----------
 
 /** One model in the menu: the app's own default, which has no id, or one the machine offers. */
@@ -256,6 +264,9 @@ export function machineChoices(machines: readonly MachineRow[], harness: string 
     }
   })
 }
+
+/** Whether any of the machines has an agent app that can be started, whichever is chosen. */
+export const anyStarts = (machines: readonly MachineRow[]): boolean => machines.some((m) => appChoices(m).some((a) => a.startable))
 
 /**
  * Why a start cannot be made on the chosen machine, said in the menu that Start opens to put it

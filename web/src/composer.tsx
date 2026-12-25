@@ -16,7 +16,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, 
 import { Aloud } from './aloud'
 import { isPasted, type Picked, Thumb, tooLongSaid, type useAttach } from './attach'
 import type { Choices } from './composer-choices'
-import { folderShort, screenChoices, startBlocked, startsInstead } from './composer-data'
+import { anyStarts, defaultInstead, folderShort, screenChoices, shownHereInstead, startBlocked, startsInstead } from './composer-data'
 import {
   AsksMenu,
   askGlyph,
@@ -35,7 +35,7 @@ import { Glyph } from './glyphs'
 import { composing } from './keys'
 import { displayKey, type Id, navigate, refusal, useBackendTakes, whenLetGo } from './lib'
 import { POP_ID, usePhone } from './pop'
-import { appChoices, newClientId, type ScreenRow, startRefusal } from './start-data'
+import { newClientId, type ScreenRow, startRefusal } from './start-data'
 import { type StartGoing, startWith } from './startfiles'
 import { used } from './used'
 
@@ -81,6 +81,9 @@ export interface Sent {
   here: boolean
 }
 
+/** Said where the composer was filled in from a start that failed, over something the person had written in it. */
+export const ASIDE_SAYS = 'What you had written here is kept, and is back once this has started.'
+
 /** How tall the words grow before they scroll: about eight lines. */
 const LINES_MOST = 8
 
@@ -102,6 +105,9 @@ export interface ComposerProps {
   onBig: (big: boolean) => void
   /** A menu to open as it is drawn, and why it was opened filled in, said until it starts. */
   opened: { pick?: MenuName; note?: string } | null
+  /** Whether what was written here was put aside as it was filled in, and what changes the two. */
+  aside: boolean
+  onBringBack: () => void
   onClose: () => void
   /** Told when Enter or send is pressed with nothing written, which starts nothing. */
   onNope: () => void
@@ -123,6 +129,8 @@ export function Composer({
   big,
   onBig,
   opened,
+  aside,
+  onBringBack,
   onClose,
   onNope,
   onStarted,
@@ -159,7 +167,8 @@ export function Composer({
   const typed = text.trim()
   // More than a start takes is not cut to fit, and not started until it is shortened (attach.tsx)
   const tooLong = typed.length > LIMITS.startPrompt
-  const shown = screenChoices(screens).find((s) => s.id === show && s.usable) ?? null
+  const chosenScreen = screenChoices(screens).find((s) => s.id === show)
+  const shown = chosenScreen?.usable ? chosenScreen : null
   const showId = shown?.id ?? null
 
   // The keyboard is in the words as the composer opens, at their end, unless it opens on a choice
@@ -234,7 +243,7 @@ export function Composer({
     }
     if (tooLong) return
     // With no agent app on any machine there is nothing to choose: the composer says how to connect one, and keeps the words and files
-    if (!c.app && !c.machines.some((m) => appChoices(m).some((a) => a.startable))) {
+    if (!c.app && !anyStarts(c.machines)) {
       used('start_no_app')
       return setNoApp(true)
     }
@@ -303,6 +312,11 @@ export function Composer({
     await att.edit(p, (put) => onText(put(textNow.current)))
     field.current?.focus()
   }
+  const bringBack = () => {
+    setFilled(null)
+    onBringBack()
+    field.current?.focus({ preventScroll: true })
+  }
 
   // What the composer says in a row of its own, where something is in the way
   let note: { tone: 'bad' | 'wait'; text: ReactNode; act?: { label: string; run: () => void } } | null = null
@@ -325,9 +339,22 @@ export function Composer({
       text: goingFiles ? 'Can’t reach It. The files go when It is back, and the start with them.' : 'Can’t reach It. The start goes when It is back.',
     }
   else if (empty && !typed) note = { tone: 'wait', text: 'Write what you need first.' }
-  else if (filled) note = { tone: 'wait', text: filled }
+  else if (filled || aside)
+    note = {
+      tone: 'wait',
+      text: [filled, aside && ASIDE_SAYS].filter(Boolean).join(' '),
+      ...(aside ? { act: { label: 'Bring it back', run: bringBack } } : {}),
+    }
   else if (c.instead && c.app && c.machine)
     note = { tone: 'wait', text: startsInstead(c.instead, c.app, c.machine.name), act: { label: 'Open Machines', run: () => navigate('/machines') } }
+  else {
+    // What was chosen and cannot be had is said, and not only gone from its control
+    const instead = [
+      c.modelGone && c.app && c.machine && defaultInstead(c.modelGone, c.app.harness, c.machine.name),
+      takesShow && show !== null && !shown && screens.length > 0 && shownHereInstead(chosenScreen),
+    ].filter(Boolean)
+    if (instead.length) note = { tone: 'wait', text: instead.join(' ') }
+  }
 
   const sent = going && !going.waiting ? going.sent : undefined
   // A choice is named by its kind and then by what is chosen, as its words say it: a reader of the

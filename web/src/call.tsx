@@ -28,18 +28,17 @@ import {
   START,
   TAKES,
 } from '@it/protocol'
-import { type ConvexReactClient, useConvex, useMutation } from 'convex/react'
+import { useConvex, useMutation } from 'convex/react'
 import { type CSSProperties, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { Aloud } from './aloud'
 import { actedIn, attendance, frameSays } from './attended'
-import { askTwice } from './backend'
+import { askTwice, unlessAnswered } from './backend'
 import { stillTyping } from './keys'
 import { ago, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow } from './lib'
 import { didNotLoad, NotShown, Opening, READY_MS, SLOW_MS, useTriedAgain } from './mount'
 import { say } from './notifications'
 import { thisSession } from './outbox'
-import { ON_ITS_WAY_MS } from './workspace-words'
 
 export type Call = AttentionCall
 
@@ -538,26 +537,6 @@ export function CallFrame({
   )
 }
 
-/**
- * Tells `waits` that what is asked of It now waits for it: at once where It cannot be reached, and
- * where it has not answered within a few seconds whatever the connection says of itself, since one
- * can say that it is there and carry nothing. Gives back what is called once It has answered,
- * which says that it waits no more.
- */
-function unlessAnswered(convex: ConvexReactClient, waits: (waiting: boolean) => void): () => void {
-  let said = false
-  const say = () => {
-    said = true
-    waits(true)
-  }
-  const late = setTimeout(say, ON_ITS_WAY_MS)
-  if (!convex.connectionState().isWebSocketConnected) say()
-  return () => {
-    clearTimeout(late)
-    if (said) waits(false)
-  }
-}
-
 /** Says over the screen that the person's answer to a call was not taken. */
 export const sayOver = (): void => say(CALL_OVER, 'error')
 
@@ -578,16 +557,17 @@ export const PUT_AWAY_WAITS = 'Can’t reach It. Put away when It is back'
  * here, and whether that waits for It, as one pressed while It cannot be reached does, for as long
  * as the tab is open. A call answered, put away or taken back elsewhere meanwhile, or replaced by
  * another, is gone already, and nothing is said of it: one in its place is left as it is. Refused
- * for any other reason it is open again, and `onRefused` is told why, to say it where it is shown.
+ * for any other reason it is open again, and `onRefused` is told which call it was, since another may
+ * be in view by then, and why, to say it where it is shown.
  */
 export function usePutAway(
   call: Call,
-  onRefused: (why: string) => void,
+  onRefused: (id: string, why: string) => void,
 ): { offered: boolean; away: boolean; waiting: boolean; putAway: () => Promise<boolean> } {
   const convex = useConvex()
   const offered = useBackendTakes(TAKES.putAway)
-  const [away, setAway] = useState<string | null>(null)
-  const [waiting, setWaiting] = useState(false)
+  /** The calls put away here, each with whether that waits for It. */
+  const [gone, setGone] = useState<Readonly<Record<string, boolean>>>({})
   const live = useRef(true)
   const refused = useRef(onRefused)
   refused.current = onRefused
@@ -599,29 +579,25 @@ export function usePutAway(
   }, [])
   /** Puts it away, and says once It has whether it is gone: put away here, or gone already. */
   const putAway = useCallback(async (): Promise<boolean> => {
-    if (away === call.id) return false
-    setAway(call.id)
+    if (call.id in gone) return false
+    const tell = (waits: boolean) => live.current && setGone((was) => ({ ...was, [call.id]: waits }))
+    tell(false)
     endedHere.set(call.id, false)
-    const done = unlessAnswered(convex, (waits) => live.current && setWaiting(waits))
-    try {
-      await convex.mutation(api.attention.putAway, { call: call.id, expectedSession: thisSession() })
+    const done = unlessAnswered(convex, tell)
+    const why = await convex.mutation(api.attention.putAway, { call: call.id, expectedSession: thisSession() }).then(() => null, refusal)
+    done()
+    // Gone already is what was asked: anything else leaves it open, and in view
+    if (!why || (why as { closed?: boolean }).closed) {
       endedHere.set(call.id, true)
       return true
-    } catch (err) {
-      const closed = (refusal(err) as { closed?: boolean }).closed === true
-      if (closed) endedHere.set(call.id, true)
-      else endedHere.delete(call.id)
-      // Gone already, which is what was asked: anything else leaves it open, and in view
-      if (closed) return true
-      if (live.current) setAway((was) => (was === call.id ? null : was))
-      note('a call could not be put away', refusal(err).code)
-      refused.current(refusal(err).message)
-      return false
-    } finally {
-      done()
     }
-  }, [convex, call.id, away])
-  return { offered, away: away === call.id, waiting: away === call.id && waiting, putAway }
+    endedHere.delete(call.id)
+    if (live.current) setGone(({ [call.id]: _, ...was }) => was)
+    note('a call could not be put away', why.code)
+    refused.current(call.id, why.message)
+    return false
+  }, [convex, call.id, gone])
+  return { offered, away: call.id in gone, waiting: gone[call.id] === true, putAway }
 }
 
 /** The cross that puts a call away, as the one that puts away a sentence that was kept does, said in full to the pointer and a screen reader. */
@@ -670,7 +646,7 @@ export function CallCard({
   const now = useNow(30_000)
   const [answered, setAnswered] = useState(false)
   // Put away from here: it goes once It says the call is over, and says so until then
-  const away = usePutAway(call, (why) => say(why, 'error'))
+  const away = usePutAway(call, (_, why) => say(why, 'error'))
   /** Whether its answer was sent while It could not be reached, and waits for It. */
   const [waiting, setWaiting] = useState(false)
   /** How tall its small page last said it is, which changes the card's size as it is drawn. */

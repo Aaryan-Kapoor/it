@@ -2527,7 +2527,14 @@ input.card-title::selection {
   .page-nav-mid:has(> .page-nav-said:not(:empty, [data-whole])) > .page-nav-titlewrap::before {
     display: none;
   }
-  .page-nav-mid:has(> .page-nav-said[data-long]:not([data-whole])) > .page-nav-titlewrap {
+  .page-nav-mid:has(> .page-nav-said[data-long]:not([data-whole])) > .page-nav-titlewrap:not(:has(.ws-rename)) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+  /* But a name that is being changed keeps its place, and what is said is seen once that is done */
+  .page-nav-mid:has(.ws-rename) > .page-nav-said {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -2711,6 +2718,21 @@ input.card-title::selection {
   border-radius: 50%;
   background: var(--ok);
   box-shadow: 0 0 0 2px var(--bg);
+}
+
+/* What was typed in its box and not sent, as the closed seat on a phone shows it */
+.talk-draft {
+  position: absolute;
+  bottom: 1px;
+  right: 1px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--overlay);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--fg-muted);
 }
 
 /* The agent's line: who said it and when, over the words, and the way to put it away */
@@ -2954,7 +2976,7 @@ input.card-title::selection {
   color: var(--bg);
   cursor: pointer;
 }
-.page-talk-send:disabled {
+.page-talk-send[aria-disabled="true"] {
   opacity: 0.3;
   cursor: default;
 }

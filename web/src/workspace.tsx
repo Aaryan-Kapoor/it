@@ -11,13 +11,14 @@ import { useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Aloud, ChangedAloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark, appName } from './appmark'
-import { changeDraft, draftOf, FilesSent } from './attach'
+import { changeDraft, draftOf, FilesSent, together } from './attach'
 import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { barEdge, noticesEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
+import { showWorking } from './grid'
 import { composing, openInSight } from './keys'
-import { ago, api, displayKey, heardBy, type Id, navigate, refusal, serverNow, Titled, useBackendTakes, useTitle } from './lib'
+import { ago, api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, serverNow, stopMade, Titled, useBackendTakes, useTitle } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { useMenu } from './menu'
@@ -74,6 +75,7 @@ import {
   MoreButton,
   Seat,
   type SeatWords,
+  SendAgain,
   Speaker,
   seatClock,
   stopTitle,
@@ -116,8 +118,9 @@ import {
 } from './workspace-words'
 
 /** What the remedies of a failed start are asked of before the workspace is there, which is nothing. */
-const NO_WORKSPACE: Again = { key: '', title: '', harness: '', via: null, machine: { id: '', name: null }, folderPath: '', mode: null }
+const NO_WORKSPACE: Again = { key: '', title: '', harness: '', via: null, machine: { id: '', name: null }, folderPath: '', mode: null, showOn: null }
 const NO_FAILURE: FailureWords = { headline: '', state: '', mark: '', happened: '', todo: '', step: '', short: '', remedies: [], showsInTerminal: false }
+const STOPPED_EARLY: FailureWords = { ...NO_FAILURE, remedies: ['retry'] }
 
 /** The workspace at `/w/<key>`. */
 export function WorkspaceView({ workspaceKey }: { workspaceKey: string }) {
@@ -172,7 +175,16 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const machine = machines?.find((m) => m.id === w?.machine.id)
   // What can be done about a start that failed, from the words of its failure
   const failed = status === 'failed' && w ? failureOf(w, failure) : null
-  const remedies = useRemedies(w ?? NO_WORKSPACE, failure, failed ?? NO_FAILURE, machines, heard, allowed.retry && failed !== null)
+  // One that was stopped before its conversation began can be started again too, and nothing went wrong with it
+  const early = status === 'stopped' && w ? typingStartsAgain(w, status) : false
+  const remedies = useRemedies(
+    w ?? NO_WORKSPACE,
+    failure,
+    failed ?? (early ? STOPPED_EARLY : NO_FAILURE),
+    machines,
+    heard,
+    allowed.retry && (failed !== null || early),
+  )
   const slug = w?.face?.slug
   const page = useQuery(api.artifacts.get, slug ? (service?.functions === 'current' ? { slug, history: false } : { slug }) : 'skip')
   // A call that is its sentence alone ends when the person opens the workspace, and is kept in sight here
@@ -180,6 +192,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
 
   // ══ Which of its views it is in: the conversation, the change into the page, or the page ══
   const [phase, setPhase] = useState<Phase | null>(null)
+  const [seatOpen, setSeatOpen] = useState(false)
+  const [focusDock, setFocusDock] = useState(0)
   const hasFace = Boolean(w?.face)
   useEffect(() => {
     if (!w) return
@@ -190,14 +204,32 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       // The box the person is typing in goes with the conversation: the seat opens with what they
       // typed, and its box takes the keyboard as it appears, so that what they type goes on there
       if (document.activeElement?.closest('.ws-dock')) setSeatOpen(true)
-    } else if (phase !== 'forming' && !hasFace) setPhase('forming')
-  }, [w, hasFace, phase])
+    } else if (phase !== 'forming' && !hasFace) {
+      setPhase('forming')
+      // And the open seat goes with the page: it is open no more, and the conversation's box takes the keyboard
+      if (seatOpen) {
+        setSeatOpen(false)
+        setFocusDock((n) => n + 1)
+      }
+    }
+  }, [w, hasFace, phase, seatOpen])
+  // So does the box of a seat the page had placed, as the page goes, or takes that place away, or as
+  // its agent calls with a small page, which has no box beside it. Where the person was typing in it,
+  // the keyboard goes to the box there is now, or the seat opens, so that no word is typed to nothing
+  const boxLeft = useRef(false)
+  const onBoxLeft = useCallback(() => {
+    boxLeft.current = true
+  }, [])
+  useLayoutEffect(() => {
+    if (!boxLeft.current) return
+    boxLeft.current = false
+    if (hasFace) setSeatOpen(true)
+    else setFocusDock((n) => n + 1)
+  })
 
-  const [seatOpen, setSeatOpen] = useState(false)
   const [menuOpen, setMenuOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
   const [seatShown, setSeatShown] = useState(false)
-  const [focusDock, setFocusDock] = useState(0)
   // What was typed to the agent in the bar of the page it shows, at the page's own address, and not
   // sent, is the workspace's, as the page is: it goes into the workspace's box, after anything
   // typed there, and the seat opens with it
@@ -210,14 +242,15 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     changeDraft(wkey, (d) => ({
       text: [d.text, typed.text].filter((t) => t.trim()).join('\n\n'),
       files: [...d.files, ...typed.files],
-      failed: d.failed ?? typed.failed,
+      failed: together(d.failed, typed.failed),
     }))
     changeDraft(was, () => ({ text: '', files: [], failed: null }))
     setSeatOpen(true)
   }, [pageId, user, wkey, allowed.type])
   // The page it shows, deleted while it is here, is said to have been, as one at its own address is,
-  // with what was typed in it to copy. One that another conversation has taken is still there, and
-  // nothing is said of it
+  // with what was typed in it to copy, also where an earlier page of its conversation takes its place.
+  // One that another conversation has taken, or that its agent only opened another after, is still
+  // there, and nothing is said of it
   const convex = useConvex()
   const facing = useRef<string | null>(null)
   useEffect(() => {
@@ -226,10 +259,10 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   useEffect(() => {
     const was = facing.current
     if (w) facing.current = slug ?? null
-    if (!w || slug || !was) return
+    if (!w || !was || was === slug) return
     convex.query(api.artifacts.get, { slug: was }).catch((err) => refusal(err).code === 'not_found' && sayDeleted(was))
   }, [w, slug, convex])
-  const words = useWords(wkey, w?.said ?? null, seatOpen || phase !== 'page', w?.call != null, now)
+  const words = useWords(wkey, w?.said ?? null, seatOpen || phase === 'forming' || phase === 'changing', w?.call != null, now)
   /** What the page's own script last failed with, and which version of the page that was. */
   const [fault, setFault] = useState<{ of: string; message: string; agentTold: boolean } | null>(null)
 
@@ -344,7 +377,9 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     // Not asked a second time while one is on its way
     if (!w || !allowed.stop || controls.stopping || w.stopping) return
     used('stop_pressed')
-    void controls.stop({ key: w.key }).then(
+    // With what was at work as it was pressed: one that waits for It is no word against what begins after it
+    const of = backendTakes(TAKES.stopPressed) ? { expectedRun: w.run?.identity ?? null, expectedTurn: w.turn?.endedAt === null ? w.turn.since : null } : {}
+    void controls.stop({ key: w.key, ...of, ...stopMade() }).then(
       (r) => r.stopping || say(NOTHING_TO_STOP),
       (err) => say(refusal(err).message, 'error'),
     )
@@ -429,19 +464,19 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   // Said first, where nothing cuts it short. Where its machine is not answering, that is said after it
   const lineSaid = !stopSending
     ? startSending && line.kind === 'failed'
-      ? { ...line, text: START_SENDING }
+      ? { ...line, text: START_SENDING, waits: true as const }
       : line
     : line.kind === 'working'
-      ? { ...line, text: STOP_SENDING }
+      ? { ...line, text: STOP_SENDING, waits: true as const }
       : line.kind === 'unreachable'
-        ? { ...line, text: STOP_SENDING, after: line.text }
+        ? { ...line, text: STOP_SENDING, after: line.text, waits: true as const }
         : line
   const conversationId = w.conversation
 
   const remedy = (r: Remedy, typed?: string, files?: File[]) => remedies.run(r, typed, files).catch((err) => say(refusal(err).message, 'error'))
   const onRetry = remedies.list.some((x) => x.r === 'retry') ? () => void remedy('retry') : null
   const onSend = async (text: string, files: File[] = []): Promise<boolean> => {
-    // A start that failed before its conversation began has nothing for a message to go to: it is started again, with what was typed added
+    // A start that failed, or was stopped, before its conversation began has nothing for a message to go to: it is started again, with what was typed added
     if (typingStartsAgain(w, statusNow)) {
       // With files, the composer is opened with all of it, to be started from there, since a start again from here sends no file;
       // and so it is where starting it again as it was would fail as it did, as in a folder that cannot be used
@@ -540,7 +575,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
         <Bell compact />
         {!phone && <CopyLink path={menu.path} />}
         {!phone && <FullscreenButton />}
-        <MoreButton menu={menu} inView={{ title: allowed.rename, buttons: !phone }} />
+        <MoreButton menu={menu} inView={{ title: allowed.rename && !phone, buttons: !phone }} />
       </div>
     </header>
   )
@@ -597,7 +632,11 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
               doings={doings}
               agentFace={agentFace}
               onSend={onSend}
-              onStop={stop}
+              // The button goes once it is pressed, and the keys go back to the words, but on a phone, whose keyboard would come up for it
+              onStop={() => {
+                stop()
+                if (!phone) setFocusDock((n) => n + 1)
+              }}
               stopAsked={controls.stopping}
               stopSending={stopSending}
               remedies={remedies.list}
@@ -605,6 +644,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
               remedying={remedies.busy}
               startSending={startSending}
               filesNote={remedies.filesNote}
+              choiceNote={remedies.choiceNote}
               failed={failed}
               placeholder={placeholder}
               seenCall={seen.kept}
@@ -635,6 +675,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
               setMenuOpen(false)
             }}
             onSend={onSend}
+            onBoxLeft={onBoxLeft}
             placeholder={placeholder}
             words={words}
             onStop={stop}
@@ -747,6 +788,8 @@ interface FormingProps {
   /** Whether a start again has been on its way for longer than an answer takes, and the person is to keep the tab open. */
   startSending: boolean
   filesNote: string | null
+  /** That the model chosen for it cannot be had any more, where that is so. */
+  choiceNote: string | null
   failed: FailureWords | null
   placeholder: string
   seenCall: Call | null
@@ -883,7 +926,17 @@ function Forming(p: FormingProps) {
                 {steps.map((s) => (
                   <div key={s.text} className={`ws-step is-${s.kind}`}>
                     {s.kind === 'done' ? I.check() : s.kind === 'bad' ? I.x() : <span className="ws-spin" />}
-                    <span>{s.text}</span>
+                    <span>
+                      {s.text}
+                      {s.others && (
+                        <>
+                          .{' '}
+                          <button type="button" className="ws-opens-b" onClick={showWorking}>
+                            Show them
+                          </button>
+                        </>
+                      )}
+                    </span>
                     <span className="ws-step-t">{s.since !== undefined ? (p.unreachable ? '' : clockOf(now - s.since)) : (s.at ?? '')}</span>
                   </div>
                 ))}
@@ -917,6 +970,7 @@ function Forming(p: FormingProps) {
                     <small>
                       You, {timeOf(t.said.at)}
                       {t.said.delivery && <span className={`ws-delivery is-${t.said.delivery.is}`}> · {deliverySaid(t.said.delivery, app)}</span>}
+                      <SendAgain m={t.said} onSend={p.allowed.type ? p.onSend : null} />
                     </small>
                   </div>
                 ),
@@ -924,6 +978,7 @@ function Forming(p: FormingProps) {
               {w.call && <CallCard call={w.call} shows={p.allowed.answer} className="ws-q" />}
               {!w.call && p.seenCall && <SeenCall call={p.seenCall} onPutAway={p.onPutAway} />}
               {status === 'failed' && <FailCard {...p} />}
+              {status === 'stopped' && startsAgain && <Remedies {...p} />}
             </div>
           </div>
         </div>
@@ -1082,7 +1137,17 @@ function FailCard(p: FormingProps) {
           </button>
         </div>
       )}
+      <Remedies {...p} />
+    </div>
+  )
+}
+
+/** What can be done about a start that failed, or was stopped before it began: each as a button, with what a start again is made without. */
+function Remedies(p: FormingProps) {
+  return (
+    <>
       {p.filesNote && p.remedies.some((x) => x.r === 'retry') && <p className="ws-fail-files">{p.filesNote} Try again starts it without them.</p>}
+      {p.choiceNote && p.remedies.some((x) => x.r === 'retry') && <p className="ws-fail-files">{p.choiceNote}</p>}
       {p.remedies.length > 0 && (
         <div className="ws-fail-a">
           {p.remedies.map((x, i) => (
@@ -1093,6 +1158,6 @@ function FailCard(p: FormingProps) {
         </div>
       )}
       {p.startSending && <p className="ws-fail-files">{START_SENDING}.</p>}
-    </div>
+    </>
   )
 }

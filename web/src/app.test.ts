@@ -1776,6 +1776,194 @@ describe('the owner, where It has workspaces', () => {
       expect(toast()).toBe('The page of “A scoreboard” was deleted.')
       expect(location.pathname).toBe(`/w/${KEY}`)
     })
+
+    test('says so where another page of its conversation takes the place of the one that was deleted, and nothing where its agent only opened another', async () => {
+      const { ConvexError } = await import('convex/values')
+      const SECOND = { ...FACE, id: 'page-10', slug: 'scores', title: 'The scores' }
+      const second = open({ face: { slug: 'scores', title: 'The scores', version: 1 } })
+      const gone = new Set<string>()
+      answers['artifacts:get'] = ({ slug }) => {
+        if (gone.has(slug)) throw new ConvexError({ code: 'not_found', message: `There is no page ${slug}.` })
+        return slug === 'board' ? FACE : SECOND
+      }
+      await start(`/w/${KEY}`)
+      watched['workspaces:get'] = second
+      watched['artifacts:get'] = SECOND
+      await again()
+      await settle()
+      expect(toast()).toBeNull()
+      gone.add('scores')
+      watched['workspaces:get'] = open()
+      watched['artifacts:get'] = FACE
+      await again()
+      await settle()
+      expect(toast()).toBe('“The scores” was deleted.')
+    })
+
+    /** The field of dots before the page is sized by one, which the stand-in browser has none of. */
+    const sized = () =>
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      )
+
+    test('gives the keyboard to the box of the conversation where its page is deleted while the person types in its open seat, which is open no more', async () => {
+      sized()
+      await start(`/w/${KEY}`)
+      await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+      await press('Open the conversation')
+      expect(document.activeElement).toBe(host.querySelector('.ws-seat--open textarea'))
+      watched['workspaces:get'] = open({ face: null })
+      await again()
+      await settle()
+      expect(document.activeElement).toBe(host.querySelector('.ws-dock textarea'))
+      // Its next page comes up with the seat at rest, but for a person who is typing as it does
+      ;(document.activeElement as HTMLElement).blur()
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduced-motion') }))
+      watched['workspaces:get'] = open()
+      await again()
+      await vi.waitFor(() => expect(host.querySelector('.ws')!.getAttribute('data-phase')).toBe('page'), 9000)
+      expect(host.querySelector('.ws-seat')).not.toBeNull()
+      expect(host.querySelector('.ws-seat--open')).toBeNull()
+    }, 15_000)
+
+    test('keeps the keyboard in a box where the seat its page placed gives way to a call with a small page, or goes with the page, in the middle of a word', async () => {
+      sized()
+      vi.doMock('./seat', async (original) => {
+        const real = await original<typeof import('./seat')>()
+        return { ...real, useSeat: (holder: never) => ({ ...real.useSeat(holder), placed: true, style: {}, still: true }) }
+      })
+      try {
+        await start(`/w/${KEY}`)
+        const typing = async (into: string, text: string) => {
+          const box = host.querySelector<HTMLTextAreaElement>(into)!
+          box.focus()
+          await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, text)
+            box.dispatchEvent(new Event('input', { bubbles: true }))
+          })
+        }
+        /** The box that has the keyboard, and what is in it. */
+        const at = (box: string) => {
+          const on = document.activeElement as HTMLTextAreaElement
+          return [on === host.querySelector(`${box} textarea`), on.value]
+        }
+        const call = { id: 'c1', sentence: 'Move the files?', at: Date.now(), framed: true }
+        await typing('.ws-seat--placed textarea', 'And the ')
+        watched['workspaces:get'] = open({ call })
+        await again()
+        expect(at('.ws-seat--open')).toEqual([true, 'And the '])
+        // Closed by the person, it stays closed; and a placed box that did not have the keyboard opens nothing
+        await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+        await press('Close')
+        expect(host.querySelector('.ws-seat--open')).toBeNull()
+        watched['workspaces:get'] = open()
+        await again()
+        ;(document.activeElement as HTMLElement).blur()
+        watched['workspaces:get'] = open({ call })
+        await again()
+        expect(host.querySelector('.ws-seat--open')).toBeNull()
+        watched['workspaces:get'] = open()
+        await again()
+        await typing('.ws-seat--placed textarea', 'And the fi')
+        watched['workspaces:get'] = open({ face: null })
+        await again()
+        await settle()
+        expect(at('.ws-dock')).toEqual([true, 'And the fi'])
+      } finally {
+        vi.doUnmock('./seat')
+      }
+    }, 15_000)
+
+    test('that waits for the others its machine starts at once leads to them, on Pages with those at work chosen', async () => {
+      sized()
+      const facts = { ...open().facts, start: 'pending', bound: false, ahead: 3 }
+      watched['workspaces:get'] = {
+        ...open({ face: null, facts }),
+        bound: false,
+        milestones: { asked: Date.now(), claimed: null, began: null, bound: null, heard: null, ended: null },
+      }
+      await start(`/w/${KEY}`)
+      await press('Show them')
+      expect(location.pathname).toBe('/')
+      expect(host.querySelector('.grid-chip[aria-pressed="true"]')?.textContent).toContain('Working')
+    })
+
+    test('stopped before its agent began, is started again by typing to it, with what is typed added, and by Try again', async () => {
+      sized()
+      const studio = {
+        ...{ id: 'm1', name: 'studio', lastSeenAt: Date.now(), connectorVersion: '0.2.0', runsIt: true, wanted: ['codex'], starts: ['codex'], folders: [] },
+        harnesses: [{ id: 'codex', version: '0.167.0', addon: 'connected' }],
+      }
+      watched['machines:list'] = [studio]
+      watched['workspaces:prompt'] = { prompt: 'Book the hotel', files: [] }
+      const facts = { ...open().facts, startStopped: true, bound: false }
+      watched['workspaces:get'] = { ...open({ face: null, facts, harness: 'codex' }), bound: false, stoppedAt: Date.now() }
+      answers['workspaces:start'] = () => ({ key: 'wagainaaaaaaaaaaaaaa' })
+      const takes = ['workspaces.start', 'workspaces.prompt']
+      answers['displays:register'] = () => ({ ...DISPLAY, takes })
+      answers['displays:heartbeat'] = () => ({ now: Date.now(), takes })
+      await start(`/w/${KEY}`)
+      expect(host.querySelector('.ws-dock-note')!.textContent).toBe('Typing here starts it again, with what you type added.')
+      expect([...host.querySelectorAll('.ws-fail-a button')].map((b) => b.textContent)).toEqual(['Try again'])
+      const box = host.querySelector<HTMLTextAreaElement>('.ws-dock textarea')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'By the sea')
+        box.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => {
+        box.form!.requestSubmit()
+        await tick()
+      })
+      expect(asked.filter((a) => a.what === 'workspaces:start').map((a) => a.args.prompt)).toEqual(['Book the hotel\n\nBy the sea'])
+      expect(asked.some((a) => a.what === 'workspaces:message')).toBe(false)
+    })
+
+    test('on a phone, brings out what its agent said while the person was away as its page is opened, and calls it read only once it was in view', async () => {
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('max-width'), addEventListener() {}, removeEventListener() {} }))
+      watched['workspaces:get'] = open({ said: { text: 'The board is up', at: Date.now() - 1000 } })
+      await start(`/w/${KEY}`)
+      expect(host.querySelector('.ws-rest-sentence')?.textContent).toBe('The board is up')
+      expect(sessionStorage.getItem(`it.said.${KEY}`)).toBeNull()
+      await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+      // Its name may be out of view there behind what the bar says, and is changed from More too
+      await press('More')
+      await press('Rename')
+      expect(document.activeElement).toBe(host.querySelector('.ws-rename'))
+      await act(async () => host.querySelector<HTMLButtonElement>('.ws-rest-b')!.click())
+      expect(sessionStorage.getItem(`it.said.${KEY}`)).not.toBeNull()
+    })
+
+    test('has Stop say which run and which turn it was pressed for, to a backend that takes that, and nothing more to an older one', async () => {
+      const facts = { ...open().facts, run: { since: Date.now(), stopping: false } }
+      watched['workspaces:get'] = { ...open({ facts }), run: { since: 5, stopping: false, identity: 'run-5' }, turn: { since: 7, endedAt: null } }
+      answers['workspaces:stop'] = () => ({ stopping: false })
+      const pressStop = () =>
+        act(async () => {
+          document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '.', ctrlKey: true, bubbles: true, cancelable: true }))
+          await tick()
+        })
+      await start(`/w/${KEY}`)
+      const { learnTakes } = await import('./lib')
+      const { TAKES } = await import('@it/protocol')
+      asked.length = 0
+      await pressStop()
+      await act(async () => learnTakes([TAKES.workspaces, TAKES.stopPressed]))
+      await pressStop()
+      // Its turn over by then, that is no turn it could be for
+      watched['workspaces:get'] = { ...open({ facts }), turn: { since: 7, endedAt: 9 } }
+      await again()
+      await pressStop()
+      const said = asked.filter((a) => a.what === 'workspaces:stop').map(({ args: { key: _, expectedSession: __, ...what } }) => what)
+      // And when it was pressed, by which what is typed after it is told from what it stops
+      const when = { madeAt: expect.any(Number), madeWithin: expect.any(Number) }
+      expect(said).toEqual([{}, { expectedRun: 'run-5', expectedTurn: 7, ...when }, { expectedRun: null, expectedTurn: null, ...when }])
+      expect(toast()).toBe('Nothing was running to stop.')
+    })
   })
 
   describe('the page a workspace shows', () => {
@@ -1863,12 +2051,15 @@ describe('the owner, where It has workspaces', () => {
       }
       await start('/')
       const { changeDraft, draftOf } = await import('./attach')
-      changeDraft('page user-1 page-2', () => ({ text: 'No fish, please', files: [], failed: null }))
+      // With what could not be sent from either, which is beside the workspace's box
+      changeDraft('wotheraaaaaaaaaaaaa', () => ({ text: '', files: [], failed: { text: 'Typed in the seat', files: [] } }))
+      changeDraft('page user-1 page-2', () => ({ text: 'No fish, please', files: [], failed: { text: 'Typed above the page', files: [] } }))
       await go('/p/notes')
       await settle()
       expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
       expect(host.querySelector<HTMLTextAreaElement>('.ws-seat--open textarea')?.value).toBe('No fish, please')
       expect(draftOf('page user-1 page-2').text).toBe('')
+      expect(host.querySelector('.ws-box-failed span')?.textContent).toBe('Not sent: “Typed in the seat\nTyped above the page”')
     })
 
     /** A workspace whose agent has made its page, or has yet to, as It says it. */

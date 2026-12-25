@@ -317,7 +317,11 @@
   flex-wrap: wrap;
   gap: 6px;
   min-height: 14px;
+  /* Two rows of files, and the next begun: what is past them scrolls here, and pushes nothing under the words out of reach */
+  max-height: 120px;
   padding: 14px 80px 0 16px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
 }
 .cp-att {
   position: relative;
@@ -656,6 +660,7 @@
 }
 .cp[data-big][data-files] .cp-atts {
   grid-area: 1 / 2;
+  max-height: none;
   display: flex;
   flex-direction: column;
   flex-wrap: nowrap;

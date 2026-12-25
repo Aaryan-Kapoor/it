@@ -1,6 +1,6 @@
 // Small things the whole site shares: the backend's functions, this browser's display key,
 // where a page is shown, the address bar, and how a refusal from the backend reads.
-import { ALIVE, BackendClock, CLOCK_TRIP_MS, type ClockReading, HARNESSES } from '@it/protocol'
+import { ALIVE, BackendClock, CLOCK_TRIP_MS, type ClockReading, HARNESSES, TAKES } from '@it/protocol'
 import { ConvexError } from 'convex/values'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { appName } from './appmark'
@@ -434,6 +434,11 @@ export const serverNow = () => Date.now() - skew
  * minutes out, and a heartbeat that took long says little.
  */
 export const backendNow = (): { at: number; within: number } | undefined => clock.now()
+/** When a stop is pressed, as it says it to a backend that takes that (`TAKES.stopPressed`): it may wait in this tab for It, and what is typed after it is not stopped by it. */
+export const stopMade = (): { madeAt?: number; madeWithin?: number } => {
+  const made = backendTakes(TAKES.stopPressed) ? backendNow() : undefined
+  return made ? { madeAt: made.at, madeWithin: made.within } : {}
+}
 
 // While It cannot be reached nothing is heard of any machine, and one that is there falls silent
 // here as one that went off does. Which of the two it is is not known: so a machine is judged by

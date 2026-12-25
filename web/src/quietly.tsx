@@ -19,8 +19,16 @@ export class Quietly extends Component<{ children: ReactNode; instead?: ReactNod
     clearTimeout(this.timer)
     this.timer = setTimeout(() => this.setState({ error: null }), 30_000)
   }
+  // What holds it is put out of sight, as Pages and the bar are while a page is open, or goes: nothing
+  // asks again meanwhile, and it is asked again at once as it is shown again
+  private wasAway = false
   override componentWillUnmount() {
+    this.wasAway = true
     clearTimeout(this.timer)
+  }
+  override componentDidMount() {
+    if (this.wasAway && this.state.error) this.setState({ error: null })
+    this.wasAway = false
   }
   override render() {
     if (this.state.error && refusal(this.state.error).code === 'unauthenticated') throw this.state.error

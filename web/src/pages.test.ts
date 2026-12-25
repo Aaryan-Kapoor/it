@@ -787,6 +787,29 @@ describe('what the page’s bar says of the last thing the person did', () => {
     Object.assign(PAGE, { wake: null, pending: 0 })
   })
 
+  test('the question before Auto-wake stays until it is answered, whatever the bar comes to say meanwhile, and does not come back by itself', async () => {
+    Object.assign(PAGE, { wake: { machineId: 'machine-1', harness: 'claude-code', on: false }, pending: 1 })
+    const waiting = [{ at: NOW - 60_000, delivery: 'pending', outcome: null }]
+    recent = waiting
+    try {
+      await shown()
+      await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Wake it')!.click())
+      const question = () => document.querySelector('.asking')
+      expect(question()!.textContent).toContain('Turn on Auto-wake')
+      // Its conversation is opened meanwhile, and takes the click
+      recent = [{ at: NOW - 60_000, delivery: 'handed_off', outcome: 'succeeded' }]
+      Object.assign(PAGE, { pending: 0 })
+      await drawnAgain()
+      expect([said(), question() !== null]).toEqual(['Done', true])
+      await act(async () => [...question()!.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click())
+      recent = waiting
+      await drawnAgain()
+      expect(question()).toBeNull()
+    } finally {
+      Object.assign(PAGE, { wake: null, pending: 0 })
+    }
+  })
+
   test('a paired screen says of a click not yet taken what the owner’s browser says, with Auto-wake on or off, and is not offered the switch', async () => {
     const { PageView } = await import('./pages')
     const outbox = await import('./outbox')

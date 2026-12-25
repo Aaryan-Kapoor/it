@@ -141,12 +141,28 @@ export const tooLongSaid = (length: number | null, of: 'message' | 'start' = 'me
 /** Files held somewhere other than the box's own state, with how they are changed. */
 export type FilesHeld = readonly [Picked[], (change: (was: Picked[]) => Picked[]) => void]
 
+/** Pasted text of this many characters or more becomes a file of its own. */
+const PASTE_AS_FILE = 1500
+/** Text that was pasted and became a file of its own, by that file: it can be put back into the words, and is kept as they are. */
+const pasted = new WeakMap<File, string>()
+let pastes = 0
+/** A file of pasted text, named so that several can be told apart. */
+function pastedFile(text: string): File {
+  const file = new File([text], `Pasted text${++pastes > 1 ? ` ${pastes}` : ''}.txt`, { type: 'text/plain' })
+  pasted.set(file, text)
+  return file
+}
+/** How many files were added in this tab, which each is told from the others by. */
+let made = 0
+const pickedPaste = (text: string): Picked => ({ id: `f${++made}`, file: pastedFile(text) })
+
 /**
  * What is being typed to a workspace and what goes with it, held for that workspace above every
  * way its box is drawn: the conversation's box before its page, and the seat's, placed, floating
  * or open. So it survives the seat changing how it is drawn, a new version of the page, and the
  * change from the conversation into the page. Like the box above a page, it is kept in this tab
- * alone, and a reload begins with an empty box. Words that could not be sent are put back only
+ * alone. Its words outlive a reload of the tab, those that became a file as they were pasted among
+ * them, and any other file does not. Words that could not be sent are put back only
  * into a box that is empty; where the person has typed since, they are kept beside it (`failed`).
  * The box above a page keeps here too the last few things sent from it (`sent`), which are there
  * again when the page is. A workspace's are its conversation, which It keeps.
@@ -177,15 +193,42 @@ whenLetGo(() => {
   drafts.clear()
   for (const fn of draftHearers) fn()
 })
-// Through a reload of the tab, the words are kept, and a file is not: it would have to be added again
+// Through a reload of the tab, the words are kept, the pasted ones that became a file and those that
+// could not be sent among them, and a file of the person's own is not: it would have to be added again
+/** The most of pasted text kept so, of every draft together, which leaves room for the words that were typed (`MOST` in tab.ts). What is past it goes as a file does. */
+const PASTED_KEPT = 300_000
+/** A draft as it is kept: its name, its words, the last things sent, and its pasted texts and what is beside its box where there are any. */
+type Kept = [key: string, text: string, sent: SentFrom[] | null, pasted?: string[], failed?: [text: string, pasted: string[]] | null]
+const strings = (x: unknown): string[] => (Array.isArray(x) ? x.filter((t): t is string => typeof t === 'string') : [])
 keptInTab('drafts', {
-  now: () => [...drafts].flatMap(([key, d]) => (d.sent?.length ? [[key, d.text, d.sent]] : d.text.trim() ? [[key, d.text]] : [])),
+  now: () => {
+    let room = PASTED_KEPT
+    const words = (files: readonly Picked[]) =>
+      files.flatMap((p) => {
+        const text = pasted.get(p.file)
+        const size = text === undefined ? 0 : JSON.stringify(text).length
+        if (text === undefined || size > room) return []
+        room -= size
+        return [text]
+      })
+    return [...drafts].flatMap(([key, d]): Kept[] => {
+      const kept = words(d.files)
+      const beside = d.failed && words(d.failed.files)
+      const failed: Kept[4] = d.failed && beside && (d.failed.text || beside.length) ? [d.failed.text, beside] : null
+      return d.text.trim() || d.sent?.length || kept.length || failed ? [[key, d.text, d.sent ?? null, kept, failed]] : []
+    })
+  },
   drop: () => drafts.clear(),
   take: (was) => {
     if (!Array.isArray(was)) return
-    for (const [key, text, sent] of was as [unknown, unknown, unknown][])
+    for (const [key, text, sent, kept, failed] of was as Partial<Kept>[])
       if (typeof key === 'string' && typeof text === 'string' && !drafts.has(key))
-        drafts.set(key, { ...EMPTY_DRAFT, text, ...(Array.isArray(sent) ? { sent: sent as SentFrom[] } : {}) })
+        drafts.set(key, {
+          text,
+          files: strings(kept).map(pickedPaste),
+          failed: Array.isArray(failed) ? { text: String(failed[0]), files: strings(failed[1]).map(pickedPaste) } : null,
+          ...(Array.isArray(sent) ? { sent } : {}),
+        })
     for (const fn of draftHearers) fn()
   },
 })
@@ -204,17 +247,17 @@ export function changeDraft(key: string, change: (d: Draft) => Draft): void {
   tabChanged()
   for (const fn of draftHearers) fn()
 }
+type Unsent = NonNullable<Draft['failed']>
+/** What could not be sent, with more that could not after it: nothing that was typed goes without having been sent or let go of. */
+export const together = (was: Unsent | null, more: Unsent | null): Unsent | null =>
+  was && more ? { text: [was.text, more.text].filter(Boolean).join('\n'), files: [...was.files, ...more.files] } : (was ?? more)
 /**
  * Puts words and files that could not be sent back under a name: into a box that is empty, or
  * beside what has been typed in it since, to be sent again. What was beside it already stays, and
- * what comes to it there comes after it: nothing that was typed goes without having been sent or let go of.
+ * what comes to it there comes after it.
  */
 export const giveBack = (key: string, text: string, files: Picked[]): void =>
-  changeDraft(key, (d) => {
-    if (!d.text.trim() && !d.files.length) return { ...d, text, files }
-    const was = d.failed
-    return { ...d, failed: was ? { text: [was.text, text].filter(Boolean).join('\n'), files: [...was.files, ...files] } : { text, files } }
-  })
+  changeDraft(key, (d) => (!d.text.trim() && !d.files.length ? { ...d, text, files } : { ...d, failed: together(d.failed, { text, files }) }))
 /** The draft under a name, and how it is changed, as a box draws it. */
 export function useDraft(key: string): readonly [Draft, (change: (d: Draft) => Draft) => void] {
   const draft = useSyncExternalStore(hearDrafts, () => draftOf(key))
@@ -222,21 +265,20 @@ export function useDraft(key: string): readonly [Draft, (change: (d: Draft) => D
   return [draft, change] as const
 }
 
-/** Pasted text of this many characters or more becomes a file of its own. */
-const PASTE_AS_FILE = 1500
-/** Text that was pasted and became a file of its own, which can be put back into the words. */
-const pasted = new WeakSet<File>()
-let pastes = 0
-/** A file of pasted text, named so that several can be told apart. */
-function pastedFile(text: string): File {
-  const file = new File([text], `Pasted text${++pastes > 1 ? ` ${pastes}` : ''}.txt`, { type: 'text/plain' })
-  pasted.add(file)
-  return file
-}
 /** Whether a file is text that was pasted, which Edit puts back into the words. */
 export const isPasted = (file: File): boolean => pasted.has(file)
 
-let made = 0
+/**
+ * The files a paste is of. Cells copied from a spreadsheet, and words from some word processors,
+ * bring a picture of themselves beside the words, and it is the words that are pasted. (A file
+ * copied in the system's own window has its name beside it as words too, and nothing written as a
+ * page is)
+ */
+export function pastedFiles(e: ClipboardEvent): File[] {
+  const files = Array.from(e.clipboardData?.files ?? [])
+  const written = files.length > 0 && files.every((f) => f.type.startsWith('image/')) && Boolean(e.clipboardData.getData('text/html'))
+  return written && e.clipboardData.getData('text/plain').trim() ? [] : files
+}
 const isFolder = (item: DataTransferItem | undefined): boolean => {
   try {
     return (item as DataTransferItem & { webkitGetAsEntry?: () => { isDirectory: boolean } | null })?.webkitGetAsEntry?.()?.isDirectory === true
@@ -342,15 +384,19 @@ export function useAttach(onRefused: (why: string | null) => void, held?: FilesH
     [onRefused, setFiles],
   )
   const remove = useCallback((id: string) => setFiles((was) => was.filter((p) => p.id !== id)), [setFiles])
-  const clear = useCallback(() => setFiles(() => []), [setFiles])
+  const clear = useCallback(() => {
+    // Those added next, before it is drawn again, are counted from none
+    has.current = []
+    setFiles(() => [])
+  }, [setFiles])
   /** Takes off those that were sent, and leaves any added since. */
   const drop = useCallback((ids: readonly string[]) => setFiles((was) => was.filter((p) => !ids.includes(p.id))), [setFiles])
   /** Puts back files that were taken off to be sent, where sending them did not begin. */
   const restore = useCallback((picked: Picked[]) => setFiles((was) => [...picked, ...was.filter((p) => !picked.some((q) => q.id === p.id))]), [setFiles])
 
-  /** Pasting a picture or a file adds it. Long text becomes a file of its own, which Edit puts back into the words. Other words are left to the box. */
+  /** Pasting a picture or a file adds it (`pastedFiles`). Long text becomes a file of its own, which Edit puts back into the words. Other words are left to the box. */
   const onPaste = (e: ClipboardEvent) => {
-    const files = Array.from(e.clipboardData?.files ?? [])
+    const files = pastedFiles(e)
     const words = files.length ? '' : (e.clipboardData?.getData('text/plain') ?? '')
     if (!files.length && words.length < PASTE_AS_FILE) return
     e.preventDefault()
@@ -474,6 +520,21 @@ export function FileChips({
           compact={compact}
         />
       ))}
+    </div>
+  )
+}
+
+/** What could not be sent from a box that has something else in it by now, beside that box: sent again from here, or let go of. */
+export function NotSent({ unsent, busy = false, onAgain, onLetGo }: { unsent: Unsent; busy?: boolean; onAgain: () => void; onLetGo: () => void }) {
+  return (
+    <div className="ws-box-failed" role="alert">
+      <span>Not sent: “{unsent.text.trim() || `${unsent.files.length} ${unsent.files.length === 1 ? 'file' : 'files'}`}”</span>
+      <button type="button" className="ws-box-again" disabled={busy} onClick={onAgain}>
+        Send again
+      </button>
+      <button type="button" className="ws-box-again" aria-label="Let it go" title="Let it go" onClick={onLetGo}>
+        <Glyph name="x" size={11} />
+      </button>
     </div>
   )
 }

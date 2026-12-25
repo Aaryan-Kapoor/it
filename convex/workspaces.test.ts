@@ -391,6 +391,12 @@ describe('starting an agent', () => {
     // The folder is the first the machine offers from now on
     const [laptop] = (await f.owner.query(api.machines.list, {})).filter((m) => m.name === 'laptop')
     expect(laptop!.folders[0]).toMatchObject({ path: '/home/ana/projects/garden', name: 'garden' })
+    // Another start in it leaves the machine's record alone, which every report of the machine writes too
+    const record = () => f.t.run((ctx) => ctx.db.get(f.ids.laptop))
+    const before = await record()
+    vi.advanceTimersByTime(5000)
+    await f.start()
+    expect(await record()).toEqual(before)
   })
 
   test('a workspace’s own record is no page: no list shows it, and nothing that finds a page finds it', async () => {
@@ -1110,6 +1116,104 @@ describe('stopping a workspace', () => {
     vi.advanceTimersByTime(1000)
     await f.laptop.mutation(api.turns.say, { for: { harness: 'claude-code', id: UUID }, running: true })
     expect((await f.owner.query(api.workspaces.get, { key })).status).toBe('working')
+  })
+
+  test('that says which run and turn it was pressed for stops those, and the start’s own work whatever was said of it by then, and nothing that began since', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex' })
+    const seen = async () => {
+      const { run, turn } = await f.owner.query(api.workspaces.get, { key })
+      return { expectedRun: run?.identity ?? null, expectedTurn: turn?.endedAt === null ? turn.since : null }
+    }
+    /** Pressed at a moment, a second and more before It has it. */
+    const stop = async (what: Awaited<ReturnType<typeof seen>>, madeAt = Date.now()) => {
+      vi.advanceTimersByTime(1500)
+      return (await f.owner.mutation(api.workspaces.stop, { key, ...what, madeAt, madeWithin: 10 })).stopping
+    }
+    const of = { harness: 'codex', id: 'thread-7' }
+    const waiting = async () => (await f.inbox()).clicks.map((c) => c.id)
+    // Pressed as the start waited for its machine, and arrived once its run had begun: the person meant that very work
+    const early = await seen()
+    await begin(f, key, 'run-1', of.id)
+    const first = await seen()
+    const pressedFirst = Date.now()
+    expect(await stop(early)).toBe(true)
+    expect((await f.laptop.query(api.machines.me, {})).runs).toMatchObject([{ run: 'run-1', stop: true }])
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'stopped' })
+    // What is typed since sets it going again: a stop of the run before is for nothing that runs or waits now
+    vi.advanceTimersByTime(1000)
+    const { actionId } = await f.message(key, 'Carry on after all', 'typed-after-stop-1')
+    expect([await stop(first, pressedFirst), await waiting()]).toEqual([false, [actionId]])
+    await f.laptop.mutation(api.machines.runBegan, { for: of, run: 'run-2', ids: [actionId], modes: ['codex'] })
+    expect([await stop(first, pressedFirst), await stop(early, pressedFirst)]).toEqual([false, false])
+    expect((await f.laptop.query(api.machines.me, {})).runs).toMatchObject([{ run: 'run-2' }])
+    expect((await f.owner.query(api.workspaces.get, { key })).stopping).toBe(false)
+    expect(await stop(await seen())).toBe(true)
+    await f.laptop.mutation(api.machines.runEnded, { for: of, run: 'run-2', ok: true })
+    // The same of a turn in the person's own window of the app, which is no run of It's
+    await f.laptop.mutation(api.turns.say, { for: of, running: true })
+    const turn = await seen()
+    expect(turn).toEqual({ expectedRun: null, expectedTurn: Date.now() })
+    await f.laptop.mutation(api.turns.say, { for: of, running: false })
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.turns.say, { for: of, running: true })
+    expect([await stop(turn), await stop(await seen())]).toEqual([false, true])
+  })
+
+  test('that waited in a browser keeps what was typed after it was pressed, there or on another screen, and takes what was typed before it, whenever each arrives', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex' })
+    await begin(f, key, 'run-1', 'thread-8')
+    const { run } = await f.owner.query(api.workspaces.get, { key })
+    const type = async (text: string, id: string, at = Date.now()) => {
+      const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+      return f.owner.mutation(api.workspaces.message, { key, text, clientActionId: id, displayKey: DISPLAY, replayUntil: until, madeAt: at, madeWithin: 5 })
+    }
+    vi.advanceTimersByTime(1000)
+    const early = await type('Typed before it, and waiting', 'typed-early')
+    vi.advanceTimersByTime(1000)
+    // The browser loses It: something is typed there, Stop is pressed, and something else is typed
+    const heldBefore = Date.now()
+    vi.advanceTimersByTime(1000)
+    const pressed = Date.now()
+    vi.advanceTimersByTime(1000)
+    const heldAfter = Date.now()
+    vi.advanceTimersByTime(5000)
+    const elsewhere = await type('Typed on the phone meanwhile', 'typed-on-the-phone')
+    vi.advanceTimersByTime(5000)
+    // It is back: one of the browser's messages comes before the stop, and one after it
+    const first = await type('Typed there before Stop', 'typed-there-before', heldBefore)
+    expect(await f.owner.mutation(api.workspaces.stop, { key, expectedRun: run!.identity, expectedTurn: null, madeAt: pressed, madeWithin: 5 })).toEqual({
+      stopping: true,
+    })
+    const second = await type('Do this instead', 'typed-there-after', heldAfter)
+    const third = await type('Typed there before Stop as well', 'typed-there-before-2', heldBefore + 1)
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    const fates = new Map((await f.owner.query(api.workspaces.get, { key })).messages.map((m) => [m.actionId, m.fate]))
+    expect([early, first, third, elsewhere, second].map((m) => fates.get(m.actionId) === 'dropped')).toEqual([true, true, true, false, false])
+    expect((await f.laptop.query(api.machines.me, {})).runs).toMatchObject([{ run: 'run-1', stop: true }])
+    // What is counted as waiting is what is left of it
+    expect((await f.inbox()).clicks.map((c) => c.id)).toEqual([second.actionId, elsewhere.actionId])
+    expect(await f.t.run(async (ctx) => (await ctx.db.query('tallies').first())?.waiting)).toBe(2)
+  })
+
+  test('of a thread of T3 Code pressed as it started stops its first turn, and none that the person set going by typing since', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex', via: 't3' })
+    const of = { harness: 'codex', id: 'thread-t3' }
+    await begin(f, key, 'run-t3')
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-t3', outcome: 'ok' })
+    await f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: of.id })
+    const stop = () => f.owner.mutation(api.workspaces.stop, { key, expectedRun: null, expectedTurn: null })
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.turns.say, { for: of, running: true })
+    vi.advanceTimersByTime(1000)
+    expect(await stop()).toEqual({ stopping: true })
+    await f.laptop.mutation(api.turns.say, { for: of, running: false })
+    vi.advanceTimersByTime(1000)
+    await f.message(key, 'Carry on after all', 'typed-after-t3-stop')
+    await f.laptop.mutation(api.turns.say, { for: of, running: true })
+    expect(await stop()).toEqual({ stopping: false })
   })
 
   test('before its conversation is known, the run noted under its id is told to end, and what was typed goes with it', async () => {
@@ -2008,8 +2112,11 @@ describe('what the person asked, for starting it again', () => {
   test('is the whole prompt, read from the start while it is kept and from the first message after, by the owner’s browser alone', async () => {
     const f = await fixture()
     const long = `Lay out the garden.\n${'Beds of tomatoes and beans. '.repeat(560)}`.slice(0, LIMITS.startPrompt).trim()
-    const { key } = await f.start({ harness: 'pi', prompt: long })
-    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: long, files: [] })
+    await f.laptop.mutation(api.workspaces.models, { startModels: { codex: { models: [{ id: 'large', label: 'Large' }], efforts: ['low', 'high'] } } })
+    const { key } = await f.start({ harness: 'codex', prompt: long, model: 'large', effort: 'high' })
+    // With the model and the effort that were chosen for it
+    const chosen = { files: [], model: 'large', effort: 'high' }
+    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: long, ...chosen })
     // The list does not carry it
     expect(JSON.stringify(await f.owner.query(api.workspaces.list, {}))).not.toContain('Beds of tomatoes and beans. Beds')
     await begin(f, key, 'run-1', 'pi-1')
@@ -2017,12 +2124,12 @@ describe('what the person asked, for starting it again', () => {
     vi.advanceTimersByTime((RETENTION.handledActionDays + 1) * DAY)
     await f.t.mutation(internal.retention.sweepActions, {})
     expect(await f.t.run(async (ctx) => (await ctx.db.query('actions').collect()).length)).toBe(0)
-    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: long, files: [] })
+    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: long, ...chosen })
     // With neither kept, It says it has it no more
     await f.t.run(async (ctx) => {
       for (const m of await ctx.db.query('workspaceMessages').collect()) await ctx.db.delete(m._id)
     })
-    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: null, files: [] })
+    expect(await f.owner.query(api.workspaces.prompt, { key })).toEqual({ prompt: null, ...chosen })
     expect(await code(f.screen.query(api.workspaces.prompt, { key }))).toBe('forbidden')
     expect(await code(f.laptop.query(api.workspaces.prompt, { key }))).toBe('forbidden')
     expect(await code(f.owner.query(api.workspaces.prompt, { key: 'wnosuchworkspace0000' }))).toBe('not_found')
