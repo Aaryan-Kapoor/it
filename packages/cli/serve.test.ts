@@ -833,6 +833,10 @@ describe('fetching the backend program', () => {
       if (req.url === '/archive.zip') return res.writeHead(200, { 'content-type': 'application/zip' }).end(archive)
       if (req.url === '/other.zip') return res.writeHead(200, { 'content-type': 'application/zip' }).end(other)
       if (req.url === '/moved.zip') return res.writeHead(302, { location: '/archive.zip' }).end()
+      if (req.url === '/busy.zip') return res.writeHead(503).end('busy')
+      // One whose connection is broken part of the way through
+      if (req.url === '/cut.zip')
+        return res.writeHead(200, { 'content-length': archive.length }).write(archive.subarray(0, 100), () => setTimeout(() => res.destroy(), 50))
       res.writeHead(404).end('not here')
     })
     await new Promise<void>((resolve) => release.listen(0, '127.0.0.1', resolve))
@@ -866,6 +870,40 @@ describe('fetching the backend program', () => {
     const file = path.join(folder, 'backend', 'bin', 'a-release', name)
     expect(await refusal(fetchProgram({ url: `${at}/missing.zip`, sha256: sum(archive) }, file))).toBe('offline')
     expect(await refusal(fetchProgram({ url: 'http://127.0.0.1:9/archive.zip', sha256: sum(archive) }, file))).toBe('offline')
+    expect(existsSync(path.join(folder, 'backend'))).toBe(false)
+  })
+
+  test('what kept it from being fetched is said with it: the status that was answered, or the code of what became of the connection', async () => {
+    const file = path.join(folder, 'backend', 'bin', 'a-release', name)
+    const said = (url: string, plain?: boolean) =>
+      fetchProgram({ url, sha256: sum(archive), plain }, file).then(
+        () => undefined,
+        (err: Problem) => ({ code: err.code, message: err.message, online: err.hint?.includes('Check that this machine is online') }),
+      )
+    // A port that something listened at until now
+    const gone = http.createServer()
+    await new Promise<void>((resolve) => gone.listen(0, '127.0.0.1', resolve))
+    const nothingThere = `http://127.0.0.1:${(gone.address() as net.AddressInfo).port}/archive.zip`
+    await closed(gone)
+    for (const plain of [false, true]) {
+      expect(await said(`${at}/busy.zip`, plain)).toEqual({
+        code: 'offline',
+        message: 'The backend program could not be fetched: the answer was HTTP 503.',
+        // A machine that was answered is online, and is not told to see whether it is
+        online: false,
+      })
+      expect(await said(nothingThere, plain)).toEqual({
+        code: 'offline',
+        // Bun has a name of its own for it
+        message: expect.stringMatching(/^The backend program could not be fetched \((ECONNREFUSED|ConnectionRefused)\)\.$/),
+        online: true,
+      })
+      expect(await said(`${at}/cut.zip`, plain)).toEqual({
+        code: 'offline',
+        message: expect.stringMatching(/^The backend program could not be fetched \([A-Za-z][A-Za-z0-9_]+\)\.$/),
+        online: true,
+      })
+    }
     expect(existsSync(path.join(folder, 'backend'))).toBe(false)
   })
 })
