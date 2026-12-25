@@ -234,7 +234,7 @@ export function appStanding(m: MachineRow, h: AppOnMachine): AppChoice {
       tone: 'off',
       startable: false,
       // Not for every app can it be turned on from the site, and Machines says how for each
-      detail: `It’s add-on is turned off in ${name} on ${m.name}. Machines says how to turn it back on.`,
+      detail: `It’s add-on is turned off inside ${name} on ${m.name}. Machines says how to turn it back on.`,
       fix: { kind: 'turnOn', label: 'Turn back on' },
     }
   if (wanted && h.addon === 'needs_approval')

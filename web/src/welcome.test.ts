@@ -343,7 +343,9 @@ describe('the first screen, where no agent app is connected', () => {
     machines = [{ harnesses: [{ id: 'codex', addon: 'disabled' }], wanted: ['codex'], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
     await shown()
     const step = () => host.querySelector('.hello-step[data-state="now"]')!
-    expect(step().querySelector('.hello-step-said')!.textContent).toBe('It’s add-on is turned off in Codex on studio. Machines says how to turn it back on.')
+    expect(step().querySelector('.hello-step-said')!.textContent).toBe(
+      'It’s add-on is turned off inside Codex on studio. Machines says how to turn it back on.',
+    )
     expect([...step().querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['Open Machines', '/machines']])
     await act(async () => root.unmount())
     host.remove()
