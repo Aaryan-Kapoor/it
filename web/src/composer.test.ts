@@ -910,6 +910,8 @@ describe('how it asks', () => {
     await open()
     await click(control('asks'))
     expect(rows().map((r) => r.textContent)).toEqual(['Asks first', 'Asks to run', 'Approve for me', 'Never asks'])
+    // A long name is cut short in a menu, and is whole under the pointer
+    expect(rows().map((r) => r.querySelector('.pop-name')!.getAttribute('title'))).toEqual(rows().map((r) => r.textContent))
     await click(row('Asks first'))
     await type('go')
     await key(area(), 'Enter')

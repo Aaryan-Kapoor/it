@@ -118,7 +118,10 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
               onMouseMove={(e) => pointed(e, i)}
               onClick={() => open(p)}
             >
-              <div className="finder-result-title">{p.title}</div>
+              {/* A long name is cut short in the list, and is whole here */}
+              <div className="finder-result-title" title={p.title}>
+                {p.title}
+              </div>
               <div className="finder-result-sub">{[p.app, ago(p.updatedAt, now)].filter(Boolean).join(' · ')}</div>
             </div>
           ))}
