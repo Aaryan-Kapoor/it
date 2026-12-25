@@ -39,7 +39,7 @@ import { ago, api, displayKey, type Id, navigate, refusal, serverNow, useBackend
 import { Menu, type MenuAt, type MenuRow } from './menu'
 import { flightFor } from './morph'
 import { orWaits, say } from './notifications'
-import { agentName, DeletionStatus, PageCover } from './pages'
+import { agentName, DeletionStatus, deleteAsked, PageCover } from './pages'
 import { openPill, Pill } from './pill'
 import type { MachineRow, ScreenRow } from './start-data'
 import { sayArchived } from './workspace-data'
@@ -272,7 +272,7 @@ export function PagesGrid({
     orWaits(archive({ key })).then(() => sayArchived(title, () => unarchive({ key })), failed)
   }
   const deleteIt = async (c: GridCard): Promise<boolean> => {
-    if (!(await ask({ title: `Delete “${c.title}”?`, said: 'It will leave every display.', act: 'Delete', danger: true }))) return false
+    if (!(await ask(deleteAsked(c.title)))) return false
     void orWaits(remove({ artifactId: c.page!.id as Id<'artifacts'> })).catch(failed)
     return true
   }

@@ -136,6 +136,7 @@ export const I = {
         <path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4" />
       </>,
     ),
+  trash: (w = 14) => stroke(w, <path d="M4 7h16M9.5 7V4.5h5V7M6.5 7l.8 12a1.5 1.5 0 0 0 1.5 1.5h6.4a1.5 1.5 0 0 0 1.5-1.5l.8-12" />),
   grid: (w = 14) =>
     stroke(
       w,
@@ -1118,15 +1119,22 @@ export function Rename({ title, onDone }: { title: string; onDone: (title: strin
 
 /** What the menu is given. */
 export interface MenuProps {
-  w: Workspace
+  /** What is open: a workspace, or what a page has of the same. */
+  w: Pick<Workspace, 'title' | 'face' | 'pinned' | 'harness' | 'via' | 'status' | 'folderPath'> & {
+    machine: { name: string | null }
+    archivedAt?: number | null
+  }
+  /** Its address, which Copy link copies. */
+  path: string
   allowed: Allowed
   open: boolean
   onOpen: (open: boolean) => void
-  onRename: (title: string) => void
-  onRenameAsked: () => void
-  onArchive: () => void
+  onRenameAsked?: () => void
+  onArchive?: () => void
   /** Brings an archived workspace back among the person's workspaces. */
-  onUnarchive: () => void
+  onUnarchive?: () => void
+  /** Asks whether to delete it. Given for a page that an agent made from its own app, and for no workspace. */
+  onDelete?: () => void
   onPin: () => void
   /** The page the workspace shows, by its id, which a screen is locked to. */
   faceId: string | null
@@ -1239,7 +1247,8 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
       fullscreen: fullscreenAvailable(),
       lock: takesLock && m.display !== null,
       screens: m.allowed.send && takesScreens ? Math.max(others.length, screens === undefined ? 1 : 0) : 0,
-      pin: takesPins,
+      pin: takesPins || m.onDelete !== undefined,
+      page: m.onDelete !== undefined,
     },
     m.inView,
   )
@@ -1268,9 +1277,64 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
         )
       case 'show':
         return (
-          <Row key={it} icon={I.screen()} on={sub === 'show'} more onClick={() => setSub(sub === 'show' ? null : 'show')}>
-            Show on a screen
-          </Row>
+          <div key={it}>
+            <Row icon={I.screen()} on={sub === 'show'} more onClick={() => setSub(sub === 'show' ? null : 'show')}>
+              Show on a screen
+            </Row>
+            {/* Beside the menu where there is room, and under its row on a phone and in a menu that scrolls (workspace.css) */}
+            {sub === 'show' && (
+              <div className="ws-sub-screens">
+                <span className="ws-eyebrow">Show it on</span>
+                {screens === undefined && <p className="ws-term-note">Looking for your screens…</p>}
+                {screens !== undefined && others.length === 0 && <p className="ws-term-note">You have no other screen. Pair one under Screens.</p>}
+                {others.map((d) => {
+                  const awake = d.awakeUntil !== null && d.awakeUntil > Date.now()
+                  const shows = d.shows ?? d.asked
+                  const here = shows?.slug === m.w.face?.slug
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      role="menuitem"
+                      className="ws-scr"
+                      onClick={() => {
+                        done()
+                        if (!m.w.face) return
+                        void showOn({ displayId: d.id as Id<'displays'>, slug: m.w.face.slug }).then(
+                          () => say(awake ? `${m.w.title} is on ${d.name}.` : `${m.w.title} shows on ${d.name} the next time it wakes.`),
+                          (err) =>
+                            say(
+                              refusal(err).code === 'conflict' ? `${d.name} is locked to another page. Unlock it there first.` : refusal(err).message,
+                              'error',
+                            ),
+                        )
+                      }}
+                    >
+                      <span className="ws-scr-mini" data-kind={d.kind ?? 'computer'} data-awake={awake || undefined}>
+                        {shows && <span className="ws-scr-shows">{shows.title}</span>}
+                      </span>
+                      <span>
+                        <b>{d.name}</b>
+                        <small>
+                          {here
+                            ? 'Showing it now'
+                            : d.lockedTo
+                              ? `Locked to ${d.lockedTo.title}; unlock it there first`
+                              : !awake
+                                ? 'Asleep; it shows the next time it wakes'
+                                : d.shows
+                                  ? `Showing ${d.shows.title}`
+                                  : d.asked
+                                    ? `Shows ${d.asked.title} when it opens It`
+                                    : 'Showing nothing'}
+                        </small>
+                      </span>
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
         )
       case 'fullscreen':
         return (
@@ -1289,7 +1353,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
         )
       case 'link':
         return (
-          <Row key={it} icon={I.link()} onClick={async () => done((await copy(`${location.origin}/w/${m.w.key}`)) ? 'Link copied' : 'Copy failed')}>
+          <Row key={it} icon={I.link()} onClick={async () => done((await copy(`${location.origin}${m.path}`)) ? 'Link copied' : 'Copy failed')}>
             Copy link
           </Row>
         )
@@ -1358,7 +1422,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
             icon={I.pencil()}
             onClick={() => {
               done()
-              m.onRenameAsked()
+              m.onRenameAsked?.()
             }}
           >
             Rename
@@ -1374,7 +1438,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
               m.onPin()
             }}
           >
-            {m.w.pinned ? 'Unpin' : 'Pin to the top'}
+            {m.w.pinned ? 'Unpin' : 'Pin'}
           </Row>
         )
       case 'unarchive':
@@ -1384,10 +1448,24 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
             icon={I.archive()}
             onClick={() => {
               done()
-              m.onUnarchive()
+              m.onUnarchive?.()
             }}
           >
             Bring back
+          </Row>
+        )
+      case 'delete':
+        return (
+          <Row
+            key={it}
+            icon={I.trash()}
+            danger
+            onClick={() => {
+              done()
+              m.onDelete?.()
+            }}
+          >
+            Delete
           </Row>
         )
       case 'archive':
@@ -1397,7 +1475,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
             icon={I.archive()}
             onClick={() => {
               done()
-              m.onArchive()
+              m.onArchive?.()
             }}
           >
             Archive
@@ -1406,56 +1484,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
     }
   }
   return (
-    <div className="ws-menu" role="menu" aria-label="Workspace" ref={box} onKeyDown={menuKeys}>
-      {sub === 'show' && (
-        <div className="ws-sub-screens">
-          <span className="ws-eyebrow">Show it on</span>
-          {screens === undefined && <p className="ws-term-note">Looking for your screens…</p>}
-          {screens !== undefined && others.length === 0 && <p className="ws-term-note">You have no other screen. Pair one under Screens.</p>}
-          {others.map((d) => {
-            const awake = d.awakeUntil !== null && d.awakeUntil > Date.now()
-            const shows = d.shows ?? d.asked
-            const here = shows?.slug === m.w.face?.slug
-            return (
-              <button
-                key={d.id}
-                type="button"
-                role="menuitem"
-                className="ws-scr"
-                onClick={() => {
-                  done()
-                  if (!m.w.face) return
-                  void showOn({ displayId: d.id as Id<'displays'>, slug: m.w.face.slug }).then(
-                    () => say(awake ? `${m.w.title} is on ${d.name}.` : `${m.w.title} shows on ${d.name} the next time it wakes.`),
-                    (err) =>
-                      say(refusal(err).code === 'conflict' ? `${d.name} is locked to another page. Unlock it there first.` : refusal(err).message, 'error'),
-                  )
-                }}
-              >
-                <span className="ws-scr-mini" data-kind={d.kind ?? 'computer'} data-awake={awake || undefined}>
-                  {shows && <span className="ws-scr-shows">{shows.title}</span>}
-                </span>
-                <span>
-                  <b>{d.name}</b>
-                  <small>
-                    {here
-                      ? 'Showing it now'
-                      : d.lockedTo
-                        ? `Locked to ${d.lockedTo.title}; unlock it there first`
-                        : !awake
-                          ? 'Asleep; it shows the next time it wakes'
-                          : d.shows
-                            ? `Showing ${d.shows.title}`
-                            : d.asked
-                              ? `Shows ${d.asked.title} when it opens It`
-                              : 'Showing nothing'}
-                  </small>
-                </span>
-              </button>
-            )
-          })}
-        </div>
-      )}
+    <div className="ws-menu" role="menu" aria-label="More" ref={box} onKeyDown={menuKeys}>
       {groups.map((g, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: at most two groups, in a fixed order
         <div key={i}>
@@ -1525,6 +1554,7 @@ function Row({
   keys,
   more,
   on,
+  danger,
   onClick,
   children,
 }: {
@@ -1532,11 +1562,20 @@ function Row({
   keys?: string[]
   more?: boolean
   on?: boolean
+  /** Whether what it does cannot be undone, which it says in red. */
+  danger?: boolean
   onClick: () => void
   children: ReactNode
 }) {
   return (
-    <button type="button" role="menuitem" className={`ws-mi${on ? ' is-on' : ''}`} onClick={onClick} aria-expanded={more ? Boolean(on) : undefined}>
+    <button
+      type="button"
+      role="menuitem"
+      className={`ws-mi${on ? ' is-on' : ''}`}
+      data-danger={danger ? '' : undefined}
+      onClick={onClick}
+      aria-expanded={more ? Boolean(on) : undefined}
+    >
       {icon}
       <span>{children}</span>
       <span className="ws-mi-k">

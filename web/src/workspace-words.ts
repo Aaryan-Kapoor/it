@@ -791,10 +791,12 @@ export function allowedFor(role: 'owner' | 'screen' | null): Allowed {
   return { type: owner, stop: owner, answer: owner, rename: owner, archive: owner, send: owner, terminal: owner, retry: owner, pin: owner }
 }
 
-/** One item of the workspace's menu. */
-export type MenuItem = 'all' | 'show' | 'fullscreen' | 'link' | 'terminal' | 'lock' | 'rename' | 'pin' | 'archive' | 'unarchive'
+/** One item of the menu at the end of the bar. */
+export type MenuItem = 'all' | 'show' | 'fullscreen' | 'link' | 'terminal' | 'lock' | 'rename' | 'pin' | 'archive' | 'unarchive' | 'delete'
 /**
- * The menu at the end of a workspace's bar, for a screen and a workspace. Stop is never in it: it is
+ * The menu at the end of the bar, for a screen and what is open: a workspace, or a page that an agent
+ * made from its own app (`page`), which has no conversation to go on with, goes by the name its agent
+ * gives it, and is deleted where a workspace is archived, as their cards' menus have it. Stop is never in it: it is
  * always in view beside the agent's state while the agent works. One answer has one place: what is
  * in view in the bar already is not in it as well.
  */
@@ -802,7 +804,7 @@ export function menuFor(
   w: Pick<Workspace, 'face' | 'harness' | 'via' | 'status'> & { archivedAt?: number | null },
   allowed: Allowed,
   /** What this browser and the backend can do: `pin` only where the backend pins (`TAKES.pins`). */
-  can: { fullscreen: boolean; lock: boolean; screens: number; pin?: boolean },
+  can: { fullscreen: boolean; lock: boolean; screens: number; pin?: boolean; page?: boolean },
   /** What is in view in the bar already, which it then does not repeat: a name that renames when pressed, and, but on a phone, the buttons that lock, copy the link and go fullscreen. */
   inView: { title?: boolean; buttons?: boolean } = {},
 ): MenuItem[][] {
@@ -810,13 +812,13 @@ export function menuFor(
   if (allowed.send && w.face && can.screens > 0) top.push('show')
   if (can.fullscreen && !inView.buttons) top.push('fullscreen')
   if (!inView.buttons) top.push('link')
-  if (allowed.terminal) top.push('terminal')
+  if (allowed.terminal && !can.page) top.push('terminal')
   if (can.lock && w.face && !inView.buttons) top.push('lock')
   const edit: MenuItem[] = []
-  if (allowed.rename && !inView.title) edit.push('rename')
+  if (allowed.rename && !inView.title && !can.page) edit.push('rename')
   if (allowed.pin && can.pin !== false) edit.push('pin')
   // One that is archived is brought back from where it was put away, as the list of them on Pages does
-  if (allowed.archive) edit.push(w.archivedAt ? 'unarchive' : 'archive')
+  if (allowed.archive) edit.push(can.page ? 'delete' : w.archivedAt ? 'unarchive' : 'archive')
   return edit.length ? [top, edit] : [top]
 }
 

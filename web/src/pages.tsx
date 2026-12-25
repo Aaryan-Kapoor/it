@@ -47,12 +47,16 @@ import {
   watchOutbox,
 } from './outbox'
 import { holdPending } from './pending'
+import { usePhone } from './pop'
 import { progressFor } from './progress'
 import { CODEX_TRUST, NOTHING_IN_T3, type PageConnection, reportedConnection } from './readiness'
 import { MediaAllowed, MediaBar } from './recording'
 import { useSession } from './session'
 import { StillPicture } from './stills'
 import { Starters, useTour, Welcome } from './welcome'
+import { pinnedSaid } from './workspace-data'
+import { type MenuProps, MoreButton } from './workspace-seat'
+import { allowedFor } from './workspace-words'
 
 export interface Card {
   id: string
@@ -313,8 +317,7 @@ export function Grid({
                     aria-label="Delete"
                     onClick={async (e) => {
                       const from = e.currentTarget
-                      if (await ask({ title: `Delete “${p.title}”?`, said: 'It will leave every display.', act: 'Delete', danger: true }))
-                        act(from, remove({ artifactId: p.id as Id<'artifacts'> }))
+                      if (await ask(deleteAsked(p.title))) act(from, remove({ artifactId: p.id as Id<'artifacts'> }))
                       else close(from)
                     }}
                   >
@@ -519,6 +522,9 @@ export function sayDeleted(slug: string): void {
   )
 }
 
+/** What is asked before a page is deleted, from its card and from the page itself. */
+export const deleteAsked = (title: string) => ({ title: `Delete “${title}”?`, said: 'It will leave every display.', act: 'Delete', danger: true })
+
 /** The display a page is shown on, as far as locking it goes: which it is, its sign-out number, and the page it is locked to. */
 export interface LockableDisplay {
   id: string
@@ -668,6 +674,11 @@ export function PageView({
   }, [page, slug, user])
   /** What the page's own script last failed with, and which version of the page that was. */
   const [fault, setFault] = useState<{ of: string; message: string; agentTold: boolean } | null>(null)
+  const [menuOpen, setMenuOpen] = useState(false)
+  const [ask, asking] = useAsk()
+  const organize = useMutation(api.artifacts.organize)
+  const remove = useMutation(api.artifacts.remove)
+  const phone = usePhone()
   /** Whether the box to type to the page's agent in is open, and the button that opens it. */
   const [talking, setTalking] = useState(false)
   // A line of the agent's tucked into the bubble, waiting to be read: said in the bubble's name and drawn as a dot on it
@@ -722,18 +733,35 @@ export function PageView({
   // something open over the page, the notifications among them, it closes that and no more, and
   // in fullscreen it leaves fullscreen and no more. A line of its agent's out over the page goes
   // back into the bubble (Talk), and notifications shown over it are put away, and no more
+  // A slash opens the box to type to the page's agent in, and F goes fullscreen, as over a workspace
+  const mayTalk = page != null && page.version !== null && !workspaceOnly
   useEffect(() => {
-    if (lockedHere) return
-    const key = (e: KeyboardEvent) =>
-      e.key === 'Escape' &&
-      !e.defaultPrevented &&
-      !escapeLeavesFullscreen() &&
-      !document.querySelector('.modal-overlay, .finder-overlay, .notif-panel, .page-talk--open, .page-talk--peek') &&
-      !putAwayToasts() &&
-      navigate('/')
+    const key = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return
+      if (e.key === 'Escape') {
+        if (
+          !lockedHere &&
+          !escapeLeavesFullscreen() &&
+          !document.querySelector('.modal-overlay, .finder-overlay, .notif-panel, .page-talk--open, .page-talk--peek') &&
+          !putAwayToasts()
+        )
+          navigate('/')
+        return
+      }
+      const t = e.target as HTMLElement | null
+      if (e.metaKey || e.ctrlKey || e.altKey || t?.closest?.('input, textarea, select, [contenteditable="true"]')) return
+      if (document.querySelector('[role="dialog"]')) return
+      if (e.key === '/' && mayTalk) {
+        e.preventDefault()
+        setTalking(true)
+      } else if ((e.key === 'f' || e.key === 'F') && fullscreenAvailable()) {
+        e.preventDefault()
+        flipFullscreen(document.fullscreenElement !== null)
+      }
+    }
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
-  }, [lockedHere])
+  }, [lockedHere, mayTalk])
   // Until It has said what the page is, which takes a round trip to it, the bar is there with the
   // way back and the page's name as the grid has it: the window is never left empty meanwhile
   if (!page)
@@ -749,6 +777,44 @@ export function PageView({
       </main>
     )
   const talkSaid = workspaceOnly ? `What ${agentName(page.agent) ?? 'your agent'} said` : `Type to ${agentName(page.agent) ?? 'your agent'}`
+  // What a card's menu does for the page is done from the page itself too. The page a workspace shows is
+  // open here only on a screen and on a display locked to it, and is archived with its workspace
+  const face = (page as { face?: boolean }).face === true
+  const allowed = { ...allowedFor(owner ? 'owner' : 'screen'), ...(face ? { pin: false, archive: false } : {}) }
+  const menu: MenuProps = {
+    w: {
+      title: page.title,
+      face: { slug, title: page.title, version: page.version ?? 0 },
+      pinned: page.pinned,
+      harness: page.agent ?? '',
+      via: null,
+      status: 'idle',
+      folderPath: '',
+      machine: { name: page.machine },
+    },
+    path: `/p/${slug}`,
+    allowed,
+    open: menuOpen,
+    onOpen: setMenuOpen,
+    onPin: () =>
+      void orWaits(organize({ artifactId: page.id as Id<'artifacts'>, pinned: !page.pinned })).then(
+        () => say(pinnedSaid(!page.pinned)),
+        (err) => say(refusal(err).message, 'error'),
+      ),
+    onDelete: async () => {
+      if (!(await ask(deleteAsked(page.title)))) return
+      // Gone from first: it is not here to be missed, and Pages says nothing of a page the person took away themselves
+      navigate('/')
+      void orWaits(remove({ artifactId: page.id as Id<'artifacts'> })).catch((err) => say(refusal(err).message, 'error'))
+    },
+    faceId: page.id,
+    display: display ? { id: display.id, lockedTo: display.lockedTo } : null,
+    system: null,
+    conversation: null,
+  }
+  // On a phone, where the name needs the room, More holds the lock, Copy link and Fullscreen. A display
+  // locked to the page has no More, whose other rows lead away from it, and keeps them in the bar
+  const inMore = phone && !lockedHere
   return (
     <main className="page-view">
       <header ref={barEdge} className="page-bar page-nav">
@@ -832,17 +898,18 @@ export function PageView({
               data-waiting={talkWaiting || undefined}
               aria-expanded={talking}
               aria-controls={talking ? 'page-talk' : undefined}
-              title={talkSaid}
+              title={mayTalk ? `${talkSaid} (/)` : talkSaid}
               aria-label={`${talkSaid}${talkWaiting ? ', a new line waits' : ''}`}
               onClick={() => setTalking(!talking)}
             >
               <IconSay />
             </button>
           )}
-          {display && takesLock && page.version !== null && <Lock display={display} page={{ id: page.id }} here={lockedHere} />}
+          {!inMore && display && takesLock && page.version !== null && <Lock display={display} page={{ id: page.id }} here={lockedHere} />}
           <Bell compact />
-          <CopyLink path={`/p/${slug}`} />
-          <FullscreenButton />
+          {!inMore && <CopyLink path={menu.path} />}
+          {!inMore && <FullscreenButton />}
+          {!lockedHere && <MoreButton menu={menu} inView={{ buttons: !phone }} />}
         </div>
         {page.version !== null && (
           <Talk
@@ -867,6 +934,7 @@ export function PageView({
           />
         )}
       </header>
+      {asking}
       {/* The call its agent has open for the page, under the bar: its sentence, and its small page in a frame of its own, as its agent wrote it */}
       {call ? <CallCard call={call} most={320} className="page-call" /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} />}
       {page.version === null ? (
@@ -894,6 +962,12 @@ export function PageView({
   )
 }
 
+/** Goes fullscreen, or leaves it, and says so where the browser did not. */
+const flipFullscreen = (on: boolean): void => {
+  if (on) leaveFullscreen().catch(() => say('This browser did not leave fullscreen.', 'error'))
+  else enterFullscreen().catch(() => say('This browser did not go fullscreen.', 'error'))
+}
+
 /**
  * Makes It fullscreen, with this bar still above the page, and leaves it again. Where the browser
  * has no fullscreen, as on an iPhone, there is no button.
@@ -903,16 +977,7 @@ export function FullscreenButton() {
   if (!fullscreenAvailable()) return null
   const label = on ? 'Leave fullscreen' : 'Fullscreen'
   return (
-    <button
-      type="button"
-      className="nav-action"
-      title={label}
-      aria-label={label}
-      onClick={() => {
-        if (on) leaveFullscreen().catch(() => say('This browser did not leave fullscreen.', 'error'))
-        else enterFullscreen().catch(() => say('This browser did not go fullscreen.', 'error'))
-      }}
-    >
+    <button type="button" className="nav-action" title={`${label} (F)`} aria-label={label} onClick={() => flipFullscreen(on)}>
       {on ? <IconLeaveFullscreen /> : <IconFullscreen />}
     </button>
   )

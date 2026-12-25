@@ -69,13 +69,22 @@ const retriesAsked: { input: { artifactId: string; expectedSession?: string }; a
 const askedToRetry = (input: { artifactId: string; expectedSession?: string }) =>
   new Promise<{ retried: number }>((answer, refuse) => void retriesAsked.push({ input, answer: () => answer({ retried: 1 }), refuse }))
 const queries: { name: string; args: unknown }[] = []
+/** What the person changed from the page, in the order they did. */
+const changed: { name: string; args: unknown }[] = []
 /** Whether the backend has answered what the page is yet. */
 let pageAnswered = true
 vi.mock('convex/react', () => ({
   useAction: () => async () => ({ revoked: true }),
   useConvex: () => client,
-  useMutation: (fn: unknown) =>
-    getFunctionName(fn as never) === 'artifacts:stop' ? askedToStop : getFunctionName(fn as never) === 'actions:retry' ? askedToRetry : async () => null,
+  useMutation: (fn: unknown) => {
+    const name = getFunctionName(fn as never)
+    if (name === 'artifacts:stop') return askedToStop
+    if (name === 'actions:retry') return askedToRetry
+    return async (args: unknown) => {
+      changed.push({ name, args })
+      return null
+    }
+  },
   useQuery: (fn: unknown, args: unknown) => {
     const name = getFunctionName(fn as never)
     if (name === 'artifacts:get') pageQueries.push(args)
@@ -2054,5 +2063,52 @@ describe('how near It is to the most pages it keeps', () => {
     // The test's own afterEach unmounts what it drew: something is left for it
     host = document.body.appendChild(document.createElement('div'))
     root = createRoot(host)
+  })
+})
+
+describe('the page’s More, at the end of its bar', () => {
+  const more = () => host.querySelector<HTMLButtonElement>('.page-nav [aria-label="More"]')
+  const rows = () => [...host.querySelectorAll('.ws-menu [role="menuitem"]')].map((b) => b.querySelector('span')!.textContent)
+  const choose = (words: string) =>
+    act(async () => [...host.querySelectorAll<HTMLButtonElement>('.ws-menu [role="menuitem"]')].find((b) => b.textContent?.startsWith(words))!.click())
+  beforeEach(() => {
+    changed.length = 0
+    history.replaceState(null, '', '/p/plan')
+  })
+
+  test('pins the page, and deletes it once the person has said so, as its card does, and goes back to Pages', async () => {
+    await shown()
+    await act(async () => more()!.click())
+    expect(rows()).toContain('Pin')
+    await choose('Pin')
+    expect(changed).toEqual([{ name: 'artifacts:organize', args: { artifactId: PAGE.id, pinned: true } }])
+    await act(async () => more()!.click())
+    await choose('Delete')
+    // Asked first, in the words its card asks it in, and left as it is where the answer is no
+    const box = () => host.querySelector('.modal-panel.asking')
+    expect(box()!.textContent).toContain(`Delete “${PAGE.title}”?`)
+    await act(async () => buttons('Cancel')[0]!.click())
+    expect(changed).toHaveLength(1)
+    expect(location.pathname).toBe('/p/plan')
+    await act(async () => more()!.click())
+    await choose('Delete')
+    await act(async () => box()!.querySelector<HTMLButtonElement>('.danger')!.click())
+    await tick()
+    expect(changed.at(-1)).toEqual({ name: 'artifacts:remove', args: { artifactId: PAGE.id } })
+    expect(location.pathname).toBe('/')
+  })
+
+  test('offers a paired screen neither', async () => {
+    await shown(false)
+    await act(async () => more()!.click())
+    expect(rows()).not.toContain('Pin')
+    expect(rows()).not.toContain('Delete')
+  })
+
+  test('a slash opens the box to type to its agent in, as over a workspace', async () => {
+    await shown()
+    expect(host.querySelector('.page-talk--open')).toBeNull()
+    await act(async () => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })))
+    expect(host.querySelector('.page-talk--open')).not.toBeNull()
   })
 })
