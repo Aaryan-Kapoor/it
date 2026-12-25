@@ -8,7 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { appChoiceName, appName } from './appmark'
 import { changeDraft, type FileSaid, giveBack, together } from './attach'
 import { askTwice } from './backend'
-import { api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, useBackendTakes, useNow } from './lib'
+import { api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { orWaits, say } from './notifications'
 import { dismissMessage, messageWorkspace, outboxChanges, pendingMessages, sendingProgress, thisSession, watchOutbox, workspaceOutbox } from './outbox'
 import { holdPending } from './pending'
@@ -123,10 +123,13 @@ export function useTyping(user: string, key: string, kept: Workspace['messages']
     },
     [convex, user, key, outbox],
   )
+  // They were timed by this browser's own clock, and the view goes by It's: a browser a few seconds
+  // behind would have each message said at once to be kept here, as if It were away
+  const itsClock = serverNow() - Date.now()
   return {
     held: [
-      ...held.map((h) => ({ ...h, progress: sendingProgress(user, outbox, h.id) })),
-      ...stillLanding.map((l) => ({ id: l.id, text: l.text, at: l.at, sending: true, landed: true, files: l.files })),
+      ...held.map((h) => ({ ...h, at: h.at + itsClock, progress: sendingProgress(user, outbox, h.id) })),
+      ...stillLanding.map((l) => ({ id: l.id, text: l.text, at: l.at + itsClock, sending: true, landed: true, files: l.files })),
     ] as Held[],
     send,
   }

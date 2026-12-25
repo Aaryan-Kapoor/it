@@ -113,3 +113,16 @@ test('of two messages refused one after the other while a third is typed, neithe
   expect(sent).toEqual(['first words', 'second words', 'third words'])
   expect(draftOf(KEY).failed?.text).toBe('first words\nsecond words')
 })
+
+test('a message on its way is said to be sent, and not to be kept here, in a browser whose clock is behind It’s', async () => {
+  const { learnClock, serverNow } = await import('./lib')
+  const { heldDelivery } = await import('./workspace-words')
+  learnClock(Date.now() + 60_000)
+  try {
+    await say('please do this')
+    await enter()
+    expect(held.map((h) => heldDelivery(h as never, serverNow(), true))).toEqual([{ is: 'sending' }])
+  } finally {
+    learnClock(Date.now())
+  }
+})

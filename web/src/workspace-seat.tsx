@@ -871,15 +871,15 @@ export function useNewest(scroller: RefObject<HTMLElement | null>, conversation:
 export type Doing = { text: string; at: number }
 /** A message of the conversation, or a run of the agent's lines of what it was doing with no message between them. */
 export type Told = { said: Said } | { doing: Doing[] }
-/** What this browser still holds of the person's, and It has not yet: the newest of the conversation, timed by this browser's clock. */
+/** What this browser still holds of the person's, and It has not yet: the newest of the conversation, timed by what this browser knows of It's clock. */
 const HELD_HERE: ReadonlySet<string> = new Set(['sending', 'uploading', 'saved', 'notYet', 'refused'])
 
 /**
  * The conversation with the agent's lines of what it was doing put among its messages, each
  * where It heard it, so that a step stands by what it led to; lines with no message between them
  * are a run. It timed both the messages and the lines by its own clock, and they are ordered by
- * that alone: what this browser still holds was timed by the browser's own, which may be some way
- * off It's, and is the person's newest, so it stays last.
+ * that alone: what this browser still holds was timed by what the browser knows of that clock, which
+ * may be some way off, and is the person's newest, so it stays last.
  */
 export function toldInOrder(conversation: Said[], doings: Doing[]): Told[] {
   const lines = [...doings].sort((a, b) => a.at - b.at)
