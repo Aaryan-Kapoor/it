@@ -239,7 +239,8 @@ export function answerOf(envelope: { name?: unknown; payload?: unknown }): { nam
  * told of an arrow or Escape that was pressed in the small page and that the page did not use,
  * while the keyboard is in its frame. What becomes of the person's answer is for the head to say
  * (`useGiven`), and goes on becoming it once the small page is out of view or gone. `onOver` is told that the person's answer was not taken, the call having ended from elsewhere
- * first, to say so in the view's own place for it: it is said over the screen where that is left out.
+ * first, and `onFault` that the small page in view has an error in it, in words for the person, each to be
+ * said in the view's own place for it: they are said over the screen where that is left out.
  */
 export function CallFrame({
   call,
@@ -252,6 +253,7 @@ export function CallFrame({
   onWord,
   onKey,
   onOver = sayOver,
+  onFault = (words) => say(words, 'error'),
 }: {
   call: Call
   title: string
@@ -263,6 +265,7 @@ export function CallFrame({
   onWord?: (height: number) => void
   onKey?: (key: CallKey) => void
   onOver?: () => void
+  onFault?: (words: string) => void
 }) {
   const convex = useConvex()
   const frame = useRef<HTMLIFrameElement>(null)
@@ -290,6 +293,8 @@ export function CallFrame({
   keyed.current = onKey
   const over = useRef(onOver)
   over.current = onOver
+  const faulted = useRef(onFault)
+  faulted.current = onFault
   /** Sends now what is held until it is known whose it is. */
   const letGo = useRef<(() => void) | null>(null)
   /** When the small page last came into view while the browser said the person had just acted. */
@@ -613,7 +618,7 @@ export function CallFrame({
 
   // As the bar says it of a page whose script failed. Its agent does not hear of it from here
   useEffect(() => {
-    if (fault !== null && !quiet) say(`This call has an error in its small page, so it may not send your answer. Tell your agent: ${fault}`, 'error')
+    if (fault !== null && !quiet) faulted.current(`This call has an error in its small page, so it may not send your answer. Tell your agent: ${fault}`)
   }, [fault, quiet])
 
   const given = room ?? Math.min(height ?? CALL_FRAME.minHeight, Math.max(CALL_FRAME.minHeight, limit))

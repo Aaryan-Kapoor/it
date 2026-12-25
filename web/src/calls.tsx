@@ -312,6 +312,8 @@ export function CallWindow({
   // While It cannot be reached the call stays in view and says that it waits for It
   /** Why a call could not be put away, said while it is in view, in the head: the site's own words over the screen wait behind the window. */
   const [refused, setRefused] = useState<{ of: string; why: string } | null>(null)
+  /** And of each call, that its small page has an error in it, for the same reason. */
+  const [faults, setFaults] = useState<Readonly<Record<string, string>>>({})
   const away = usePutAway(shown ?? { id: '', sentence: '', at: 0, framed: false }, (of, why) => setRefused({ of, why }))
   const putAwayNow = () => {
     const c = inQueue
@@ -403,6 +405,12 @@ export function CallWindow({
             {`${NOT_SENT} ${mine.why}`}
           </span>
         )}
+        {/* What came of something the person did is said before it */}
+        {!answered && !mine && !away.away && refused?.of !== shown.id && faults[shown.id] && (
+          <span className="cw-wait" data-tone="bad" role="alert" title={faults[shown.id]}>
+            {faults[shown.id]}
+          </span>
+        )}
         {!answered && mine?.is === 'refused' && mine.again && (
           <button type="button" className="cw-later cw-again" onClick={() => !fresh && mine.again?.()}>
             Send again
@@ -458,6 +466,7 @@ export function CallWindow({
                 quiet={!inView}
                 onAnswered={() => over(c, false)}
                 onOver={() => wasOver(c)}
+                onFault={(words) => setFaults((was) => ({ ...was, [id]: words }))}
                 // An arrow or Escape pressed in the small page, which it left alone, does what it does in the window
                 onKey={(key) => (key === 'Escape' ? close(true) : step(key === 'ArrowRight' ? 1 : -1))}
                 onHeight={(tall) => tell(id, tall)}
