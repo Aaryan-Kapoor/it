@@ -1,8 +1,8 @@
 // What the keys of the site ask before they do anything (keys.ts): whether something is open in
 // sight, whether the key is an input method's own, and whether it is the rest of what was being
-// typed in a box that has gone.
+// typed in a box that has gone. And what the keys that scroll a page scroll.
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { composing, DIALOG_OR_MENU, guardTyping, openInSight, REST_MS, stillTyping } from './keys'
+import { composing, DIALOG_OR_MENU, guardTyping, openInSight, REST_MS, scrollByKeys, stillTyping } from './keys'
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -86,5 +86,59 @@ describe('what is typed on once its box has gone', () => {
     // A new line in the box is typing as any letter is, and AltGr types one
     free('Enter', box, { shiftKey: true })
     expect(free('{', document.body, { ctrlKey: true, altKey: true })).toBe(false)
+  })
+})
+
+describe('the keys that scroll a page', () => {
+  let stop: () => void
+  beforeEach(() => {
+    stop = scrollByKeys()
+    document.body.innerHTML =
+      '<div class="site" style="display: none"></div><h1 tabindex="-1">Plan</h1><div class="site"><button>Pages</button><p>words</p></div>'
+  })
+  afterEach(() => stop())
+  const at = (what: string) => document.querySelector<HTMLElement>(what)!
+  const site = () => at('.site:not([style])')
+  /** What has the keyboard while a key is down, which is what the browser scrolls from, and what has it once the key is let go. */
+  const pressed = (key: string, more: KeyboardEventInit = {}) => {
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }))
+    const down = document.activeElement
+    document.activeElement!.dispatchEvent(new KeyboardEvent('keyup', { key, bubbles: true }))
+    return [down, document.activeElement]
+  }
+
+  test('scroll the view in sight with the keyboard on nothing or on a name, which has it again once the key is let go', () => {
+    for (const key of ['PageDown', 'PageUp', ' ', 'End', 'Home', 'ArrowDown', 'ArrowUp']) expect(pressed(key)).toEqual([site(), document.body])
+    at('h1').focus()
+    expect(pressed('PageDown')).toEqual([site(), at('h1')])
+    // Nothing of it is left: a press in the view gives the keyboard to nothing, as before
+    expect(site().hasAttribute('tabindex')).toBe(false)
+  })
+
+  test('are left alone with the keyboard on anything of its own, with a modifier held, under a dialog or a menu, and where something of the site took the key', () => {
+    expect(pressed('ArrowRight')[0]).toBe(document.body)
+    expect(pressed('ArrowDown', { altKey: true })[0]).toBe(document.body)
+    at('button').focus()
+    expect(pressed(' ')[0]).toBe(at('button'))
+    at('button').blur()
+    const over = document.body.appendChild(document.createElement('div'))
+    for (const role of ['dialog', 'menu']) {
+      over.setAttribute('role', role)
+      expect(pressed('PageDown')[0]).toBe(document.body)
+    }
+    over.remove()
+    const take = (e: Event) => e.preventDefault()
+    document.addEventListener('keydown', take)
+    expect(pressed('ArrowDown')[0]).toBe(document.body)
+    document.removeEventListener('keydown', take)
+    expect(pressed('ArrowDown')[0]).toBe(site())
+  })
+
+  test('are the browser’s own where the person pressed in the view last, so that Tab goes on from there', () => {
+    const press = (what: string) => at(what).dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    press('.site p')
+    expect(pressed('PageDown')[0]).toBe(document.body)
+    press('h1')
+    expect(pressed('PageDown')[0]).toBe(site())
   })
 })

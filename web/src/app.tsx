@@ -16,7 +16,7 @@ import { leaveFullscreen } from './fullscreen'
 import { Go } from './go'
 import { noteOpen, PagesGrid } from './grid'
 import { findable, noteSeen, type PageCardRow, pageCard, screenPages, type WorkspaceCardRow, workspaceCard } from './grid-data'
-import { composing, guardTyping, openInSight, stillTyping } from './keys'
+import { composing, guardTyping, openInSight, scrollByKeys, stillTyping } from './keys'
 import {
   api,
   backendTakes,
@@ -605,6 +605,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useUsedSender(convex, display?.counting)
   useEffect(keepKeyboardEdge, [])
   useEffect(guardTyping, [])
+  useEffect(scrollByKeys, [])
   const pages = useQuery(api.artifacts.list, {})
   useEffect(() => {
     if (pages) dropGoneDrafts(user, pages)
