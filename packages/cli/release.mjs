@@ -104,6 +104,11 @@ for (const target of TARGETS) {
   // from the folder Bun is run in, so it is run at the top of the repository, where they are
   // `packages/cli/src/...`. Bun also writes the map to a file beside the program, which is
   // looked at for that and then removed: it is no part of a release.
+  //
+  // A package that asks for the folder it is in is told the one Bun keeps the program's own
+  // files in as it runs. Bun would write in the folder on this machine, and then the same
+  // source would give another program in every folder, each with that folder's name in it.
+  const inside = target.startsWith('windows') ? 'B:\\~BUN\\root' : '/$bunfs/root'
   execFileSync(
     'bun',
     [
@@ -114,6 +119,7 @@ for (const target of TARGETS) {
       '--no-compile-autoload-bunfig',
       '--minify',
       '--sourcemap=linked',
+      `--define=__dirname=${JSON.stringify(inside)}`,
       `--target=${compileTarget}`,
       '--outfile',
       path.join(out, name),
@@ -169,6 +175,11 @@ for (const target of TARGETS) {
       console.error(`${name} ${fault}`)
       process.exit(1)
     }
+  }
+  // Nor does it name the folder it was built in
+  if (program.includes(path.resolve(top))) {
+    console.error(`${name} names the folder it was built in, so another folder would give another program`)
+    process.exit(1)
   }
   // A program without the backend functions in it could start a backend and give it nothing
   // to run. The functions are written into it with their hash beside them, so the hash is there
