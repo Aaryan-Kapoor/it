@@ -938,7 +938,13 @@ describe('what the page’s bar says of the last thing the person did', () => {
         expect(said()).toContain(message)
         expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Wake it')).toBe(false)
         expect(said()).not.toContain('conversation looks closed')
+        // A screen has no Machines page, and wherever it is sent there it is told where that is
+        if (said()!.includes('Machines')) expect(said()!.includes('Machines, in a browser paired as yours')).toBe(!owner)
       }
+      // Also in the middle of a sentence
+      Object.assign(PAGE, { connection: { harness: 'openclaw', state: 'connecting', queue: false } })
+      await act(async () => root.render(createElement(PageView, { slug: 'plan', user: 'user-1', owner })))
+      expect(said()).toMatch(owner ? /Check Machines if it does not finish$/ : /Check Machines, in a browser paired as yours, if it does not finish$/)
     } finally {
       Object.assign(PAGE, { agent: 'claude-code', pending: 0, connection: undefined })
     }

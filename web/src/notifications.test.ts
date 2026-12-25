@@ -538,6 +538,42 @@ describe('a notice over the screen', () => {
     expect(seen()).toHaveLength(3)
   })
 
+  test('one that goes with the keyboard in it hands it to the cross of the next, never to a button an agent wrote, and the last to the bell', async () => {
+    const { Bell, say, Toasts } = await import('./notifications')
+    const both = () => act(async () => root.render(createElement('div', null, createElement(Bell), createElement(Toasts))))
+    await both()
+    notes = [
+      arriving('n3', 30, { sticky: true }),
+      arriving('n2', 20, { buttons: [{ label: 'Delete them all', action: 'yes' }] }),
+      arriving('n1', 10, { sticky: true }),
+    ]
+    await both()
+    const crosses = () => [...host.querySelectorAll<HTMLButtonElement>('.toast-close')]
+    const putAway = async (n: number) => {
+      crosses()[n]!.focus()
+      await act(async () => crosses()[n]!.click())
+      return document.activeElement
+    }
+    // The next one, and where there is none after it the one before
+    expect(await putAway(0)).toBe(crosses()[0])
+    expect(shown()).toEqual(['The words of n2', 'The words of n1'])
+    expect(await putAway(1)).toBe(crosses()[0])
+    expect(await putAway(0)).toBe(bell())
+    // One that goes by itself stays for as long as it has the keyboard it was handed
+    notes = [arriving('n5', 50, { sticky: true }), arriving('n4', 40)]
+    await both()
+    expect(await putAway(0)).toBe(crosses()[0])
+    await later(9_000)
+    expect(shown()).toEqual(['The words of n4'])
+    expect(await putAway(0)).toBe(bell())
+    // The site's own words, whose one button takes them away
+    await act(async () => say('Archived “Plan”.', 'info', { label: 'Undo', run: () => {} }))
+    const undo = host.querySelector<HTMLButtonElement>('.toast-own-act')!
+    undo.focus()
+    await act(async () => undo.click())
+    expect(document.activeElement).toBe(bell())
+  })
+
   test('a call is not told again by a notification where it is shown, nor once the person leaves it, and is told everywhere else', async () => {
     const { Bell, Toasts } = await import('./notifications')
     const { navigate } = await import('./lib')

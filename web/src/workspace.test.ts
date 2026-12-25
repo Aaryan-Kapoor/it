@@ -124,22 +124,25 @@ describe('what a workspace says of its state', () => {
     expect(heldBy(FACTS, 'working', NOW)).toBeNull()
     const run = { since: NOW - 60_000, stopping: true }
     expect(heldBy({ ...FACTS, run }, 'working', NOW)).toBe('stopping')
+    // A stop asked in the workspace makes it one that was stopped at once, and it is stopping until its machine has ended the run
+    expect(heldBy({ ...FACTS, run, stoppedAt: NOW }, 'stopped', NOW)).toBe('stopping')
     // Over, or on a machine that is not there to say, it is said as that
-    expect([heldBy({ ...FACTS, run }, 'stopped', NOW), heldBy({ ...FACTS, run }, 'unreachable', NOW), heldBy(undefined, 'working', NOW)]).toEqual([
-      null,
-      null,
-      null,
-    ])
+    expect([
+      heldBy({ ...FACTS, run: null, stoppedAt: NOW }, 'stopped', NOW),
+      heldBy({ ...FACTS, run }, 'unreachable', NOW),
+      heldBy(undefined, 'working', NOW),
+    ]).toEqual([null, null, null])
     expect([stateWord('waiting', false, false, null, 'waits'), stateWord('working', false, true, null, 'stopping')]).toEqual([
       'is waiting to start',
       'is stopping',
     ])
     expect([toneOf('waiting', false, 'waits'), toneOf('working', false, 'stopping'), toneOf('working', true, 'stopping')]).toEqual(['idle', 'idle', 'needs'])
     // The seat says so whatever its agent said last
-    expect(seatLine(ws({ facts: { ...FACTS, run }, stopping: true, doing: { text: 'Matching rows', at: NOW } }), 'working', NOW)).toEqual({
-      kind: 'stopping',
-      text: 'Stopping',
-    })
+    for (const status of ['working', 'stopped'] as const)
+      expect(seatLine(ws({ facts: { ...FACTS, run }, stopping: true, doing: { text: 'Matching rows', at: NOW } }), status, NOW)).toEqual({
+        kind: 'stopping',
+        text: 'Stopping',
+      })
   })
 
   test('it waits for the person on a call alone, and says so first: one that finished its turn has finished', () => {

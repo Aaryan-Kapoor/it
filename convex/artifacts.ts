@@ -12,7 +12,7 @@ import { rateLimit } from './lib/limits'
 import { addonNotLoaded } from './lib/listening'
 import { log } from './lib/log'
 import { bump } from './lib/tally'
-import { faceGoes, followPage, workspaceOf, workspaceOfPage } from './lib/workspace'
+import { faceGoes, followPage, saidOverFace, workspaceOf, workspaceOfPage } from './lib/workspace'
 import { forgetPictures } from './pictures'
 import { session } from './schema'
 import { turnOf } from './turns'
@@ -92,8 +92,9 @@ export const list = query({
       cards.push({
         ...card(a, a.waiting ?? 0, machine?.name ?? null),
         workspace: workspace?.key ?? null,
-        // Whether it is the page its workspace shows: another of its pages is shown as itself
-        ...(workspace?.face === a._id ? { face: true } : {}),
+        // Whether it is the page its workspace shows, and then the name it goes by on the site, which
+        // is the workspace's (`nameOfPage`): another of its pages is shown as itself
+        ...(workspace?.face === a._id ? { face: true, shownAs: workspace.title } : {}),
         call: calls.has(a._id) ? callSaid(calls.get(a._id)!) : null,
         // What the grid's card goes by to say that the page's agent is at work, as the page's own
         // bar does: the turn of its conversation, when its machine was last heard from, and when a
@@ -259,18 +260,21 @@ export const get = query({
 /**
  * An agent says something above a page, in a line of its own words: an answer that has no
  * place on the page itself, shown where the person is looking. Each one takes the place of the
- * one before, and saying nothing takes it away.
+ * one before, and saying nothing takes it away. Said above the page a workspace shows, it is said
+ * in the workspace too (`saidOverFace`).
  */
 export const say = mutation({
   args: { slug: v.string(), text: v.string() },
   handler: async (ctx, { slug, text }) => {
-    const { user } = await requireMachine(ctx)
+    const { user, machine } = await requireMachine(ctx)
     await rateLimit(ctx, 'patchState', user._id)
     const a = await resolve(ctx, user._id, { slug })
     const said = text.trim()
     if (said.length > LIMITS.saidText)
       fail('limit', `What is said above a page is at most ${LIMITS.saidText} characters. Put anything longer on the page itself.`)
-    await ctx.db.patch(a._id, { said: said ? { text: said, at: Date.now() } : undefined })
+    const at = Date.now()
+    await ctx.db.patch(a._id, { said: said ? { text: said, at } : undefined })
+    await saidOverFace(ctx, a, machine._id, said, at)
     return { said: said !== '' }
   },
 })

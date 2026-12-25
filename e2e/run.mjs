@@ -2,14 +2,13 @@
 // backend program, the door, and what shows pages), the site in a real browser, and the
 // connector. It needs the stack running (node e2e/stack.mjs).
 //
-//   node e2e/run.mjs            everything, which takes about eleven minutes
+//   node e2e/run.mjs            everything, which takes about ten minutes
 //   node e2e/run.mjs --quick    skips what takes longest, and says so where it does: turning
 //                               usage reporting off on a machine whose connector is running;
 //                               the checks that wait out a lease, which are the connector
 //                               killed while it holds a click and the one that takes its place
-//                               and listens on a port; the connector of a machine that is
-//                               enrolled anew; and the ten minutes after which a showing that
-//                               nothing keeps alive has ended
+//                               and listens on a port; and the connector of a machine that is
+//                               enrolled anew
 //
 // It opens the stack to this machine's network for a moment, to be reached from there, only
 // where CI is set or IT_E2E_NETWORK=1 says it may.
@@ -511,8 +510,10 @@ async function waitingAgent(folder, words, options) {
  */
 async function codeLastRefusedAt() {
   let last
-  let from = Date.now() - 60_000
-  // What it wrote down is read in pieces, up to where nothing more has been written
+  const asked = Date.now()
+  let from = asked - 60_000
+  // What it wrote down is read in pieces, up to the moment it was asked: the service asks the
+  // backend something every second, so there is always something newer
   for (let piece = 0; piece < 20; piece++) {
     const read = await fetch(`${STACK.api}/api/stream_function_logs?cursor=${from}`, {
       headers: { authorization: `Convex ${adminKey}` },
@@ -524,6 +525,7 @@ async function codeLastRefusedAt() {
       if ((entry.logLines ?? []).some((line) => String(line).includes('"event":"code.refused"'))) last = Math.max(last ?? 0, entry.timestamp * 1000)
     if (!read?.entries?.length || !(read.newCursor > from)) break
     from = read.newCursor
+    if (from >= asked) break
   }
   return last
 }
@@ -2221,8 +2223,8 @@ try {
   toldToWait()
   one.context.off('request', tokenAsked)
   // The last of them is the showing that nothing keeps alive from here on: its tab is closed,
-  // and nothing asks for it again until the run is nearly done
-  const leftAlone = { url: manyShown.at(-1), since: Date.now() }
+  // and nothing asks for it again until the service has been stopped and started
+  const leftAlone = manyShown.at(-1)
 
   // ------------------------------------------------------------------
   section('Fullscreen')
@@ -6326,7 +6328,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         lastSaid = await refused(it(C, ['list']))
         return lastSaid === 'unauthenticated'
       }, 25_000)),
-    `the site asked ${asked.length} time(s); the machine's panel then read: ${(await box.innerText().catch(() => '(gone)')).replace(/\s+/g, ' ').slice(0, 300)}; the machine was last told: ${lastSaid}`,
+    // The panel has gone by now where all is well, and is not waited for
+    `the site asked ${asked.length} time(s); the machine's panel then read: ${(await box.innerText({ timeout: 1000 }).catch(() => '(gone)')).replace(/\s+/g, ' ').slice(0, 300)}; the machine was last told: ${lastSaid}`,
   )
   const joinsLate = await join(home('late'), marked('e2e too late'), { invite: async () => itsWaitingCode }).then(
     () => 'joined',
@@ -6854,6 +6857,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     Boolean(startedAgain) && !stack()?.forced?.length,
     `the service was ${serviceBefore} and is ${stack()?.service}${stack()?.forced?.length ? `; ${stack().forced.join('; ')}` : ''}`,
   )
+  // A showing is kept in the service's memory. That one ends by itself after ten minutes with
+  // nothing asked under it is content.test.ts's to show, with a clock it moves
+  const givesNow = await servedAt(leftAlone).catch(() => 'nothing answered there')
+  check('a showing whose tab was closed before that has ended with it: its address gives nothing', givesNow === '401,401', givesNow)
   const kept = {
     pages: (await until(() => it(A, ['list']), 30_000, 1000))?.map((p) => p.id) ?? [],
     first: await it(A, ['whoami']).then(
@@ -7633,18 +7640,6 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // Said, and not counted as a check that passed
   else console.log('  skip  turning reporting off on a machine whose connector is running: the quick run does not try it')
 
-  if (!QUICK) {
-    // A showing lasts ten minutes with nothing asked under it. The one whose tab was closed
-    // early in the run has had most of that already, and the rest is waited out.
-    await sleep(Math.max(0, leftAlone.since + 10 * 60_000 + 15_000 - Date.now()))
-    const afterTenMinutes = await until(async () => ((await servedAt(leftAlone.url)) === '401,401' ? '401,401' : undefined), 90_000, 5000)
-    check(
-      'a showing that nothing has kept alive for ten minutes has ended by itself: its address gives nothing',
-      afterTenMinutes === '401,401',
-      await servedAt(leftAlone.url),
-    )
-  } else console.log('  skip  a showing that nothing keeps alive ending by itself: the quick run does not wait ten minutes')
-
   // ------------------------------------------------------------------
   section('The agent at work, above a page and on it')
   // A conversation whose add-on says that a turn of it is running has its page say so, in the bar
@@ -7753,7 +7748,13 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     noteSecret('a connector’s token', connectorTokenIn(W))
     const box = began(await launch())
     await pairAsOwner(box.page)
-    const ownerToken = async () => (await sessionOf(box.page)).token
+    // What follows asks twice a second. A token is good for five minutes, and one serves a minute of
+    // askings here: with a new one for each, the run would hold itself back (`unhurried`)
+    const owners = { token: '', until: 0 }
+    const ownerToken = async () => {
+      if (Date.now() > owners.until) Object.assign(owners, { token: (await sessionOf(box.page)).token, until: Date.now() + 60_000 })
+      return owners.token
+    }
     const displayKey = await box.page.evaluate(() => localStorage.getItem('it.display'))
     const chose = await answerTo('mutation', 'machines:toggle', { machineId: joined.machine, harness: 'codex', on: true }, await ownerToken())
     const machineNow = async () => {

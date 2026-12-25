@@ -322,13 +322,21 @@ describe('what each kind of session is offered', () => {
     expect(calls).toEqual([])
   })
 
+  test('a screen that is locked to a page is not said to open every page', async () => {
+    const { Settings } = await import('./settings')
+    const lockedTo = { id: 'page-2', slug: 'board', title: 'Board' }
+    await show(createElement(Settings, { user: 'user-1', owner: false, display: { ...mine, lockedTo }, onSignOut: vi.fn() }))
+    expect(host.textContent).toContain('This display is locked to “Board”: it keeps to that page')
+    expect(host.textContent).toContain('Paired as a screenUnlocked, it can open every page and answer on it.')
+  })
+
   test('a screen may name itself and sign itself out, and is offered nothing of the owner’s', async () => {
     const onSignOut = vi.fn()
     const { Settings } = await import('./settings')
     await show(createElement(Settings, { user: 'user-1', owner: false, display: mine, onSignOut }))
     // What can be pressed to do something; a why button only shows words that are there already
     expect([...host.querySelectorAll('button:not(.why)')].map((b) => b.textContent)).toEqual(['Rename', 'Sign out'])
-    expect(host.textContent).toContain('Paired as a screen')
+    expect(host.textContent).toContain('Paired as a screenIt can open every page and answer on it.')
     for (const theOwners of ['Download my data', 'Erase everything', 'Forget', 'Add a display']) expect(host.textContent).not.toContain(theOwners)
     await press('Rename')
     await type(host.querySelector('input[aria-label="Display name"]') as HTMLInputElement, 'Kitchen TV')

@@ -4,6 +4,7 @@ import { NOUN } from '@it/protocol'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { IconX } from './brand'
 import { type Findable, found as finds } from './grid-data'
+import { composing } from './keys'
 import { ago, navigate, useNow } from './lib'
 import { useDialogKeys } from './overlay'
 
@@ -82,6 +83,7 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
               setAt(0)
             }}
             onKeyDown={(e) => {
+              if (composing(e)) return
               if (e.key === 'ArrowDown') move(active + 1)
               else if (e.key === 'ArrowUp') move(active - 1)
               else if (e.key === 'Enter') open(found[active])

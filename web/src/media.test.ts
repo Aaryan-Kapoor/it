@@ -471,6 +471,41 @@ describe('what It’s bar shows of the microphone and the camera', () => {
     confirm.mockRestore()
   })
 
+  test('the question whether to take it back has the keyboard on Keep, Escape is Keep and leaves the page, and the keyboard goes back to the button', async () => {
+    const { MediaAllowed } = await import('./recording')
+    allow('person-1', grant('page-1', ['mic']))
+    // As in the bar over a page, with a button after it
+    const bar = () =>
+      createElement(
+        'div',
+        null,
+        createElement(MediaAllowed, { user: 'person-1', page: 'page-1', title: 'Voice notes' }),
+        createElement('button', { type: 'button' }, 'Bell'),
+      )
+    await act(async () => root.render(bar()))
+    const asks = () => host.querySelector('.media-allowed') as HTMLButtonElement
+    const keyed = async (key: string) => {
+      const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      await act(async () => void document.activeElement!.dispatchEvent(e))
+      return e.defaultPrevented
+    }
+    for (const leave of ['Escape', 'Keep']) {
+      asks().focus()
+      await act(async () => asks().click())
+      expect([leave, document.activeElement?.textContent]).toEqual([leave, 'Keep'])
+      // Taken here, so that the view under it, which goes back to Pages at an Escape nobody took, leaves it alone
+      if (leave === 'Escape') expect(await keyed('Escape')).toBe(true)
+      else await act(async () => button('Keep')!.click())
+      expect([leave, host.querySelector('.media-takeback'), document.activeElement === asks()]).toEqual([leave, null, true])
+    }
+    expect(grantFor('person-1', 'page-1', OWNER, ['mic'])).not.toBeNull()
+    // Taken back, there is no such button any more: the keyboard goes on to the one beside it
+    await act(async () => asks().click())
+    button('Take back')!.focus()
+    await act(async () => button('Take back')!.click())
+    expect([asks(), document.activeElement?.textContent]).toEqual([null, 'Bell'])
+  })
+
   test('under Settings, what takes it back says whose it is, for whoever hears it', async () => {
     const { MediaGrants } = await import('./recording')
     allow('person-1', grant('page-1', ['mic']))
@@ -478,6 +513,9 @@ describe('what It’s bar shows of the microphone and the camera', () => {
     const title = host.querySelector('.rows .row-name')!.textContent
     expect(title).toBeTruthy()
     expect(button('Take back')!.getAttribute('aria-label')).toBe(`Take back the microphone from “${title}”`)
+    // And over plain http, the command that would open them is drawn as a command
+    expect([...host.querySelectorAll('.rows code')].map((c) => c.textContent)).toEqual(['it https on'])
+    expect(host.textContent).not.toContain('`')
   })
 })
 

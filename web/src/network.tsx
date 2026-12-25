@@ -5,7 +5,7 @@
 // owner's browser reads that here, and what it shows changes by itself when `it network on` or
 // `it network off` is run.
 import { useConvex, useMutation, useQuery } from 'convex/react'
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { type Asker, askNow, notDone } from './backend'
 import { CODE_WAITS, Copyable, NO_CODE_NOW, type Now, useAsk } from './dialog'
 import { api, pairingAddress, refusal, serverNow, useNow } from './lib'
@@ -33,9 +33,10 @@ const ownAddress = (): string | null => (pairingAddress('') === null ? null : lo
 /**
  * The addresses another device can open It at. The address this browser itself reached the
  * site by comes first when another device could use it, since it is known to work; then the
- * ones the service gave, in its order.
+ * ones the service gave, in its order. A machine that joins asks It over plain http and refuses
+ * any other address (`it login`), so with `toJoin` those over https are left out.
  */
-export function useWhere(): Where {
+export function useWhere(toJoin = false): Where {
   const said = useQuery(api.network.get, {}) as { on: boolean; addresses: string[] } | undefined
   const [chosen, choose] = useState<string | null>(null)
   const here = ownAddress()
@@ -44,6 +45,7 @@ export function useWhere(): Where {
   const origins = new Map<string, string>()
   for (const address of [...(here ? [here] : []), ...(said?.addresses ?? [])]) {
     const origin = new URL(address).origin
+    if (toJoin && !origin.startsWith('http://')) continue
     if (!origins.has(origin)) origins.set(origin, address)
   }
   const all = [...origins.values()]
@@ -222,19 +224,45 @@ export function useNetwork() {
 
 const WAYS: Way[] = ['off', 'on', 'tailscale']
 
+/** Which way each arrow goes in a list of ways to choose from. */
+const STEPS: Record<string, 1 | -1 | undefined> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }
+/**
+ * How the keyboard goes through a list of ways to choose from, each of which is done as it is chosen.
+ * Left to the browser, an arrow chooses what it comes to, and so opened It to everyone on the network
+ * on the way to the tailnet. Here the arrows move and choose nothing, and Space or Enter chooses.
+ */
+const movesOnly = (e: KeyboardEvent<HTMLFieldSetElement>) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+  const at = e.target as HTMLInputElement
+  const step = STEPS[e.key]
+  if (e.key !== 'Enter' && !step) return
+  e.preventDefault()
+  if (!step) return at.click()
+  const ways = [...e.currentTarget.querySelectorAll<HTMLInputElement>('input:not(:disabled)')]
+  ways[(ways.indexOf(at) + step + ways.length) % ways.length]?.focus()
+}
+
 /**
  * What a person adding a phone over the network the machine is on is told: who else can open
  * the same pairing screen, that shared Wi-Fi often keeps devices from reaching each other, and
- * that the tailnet is the way for a phone.
+ * that the tailnet is the way for a phone, with what it takes where it cannot be chosen yet.
  */
-export const PHONE_ON_NETWORK =
-  'Anyone on this network can open It’s pairing screen, and on shared Wi-Fi, such as a venue’s, that is everyone there. Shared Wi-Fi also often keeps devices from reaching each other, and then the address does not open at all. For a phone, choose “My tailnet only”.'
+const phoneSaid = ({ internet, canTailnet }: { internet: boolean; canTailnet: boolean }): string =>
+  [
+    internet
+      ? 'Anyone who can reach the machine It runs on, over the internet too, can open It’s pairing screen.'
+      : 'Anyone on this network can open It’s pairing screen, and on shared Wi-Fi, such as a venue’s, that is everyone there.',
+    'Shared Wi-Fi also often keeps devices from reaching each other, and then the address does not open at all.',
+    canTailnet
+      ? 'For a phone, choose “My tailnet only”.'
+      : 'For a phone, set up Tailscale on the machine It runs on and on the phone. “My tailnet only” can then be chosen.',
+  ].join(' ')
 
 /** That, where It answers the network the machine is on or the internet, and nothing where it is kept to the machine or the tailnet. */
 export function PhoneNote({ className = 'modal-sub' }: { className?: string }) {
   const net = useNetwork()
   if (net.way !== 'on' && net.way !== 'internet') return null
-  return <p className={`${className} pair-phone`}>{PHONE_ON_NETWORK}</p>
+  return <p className={`${className} pair-phone`}>{phoneSaid(net)}</p>
 }
 
 /**
@@ -297,7 +325,8 @@ export function NetworkSwitch() {
           {net.exposed ? `, and that machine ${net.exposed}` : ''}. Choosing one of these stops that.
         </p>
       )}
-      <fieldset className="net-ways" disabled={net.turning !== null}>
+      {/* Said to be disabled while it turns, and not made so, which would take the keyboard from the way just chosen. Nothing is asked for meanwhile (`ask`) */}
+      <fieldset className="net-ways" aria-disabled={net.turning !== null || undefined} onKeyDown={movesOnly}>
         <legend className="sr-only">Who can reach It</legend>
         {WAYS.map((to) => (
           <label key={to} className="net-way" data-on={shown === to || undefined}>
@@ -392,6 +421,7 @@ export function LinkChoice() {
   const ways = LINK_WAYS.filter((to) => offered.includes(to) || to === unreachable)
   const shown = turning ?? said.link
   const choose = (to: LinkWay) => {
+    if (turning) return
     setFailed('')
     setTurning(to)
     orWaits(choosing({ to })).then(
@@ -414,7 +444,7 @@ export function LinkChoice() {
   }
   return (
     <div className="net">
-      <fieldset className="link-ways" disabled={turning !== null}>
+      <fieldset className="link-ways" aria-disabled={turning !== null || undefined} onKeyDown={movesOnly}>
         <legend className="sr-only">Where the links agents give are</legend>
         {ways.map((to) => (
           <label key={to} className="link-way" data-on={shown === to || undefined}>

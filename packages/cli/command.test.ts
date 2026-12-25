@@ -3017,6 +3017,18 @@ describe.skipIf(process.platform === 'win32' || !python)('the lists a person ask
               session: { harness: 'pi', id: 's1' },
             },
             { id: 'internal-2', slug: 'board', title: 'Tic-tac-toe', agent: 'claude-code', machine: 'the desk', pending: 0, updatedAt: now - 2 * 3_600_000 },
+            {
+              id: 'internal-3',
+              slug: 'plan',
+              title: 'Trip plan',
+              shownAs: 'Lisbon',
+              workspace: 'wtrip0000000000000000',
+              face: true,
+              agent: 'pi',
+              machine: 'the desk',
+              pending: 0,
+              updatedAt: now - 3 * 3_600_000,
+            },
           ]
         : asked.path === 'displays:list'
           ? [{ id: 'd1', name: 'Kitchen', paired: true, lastSeenAt: now - 10_000 }]
@@ -3026,9 +3038,11 @@ describe.skipIf(process.platform === 'win32' || !python)('the lists a person ask
     )
     try {
       expect((await atTerminal(m, ['list'], b.env)).shown.split('\n')).toEqual([
-        '2 pages, the newest first:',
-        '  counter  Counter      Pi on the desk           3 min ago  2 waiting',
-        '  board    Tic-tac-toe  Claude Code on the desk  2 h ago',
+        '3 pages, the newest first:',
+        '  counter  Counter      Pi on the desk                  3 min ago  2 waiting',
+        '  board    Tic-tac-toe  Claude Code on the desk         2 h ago',
+        // One that a workspace shows is named as the site names it
+        '  plan     Lisbon       Pi on the desk, in a workspace  3 h ago',
         '',
       ])
       expect((await atTerminal(m, ['displays'], b.env)).shown.split('\n')).toEqual([
@@ -3044,10 +3058,10 @@ describe.skipIf(process.platform === 'win32' || !python)('the lists a person ask
         '',
       ])
       // Read by a program, and asked for as JSON at a terminal, they are the JSON they always were
-      expect(printed(await run(m, ['list'], b.env)).map((p: { id: string }) => p.id)).toEqual(['counter', 'board'])
-      expect(JSON.parse((await atTerminal(m, ['list', '--json'], b.env)).shown).length).toBe(2)
+      expect(printed(await run(m, ['list'], b.env)).map((p: { id: string }) => p.id)).toEqual(['counter', 'board', 'plan'])
+      expect(JSON.parse((await atTerminal(m, ['list', '--json'], b.env)).shown).length).toBe(3)
       // And for an agent whose app gives its commands a terminal: the mark the app puts on them says who is reading
-      expect(JSON.parse((await atTerminal(m, ['list'], { ...b.env, PI_SESSION_ID: 'a-conversation' })).shown).length).toBe(2)
+      expect(JSON.parse((await atTerminal(m, ['list'], { ...b.env, PI_SESSION_ID: 'a-conversation' })).shown).length).toBe(3)
       expect(JSON.parse((await atTerminal(m, ['displays'], { ...b.env, CODEX_THREAD_ID: 'a-thread' })).shown)[0].name).toBe('Kitchen')
     } finally {
       await b.close()
@@ -9651,6 +9665,53 @@ describe('whether what the person does arrives by itself, as a page’s command 
     }
   })
 
+  test('an agent that calls for the person on a page is told to end its turn only where what is done there arrives by itself, and otherwise to wait', async () => {
+    const m = machine()
+    b = await backend(m, ({ path: fn, args }) =>
+      fn === 'attention:call'
+        ? {
+            call: 'call-1',
+            open: !args.html,
+            replaced: false,
+            id: args.slug,
+            ...(args.html ? { upload: { url: `${b.url}/upload/`, grant: 'a-grant' } } : {}),
+          }
+        : fn === 'attention:finish'
+          ? { call: 'call-1', open: true, replaced: false }
+          : null,
+    )
+    b.config.answer = () => ({ protocol: 1, issuer: 'http://127.0.0.1:23001', takes: Object.values(TAKES) })
+    const next = async (words: string[], env: Record<string, string>) =>
+      printed(await run(m, ['attention', 'May I delete them?', '--id', 'plan', ...words], { ...b.env, ...env })).next
+    const small = ['--html', '<button>Yes</button>']
+    const waits = `${itForAgent()} wait --id plan --timeout 100`
+    const inClaude = { CLAUDE_CODE_SESSION_ID: claude }
+    try {
+      // In no conversation It can tell, where `it create` says nothing of how things arrive
+      for (const words of [small, []]) {
+        const said = await next(words, {})
+        expect(said).toContain(waits)
+        expect(said).not.toContain('End your turn')
+      }
+      let c = await connectorSaying(m, { connected: true, listening: false, runtime: 'inactive', thread: 'none' })
+      try {
+        expect(await next(small, inClaude)).toContain(waits)
+      } finally {
+        await c.close()
+      }
+      c = await connectorSaying(m, { connected: true, listening: true, runtime: 'active', thread: 'none' })
+      try {
+        const said = await next(small, { ...inClaude, IT_HARNESS: 'claude-code', IT_SESSION: claude })
+        expect(said).toContain('reaches this conversation as a message that begins [It]. End your turn, and do not wait for it.')
+        expect(said).not.toContain(waits)
+      } finally {
+        await c.close()
+      }
+    } finally {
+      await b.close()
+    }
+  })
+
   test('a Pi conversation that has not loaded It’s add-on is told that nothing arrives by itself, with the words for the person to type /reload, and one that has is not', async () => {
     const m = machine()
     b = await publishing(m)
@@ -10064,7 +10125,7 @@ describe('a conversation It started from a workspace', () => {
       const small = '<button onclick="It.action(\'run\')">Run it</button>'
       const framed = await run(m, ['attention', 'Run the migration?', '--id', 'plan', '--html', small], { ...b.env, ...started })
       expect([framed.code, framed.err]).toEqual([0, ''])
-      expect(printed(framed)).toMatchObject({ call: 'call-1', id: 'plan', replaced: true, next: expect.stringContaining('End your turn') })
+      expect(printed(framed)).toMatchObject({ call: 'call-1', id: 'plan', replaced: true, next: expect.stringContaining('ends the call') })
       expect(b.asked.find((x) => x.path === 'attention:call')!.args).toEqual({
         slug: 'plan',
         conversation,

@@ -481,6 +481,13 @@ describe('the Machines page', () => {
     await shown()
   })
 
+  test('draws the command to run on a paused machine as a command, since "run it" reads as words', async () => {
+    machines = [machine({ paused: 'unfit' })]
+    await shown()
+    expect(host.textContent).toContain('Run it status on the laptop to see which to update.')
+    expect([...host.querySelectorAll('.panel-note code')].map((c) => c.textContent)).toEqual(['it status'])
+  })
+
   test('is headed Machines, with Add a machine at the heading’s right, and says how long ago a machine was last seen', async () => {
     machines = [machine(), machine({ id: 'm2', name: 'tower', runsIt: false, lastSeenAt: NOW - 4 * 60_000 })]
     await shown()

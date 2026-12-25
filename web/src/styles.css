@@ -4655,11 +4655,13 @@ form.row-main {
   font-size: var(--t-sm);
   overflow-wrap: anywhere;
 }
-.net-way:has(input:disabled) {
+.net-way:has(input:disabled),
+.net-ways[aria-disabled="true"] .net-way {
   cursor: default;
   opacity: 0.55;
 }
-.net-way:has(input:disabled):hover {
+.net-way:has(input:disabled):hover,
+.net-ways[aria-disabled="true"] .net-way:hover {
   background: none;
 }
 .net-said,
