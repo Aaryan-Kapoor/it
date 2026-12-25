@@ -1236,7 +1236,7 @@ describe('what is remembered', () => {
     await click(row('Opus 5.5'))
     expect(said()).toBeNull()
     const { Pill } = await import('./pill')
-    const screens = SCREENS.map((s) => (s.id === 'd-tv' ? { ...s, lockedTo: { slug: 'brief', title: 'Brief', workspace: null } } : s))
+    const screens = [SCREENS[0], screen({ id: 'd-tv', name: 'TV', lockedTo: { slug: 'brief', title: 'Brief', workspace: null } })]
     await act(async () => root.render(createElement(Pill, { machines: [machine] as never, screens: screens as never, now: Date.now(), onStarted: () => {} })))
     expect(control('show')!.textContent).toBe('this screen')
     expect(said()).toBe('TV is locked to another page, so this is shown on this screen instead.')

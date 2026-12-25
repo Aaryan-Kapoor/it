@@ -224,9 +224,6 @@
 .ws-delivery.is-saved {
   color: var(--wait);
 }
-.ws-delivery + .ws-box-again {
-  margin-left: 8px;
-}
 
 .ws-agent {
   display: grid;
@@ -1741,6 +1738,9 @@
 }
 .ws-box-again:hover {
   color: var(--fg);
+}
+.ws-delivery + .ws-box-again {
+  margin-left: 8px;
 }
 .ws-box-count {
   flex: none;
