@@ -10,27 +10,40 @@ import { BaseSequencer } from 'vitest/node'
  * file that takes more than half a minute belongs here.
  */
 const SECONDS = {
-  'packages/cli/connector.test.ts': [620, 77],
-  'packages/cli/backend.test.ts': [425, 70],
-  'packages/cli/command.test.ts': [390, 70],
-  'packages/cli/offline.test.ts': [300, 238],
-  'web/src/callshield.test.ts': [285, 293],
-  'packages/cli/serve.test.ts': [140, 198],
-  'convex/bulk.test.ts': [72, 1],
+  'packages/cli/connector.test.ts': [623, 79],
+  'packages/cli/backend.test.ts': [475, 103],
+  'packages/cli/command.test.ts': [387, 69],
+  'packages/cli/offline.test.ts': [351, 294],
+  'web/src/callshield.test.ts': [325, 338],
+  'packages/cli/serve.test.ts': [151, 262],
+  'web/src/press.browser.test.ts': [75, 62],
+  'convex/bulk.test.ts': [68, 1],
   'packages/cli/network.test.ts': [58, 1],
-  'web/src/mount.test.ts': [53, 54],
-  'packages/cli/t3.test.ts': [46, 39],
-  'packages/content/content.test.ts': [40, 68],
-  'packages/cli/wake.test.ts': [38, 13],
-  'packages/content/page.test.ts': [38, 44],
-  'packages/cli/restore.test.ts': [35, 1],
-  'packages/content/seat.test.ts': [33, 29],
-  'packages/cli/door.test.ts': [27, 39],
-  'packages/cli/setup.test.ts': [20, 229],
-  'packages/cli/windows.test.ts': [1, 52],
+  'web/src/app.test.ts': [54, 51],
+  'web/src/mount.test.ts': [53, 57],
+  'packages/cli/t3.test.ts': [47, 39],
+  'web/src/sitebar.test.ts': [45, 47],
+  'packages/cli/held.test.ts': [44, 109],
+  'packages/content/content.test.ts': [40, 71],
+  'packages/cli/wake.test.ts': [39, 15],
+  'packages/content/seat.test.ts': [38, 30],
+  'packages/content/page.test.ts': [37, 40],
+  'packages/cli/two-services.test.ts': [36, 1],
+  'web/src/call.test.ts': [34, 35],
+  'packages/cli/restore.test.ts': [34, 1],
+  'packages/cli/door.test.ts': [31, 41],
+  'packages/content/scrolled.test.ts': [30, 31],
+  'addons/opencode/addon.test.ts': [28, 1],
+  'packages/content/links.test.ts': [28, 21],
+  'packages/content/rewritten.test.ts': [27, 26],
+  'convex/backend.test.ts': [26, 18],
+  'packages/cli/setup.test.ts': [24, 207],
+  'packages/cli/windows.test.ts': [1, 32],
 }
 const SHORT = 4
 
+/** About how many files run at a time: what runs alone at the end of a part counts for as many. */
+const AT_ONCE = 3
 /**
  * The seconds of what the first part runs once vitest has ended, under Bun and in Python
  * (.github/workflows/it.yml). The first part is given that much less of the files, counted three
@@ -53,14 +66,26 @@ export function longestFirst(runs, platform) {
     .sort((a, b) => a.order - b.order || b.seconds - a.seconds || (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
 }
 
-/** The same in `count` parts: each, the longest first, goes to the part that has the least so far. */
+/**
+ * The same in `count` parts: each, the longest first, goes to the part that has the least so far.
+ * What has a later `order` runs at the end of its part, all at once and with nothing beside it. So
+ * it is kept together, for one part to wait for it and not each of them, and that part is given
+ * less of the rest: the longest of them ends after about half as long again as its share.
+ */
 export function parts(runs, count, platform = process.platform) {
-  const all = Array.from({ length: count }, (_, at) => ({ total: at === 0 ? 3 * (BESIDE[platform] ?? 0) : 0, runs: [] }))
-  for (const run of longestFirst(runs, platform)) {
+  const all = Array.from({ length: count }, (_, at) => ({ total: at === 0 ? AT_ONCE * (BESIDE[platform] ?? 0) : 0, runs: [] }))
+  const give = (some, total) => {
     const least = all.reduce((a, b) => (b.total < a.total ? b : a))
-    least.runs.push(run)
-    least.total += run.seconds
+    least.runs.push(...some)
+    least.total += total
   }
+  const ordered = longestFirst(runs, platform)
+  for (const later of Map.groupBy(
+    ordered.filter((run) => run.order > 0),
+    (run) => run.order,
+  ).values())
+    give(later, AT_ONCE * 1.5 * later[0].seconds)
+  for (const run of ordered) if (!(run.order > 0)) give([run], run.seconds)
   return all.map((part) => part.runs)
 }
 

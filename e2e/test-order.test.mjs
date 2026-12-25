@@ -39,6 +39,20 @@ test('a file that several projects run between them counts for each as its share
   expect(cut.map((one) => one.seconds)).toEqual(Array(3).fill(seconds(file, 'linux') / 3))
 })
 
+test('what is run last is kept together, and the part that has it is given less of the rest', () => {
+  const connector = 'packages/cli/connector.test.ts'
+  const rest = files.filter((file) => file !== connector).map((file) => run(file))
+  const last = ['a', 'b', 'c', 'd', 'e', 'f'].map((project) => run(connector, project, 1))
+  for (const count of [2, 3]) {
+    const cut = parts([...last, ...rest], count, 'darwin')
+    expect(cut.map((part) => part.filter((one) => one.order === 1).length).sort()).toEqual([...Array(count - 1).fill(0), 6])
+    const least = (some) => some.reduce((sum, one) => sum + (one.order ? 0 : one.seconds), 0)
+    const [holder] = cut.filter((part) => part.some((one) => one.order === 1))
+    for (const part of cut) if (part !== holder && part !== cut[0]) expect(least(holder)).toBeLessThan(least(part))
+    expect(least(holder)).toBeLessThan(least(parts(rest, count, 'darwin')[cut.indexOf(holder)]))
+  }
+})
+
 test('every file whose time is written down is there', () => {
   const timed = files.filter((file) => seconds(file, 'linux') !== seconds('a.test.ts') || seconds(file, 'win32') !== seconds('a.test.ts'))
   expect(timed).toContain('packages/cli/connector.test.ts')
