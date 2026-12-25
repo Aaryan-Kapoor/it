@@ -6,7 +6,7 @@ import { TAKES, type WorkspaceFailure } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { appChoiceName } from './appmark'
-import type { FileSaid } from './attach'
+import { draftOf, type FileSaid, giveBack } from './attach'
 import { api, backendTakes, displayKey, type Id, navigate, refusal, useBackendTakes, useNow } from './lib'
 import { say } from './notifications'
 import { dismissMessage, messageWorkspace, outboxChanges, pendingMessages, sendingProgress, thisSession, watchOutbox, workspaceOutbox } from './outbox'
@@ -60,6 +60,27 @@ export function useTyping(user: string, key: string, kept: Workspace['messages']
   useSyncExternalStore(watchOutbox, outboxChanges)
   const outbox = workspaceOutbox(key)
   const held = pendingMessages(user, outbox)
+  /** What is being sent from here, by its id: the files that go with its words, and whether it was refused and given back. */
+  const going = useRef(new Map<string, { files: File[]; back?: true }>())
+  // Words It refused go back into the box to be mended, with their files, as they do above a page
+  // (`Talk`). Not where there is no room for them, with others beside the box already, nor where
+  // this tab has their files no more: the message then says itself that it was not sent
+  const refused = held.find((h) => h.refused)
+  useEffect(() => {
+    if (!refused?.refused || !pendingMessages(user, outbox).some((h) => h.id === refused.id)) return
+    const was = going.current.get(refused.id)
+    const { text, files, failed } = draftOf(key)
+    if ((refused.files && !was) || (failed && (text.trim() || files.length))) return
+    if (was) was.back = true
+    going.current.delete(refused.id)
+    dismissMessage(user, outbox, refused.id)
+    giveBack(
+      key,
+      refused.text,
+      (was?.files ?? []).map((file, i) => ({ id: `${refused.id}-${i}`, file })),
+    )
+    say(refused.refused, 'error')
+  }, [refused, user, outbox, key])
   const [landing, setLanding] = useState<{ id: string; text: string; at: number; actionId: string; files: FileSaid[] }[]>([])
   const arrived = useMemo(() => new Set((kept ?? []).map((m) => m.actionId).filter(Boolean)), [kept])
   const stillLanding = landing.filter((l) => !arrived.has(l.actionId))
@@ -70,11 +91,14 @@ export function useTyping(user: string, key: string, kept: Workspace['messages']
     async (text: string, files: File[] = []): Promise<boolean> => {
       const typed = text.trim()
       if (!typed && !files.length) return false
-      // A message refused for good stays shown until the person sends another, which takes its place
+      // A message refused for good that could not be given back stays shown until the person sends another, which takes its place
       for (const h of pendingMessages(user, outbox)) if (h.refused) dismissMessage(user, outbox, h.id)
       const id = fresh()
       const at = Date.now()
+      const own: { files: File[]; back?: true } = { files }
+      going.current.set(id, own)
       const sent = messageWorkspace(convex, user, key, id, typed, files).then((r) => {
+        going.current.delete(id)
         if (r.actionId) setLanding((was) => [...was, { id, text: typed, at, actionId: r.actionId as string, files: files.map(said) }])
         return true
       })
@@ -88,8 +112,8 @@ export function useTyping(user: string, key: string, kept: Workspace['messages']
         }
         return await sent
       } catch (err) {
-        // Kept here to be sent later, or refused and kept to be read: shown either way, and the box is cleared
-        if (pendingMessages(user, outbox).some((h) => h.id === id)) return true
+        // Kept here to be sent later, and shown so with the box cleared, or refused, and given back above
+        if (own.back || pendingMessages(user, outbox).some((h) => h.id === id)) return true
         throw err
       }
     },

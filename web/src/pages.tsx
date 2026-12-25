@@ -1,8 +1,9 @@
 // The person's pages: the grid of all of them, and one of them shown.
 
-import { ALIVE, CODEX_INTERRUPTED, LIMITS, NOUN, QUOTA, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
+import { ALIVE, CODEX_INTERRUPTED, LIMITS, type MessageFate, NOUN, QUOTA, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { AppMark } from './appmark'
 import { draftOf, dropDrafts, tooLongSaid, useDraft } from './attach'
 import {
   copy,
@@ -26,7 +27,7 @@ import { useAsk } from './dialog'
 import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { stepFrom } from './grid-data'
-import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
+import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { Mounts, type Opening, typedIn } from './mount'
@@ -36,6 +37,7 @@ import {
   message,
   onItsWayUntil,
   outboxChanges,
+  outcomeOf,
   pendingMessages,
   REFUSED_SAID_MS,
   type Refused,
@@ -53,6 +55,9 @@ import { MediaAllowed, MediaBar } from './recording'
 import { useSession } from './session'
 import { StillPicture } from './stills'
 import { Starters, useTour, Welcome } from './welcome'
+import { useConnected } from './workspace-data'
+import { useNewest } from './workspace-seat'
+import { type Delivery, deliveryOf, deliverySaid, heldDelivery, type Said } from './workspace-words'
 
 export interface Card {
   id: string
@@ -823,7 +828,8 @@ export function PageView({
             key={page.id}
             user={user}
             artifactId={page.id as Id<'artifacts'>}
-            agent={agentName(page.agent)}
+            harness={page.agent}
+            atWork={Boolean(page.run) || atWorkNow(work, now)}
             said={page.said ?? null}
             open={talking}
             onOpen={() => setTalking(true)}
@@ -1103,6 +1109,8 @@ export function inHand(
 export const SAID_FOR_MS = 30 * 60_000
 /** How long a new line stays out of the bubble by itself on a screen that cannot hover. */
 const TUCK_MS = 15_000
+/** How many of the last things sent to a page's agent its box keeps showing. */
+const SENT_MOST = 5
 
 /**
  * What passes between a person at a page and the page's agent that needs nothing of the page
@@ -1112,12 +1120,30 @@ const TUCK_MS = 15_000
  * taken. So that someone at a display does not have to go to the agent's own window to say a
  * word, or to read one.
  */
+/** Where something typed above a page has got to, from its action's record: what a workspace says of each of its own messages (`fateOf` in convex/workspaces.ts). */
+function fateOf(x: { delivery: string; route: string | null; parked: boolean; heldBack: unknown }): MessageFate {
+  if (x.delivery === 'leased') return 'claimed'
+  if (x.delivery === 'handed_off') return x.route === 'stopped' ? 'dropped' : 'handed'
+  return x.parked || x.heldBack ? 'held' : 'waiting'
+}
 const fresh = () => `typed-${Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('')}`
+
+/** What was said in the box above a page, kept at its newest as a workspace's conversation is. */
+function Thread({ typed, children }: { typed: Said[]; children: ReactNode }) {
+  const thread = useRef<HTMLDivElement>(null)
+  useNewest(thread, typed)
+  return (
+    <div ref={thread} className="page-talk-thread">
+      {children}
+    </div>
+  )
+}
 
 function Talk({
   user,
   artifactId,
-  agent,
+  harness,
+  atWork,
   said,
   open,
   onOpen,
@@ -1130,7 +1156,10 @@ function Talk({
 }: {
   user: string
   artifactId: Id<'artifacts'>
-  agent: string | null
+  /** The agent app the page is by, whose mark and name are drawn. */
+  harness: string | null
+  /** Whether the agent is at work now, which what is typed to it then waits for. */
+  atWork: boolean
   said: { text: string; at: number } | null
   open: boolean
   onOpen: () => void
@@ -1147,7 +1176,11 @@ function Talk({
   mayType?: boolean
 }) {
   const convex = useConvex()
-  const now = useNow()
+  const agent = agentName(harness)
+  // Looked at every second while it is open: where a message stands changes within a few seconds of it
+  const now = useNow(open ? 1_000 : undefined)
+  const connected = useConnected()
+  const recent = useQuery(api.actions.forArtifact, { artifactId })
   useSyncExternalStore(watchOutbox, outboxChanges)
   // Everything typed here that this browser still keeps, the oldest first: on its way, waiting for
   // what was sent before it or for It to be back, or refused, which is said until another is sent
@@ -1191,9 +1224,24 @@ function Talk({
   // A new line comes out of the bubble over the page, and goes back into it, with a dot on the
   // bubble, once the person turns to the page: it is not left over the page they are using
   const [tucked, setTucked] = useState(false)
-  // What the person sent last, said under the agent's line, and above the line the agent says
-  // next, which answers it: the answer does not stand alone
-  const [lastSent, setLastSent] = useState<{ texts: string[]; answered: boolean } | null>(null)
+  // What the person sent last, with where each has got to as a workspace says it, under the agent's
+  // line, and above the line the agent says after it, which answers it: the answer does not stand
+  // alone. It is kept with the draft, for as long as the tab is open. One that this browser still
+  // keeps is said below, with how it stands here
+  const sent = (draft.sent ?? [])
+    .filter((m) => !kept.some((k) => k.id === m.id))
+    .map((m) => {
+      // One that waited here and went by itself since: the outbox knows what It made of it
+      const how = m.actionId ? { actionId: m.actionId } : outcomeOf(user, artifactId, m.id)
+      const actionId = how && 'actionId' in how ? how.actionId : undefined
+      const x = recent?.find((a) => a.id === actionId)
+      const delivery: Delivery | undefined = x
+        ? deliveryOf(fateOf(x), { bound: true }, atWork ? 'working' : 'idle', x.at, now)
+        : actionId
+          ? { is: 'sent' }
+          : undefined
+      return { id: m.id, who: 'person' as const, text: m.text, at: x?.at ?? m.at, ...(delivery ? { delivery } : {}) }
+    })
   const lineAt = line?.at ?? null
   // Whether a call is open now, as a new line comes: it is read there and not passed in, since a new line is what this answers to
   const callingNow = useRef(calling)
@@ -1201,7 +1249,6 @@ function Talk({
   useEffect(() => {
     void lineAt
     setTucked(callingNow.current)
-    setLastSent((sent) => sent && { ...sent, answered: true })
   }, [lineAt])
   // A call that opens puts a line that is out back into the bubble
   useEffect(() => {
@@ -1245,17 +1292,21 @@ function Talk({
   }, [open, lineAt])
   const waiting = !open && tucked && lineAt !== null && lineAt !== read
   useEffect(() => onWaiting(waiting), [waiting, onWaiting])
-  // Escape from anywhere on the site's part puts a line that is out back into the bubble, as it does from within it, and the page stays
+  // Escape from anywhere on the site's part closes the box, and puts a line that is out back into the bubble, as it does from within either, and the page stays
   const out = !open && !tucked && lineAt !== null
+  const closing = useRef(onClose)
+  closing.current = onClose
   useEffect(() => {
-    if (!out) return
+    if (!open && !out) return
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.defaultPrevented && !escapeLeavesFullscreen() && !document.querySelector('.modal-overlay, .finder-overlay, .notif-panel'))
-        setTucked(true)
+      if (e.key !== 'Escape' || e.defaultPrevented || escapeLeavesFullscreen() || document.querySelector('.modal-overlay, .finder-overlay, .notif-panel'))
+        return
+      if (open) closing.current()
+      else setTucked(true)
     }
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
-  }, [out])
+  }, [open, out])
   // How tall the agent's new line stands, for a notice to come up above it on a phone rather than over it
   const peeking = !open && !tucked && lineAt !== null
   useLayoutEffect(() => {
@@ -1294,8 +1345,14 @@ function Talk({
       </>
     )
   const tooLong = text.length > LIMITS.messageText
-  // Said above the box, but for refused words that are in it to be mended
-  const above = kept.filter((m) => !m.refused || m.text !== text)
+  // Said above the box, but for refused words that are in it to be mended. Timed by this browser's own clock, as they were made by it
+  const above = kept
+    .filter((m) => !m.refused || m.text !== text)
+    .map((m) => ({ id: m.id, who: 'person' as const, text: m.text, at: m.at, delivery: heldDelivery(m, Date.now(), connected) }))
+  // One that has not gone yet, and is not only on its way
+  const waits = above.filter((m) => m.delivery.is !== 'sending').at(-1)
+  const last = sent.at(-1)
+  const answered = (m: Said) => said !== null && said.at > m.at
   const send = async () => {
     const typed = text.trim()
     if (!typed || tooLong) return
@@ -1308,16 +1365,23 @@ function Talk({
     // said above the box meanwhile, so that what is typed next is a message of its own and not
     // one written onto it, while It cannot be reached as much as while it can. That one goes
     // after this one, as everything done on a page does (outbox.ts)
-    setText('')
+    change((d) => ({
+      ...d,
+      text: '',
+      sent: [...(d.sent ?? []).filter((m) => m.id !== id && m.id !== refused?.id), { id, text: typed, at: serverNow() }].slice(-SENT_MOST),
+    }))
+    // The button turns off as the box empties, with the keyboard on it where it was pressed: the keys go back to the words
+    box.current?.focus({ preventScroll: true })
     try {
-      await message(convex, user, artifactId, id, typed)
-      setLastSent((sent) => ({ texts: [...(sent && !sent.answered ? sent.texts : []), typed].slice(-5), answered: false }))
+      const { actionId } = await message(convex, user, artifactId, id, typed)
+      if (actionId) change((d) => ({ ...d, sent: d.sent?.map((m) => (m.id === id ? { ...m, actionId } : m)) }))
     } catch (err) {
       const still = pendingMessages(user, artifactId).find((m) => m.id === id)
       // Kept, and sent again by itself: said above the box, and not put back to be sent a second time
       if (still && !still.refused) return
       // Not sent: the words are put back to be mended, where nothing has been typed since
-      change((d) => {
+      change((was) => {
+        const d = { ...was, sent: was.sent?.filter((m) => m.id !== id) }
         if (d.text) return d
         boxHolds.current = { id, edits: edits.current, text: typed, again: !still }
         return { ...d, text: typed }
@@ -1325,11 +1389,13 @@ function Talk({
       setError(refusal(err).message)
     }
   }
-  /** What the person sent, as their own bubble. */
-  const sentBubble = (sent: string, i: number) => (
-    <p className="page-talk-mine" key={i}>
-      <span className="page-talk-text">{sent}</span>
-      <small>Sent</small>
+  /** What the person typed, as their own bubble with where it has got to, drawn as not yet gone where it waits in this browser. */
+  const mine = (m: Said) => (
+    <p className={`page-talk-mine${m.delivery?.is === 'saved' || m.delivery?.is === 'refused' ? ' page-talk-mine--held' : ''}`} key={m.id}>
+      <span className="page-talk-text" dir="auto">
+        {m.text}
+      </span>
+      {m.delivery && <small className={`ws-delivery is-${m.delivery.is}`}>{deliverySaid(m.delivery, agent)}</small>}
     </p>
   )
   // The agent's line, as a bubble from it, with who said it and when over it, and, out of the bubble, the way to put it away
@@ -1337,13 +1403,15 @@ function Talk({
     line && (
       <div className="page-talk-said">
         <p className="page-talk-meta">
-          <span className="page-talk-avatar" aria-hidden="true">
-            {name.slice(0, 1)}
+          <span className="page-talk-avatar">
+            <AppMark harness={harness} size={11} />
           </span>
           <b className="page-talk-who">{name}</b>
           <small className="page-talk-when">{ago(line.at, now)}</small>
         </p>
-        <span className="page-talk-text">{line.text}</span>
+        <span className="page-talk-text" dir="auto">
+          {line.text}
+        </span>
         {dismissable && (
           <button
             type="button"
@@ -1413,32 +1481,27 @@ function Talk({
         }}
       >
         <header className="page-talk-head">
-          <span className="page-talk-avatar" aria-hidden="true">
-            {name.slice(0, 1)}
+          <span className="page-talk-avatar">
+            <AppMark harness={harness} />
           </span>
           <b className="page-talk-name">{name}</b>
           <button type="button" className="page-talk-close" aria-label="Close" title="Close (esc)" onClick={onClose}>
             <IconX />
           </button>
         </header>
-        <div className="page-talk-thread">
-          {lastSent?.answered && lastSent.texts.map(sentBubble)}
+        <Thread typed={[...sent, ...above]}>
+          {sent.filter(answered).map(mine)}
           {bubble(false)}
-          {lastSent && !lastSent.answered && lastSent.texts.map(sentBubble)}
-          {/* Each message kept in this browser until It has it, as the person's own bubble with how it stands */}
-          {above.map((m) => (
-            <p className="page-talk-mine page-talk-mine--held" key={m.id}>
-              <span className="page-talk-text">{m.text}</span>
-              <small>{m.refused ? 'Not sent' : 'Saved here, not sent yet'}</small>
-            </p>
-          ))}
-          {!line && lastSent === null && !kept.length && mayType && (
+          {sent.filter((m) => !answered(m)).map(mine)}
+          {/* Each message kept in this browser until It has it, with how it stands */}
+          {above.map(mine)}
+          {!line && !sent.length && !kept.length && mayType && (
             <p className="page-talk-hint">{`${name} gets what you type here, with what you do on the page.`}</p>
           )}
           {!mayType && (
             <p className="page-talk-hint">{`${name} works for a workspace, and is typed to from a browser paired as yours, not from this screen.`}</p>
           )}
-        </div>
+        </Thread>
         {mayType && (
           <form
             className="page-talk-form"
@@ -1454,6 +1517,7 @@ function Talk({
               aria-label={`Type to ${name === 'Your agent' ? 'your agent' : name}`}
               placeholder={`Message ${name === 'Your agent' ? 'your agent' : name}…`}
               autoComplete="off"
+              dir="auto"
               enterKeyHint="send"
               value={text}
               onChange={(e) => {
@@ -1477,13 +1541,13 @@ function Talk({
             <button type="submit" className="page-talk-send" disabled={!text.trim() || tooLong} aria-label="Send" title="Send (enter)">
               <IconSend />
             </button>
-            {above.length > 0 && <span className="sr-only" role="status">{`Saved message: ${above.at(-1)!.text}`}</span>}
+            {waits && <span className="sr-only" role="status">{`${deliverySaid(waits.delivery, agent)}: ${waits.text}`}</span>}
             {/* That it went is said aloud as well as shown, from a region that is there before it */}
             <span className="sr-only" role="status">
-              {lastSent !== null && !lastSent.answered && !kept.length ? `Sent: ${lastSent.texts.at(-1)}` : ''}
+              {last && !answered(last) && !kept.length ? `Sent: ${last.text}` : ''}
             </span>
             {tooLong && (
-              <span className="error" role="alert">
+              <span className="page-talk-long" role="alert">
                 {tooLongSaid(text.length)}
               </span>
             )}

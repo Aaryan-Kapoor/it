@@ -585,8 +585,9 @@ export type Delivery =
   | { is: 'with' }
   | { is: 'dropped' }
 
-/** The words for where a message has got to. */
-export function deliverySaid(d: Delivery, app: string): string {
+/** The words for where a message has got to. Above a page whose agent app is not known, there is no name for it. */
+export function deliverySaid(d: Delivery, named: string | null): string {
+  const app = named ?? 'your agent'
   switch (d.is) {
     case 'sending':
       return 'Sending…'
@@ -599,7 +600,7 @@ export function deliverySaid(d: Delivery, app: string): string {
     case 'sent':
       return 'Sent'
     case 'busy':
-      return `Sent. ${app} is busy, and gets it when it is free`
+      return `Sent. ${named ?? 'Your agent'} is busy, and gets it when it is free`
     case 'waits':
       return `Waits until ${app} can listen`
     case 'with':
@@ -640,6 +641,17 @@ export function deliveryOf(fate: MessageFate | null, w: Pick<Workspace, 'bound'>
     default:
       return undefined
   }
+}
+
+/**
+ * Where a message this browser still holds has got to. A connection can say it is there and carry
+ * nothing, so one not taken within a few seconds is said to be kept here, until it is taken.
+ */
+export function heldDelivery(h: { at: number; refused?: string; sending: boolean; progress?: number }, now: number, connected: boolean): Delivery {
+  if (h.refused) return { is: 'refused', why: h.refused }
+  if (!h.sending || !connected) return { is: 'saved' }
+  if (h.progress !== undefined) return { is: 'uploading', sent: h.progress }
+  return now - h.at < ON_ITS_WAY_MS ? { is: 'sending' } : { is: 'saved' }
 }
 
 /** One message of the conversation as the view lists it, the person's own with where it has got to. */
@@ -700,14 +712,7 @@ export function conversationOf(
       at: h.at,
       ...(h.files?.length ? { files: h.files } : {}),
       ...(h.progress !== undefined ? { progress: h.progress } : {}),
-      // A connection can say it is there and carry nothing, so one not taken within a few seconds is said to be kept here, until it is taken
-      delivery: h.refused
-        ? { is: 'refused', why: h.refused }
-        : h.sending && connected && h.progress !== undefined
-          ? { is: 'uploading', sent: h.progress }
-          : h.sending && connected && now - h.at < ON_ITS_WAY_MS
-            ? { is: 'sending' }
-            : { is: 'saved' },
+      delivery: heldDelivery(h, now, connected),
     })
   }
   return out

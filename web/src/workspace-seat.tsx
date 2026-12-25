@@ -17,7 +17,7 @@ import {
   useSyncExternalStore,
 } from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
-import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, type Picked, tooLongSaid, useAttach, useDraft } from './attach'
+import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, giveBack, type Picked, tooLongSaid, useAttach, useDraft } from './attach'
 import { copy, Mark } from './brand'
 import { type Call, CallCard, SeenCall } from './call'
 import { OthersNeed, useOthersNeed } from './calls'
@@ -976,6 +976,8 @@ export function TypeBox({
     b.style.height = 'auto'
     b.style.height = `${Math.min(b.scrollHeight, compact ? 54 : 140)}px`
   }, [text, compact])
+  /** The keys go back to the words after something else of the box was pressed, which a press may take away or turn off with the keys on it. */
+  const toWords = () => box.current?.focus({ preventScroll: true })
   const something = text.trim() !== '' || att.files.length > 0
   // More than a message takes is not cut to fit, and not sent until it is shortened (attach.tsx)
   const tooLong = text.length > LIMITS.messageText
@@ -985,8 +987,6 @@ export function TypeBox({
     setGoing((n) => n + 1)
     setAhead((n) => n + step)
     setRefused(null)
-    const giveBack = () =>
-      changeDraft(draftKey, (d) => (!d.text.trim() && !d.files.length ? { ...d, text: words, files, failed: null } : { ...d, failed: { text: words, files } }))
     try {
       if (
         !(await onSend(
@@ -994,9 +994,9 @@ export function TypeBox({
           files.map((p) => p.file),
         ))
       )
-        giveBack()
+        giveBack(draftKey, words, files)
     } catch (err) {
-      giveBack()
+      giveBack(draftKey, words, files)
       say(refusal(err).message, 'error')
     } finally {
       setGoing((n) => n - 1)
@@ -1008,6 +1008,7 @@ export function TypeBox({
     const words = text
     const files = att.files
     change((d) => ({ ...d, text: '', files: [], failed: null }))
+    toWords()
     await sendThese(words, files)
   }
   const failed = draft.failed
@@ -1030,6 +1031,7 @@ export function TypeBox({
             disabled={going > 0}
             onClick={() => {
               changeDraft(draftKey, (d) => ({ ...d, failed: null }))
+              toWords()
               void sendThese(failed.text, failed.files)
             }}
           >
@@ -1040,7 +1042,10 @@ export function TypeBox({
             className="ws-box-again"
             aria-label="Let it go"
             title="Let it go"
-            onClick={() => changeDraft(draftKey, (d) => ({ ...d, failed: null }))}
+            onClick={() => {
+              changeDraft(draftKey, (d) => ({ ...d, failed: null }))
+              toWords()
+            }}
           >
             {I.x(11)}
           </button>
@@ -1048,7 +1053,16 @@ export function TypeBox({
       )}
       {!compact && ((takesFiles && (att.files.length > 0 || refused)) || tooLong) && (
         <div className="ws-box-files">
-          {takesFiles && <FileChips files={att.files} onRemove={att.remove} compact />}
+          {takesFiles && (
+            <FileChips
+              files={att.files}
+              onRemove={(id) => {
+                att.remove(id)
+                toWords()
+              }}
+              compact
+            />
+          )}
           {takesFiles && refused && (
             <p className="ws-box-refused" role="alert">
               {refused}
@@ -1068,6 +1082,8 @@ export function TypeBox({
         rows={1}
         aria-label={`Tell ${app} something`}
         placeholder={placeholder ?? `Tell ${app} something…`}
+        dir="auto"
+        enterKeyHint="send"
         value={text}
         onChange={(e) => setText(e.target.value)}
         onPaste={takesFiles ? att.onPaste : undefined}

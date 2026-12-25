@@ -1346,6 +1346,42 @@ describe('what goes with it', () => {
   })
 })
 
+describe('the words of a start', () => {
+  test('past the most a start takes are said to be too many as they are typed, as a message to an agent is, and nothing is started until they are fewer', async () => {
+    await shown()
+    await open()
+    const button = () => host.querySelector('.cp-send')!
+    const long = 'x'.repeat(16_000)
+    await type(long)
+    expect([button().getAttribute('aria-disabled'), button().getAttribute('title')]).toEqual(['false', 'Start (enter)'])
+    await type(`${long}yz`)
+    const said = host.querySelector<HTMLElement>('.cp-said')!
+    expect([said.dataset.tone, said.textContent]).toEqual(['wait', 'This is 16,002 characters, and what you ask is at most 16,000. Shorten it to start.'])
+    expect([button().getAttribute('aria-disabled'), button().hasAttribute('data-ready')]).toEqual(['true', false])
+    await key(area(), 'Enter')
+    await click(button())
+    expect(starts()).toHaveLength(0)
+    expect(area().value).toHaveLength(16_002)
+    await type(long)
+    expect(host.querySelector('.cp-said')).toBeNull()
+    await key(area(), 'Enter')
+    expect(starts()).toHaveLength(1)
+  })
+
+  test('have the next key when the keyboard was left on nothing, as by a press on the composer’s bare ground, and Escape closes it from there', async () => {
+    await shown()
+    await open()
+    expect(area().dir).toBe('auto')
+    area().blur()
+    expect(document.activeElement).toBe(document.body)
+    await key(document.body, 'h')
+    expect(document.activeElement).toBe(area())
+    area().blur()
+    await key(document.body, 'Escape')
+    expect(host.querySelector('.cp')).toBeNull()
+  })
+})
+
 describe('a start', () => {
   test('that is refused says why in the composer, which stays open with the words', async () => {
     const { ConvexError } = await import('convex/values')

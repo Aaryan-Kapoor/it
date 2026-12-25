@@ -10,10 +10,10 @@
 // composer stays open with the words. The start that is on its way is kept apart from the composer
 // that sent it, which is drawn afresh each time it opens: closed and opened again before the
 // answer, it is the same start still on its way, and never a second one.
-import { TAKES } from '@it/protocol'
+import { LIMITS, TAKES } from '@it/protocol'
 import { useConvex } from 'convex/react'
 import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { type Picked, Thumb, type useAttach } from './attach'
+import { type Picked, Thumb, tooLongSaid, type useAttach } from './attach'
 import type { Choices } from './composer-choices'
 import { appsOffSaid, folderShort, PASTE_AS_FILE, screenChoices, startBlocked, startsInstead } from './composer-data'
 import { AsksMenu, askGlyph, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, PlusMenu, ShowMenu } from './composer-menus'
@@ -152,6 +152,8 @@ export function Composer({
   const textNow = useRef(text)
   textNow.current = text
   const typed = text.trim()
+  // More than a start takes is not cut to fit, and not started until it is shortened (attach.tsx)
+  const tooLong = typed.length > LIMITS.startPrompt
   const shown = screenChoices(screens).find((s) => s.id === show && s.usable) ?? null
   const showId = shown?.id ?? null
 
@@ -181,6 +183,26 @@ export function Composer({
     f.style.height = `${Math.min(f.scrollHeight, Math.ceil(line * LINES_MOST + pad))}px`
   }, [text, big, phone])
 
+  // The keyboard may be on nothing while the composer is open, as after a press on its bare ground,
+  // or one that closed a menu. The next key is still the composer's: Escape closes it, as it closes
+  // any dialog of the site, and a letter is typed in the words, as one typed on Pages is
+  const closing = useRef(onClose)
+  closing.current = onClose
+  useEffect(() => {
+    const key = (e: globalThis.KeyboardEvent) => {
+      if (e.defaultPrevented || document.activeElement !== document.body) return
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        closing.current()
+      } else if (e.key === 'Tab' || (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+        if (e.key === 'Tab') e.preventDefault()
+        field.current?.focus({ preventScroll: true })
+      }
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [])
+
   const closeMenu = (refocus: boolean) => {
     setMenu(null)
     setBlocked(null)
@@ -196,6 +218,7 @@ export function Composer({
     // One start at a time, whichever composer sent the one that is on its way
     if (sending.busy) return
     if (!typed) return onNope()
+    if (tooLong) return
     // With no agent app on any machine there is nothing to choose: the composer says how to connect one, and keeps the words and files
     if (!c.app && !c.machines.some((m) => appChoices(m).some((a) => a.startable))) {
       used('start_no_app')
@@ -280,7 +303,8 @@ export function Composer({
 
   // What the composer says in a row of its own, where something is in the way
   let note: { tone: 'bad' | 'wait'; text: ReactNode; act?: { label: string; run: () => void } } | null = null
-  if (said) note = { tone: 'bad', text: said }
+  if (tooLong) note = { tone: 'wait', text: tooLongSaid(typed.length, 'start') }
+  else if (said) note = { tone: 'bad', text: said }
   else if (noApp && !c.app)
     note = {
       tone: 'wait',
@@ -427,6 +451,7 @@ export function Composer({
         placeholder="Make something new"
         value={text}
         spellCheck
+        dir="auto"
         enterKeyHint="send"
         onChange={(e) => {
           onText(e.target.value)
@@ -455,8 +480,9 @@ export function Composer({
           type="button"
           className="cp-send"
           aria-label="Start"
-          aria-disabled={!typed || busy}
-          data-ready={typed ? '' : undefined}
+          title="Start (enter)"
+          aria-disabled={!typed || tooLong || busy}
+          data-ready={typed && !tooLong ? '' : undefined}
           onClick={() => void go(false)}
         >
           <Glyph name="up" size={18} />

@@ -85,4 +85,10 @@ describe('the site’s stylesheets', () => {
     expect(rule![1]).toContain('display: block')
     expect(rule![1]).toContain('flex: none')
   })
+
+  test('that a message is too long is said in one colour above a page and in a workspace: it waits for the person, and nothing failed', () => {
+    const says = (file: string, selector: RegExp) => /color: ([^;]*);/.exec(selector.exec(sheets.find((s) => s.file === file)!.text)?.[1] ?? '')?.[1]
+    expect(says('styles.css', /\n\.page-talk-form \.page-talk-long \{([^}]*)\}/)).toBe('var(--wait)')
+    expect(says('workspace.css', /\n\.ws-box-refused \{([^}]*)\}/)).toBe('var(--wait)')
+  })
 })
