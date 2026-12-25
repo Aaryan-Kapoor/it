@@ -298,7 +298,9 @@ function DisplayItem({
           <label className="switch lock-pick">
             <span className="switch-text">
               {!lockedTo.waiting ? 'Locked to' : lockedTo.shown ? 'Locking to…' : 'Unlocking…'}
-              <small className="switch-sub">Keeps the display to one page, and agents show no other there.</small>
+              <small className="switch-sub">
+                Keeps the display to one page, also after its browser was closed and opened again. Agents show no other there.
+              </small>
             </span>
             <select
               aria-label={`Locked to, ${d.name}`}

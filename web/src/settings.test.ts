@@ -481,7 +481,9 @@ describe('locking a display to a page from the Displays page', () => {
         pick.value = value
         pick.dispatchEvent(new Event('change', { bubbles: true }))
       })
-    expect(pick.closest('label')!.querySelector('.switch-sub')!.textContent).toBe('Keeps the display to one page, and agents show no other there.')
+    expect(pick.closest('label')!.querySelector('.switch-sub')!.textContent).toBe(
+      'Keeps the display to one page, also after its browser was closed and opened again. Agents show no other there.',
+    )
     await choose('page-1')
     expect(stands()).toEqual(['page-1', 'Locking to…'])
     // Another chosen meanwhile is the one shown, also once the first has been answered
