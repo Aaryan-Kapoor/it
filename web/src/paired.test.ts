@@ -151,7 +151,7 @@ describe('the paired browsers on the Displays page', () => {
     // Ending the browser the person is at says that it is this one, and that the screen it paired goes with it
     await press(button('End', rows()[0]))
     expect(asked[2]).toBe(
-      'End this browser’s pairing? This browser is signed out, and has to be paired again before it can be used. 1 paired browser came from it, and is ended with it.',
+      'End this browser’s pairing? This browser is signed out, and has to be paired again before it can be used. Its display stays in the list, under its name, until you forget it. 1 paired browser came from it, and is ended with it.',
     )
     expect(calls[1]).toEqual({ fn: 'sessions:end', args: { session: 'session-1' } })
   })
@@ -202,7 +202,29 @@ describe('the paired browsers on the Displays page', () => {
     const { PairedBrowsers } = await import('./paired')
     await show(createElement(PairedBrowsers))
     await press(button('End', rows()[1]))
-    expect(host.querySelector('[role="alert"]')!.textContent).toBe('No such paired browser.')
+    expect(asked[0]).toContain('Its displays stay in the list, under their names, until you forget them.')
+    // Under the browser that was to be ended, and under no other
+    expect([...host.querySelectorAll('[role="alert"]')].map((e) => [e.closest('li') === rows()[1], e.textContent])).toEqual([[true, 'No such paired browser.']])
+    // And what is refused of them all, under the button for them all, which is over the list
+    answers['sessions:endOthers'] = () => Promise.reject(new ConvexError({ code: 'rate_limited', message: 'Too many at once.' }))
+    await press(button('End all others'))
+    expect([...host.querySelectorAll('[role="alert"]')].map((e) => [e.closest('li'), e.textContent])).toEqual([[null, 'Too many at once.']])
+  })
+
+  test('a browser that is ended hands the keyboard on to the next in the list, or to the one before it, and “End all others” to what is left', async () => {
+    const { PairedBrowsers } = await import('./paired')
+    await show(createElement(PairedBrowsers))
+    const now = async (list: unknown[]) => {
+      watched = { 'sessions:list': list }
+      await act(async () => root.render(createElement(PairedBrowsers)))
+      return document.activeElement?.getAttribute('aria-label')
+    }
+    button('End', rows()[1])!.focus()
+    expect(await now([SESSIONS[0], SESSIONS[2]])).toBe('End the browser paired 2 h ago, which is no display')
+    expect(await now([SESSIONS[0]])).toBe('End this browser')
+    await now(SESSIONS)
+    button('End all others')!.focus()
+    expect(await now([SESSIONS[0]])).toBe('End this browser')
   })
 })
 

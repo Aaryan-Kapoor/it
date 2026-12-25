@@ -4070,9 +4070,6 @@ section.panel {
 .panel-note.newer > button {
   margin-left: 8px;
 }
-.panel > .error {
-  padding: 0 18px 14px;
-}
 
 /* Rows in a panel: what each is on the left, what can be done about it on the right */
 .rows {
@@ -4135,7 +4132,7 @@ form.row-main {
 }
 /* Words that can be pressed end where the row's other controls end */
 .row-actions > button.link:last-child,
-.panel-head > button.link:last-child {
+.panel-head > button.link:last-of-type {
   margin-right: -9px;
 }
 .row-value {
@@ -4159,7 +4156,7 @@ form.row-main {
 }
 .row-detail {
   flex: 1 0 100%;
-  padding: 0 0 2px 48px;
+  padding: 0 0 2px;
   font-size: var(--t-sm);
   line-height: 1.5;
   color: var(--fg-muted);
@@ -4189,7 +4186,7 @@ form.row-main {
   justify-content: space-between;
   gap: 16px;
   min-height: 52px;
-  padding: 0 18px;
+  padding: 8px 18px;
   border-top: 1px solid var(--line-soft);
   font-size: var(--t-body);
   font-weight: 500;
@@ -4210,7 +4207,7 @@ form.row-main {
 .row--display + .row--display {
   box-shadow: inset 0 1px 0 var(--line);
 }
-/* What a display refused, under its name, where it was asked */
+/* What It refused, under what it was asked of */
 .row-error {
   flex: 1 0 100%;
 }
@@ -4261,8 +4258,9 @@ form.row-main {
   gap: 14px;
   cursor: pointer;
 }
-.check-note {
-  margin-right: 4px;
+/* An app's switch ends its row, as every switch does, and what is said of the app is on the lines under them both */
+.checks .row > :where(.row-detail, .row-error) {
+  order: 1;
 }
 /* A tag that says something of what it is beside, and does nothing. Every tag on the site has
    this shape; one that says how something stands has a dot of its colour as well */
@@ -4293,13 +4291,13 @@ form.row-main {
   padding: 0;
   background: none;
 }
-/* Auto-wake, under the app it is for: one panel, set in under the app's name, with the mode it
-   reopens in under it once it is on */
+/* Auto-wake, under the app it is for: one panel, set in under the app's name as a display's settings
+   are under its, with the mode it reopens in under it once it is on */
 .wake {
-  flex: 0 0 calc(100% - 48px);
+  flex: 0 0 calc(100% - 18px);
   display: grid;
   gap: 10px;
-  margin: 4px 0 2px 48px;
+  margin: 4px 0 2px 18px;
   padding: 0;
 }
 .checks .row-name {
@@ -4308,8 +4306,8 @@ form.row-main {
 .wake-row {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: 4px 10px;
+  justify-content: space-between;
+  gap: 16px;
   cursor: pointer;
 }
 /* A size down from its app's own switch, as what belongs to it; the whole row is what is pressed */
@@ -4331,10 +4329,6 @@ form.row-main {
   line-height: 22px;
   color: var(--fg);
 }
-.wake-row .row-sub {
-  flex: 1 1 220px;
-  min-width: 0;
-}
 .wake-modes {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
@@ -4350,7 +4344,7 @@ form.row-main {
 }
 .wake-mode-pick,
 .wake-mode-one {
-  justify-self: start;
+  justify-self: end;
   max-width: 100%;
 }
 .wake-mode-one {
@@ -4420,9 +4414,6 @@ form.row-main {
   vertical-align: middle;
   margin: -4px 0 -2px 2px;
 }
-.row-main--why .why-said {
-  padding-left: 0;
-}
 .section-head--why {
   justify-content: flex-start;
   flex-wrap: wrap;
@@ -4452,9 +4443,6 @@ form.row-main {
 }
 .not-yet .why-said {
   margin-top: 6px;
-}
-.not-yet .why-said {
-  padding-left: 0;
 }
 .panel-head + .row.not-yet,
 .rows + .row.not-yet,
@@ -4655,12 +4643,6 @@ form.row-main {
 }
 .pair-address {
   margin-bottom: 14px;
-  font-size: var(--t-sm);
-  line-height: 1.5;
-  color: var(--fg-muted);
-  text-align: left;
-  overflow-wrap: anywhere;
-  user-select: all;
 }
 .pair-or {
   margin-top: 18px;
@@ -4669,17 +4651,11 @@ form.row-main {
   text-align: left;
   margin-bottom: 8px;
 }
-.pair-code {
-  white-space: nowrap;
-  font-size: clamp(14px, 4.6vw, 20px);
+/* Large, to be read from here and typed over there */
+.pair-code .copyable-text {
+  font-size: clamp(14px, 4vw, 20px);
   font-weight: 500;
   letter-spacing: 0.06em;
-  text-align: center;
-  user-select: all;
-  padding: 10px 12px;
-  border-radius: var(--r-md);
-  background: var(--sunken);
-  box-shadow: inset 0 0 0 1px var(--line);
 }
 .pair-other {
   display: flex;
@@ -4923,7 +4899,7 @@ form.row-main {
   background: var(--danger);
 }
 /* A notice in a page of rows, such as a display's settings, lines up with the rows under it */
-.list-view > .notice {
+.list-view .notice {
   margin: 0;
 }
 .door-card .offer {
@@ -6564,8 +6540,13 @@ fieldset.media-bar {
     margin-left: auto;
     justify-content: flex-end;
   }
+  /* What is said under the name has the width, and the choice a line of its own under it */
+  .row-settings .lock-pick {
+    flex-wrap: wrap;
+    gap: 8px;
+  }
   .row-settings .lock-pick select {
-    width: 60%;
+    width: 100%;
   }
   .panel-head {
     padding: 14px 16px;
@@ -6590,22 +6571,30 @@ fieldset.media-bar {
   .panel-head > .status {
     order: 3;
   }
-  /* How an app stands goes under its name, as a tag in line with what is said of it */
+  .panel-head > .row-error {
+    order: 4;
+  }
+  /* An app's name has its switch on its line, and how it stands goes under them, as a tag in line with what is said of it */
   .checks .row > .row-main {
-    flex-basis: 100%;
+    flex-basis: calc(100% - 50px);
+  }
+  .checks .row > :where(.check-note, .why) {
+    order: 1;
+  }
+  .checks .row > :where(.row-detail, .row-error) {
+    order: 2;
   }
   .row:not(:has(> .row-main > .row-sub)):has(> .row-actions) > .row-main {
     flex: 1 1 120px;
   }
   .checks .check-note {
     flex: none;
-    margin-left: 48px;
   }
   .row-settings {
     margin: 6px -16px -14px;
   }
   .row-settings .switch {
-    padding: 0 16px;
+    padding: 8px 16px;
   }
   .row--display .row-settings .switch {
     margin-left: 32px;
@@ -6613,14 +6602,15 @@ fieldset.media-bar {
   }
   /* Set in under its app, as on a wider screen, so that it reads as the app's and not as another app */
   .wake {
-    flex-basis: calc(100% - 48px);
-    margin-left: 48px;
+    flex-basis: calc(100% - 16px);
+    margin-left: 16px;
   }
   .wake-modes {
     grid-template-columns: minmax(0, 1fr);
   }
-  .row-detail:not(.wake, .why-said) {
-    padding-left: 48px;
+  .wake-mode-pick,
+  .wake-mode-one {
+    justify-self: start;
   }
   /* The phrase and the button that erases each have the width */
   .modal-panel .inline.erase-confirm {

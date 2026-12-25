@@ -367,7 +367,7 @@ export function MediaGrants({ user }: { user: string }) {
               <span className="row-sub">{`May use ${kindsSaid(g.kinds)} on this screen. ${madeBy(g.agent, g.machine)} made it. Allowed ${ago(g.at, Date.now())}, and ends on ${new Date(endsAt(g)).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })} unless the page uses it before then.`}</span>
             </span>
             <span className="row-actions">
-              <button type="button" onClick={() => takeBack(user, g.page)}>
+              <button type="button" aria-label={`Take back ${kindsSaid(g.kinds)} from “${g.title}”`} onClick={() => takeBack(user, g.page)}>
                 Take back
               </button>
             </span>

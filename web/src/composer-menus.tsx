@@ -8,7 +8,18 @@
 import { type KeyboardEvent, type ReactNode, useId, useState } from 'react'
 import { AppMark, appName } from './appmark'
 import type { Choices } from './composer-choices'
-import { type Asking, defaultName, favouriteRows, isFavourite, type ModelRow, machineState, modelRows, modelsFound, screenChoices } from './composer-data'
+import {
+  type Asking,
+  appsOffSaid,
+  defaultName,
+  favouriteRows,
+  isFavourite,
+  type ModelRow,
+  machineState,
+  modelRows,
+  modelsFound,
+  screenChoices,
+} from './composer-data'
 import { Glyph, type GlyphName } from './glyphs'
 import { Pop, type PopRow, PopRows, usePhone } from './pop'
 import { effortLabel, looksLikePath, type ScreenRow, wholePathLike } from './start-data'
@@ -59,6 +70,17 @@ export function ModelSaid({ c }: { c: Choices }) {
       <b>{c.model?.name ?? defaultName(c.app.harness)}</b>
       {c.effort && <span className="cp-eff">{effortLabel(c.effort)}</span>}
     </>
+  )
+}
+
+/** That no agent app can be started, and what to do about it, in the composer and beside the same controls in Settings. */
+export function NoAppSaid({ machine }: { machine: Choices['machine'] }) {
+  return (
+    appsOffSaid(machine) ?? (
+      <>
+        No agent app is connected yet. Install one and run <code>it setup</code>, or add a machine that has one.
+      </>
+    )
   )
 }
 

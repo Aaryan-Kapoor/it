@@ -8,6 +8,9 @@ import {
   INSTALL,
   newer,
   noWakeHere,
+  QUOTA,
+  startModes,
+  startRoute,
   TURN_ON_MS,
   TURNS_ON,
   WAKE_MODES,
@@ -17,10 +20,10 @@ import {
 } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { type Act, handsOn, useAct } from './asked'
 import { Copyable, Dialog, Why } from './dialog'
-import { ago, api, type Id, refusal, serverNow, useNow, useOpener } from './lib'
-import { NoAddress, OtherAddresses, useWhere } from './network'
-import { orWaits } from './notifications'
+import { ago, api, type Id, useNow, useOpener } from './lib'
+import { Full, NoAddress, NoCode, OtherAddresses, useCode, useWhere } from './network'
 import { RevokeMachine } from './paired'
 import { stopWarning, updateOf, withCode } from './update'
 import { used, useShown } from './used'
@@ -69,6 +72,8 @@ interface Machine {
   wakeModes?: { harness: string; mode: string }[]
   /** The apps its It reopens in the mode chosen for them: an app it does not name, it runs as an It from before the choice. */
   modes?: string[]
+  /** The starts its connector says it can make, as the composer asks for them. */
+  starts?: string[]
 }
 
 /** A mode as its choice says it: by its name, with whether it is the one an app starts in and whether It recommends it. */
@@ -157,13 +162,10 @@ export function Machines() {
       {machines.map((m) => (
         <MachineCard key={m.id} m={m} now={now} host={machines.find((x) => x.runsIt)?.connectorVersion ?? null} />
       ))}
-      {adding && <AddMachine onClose={done} />}
+      {adding && <AddMachine onClose={done} machines={machines} />}
     </main>
   )
 }
-
-/** How long a code to join with lasts when the backend does not say. */
-const CODE_MS = 10 * 60_000
 
 /** The other computer, as the person says what it is, and the name each choice goes by. */
 type JoinWay = 'sh' | 'windows' | 'has'
@@ -185,32 +187,13 @@ const JOIN_WAYS: { way: JoinWay; label: string }[] = [
  * person's network, which another computer can reach only once the network is on: until then
  * the dialog shows how to turn it on, and the commands appear by themselves.
  */
-function AddMachine({ onClose }: { onClose: () => void }) {
+function AddMachine({ onClose, machines }: { onClose: () => void; machines: Machine[] }) {
   const convex = useConvex()
   const where = useWhere()
-  const [made, setMade] = useState<{ code: string; expiresAt: number } | null>(null)
-  const [error, setError] = useState('')
+  const of = useCode(() => convex.mutation(api.sessions.inviteMachine, {}), machines)
   const [way, setWay] = useState<JoinWay>('sh')
   const tabs = useRef<(HTMLButtonElement | null)[]>([])
   const id = useId()
-  const now = useNow(5_000)
-  const add = useCallback(async () => {
-    try {
-      const r: { code: string; expiresAt?: number } = await convex.mutation(api.sessions.inviteMachine, {})
-      setMade({ code: r.code, expiresAt: typeof r.expiresAt === 'number' ? r.expiresAt : serverNow() + CODE_MS })
-      setError('')
-    } catch (err) {
-      setError(refusal(err).message)
-    }
-  }, [convex])
-  // A code is made as the dialog opens: opening it is the asking
-  const asked = useRef(false)
-  useEffect(() => {
-    if (asked.current) return
-    asked.current = true
-    void add()
-  }, [add])
-  const ranOut = made !== null && made.expiresAt <= now
   // An address under IPv6 is written in brackets, which a shell would read as more than they are
   const quoted = (address: string) => (address.includes('[') ? `"${address}"` : address)
   // The arrow keys move along the tabs, as they do along any row of tabs, and Home and End go to either end
@@ -222,20 +205,21 @@ function AddMachine({ onClose }: { onClose: () => void }) {
     setWay(JOIN_WAYS[next]!.way)
     tabs.current[next]?.focus()
   }
-  const join = made && where.address ? `it login --url ${quoted(where.address)} --code ${made.code}` : ''
+  const join = of.code && where.address ? `it login --url ${quoted(where.address)} --code ${of.code}` : ''
+  const full = machines.length >= QUOTA.machines && (
+    <Full>{`It has ${QUOTA.machines} machines, the most it keeps, so the machine this code joins is refused until you revoke one you no longer use, under Machines.`}</Full>
+  )
   return (
     <Dialog title="Add a machine" onClose={onClose} className="pairing">
-      {ranOut ? (
-        <>
-          <p className="modal-lede">That code has run out.</p>
-          <button type="button" className="primary" onClick={() => void add()}>
-            Make another
-          </button>
-        </>
-      ) : !made ? (
-        !error && <p className="modal-lede">Making a code…</p>
+      {of.letIn ? (
+        <p className="modal-lede" role="status">
+          {`${of.letIn.name} has joined. Its agent apps are shown under Machines once It has looked for them there.`}
+        </p>
+      ) : !of.code ? (
+        <NoCode of={of} />
       ) : where.address ? (
         <>
+          {full}
           <div className="pair-ways" role="tablist" aria-label="The other computer">
             {JOIN_WAYS.map((w, i) => (
               <button
@@ -262,7 +246,7 @@ function AddMachine({ onClose }: { onClose: () => void }) {
               <div className="pair-step">
                 <p className="modal-lede">Run this on the other computer. It installs It there and joins it to this one.</p>
                 <div className="pair-command install">
-                  <Copyable prompt title="Terminal" text={`${INSTALL.sh} -s -- login --url ${quoted(where.address)} --code ${made.code}`} />
+                  <Copyable prompt title="Terminal" text={`${INSTALL.sh} -s -- login --url ${quoted(where.address)} --code ${of.code}`} />
                 </div>
               </div>
             )}
@@ -300,18 +284,26 @@ function AddMachine({ onClose }: { onClose: () => void }) {
           <OtherAddresses where={where} />
         </>
       ) : (
-        <NoAddress where={where} />
+        <>
+          {full}
+          <NoAddress where={where} />
+        </>
       )}
-      {error && (
+      {of.error && (
         <p className="error" role="alert">
-          {error}
+          {of.error}
         </p>
       )}
       <div className="modal-actions">
         <button type="button" onClick={onClose}>
-          Done
+          {of.any ? 'Done' : 'Close'}
         </button>
-        {made && !ranOut && where.address && <span className="modal-sub">This code works once, on one machine, for ten minutes.</span>}
+        {of.code && where.address && (
+          <span className="modal-sub">
+            This code joins one machine, once, within ten minutes. That machine can pair a browser as yours, so join only computers you would trust with
+            everything It holds.
+          </span>
+        )}
       </div>
     </Dialog>
   )
@@ -328,7 +320,7 @@ const CLAUDE_OPEN =
  * machine It runs on goes first: another at a newer version than that one would ask for
  * what the backend there does not have yet.
  */
-function NewerOut({ m, host, online, act }: { m: Machine; host: string | null; online: boolean; act: (p: Promise<unknown>) => Promise<void> }) {
+function NewerOut({ m, host, online, act }: { m: Machine; host: string | null; online: boolean; act: Act }) {
   const upgrade = useMutation(api.machines.upgrade)
   // By the backend's clock, which is the one the asking was timed by
   const now = useNow(15_000)
@@ -416,7 +408,7 @@ function UpdateButton({ online, again, warning, onUpdate }: { online: boolean; w
  * on with the app's own command, and says here whether that worked and, where it did not, why.
  * It is never turned on by itself, since the person may have turned it off on purpose.
  */
-function TurnBackOn({ m, h, online, act }: { m: Machine; h: Harness; online: boolean; act: (p: Promise<unknown>) => Promise<void> }) {
+function TurnBackOn({ m, h, online, act }: { m: Machine; h: Harness; online: boolean; act: Act }) {
   const turnOn = useMutation(api.machines.turnOn)
   // By the backend's clock, which is the one the asking was timed by
   const now = useNow(15_000)
@@ -471,15 +463,14 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
   const wake = useMutation(api.machines.wake)
   const chooseMode = useMutation(api.machines.wakeMode)
   const rename = useMutation(api.machines.rename)
-  const [error, setError] = useState('')
+  const { act, refused, forget } = useAct()
   const [name, setName] = useState<string | null>(null)
   const renaming = useOpener<HTMLButtonElement>(name !== null)
+  // A name that was refused and is given up takes what was said of it along with its field
+  useEffect(() => {
+    if (name === null) forget()
+  }, [name, forget])
   const online = !m.off && now - m.lastSeenAt < ALIVE.onlineMs && m.connectorVersion !== null
-  const act = (p: Promise<unknown>) =>
-    orWaits(p).then(
-      () => setError(''),
-      (err) => setError(refusal(err).message),
-    )
   const machineId = m.id as Id<'machines'>
   // An app turned on here that the machine no longer reports finding keeps its row, which says so: left out, it went without a word
   const missing = m.harnesses.length
@@ -493,7 +484,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
   const notYet = known.filter((h) => h.addon === 'unavailable')
 
   return (
-    <section className="panel">
+    <section ref={handsOn} className="panel">
       <header className="panel-head">
         {name === null ? (
           <h3>{m.name}</h3>
@@ -529,11 +520,13 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
         {m.runsIt && <span className="status">It runs on this machine</span>}
         <span className="grow" />
         {name === null && (
-          <button ref={renaming} type="button" className="link" onClick={() => setName(m.name)}>
+          <button ref={renaming} type="button" className="link" aria-label={`Rename ${m.name}`} onClick={() => setName(m.name)}>
             Rename
           </button>
         )}
         <RevokeMachine m={m} act={act} />
+        {/* What was refused of the machine itself, under its name. What was refused of one of its apps is under that app */}
+        {refused()}
       </header>
       <NewerOut m={m} host={host} online={online} act={act} />
       {/* There, and handing nothing to an agent for now: said with why, since everything else about it looks ready */}
@@ -569,16 +562,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
               const chosenHere = (m.wakeModes ?? []).some((w) => w.harness === h.id)
               return (
                 <li key={h.id} className="row">
-                  <label className="row-main switch-row">
-                    <input
-                      type="checkbox"
-                      role="switch"
-                      aria-checked={wanted}
-                      checked={wanted}
-                      disabled={fixed}
-                      // One box at a time: two ticked in quick succession must not undo each other
-                      onChange={(e) => act(toggle({ machineId, harness: h.id, on: e.target.checked }))}
-                    />
+                  <label className="row-main switch-row" htmlFor={`app-${machineId}-${h.id}`}>
                     <span className="row-name check-name">
                       {LABEL[h.id] ?? h.id}
                       {h.version && <span className="mono row-version">{h.version}</span>}
@@ -595,32 +579,49 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
                     ) : (
                       <Why about={LABEL[h.id] ?? h.id}>{withCode(is.detail)}</Why>
                     ))}
-                  {wanted && h.addon === 'disabled' && (TURNS_ON as readonly string[]).includes(h.id) && <TurnBackOn m={m} h={h} online={online} act={act} />}
+                  {/* At the row's end, as every switch of Displays and Settings is, and named with the machine's name, as theirs are with the display's */}
+                  <input
+                    id={`app-${machineId}-${h.id}`}
+                    type="checkbox"
+                    role="switch"
+                    aria-label={`${LABEL[h.id] ?? h.id}, ${m.name}`}
+                    aria-checked={wanted}
+                    checked={wanted}
+                    disabled={fixed}
+                    // One box at a time: two ticked in quick succession must not undo each other
+                    onChange={(e) => act(toggle({ machineId, harness: h.id, on: e.target.checked }), h.id)}
+                  />
+                  {refused(h.id)}
+                  {wanted && h.addon === 'disabled' && (TURNS_ON as readonly string[]).includes(h.id) && (
+                    <TurnBackOn m={m} h={h} online={online} act={(p) => act(p, h.id)} />
+                  )}
                   {wakeable && (
                     <div className="row-detail wake">
                       <label
                         className="switch-row wake-row"
                         title="Runs this agent on this machine, with nobody watching, when you use a page whose conversation is closed."
                       >
+                        <span className="switch-text">
+                          <span className="wake-name">Auto-wake</span>
+                          {/* Said where it can be read, and not only where a pointer rests, before it is turned on as well as after: it runs an agent with nobody there */}
+                          <span className="row-sub">
+                            {wakes && h.runtime?.state === 'incompatible'
+                              ? 'On, waiting for the add-on to be repaired'
+                              : wakes && h.runtime?.idle === false
+                                ? 'On, waiting while this app is open'
+                                : `Opens ${LABEL[h.id] ?? h.id} here, with nobody watching, when you use a page whose conversation is closed.`}
+                          </span>
+                        </span>
                         <input
                           type="checkbox"
                           role="switch"
                           aria-checked={wakes}
-                          aria-label={`Auto-wake ${LABEL[h.id] ?? h.id}`}
+                          aria-label={`Auto-wake ${LABEL[h.id] ?? h.id}, ${m.name}`}
                           checked={wakes}
                           // A connection failure must not stop the owner from turning existing permission off.
                           disabled={!wakes && h.addon !== 'connected' && h.addon !== 'needs_approval'}
-                          onChange={(e) => act(wake({ machineId, harness: h.id, on: e.target.checked }))}
+                          onChange={(e) => act(wake({ machineId, harness: h.id, on: e.target.checked }), h.id)}
                         />
-                        <span className="wake-name">Auto-wake</span>
-                        {/* Said where it can be read, and not only where a pointer rests, before it is turned on as well as after: it runs an agent with nobody there */}
-                        <span className="row-sub">
-                          {wakes && h.runtime?.state === 'incompatible'
-                            ? 'On, waiting for the add-on to be repaired'
-                            : wakes && h.runtime?.idle === false
-                              ? 'On, waiting while this app is open'
-                              : `Opens ${LABEL[h.id] ?? h.id} here, with nobody watching, when you use a page whose conversation is closed.`}
-                        </span>
                       </label>
                       {modes && (
                         <div className="wake-modes">
@@ -635,13 +636,14 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
                           ) : (
                             <select
                               id={`wake-mode-${machineId}-${h.id}`}
+                              aria-label={`How ${LABEL[h.id] ?? h.id} is reopened, ${m.name}`}
                               className="grid-sort wake-mode-pick"
                               // Nothing chosen shows the starting value as that, and choosing the same mode makes it a
                               // choice of the person's own. What shows it is kept out of the list, where it read as
                               // another mode of the same name beside the mode itself, which the list marks as the default
                               value={chosenHere ? (mode ?? '') : ''}
                               onChange={(e) => {
-                                if (e.target.value) act(chooseMode({ machineId, harness: h.id, mode: e.target.value }))
+                                if (e.target.value) act(chooseMode({ machineId, harness: h.id, mode: e.target.value }), h.id)
                               }}
                             >
                               {!chosenHere && (
@@ -664,6 +666,10 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
                                 : `This machine runs an older It, which reopens ${LABEL[h.id] ?? h.id} as it always did until it is updated.`
                               : (modes.choices.find((c) => c.id === mode)?.says ?? modes.choices[0]!.says)}
                           </span>
+                          {/* What a start goes by where the person chose nothing for new pages (`defaultMode`): the choice is of more than what is reopened */}
+                          {(m.starts ?? []).includes(startRoute(h.id)) && startModes(h.id).some((c) => c.id === mode) && (
+                            <span className="row-sub wake-mode-say">New pages start this way too, unless you choose another for them in Settings.</span>
+                          )}
                         </div>
                       )}
                     </div>
@@ -693,11 +699,6 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
             ))}
           </Why>
         </div>
-      )}
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
       )}
     </section>
   )

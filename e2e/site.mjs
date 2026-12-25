@@ -706,7 +706,8 @@ async function pressedForACode(page, name, given) {
       toldToWait = await dialog.getByText('Try again shortly').isVisible()
     }
     if (!toldToWait) return
-    await dialog.getByRole('button', { name: 'Done' }).click()
+    // What closes it says Close while no code was made, as the cross at its corner is named
+    await dialog.locator('.modal-actions button').click()
     await page.waitForTimeout(2000)
   }
 }
@@ -721,9 +722,9 @@ export async function screenCode(owner) {
   try {
     await tab.goto(`${APP}/displays`)
     await pressedForACode(tab, 'Add a display', tab.locator('.pair-code'))
-    const shown = (await tab.locator('.pair-code').innerText({ timeout: 15_000 })).trim()
+    const shown = (await tab.locator('.pair-code code').innerText({ timeout: 15_000 })).trim()
     const address = await tab
-      .locator('.pair-address')
+      .locator('.pair-address code')
       .innerText({ timeout: 500 })
       .then(
         (text) => text.trim(),

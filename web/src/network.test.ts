@@ -102,7 +102,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     watched['network:get'] = { on: true, addresses: [LAN] }
     await displays()
     await press('Add a display')
-    expect(text('.pair-code')).toBe('abcd efgh ij01 2345 6789')
+    expect(text('.pair-code code')).toBe('abcd efgh ij01 2345 6789')
     // The other screen pairs, and is a display of the person's from then on
     watched['displays:list'] = [
       ...(watched['displays:list'] as unknown[]),
@@ -142,9 +142,9 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(options()).toEqual(['http://workstation', 'http://other:80', 'http://workstation:4700'])
     await choose('http://other:80')
     await networkIs({ on: true, addresses: ['http://other', 'http://workstation:4700'] })
-    expect(text('.pair-address')).toBe(`http://other/pair#${CODE}`)
+    expect(text('.pair-address code')).toBe(`http://other/pair#${CODE}`)
     await networkIs({ on: true, addresses: ['http://workstation:4700'] })
-    expect(text('.pair-address')).toBe(`http://workstation/pair#${CODE}`)
+    expect(text('.pair-address code')).toBe(`http://workstation/pair#${CODE}`)
   })
 
   test('with the network on, the owner is given the machine’s address on the network to open on the other screen, a QR code of it, and the code in letters', async () => {
@@ -155,9 +155,9 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(host.querySelector('.qr')).toBeNull()
     await press('Add a display')
     expect(calls).toEqual(['sessions:inviteScreen'])
-    expect(text('.pair-address')).toBe(`${LAN}/pair#${CODE}`)
+    expect(text('.pair-address code')).toBe(`${LAN}/pair#${CODE}`)
     expect(host.querySelector('.qr path')!.getAttribute('d')).toMatch(/^(M\d+ \d+h1v1h-1z)+$/)
-    expect(text('.pair-code')).toBe('abcd efgh ij01 2345 6789')
+    expect(text('.pair-code code')).toBe('abcd efgh ij01 2345 6789')
     expect(host.textContent).toContain(`Or open ${LAN} and type`)
     expect(host.textContent).toContain('This code pairs one screen, once, within ten minutes.')
     // Nothing of the name this browser reached the site by, which opens nothing on another screen
@@ -174,7 +174,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     watched['network:get'] = { on: true, tailnet: true, addresses: ['http://studio.tail1234.ts.net:4700'] }
     await displays()
     await press('Add a display')
-    expect(text('.pair-address')).toBe(`http://studio.tail1234.ts.net:4700/pair#${CODE}`)
+    expect(text('.pair-address code')).toBe(`http://studio.tail1234.ts.net:4700/pair#${CODE}`)
     expect(host.querySelector('.pair-phone')).toBeNull()
   })
 
@@ -187,10 +187,10 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(text('.copyable-text')).toBe('it network on')
     // A second browser on the same machine can be paired with the code meanwhile
     expect(host.textContent).toContain('A browser on this machine can use http://localhost:3000 with')
-    expect(text('.pair-code')).toBe('abcd efgh ij01 2345 6789')
+    expect(text('.pair-code code')).toBe('abcd efgh ij01 2345 6789')
     // `it network on` is run: the service tells the backend, and the panel changes under the person's eyes, with the same code
     await networkIs({ on: true, addresses: [LAN] })
-    expect(text('.pair-address')).toBe(`${LAN}/pair#${CODE}`)
+    expect(text('.pair-address code')).toBe(`${LAN}/pair#${CODE}`)
     expect(host.querySelector('.qr')).not.toBeNull()
     expect(host.textContent).not.toContain('it network on')
     expect(calls).toEqual(['sessions:inviteScreen'])
@@ -204,17 +204,17 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     watched['network:get'] = { on: true, addresses: [LAN, WIRE, SIX] }
     await displays()
     await press('Add a display')
-    expect(text('.pair-address')).toBe(`${LAN}/pair#${CODE}`)
+    expect(text('.pair-address code')).toBe(`${LAN}/pair#${CODE}`)
     const first = host.querySelector('.qr path')!.getAttribute('d')
     expect([...host.querySelectorAll('option')].map((o) => o.textContent)).toEqual([LAN, WIRE, SIX])
     expect(host.textContent).toContain('Not reachable from there? Try another address')
     await choose(SIX)
-    expect(text('.pair-address')).toBe(`${SIX}/pair#${CODE}`)
+    expect(text('.pair-address code')).toBe(`${SIX}/pair#${CODE}`)
     expect(host.querySelector('.qr path')!.getAttribute('d')).not.toBe(first)
     expect(host.textContent).toContain(`Or open ${SIX} and type`)
     // An address that has stopped being the machine's is not kept to: the first of those it has now is shown
     await networkIs({ on: true, addresses: [WIRE] })
-    expect(text('.pair-address')).toBe(`${WIRE}/pair#${CODE}`)
+    expect(text('.pair-address code')).toBe(`${WIRE}/pair#${CODE}`)
     expect(host.querySelector('select')).toBeNull()
   })
 
@@ -225,7 +225,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(host.querySelector('.pair-address')).toBeNull()
     expect(host.textContent).not.toContain('it network on')
     expect(host.textContent).not.toContain('no address')
-    expect(text('.pair-code')).toBe('abcd efgh ij01 2345 6789')
+    expect(text('.pair-code code')).toBe('abcd efgh ij01 2345 6789')
     await networkIs({ on: true, addresses: [] })
     expect(host.textContent).toContain('The network is on, but the machine It runs on has no address on a network just now.')
     expect(host.textContent).not.toContain('it network on')
@@ -256,6 +256,18 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(text('[role="alert"]')).toBe('Too many at once. Try again in a moment.')
     expect(host.querySelector('.pair-code')).toBeNull()
   })
+
+  test('the address and the code can each be copied, as every line of “Add a machine” can', async () => {
+    watched['network:get'] = { on: true, addresses: [LAN] }
+    const written: string[] = []
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: async (words: string) => void written.push(words) } })
+    await displays()
+    await press('Add a display')
+    const copies = [...host.querySelectorAll<HTMLButtonElement>('.pairing .copyable-btn')]
+    expect(copies.map((b) => b.textContent)).toEqual(['Copy: The address', 'Copy: The code'])
+    for (const b of copies) await act(async () => b.click())
+    expect(written).toEqual([`${LAN}/pair#${CODE}`, 'abcd efgh ij01 2345 6789'])
+  })
 })
 
 describe('adding a display, in an owner’s browser that reached the site over the network', () => {
@@ -265,11 +277,11 @@ describe('adding a display, in an owner’s browser that reached the site over t
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
     await press('Add a display')
-    expect(text('.pair-address')).toBe(`${WIRE}/pair#${CODE}`)
+    expect(text('.pair-address code')).toBe(`${WIRE}/pair#${CODE}`)
     expect([...host.querySelectorAll('option')].map((o) => o.textContent)).toEqual([WIRE, LAN, SIX])
     // It is given whatever the backend has or has not said yet
     await networkIs(undefined)
-    expect(text('.pair-address')).toBe(`${WIRE}/pair#${CODE}`)
+    expect(text('.pair-address code')).toBe(`${WIRE}/pair#${CODE}`)
   })
 })
 
@@ -543,8 +555,8 @@ describe('what is said of an agent app on a machine', () => {
     const { Machines } = await import('./machines')
     await show(createElement(Machines))
     expect(switches()).toEqual([
-      ['Auto-wake Claude Code', false],
-      ['Auto-wake Codex', false],
+      ['Auto-wake Claude Code, the desk', false],
+      ['Auto-wake Codex, the desk', false],
     ])
     await act(async () => host.querySelector<HTMLInputElement>('.wake-row input')!.click())
     expect(calls).toEqual(['machines:wake'])
@@ -555,8 +567,8 @@ describe('what is said of an agent app on a machine', () => {
     watched['machines:list'] = [machine(Date.now(), found, ['claude-code', 'codex'], ['claude-code'])]
     await show(createElement(Machines))
     expect(switches()).toEqual([
-      ['Auto-wake Claude Code', true],
-      ['Auto-wake Codex', false],
+      ['Auto-wake Claude Code, the desk', true],
+      ['Auto-wake Codex, the desk', false],
     ])
     await act(async () => host.querySelector<HTMLInputElement>('.wake-row input')!.click())
     expect(asked.at(-1)).toEqual({ machineId: 'machine-1', harness: 'claude-code', on: false })
@@ -579,8 +591,8 @@ describe('what is said of an agent app on a machine', () => {
     watched['machines:list'] = [{ ...machine(Date.now(), found, ['claude-code', 'codex']), system: 'win32', reopens: true }]
     await show(createElement(Machines))
     expect(switches()).toEqual([
-      ['Auto-wake Claude Code', false],
-      ['Auto-wake Codex', false],
+      ['Auto-wake Claude Code, the desk', false],
+      ['Auto-wake Codex, the desk', false],
     ])
     expect(host.textContent).not.toContain('does not reopen closed conversations')
   })
@@ -621,6 +633,22 @@ describe('revoking a machine', () => {
     await answer(true)
     expect(calls).toEqual(['machines:revoke'])
   })
+
+  test('hands the keyboard on as its card goes: to the next machine, or to the one before it', async () => {
+    const one = { id: 'machine-1', name: 'the desk', lastSeenAt: Date.now(), connectorVersion: '0.1.0', harnesses: [], wanted: [], wakes: [] }
+    const all = [one, { ...one, id: 'machine-2', name: 'the server' }, { ...one, id: 'machine-3', name: 'the attic' }]
+    const { Machines } = await import('./machines')
+    watched['machines:list'] = all
+    await show(createElement(Machines))
+    const on = () => document.activeElement?.getAttribute('aria-label')
+    host.querySelector<HTMLButtonElement>('[aria-label="Revoke the server"]')!.focus()
+    watched['machines:list'] = [all[0], all[2]]
+    await act(async () => root.render(createElement(Machines)))
+    expect(on()).toBe('Rename the attic')
+    watched['machines:list'] = [all[0]]
+    await act(async () => root.render(createElement(Machines)))
+    expect(on()).toBe('Rename the desk')
+  })
 })
 
 describe('adding a machine', () => {
@@ -644,7 +672,9 @@ describe('adding a machine', () => {
       `curl -fsSL https://github.com/Aaryan-Kapoor/it/releases/latest/download/install.sh | sh -s -- login --url ${LAN} --code ${CODE}`,
     )
     expect([...host.querySelectorAll('.pair-command')]).toHaveLength(1)
-    expect(host.textContent).toContain('This code works once, on one machine, for ten minutes.')
+    expect(host.textContent).toContain(
+      'This code joins one machine, once, within ten minutes. That machine can pair a browser as yours, so join only computers you would trust with everything It holds.',
+    )
     expect(host.querySelector('.pairing')!.textContent).not.toContain('localhost')
     // On Windows It is installed first, and the joining alone is what is pasted where the install asks
     await press('Windows')
@@ -702,6 +732,55 @@ describe('adding a machine', () => {
     answers['sessions:inviteMachine'] = () => Promise.reject(new ConvexError({ code: 'rate_limited', message: 'Too many at once. Try again in a moment.' }))
     await press('Make another')
     expect(text('[role="alert"]')).toBe('Too many at once. Try again in a moment.')
+  })
+
+  const MACHINE = {
+    id: 'machine-1',
+    name: 'the desk',
+    lastSeenAt: Date.now(),
+    connectorVersion: '0.1.0',
+    system: 'linux',
+    harnesses: [],
+    wanted: [],
+    wakes: [],
+  }
+
+  test('says once the other computer has joined that it has, and shows the spent code no more', async () => {
+    watched['network:get'] = { on: true, addresses: [LAN] }
+    watched['machines:list'] = [MACHINE]
+    await machines()
+    await press('Add a machine')
+    expect(host.querySelector('.pair-command')).not.toBeNull()
+    watched['machines:list'] = [MACHINE, { ...MACHINE, id: 'machine-2', name: 'studio' }]
+    await act(async () => root.render(createElement(shown.type, shown.props as object)))
+    expect(host.querySelector('.pair-command')).toBeNull()
+    expect(text('.pairing [role="status"]')).toBe('studio has joined. Its agent apps are shown under Machines once It has looked for them there.')
+    expect(host.querySelector('.pairing')!.textContent).not.toContain('This code joins one machine')
+    expect(text('.pairing .modal-actions')).toBe('Done')
+  })
+
+  test('refused a code, another can be asked for from the dialog, as in “Add a display”', async () => {
+    const { ConvexError } = await import('convex/values')
+    watched['network:get'] = { on: true, addresses: [LAN] }
+    answers['sessions:inviteMachine'] = () => Promise.reject(new ConvexError({ code: 'rate_limited', message: 'Too many at once. Try again in a moment.' }))
+    await machines()
+    await press('Add a machine')
+    expect(text('.pairing [role="alert"]')).toBe('Too many at once. Try again in a moment.')
+    expect(text('.pairing .modal-actions')).toBe('Close')
+    answers['sessions:inviteMachine'] = () => ({ code: CODE, expiresAt: Date.now() + 600_000 })
+    await press('Try again')
+    expect(host.querySelector('.pairing [role="alert"]')).toBeNull()
+    expect(text('.pair-command.install code')).toContain(`--code ${CODE}`)
+  })
+
+  test('with the most machines It keeps, the code is given with a word that the machine it joins is refused until one is revoked', async () => {
+    watched['network:get'] = { on: true, addresses: [LAN] }
+    watched['machines:list'] = Array.from({ length: 25 }, (_, i) => ({ ...MACHINE, id: `machine-${i + 1}`, name: `Computer ${i + 1}` }))
+    await machines()
+    await press('Add a machine')
+    expect(text('.pairing .error')).toBe(
+      'It has 25 machines, the most it keeps, so the machine this code joins is refused until you revoke one you no longer use, under Machines.',
+    )
   })
 })
 

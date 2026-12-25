@@ -2,10 +2,9 @@
 // browser or revoking a machine takes along. A paired browser is shown whether or not it ever
 // registered as a display: one that did not is as much a way in as one that did.
 import { useMutation, useQuery } from 'convex/react'
-import { useState } from 'react'
+import { type Act, handsOn, useAct } from './asked'
 import { useAsk } from './dialog'
-import { ago, api, type Id, refusal, useNow } from './lib'
-import { orWaits } from './notifications'
+import { ago, api, type Id, useNow } from './lib'
 
 export interface Paired {
   id: string
@@ -79,13 +78,8 @@ export function PairedBrowsers() {
   const end = useMutation(api.sessions.end)
   const endOthers = useMutation(api.sessions.endOthers)
   const now = useNow()
-  const [error, setError] = useState('')
+  const { act, refused } = useAct()
   const [ask, asking] = useAsk()
-  const act = (p: Promise<unknown>) =>
-    orWaits(p).then(
-      () => setError(''),
-      (err) => setError(refusal(err).message),
-    )
   if (paired === undefined) return null
   const others = paired.filter((s) => !s.mine).length
   const me = paired.find((s) => s.mine)?.id
@@ -96,6 +90,7 @@ export function PairedBrowsers() {
         {/* Not there at all where there are no others: a faded button looks broken, and says nothing */}
         {others > 0 && (
           <button
+            ref={handsOn}
             type="button"
             className="link danger"
             onClick={async () => {
@@ -106,14 +101,10 @@ export function PairedBrowsers() {
           </button>
         )}
       </header>
-      {error && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
+      {refused()}
       <ul className="rows panel">
         {paired.map((s) => (
-          <li key={s.id} className="row">
+          <li key={s.id} ref={handsOn} className="row">
             <span className="row-main">
               <span className="row-name">
                 {browserName(s) ?? 'No display'}
@@ -137,16 +128,22 @@ export function PairedBrowsers() {
                     s.mine
                       ? 'This browser is signed out, and has to be paired again before it can be used.'
                       : 'It is signed out at once, and pages open on it stop working. It has to be paired again before it can be used.',
+                    // What Forget, which asks nearly the same of a display, takes away as well
+                    s.displays.length > 1
+                      ? 'Its displays stay in the list, under their names, until you forget them.'
+                      : s.displays.length === 1 && 'Its display stays in the list, under its name, until you forget it.',
                     goesAlong(s.along, me),
                   ]
                   const name = browserName(s)
                   const title = s.mine ? 'End this browser’s pairing?' : name ? `End “${name}”?` : 'End this paired browser?'
-                  if (await ask({ title, said: said.filter(Boolean).join(' '), act: 'End', danger: true })) void act(end({ session: s.id as Id<'sessions'> }))
+                  if (await ask({ title, said: said.filter(Boolean).join(' '), act: 'End', danger: true }))
+                    void act(end({ session: s.id as Id<'sessions'> }), s.id)
                 }}
               >
                 End
               </button>
             </span>
+            {refused(s.id)}
           </li>
         ))}
       </ul>
@@ -183,7 +180,7 @@ function revoking(m: Revocable): string {
 }
 
 /** The Revoke button of a machine on the Machines page. It says, before the person confirms, how many paired browsers and machines go with the machine. */
-export function RevokeMachine({ m, act }: { m: Revocable; act: (p: Promise<unknown>) => Promise<void> }) {
+export function RevokeMachine({ m, act }: { m: Revocable; act: Act }) {
   const revoke = useMutation(api.machines.revoke)
   const [ask, asking] = useAsk()
   return (

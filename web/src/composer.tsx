@@ -15,8 +15,8 @@ import { useConvex } from 'convex/react'
 import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { type Picked, Thumb, type useAttach } from './attach'
 import type { Choices } from './composer-choices'
-import { appsOffSaid, folderShort, PASTE_AS_FILE, screenChoices, startBlocked, startsInstead } from './composer-data'
-import { AsksMenu, askGlyph, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, PlusMenu, ShowMenu } from './composer-menus'
+import { folderShort, PASTE_AS_FILE, screenChoices, startBlocked, startsInstead } from './composer-data'
+import { AsksMenu, askGlyph, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, NoAppSaid, PlusMenu, ShowMenu } from './composer-menus'
 import { Glyph } from './glyphs'
 import { displayKey, type Id, navigate, refusal, useBackendTakes, whenLetGo } from './lib'
 import { usePhone } from './pop'
@@ -284,9 +284,9 @@ export function Composer({
   else if (noApp && !c.app)
     note = {
       tone: 'wait',
-      text: appsOffSaid(c.machine) ?? (
+      text: (
         <>
-          No agent app is connected yet. Install one and run <code>it setup</code>, or add a machine that has one. What you wrote stays here.
+          <NoAppSaid machine={c.machine} /> What you wrote stays here.
         </>
       ),
       act: { label: 'Open Machines', run: () => navigate('/machines') },

@@ -7059,7 +7059,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const displayAtTheLast = await displayOf(page)
   const toldOfItAtTheLast = toldItIsOver(displayAtTheLast)
   await page.goto(`${APP}/settings`)
-  await page.getByRole('button', { name: 'Erase…' }).click()
+  await page.getByRole('button', { name: 'Erase', exact: true }).click()
   await page.getByLabel('Type erase everything to confirm').fill('erase everything')
   // Every browser that was paired learns that it is not: each tab that is open asks, and names
   // the session it held; the one that is closed does when it is opened again; and the run asks
