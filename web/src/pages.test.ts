@@ -2110,9 +2110,9 @@ describe('the page’s More, at the end of its bar', () => {
     await act(async () => more()!.click())
     await choose('Delete')
     // Asked first, in the words its card asks it in, and left as it is where the answer is no
-    const box = () => host.querySelector('.modal-panel.asking')
+    const box = () => document.querySelector('.modal-panel.asking')
     expect(box()!.textContent).toContain(`Delete “${PAGE.title}”?`)
-    await act(async () => buttons('Cancel')[0]!.click())
+    await act(async () => [...box()!.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click())
     expect(changed).toHaveLength(1)
     expect(location.pathname).toBe('/p/plan')
     await act(async () => more()!.click())

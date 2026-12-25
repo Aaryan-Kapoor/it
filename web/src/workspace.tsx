@@ -6,8 +6,8 @@
 // the agent from the site, never from the page.
 import './workspace.css'
 
-import { NOUN, TAKES } from '@it/protocol'
-import { useMutation, useQuery } from 'convex/react'
+import { NOUN, TAKES, type WorkspaceStatus } from '@it/protocol'
+import { useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AppMark, appName } from './appmark'
 import { changeDraft, draftOf, FilesSent } from './attach'
@@ -15,7 +15,7 @@ import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
-import { ago, api, displayKey, heardBy, type Id, navigate, refusal, Titled, useBackendTakes, useTitle } from './lib'
+import { ago, api, displayKey, heardBy, type Id, navigate, refusal, serverNow, Titled, useBackendTakes, useTitle } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { useMenu } from './menu'
@@ -35,9 +35,13 @@ import {
   NotReached,
   RefusedClick,
   RefusedLately,
+  SAID_FOR_MS,
   SENDING_SAID_MS,
+  sayDeleted,
+  TUCK_MS,
   type Turn,
   useUnreachable,
+  wasShown,
   wholeSaid,
 } from './pages'
 import { usePhone } from './pop'
@@ -61,7 +65,7 @@ import {
   useWorkspace,
 } from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
-import { I, type MenuProps, MoreButton, Seat, STOP_KEY, seatClock, Title, TypeBox, timeOf, toldInOrder, useNewest, Who } from './workspace-seat'
+import { I, type MenuProps, MoreButton, Seat, type SeatWords, STOP_KEY, seatClock, Title, TypeBox, timeOf, toldInOrder, useNewest, Who } from './workspace-seat'
 import {
   allowedFor,
   clockOf,
@@ -188,6 +192,21 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     changeDraft(was, () => ({ text: '', files: [], failed: null }))
     setSeatOpen(true)
   }, [pageId, user, wkey, allowed.type])
+  // The page it shows, deleted while it is here, is said to have been, as one at its own address is,
+  // with what was typed in it to copy. One that another conversation has taken is still there, and
+  // nothing is said of it
+  const convex = useConvex()
+  const facing = useRef<string | null>(null)
+  useEffect(() => {
+    if (page) wasShown.set(page.slug, { id: page.id, title: page.title, user })
+  }, [page, user])
+  useEffect(() => {
+    const was = facing.current
+    if (w) facing.current = slug ?? null
+    if (!w || slug || !was) return
+    convex.query(api.artifacts.get, { slug: was }).catch((err) => refusal(err).code === 'not_found' && sayDeleted(was))
+  }, [w, slug, convex])
+  const words = useWords(wkey, w?.said ?? null, seatOpen || phase !== 'page', w?.call != null, now)
   /** What the page's own script last failed with, and which version of the page that was. */
   const [fault, setFault] = useState<{ of: string; message: string; agentTold: boolean } | null>(null)
 
@@ -355,7 +374,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
 
   // Until It has said what the workspace is, the bar is there with the way back and the name its card
   // has, as over a page: the window is never left empty meanwhile. The box under the bar is the same
-  // one the workspace is then drawn in, which the seat is laid in (seat.ts)
+  // one the workspace is then drawn in, which the seat is laid in (seat.ts): it is kept by its key,
+  // whatever else comes to stand under the bar
   if (!w || !statusNow || phase === null)
     return (
       <main className="page-view" role="status" aria-busy="true">
@@ -365,7 +385,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
             <h1 className="page-title page-nav-title">{listed?.find((x) => x.key === wkey)?.title}</h1>
           </div>
         </header>
-        <div className="ws" ref={root}>
+        <div key="ws" className="ws" ref={root}>
           {unreachable && <NotReached />}
         </div>
       </main>
@@ -497,10 +517,21 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     </header>
   )
 
+  const placeholder = typeSaid(w, statusNow, failed)
   return (
     <main className="page-view">
       {bar}
-      <div className="ws" ref={root} data-phase={phase}>
+      {w.archivedAt !== null && (
+        <p className="notice" role="status">
+          <span>This {NOUN.one} is archived.</span>
+          {allowed.archive && (
+            <button type="button" onClick={menu.onUnarchive}>
+              Bring back
+            </button>
+          )}
+        </p>
+      )}
+      <div key="ws" className="ws" ref={root} data-phase={phase} data-away={unreachable || undefined}>
         {w.face && phase !== 'forming' && (
           <div className="ws-face" ref={faceBox}>
             {page ? (
@@ -541,6 +572,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
               startSending={startSending}
               filesNote={remedies.filesNote}
               failed={failed}
+              placeholder={placeholder}
               seenCall={seen.kept}
               onPutAway={seen.putAway}
               focusDock={focusDock}
@@ -569,6 +601,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
               setMenuOpen(false)
             }}
             onSend={onSend}
+            placeholder={placeholder}
+            words={words}
             onStop={stop}
             stopAsked={controls.stopping || w.stopping}
             onRetry={onRetry}
@@ -614,6 +648,45 @@ export function useStopSending(asked: boolean, stopping: boolean): boolean {
   return useLate(asked) && !stopping
 }
 
+/**
+ * The agent's newest words for the seat at rest on a phone, which has no line for them: out beside
+ * its button as they come, as a line said above a page comes out of the bubble in its bar, and in
+ * again after a while, or at once as the person turns to the page or the agent calls for them, with
+ * a dot on the button until they are read. Words that were `inView`, in the open seat or in the
+ * conversation before the page, are read, and stay so in this tab.
+ */
+export function useWords(of: string, said: Workspace['said'], inView: boolean, calling: boolean, now: number): SeatWords {
+  const at = said?.at ?? 0
+  const readKey = `it.said.${of}`
+  const [read, setRead] = useState(() => Number(sessionStorage.getItem(readKey) ?? 0))
+  const [tucked, setTucked] = useState(0)
+  const putAway = useCallback(() => {
+    sessionStorage.setItem(readKey, String(at))
+    setRead(at)
+  }, [readKey, at])
+  useEffect(() => {
+    if (inView && at > read) putAway()
+  }, [inView, at, read, putAway])
+  const fresh = said !== null && !inView && at > read && now - at < SAID_FOR_MS
+  const out = fresh && !calling && at !== tucked
+  useEffect(() => {
+    if (fresh && calling) setTucked(at)
+  }, [fresh, calling, at])
+  useEffect(() => {
+    if (!out) return
+    const tuck = () => setTucked(at)
+    // The page's frame takes the focus as the person presses or types in the page
+    const turned = () => document.activeElement?.tagName === 'IFRAME' && tuck()
+    window.addEventListener('blur', turned)
+    const later = setTimeout(tuck, TUCK_MS)
+    return () => {
+      window.removeEventListener('blur', turned)
+      clearTimeout(later)
+    }
+  }, [out, at])
+  return { out: out ? said.text : null, waiting: fresh && !out, putAway }
+}
+
 /** What of the seat's box is looked at for whether it moved by itself: its height, and the edges it is laid from. */
 const seatEdges = (r: DOMRect): string => `${r.right} ${r.bottom} ${r.height}`
 
@@ -641,6 +714,7 @@ interface FormingProps {
   startSending: boolean
   filesNote: string | null
   failed: FailureWords | null
+  placeholder: string
   seenCall: Call | null
   onPutAway: () => void
   focusDock: number
@@ -663,6 +737,18 @@ function againBy(failed: FailureWords | null, files: boolean): Remedy {
   if (!first || first === 'retry') return files ? 'edit' : 'retry'
   return first === 'machines' ? 'edit' : first
 }
+
+/** What a box to type to the agent in says while it is empty: what typing there does, as the agent stands. */
+export function typeSaid(w: Workspace, status: WorkspaceStatus, failed: FailureWords | null): string {
+  const app = appName(w.harness)
+  if (waitsForYou(w, status)) return 'Or answer in your own words…'
+  // Starting it again as it was, or opening a new start with what is typed, where as it was it would fail again
+  if (typingStartsAgain(w, status))
+    return againBy(failed, false) === 'retry' ? `Say something, and It starts ${app} again with it…` : `Say something to start ${app} again with…`
+  return atWork(status) ? `Tell ${app} something while it works…` : `Tell ${app} something…`
+}
+/** Whether the agent is at work, or on its way to it. */
+const atWork = (status: WorkspaceStatus): boolean => status === 'working' || status === 'starting' || status === 'waiting'
 
 /** The conversation before the agent has a page, over the field the page will be made of. */
 function Forming(p: FormingProps) {
@@ -703,7 +789,7 @@ function Forming(p: FormingProps) {
 
   const firstSaid = p.conversation.find((m) => m.first)
   const lastWords = p.conversation.findLast((m) => m.who === 'agent')
-  const working = !held && (status === 'working' || status === 'starting' || status === 'waiting')
+  const working = !held && atWork(status)
   // The lines before the one it is on now: the one it is on is said large, and once only, while it
   // works. Once it is not at work, the last of them is done with, and is one of the lines before
   const current = working ? w.doing : null
@@ -726,17 +812,7 @@ function Forming(p: FormingProps) {
           return s === null ? null : now - s
         })()
   const startsAgain = typingStartsAgain(w, status)
-  // Starting it again as it was, or opening a new start with what is typed, where as it was it would fail again
   const again = startsAgain ? againBy(p.failed, false) : null
-  const placeholder = waits
-    ? 'Or answer in your own words…'
-    : again === 'retry'
-      ? `Say something, and It starts ${app} again with it…`
-      : again
-        ? `Say something to start ${app} again with…`
-        : working
-          ? `Tell ${app} something while it works…`
-          : `Tell ${app} something…`
 
   return (
     <>
@@ -827,7 +903,7 @@ function Forming(p: FormingProps) {
             app={app}
             draftKey={w.key}
             onSend={p.onSend}
-            placeholder={placeholder}
+            placeholder={p.placeholder}
             className="ws-dock-in"
             focusKey={p.focusDock}
             startsAgain={startsAgain}
@@ -927,7 +1003,7 @@ export function OpensOn({ w }: { w: Workspace }) {
               {I.screen()}
               <span>
                 {d.name}
-                {d.lockedTo ? <small> · locked</small> : d.awakeUntil === null || d.awakeUntil < Date.now() ? <small> · asleep</small> : null}
+                {d.lockedTo ? <small> · locked</small> : d.awakeUntil === null || d.awakeUntil < serverNow() ? <small> · asleep</small> : null}
               </span>
               <span className="ws-mi-k">{chosen?.id === d.id ? I.check() : null}</span>
             </button>

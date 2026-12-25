@@ -60,7 +60,9 @@ const PAGES = `http://${location.hostname}:${Number(location.port || 80) + 1}`
 const CALL = { id: 'call1', sentence: 'May I delete the 312 files?', at: Date.now() - 60_000, framed: true }
 let root: Root
 let host: HTMLElement
-const turn = () => new Promise<void>((r) => setTimeout(r, 1))
+/** By the clock there really is, which a test that moves its own on does not stop. */
+const realTimeout = setTimeout
+const turn = () => new Promise<void>((r) => realTimeout(r, 1))
 async function arrived(what: () => boolean): Promise<void> {
   for (let turns = 0; !what(); turns++) {
     if (turns > 500) throw new Error('what the test waited for did not arrive')
@@ -269,7 +271,67 @@ describe('the frame of a call', () => {
     await act(turn)
     await act(turn)
     expect(host.querySelector('iframe')).toBeNull()
-    expect(host.querySelector('.call-failed')).toBeNull()
+    expect(host.querySelector('.mount-note[role="alert"]')).toBeNull()
+  })
+
+  test('one that does not come says so as a page does: that it is opening, where it comes from, why it did not come, and it is tried again', async () => {
+    const { didNotLoad, notReached, READY_MS, SLOW_MS } = await import('./mount')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const passed = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+    const said = () => host.querySelector('.mount-note')?.textContent ?? null
+    try {
+      const { CallFrame } = await import('./call')
+      host = document.body.appendChild(document.createElement('div'))
+      root = createRoot(host)
+      await act(async () => root.render(createElement(CallFrame, { call: CALL, title: CALL.sentence } as never)))
+      await passed(100)
+      // Nothing is said of one that comes in the time one usually takes
+      expect([frame() !== null, said()]).toEqual([true, null])
+      await passed(600)
+      expect(said()).toBe('Opening…')
+      await passed(SLOW_MS)
+      expect(said()).toBe(`Opening…${notReached()}`)
+      await passed(READY_MS)
+      expect([frame(), host.querySelector('.mount-why')?.textContent]).toEqual([null, didNotLoad()])
+      // The head of its card says the sentence, and it is not said twice
+      expect(host.querySelector('.call-asks')).toBeNull()
+      const showings = () => asked.filter((a) => a.fn === 'attention:show').length
+      expect(showings()).toBe(1)
+      await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Try again now')!.click())
+      await passed(1)
+      expect([showings(), said()]).toEqual([2, 'Opening…'])
+      await greeted()
+      expect([said(), box().dataset.shown]).toEqual([null, 'true'])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('given its height by the place it is shown in, says the call’s sentence there until its small page has come', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      const { CallFrame } = await import('./call')
+      host = document.body.appendChild(document.createElement('div'))
+      root = createRoot(host)
+      const words: number[] = []
+      // A stand-in browser lays nothing out: what is said is as tall as this
+      vi.spyOn(HTMLElement.prototype, 'offsetHeight', 'get').mockReturnValue(124)
+      await act(async () =>
+        root.render(createElement(CallFrame, { call: CALL, title: CALL.sentence, room: 40, onWord: (h: number) => void words.push(h) } as never)),
+      )
+      await act(async () => void (await vi.advanceTimersByTimeAsync(700)))
+      expect(host.querySelector('.call-asks')?.textContent).toBe(CALL.sentence)
+      expect(words).toEqual([124])
+      const { port } = await greeted()
+      expect(host.querySelector('.call-asks')).toBeNull()
+      // The place goes back to the small page's own height once it has said it
+      expect(words).toEqual([124])
+      await send(port, { type: 'it:height', height: 71 })
+      expect(words.at(-1)).toBe(0)
+    } finally {
+      vi.restoreAllMocks()
+      vi.useRealTimers()
+    }
   })
 
   test('shows the small page afresh, with a new showing, when the small page says its showing is over', async () => {

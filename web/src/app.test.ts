@@ -1454,6 +1454,112 @@ describe('the owner, where It has workspaces', () => {
     expect([location.pathname, history.length]).toEqual(['/p/notes-draft', steps])
   })
 
+  describe('a workspace that is open', () => {
+    const KEY = 'wboardaaaaaaaaaaaaa'
+    const open = (over: Record<string, unknown> = {}) => ({
+      ...workspace(KEY, 'A scoreboard', { face: { slug: 'board', title: 'The board', version: 1 }, ...over }),
+      mode: null,
+      waitsOn: null,
+      milestones: { asked: 1, claimed: 1, began: 1, bound: 1, heard: 1, ended: null },
+      bound: true,
+      conversation: null,
+      machineSeenAt: Date.now(),
+      machineGone: false,
+      messages: [],
+      turn: null,
+      run: null,
+      startedOn: null,
+      stoppedAt: null,
+    })
+    const FACE = { ...PAGES[0]!, id: 'page-9', slug: 'board', title: 'The board', workspace: KEY, face: true }
+    const again = async () => {
+      const react = await import('react')
+      const { App } = await import('./app')
+      await act(async () => {
+        root.render(react.createElement(App))
+        await tick()
+      })
+    }
+    beforeEach(() => {
+      cookie = CODES.ownercode00000000001!
+      watched['workspaces:list'] = [workspace(KEY, 'A scoreboard', { face: { slug: 'board', title: 'The board', version: 1 } })]
+      watched['artifacts:list'] = [...PAGES, FACE]
+      watched['artifacts:get'] = FACE
+      watched['workspaces:get'] = open()
+    })
+
+    test('is told of a chat that cannot hear its own page, as that page is, and of no other’s', async () => {
+      const takes = ['workspaces.start', 'artifacts.notLoaded']
+      answers['displays:register'] = () => ({ ...DISPLAY, takes })
+      answers['displays:heartbeat'] = () => ({ now: Date.now(), takes })
+      const deaf = (slug: string) => [{ harness: 'claude-code', slugs: [slug], title: 'Kitchen plan', seenAt: Date.now() }]
+      const notice = () => host.querySelector('[data-reload]')?.textContent ?? null
+      watched['artifacts:notLoaded'] = deaf('kitchen')
+      await start(`/w/${KEY}`)
+      expect(host.querySelector('.ws')).not.toBeNull()
+      expect(notice()).toBeNull()
+      watched['artifacts:notLoaded'] = deaf('board')
+      await again()
+      expect(notice()).toContain('can’t hear this page yet')
+      // One with no page yet has none for a chat to hear
+      watched['artifacts:list'] = PAGES
+      await again()
+      expect(notice()).toBeNull()
+    })
+
+    test('says that it is archived for as long as it is, with the way to bring it back', async () => {
+      await start(`/w/${KEY}`)
+      const said = () => host.querySelector('.page-view > .notice')
+      expect(said()).toBeNull()
+      watched['workspaces:get'] = open({ archivedAt: Date.now() })
+      await again()
+      expect(said()!.querySelector('span')!.textContent).toBe('This page is archived.')
+      asked.length = 0
+      await act(async () => {
+        said()!.querySelector('button')!.click()
+        await tick()
+      })
+      expect(asked.filter((a) => a.what === 'workspaces:unarchive').map((a) => a.args.key)).toEqual([KEY])
+    })
+
+    test('is drawn in the one box from before It has said what it is, which its seat is laid in, whatever comes to stand over it', async () => {
+      watched['workspaces:get'] = undefined
+      await start(`/w/${KEY}`)
+      const box = host.querySelector('.ws')
+      expect(box).not.toBeNull()
+      watched['workspaces:get'] = open()
+      await again()
+      expect(host.querySelector('.ws')).toBe(box)
+      watched['workspaces:get'] = open({ archivedAt: Date.now() })
+      await again()
+      expect(host.querySelector('.ws')).toBe(box)
+    })
+
+    const toast = () => host.querySelector('.toast-text')?.textContent ?? null
+    test('says nothing where the page it showed is another conversation’s now, and still there', async () => {
+      await start(`/w/${KEY}`)
+      watched['workspaces:get'] = open({ face: null })
+      answers['artifacts:get'] = () => FACE
+      await again()
+      await settle()
+      expect(asked.filter((a) => a.what === 'artifacts:get').map((a) => a.args)).toEqual([{ slug: 'board' }])
+      expect(toast()).toBeNull()
+    })
+
+    test('says that the page it shows was deleted, and stays where it is', async () => {
+      await start(`/w/${KEY}`)
+      const { ConvexError } = await import('convex/values')
+      answers['artifacts:get'] = () => {
+        throw new ConvexError({ code: 'not_found', message: 'There is no page board.' })
+      }
+      watched['workspaces:get'] = open({ face: null })
+      await again()
+      await settle()
+      expect(toast()).toBe('“The board” was deleted.')
+      expect(location.pathname).toBe(`/w/${KEY}`)
+    })
+  })
+
   describe('the page a workspace shows', () => {
     const LIST = [
       { ...PAGES[1]!, slug: 'notes', title: 'Release notes', workspace: 'wotheraaaaaaaaaaaaa', face: true },
@@ -1670,7 +1776,7 @@ describe('the owner, where It has workspaces', () => {
     cookie = CODES.ownercode00000000001!
     await start('/')
     const { navigate } = await import('./lib')
-    const open = () => host.querySelectorAll('.finder-overlay, .modal-overlay').length
+    const open = () => document.querySelectorAll('.finder-overlay, .modal-overlay').length
     for (const opens of [
       finderKeys,
       () => press('Take the tour'),

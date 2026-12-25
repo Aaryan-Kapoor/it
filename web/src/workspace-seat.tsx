@@ -8,11 +8,11 @@ import { LIMITS, TAKES } from '@it/protocol'
 import { useAction, useMutation, useQuery } from 'convex/react'
 import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
-import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, giveBack, type Picked, tooLongSaid, useAttach, useDraft } from './attach'
+import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, giveBack, type Picked, tooLongSaid, useAttach, useDraft, useDropped } from './attach'
 import { type Call, CallCard, SeenCall } from './call'
 import { FIND_PAGE } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
-import { ageSaid, api, displayKey, FIND_KEY, type Id, NOT_YET_REVOKED, refusal, useBackendTakes } from './lib'
+import { ageSaid, api, displayKey, FIND_KEY, type Id, NOT_YET_REVOKED, refusal, serverNow, useBackendTakes } from './lib'
 import { useMenu } from './menu'
 import { copyAndSay, orWaits, say } from './notifications'
 import { SheetHandle } from './pop'
@@ -189,6 +189,13 @@ export function Line({ text, className }: { text: string; className?: string }) 
   )
 }
 
+/** The agent's newest words, as the seat at rest on a phone shows them (`useWords`): those that are out beside its button, whether some wait behind the dot on it, and what puts them away as read. */
+export interface SeatWords {
+  out: string | null
+  waiting: boolean
+  putAway: () => void
+}
+
 /** What the seat is given. */
 export interface SeatProps {
   w: Workspace
@@ -204,6 +211,9 @@ export interface SeatProps {
   open: boolean
   onOpen: (open: boolean) => void
   onSend: (text: string, files: File[]) => Promise<boolean>
+  /** What its box says while it is empty. */
+  placeholder: string
+  words: SeatWords
   onStop: () => void
   /** Whether a stop asked here is on its way to It, which has not answered, or is still being carried out: it is not asked again meanwhile. */
   stopAsked: boolean
@@ -260,7 +270,6 @@ function shielded(settling: boolean) {
     onKeyUpCapture: swallowKey,
     onBeforeInputCapture: swallowKey,
     onPasteCapture: swallowKey,
-    onDropCapture: swallow,
   }
 }
 /** The site's own cover over a settling seat, which takes every press where the seat is drawn, so that none reaches the seat or passes to the page. */
@@ -292,9 +301,26 @@ export function Seat(p: SeatProps) {
   return <SeatCapsule {...p} app={app} opener={opener} />
 }
 
+/**
+ * The sentence of a call that is kept in sight in the closed seat until it is put away: from when
+ * this view has it, which is a moment before It says that the call is over, so that it is read in
+ * one place and does not move as it ends.
+ */
+const keptCall = (p: SeatProps): Call | null => (p.seenCall && (!p.w.call || p.w.call.id === p.seenCall.id) ? p.seenCall : null)
+
+/** Whether the workspace's box holds something that was not sent, which the closed seat says as the pill does. */
+function useUnsent(p: SeatProps): boolean {
+  const [draft] = useDraft(p.w.key)
+  return p.allowed.type && (draft.text.trim() !== '' || draft.files.length > 0 || draft.failed !== null)
+}
+
 function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonElement | null> }) {
   const { line } = p
   const kind = line.kind
+  const kept = keptCall(p)
+  const unsent = useUnsent(p)
+  // A call's sentence is said once: in the head over its small page where it has one, where it is kept once it is seen, and here where it is neither
+  const says = p.w.call && (p.w.call.framed || kept) ? 'Needs you' : line.text
   return (
     <section
       ref={p.box}
@@ -304,11 +330,12 @@ function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonE
     >
       <Shield on={p.settling} />
       {p.w.call?.framed && <CallCard call={p.w.call} shows={p.allowed.answer} most={360} className="ws-cap-call" />}
+      {kept && <SeenCall call={kept} onPutAway={p.onPutAway} className="ws-cap-call" />}
       <div className="ws-cap">
         <Who w={p.w} tone={p.tone} />
-        <span className="ws-cap-line" role="status" aria-live="polite">
-          {/* A call's sentence is said once: in the head over its small page where it has one, and here where it has none */}
-          <Line text={p.w.call?.framed ? 'Needs you' : line.text} className="ws-cap-main" />
+        {/* What is cut short here is whole in its title, as in the bar */}
+        <span className="ws-cap-line" role="status" aria-live="polite" title={[says, line.after].filter(Boolean).join(' · ')}>
+          <Line text={says} className="ws-cap-main" />
           {line.after && <small> · {line.after}</small>}
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}
@@ -322,12 +349,13 @@ function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonE
             Try again
           </button>
         )}
+        {unsent && <small className="ws-cap-draft">Draft</small>}
         <button
           ref={p.opener}
           type="button"
           className="ws-b"
           title="Open"
-          aria-label="Open the conversation"
+          aria-label={`Open the conversation${unsent ? ', a draft is kept' : ''}`}
           aria-expanded={false}
           onClick={() => p.onOpen(true)}
         >
@@ -422,7 +450,8 @@ function useTypingInPage(): boolean {
  * it is tapped, where Stop is. It shows the agent's app with the dot of its state, and a ring that
  * turns while it works. A call is
  * never only a colour on it: one with a small page is shown whole beside it, to be answered there,
- * and one that is its sentence says it beside it. It rests in the bottom right corner until it is
+ * and one that is its sentence says it beside it, as what the agent says next is said for a while,
+ * and then is a dot on the button until it is read. It rests in the bottom right corner until it is
  * moved to another by a finger, which this browser keeps; while the person types in the page with
  * the keyboard up it steps aside, unless a call is to be answered.
  */
@@ -439,6 +468,8 @@ function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
   // A call that is its sentence alone says it beside the button, and so does one that ended as
   // the view was opened, until it is put away
   const sentence = w.call && !w.call.framed ? w.call.sentence : (p.seenCall?.sentence ?? null)
+  const words = framed || sentence ? null : p.words.out
+  const unsent = useUnsent(p)
   const aside = typing && !framed
   const said = [line.text, line.after].filter(Boolean).join(' · ')
   const describedBy = `ws-rest-said-${w.key}`
@@ -460,14 +491,14 @@ function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
       </span>
       {!aside && (
         <div className="ws-rest">
-          {sentence && (
-            <span className="ws-rest-said">
+          {(sentence || words) && (
+            <span className="ws-rest-said" data-calls={sentence ? '' : undefined}>
               <button type="button" className="ws-rest-sentence" dir="auto" onClick={() => p.onOpen(true)}>
-                <i className="call-dot" aria-hidden="true" />
-                <span>{sentence}</span>
+                {sentence && <i className="call-dot" aria-hidden="true" />}
+                <span>{sentence ?? words}</span>
               </button>
-              {!w.call && (
-                <button type="button" className="ws-rest-away" aria-label="Put this away" onClick={p.onPutAway}>
+              {(words || !w.call) && (
+                <button type="button" className="ws-rest-away" aria-label="Put this away" onClick={words ? p.words.putAway : p.onPutAway}>
                   {I.x(11)}
                 </button>
               )}
@@ -478,7 +509,8 @@ function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
             type="button"
             className="ws-rest-b"
             data-s={state ?? undefined}
-            aria-label={`Open the conversation with ${p.app}`}
+            data-waiting={p.words.waiting || undefined}
+            aria-label={`Open the conversation with ${p.app}${p.words.waiting ? ', a new line waits' : ''}${unsent ? ', a draft is kept' : ''}`}
             aria-describedby={describedBy}
             aria-expanded={false}
             onPointerDown={(e) => {
@@ -521,6 +553,7 @@ function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
             }}
           >
             <Who w={w} tone={p.tone} size={22} />
+            {unsent && <span className="ws-rest-draft">{I.pencil(11)}</span>}
           </button>
         </div>
       )}
@@ -530,15 +563,25 @@ function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
 
 function SeatPlaced(p: SeatProps & { app: string; opener: RefObject<HTMLButtonElement | null> }) {
   const last = [...p.conversation].reverse().find((m) => m.who === 'agent')
+  // The page gave it only so much room: a sentence that is kept stands in its head, as it did while the call was open.
+  // The agent's last words are whole under the head, which then says how it stands and not the same words cut short
+  const kept = keptCall(p)
+  const says = kept ? kept.sentence : p.line.text === last?.text ? finishedSaid(p.app) : p.line.text
   return (
     <section ref={p.box} className="ws-seat ws-seat--placed" style={p.placement.style} aria-label={`${p.app}, in this workspace`} {...shielded(p.settling)}>
       <Shield on={p.settling} />
       <div className="ws-dockbox">
         <div className="ws-dockbox-top">
           <Who w={p.w} tone={p.tone} size={14} />
-          <b role="status">
-            <Line text={p.line.text} />
+          {kept && <i className="call-dot" aria-hidden="true" />}
+          <b role="status" title={says}>
+            <Line text={says} />
           </b>
+          {kept && (
+            <button type="button" className="ws-b ws-b--sm" title="Put this away" aria-label="Put this away" onClick={p.onPutAway}>
+              {I.x()}
+            </button>
+          )}
           {p.clock && <span className="ws-clock">{p.clock}</span>}
           {p.working && p.allowed.stop && (
             <button
@@ -561,7 +604,9 @@ function SeatPlaced(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
             {last.text}
           </p>
         )}
-        {p.allowed.type && <TypeBox app={p.app} draftKey={p.w.key} onSend={p.onSend} compact startsAgain={p.line.kind === 'failed'} />}
+        {p.allowed.type && (
+          <TypeBox app={p.app} draftKey={p.w.key} onSend={p.onSend} placeholder={p.placeholder} compact startsAgain={p.line.kind === 'failed'} />
+        )}
       </div>
     </section>
   )
@@ -610,7 +655,7 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
         </div>
         {p.allowed.type ? (
           <div className="ws-p-foot">
-            <TypeBox app={p.app} draftKey={w.key} onSend={p.onSend} autoFocus startsAgain={line.kind === 'failed'} />
+            <TypeBox app={p.app} draftKey={w.key} onSend={p.onSend} placeholder={p.placeholder} autoFocus startsAgain={line.kind === 'failed'} />
             <div className="ws-p-hint">
               <span>
                 <span className="kbd">⏎</span> send
@@ -628,6 +673,9 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
     </section>
   )
 }
+
+/** What is said of an agent whose turn is over, where its last words are in view already. */
+const finishedSaid = (app: string): string => `${app} has finished its turn`
 
 /** The open seat's strip that says how the agent stands now. */
 function StateStrip(p: SeatProps & { app: string }) {
@@ -691,7 +739,7 @@ function StateStrip(p: SeatProps & { app: string }) {
   return (
     <div className="ws-p-state">
       <span className="ws-sdot" data-s={p.tone} />
-      <span className="ws-p-state-t">{line.kind === 'stopped' ? 'Stopped' : `${p.app} has finished its turn`}</span>
+      <span className="ws-p-state-t">{line.kind === 'stopped' ? 'Stopped' : finishedSaid(p.app)}</span>
       {p.w.said && <span className="ws-clock">{ageSaid(p.w.said.at, p.now)}</span>}
     </div>
   )
@@ -841,10 +889,10 @@ export function timeOf(at: number, now = Date.now()): string {
 /**
  * A box to type to the agent in: one line that grows, sent with Enter, a new line with Shift and
  * Enter. Where the backend takes files with what is typed, files and pictures go with it too:
- * dropped onto the box, pasted, or chosen, shown above the line until they are sent. What is in
+ * dropped anywhere beside the page, pasted, or chosen, shown above the line until they are sent. What is in
  * it is the workspace's draft (`useDraft`), which every box of the workspace shares, so that it
  * outlives the box. Compact, as the placed seat draws it, the files are said in a word beside the
- * line, so that the box never grows past the room the page gave the seat.
+ * line, and that some were left out, so that the box never grows past the room the page gave the seat.
  */
 export function TypeBox({
   app,
@@ -886,6 +934,7 @@ export function TypeBox({
   const [ahead, setAhead] = useState(0)
   const [refused, setRefused] = useState<string | null>(null)
   const att = useAttach(setRefused, [draft.files, (fn) => change((d) => ({ ...d, files: fn(d.files) }))])
+  const dropping = useDropped(takesFiles, att.add)
   const box = useRef<HTMLTextAreaElement>(null)
   useEffect(() => {
     const b = box.current
@@ -937,17 +986,21 @@ export function TypeBox({
     toWords()
     await sendThese(words, files)
   }
+  /** Puts pasted text that became a file back into the words, where the typing goes on. */
+  const edit = async (p: Picked) => {
+    await att.edit(p, (put) => change((d) => ({ ...d, text: put(d.text) })))
+    box.current?.focus()
+  }
   const failed = draft.failed
   return (
     <form
-      className={`${className ?? `ws-p-box${compact ? ' ws-p-box--compact' : ''}`}${att.dropping ? ' is-drop' : ''}`}
+      className={`${className ?? `ws-p-box${compact ? ' ws-p-box--compact' : ''}`}${dropping ? ' is-drop' : ''}`}
       onSubmit={(e) => {
         e.preventDefault()
         void send()
       }}
-      {...(takesFiles ? att.dropProps : {})}
     >
-      {takesFiles && <DropHint shown={att.dropping} text={`Drop to send with what you tell ${app}`} />}
+      {takesFiles && <DropHint shown={dropping} text={`Drop to send with what you tell ${app}`} />}
       {failed && !compact && (
         <div className="ws-box-failed" role="alert">
           <span>Not sent: “{failed.text.trim() || `${failed.files.length} ${failed.files.length === 1 ? 'file' : 'files'}`}”</span>
@@ -986,6 +1039,7 @@ export function TypeBox({
                 att.remove(id)
                 toWords()
               }}
+              onEdit={edit}
               compact
             />
           )}
@@ -1020,12 +1074,20 @@ export function TypeBox({
           }
         }}
       />
-      {compact && (att.files.length > 0 || failed || tooLong) && (
+      {compact && (att.files.length > 0 || failed || tooLong || refused) && (
         <span
           className={`ws-box-count${failed || tooLong ? ' is-failed' : ''}`}
-          title={tooLong ? tooLongSaid(text.length) : failed ? 'Something was not sent. Open the conversation to send it again.' : undefined}
+          title={tooLong ? tooLongSaid(text.length) : failed ? 'Something was not sent. Open the conversation to send it again.' : (refused ?? undefined)}
         >
-          {tooLong ? 'Too long' : failed ? 'Not sent' : `${att.files.length} ${att.files.length === 1 ? 'file' : 'files'}`}
+          {tooLong
+            ? 'Too long'
+            : failed
+              ? 'Not sent'
+              : refused
+                ? att.files.length
+                  ? 'Not all added'
+                  : 'Not added'
+                : `${att.files.length} ${att.files.length === 1 ? 'file' : 'files'}`}
         </span>
       )}
       {children}
@@ -1286,7 +1348,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                 {screens === undefined && <p className="ws-term-note">Looking for your screens…</p>}
                 {screens !== undefined && others.length === 0 && <p className="ws-term-note">You have no other screen. Add one under Displays.</p>}
                 {others.map((d) => {
-                  const awake = d.awakeUntil !== null && d.awakeUntil > Date.now()
+                  const awake = d.awakeUntil !== null && d.awakeUntil > serverNow()
                   const shows = d.shows ?? d.asked
                   const here = shows?.slug === m.w.face?.slug
                   return (

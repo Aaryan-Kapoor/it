@@ -34,6 +34,7 @@ import { flushSync } from 'react-dom'
 import { actedIn, attendance, frameSays } from './attended'
 import { askTwice } from './backend'
 import { ageSaid, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow } from './lib'
+import { didNotLoad, NotShown, Opening, READY_MS, SLOW_MS, useTriedAgain } from './mount'
 import { say } from './notifications'
 import { thisSession } from './outbox'
 import { ON_ITS_WAY_MS } from './workspace-words'
@@ -51,6 +52,8 @@ export const CALL_CLOSED = 'That call is no longer open.'
 export const CALL_WAITS = 'Can’t reach It. Sent when It is back'
 /** What is said when the small page of a call sends its answer while it is framed out of the person's sight. */
 export const CALL_UNSEEN = 'This call is not in front of the person yet, so nothing it sends is taken for an answer.'
+/** How long the small page of a call may take before anything is said of it. It usually comes sooner, and a word that came and went with each would only flicker. */
+const WORD_AFTER_MS = 600
 /** How long after the small page of a call was shown afresh, because its showing ran out, before it is shown afresh for that again. */
 const AFRESH_EVERY_MS = 60_000
 /**
@@ -170,9 +173,11 @@ export function answerOf(envelope: { name?: unknown; payload?: unknown }): { nam
  * The small page of a call, in its frame. `most` is the most height the frame is given, where
  * the place it is shown in has less room than a call may take. `room` is the height the frame is
  * given whatever its page says of its own, where the place it is shown in keeps one height: a
- * page taller than that scrolls in it. `onAnswered` is told once the call's answer has been
+ * page taller than that scrolls in it. Until the small page has come, that place shows the call's
+ * sentence too, which it has nowhere else. `onAnswered` is told once the call's answer has been
  * accepted, and `onHeight` how tall the small page says it is, held to what a call's frame may
- * be, each time it says so. While `quiet`, the small page is framed and measured and nothing it
+ * be, each time it says so. `onWord` is told how tall what is said in its place is, while it has not
+ * come and is the one in view, and nothing once it says its own height. While `quiet`, the small page is framed and measured and nothing it
  * sends is taken for the call's answer: it is not the one the person is looking at. `onKey` is
  * told of an arrow or Escape that was pressed in the small page and that the page did not use,
  * while the keyboard is in its frame. `onWaiting` is told when an answer waits for It, which
@@ -186,6 +191,7 @@ export function CallFrame({
   quiet = false,
   onAnswered,
   onHeight,
+  onWord,
   onKey,
   onWaiting,
 }: {
@@ -196,6 +202,7 @@ export function CallFrame({
   quiet?: boolean
   onAnswered?: () => void
   onHeight?: (height: number) => void
+  onWord?: (height: number) => void
   onKey?: (key: CallKey) => void
   onWaiting?: (waiting: boolean) => void
 }) {
@@ -207,7 +214,10 @@ export function CallFrame({
   /** Whether the small page changed its height so often that the frame follows it no longer, and lets it scroll. */
   const [unfollowed, setUnfollowed] = useState(false)
   const [failed, setFailed] = useState<string | null>(null)
-  /** Counted up to have the small page shown afresh, when its showing ran out. */
+  /** Whether it has taken so long to come that it is said to be opening, and so long that where it comes from is said. */
+  const [late, setLate] = useState(false)
+  const [slow, setSlow] = useState(false)
+  /** Counted up to have the small page shown afresh, when its showing ran out or failed. */
   const [again, setAgain] = useState(0)
   const lapsedAt = useRef(0)
   const answered = useRef(onAnswered)
@@ -254,6 +264,37 @@ export function CallFrame({
       live = false
     }
   }, [convex, call.id, again])
+
+  // What a page that does not come says, the small page of a call says too: that it is opening, then
+  // where it comes from, and then why it did not come, after which it is tried again
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another call in this one's place is waited for afresh
+  useEffect(() => {
+    if (shown) return setLate(false)
+    const timer = setTimeout(() => setLate(true), WORD_AFTER_MS)
+    return () => clearTimeout(timer)
+  }, [shown, call.id])
+  useEffect(() => {
+    setSlow(false)
+    if (!address || shown) return
+    const slowly = setTimeout(() => setSlow(true), SLOW_MS)
+    const timer = setTimeout(() => setFailed(didNotLoad()), READY_MS)
+    return () => {
+      clearTimeout(slowly)
+      clearTimeout(timer)
+    }
+  }, [address, shown])
+  const tryNow = useTriedAgain(
+    failed !== null ? 'failed' : shown ? 'shown' : 'loading',
+    useCallback(() => setAgain((n) => n + 1), []),
+  )
+  const word = failed !== null ? 'failed' : shown ? null : slow ? 'slow' : late ? 'late' : null
+  const worded = useRef<HTMLDivElement>(null)
+  const wording = useRef(onWord)
+  wording.current = onWord
+  useLayoutEffect(() => {
+    if (word && !quiet) wording.current?.(worded.current?.offsetHeight ?? 0)
+    else if (height !== null) wording.current?.(0)
+  }, [word, quiet, height])
 
   // The small page's own script says hello, and is given a channel that says the site frames a
   // call. Over it the site takes its height, its keys and, where the browser does not say whose an
@@ -442,12 +483,17 @@ export function CallFrame({
     if (!quiet && (navigator as { userActivation?: { isActive: boolean } }).userActivation?.isActive) cameInView.current = Date.now()
   }, [quiet])
 
-  if (failed) return <p className="call-failed">{failed}</p>
   const given = room ?? Math.min(height ?? CALL_FRAME.minHeight, Math.max(CALL_FRAME.minHeight, limit))
   const style: CSSProperties = { height: given }
   return (
-    <div className="call-frame" style={style} data-shown={shown}>
-      {address && (
+    <div className="call-frame" style={word ? undefined : style} data-shown={shown}>
+      {word && (
+        <div className="call-word" ref={worded}>
+          {room !== undefined && <p className="call-asks">{call.sentence}</p>}
+          {failed !== null ? <NotShown why={failed} onAgain={tryNow} /> : <Opening slow={slow} />}
+        </div>
+      )}
+      {address && failed === null && (
         <iframe
           ref={frame}
           className="call-page"
@@ -648,9 +694,9 @@ export function useSeen(call: Call | null | undefined, owner: boolean): { kept: 
 }
 
 /** A call that was its sentence alone, which ended when the person opened this view: its sentence, in sight until it is put away. */
-export function SeenCall({ call, onPutAway }: { call: Call; onPutAway: () => void }) {
+export function SeenCall({ call, onPutAway, className }: { call: Call; onPutAway: () => void; className?: string }) {
   return (
-    <p className="call-seen" role="status">
+    <p className={`call-seen${className ? ` ${className}` : ''}`} role="status">
       <i className="call-dot" aria-hidden="true" />
       <span>{call.sentence}</span>
       <button type="button" className="call-away" aria-label="Put this away" onClick={onPutAway}>

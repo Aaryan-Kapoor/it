@@ -1138,7 +1138,7 @@ export function inHand(
 /** How long what an agent said above a page is shown by itself. After that it is there for whoever opens the box. */
 export const SAID_FOR_MS = 30 * 60_000
 /** How long a new line stays out of the bubble by itself on a screen that cannot hover. */
-const TUCK_MS = 15_000
+export const TUCK_MS = 15_000
 /** How many of the last things sent to a page's agent its box keeps showing. */
 const SENT_MOST = 5
 

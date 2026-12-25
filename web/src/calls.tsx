@@ -163,6 +163,9 @@ export function CallWindow({
   const [waiting, setWaiting] = useState<string | null>(null)
   const [heights, setHeights] = useState<Record<string, number>>({})
   const tell = useCallback((id: string, tall: number) => setHeights((was) => (was[id] === tall ? was : { ...was, [id]: tall })), [])
+  /** How tall what is said in the place of each small page that has not come is, which the window has room for until it does, and no longer. */
+  const [words, setWords] = useState<Record<string, number>>({})
+  const tellWord = useCallback((id: string, tall: number) => setWords((was) => ((was[id] ?? 0) === tall ? was : { ...was, [id]: tall })), [])
   const viewHeight = useViewHeight()
   const box = useRef<HTMLElement>(null)
   const sentence = useRef<HTMLDivElement>(null)
@@ -183,7 +186,7 @@ export function CallWindow({
 
   const held = useRef(0)
   held.current = tallestOf(Object.values(heights), held.current)
-  const room = roomFor(held.current, viewHeight)
+  const room = roomFor(Math.max(held.current, words[shown?.id ?? ''] ?? 0), viewHeight)
 
   // The pill grows with the window, from how it looked as it is drawn anew
   const roomWas = useRef(room)
@@ -377,6 +380,7 @@ export function CallWindow({
                 // An arrow or Escape pressed in the small page, which it left alone, does what it does in the window
                 onKey={(key) => (key === 'Escape' ? close(true) : step(key === 'ArrowRight' ? 1 : -1))}
                 onHeight={(tall) => tell(id, tall)}
+                onWord={(tall) => tellWord(id, tall)}
                 onWaiting={(waits) => setWaiting((was) => (waits ? id : was === id ? null : was))}
               />
             </div>

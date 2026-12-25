@@ -1,11 +1,11 @@
 // Files and pictures sent with what the person types: to start a workspace from the composer, or
-// to its agent from the conversation's box and the seat's. They are dropped onto the box, pasted
-// into it, or chosen, and each is shown as a chip with its picture or its kind, its size, a way to
+// to its agent from the conversation's box and the seat's. They are dropped anywhere beside the
+// page, pasted into the box, as long text is, or chosen, and each is shown as a chip with its picture or its kind, its size, a way to
 // take it off and, while it is sent, how far it has got. The limits are those of any action
 // (`LIMITS` in the protocol package), checked as each file is added, so that one that cannot go is
 // said at once and the rest stay.
 import { LIMITS, sizeSaid } from '@it/protocol'
-import { type ClipboardEvent, type DragEvent, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type ClipboardEvent, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Glyph } from './glyphs'
 import { whenLetGo } from './lib'
 import { keptInTab, tabChanged } from './tab'
@@ -213,6 +213,20 @@ export function useDraft(key: string): readonly [Draft, (change: (d: Draft) => D
   return [draft, change] as const
 }
 
+/** Pasted text of this many characters or more becomes a file of its own. */
+const PASTE_AS_FILE = 1500
+/** Text that was pasted and became a file of its own, which can be put back into the words. */
+const pasted = new WeakSet<File>()
+let pastes = 0
+/** A file of pasted text, named so that several can be told apart. */
+function pastedFile(text: string): File {
+  const file = new File([text], `Pasted text${++pastes > 1 ? ` ${pastes}` : ''}.txt`, { type: 'text/plain' })
+  pasted.add(file)
+  return file
+}
+/** Whether a file is text that was pasted, which Edit puts back into the words. */
+export const isPasted = (file: File): boolean => pasted.has(file)
+
 let made = 0
 const isFolder = (item: DataTransferItem | undefined): boolean => {
   try {
@@ -223,8 +237,71 @@ const isFolder = (item: DataTransferItem | undefined): boolean => {
 }
 
 /**
- * The files a box carries: adding them by dropping, pasting or choosing, taking one off, and
- * letting them all go once they are sent. `onRefused` hears what could not be added, in a sentence.
+ * Takes files dropped anywhere on the site's own part of the window while `on`, and says whether
+ * some are being dragged over it: Pages takes them into the composer so, and a workspace into the
+ * box to its agent that is open. Files let go of beside a box would otherwise be opened by the
+ * browser in a tab of its own. Dropped where two boxes of one workspace are drawn, as it changes
+ * into its page, they are taken once.
+ */
+export function useDropped(on: boolean, onFiles: (files: (File & { folder?: boolean })[]) => void): boolean {
+  const [dropping, setDropping] = useState(false)
+  const take = useRef(onFiles)
+  take.current = onFiles
+  useEffect(() => {
+    if (!on) return
+    let depth = 0
+    const files = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files')
+    const enter = (e: DragEvent) => {
+      if (!files(e)) return
+      e.preventDefault()
+      depth++
+      setDropping(true)
+    }
+    const over = (e: DragEvent) => {
+      if (!files(e)) return
+      e.preventDefault()
+      if (e.dataTransfer) e.dataTransfer.dropEffect = 'copy'
+    }
+    const leave = (e: DragEvent) => {
+      if (!files(e)) return
+      depth = Math.max(0, depth - 1)
+      if (depth === 0) setDropping(false)
+    }
+    const drop = (e: DragEvent) => {
+      if (!files(e) || !e.dataTransfer) return
+      depth = 0
+      setDropping(false)
+      if (e.defaultPrevented) return
+      e.preventDefault()
+      const items = Array.from(e.dataTransfer.items ?? [])
+      take.current(
+        Array.from(e.dataTransfer.files).map((f, i) => {
+          if (!isFolder(items[i])) return f
+          const folder = f as File & { folder?: boolean }
+          folder.folder = true
+          return folder
+        }),
+      )
+    }
+    document.addEventListener('dragenter', enter)
+    document.addEventListener('dragover', over)
+    document.addEventListener('dragleave', leave)
+    document.addEventListener('drop', drop)
+    return () => {
+      document.removeEventListener('dragenter', enter)
+      document.removeEventListener('dragover', over)
+      document.removeEventListener('dragleave', leave)
+      document.removeEventListener('drop', drop)
+      setDropping(false)
+    }
+  }, [on])
+  return dropping
+}
+
+/**
+ * The files a box carries: adding them by pasting or choosing, or as they are dropped
+ * (`useDropped`), taking one off, and letting them all go once they are sent. `onRefused` hears
+ * what could not be added, in a sentence.
  */
 export function useAttach(onRefused: (why: string | null) => void, held?: FilesHeld) {
   const own = useState<Picked[]>([])
@@ -234,9 +311,7 @@ export function useAttach(onRefused: (why: string | null) => void, held?: FilesH
   const changer = useRef(held ? held[1] : own[1])
   changer.current = held ? held[1] : own[1]
   const setFiles = useCallback((change: (was: Picked[]) => Picked[]) => changer.current(change), [])
-  const [dropping, setDropping] = useState(false)
   const input = useRef<HTMLInputElement>(null)
-  const depth = useRef(0)
   const has = useRef(files)
   has.current = files
 
@@ -264,46 +339,19 @@ export function useAttach(onRefused: (why: string | null) => void, held?: FilesH
   /** Puts back files that were taken off to be sent, where sending them did not begin. */
   const restore = useCallback((picked: Picked[]) => setFiles((was) => [...picked, ...was.filter((p) => !picked.some((q) => q.id === p.id))]), [setFiles])
 
-  const hasFiles = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files')
-  const dropProps = {
-    onDragEnter: (e: DragEvent) => {
-      if (!hasFiles(e)) return
-      e.preventDefault()
-      depth.current++
-      setDropping(true)
-    },
-    onDragOver: (e: DragEvent) => {
-      if (!hasFiles(e)) return
-      e.preventDefault()
-      e.dataTransfer.dropEffect = 'copy'
-    },
-    onDragLeave: (e: DragEvent) => {
-      if (!hasFiles(e)) return
-      depth.current = Math.max(0, depth.current - 1)
-      if (depth.current === 0) setDropping(false)
-    },
-    onDrop: (e: DragEvent) => {
-      if (!hasFiles(e)) return
-      e.preventDefault()
-      depth.current = 0
-      setDropping(false)
-      const items = Array.from(e.dataTransfer.items ?? [])
-      add(
-        Array.from(e.dataTransfer.files).map((f, i) => {
-          if (!isFolder(items[i])) return f
-          const folder = f as File & { folder?: boolean }
-          folder.folder = true
-          return folder
-        }),
-      )
-    },
-  }
-  /** Pasting a picture or a file adds it; pasting words is left to the box. */
+  /** Pasting a picture or a file adds it. Long text becomes a file of its own, which Edit puts back into the words. Other words are left to the box. */
   const onPaste = (e: ClipboardEvent) => {
-    const pasted = Array.from(e.clipboardData?.files ?? [])
-    if (!pasted.length) return
+    const files = Array.from(e.clipboardData?.files ?? [])
+    const words = files.length ? '' : (e.clipboardData?.getData('text/plain') ?? '')
+    if (!files.length && words.length < PASTE_AS_FILE) return
     e.preventDefault()
-    add(pasted)
+    add(files.length ? files : [pastedFile(words)])
+  }
+  /** Takes off a file of pasted text, and puts its words back after what is typed, which `change` changes. */
+  const edit = async (p: Picked, change: (put: (typed: string) => string) => void) => {
+    const words = await p.file.text()
+    remove(p.id)
+    change((typed) => (typed ? `${typed.replace(/\s*$/, '\n')}${words}` : words))
   }
   const choose = () => input.current?.click()
   const chooser: ReactNode = (
@@ -320,7 +368,7 @@ export function useAttach(onRefused: (why: string | null) => void, held?: FilesH
       }}
     />
   )
-  return { files, add, remove, clear, drop, restore, dropping, dropProps, onPaste, choose, chooser }
+  return { files, add, remove, clear, drop, restore, onPaste, edit, choose, chooser }
 }
 
 /** The button that opens the browser's own way of choosing files. */
@@ -347,11 +395,14 @@ export function DropHint({ shown, text }: { shown: boolean; text: string }) {
 export function FileChip({
   p,
   onRemove,
+  onEdit,
   sent,
   compact = false,
 }: {
   p: Picked
   onRemove?: () => void
+  /** Puts the words of a file of pasted text back into the box, which is offered for no other file. */
+  onEdit?: () => void
   /** How far it has got while it is sent, from 0 to 1. */
   sent?: number
   compact?: boolean
@@ -367,6 +418,11 @@ export function FileChip({
         </span>
         <small>{going ? (sent >= 1 ? 'Sent, waiting for It to take it' : `Sending, ${Math.floor(sent * 100)}%`) : `${kind} · ${sizeSaid(p.file.size)}`}</small>
       </span>
+      {onEdit && !going && isPasted(p.file) && (
+        <button type="button" className="att-edit" onClick={onEdit}>
+          Edit
+        </button>
+      )}
       {onRemove && !going && (
         <button type="button" className="att-x" aria-label={`Take off ${p.file.name}`} title="Take it off" onClick={onRemove}>
           <Glyph name="x" size={12} />
@@ -382,13 +438,32 @@ export function FileChip({
 }
 
 /** The chips of every file a box carries, or nothing while it carries none. */
-export function FileChips({ files, onRemove, sent, compact = false }: { files: Picked[]; onRemove?: (id: string) => void; sent?: number; compact?: boolean }) {
+export function FileChips({
+  files,
+  onRemove,
+  onEdit,
+  sent,
+  compact = false,
+}: {
+  files: Picked[]
+  onRemove?: (id: string) => void
+  onEdit?: (p: Picked) => void
+  sent?: number
+  compact?: boolean
+}) {
   // Each is said to be as far as the whole: they go one after another, and the whole is what the person waits for
   if (!files.length) return null
   return (
     <div className={`att-chips${compact ? ' att-chips--compact' : ''}`}>
       {files.map((p) => (
-        <FileChip key={p.id} p={p} onRemove={onRemove ? () => onRemove(p.id) : undefined} sent={sent} compact={compact} />
+        <FileChip
+          key={p.id}
+          p={p}
+          onRemove={onRemove ? () => onRemove(p.id) : undefined}
+          onEdit={onEdit ? () => onEdit(p) : undefined}
+          sent={sent}
+          compact={compact}
+        />
       ))}
     </div>
   )

@@ -844,8 +844,14 @@
 .cw-page .call-page {
   background: #fff;
 }
-.cw-page .call-failed {
-  padding: 22px 24px;
+.cw-page .call-word {
+  padding: 22px 24px 24px;
+}
+.cw-page .call-word .mount-note {
+  margin-top: 14px;
+  justify-items: start;
+  place-content: start;
+  text-align: start;
 }
 /* One that has only just come takes no press yet, and one that was answered takes none again.
    Nor does one under files dragged over Pages, which are dropped on Pages and not into the call */
@@ -865,7 +871,8 @@
   gap: 16px;
   padding: 22px 24px 24px;
 }
-.cw-plain p {
+.cw-plain p,
+.cw-page .call-asks {
   margin: 0;
   font-size: 17px;
   line-height: 25.5px;

@@ -12,10 +12,10 @@
 // answer, it is the same start still on its way, and never a second one.
 import { LIMITS, TAKES } from '@it/protocol'
 import { useConvex } from 'convex/react'
-import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { type Picked, Thumb, tooLongSaid, type useAttach } from './attach'
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { isPasted, type Picked, Thumb, tooLongSaid, type useAttach } from './attach'
 import type { Choices } from './composer-choices'
-import { folderShort, PASTE_AS_FILE, screenChoices, startBlocked, startsInstead } from './composer-data'
+import { folderShort, screenChoices, startBlocked, startsInstead } from './composer-data'
 import { AsksMenu, askGlyph, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, NoAppSaid, PlusMenu, ShowMenu } from './composer-menus'
 import { Glyph } from './glyphs'
 import { displayKey, type Id, navigate, refusal, useBackendTakes, whenLetGo } from './lib'
@@ -23,16 +23,6 @@ import { usePhone } from './pop'
 import { appChoices, newClientId, type ScreenRow, startRefusal } from './start-data'
 import { type StartGoing, startWith } from './startfiles'
 import { used } from './used'
-
-/** Text that was pasted and became a file of its own, which can be put back into the words. */
-const pasted = new WeakSet<File>()
-let pastes = 0
-/** A file of pasted text, named so that several can be told apart. */
-export function pastedFile(text: string): File {
-  const file = new File([text], `Pasted text${++pastes > 1 ? ` ${pastes}` : ''}.txt`, { type: 'text/plain' })
-  pasted.add(file)
-  return file
-}
 
 /**
  * The start that is on its way, and what became of the last one, kept in this tab apart from any
@@ -285,19 +275,8 @@ export function Composer({
     e.preventDefault()
     void go(e.ctrlKey || e.metaKey)
   }
-  /** Pasting a picture or a file adds it. Long text becomes a file of its own, which Edit puts back into the words. */
-  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (!takesFiles) return
-    if (e.clipboardData?.files?.length) return att.onPaste(e)
-    const words = e.clipboardData?.getData('text/plain') ?? ''
-    if (words.length < PASTE_AS_FILE) return
-    e.preventDefault()
-    att.add([pastedFile(words)])
-  }
   const edit = async (p: Picked) => {
-    const words = await p.file.text()
-    att.remove(p.id)
-    onText(textNow.current ? `${textNow.current.replace(/\s*$/, '\n')}${words}` : words)
+    await att.edit(p, (put) => onText(put(textNow.current)))
     field.current?.focus()
   }
 
@@ -413,7 +392,7 @@ export function Composer({
                 {p.file.type.startsWith('image/') ? <Thumb file={p.file} label={p.file.name} /> : <Glyph name="file" size={14} />}
               </span>
               <b title={p.file.name}>{p.file.name}</b>
-              {pasted.has(p.file) && !busy && (
+              {isPasted(p.file) && !busy && (
                 <button type="button" className="cp-att-edit" onClick={() => void edit(p)}>
                   Edit
                 </button>
@@ -458,7 +437,7 @@ export function Composer({
           send({ said: null })
         }}
         onKeyDown={onKey}
-        onPaste={onPaste}
+        onPaste={takesFiles ? att.onPaste : undefined}
       />
       <div className="cp-row">
         {takesFiles && control('plus', 'cp-plus', 'Add', <Glyph name="plus" size={18} />)}
