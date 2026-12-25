@@ -5057,6 +5057,28 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     else if (made.made) say(`a workspace’s folder was made (${short(key)})`)
     return !('code' in made)
   }
+  /** Whether a start's folder is named by a whole path It takes: only such a one is ever made. */
+  const folderTaken = (folder: string): boolean => wholePath(folder) && folder.length <= FOLDER_PATH_MOST && !folder.includes('\0')
+  /** What T3 Code is asked for a workspace's thread: the same each time the launch is asked for, since it is one launch. */
+  const t3Launching = (start: StartPayload, click: string, files: Offered['files']) => ({
+    harness: start.harness,
+    folder: start.folder,
+    text: describeStart({
+      prompt: start.prompt,
+      workspace: start.workspace,
+      folder: start.folder,
+      app: start.harness,
+      mode: start.mode ?? null,
+      ...(files?.length ? { files, action: click } : {}),
+    }),
+    title: start.prompt,
+    workspace: start.workspace,
+    mode: start.mode ?? null,
+    ...(wakeModeFor(start.harness) ? { wakeMode: wakeModeFor(start.harness)! } : {}),
+    model: start.model ?? null,
+    effort: start.effort ?? null,
+    folderReady: () => folderReady(start.folder, start.workspace),
+  })
   /**
    * Has T3 Code launch a workspace's thread, in the project that is the folder, with what the agent
    * is told as the thread's first message. T3 Code then runs the agent app in the thread, and the
@@ -5068,29 +5090,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     const key = start.workspace
     const server = t3Server()
     if (!server) return failed('t3_unreachable')
-    if (!wholePath(start.folder) || start.folder.length > FOLDER_PATH_MOST || start.folder.includes('\0')) return failed('invalid')
-    const text = describeStart({
-      prompt: start.prompt,
-      workspace: key,
-      folder: start.folder,
-      app: start.harness,
-      mode: start.mode ?? null,
-      ...(entry.files?.length ? { files: entry.files, action: entry.click } : {}),
-    })
+    if (!folderTaken(start.folder)) return failed('invalid')
     let launched: Awaited<ReturnType<typeof t3Launch>> = { failure: 't3_unreachable', why: '' }
     for (let n = 0; n < 4 && !closing; n++) {
-      launched = await t3Launch(server, {
-        harness: start.harness,
-        folder: start.folder,
-        text,
-        title: start.prompt,
-        workspace: key,
-        mode: start.mode ?? null,
-        ...(wakeModeFor(start.harness) ? { wakeMode: wakeModeFor(start.harness)! } : {}),
-        model: start.model ?? null,
-        effort: start.effort ?? null,
-        folderReady: () => folderReady(start.folder, key),
-      })
+      launched = await t3Launch(server, t3Launching(start, entry.click, entry.files))
       if (!('failure' in launched) || launched.failure !== 't3_unanswered') break
       await new Promise((r) => setTimeout(r, 1000 * 2 ** n))
     }
@@ -5322,24 +5325,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           : undefined
         if (action === null) return await end('failed', 't3_unreachable')
         const start = action ? startHere(action.payload) : null
-        if (server && action && !start) return await end('failed', 'invalid')
+        if (server && action && !(start && folderTaken(start.folder))) return await end('failed', 'invalid')
         if (server && start) {
-          const launched = await t3Launch(server, {
-            harness: start.harness,
-            folder: start.folder,
-            text: describeStart({
-              prompt: start.prompt,
-              workspace: key,
-              folder: start.folder,
-              app: start.harness,
-              mode: start.mode ?? null,
-              ...(action?.files?.length ? { files: action.files, action: was.maybe.click } : {}),
-            }),
-            title: start.prompt,
-            workspace: key,
-            mode: start.mode ?? null,
-            ...(wakeModeFor(start.harness) ? { wakeMode: wakeModeFor(start.harness)! } : {}),
-          })
+          const launched = await t3Launch(server, t3Launching(start, was.maybe.click, action?.files))
           if (!('failure' in launched)) {
             t3Launched.set(key, { ...was, thread: launched.thread })
             keepLaunched()

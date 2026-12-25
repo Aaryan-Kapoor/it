@@ -10339,6 +10339,52 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(calls('workspaces:ended')[0]).toMatchObject({ key: KEY, run, outcome: 'stopped' })
   }, 90_000)
 
+  /** The journal of a connector that stopped after it handed a start over and before T3 Code was asked to launch its thread. */
+  const handedToT3 = (home: string) =>
+    writeFileSync(
+      path.join(home, 'journal.jsonl'),
+      [
+        { t: 2, event: 'start-began', id: 'start-1', workspace: KEY, run: 'run-1', harness: 'codex', via: 't3' },
+        { t: 3, event: 'start-handed', id: 'start-1' },
+      ]
+        .map((e) => JSON.stringify(e))
+        .join('\n'),
+    )
+
+  test('as a thread of T3 Code whose launch is asked for again, in a folder that is not named by a whole path, is ended as invalid, with nothing launched and no folder made', async () => {
+    const folder = `not-whole-${randomUUID()}`
+    // Were it made after all, it would be made where these tests run, and is taken away with the rest
+    made.push(path.resolve(folder))
+    stand.t3.running = true
+    const click = startClick(folder, { via: 't3' })
+    stand.answer = (name) => (name === 'delivery:get' ? { ...click, delivery: 'handed_off' } : undefined)
+    await start('socket', { wanted: ['codex'] }, handedToT3)
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(calls('workspaces:ended')[0]).toMatchObject({ key: KEY, run: 'run-1', outcome: 'failed', failure: 'invalid' })
+    expect(stand.t3.launches).toEqual([])
+    expect(existsSync(folder)).toBe(false)
+  }, 30_000)
+
+  test('as a thread of T3 Code whose launch is asked for again after It stopped is asked for with the model, the effort and the folder chosen, as it was the first time', async () => {
+    const parent = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(parent)
+    const folder = path.join(parent, 'trip')
+    stand.t3.running = true
+    const click = startClick(folder, { via: 't3', mode: 'ask', model: 'gpt-6.2-sol', effort: 'high' })
+    stand.answer = (name) => (name === 'delivery:get' ? { ...click, delivery: 'handed_off' } : undefined)
+    // Handed over, and never launched: the connector before this one stopped in between
+    await start('socket', { wanted: ['codex'] }, handedToT3)
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(calls('workspaces:ended')[0]).toMatchObject({ key: KEY, run: 'run-1', outcome: 'ok' })
+    expect(existsSync(folder)).toBe(true)
+    // And word for word what a start that was never cut short is launched with
+    offer(startClick(folder, { id: 'start-2', via: 't3', mode: 'ask', model: 'gpt-6.2-sol', effort: 'high' }))
+    await until(() => stand.t3.launches.length > 1, 20_000)
+    const [again, first] = stand.t3.launches.map(({ folderReady, ...said }) => ({ ...said, folderReady: typeof folderReady }))
+    expect(again).toMatchObject({ model: 'gpt-6.2-sol', effort: 'high', folderReady: 'function' })
+    expect(again).toEqual(first)
+  }, 40_000)
+
   test('as a thread of T3 Code that T3 Code will not launch, or with no T3 Code running, is ended as failed with why', async () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
     made.push(folder)
