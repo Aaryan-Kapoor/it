@@ -182,6 +182,8 @@ export function useTriedAgain(is: 'loading' | 'shown' | 'failed', again: () => v
     again()
   }, [again])
 }
+/** Asks the person whether what a page asked for is to be opened, in words, with what opens it: their own press on that is what calls it. */
+export type AskToOpen = (words: string, open: () => void) => void
 /**
  * An address that the document in a frame asks, by `e`, to have opened in a tab of its own: a link to an
  * address only the person's system can open, which a sandboxed frame cannot hand to it, or It.open.
@@ -189,9 +191,15 @@ export function useTriedAgain(is: 'loading' | 'shown' | 'failed', again: () => v
  * keyboard, which a click or a key in it gives it, and the browser says that the person has just
  * acted. It is opened while this message is being handled, which is when WebKit still counts the
  * person's gesture, and with no hold either way and no referrer: the window has no opener, and the
- * site no handle on it.
+ * site no handle on it. Where the person is to be asked first, `ask` has the question and what opens it:
+ * it is asked over the screen where that is left out.
  */
-export function openAsked(e: MessageEvent, { activation, inFrame, lastElsewhere }: Attendance, allowed: () => boolean): void {
+export function openAsked(
+  e: MessageEvent,
+  { activation, inFrame, lastElsewhere }: Attendance,
+  allowed: () => boolean,
+  ask: AskToOpen = (words, open) => say(words, 'info', { label: 'Open', run: open }),
+): void {
   const url = openedForAPage((e.data as { url?: unknown }).url)
   if (!url || !inFrame() || (activation && !activation.isActive) || !allowed()) return
   const open = () => {
@@ -207,7 +215,7 @@ export function openAsked(e: MessageEvent, { activation, inFrame, lastElsewhere 
   // is asked at once, and their press on that opens it
   const to = new URL(url)
   const what = { 'mailto:': 'a mail link', 'tel:': 'a phone link', 'sms:': 'a message' }[to.protocol] ?? to.host.slice(0, 80)
-  say(`This page asks to open ${what}`, 'info', { label: 'Open', run: open })
+  ask(`This page asks to open ${what}`, open)
 }
 /**
  * What a document says its script failed with, as the person and its agent are told: only ever shown

@@ -306,7 +306,7 @@ function useOpened(): boolean {
  * does not count, and neither does the time the tab is hidden, as behind another: what goes by
  * itself is given all of its time to be read once it can be.
  */
-function useTimeToGo(ms: number | null, held: boolean, go: () => void): void {
+export function useTimeToGo(ms: number | null, held: boolean, go: () => void): void {
   const running = useVisible() && !held
   const left = useRef(ms)
   const going = useRef(go)
@@ -336,7 +336,7 @@ function useNobodyThere(on: boolean, go: () => void): void {
 }
 
 /** Whether the pointer or the keys are on a notice, which holds it where it is until they leave. */
-function useHeld() {
+export function useHeld() {
   const [pointer, setPointer] = useState(false)
   const [keys, setKeys] = useState(false)
   return {
