@@ -659,7 +659,7 @@ function StartsWith({ machines }: { machines: MachineRow[] }) {
   return <StartsRow machines={machines} now={heardBy(now)} />
 }
 function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
-  const c = useChoices(machines, now)
+  const c = useChoices(machines, now, { follows: true })
   const [menu, setMenu] = useState<MenuName | null>(null)
   const anchors = useRef<Partial<Record<MenuName, HTMLElement | null>>>({})
   const close = (refocus: boolean) => {

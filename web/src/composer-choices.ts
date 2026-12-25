@@ -104,7 +104,8 @@ export interface Choices {
 const LIT_MS = 1300
 const NOTICE_MS = 9000
 
-export function useChoices(machines: readonly MachineRow[], now: number): Choices {
+/** `follows` is for Settings, which shows what is remembered and starts nothing: a choice made in another tab is then the one here, whatever was chosen here before it. */
+export function useChoices(machines: readonly MachineRow[], now: number, { follows = false }: { follows?: boolean } = {}): Choices {
   const [kept, setKept] = useState<Remembered>(remembered)
   const [over, setOver] = useState<Over>(NOTHING)
   const [starred, setStarred] = useState<string[]>(favourites)
@@ -118,16 +119,17 @@ export function useChoices(machines: readonly MachineRow[], now: number): Choice
     },
     [],
   )
-  // Another tab of this browser made a choice, or starred a model: what was not chosen here follows it
+  // Another tab of this browser made a choice, or starred a model: what was not chosen here follows it. What was chosen in an open composer is for the start being written there, and stays
   useEffect(() => {
     const stored = (e: StorageEvent) => {
       if (e.key !== null && e.key !== CHOICES && e.key !== FAVOURITES_KEPT) return
       setKept(remembered())
       setStarred(favourites())
+      if (follows && e.key !== FAVOURITES_KEPT) setOver(NOTHING)
     }
     window.addEventListener('storage', stored)
     return () => window.removeEventListener('storage', stored)
-  }, [])
+  }, [follows])
 
   // What the person chose here, or else where a start begins
   const begins = useMemo(() => startingChoices(machines, kept, now), [machines, kept, now])
