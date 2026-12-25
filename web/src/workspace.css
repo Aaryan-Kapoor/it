@@ -603,6 +603,8 @@
 }
 .ws-dock-note {
   width: min(760px, 100%);
+  /* Its line is there before its words are, which come once It has said what screens there are: the box over it moved up for them */
+  min-height: 1.5em;
   margin: 8px auto 0;
   font-size: 11.5px;
   color: var(--fg-faint);

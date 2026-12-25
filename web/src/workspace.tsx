@@ -989,6 +989,8 @@ export function OpensOn({ w }: { w: Workspace }) {
   const box = useRef<HTMLSpanElement>(null)
   const shut = useMenu(box, open, () => setOpen(false))
   const others = (screens ?? []).filter((d) => d.paired && !d.here)
+  // Until the screens are known its place is kept, on a phone too, where the line is there for this alone
+  if (takes && screens === undefined) return <span className="ws-opens" />
   if (!takes || !others.length) return null
   const chosen = others.find((d) => d.id === w.showOn) ?? null
   const pick = (id: string | null) => {
