@@ -106,7 +106,8 @@ export function heldBy(facts: WorkspaceFacts | null | undefined, status: Workspa
   if (!facts) return null
   const { seenAt, off } = facts.machine
   if (status === 'waiting' && (queued(facts) || off || seenAt === null || now - seenAt >= ALIVE.onlineMs)) return 'waits'
-  return (status === 'working' || status === 'starting') && facts.run?.stopping === true ? 'stopping' : null
+  // A stop asked in the workspace is noted at once, and it is one that was stopped from then on; the run is there until its machine has ended it
+  return (status === 'working' || status === 'starting' || status === 'stopped') && facts.run?.stopping === true ? 'stopping' : null
 }
 
 /** Whether the workspace's machine has been heard from lately. */
