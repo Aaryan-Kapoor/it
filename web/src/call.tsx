@@ -547,6 +547,8 @@ export const ANSWERED_UNLOCKED = 'This display is locked to this page. Unlock it
 
 /** What Put away does, as the pointer and a screen reader are told: unlike Later, it ends the call, and its agent hears of it. */
 export const PUT_AWAY_SAYS = 'Close it unanswered. Its agent is told you put it away'
+/** And the whole of it as the title of what does it, after its name. */
+export const PUT_AWAY_TITLE = `Put away: ${PUT_AWAY_SAYS.charAt(0).toLowerCase()}${PUT_AWAY_SAYS.slice(1)}`
 /** What is said of a call put away while It cannot be reached, which is put away once It is back, for as long as the tab is open. */
 export const PUT_AWAY_WAITS = 'Can’t reach It. Put away when It is back. Keep this tab open'
 
@@ -608,7 +610,7 @@ function PutAwayButton({ onPress, still }: { onPress: () => unknown; still: bool
       className="call-away call-put-away"
       aria-label="Put away"
       aria-description={PUT_AWAY_SAYS}
-      title={`Put away: ${PUT_AWAY_SAYS.toLowerCase()}`}
+      title={PUT_AWAY_TITLE}
       // As the call's small page does, it takes no press while the call has only just come into view or moved
       aria-disabled={!still || undefined}
       onClick={() => still && onPress()}

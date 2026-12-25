@@ -540,6 +540,7 @@ describe('putting a call away', () => {
     const { CALL_STILL_MS, PUT_AWAY_SAYS } = await import('./call')
     await draw()
     expect([cross()!.getAttribute('aria-label'), cross()!.getAttribute('aria-description')]).toEqual(['Put away', PUT_AWAY_SAYS])
+    expect(cross()!.title).toBe('Put away: close it unanswered. Its agent is told you put it away')
     // Just come onto the screen: a press meant for what was there before puts nothing away
     expect(cross()!.getAttribute('aria-disabled')).toBe('true')
     await act(async () => cross()!.click())

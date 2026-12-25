@@ -18,7 +18,7 @@ import { TAKES } from '@it/protocol'
 import { useQuery } from 'convex/react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { IconX } from './brand'
-import { beingEnded, CALL_OVER, CALL_WAITS, CallFrame, PUT_AWAY_SAYS, PUT_AWAY_WAITS, sayOver, usePutAway, useStill, wentFromUnder } from './call'
+import { beingEnded, CALL_OVER, CALL_WAITS, CallFrame, PUT_AWAY_SAYS, PUT_AWAY_TITLE, PUT_AWAY_WAITS, sayOver, usePutAway, useStill, wentFromUnder } from './call'
 import {
   framedOf,
   hrefOf,
@@ -396,7 +396,7 @@ export function CallWindow({
           <button
             type="button"
             className="cw-later cw-away"
-            title={`Put away: ${PUT_AWAY_SAYS.toLowerCase()}`}
+            title={PUT_AWAY_TITLE}
             aria-description={PUT_AWAY_SAYS}
             onClick={putAwayNow}
           >
