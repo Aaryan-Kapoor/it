@@ -218,6 +218,15 @@ describe('the site’s stylesheets', () => {
       }
   })
 
+  test('words that a person or an agent wrote break wherever they must, in the question that names what goes too, and keep their lines in a notice', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    expect(/\nbdi,\s*\n\[dir="auto"\] \{([^}]*)\}/.exec(shared)![1]).toContain('overflow-wrap: anywhere')
+    expect(/\n\.modal-title \{([^}]*)\}/.exec(shared)![1]).toContain('overflow-wrap: anywhere')
+    expect(/\n\.note-text \{([^}]*)\}/.exec(shared)![1]).toContain('white-space: pre-line')
+    // One of many lines, which would take the buttons of what comes over the screen out of it
+    expect(/\n\.toast-text\.note-text \{([^}]*)\}/.exec(shared)![1]).toMatch(/max-height: \d+dvh;\s*overflow-y: auto/)
+  })
+
   test('nothing is measured by 100vh, which on a phone is taller than what is in view', () => {
     expect(sheets.filter((s) => /\b100vh\b/.test(s.text)).map((s) => s.file)).toEqual([])
   })
