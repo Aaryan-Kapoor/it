@@ -1197,6 +1197,46 @@ describe('stopping a workspace', () => {
     expect(await f.t.run(async (ctx) => (await ctx.db.query('tallies').first())?.waiting)).toBe(2)
   })
 
+  test('that waited in a browser takes what was typed before it and came first, also where nothing runs, and before its conversation is known', async () => {
+    const f = await fixture()
+    const type = async (key: string, id: string, at: number) => {
+      const { until } = await f.owner.mutation(api.actions.replayGrant, {})
+      return f.owner.mutation(api.workspaces.message, {
+        key,
+        text: 'Typed',
+        clientActionId: id,
+        displayKey: DISPLAY,
+        replayUntil: until,
+        madeAt: at,
+        madeWithin: 5,
+      })
+    }
+    const fates = async (key: string) => (await f.owner.query(api.workspaces.get, { key })).messages.slice(1).map((m) => m.fate)
+    const late = async (key: string, id: string) => {
+      const typed = Date.now()
+      vi.advanceTimersByTime(1000)
+      const pressed = Date.now()
+      vi.advanceTimersByTime(10_000)
+      await type(key, id, typed)
+      const { run } = await f.owner.query(api.workspaces.get, { key })
+      const { stopping } = await f.owner.mutation(api.workspaces.stop, {
+        key,
+        expectedRun: run?.identity ?? null,
+        expectedTurn: null,
+        madeAt: pressed,
+        madeWithin: 5,
+      })
+      return [stopping, await fates(key)]
+    }
+    const starting = await f.start({ harness: 'pi' })
+    await begin(f, starting.key, 'run-p')
+    expect(await late(starting.key, 'typed-as-it-started')).toEqual([true, ['dropped']])
+    const idle = await f.start({ harness: 'codex' })
+    await begin(f, idle.key, 'run-1', 'thread-9')
+    await f.laptop.mutation(api.workspaces.ended, { key: idle.key, run: 'run-1', outcome: 'ok' })
+    expect(await late(idle.key, 'typed-while-idle')).toEqual([true, ['dropped']])
+  })
+
   test('of a thread of T3 Code pressed as it started stops its first turn, and none that the person set going by typing since', async () => {
     const f = await fixture()
     const { key } = await f.start({ harness: 'codex', via: 't3' })

@@ -52,7 +52,7 @@ import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
 import { internalMutation, type MutationCtx, mutation, type QueryCtx, query } from './_generated/server'
-import { behindArg, dropStopped, madeAt, madeOf, noLongerWaiting, pressedAt, record, replayAllowed, stoppedSince } from './actions'
+import { behindArg, cameSince, dropMissed, dropStopped, madeAt, madeOf, noLongerWaiting, pressedAt, record, replayAllowed, stoppedSince } from './actions'
 import { prefixOf, STOPS_KEPT, stopConversation } from './artifacts'
 import { removeLater } from './content'
 import { asked, takeFiles } from './files'
@@ -968,6 +968,8 @@ export const stop = mutation({
           ].slice(-STOPS_KEPT),
         })
       dropped = await dropOwnWaiting(ctx, page._id, pressed)
+      // And what was typed before the press in a browser that waited for It, which came after it
+      await dropMissed(ctx, await cameSince(ctx, user._id, pressed))
     }
     log('workspace.stop_asked', { userId: user._id, workspaceId: ws._id, running: run !== undefined, dropped })
     return { stopping: true }
@@ -983,9 +985,11 @@ async function waitsSince(ctx: QueryCtx, ws: Doc<'workspaces'>, own: Doc<'artifa
           .query('artifacts')
           .withIndex('by_user_conversation', (q) => q.eq('userId', ws.userId).eq('session.harness', ws.harness).eq('session.id', ws.conversation))
           .take(QUOTA.artifacts)
+  // By when it was made too: what a browser held while it waited for It comes after that moment, and just before the stop it held with it
+  const held = (await cameSince(ctx, ws.userId, before)).filter((x) => madeOf(x) <= before)
   for (const p of [own, ...pages.filter((p) => p.machineId === ws.machineId && p.workspace === undefined)]) {
     if (!p.waiting) continue
-    if (before >= Date.now()) return true
+    if (before >= Date.now() || held.some((x) => x.artifactId === p._id)) return true
     for (const delivery of ['pending', 'leased'] as const) {
       const first = await ctx.db
         .query('actions')

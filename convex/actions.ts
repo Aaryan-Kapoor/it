@@ -203,6 +203,19 @@ export function pressedAt(c: Browser, said: number | undefined, within: number |
 }
 /** How many of the clicks that came while a stop waited are looked at to find its place, of those nobody has and of those a machine holds. */
 const HELD_MOST = 50
+/** What came while a stop waited in a browser and still waits, whether it was made before the stop was pressed or after: nothing, for one that did not wait. */
+export async function cameSince(ctx: QueryCtx, userId: Id<'users'>, pressed: number): Promise<Doc<'actions'>[]> {
+  if (pressed >= Date.now()) return []
+  const came: Doc<'actions'>[] = []
+  for (const delivery of ['pending', 'leased'] as const)
+    came.push(
+      ...(await ctx.db
+        .query('actions')
+        .withIndex('by_user_delivery', (q) => q.eq('userId', userId).eq('delivery', delivery).gt('createdAt', pressed))
+        .take(HELD_MOST)),
+    )
+  return came
+}
 /**
  * When a stop was made and its place in the order the person's clicks and stops are written in.
  * One that was pressed while It could not be reached is written long after what the person did
@@ -212,15 +225,7 @@ const HELD_MOST = 50
  */
 export async function stopAsPressed(ctx: MutationCtx, userId: Id<'users'>, pressed: number): Promise<Required<Stop> & { missed: Doc<'actions'>[] }> {
   const sequence = await nextSequence(ctx, userId)
-  if (pressed >= Date.now()) return { at: pressed, sequence, missed: [] }
-  const came: Doc<'actions'>[] = []
-  for (const delivery of ['pending', 'leased'] as const)
-    came.push(
-      ...(await ctx.db
-        .query('actions')
-        .withIndex('by_user_delivery', (q) => q.eq('userId', userId).eq('delivery', delivery).gt('createdAt', pressed))
-        .take(HELD_MOST)),
-    )
+  const came = await cameSince(ctx, userId, pressed)
   const after = came.filter((x) => madeOf(x) > pressed).flatMap((x) => x.sequence ?? [])
   return { at: pressed, sequence: after.length ? Math.min(...after) - 0.5 : sequence, missed: came.filter((x) => madeOf(x) <= pressed) }
 }
