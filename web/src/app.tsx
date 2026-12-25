@@ -1531,12 +1531,12 @@ function TopBar({
         )}
       </div>
       <div className="grid-header-spacer">
-        <StarAsk pages={count} owner={owner} locked={locked} path={path} pairing={code !== null} live={live} />
+        <StarAsk pages={count} owner={owner} locked={locked} path={path} pairing={code !== null} live={live && !old} />
       </div>
       {!searchUnder && searchBox}
       {/* How things stand and the few buttons are one end of the bar, and go to a second row together where the first has no room for them */}
       <div className="grid-end">
-        <div className={`grid-meta${live ? ' online' : ''}`}>
+        <div className={`grid-meta${live ? ' online' : ''}${old ? ' is-old' : ''}`}>
           {newer(service?.version, version) && (
             <UnlessBarReloads barHere={barHere}>
               <Updated to={service?.version as string} />
@@ -1548,7 +1548,9 @@ function TopBar({
             <span className="live-dot" />
             {/* The word shown is drawn by the stylesheet; this one is there to be said, and changes as the connection does */}
             <span className="sr-only">{live ? 'Online' : 'Offline'}</span>
-            {old && <span className="grid-meta-old">May be out of date</span>}
+          </span>
+          <span className="grid-meta-old" role="status">
+            {old && 'May be out of date'}
           </span>
         </div>
         <div className="grid-actions">

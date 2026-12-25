@@ -1035,6 +1035,10 @@ div.switch {
 .grid-meta-old {
   color: var(--wait);
 }
+/* It is there before it says anything, so that what it says is said aloud, and takes back the gap before it until then */
+.grid-meta-old:empty {
+  margin-left: -12px;
+}
 
 .grid-actions {
   display: flex;
@@ -6773,7 +6777,7 @@ fieldset.media-bar {
 }
 /* And while it is there, that all is well goes unsaid sooner than on a phone, so that the bar keeps to its one row */
 @media (max-width: 640px) {
-  .grid-end:has(.need-others) .grid-meta.online {
+  .grid-end:has(.need-others) .grid-meta.online:not(.is-old) {
     display: none;
   }
 }
@@ -7126,14 +7130,34 @@ fieldset.media-bar {
     margin-bottom: 0;
   }
   /* A phone has no room for how things stand while all is well, but is told, beside the name,
-     when It cannot be reached, as a desktop is */
+     when It cannot be reached or what is shown may be old, as a desktop is */
   .grid-meta {
     grid-column: 1;
     grid-row: 1;
     justify-self: end;
   }
-  .grid-meta.online {
+  .grid-meta.online:not(.is-old) {
     display: none;
+  }
+  /* That what is shown may be old has a row of its own, since beside the name there is room for one word */
+  .grid-meta.is-old {
+    display: contents;
+  }
+  .grid-meta.is-old > * {
+    display: none;
+  }
+  .grid-meta.is-old:not(.online) > .grid-meta-live {
+    display: inline-flex;
+    grid-column: 1;
+    grid-row: 1;
+    justify-self: end;
+    font-size: var(--t-sm);
+  }
+  .grid-meta.is-old > .grid-meta-old {
+    display: block;
+    grid-column: 1 / -1;
+    grid-row: 4;
+    font-size: var(--t-sm);
   }
   .grid-header-spacer {
     display: none;

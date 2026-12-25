@@ -973,7 +973,7 @@ describe('something that failed while the site was being shown', () => {
         expect(host.textContent).toContain(PAGE.title)
         expect(host.textContent).not.toContain('Something went wrong')
         // A moment of it is not said
-        expect(host.querySelector('.grid-meta-old')).toBeNull()
+        expect(host.querySelector('.grid-meta-old')!.textContent).toBe('')
         const first = times
         for (let n = 0; n < 6; n++) await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
         expect(times).toBeGreaterThan(first)
@@ -982,7 +982,7 @@ describe('something that failed while the site was being shown', () => {
         // Answered again, all is as before, and the site was not loaded afresh for it
         watched[name] = answered
         for (let n = 0; n < 7; n++) await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
-        expect(host.querySelector('.grid-meta-old')).toBeNull()
+        expect(host.querySelector('.grid-meta-old')!.textContent).toBe('')
         expect(host.textContent).toContain(PAGE.title)
         expect(names()).not.toContain('/')
       } finally {

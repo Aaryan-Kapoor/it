@@ -41,8 +41,9 @@ describe('the bar on a phone-sized screen', () => {
     expect(meta).toContain('grid-row: 1;')
   })
 
-  test('shows it only while It cannot be reached, which is when the line says offline', () => {
-    expect(rule('.grid-meta.online')).toContain('display: none;')
+  test('shows it only while It cannot be reached, which is when the line says offline, or while what is shown may be old, which has a row of its own', () => {
+    expect(rule('.grid-meta.online:not(.is-old)')).toContain('display: none;')
+    expect(rule('.grid-meta.is-old > .grid-meta-old')).toContain('grid-column: 1 / -1;')
     // The word itself is the desktop's, from the rules every width shares
     expect(sheet).toMatch(/\n\.grid-meta-live::after \{\n {2}content: "offline";/)
   })
