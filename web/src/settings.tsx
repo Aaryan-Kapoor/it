@@ -143,10 +143,11 @@ function DisplayItem({
   const switchable = useBackendTakes(TAKES.agentsSwitch)
   const [name, setName] = useState<string | null>(null)
   const renaming = useOpener<HTMLButtonElement>(name !== null)
-  // A name that was refused and is given up takes what was said of it along with its field
-  useEffect(() => {
-    if (name === null) forgetRefusal()
-  }, [name, forgetRefusal])
+  // A name that was refused and is given up takes what was said of it along with its field. One refused
+  // only after that, as over a slow connection, is said nowhere (`refused` below), nor of the next name typed
+  const typing = name !== null
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each time the field comes or goes
+  useEffect(forgetRefusal, [typing, forgetRefusal])
   const support = pushSupport()
   const push = useChosen(d.push)
   const agents = useChosen(d.agents !== false)
@@ -160,7 +161,11 @@ function DisplayItem({
           className="inline row-main"
           onSubmit={(e) => {
             e.preventDefault()
-            void act(refusedAs(rename({ displayId: d.id as Id<'displays'>, name }), name).then(() => setName(null)))
+            // Another name that is being typed by the time It has answered stays as it is
+            void act(
+              refusedAs(rename({ displayId: d.id as Id<'displays'>, name }), name).then(() => setName((now) => (now === name ? null : now))),
+              'name',
+            )
           }}
         >
           <input
@@ -251,6 +256,7 @@ function DisplayItem({
       {/* What was refused, under its name and before its settings, and brought into sight */}
       {refused()}
       {/* What can be set for the display, a line each under its name, with what it does said where it can be read: a phone has no pointer to rest on a title */}
+      {typing && refused('name')}
       <div className="row-settings">
         {here && support !== 'unsupported' && (
           <label className="switch">

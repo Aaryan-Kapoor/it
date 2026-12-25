@@ -3,6 +3,7 @@
 // asked of the backend only for the person who confirmed it. Adding a display has tests of its
 // own (network.test.ts).
 import { getFunctionName } from 'convex/server'
+import { ConvexError } from 'convex/values'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -507,7 +508,6 @@ describe('locking a display to a page from the Displays page', () => {
 
 describe('a name another display has', () => {
   test('is refused in the person’s own words, with the name they typed', async () => {
-    const { ConvexError } = await import('convex/values')
     answers['displays:rename'] = () => {
       throw new ConvexError({ code: 'conflict', message: 'Another display already has that name. Pick another name.', nameTaken: true })
     }
@@ -520,7 +520,6 @@ describe('a name another display has', () => {
   })
 
   test('on the Displays page, is said under the display that was being named, and nowhere else', async () => {
-    const { ConvexError } = await import('convex/values')
     answers['displays:rename'] = () => {
       throw new ConvexError({ code: 'conflict', message: 'Another display already has that name. Pick another name.', nameTaken: true })
     }
@@ -800,6 +799,69 @@ describe('erasing everything', () => {
     })
     expect(await eraseWith(door)).toBe('It stopped answering, so it is not known whether everything was erased. Look again when It is back.')
     expect(calls).toEqual([])
+  })
+})
+
+describe('what It refuses of a display', () => {
+  /** Holds what a function is asked until the test answers it, and gives back the answer to the last asking. */
+  const holds = (fn: string) => {
+    const last = { yes: (_v?: unknown) => {}, no: (_e: unknown) => {} }
+    answers[fn] = () => new Promise((yes, no) => Object.assign(last, { yes, no }))
+    return last
+  }
+  const said = () => host.querySelector('.row-error')?.textContent ?? null
+  const shownHere = async () => {
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+  }
+  const field = () => host.querySelector<HTMLInputElement>('input[aria-label="Display name"]')
+  const rename = (name: string) => act(async () => host.querySelector<HTMLButtonElement>(`[aria-label="Rename ${name}"]`)!.click())
+  const save = () => act(async () => field()!.form!.requestSubmit())
+
+  test('goes as the next thing is pressed, so that being refused again is seen', async () => {
+    const { learnTakes } = await import('./lib')
+    const { TAKES } = await import('@it/protocol')
+    learnTakes([TAKES.agentsSwitch])
+    watched['displays:list'] = [{ ...DISPLAYS[0]!, agents: true }]
+    const asking = holds('displays:allowAgents')
+    await shownHere()
+    const flip = () => act(async () => host.querySelector<HTMLInputElement>('input[aria-label^="Open to agents"]')!.click())
+    const refuse = () => act(async () => asking.no(new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again shortly.' })))
+    await flip()
+    await refuse()
+    expect(said()).toBe('Too many requests. Try again shortly.')
+    await flip()
+    expect(said()).toBeNull()
+    await refuse()
+    expect(said()).toBe('Too many requests. Try again shortly.')
+    learnTakes([])
+  })
+
+  test('is said of a name only while the field it was typed in is there, and never of the next name typed', async () => {
+    const asking = holds('displays:rename')
+    const taken = () => act(async () => asking.no(new ConvexError({ code: 'conflict', message: 'Taken.', nameTaken: true })))
+    await shownHere()
+    await rename('Kitchen TV')
+    await type(field()!, 'Study')
+    await save()
+    await taken()
+    expect(said()).toBe('Another display is already called Study. Pick another name.')
+    expect(field()!.value).toBe('Study')
+    // Given up before It has answered, and refused then: nothing is said of it, nor as another is typed
+    await save()
+    await press('Cancel')
+    await taken()
+    expect([said(), field()]).toEqual([null, null])
+    await rename('Kitchen TV')
+    expect(said()).toBeNull()
+    // And one that is taken only once another is being typed leaves what is typed as it is
+    await type(field()!, 'Hall')
+    await save()
+    await press('Cancel')
+    await rename('Kitchen TV')
+    await type(field()!, 'Living ro')
+    await act(async () => asking.yes())
+    expect(field()?.value).toBe('Living ro')
   })
 })
 
