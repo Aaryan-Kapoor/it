@@ -55,6 +55,7 @@ import { used } from './used'
 import {
   type Again,
   backSaid,
+  giveName,
   NOTHING_TO_STOP,
   pinnedSaid,
   sayArchived,
@@ -444,7 +445,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     return typing.send(text, files)
   }
 
-  const rename = (title: string) => void orWaits(controls.rename({ key: w.key, title })).catch((err) => say(refusal(err).message, 'error'))
+  const rename = (title: string) => giveName(controls.rename, w.key, title, w.title)
   const menu: MenuProps = {
     w,
     path: `/w/${w.key}`,

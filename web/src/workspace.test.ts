@@ -651,3 +651,32 @@ describe('the composer opened filled in', () => {
     expect(takeStartFill()).toBeNull()
   })
 })
+
+describe('a name given to a workspace', () => {
+  test('is given with the one it is given over: the one the person saw, or the one they gave a moment before that It has not answered yet', async () => {
+    const { giveName } = await import('./workspace-data')
+    const { learnTakes } = await import('./lib')
+    const { TAKES } = await import('@it/protocol')
+    const asked: unknown[] = []
+    let answer = () => {}
+    const rename = (args: unknown) => {
+      asked.push(args)
+      return new Promise<void>((r) => (answer = r))
+    }
+    // An older backend refuses the whole call for what it does not take
+    learnTakes([])
+    giveName(rename, 'w1', 'Rivers', 'Water')
+    learnTakes([TAKES.renameOver])
+    giveName(rename, 'w1', 'Rivers of Europe', 'Water')
+    giveName(rename, 'w2', 'Hills', 'Land')
+    answer()
+    await new Promise((r) => setTimeout(r, 0))
+    giveName(rename, 'w2', 'Mountains', 'Hills')
+    expect(asked).toEqual([
+      { key: 'w1', title: 'Rivers' },
+      { key: 'w1', title: 'Rivers of Europe', over: 'Rivers' },
+      { key: 'w2', title: 'Hills', over: 'Land' },
+      { key: 'w2', title: 'Mountains', over: 'Hills' },
+    ])
+  })
+})

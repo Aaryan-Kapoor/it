@@ -18,6 +18,7 @@ import { ago, api, displayKey, FIND_KEY, type Id, NOT_YET_REVOKED, refusal, serv
 import { useMenu } from './menu'
 import { copyAndSay, orWaits, say } from './notifications'
 import { SheetHandle } from './pop'
+import { useNameField } from './workspace-data'
 import {
   type Allowed,
   clockOf,
@@ -1182,12 +1183,7 @@ export function Title({
  * been typed in it, and what the person typed is never replaced. It is done once, however it ends.
  */
 export function Rename({ title, onDone }: { title: string; onDone: (title: string | null, byKey: boolean) => void }) {
-  const [text, setText] = useState(title)
-  const [from, setFrom] = useState(title)
-  if (title !== from) {
-    setFrom(title)
-    if (text === from) setText(title)
-  }
+  const [text, setText] = useNameField(title)
   // It opens with the name chosen, so that what is typed takes its place
   const field = useRef<HTMLInputElement>(null)
   useEffect(() => field.current?.select(), [])

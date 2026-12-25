@@ -1061,6 +1061,41 @@ describe('a card’s menu', () => {
     }
   })
 
+  test('a name given on another screen while the field is open is in the field where nothing was typed, and leaving it so gives no name', async () => {
+    await draw()
+    await ask(card('Three days in Lisbon'))
+    await click(row('Rename'))
+    const input = host.querySelector('input.card-title') as HTMLInputElement
+    const named = async (title: string) => {
+      data['workspaces:list'] = (data['workspaces:list'] as { key: string }[]).map((w) => (w.key === LISBON.key ? { ...w, title } : w))
+      await draw()
+    }
+    await named('Lisbon in the rain')
+    expect(input.value).toBe('Lisbon in the rain')
+    await act(async () => input.blur())
+    expect(calls('workspaces:rename')).toEqual([])
+    // What the person typed is not replaced
+    await ask(card('Lisbon in the rain'))
+    await click(row('Rename'))
+    const again = host.querySelector('input.card-title') as HTMLInputElement
+    await typeIn(again, 'Lisbon, in May')
+    await named('Lisbon in the sun')
+    expect(again.value).toBe('Lisbon, in May')
+    await key(again, 'Escape')
+  })
+
+  test('a field open on a card that goes, as one archived on another screen does, is not open on it once it is back', async () => {
+    await draw()
+    await ask(card('Three days in Lisbon'))
+    await click(row('Rename'))
+    const list = data['workspaces:list'] as { key: string }[]
+    data['workspaces:list'] = list.filter((w) => w.key !== LISBON.key)
+    await draw()
+    data['workspaces:list'] = list
+    await draw()
+    expect([card('Three days in Lisbon') !== undefined, host.querySelector('input.card-title')]).toEqual([true, null])
+  })
+
   test('Escape in the field leaves a workspace’s name as it was', async () => {
     await draw()
     await ask(card('Three days in Lisbon'))

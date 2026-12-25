@@ -55,7 +55,7 @@ import { copyAndSay, orWaits, say } from './notifications'
 import { agentName, awaySaid, DeletionStatus, deletedSaid, NoneFound, NotYetHere, PageCover, StandIn, useAskDelete, useUnreachable } from './pages'
 import { openPill, Pill } from './pill'
 import type { MachineRow, ScreenRow } from './start-data'
-import { backSaid, sayArchived } from './workspace-data'
+import { backSaid, giveName, sayArchived, useNameField } from './workspace-data'
 import './grid.css'
 
 /**
@@ -139,6 +139,11 @@ export function PagesGrid({
 
   const ready = pages !== undefined && list !== undefined
   const all = useMemo(() => (ready ? cardsOf(pages, list, screens, heard, seen) : []), [ready, pages, list, screens, heard, seen])
+  const renamed = renaming === null || !ready || all.some((c) => c.key === renaming)
+  // Left noted, a card brought back later would open its field by itself, and take the keyboard with it
+  useEffect(() => {
+    if (!renamed) setRenaming(null)
+  }, [renamed])
   const machineCount = useMemo(() => new Set(all.map((c) => c.machine).filter(Boolean)).size, [all])
   const filter: Filter = showing === 'archived' ? 'all' : showing
   // The agent apps that made these cards, offered as a filter when there is more than one
@@ -864,11 +869,11 @@ export function Card({
  * something else, and Escape leaves it as it was. Left by a key, the keys go back to the card, and
  * by a press they are where it was pressed. The field hidden with the grid, as when an agent
  * brings a page up, is no choice of the person's: it stays, with what was typed, for when the grid
- * is back.
+ * is back. It ends with its card, as where the workspace is archived on another screen.
  */
 function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: (byKey: boolean) => void }) {
   const rename = useMutation(api.workspaces.rename)
-  const [name, setName] = useState(w.title)
+  const [name, setName] = useNameField(w.title)
   const field = useRef<HTMLInputElement>(null)
   const over = useRef(false)
   useLayoutEffect(() => {
@@ -879,7 +884,7 @@ function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: (byK
     if (over.current) return
     over.current = true
     const clean = name.trim()
-    if (keeps && clean && clean !== w.title) orWaits(rename({ key: w.key, title: clean })).catch((err) => say(refusal(err).message, 'error'))
+    if (keeps && clean && clean !== w.title) giveName(rename, w.key, clean, w.title)
     onDone(byKey)
   }
   return (

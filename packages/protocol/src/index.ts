@@ -136,6 +136,11 @@ export const TAKES = {
   /** The whole of what the person asked when they started a workspace, read by itself (`workspaces.prompt`), for starting it again. */
   startPrompt: 'workspaces.prompt',
   /**
+   * The name a workspace went by as the person gave it another (`over` on `workspaces.rename`). The
+   * site sends it only where it is named, since an older backend refuses the whole call.
+   */
+  renameOver: 'workspaces.rename.over',
+  /**
    * The screen a workspace is to appear on, chosen with its start (`showOn` on `workspaces.start`)
    * or afterwards (`workspaces.showOn`), which is asked to show the workspace's page once it has one.
    */
