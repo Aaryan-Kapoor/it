@@ -704,11 +704,24 @@ export class LaunchdRefused extends Error {
   }
 }
 
+/**
+ * What is said where the person has no login at the Mac's own screen. It is no refusal: nothing
+ * could be loaded, and the definition waits for the next login there, which starts It unless the
+ * label is switched off.
+ */
+function noLogin(): Error {
+  const now = 'macOS loads a background service only for someone who is logged in at the Mac’s own screen, and you are not.'
+  return new Error(
+    launchdOff(launchdOwnDomain()) === true
+      ? `${now} It is also switched off for your account, so it would not start by itself when you next log in there. Log in there, turn it on in System Settings, under General and then Login Items, and run \`it setup\` again.`
+      : `${now} Its definition is kept, so It starts by itself when you next log in there.`,
+  )
+}
+
 /** Why launchd would not load the definition it was just given, asked of launchd and of the file. */
 function launchdRefusal(loading: Ran): Error {
   const printed = `loading the agent failed: ${loading.out || loading.why}`
-  // No login at the screen is no refusal: nothing could be loaded, and the definition waits for one
-  if (noDomain(loading)) return new Error(printed)
+  if (noDomain(loading)) return noLogin()
   // Only a label that launchd plainly says is switched off is said to be: anything else it answers goes on to the file, and then to what `launchctl` printed
   if (launchdOff() === true)
     return new LaunchdRefused(
@@ -748,6 +761,8 @@ export function waitForLaunchdUnload(forMs = STOP_MS): void {
     if (left <= 0) throw new Error('The earlier agent is still unloading. Its definition was kept. Run `it service install` once it has stopped.')
     const seen = run('launchctl', ['print', `${launchdDomain()}/${LABEL}`], Math.min(ASKED_MS, left))
     if (!seen.ok && seen.status === 113) return
+    // With no login at the screen there is no earlier agent to wait for, and no asking again that would help
+    if (noDomain(seen)) throw noLogin()
     if (!seen.ok) throw new Error('launchd could not confirm that the earlier agent has unloaded. Its definition was kept. Run `it service install` again.')
     sleep(Math.min(200, Math.max(0, until - Date.now())))
   }

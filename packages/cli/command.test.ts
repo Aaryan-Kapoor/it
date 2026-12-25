@@ -1733,6 +1733,17 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
       said = printed(await run(m, ['open', 'board'], b.env))
       expect(said.url).toBe('http://studio.tail1234.ts.net:21000/p/board')
       expect(said).not.toHaveProperty('urlNote')
+      // And where that place is reached over https, in what a refusal says as well
+      answer = { ...answer, link: 'https://studio.tail1234.ts.net:21002/p/board' }
+      said = printed(await run(m, ['open', 'board'], b.env))
+      expect(said.url).toBe('https://studio.tail1234.ts.net:21002/p/board')
+      expect(said).not.toHaveProperty('urlNote')
+      const kept = answer
+      answer = { ...answer, displays: [], displayIds: [], notShown: [{ display: 'TV', displayId: 'k57tv', reason: 'not_paired' }] }
+      expect(error(await run(m, ['open', 'board', '--on', 'TV'], b.env)).hint).toMatch(
+        /give the user its link: https:\/\/studio\.tail1234\.ts\.net:21002\/p\/board$/,
+      )
+      answer = kept
       // Where it cannot be there, this machine's address, with why
       answer = { ...answer, link: undefined, unlinked: { to: 'tailnet', why: 'off' } }
       said = printed(await run(m, ['open', 'board'], b.env))
@@ -1853,17 +1864,6 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
       expect(printed(await run(m, ['notify', 'hi', '--everywhere'], b.env))).toEqual({ id: 'n1', sentTo: ['Desk', 'TV'], sentToIds: ['d', 't'] })
       expect(b.asked.find((x) => x.path === 'notifications:send')!.args).toEqual({ text: 'hi', everywhere: true })
       const named = await run(m, ['open', 'board', '--on', 'all'], b.env)
-      // And where that place is reached over https, in what a refusal says as well
-      answer = { ...answer, link: 'https://studio.tail1234.ts.net:21002/p/board' }
-      said = printed(await run(m, ['open', 'board'], b.env))
-      expect(said.url).toBe('https://studio.tail1234.ts.net:21002/p/board')
-      expect(said).not.toHaveProperty('urlNote')
-      const kept = answer
-      answer = { ...answer, displays: [], displayIds: [], notShown: [{ display: 'TV', displayId: 'k57tv', reason: 'not_paired' }] }
-      expect(error(await run(m, ['open', 'board', '--on', 'TV'], b.env)).hint).toMatch(
-        /give the user its link: https:\/\/studio\.tail1234\.ts\.net:21002\/p\/board$/,
-      )
-      answer = kept
       expect([named.code, error(named).code]).toEqual([1, 'not_found'])
       expect(error(named).hint).toBe('Displays: "Desk". To ask every display, use --everywhere in place of --on.')
       for (const words of [
@@ -6119,7 +6119,7 @@ esac
     }
   }, 60_000)
 
-  test('with no login at the Mac’s own screen, as over SSH, the definition is kept for the next login and counted as registered, and what is said is as it was', async () => {
+  test('with no login at the Mac’s own screen, as over SSH, the definition is kept for the next login and counted as registered, and that is what is said', async () => {
     const m = machine()
     launchd(m, 'no-login')
     const events = counted(m)
@@ -6129,7 +6129,7 @@ esac
       expect(ran.code).toBe(1)
       expect(ran.err.split('\n')).toEqual(
         expect.arrayContaining([
-          'It could not be registered as a background service: launchd could not confirm that the earlier agent has unloaded. Its definition was kept. Run `it service install` again.',
+          'It could not be registered as a background service: macOS loads a background service only for someone who is logged in at the Mac’s own screen, and you are not. Its definition is kept, so It starts by itself when you next log in there.',
           SERVE_YOURSELF,
         ]),
       )
@@ -6142,6 +6142,26 @@ esac
     }
   }, 60_000)
 
+  test.skipIf(!python)(
+    'with no login at the screen, a setup a person leads says when It starts by itself, and not that nothing starts it',
+    async () => {
+      const m = machine()
+      launchd(m, 'no-login')
+      const ran = await ledSetup(m, ['--yes'], () => null, [], asMac(m))
+      expect(ran.code).toBe(1)
+      expect(ran.shown).toContain('Its definition is kept, so It starts by itself when you next log in there.')
+      expect(ran.shown).toContain('It is set up, and it is not running. To use it before it next starts by itself, two things are yours to do:')
+      expect(ran.shown).not.toContain('Nothing starts it by itself')
+      // Switched off as well, nothing does
+      const off = machine()
+      launchd(off, 'no-login', 'disabled')
+      expect((await ledSetup(off, ['--yes'], () => null, [], asMac(off))).shown).toContain(
+        'Nothing starts it by itself on this machine, so two things are yours to do:',
+      )
+    },
+    60_000,
+  )
+
   test('with no login at the screen and the label switched off, the kept definition is counted as failed: launchd will not load it at the next login', async () => {
     const m = machine()
     launchd(m, 'no-login', 'disabled')
@@ -6150,10 +6170,10 @@ esac
     try {
       const ran = await run(m, ['setup', '--yes'], { ...b.env, ...AGENT }, process.execPath, asMac(m))
       expect(ran.code).toBe(1)
-      // What is said is what is said of any Mac with no login at the screen: `it serve` is what runs It there meanwhile
+      // Both are said, and nothing of a next login that would start It: `it serve` is what runs It there meanwhile
       expect(ran.err.split('\n')).toEqual(
         expect.arrayContaining([
-          'It could not be registered as a background service: launchd could not confirm that the earlier agent has unloaded. Its definition was kept. Run `it service install` again.',
+          'It could not be registered as a background service: macOS loads a background service only for someone who is logged in at the Mac’s own screen, and you are not. It is also switched off for your account, so it would not start by itself when you next log in there. Log in there, turn it on in System Settings, under General and then Login Items, and run `it setup` again.',
           SERVE_YOURSELF,
         ]),
       )

@@ -224,6 +224,12 @@ exit 1
   }
 }
 
+/** What is said with no login at the Mac's own screen, and with the label switched off as well. */
+const NO_LOGIN =
+  'macOS loads a background service only for someone who is logged in at the Mac’s own screen, and you are not. Its definition is kept, so It starts by itself when you next log in there.'
+const NO_LOGIN_AND_OFF =
+  'macOS loads a background service only for someone who is logged in at the Mac’s own screen, and you are not. It is also switched off for your account, so it would not start by itself when you next log in there. Log in there, turn it on in System Settings, under General and then Login Items, and run `it setup` again.'
+
 /** What `install` threw, or nothing where it registered the service. */
 const refusal = (): Error | undefined => {
   try {
@@ -356,10 +362,10 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('the b
     onAMac((mac) => {
       mac.set('no-login')
       const err = refusal()
-      // No refusal of launchd's: there was nothing to ask, and what is said is what was said before
+      // No refusal of launchd's: there was nothing to load it into, which is what is said, with when It starts
       expect(err).not.toBeInstanceOf(LaunchdRefused)
-      expect(err!.message).toBe('launchd could not confirm that the earlier agent has unloaded. Its definition was kept. Run `it service install` again.')
-      expect(mac.asked()).toEqual(['bootout', 'print'])
+      expect(err!.message).toBe(NO_LOGIN)
+      expect(mac.asked()).toEqual(['bootout', 'print', 'print-disabled'])
       expect(existsSync(mac.definition)).toBe(true)
       expect(launchdHas()).toEqual({ has: 'no login' })
       expect(stands()).toEqual({ installed: true, registered: true, state: 'not loaded', defined: 'this folder' })
@@ -370,7 +376,7 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('the b
     onAMac((mac) => {
       mac.set('no-login')
       mac.set('disabled')
-      expect(refusal()!.message).toBe('launchd could not confirm that the earlier agent has unloaded. Its definition was kept. Run `it service install` again.')
+      expect(refusal()!.message).toBe(NO_LOGIN_AND_OFF)
       expect(existsSync(mac.definition)).toBe(true)
       // The label is switched off for the person, with or without a login, so launchd is asked through the domain it has for them without one
       expect(launchdHas()).toEqual({ has: 'disabled' })

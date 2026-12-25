@@ -2680,7 +2680,11 @@ async function settingUpLed(a: Args, begunAlready = false) {
     const byPath = process.platform === 'win32' ? `& '${process.execPath.replace(/'/g, "''")}'` : `'${process.execPath.replace(/'/g, `'\\''`)}'`
     const it = process.env.IT_INSTALL_FLOW && process.env.IT_INSTALL_ON_PATH !== '1' ? byPath : 'it'
     if (!stays) {
-      flow.line(`${flow.bold('It is set up, and it is not running.')} Nothing starts it by itself on this machine, so two things are yours to do:`)
+      // A definition that is kept for the next login starts It then, and only until then is starting it the person's to do
+      const later = service.installedHereOr(false)
+        ? 'To use it before it next starts by itself, two things are yours to do:'
+        : 'Nothing starts it by itself on this machine, so two things are yours to do:'
+      flow.line(`${flow.bold('It is set up, and it is not running.')} ${later}`)
       flow.line()
       flow.line(`  1. Start it, and leave it running:      ${flow.green(`${it} serve`)}`)
       flow.line(`  2. In another terminal, open its site:  ${flow.green(`${it} site`)}`)
