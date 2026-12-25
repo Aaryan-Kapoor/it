@@ -678,6 +678,55 @@ describe('a call that ends from elsewhere', () => {
     vi.restoreAllMocks()
   })
 
+  test('that its small page asks to open a link the person is to be asked about is asked in the head, with Open beside it, since a notice waits behind the window', async () => {
+    const said = vi.spyOn(await import('./notifications'), 'say').mockImplementation(() => {})
+    const went = vi.spyOn(window, 'open').mockImplementation(() => null)
+    Object.defineProperty(navigator, 'userActivation', { value: { isActive: true }, configurable: true })
+    const { FAULT_MS } = await import('./calls')
+    const { NOT_SENT } = await import('./call')
+    calls = THREE()
+    await drawn()
+    // The press on the count, a moment before, is one on the site itself
+    window.dispatchEvent(new Event('pointerdown'))
+    await opened()
+    const port = await tall('a', 200)
+    const asks = async (url: string) => {
+      await act(async () => inView()!.focus())
+      await act(async () => {
+        window.dispatchEvent(new MessageEvent('message', { data: { type: 'it:open', url }, origin: 'null', source: inView()!.contentWindow as Window }))
+        await turn()
+      })
+    }
+    const head = () => win()!.querySelector('.cw-wait')?.textContent ?? null
+    const open = () => [...win()!.querySelectorAll<HTMLButtonElement>('.cw-head button')].find((b) => b.textContent === 'Open')
+    try {
+      await arrived(() => !win()!.hasAttribute('data-fresh'))
+      await asks('mailto:ana@example.com')
+      expect([head(), open() !== undefined]).toEqual(['This page asks to open a mail link', true])
+      expect(went).not.toHaveBeenCalled()
+      await act(async () => open()!.click())
+      expect(went.mock.calls).toEqual([['mailto:ana@example.com', '_blank', 'noopener,noreferrer']])
+      expect([head(), open(), document.activeElement]).toEqual([null, undefined, win()])
+      // Asked again and left alone, it goes as a notice would, and what was said of an answer before it is there again
+      refuse = new ConvexError({ code: 'rate_limited', message: 'Too many at once.' })
+      await act(async () => inView()!.focus())
+      await send(port, answer())
+      await arrived(() => head()?.startsWith(NOT_SENT) === true)
+      window.dispatchEvent(new Event('pointerdown'))
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      await asks('tel:+15551234567')
+      expect(head()).toBe('This page asks to open a phone link')
+      await act(async () => void (await vi.advanceTimersByTimeAsync(FAULT_MS)))
+      expect([head()?.startsWith(NOT_SENT), open()]).toEqual([true, undefined])
+      expect(said).not.toHaveBeenCalled()
+    } finally {
+      refuse = null
+      vi.useRealTimers()
+      delete (navigator as { userActivation?: unknown }).userActivation
+      vi.restoreAllMocks()
+    }
+  })
+
   test('one that is not in view goes from the queue, and the one in view stays', async () => {
     await drawn()
     await opened()
@@ -741,6 +790,24 @@ describe('Put away', () => {
     await nowOpen(THREE().filter((c) => c.id !== 'a'))
     await arrived(() => name() === 'Page b')
     expect(asked.filter((a) => a.fn === 'attention:putAway')).toHaveLength(1)
+  })
+
+  test('says that it was put away also where the call has left the queue before It answers, as it does, and then the next call comes', async () => {
+    calls = THREE()
+    await drawn()
+    await opened()
+    online = false
+    try {
+      await act(async () => away()!.click())
+      // The live query is without it as the answer comes
+      await nowOpen(THREE().filter((c) => c.id !== 'a'))
+      expect(name()).toBe('Page a')
+      await act(async () => through?.())
+      expect([name(), win()!.querySelector('.cw-sent')?.textContent]).toEqual(['Page a', 'Put away'])
+      await arrived(() => name() === 'Page b')
+    } finally {
+      online = true
+    }
   })
 
   test('pressed while It cannot be reached, says so in the head and to a screen reader until It is, keeps the call in view, and then says Put away', async () => {

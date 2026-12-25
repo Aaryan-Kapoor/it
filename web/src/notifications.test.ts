@@ -725,8 +725,12 @@ describe('a notice over the screen', () => {
     expect(seen()).toHaveLength(3)
   })
 
-  test('one put away in another tab or on another screen goes from here too, and one seen in this tab’s own tray is there still once that is closed', async () => {
+  test('one put away in another tab or on another screen goes from here too, and opening the notifications takes away only what goes by itself', async () => {
     const { Bell, Toasts } = await import('./notifications')
+    const { learnTakes } = await import('./lib')
+    const { TAKES } = await import('@it/protocol')
+    const seen = () => given.filter((g) => g.name === 'notifications:seen').map(({ args }) => args)
+    const key = 'a-display-key-000001'
     const both = () => act(async () => root.render(createElement('div', null, createElement(Bell), createElement(Toasts))))
     await both()
     notes = [arriving('n2', 2, { sticky: true }), arriving('n1', 1, { sticky: true })]
@@ -735,11 +739,25 @@ describe('a notice over the screen', () => {
     notes = notes.map((n) => (n.id === 'n2' ? { ...n, seen: true } : n))
     await both()
     expect(shown()).toEqual(['The words of n1'])
-    await act(async () => bell().click())
-    notes = notes.map((n) => ({ ...n, seen: true }))
+    notes = [arriving('n4', 4), arriving('n3', 3, { buttons: [{ label: 'Fine', action: 'ok' }] }), ...notes]
     await both()
+    // A backend from before it told the two apart would count every one it is given as put away
     await act(async () => bell().click())
-    expect(shown()).toEqual(['The words of n1'])
+    expect(seen()).toEqual([{ key, ids: ['n4'] }])
+    await act(async () => bell().click())
+    try {
+      await act(async () => learnTakes([TAKES.notificationsOpened]))
+      await act(async () => bell().click())
+      expect(seen()[1]).toEqual({ key, ids: ['n4', 'n3', 'n1'], opened: true })
+      // As the backend then says it: only what goes by itself is seen
+      notes = notes.map((n) => (n.id === 'n4' ? { ...n, seen: true } : n))
+      await both()
+      await act(async () => bell().click())
+      expect(shown()).toEqual(['The words of n3', 'The words of n1'])
+      expect(bell().textContent).toBe('2')
+    } finally {
+      await act(async () => learnTakes([]))
+    }
   })
 
   test('one that goes with the keyboard in it hands it to the cross of the next, never to a button an agent wrote, and the last to the bell', async () => {

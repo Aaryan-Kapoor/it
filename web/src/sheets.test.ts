@@ -87,14 +87,17 @@ describe('the site’s stylesheets', () => {
     expect(shared).toMatch(/\.door > :last-child,\s*\.splash > :last-child \{\s*margin-bottom: auto;/)
   })
 
-  test('a notice comes under the notices of the site, clear of a call under a page’s bar and beside the box or the seat the person opened, and its foot stays above a phone’s home bar', () => {
+  test('a notice comes under the notices of the site and ends in the window, clear of a call under a page’s bar and beside the box or the seat the person opened, and its foot stays above a phone’s home bar', () => {
     const rules = sheets
       .flatMap((s) => [...s.text.matchAll(/([^{}]+)\{([^{}]*)\}/g)])
       .filter(([, selector]) => /\.toast-stack\s*$/.test(selector!))
       .map(([, selector, rule]) => ({ selector: selector!.trim(), rule: rule! }))
-    const ofSite = rules.filter((r) => !r.selector.includes('[data-view="page"]') && /top: calc\(var\(--bar-h/.test(r.rule))
+    const ofSite = rules.filter((r) => !r.selector.includes('[data-view="page"]') && /--from: min\(calc\(var\(--bar-h/.test(r.rule))
     expect(ofSite.map((r) => r.rule.includes('var(--notices-h, 0px)'))).toEqual([true, true])
-    const footed = rules.filter((r) => /[^-]bottom: calc|bottom: \d/.test(r.rule))
+    // Measured from the edge it hangs from, in every place it has, it goes no further than the window, and what does not fit scrolls
+    expect(rules[0]!.rule).toMatch(/max-height: calc\(100dvh - var\(--from\) - 24px\);[^}]*overflow-y: auto;/)
+    expect(rules.filter((r) => /[^-](top|bottom): (?!auto|var\(--from\))/.test(r.rule))).toEqual([])
+    const footed = rules.filter((r) => r.rule.includes('bottom: var(--from)'))
     expect(footed.filter((r) => !r.rule.includes('safe-area-inset-bottom'))).toEqual([])
     expect(footed.some((r) => r.selector.includes('.page-call') && r.selector.includes('.page-view > .call-seen'))).toBe(true)
     // Under the line of an archived workspace, whose seat or box has the foot
@@ -106,14 +109,14 @@ describe('the site’s stylesheets', () => {
     const atTop = places.filter((s) => s.includes('.ws-seat--button'))
     expect(atTop).toEqual(['.shell[data-view="page"]:has(.ws-seat--button[data-corner^="t"]) .toast-stack'])
     expect(places.indexOf(atTop[0]!)).toBe(places.indexOf('.shell[data-view="page"]:has(.page-view > .notice) .toast-stack') + 1)
-    expect(rules[places.indexOf(atTop[0]!)]!.rule).toMatch(/top: auto;\s*bottom: calc\(12px/)
+    expect(rules[places.indexOf(atTop[0]!)]!.rule).toMatch(/--from: calc\(12px[^;]*;\s*top: auto;/)
     const beside = rules.filter((r) => /right: auto/.test(r.rule)).map((r) => r.selector)
     expect(beside).toHaveLength(2)
     for (const opened of ['.page-talk--open', '.ws-seat--open', '.ws-cap-call']) expect(beside[0]).toContain(opened)
     // Narrower than that there is no room beside the box over a page but in a low window: otherwise a notice goes to the foot
     expect(beside[1]).toContain('.page-talk--open')
     const box = rules.filter((r) => r.selector.endsWith(':has(.page-talk--open) .toast-stack'))
-    expect(box.map((r) => /top: auto;\s*bottom: calc\(12px/.test(r.rule))).toEqual([true, false])
+    expect(box.map((r) => /--from: calc\(12px[^;]*;\s*top: auto;/.test(r.rule))).toEqual([true, false])
   })
 
   test('the box over a page ends in the window, over a keyboard too: what was said gives up its room, whole while there is room, and never the box or Send', () => {

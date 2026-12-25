@@ -44,7 +44,7 @@ import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFull
 import { Go } from './go'
 import { Card as GridCard, useKeysBack, usePlaces, useSettled } from './grid'
 import { asLeft, found, type PageCardRow, pageCards, SORTS, type Sort, standsSaidOver, stepFrom, type WorkspaceCardRow } from './grid-data'
-import { composing, DIALOG_OR_MENU, openInSight } from './keys'
+import { composing, DIALOG_OR_MENU, openInSight, slashToType } from './keys'
 import {
   agentName,
   ago,
@@ -852,7 +852,7 @@ export function PageView({
   // in fullscreen it leaves fullscreen and no more. At It's question in the bar it is Not now, and
   // with the camera open for a photo it is Cancel. A line of its agent's out over the page goes
   // back into the bubble (Talk), and notifications shown over it are put away, and no more
-  // A slash opens the box to type to the page's agent in, and F goes fullscreen, as over a workspace
+  // A slash opens the box to type to the page's agent in, or goes to it, and F goes fullscreen, as over a workspace
   const mayTalk = page != null && page.version !== null && !workspaceOnly
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -867,7 +867,7 @@ export function PageView({
       if (openInSight(DIALOG_OR_MENU)) return
       if (e.key === '/' && mayTalk) {
         e.preventDefault()
-        setTalking(true)
+        slashToType(() => setTalking(true))
       } else if ((e.key === 'f' || e.key === 'F') && fullscreenAvailable()) {
         e.preventDefault()
         flipFullscreen(document.fullscreenElement !== null)

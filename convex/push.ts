@@ -74,7 +74,7 @@ async function paired(ctx: QueryCtx, d: Doc<'displays'>): Promise<boolean> {
 
 /** The screens that have seen or dismissed a notification sent to every display, each for itself alone. */
 const doneWithOn = async (ctx: QueryCtx, n: Doc<'notifications'>): Promise<Id<'displays'>[]> =>
-  (await rowsOf(ctx, n)).filter((r) => r.seenAt || r.dismissedAt).map((r) => r.displayId)
+  (await rowsOf(ctx, n)).filter((r) => r.seenAt || r.openedAt || r.dismissedAt).map((r) => r.displayId)
 
 /**
  * Who should be pushed a notification: the displays it is for that are closed at `now`, that
@@ -88,7 +88,7 @@ export const _targets = internalQuery({
   args: { notificationId: v.id('notifications'), now: v.number() },
   handler: async (ctx, { notificationId, now }) => {
     const n = await ctx.db.get(notificationId)
-    if (!n || n.seenAt || n.dismissedAt || n.answeredAt) return null
+    if (!n || n.seenAt || n.openedAt || n.dismissedAt || n.answeredAt) return null
     // Nothing is sent for a person whose records are being erased, or are gone
     const owner = await ctx.db.get(n.userId)
     if (!owner || owner.deletedAt) return null
@@ -129,7 +129,7 @@ export const _still = internalQuery({
   args: { notificationId: v.id('notifications'), displayId: v.id('displays'), endpoint: v.string() },
   handler: async (ctx, { notificationId, displayId, endpoint }) => {
     const n = await ctx.db.get(notificationId)
-    if (!n || n.seenAt || n.dismissedAt || n.answeredAt) return false
+    if (!n || n.seenAt || n.openedAt || n.dismissedAt || n.answeredAt) return false
     const owner = await ctx.db.get(n.userId)
     if (!owner || owner.deletedAt) return false
     if (n.artifactId && !(await ctx.db.get(n.artifactId))) return false

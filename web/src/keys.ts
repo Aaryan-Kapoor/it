@@ -15,6 +15,19 @@ export const openInSight = (what = '[role="dialog"]'): boolean => [...document.q
 /** The same for a letter, which starts something on Pages: a menu has its keys too. */
 export const DIALOG_OR_MENU = '[role="dialog"], [role="menu"]'
 
+/** What the person types to an agent in where it is open: over a page, and in a workspace's seat. */
+const TYPED_IN = '.page-talk--open textarea, .ws-seat--open textarea'
+/**
+ * What a slash does, over a page and in a workspace alike: it opens the box to type to the agent in
+ * (`open`), which takes the keyboard as it comes, and where that is open already, with the keyboard
+ * elsewhere, it gives it the keyboard.
+ */
+export function slashToType(open: () => void): void {
+  const box = [...document.querySelectorAll<HTMLElement>(TYPED_IN)].find((el) => !outOfSight(el))
+  if (box) box.focus()
+  else open()
+}
+
 /**
  * Whether a key is an input method's, by which Japanese and Chinese among others are typed: Enter
  * takes the word it offers, Escape puts that away and the arrows choose among several, and none of

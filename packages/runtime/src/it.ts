@@ -267,6 +267,9 @@ function post(to: MessagePort, message: PageToSite): void {
   }
 }
 
+/** What the page's own script has failed with, as it was said to the site. */
+const faults: PageToSite[] = []
+
 function send(message: PageToSite): void {
   if (port) post(port, message)
   else unsent.push(message)
@@ -790,6 +793,9 @@ function lost(): void {
     waiting.delete(requestId)
     answer({ type: 'it:result', requestId, ok: false, error: LOST, retryAfterMs: 0 })
   }
+  // What a script failed with is said again: one that fails as the document loads says so just as the
+  // site lets go of the channel for that load, as it does under the small page of a call, and was not heard
+  unsent.unshift(...faults)
   // Marked as sent again, so that the site takes each as the action it is, and never as new work
   unsent.unshift(...[...actionsOnTheirWay.values()].map((message) => ({ ...message, again: true }) as PageToSite))
   doc = id()
@@ -1524,12 +1530,12 @@ for (const name of ['write', 'writeln'] as const) {
 // person cannot see a script fail: they see a button that does nothing, and take it for an
 // agent that does not answer. Only the first few are said: a script that fails on every
 // frame would otherwise say it sixty times a second.
-let faults = 0
 function fault(message: unknown): void {
-  if (faults >= 3) return
-  faults++
+  if (faults.length >= 3) return
   const text = typeof message === 'string' && message ? message : 'a script on this page failed'
-  send({ type: 'it:fault', message: text.slice(0, 300) })
+  const said: PageToSite = { type: 'it:fault', message: text.slice(0, 300) }
+  faults.push(said)
+  send(said)
 }
 window.addEventListener('error', (e) => {
   // A picture or a stylesheet that did not load raises an event here too, with no message: that is not a script failing

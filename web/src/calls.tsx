@@ -57,6 +57,7 @@ import { Glyph } from './glyphs'
 import { composing, DIALOG_OR_MENU, openInSight, stillTyping } from './keys'
 import { api, navigate, useBackendTakes, whenLetGo } from './lib'
 import { type Look, lookOf, morph } from './morph'
+import { useHeld, useTimeToGo } from './notifications'
 import { Quietly } from './quietly'
 import { useSession } from './session'
 import { theirs } from './theirs'
@@ -66,7 +67,7 @@ import { used } from './used'
 export const SENT_MS = 800
 /** And how long it says that an answer was not sent, which takes longer to read. */
 export const OVER_MS = 5000
-/** And that a small page has an error in it, as long as a notice of it would be there: on a phone the head has no room for the way to the other calls beside it. */
+/** And that a small page has an error in it, or asks to open something, as long as a notice of it would be there: on a phone the head has no room for the way to the other calls beside it. */
 export const FAULT_MS = 7000
 
 /** The calls that are open, the one that has waited longest first, for the owner's own browser. Nothing until they are known, or where they are not this browser's to know. */
@@ -146,6 +147,22 @@ export function CallCount({
   )
 }
 
+/** That the small page in view asks to open something, with Open: there for as long as a notice of it would be, and held as one is while the pointer or the keys are on it. */
+function AsksToOpen({ words, onOpen, onGone }: { words: string; onOpen: () => void; onGone: () => void }) {
+  const { held, on } = useHeld()
+  useTimeToGo(FAULT_MS, held, onGone)
+  return (
+    <>
+      <span className="cw-wait" role="alert" title={words} {...on}>
+        {words}
+      </span>
+      <button type="button" className="cw-later cw-again" onClick={onOpen} {...on}>
+        Open
+      </button>
+    </>
+  )
+}
+
 // ── The window ──────────────────────────────────────────────────────────────────────────────────
 
 /** The height of the browser's window, kept as it changes. */
@@ -208,6 +225,9 @@ export function CallWindow({
   const shown = view ?? last.current
   /** What became of the person's answer to the call in view, which the head says. */
   const mine = useGiven(shown?.id ?? '')
+  /** Why a call could not be put away, said while it is in view, in the head: the site's own words over the screen wait behind the window. */
+  const [refused, setRefused] = useState<{ of: string; why: string } | null>(null)
+  const away = usePutAway(shown ?? { id: '', sentence: '', at: 0, framed: false }, (of, why) => setRefused({ of, why }))
   // The call that was answered or put away is the one in view, and not one the person has gone on to since
   const answered = sent !== null && sent.id === shown?.id
   const inViewNow = useRef(at)
@@ -264,10 +284,15 @@ export function CallWindow({
   useEffect(() => {
     if (under && kept) return wasOver(kept)
     if (sent || view) return
+    // It has the call's being put away, and the queue is without the call before the press on Put away hears of it
+    if (last.current && away.away) {
+      setSentAway(true)
+      return setSent(last.current)
+    }
     const next = last.current && nextUp(queue, later, last.current)
     if (next) setAt(next.id)
     else close()
-  }, [sent, view, under, kept, wasOver, queue, later, close])
+  }, [sent, view, under, kept, away.away, wasOver, queue, later, close])
 
   // Answered: the head says so for most of a second, and then the next call takes its place. That an
   // answer was not sent is there for as long as it takes to read
@@ -313,10 +338,6 @@ export function CallWindow({
     if (next) setAt(next.id)
     else close()
   }
-  // Put away, for good: once It has it, the head says so as it says Sent, and the next call comes.
-  // While It cannot be reached the call stays in view and says that it waits for It
-  /** Why a call could not be put away, said while it is in view, in the head: the site's own words over the screen wait behind the window. */
-  const [refused, setRefused] = useState<{ of: string; why: string } | null>(null)
   /** And that the small page of a call has an error in it, for the same reason, as it first has and each time it comes into view. */
   const [fault, setFault] = useState<{ of: string; words: string } | null>(null)
   useEffect(() => {
@@ -324,7 +345,10 @@ export function CallWindow({
     const over = setTimeout(() => setFault(null), FAULT_MS)
     return () => clearTimeout(over)
   }, [fault])
-  const away = usePutAway(shown ?? { id: '', sentence: '', at: 0, framed: false }, (of, why) => setRefused({ of, why }))
+  /** And that the small page of a call asks to open something the person is to be asked about, `n` telling one asking from the next. */
+  const [toOpen, setToOpen] = useState<{ of: string; n: number; words: string; open: () => void } | null>(null)
+  // Put away, for good: once It has it, the head says so as it says Sent, and the next call comes.
+  // While It cannot be reached the call stays in view and says that it waits for It
   const putAwayNow = () => {
     const c = inQueue
     if (!c || answered) return
@@ -380,6 +404,9 @@ export function CallWindow({
   if (!shown) return null
   const place = queue.findIndex((c) => c.id === shown.id)
   const open = (c: OpenCall) => navigate(hrefOf(c))
+  // What the person has just pressed in the small page asks this, and it is there for a moment: what else the head says of the call comes back after it
+  const asks = !answered && toOpen?.of === shown.id ? toOpen : null
+  const says = !answered && !asks
   return (
     <section ref={box} className="cw" tabIndex={-1} aria-label="Needs you" data-sent={answered || undefined} data-fresh={fresh || undefined}>
       {/* The site's own cover while the window settles, over its head and its small page alike, which takes the press and leaves the keyboard where it was */}
@@ -399,29 +426,43 @@ export function CallWindow({
             {sentAway ? 'Put away' : 'Sent'}
           </span>
         )}
-        {!answered && onItsWay(mine) && (
+        {asks && (
+          <AsksToOpen
+            key={asks.n}
+            words={asks.words}
+            onOpen={() => {
+              if (fresh) return
+              setToOpen(null)
+              // The keys stay in the window as Open goes from under them
+              box.current?.focus({ preventScroll: true })
+              asks.open()
+            }}
+            onGone={() => setToOpen(null)}
+          />
+        )}
+        {says && onItsWay(mine) && (
           <span className="cw-wait" data-short={mine?.is === 'sending' || undefined}>
             {mine?.is === 'waiting' ? CALL_WAITS : ANSWER_SENDING}
           </span>
         )}
-        {!answered && away.waiting && <span className="cw-wait">{PUT_AWAY_WAITS}</span>}
-        {!answered && refused?.of === shown.id && (
+        {says && away.waiting && <span className="cw-wait">{PUT_AWAY_WAITS}</span>}
+        {says && refused?.of === shown.id && (
           <span className="cw-wait" data-tone="bad" role="alert" title={refused.why}>
             {refused.why}
           </span>
         )}
-        {!answered && mine?.is === 'refused' && (
+        {says && mine?.is === 'refused' && (
           <span className="cw-wait" data-tone="bad" role="alert" title={`${NOT_SENT} ${mine.why}`}>
             {`${NOT_SENT} ${mine.why}`}
           </span>
         )}
         {/* What came of something the person did is said before it */}
-        {!answered && !mine && !away.away && refused?.of !== shown.id && fault?.of === shown.id && (
-          <span className="cw-wait" data-tone="bad" role="alert" title={fault.words}>
+        {says && !mine && !away.away && refused?.of !== shown.id && fault?.of === shown.id && (
+          <span className="cw-wait" data-tone="bad" data-long="" role="alert" title={fault.words}>
             {fault.words}
           </span>
         )}
-        {!answered && mine?.is === 'refused' && mine.again && (
+        {says && mine?.is === 'refused' && mine.again && (
           <button type="button" className="cw-later cw-again" onClick={() => !fresh && mine.again?.()}>
             Send again
           </button>
@@ -471,6 +512,7 @@ export function CallWindow({
                 onAnswered={() => over(c, false)}
                 onOver={() => wasOver(c)}
                 onFault={(words) => setFault({ of: id, words })}
+                onAsksToOpen={(words, open) => setToOpen((was) => ({ of: id, n: (was?.n ?? 0) + 1, words, open }))}
                 // An arrow or Escape pressed in the small page, which it left alone, does what it does in the window
                 onKey={(key) => (key === 'Escape' ? close(true) : step(key === 'ArrowRight' ? 1 : -1))}
                 onHeight={(tall) => tell(id, tall)}

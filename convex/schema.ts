@@ -1025,6 +1025,8 @@ export default defineSchema({
     title: v.optional(v.string()),
     createdAt: v.number(),
     seenAt: v.optional(v.number()),
+    /** When the person first opened the notifications with it there, where it waits for them: it is new until it is answered or put away, and is pushed to no closed display any more. */
+    openedAt: v.optional(v.number()),
     answeredAt: v.optional(v.number()),
     answer: v.optional(v.string()),
     dismissedAt: v.optional(v.number()),
@@ -1054,8 +1056,10 @@ export default defineSchema({
     /** The page it is about, so that a page's rows go with the page. */
     artifactId: v.optional(v.id('artifacts')),
     createdAt: v.number(),
-    /** When this screen's tray was opened with it, where the display is a paired screen. */
+    /** When this screen's tray was opened with it, or it was put away there, where the display is a paired screen. */
     seenAt: v.optional(v.number()),
+    /** And when it was opened with one that waits for the person, which is new there until it is answered or put away. */
+    openedAt: v.optional(v.number()),
     dismissedAt: v.optional(v.number()),
   })
     .index('by_display_time', ['displayId', 'dismissedAt', 'createdAt'])

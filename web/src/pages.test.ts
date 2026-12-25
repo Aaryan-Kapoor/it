@@ -2394,5 +2394,13 @@ describe('the page’s More, at the end of its bar', () => {
     await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
     await slash()
     expect(host.querySelector('.page-talk--open')).not.toBeNull()
+    // Open already, with the keyboard elsewhere, it gets the keyboard, and where that is in it the slash is typed
+    const box = host.querySelector<HTMLTextAreaElement>('.page-talk--open textarea')!
+    await act(async () => box.blur())
+    await slash()
+    expect(document.activeElement).toBe(box)
+    const typed = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+    await act(async () => void box.dispatchEvent(typed))
+    expect(typed.defaultPrevented).toBe(false)
   })
 })

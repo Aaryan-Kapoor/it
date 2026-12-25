@@ -39,7 +39,7 @@ import { actedIn, attendance, frameSays } from './attended'
 import { askTwice, unlessAnswered } from './backend'
 import { stillTyping } from './keys'
 import { ago, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow, whenLetGo } from './lib'
-import { didNotLoad, faultOf, NotShown, Opening, openAsked, READY_MS, SLOW_MS, useTriedAgain, whyNotShown } from './mount'
+import { type AskToOpen, didNotLoad, faultOf, NotShown, Opening, openAsked, READY_MS, SLOW_MS, useTriedAgain, whyNotShown } from './mount'
 import { say } from './notifications'
 import { onWay, useOnWay } from './onway'
 import { thisSession } from './outbox'
@@ -247,7 +247,8 @@ export function answerOf(envelope: { name?: unknown; payload?: unknown }): { nam
  * told of an arrow or Escape that was pressed in the small page and that the page did not use,
  * while the keyboard is in its frame. What becomes of the person's answer is for the head to say
  * (`useGiven`), and goes on becoming it once the small page is out of view or gone. `onOver` is told that the person's answer was not taken, the call having ended from elsewhere
- * first, and `onFault` that the small page in view has an error in it, in words for the person, each to be
+ * first, `onFault` that the small page in view has an error in it, in words for the person, and
+ * `onAsksToOpen` that it asks to open an address the person is to be asked about first, each to be
  * said in the view's own place for it: they are said over the screen where that is left out.
  */
 export function CallFrame({
@@ -262,6 +263,7 @@ export function CallFrame({
   onKey,
   onOver = sayOver,
   onFault = (words) => say(words, 'error'),
+  onAsksToOpen,
 }: {
   call: Call
   title: string
@@ -274,6 +276,7 @@ export function CallFrame({
   onKey?: (key: CallKey) => void
   onOver?: () => void
   onFault?: (words: string) => void
+  onAsksToOpen?: AskToOpen
 }) {
   const convex = useConvex()
   const frame = useRef<HTMLIFrameElement>(null)
@@ -303,6 +306,8 @@ export function CallFrame({
   over.current = onOver
   const faulted = useRef(onFault)
   faulted.current = onFault
+  const asksToOpen = useRef(onAsksToOpen)
+  asksToOpen.current = onAsksToOpen
   /** Sends now what is held until it is known whose it is. */
   const letGo = useRef<(() => void) | null>(null)
   /** When the small page last came into view while the browser said the person had just acted. */
@@ -529,7 +534,7 @@ export function CallFrame({
       // A link in it to a mail, phone or messages app, or an address it asks It to open: opened as it is
       // from a page, and never left to the frame, where the browser's error page would take the call's place
       if (said?.type === 'it:open') {
-        if (tell && !hushed.current) openAsked(e, presence, mayOpen)
+        if (tell && !hushed.current) openAsked(e, presence, mayOpen, asksToOpen.current)
         return
       }
       if (said?.type !== 'it:hello' || typeof said.doc !== 'string' || !said.doc || said.doc === doc) return

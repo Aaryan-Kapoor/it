@@ -1323,6 +1323,9 @@ describe('the script inside a page', () => {
     for (let n = 0; n < 10; n++) fails('x'.repeat(1000))
     expect(port.sent.length).toBe(3)
     expect((port.sent[2] as { message: string }).message.length).toBe(300)
+    // And again over the next channel, where the site lets this one go: it does for a document's load, as a script fails that runs as it loads
+    p.w.dispatchEvent(Object.assign(new p.w.Event('message'), { origin: APP, source: p.w.parent, data: { type: 'it:gone' }, ports: [] }))
+    expect(p.answer().sent.filter((m) => m.type === 'it:fault')).toEqual(port.sent)
   })
 
   test('a document the page frames inside itself has the page above it and not the site, and is given no port', async () => {

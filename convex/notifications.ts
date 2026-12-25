@@ -1,7 +1,7 @@
 // A notification is the agent speaking to the person outside any one page. It is stored, so it
 // survives a reload; it shows as a toast and in a tray; and when the display it is meant for
 // does not have the site open, it goes out as a web push (push.ts).
-import { LIMITS, MESSAGE, QUOTA, START } from '@it/protocol'
+import { LIMITS, MESSAGE, QUOTA, START, waitsForPerson } from '@it/protocol'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
@@ -321,17 +321,23 @@ export async function rowsOf(ctx: QueryCtx, n: Doc<'notifications'>): Promise<Do
 const rowOfScreen = (c: Browser, display: Doc<'displays'>, rows: Doc<'recipients'>[]): Doc<'recipients'> | undefined =>
   c.session.role === 'owner' ? undefined : rows.find((r) => r.displayId === display._id)
 
-/** The person opened the tray on this display. Only what the tray was actually showing is marked: `ids` says what that was. */
+/**
+ * The person opened the tray on this display, which is `opened`, or put one away that was over its
+ * screen. Only what was actually shown is marked: `ids` says what that was. Opening the tray is no
+ * answer to one that waits for the person: it is new, here and on the other displays, until it is
+ * answered or put away. A site from before `opened` says it of neither, and both are then as one put away.
+ */
 export const seen = mutation({
-  args: { key: v.string(), ids: v.array(v.id('notifications')) },
-  handler: async (ctx, { key, ids }) => {
+  args: { key: v.string(), ids: v.array(v.id('notifications')), opened: v.optional(v.boolean()) },
+  handler: async (ctx, { key, ids, opened }) => {
     const c = await requireBrowser(ctx)
     const { display, shown } = await shownOn(ctx, c, key, ids)
     for (const n of shown) {
-      if (n.seenAt) continue
+      const as = opened && waitsForPerson(n) ? 'openedAt' : 'seenAt'
+      if (n.seenAt || n[as]) continue
       const own = rowOfScreen(c, display, await rowsOf(ctx, n))
-      if (!own) await ctx.db.patch(n._id, { seenAt: Date.now() })
-      else if (!own.seenAt) await ctx.db.patch(own._id, { seenAt: Date.now() })
+      if (!own) await ctx.db.patch(n._id, { [as]: Date.now() })
+      else if (!own[as]) await ctx.db.patch(own._id, { [as]: Date.now() })
     }
     return null
   },

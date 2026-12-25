@@ -947,6 +947,41 @@ describe('what a paired screen may do, and what it may not', () => {
     expect(await trays()).toEqual([[], [], []])
   })
 
+  test('opening the notifications sees what goes by itself, and leaves one that waits for the person new on every display until it is put away or answered', async () => {
+    const { t, alice, m, s } = await household()
+    const laptop = { key: displayKey('alice') }
+    const trays = async () =>
+      Promise.all(
+        [alice.browser.query(api.notifications.list, laptop), s.query(api.notifications.list, { key })].map(async (l) =>
+          Object.fromEntries((await l).map((n) => [n.text, n.seen])),
+        ),
+      )
+    await alice.browser.mutation(api.push.subscribe, { ...laptop, endpoint: PUSH('laptop'), p256dh: 'p', auth: 'a' })
+    const send = (text: string, more = {}) => m.as.mutation(api.notifications.send, { text, everywhere: true, ...more })
+    const goes = await send('Dinner is at eight')
+    const stays = await send('Bring a coat', { sticky: true })
+    const asks = await send('Ship it?', { slug: 'plan', buttons: [{ label: 'Yes', action: 'yes' }] })
+    const ids = [goes.id, stays.id, asks.id]
+    // On a paired screen it is so of that screen alone
+    await s.mutation(api.notifications.seen, { key, ids, opened: true })
+    expect(await trays()).toEqual([
+      { 'Dinner is at eight': false, 'Bring a coat': false, 'Ship it?': false },
+      { 'Dinner is at eight': true, 'Bring a coat': false, 'Ship it?': false },
+    ])
+    await alice.browser.mutation(api.notifications.seen, { ...laptop, ids, opened: true })
+    const read = { 'Dinner is at eight': true, 'Bring a coat': false, 'Ship it?': false }
+    expect(await trays()).toEqual([read, read])
+    // They have been read all the same, and are not pushed once the browser has closed
+    await vi.advanceTimersByTimeAsync(200_000)
+    await t.finishInProgressScheduledFunctions()
+    expect(sender.asked).toEqual([])
+    // Put away on one, or answered, it is new on none
+    await alice.browser.mutation(api.notifications.seen, { ...laptop, ids: [stays.id] })
+    await alice.browser.mutation(api.notifications.answer, { id: asks.id, action: 'yes', displayKey: laptop.key })
+    const done = { 'Dinner is at eight': true, 'Bring a coat': true, 'Ship it?': true }
+    expect(await trays()).toEqual([done, done])
+  })
+
   test('a notification that every display it went to has put away by itself has ended, and is pushed to none of them', async () => {
     const { t, alice, m, s } = await household()
     await alice.browser.mutation(api.displays.allowAgents, { displayId: alice.display.id, allowed: false })
@@ -5401,6 +5436,7 @@ describe('displays and machines', () => {
         'delivery.receipts',
         'displays.used',
         'pictures.index.older',
+        'notifications.seen.opened',
       ],
       now: expect.any(Number),
     })

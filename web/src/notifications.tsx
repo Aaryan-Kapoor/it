@@ -2,13 +2,13 @@
 // they survive a reload; a new one shows as a toast; all of them wait in the tray. The site's
 // own short words ("Link copied") are shown in the same place, and are kept nowhere.
 
-import { isApple } from '@it/protocol'
+import { isApple, TAKES, waitsForPerson } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type FocusEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { copy, IconBell, IconX } from './brand'
 import { useStill } from './call'
 import { openInSight, outOfSight } from './keys'
-import { ago, api, displayKey, type Id, navigate, onThatMachine, refusal, useNow, usePath } from './lib'
+import { ago, api, displayKey, type Id, navigate, onThatMachine, refusal, useBackendTakes, useNow, usePath } from './lib'
 import { useAway } from './menu'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
@@ -306,7 +306,7 @@ function useOpened(): boolean {
  * does not count, and neither does the time the tab is hidden, as behind another: what goes by
  * itself is given all of its time to be read once it can be.
  */
-function useTimeToGo(ms: number | null, held: boolean, go: () => void): void {
+export function useTimeToGo(ms: number | null, held: boolean, go: () => void): void {
   const running = useVisible() && !held
   const left = useRef(ms)
   const going = useRef(go)
@@ -336,7 +336,7 @@ function useNobodyThere(on: boolean, go: () => void): void {
 }
 
 /** Whether the pointer or the keys are on a notice, which holds it where it is until they leave. */
-function useHeld() {
+export function useHeld() {
   const [pointer, setPointer] = useState(false)
   const [keys, setKeys] = useState(false)
   return {
@@ -363,9 +363,6 @@ export const Toasts = () => (
 )
 const Listed = () => <Stack notes={useQuery(api.notifications.list, { key: displayKey() }) as Note[] | undefined} />
 
-/** What was seen by opening this tab's own tray, which puts nothing away: one with buttons, or marked to stay, is there still once the tray is closed. */
-const seenHere = new Set<string>()
-
 function Stack({ notes }: { notes: Note[] | undefined }) {
   const own = useSyncExternalStore(watchSaid, () => said)
   const opened = useOpened()
@@ -378,10 +375,9 @@ function Stack({ notes }: { notes: Note[] | undefined }) {
   if (notes !== undefined && since.current === null) since.current = notes.reduce((newest, n) => Math.max(newest, n.at), 0)
   const [gone, setGone] = useState<Set<string>>(new Set())
   // One that tells of the call the person has in front of them is not shown over it, nor once they leave
-  // it. One seen in another tab or on another screen, where it was put away, goes from here with the bell's count of it
-  const waiting = (notes ?? []).filter(
-    (n) => since.current !== null && n.at > since.current && !gone.has(n.id) && !n.answer && (!n.seen || seenHere.has(n.id)) && !shownAt(n, path),
-  )
+  // it. One put away in another tab or on another screen goes from here with the bell's count of it, and
+  // so does one that goes by itself where the notifications were opened, here or there
+  const waiting = (notes ?? []).filter((n) => since.current !== null && n.at > since.current && !gone.has(n.id) && !n.answer && !n.seen && !shownAt(n, path))
   const fresh = waiting.slice(0, AT_ONCE)
   const hide = (id: string) => setGone((g) => new Set(g).add(id))
   // Pressed, or put away with its cross or Escape, it has been seen, as in the tray: the bell no
@@ -397,9 +393,7 @@ function Stack({ notes }: { notes: Note[] | undefined }) {
   // One that goes by itself and has been pushed past those shown by newer ones is not shown once
   // they have gone: an older word coming up after the newer had gone said what was no longer so.
   // One with buttons, or marked to stay, waits for its turn
-  const passed = [...waiting.slice(AT_ONCE).filter((n) => !n.sticky && n.buttons.length === 0), ...(notes ?? []).filter((n) => shownAt(n, path))]
-    .map((n) => n.id)
-    .join(',')
+  const passed = [...waiting.slice(AT_ONCE).filter((n) => !waitsForPerson(n)), ...(notes ?? []).filter((n) => shownAt(n, path))].map((n) => n.id).join(',')
   useEffect(() => {
     if (passed) setGone((g) => new Set([...g, ...passed.split(',')]))
   }, [passed])
@@ -541,7 +535,7 @@ function Toast({ n, place, waiting, onHide, onPutAway }: { n: Note; place: strin
   // where it lay over every page after it: there it goes to the bell once nobody has used the screen for a while
   const { held, on } = useHeld()
   const { role } = useSession()
-  const stays = n.sticky || n.buttons.length > 0
+  const stays = waitsForPerson(n)
   useTimeToGo(stays ? null : TOAST_MS, waiting || held, onHide)
   useNobodyThere(stays && !waiting && role === 'screen', onHide)
   return (
@@ -687,17 +681,19 @@ function BellAndTray({ compact = false }: { compact?: boolean }) {
   const path = usePath()
   // What told of the call that is in front of the person is not counted as something new beside it
   const unseen = (notes ?? []).filter((n) => !n.seen && !shownAt(n, path)).length
-  // Exactly what the tray is showing, and nothing the person has not been shown
+  // Exactly what the tray is showing, and nothing the person has not been shown. One that waits for the
+  // person is still new once they have read it here: a backend that cannot tell opening the tray from
+  // putting one away is not told of it
+  const takesOpened = useBackendTakes(TAKES.notificationsOpened)
   const unseenIds = (notes ?? [])
-    .filter((n) => !n.seen)
+    .filter((n) => !n.seen && (takesOpened || !waitsForPerson(n)))
     .map((n) => n.id)
     .join(',')
   useEffect(() => {
     if (!open || !unseenIds) return
-    const ids = unseenIds.split(',')
-    for (const id of ids) seenHere.add(id)
-    void seen({ key: displayKey(), ids: ids as Id<'notifications'>[] }).catch(() => {})
-  }, [open, unseenIds, seen])
+    const ids = unseenIds.split(',') as Id<'notifications'>[]
+    void seen({ key: displayKey(), ids, ...(takesOpened ? { opened: true } : {}) }).catch(() => {})
+  }, [open, unseenIds, takesOpened, seen])
   /**
    * Why what was last put away here is still there, said at the head of the tray for as long as it
    * is open: the site's own words over the screen wait behind the tray, and would say it too late.
