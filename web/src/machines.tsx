@@ -581,6 +581,13 @@ function AppRow({ m, h, online, act, refused }: { m: Machine; h: Harness; online
   const wakeable = couldWake && wakesOn(m.system, m.reopens)
   const wake = useChosen(m.wakes.some((w) => w.harness === h.id))
   const wakes = wake.shown
+  // What has to come before Auto-wake can be turned on, which It refuses for an app that is not connected: said beside a switch that is off, which cannot be pressed meanwhile
+  const first =
+    wakes || h.addon === 'connected' || h.addon === 'needs_approval'
+      ? null
+      : h.addon === 'disabled'
+        ? `It’s add-on is turned back on in ${appName(h.id)}`
+        : `${appName(h.id)} is connected`
   // Whether a conversation It reopens runs under the app's own automatic reviewer: only for an app that has one, and only said where Auto-wake is on
   // The mode its reopened conversations run in: only for an app that offers a choice, and only said where Auto-wake is on
   const modes = wakeable && wakes ? WAKE_MODES[h.id as AppName] : undefined
@@ -639,6 +646,7 @@ function AppRow({ m, h, online, act, refused }: { m: Machine; h: Harness; online
                   : wakes && h.runtime?.idle === false
                     ? 'On, waiting while this app is open'
                     : `Opens ${appName(h.id)} here, with nobody watching, when you use a page whose conversation is closed.`}
+                {first && ` You can turn it on once ${first}.`}
               </span>
             </span>
             <input
@@ -648,7 +656,7 @@ function AppRow({ m, h, online, act, refused }: { m: Machine; h: Harness; online
               aria-label={`Auto-wake ${appName(h.id)}, ${m.name}`}
               checked={wakes}
               // A connection failure must not stop the owner from turning existing permission off.
-              disabled={!wakes && h.addon !== 'connected' && h.addon !== 'needs_approval'}
+              disabled={first !== null}
               onChange={() => wake.choose(!wakes, act(setWake({ machineId, harness: h.id, on: !wakes }), h.id))}
             />
           </label>

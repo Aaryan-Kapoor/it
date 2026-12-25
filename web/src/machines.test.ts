@@ -413,6 +413,30 @@ describe('a switch or a choice of an app, from when it is pressed', () => {
     await again()
     expect(pick().value).toBe('read-only')
   })
+
+  test.each([
+    ['disabled', 'You can turn it on once It’s add-on is turned back on in Codex.'],
+    ['error', 'You can turn it on once Codex is connected.'],
+    ['not_connected', 'You can turn it on once Codex is connected.'],
+  ])('Auto-wake turned off while its app is not connected (%s) says when it can be turned on again', async (addon, says) => {
+    const at = (on: boolean) => ready({ harnesses: [{ id: 'codex', version: '0.167.2', addon }], wakes: on ? [{ harness: 'codex', since: NOW }] : [] })
+    const line = () => row('Codex').querySelector('.wake-row .row-sub')!.textContent
+    waiting = []
+    machines = [at(true)]
+    await shown()
+    // On, it can be turned off, and nothing is said of turning it on
+    expect([switches()[1]!.checked, switches()[1]!.disabled]).toEqual([true, false])
+    expect(line()).not.toContain('You can turn it on')
+    // It refuses to turn it on there, so it is not offered from the press on, and the row says why
+    await press(1)
+    expect([switches()[1]!.checked, switches()[1]!.disabled]).toEqual([false, true])
+    expect(line()).toContain(says)
+    machines = [at(false)]
+    await act(async () => waiting![0]!())
+    await again()
+    expect([switches()[1]!.checked, switches()[1]!.disabled]).toEqual([false, true])
+    expect(line()).toContain(says)
+  })
 })
 
 describe('the Machines page', () => {
