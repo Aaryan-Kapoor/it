@@ -6764,8 +6764,9 @@ fieldset.media-bar {
     flex-basis: 200px;
   }
   /* But a row with nothing said under its name keeps its one control beside the name, as a
-     switch is: going under, it would make the row twice as tall for nothing */
-  .row:not(:has(> .row-main > .row-sub)) > .row-actions {
+     switch is: going under, it would make the row twice as tall for nothing. While a display's
+     name is a field it says nothing under it either, and the field has the width */
+  .row:not(:has(> .row-main > .row-sub), :has(> form.row-main)) > .row-actions {
     flex-basis: auto;
     margin-left: auto;
     justify-content: flex-end;
