@@ -2,13 +2,14 @@
 // itself, and the script in every page. A browser refuses the whole of a script for one thing in it
 // that it does not know, and then nothing of the site is there. This reads the built files
 // (`npm run generate`), as what a library brings is in no source of ours.
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { transform } from 'esbuild'
 import { expect, test } from 'vitest'
 
 const root = path.join(__dirname, '../..')
 const site = path.join(root, 'web/dist')
+if (!existsSync(site)) throw new Error('There is no built site to read. Run `npm run generate` first.')
 const built = [
   ...readdirSync(site, { recursive: true, encoding: 'utf8' })
     .filter((name) => name.endsWith('.js'))
@@ -19,11 +20,20 @@ const built = [
 /** What is told of each: those that a browser of its age would refuse, and what for. */
 const OLD = ['safari16.0', 'chrome103', 'firefox104']
 
+/** What a regular expression may have that Safari 16.0 refuses, by how it is written. esbuild sees the first alone, and that only outside a string. */
+const IN_PATTERNS = {
+  'a look behind': /\(\?<[=!]/,
+  'flags for a part': /\(\?(?:[ims]+(?:-[ims]*)?|-[ims]+):/,
+  // One expression has no bare slash in it, so two of them side by side are not taken for one
+  'two groups of one name': /\(\?<([\w$]+)>(?:[^/\n]|\\\/)*\(\?<\1>/,
+}
 /** What of a script those browsers do not know: where writing it for them changes it, the first place that changes. */
 async function unknown(code: string): Promise<string | undefined> {
   // In a string too, where it is refused only as it is come to
-  const behind = /\(\?<[=!]/.exec(code)
-  if (behind) return `a look behind: ${code.slice(Math.max(0, behind.index - 60), behind.index + 40)}`
+  for (const [what, how] of Object.entries(IN_PATTERNS)) {
+    const found = how.exec(code)
+    if (found) return `${what}: ${code.slice(Math.max(0, found.index - 60), found.index + 40)}`
+  }
   const written = async (target: string | string[]) => (await transform(code, { target, minifySyntax: true, logLevel: 'silent' })).code.split('\n')
   const [now, then] = await Promise.all([written('esnext'), written(OLD)])
   return now
@@ -42,7 +52,16 @@ test('the built site, its workers and the script in every page have nothing that
 })
 
 test('what such a browser refuses is seen, whichever way it is written', async () => {
-  for (const code of ['a.split(/(?<=b)c/)', 'new RegExp("(?<!b)c")', 'class A { static { a() } }', '/[a--b]/v.test(a)'])
+  for (const code of [
+    'a.split(/(?<=b)c/)',
+    'new RegExp("(?<!b)c")',
+    'class A { static { a() } }',
+    '/[a--b]/v.test(a)',
+    '/(?i:a)b/',
+    '/(?-i:a)b/',
+    '/(?<a>x\\/)|(?<a>y)/',
+  ])
     expect(await unknown(code), code).toBeTruthy()
-  for (const code of ['a.match(/(?<name>b)c/)', 'class A { static a = 1; #b = 2 }', 'a ??= b?.c']) expect(await unknown(code), code).toBeUndefined()
+  for (const code of ['a.match(/(?<name>b)c/)', 'class A { static a = 1; #b = 2 }', 'a ??= b?.c', '/(?<a>x)(?:b)/.test(c), /(?<a>y)/.test(c)'])
+    expect(await unknown(code), code).toBeUndefined()
 })
