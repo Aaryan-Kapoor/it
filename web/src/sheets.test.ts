@@ -271,6 +271,20 @@ describe('the site’s stylesheets', () => {
       expect(readFileSync(path.join(here, file), 'utf8'), file).toMatch(/className="(?:page-talk|ws|cp)-send"[^<]*<IconSend \/>/)
   })
 
+  test('a key is boxed wherever it is named, and Enter has one sign', () => {
+    const foot = (file: string, from: string) => {
+      const source = readFileSync(path.join(here, file), 'utf8')
+      return [
+        ...source
+          .slice(source.indexOf(from))
+          .slice(0, 700)
+          .matchAll(/className="kbd">([^<]*)</g),
+      ].map((m) => m[1])
+    }
+    expect(foot('finder.tsx', 'className="finder-keys"')).toEqual(['↑', '↓', '↵', 'esc'])
+    expect(foot('workspace-seat.tsx', 'className="ws-p-hint"')).toEqual(['↵', 'esc'])
+  })
+
   test('paper has the colours of the light scheme, whatever scheme the screen has', () => {
     expect(sheets.find((s) => s.file === 'styles.css')!.text).toMatch(/@media \(prefers-color-scheme: light\), print \{\s*:root \{\s*color-scheme: light;/)
   })

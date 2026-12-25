@@ -246,7 +246,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-/* A key of the keyboard, named beside what it does, here and in a workspace */
+/* A key of the keyboard, named beside what it does, here, in a workspace and in the finder */
 .pl-key,
 .kbd {
   flex: none;
@@ -260,6 +260,11 @@
   background: var(--panel);
   color: var(--fg-muted);
   font: 10.5px / 1 var(--font);
+}
+/* In the line at the foot of the open seat and of the finder */
+:is(.ws-p-hint, .finder-keys) .kbd {
+  display: inline-grid;
+  margin-right: 3px;
 }
 /* An agent app's mark, in its small box */
 .cp-mk {

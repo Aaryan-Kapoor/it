@@ -158,9 +158,16 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
         </div>
         <div className="finder-footer" data-more={more ? '' : undefined}>
           <span className="finder-keys">
-            <span>↑↓ navigate</span>
-            <span>↵ open</span>
-            <span>esc close</span>
+            <span>
+              <span className="kbd">↑</span>
+              <span className="kbd">↓</span> navigate
+            </span>
+            <span>
+              <span className="kbd">↵</span> open
+            </span>
+            <span>
+              <span className="kbd">esc</span> close
+            </span>
           </span>
           {more && (
             <span className="finder-more" aria-hidden="true">

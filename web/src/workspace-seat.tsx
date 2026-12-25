@@ -784,7 +784,7 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
             />
             <div className="ws-p-hint">
               <span>
-                <span className="kbd">⏎</span> send
+                <span className="kbd">↵</span> send
               </span>
               <span>
                 <span className="kbd">esc</span> close

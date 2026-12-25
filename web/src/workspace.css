@@ -1065,10 +1065,6 @@
   display: flex;
   gap: 12px;
 }
-.ws-p-hint .kbd {
-  display: inline-grid;
-  margin-right: 3px;
-}
 .ws-p-hint-far {
   margin-left: auto;
 }
