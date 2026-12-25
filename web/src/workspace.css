@@ -1539,11 +1539,6 @@
   margin-left: -8px;
   color: var(--fg-muted);
 }
-/* Where it rests at the top of the page, a notice rises from the foot instead, and does not cover it */
-.shell:has(.ws-seat--button[data-corner^="t"]) .toast-stack {
-  top: auto;
-  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-}
 @media (prefers-reduced-motion: reduce) {
   .ws-rest-b[data-s="working"]::before {
     animation: none;
