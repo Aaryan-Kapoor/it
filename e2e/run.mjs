@@ -6551,11 +6551,13 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
     JSON.stringify(await it(A, ['displays'])),
   )
   // The tab that finds the browser paired names the session it signed out of once more, which
-  // is over: its cookie is cleared again, and nothing is ended
+  // is over: its cookie is cleared again, and nothing is ended. Until then it is a tab of a browser
+  // that is not paired, and names it as above each time it asks, as when the other tab closes and
+  // while the address is being made: no more of those from the sign-out on than are allowed there
   const namedOncePaired = () => one.exchanges.filter((x) => x.path === '/session/end' && x.tab === page && x.sent >= pairedAgainFrom)
-  await until(() => namedOncePaired().some((x) => x.answered !== null), 15_000, 50)
+  await until(() => namedOncePaired().some((x) => x.status === 409), 15_000, 50)
   const oncePaired = {
-    answered: namedOncePaired()
+    answered: namedIn(page)
       .map((x) => x.status)
       .join(),
     theSessionItSignedOutOf: namedOncePaired().every((x) => x.named === namedIn(second)[0]?.named),
@@ -6563,7 +6565,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   }
   check(
     'and the tab that finds the browser paired again names the session it signed out of once, and is told that the browser holds another: nothing is ended by it',
-    JSON.stringify(oncePaired) === JSON.stringify({ answered: '409', theSessionItSignedOutOf: true, stillPaired: 200 }),
+    /^401(,401){0,3},409$/.test(oncePaired.answered) && oncePaired.theSessionItSignedOutOf && oncePaired.stillPaired === 200,
     JSON.stringify(oncePaired),
   )
 
