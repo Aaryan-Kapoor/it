@@ -841,6 +841,51 @@ describe('the lock one connector holds for a folder', () => {
     expect(readdirSync(home).filter((name) => name.startsWith('connector.'))).toEqual([])
   })
 
+  test.skipIf(process.platform === 'win32')(
+    'a connector that stops once another has taken its place leaves that other’s socket, and whoever asks there is answered',
+    async () => {
+      await start()
+      const at = path.join(home, 'connector.sock')
+      // Another takes the folder over as a connector does: the lock, then the socket, then the note
+      writeFileSync(lock(), heldByAnother(kept()))
+      rmSync(at)
+      const other = http.createServer((_req, res) => res.end('the other'))
+      await new Promise<void>((resolve) => other.listen(at, resolve))
+      writeFileSync(infoFile(), JSON.stringify({ pid: ALIVE, socket: at, token: 'a'.repeat(48) }))
+      try {
+        await stop?.()
+        stop = null
+        const answer = await new Promise((resolve) => {
+          http
+            .get({ socketPath: at, path: '/health' }, (res) => res.on('data', (d) => resolve(String(d))))
+            .on('error', (err: { code?: string }) => resolve(err.code))
+        })
+        expect(answer).toBe('the other')
+        expect(
+          readdirSync(home)
+            .filter((name) => name.startsWith('connector.'))
+            .sort(),
+        ).toEqual(['connector.json', 'connector.lock', 'connector.sock'])
+      } finally {
+        await new Promise((resolve) => other.close(resolve))
+      }
+    },
+  )
+
+  test.skipIf(process.platform === 'win32')(
+    'a connector starts over what one that crashed left at either of its socket’s names, and leaves neither when it ends',
+    async () => {
+      folder()
+      const [at, opening] = [path.join(home, 'connector.sock'), path.join(home, 'connector.new')]
+      for (const file of [at, opening]) writeFileSync(file, 'left behind')
+      expect(await starting()).toBe('running')
+      expect([(await local<{ ok: boolean }>('/health'))?.ok, existsSync(opening)]).toEqual([true, false])
+      await stop?.()
+      stop = null
+      expect([existsSync(at), existsSync(opening)]).toEqual([false, false])
+    },
+  )
+
   test('is given its name only once it is whole: it is written under another name first, and nothing is ever under its own name that names no holder', async () => {
     // Whom the lock named at the moment it was given its name, and whether anything had that name then
     const given: { pid: unknown; there: boolean }[] = []

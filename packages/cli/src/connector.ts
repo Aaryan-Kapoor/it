@@ -300,6 +300,8 @@ const routeOf = (asked: string | undefined): string => {
 }
 export const infoFile = () => inHome('connector.json')
 const socketFile = () => inHome('connector.sock')
+/** Where the socket is opened, before it is given the name add-ons ask at. No longer than that name, since a socket's path can only be so long. */
+const openingFile = () => inHome('connector.new')
 const journalFile = () => inHome('journal.jsonl')
 const aliasFile = () => inHome('aliases.json')
 /**
@@ -6459,12 +6461,14 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   if (useSocket && Buffer.byteLength(socketFile()) > 100)
     throw new Problem(`${home()} is too long a path for the connector's socket.`, 'home_too_long', 'Set IT_HOME to a shorter one.')
   if (useSocket) {
-    rmSync(socketFile(), { force: true })
+    rmSync(openingFile(), { force: true })
     // Where the socket is, is where add-ons ask: only the holder of the lock may be found there
     if (!holdsLock()) throw lockLost()
-    await new Promise<void>((resolve, reject) => server.once('error', reject).listen(socketFile(), resolve))
-    chmodSync(socketFile(), 0o600)
-    info.socket = socketFile()
+    // Closing a listener takes away the file it was told to listen at, whoever's that is by
+    // then. So it is told another name than the one add-ons ask at: this connector may close
+    // because another has taken its place, and that one's socket has to stay
+    await new Promise<void>((resolve, reject) => server.once('error', reject).listen(openingFile(), resolve))
+    chmodSync(openingFile(), 0o600)
   } else {
     if (!holdsLock()) throw lockLost()
     await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
@@ -6474,10 +6478,14 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   // come to be another's meanwhile is not written over: this one closes what it opened and stops
   if (!holdsLock()) {
     server.close()
-    if (info.socket) rmSync(info.socket, { force: true })
+    if (useSocket) rmSync(openingFile(), { force: true })
     throw lockLost()
   }
   try {
+    if (useSocket) {
+      renameSync(openingFile(), socketFile())
+      info.socket = socketFile()
+    }
     writePrivate(infoFile(), info)
     listeningSince = performance.now()
   } catch (err) {
