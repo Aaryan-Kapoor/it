@@ -618,6 +618,25 @@ describe('a notice over the screen', () => {
   test('what is pressed is said to wait at once where there is no connection, and within a few seconds over one that says it is there and carries nothing', async () => {
     const { connectionBy, orWaits, UNANSWERED, WAITS } = await import('./notifications')
     const own = () => [...host.querySelectorAll('.toast--own .toast-text')].map((t) => t.textContent)
+  test('what is asked for now or not at all is said to be on its way once it has not been answered for a few seconds, and never to be done later', async () => {
+    const { ASKED_NOW, connectionBy, orWaits } = await import('./notifications')
+    const own = () => [...host.querySelectorAll('.toast--own .toast-text')].map((t) => t.textContent)
+    let answered!: () => void
+    await toasts()
+    try {
+      connectionBy(() => false)
+      void orWaits(new Promise<void>((r) => (answered = r)), { now: true })
+      await later(900)
+      expect(own()).toEqual([])
+      await later(3_500)
+      expect(own()).toEqual([ASKED_NOW])
+      await act(async () => answered())
+      expect(own()).toEqual([])
+    } finally {
+      connectionBy(() => true)
+    }
+  })
+
     const never = () => void orWaits(new Promise(() => {}))
     await toasts()
     try {

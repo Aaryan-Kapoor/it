@@ -95,6 +95,8 @@ export const copyLink = (path: string): Promise<void> =>
 export const WAITS = 'Can’t reach It. This waits, and is done when It is back. Keep this tab open.'
 /** And one that It has not answered over a connection that says it is there, which may carry nothing. */
 export const UNANSWERED = 'It has not answered yet. This waits, and is done once it does. Keep this tab open.'
+/** And one asked for now or not at all (`askNow`), which waits for nothing: that it is still being asked, and that it is not done later. */
+export const ASKED_NOW = 'It has not answered yet. This is not kept for later, and what comes of it is said here.'
 /** How long something asked of It may go unanswered with no connection before it is said to wait: a connection that drops for a moment comes back sooner. */
 const WAITS_AFTER_MS = 800
 let connected = (): boolean => true
@@ -106,6 +108,7 @@ export const connectionBy = (is: () => boolean): void => {
 export interface Waiting {
   tell?: (words: string) => void
   asksPerson?: boolean
+  now?: boolean
 }
 /** What was asked of It and is not answered yet. Once none is left, nothing waits, and what says that something does goes. */
 const unanswered = new Set<Promise<unknown>>()
@@ -115,23 +118,23 @@ const unanswered = new Set<Promise<unknown>>()
  * not answered within a few seconds is said to wait whatever the connection says of itself, as a
  * click on a page is. Said over the screen, or by `tell`, where what was pressed has a place of its
  * own to say it in. `asksPerson` is for what the browser asks the person about first, which waits
- * for their answer and not for It's. Passes on what was asked.
+ * for their answer and not for It's, and `now` for what is asked with `askNow`. Passes on what was asked.
  */
-export function orWaits<T>(asked: Promise<T>, { tell = (words) => say(words, 'error'), asksPerson = false }: Waiting = {}): Promise<T> {
+export function orWaits<T>(asked: Promise<T>, { tell = (words) => say(words, 'error'), asksPerson = false, now = false }: Waiting = {}): Promise<T> {
   let done = false
   if (!asksPerson) unanswered.add(asked)
   const over = () => {
     done = true
     unanswered.delete(asked)
-    if (!unanswered.size) for (const s of said) if (s.text === WAITS || s.text === UNANSWERED) unsay(s.id)
+    if (!unanswered.size) for (const s of said) if ([WAITS, UNANSWERED, ASKED_NOW].includes(s.text)) unsay(s.id)
   }
   asked.then(over, over)
   setTimeout(() => {
     if (done) return
-    if (!connected()) return tell(WAITS)
+    if (!connected() && !now) return tell(WAITS)
     if (asksPerson) return
     setTimeout(() => {
-      if (!done) tell(connected() ? UNANSWERED : WAITS)
+      if (!done) tell(now ? ASKED_NOW : connected() ? UNANSWERED : WAITS)
     }, ON_ITS_WAY_MS - WAITS_AFTER_MS)
   }, WAITS_AFTER_MS)
   return asked

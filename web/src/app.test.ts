@@ -568,8 +568,10 @@ describe('a newer It', () => {
     }
     await start(path)
     await press('Update')
-    expect(host.querySelector('.update-bar')?.textContent).toContain('Update refused.')
-    await press('Later')
+    // In the bar on Pages, and over the view the person is in where that has no bar: they are not taken from it
+    expect(host.querySelector(path === '/' ? '.update-bar' : '.toast--error')?.textContent).toContain('Update refused.')
+    expect(location.pathname).toBe(path)
+    if (path === '/') await press('Later')
   })
 
   test('is not said on a screen, which may not update It and is not asked what machines there are', async () => {
