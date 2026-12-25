@@ -779,6 +779,42 @@ describe.skipIf(!shell || process.platform === 'win32').each([
 describe.skipIf(!shell || process.platform === 'win32')('the browser suite on macOS and Windows', () => {
   const stackAt = flow.findIndex((step) => step.includes('node e2e/stack.mjs'))
 
+  // Git's bash hands on to whatever it starts there that Ctrl-C is switched off, and the backend program stops on nothing else
+  test('starts the stack on Windows so that what it starts hears Ctrl-C, and as it is everywhere else', () => {
+    const start = scriptOf(flow.find((step) => step.includes('id: stack')))
+    const temp = mkdtempSync(path.join(os.tmpdir(), 'it-platforms-test-'))
+    try {
+      const bin = path.join(temp, 'bin')
+      mkdirSync(bin)
+      // Each stand-in notes how it was run, and the one for PowerShell runs what it was given
+      writeFileSync(path.join(bin, 'node'), '#!/bin/sh\necho "node $*" >> "$NOTED"\n')
+      writeFileSync(path.join(bin, 'powershell.exe'), '#!/bin/sh\necho "powershell $*" >> "$NOTED"\nwhile [ "$1" != node ]; do shift; done\n"$@"\n')
+      for (const name of ['node', 'powershell.exe']) chmodSync(path.join(bin, name), 0o755)
+      for (const system of ['Windows', 'macOS']) {
+        const own = path.join(temp, system)
+        mkdirSync(own)
+        const noted = path.join(own, 'noted')
+        const ran = asRunner(`${start}\nfor _ in $(seq 1 50); do [ -s "$RUNNER_TEMP/it-stack.ended" ] && break; sleep 0.1; done`, {
+          env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, NOTED: noted, RUNNER_OS: system, RUNNER_TEMP: own, IT_STACK_LOGS: path.join(own, 'logs') },
+          cwd: root,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+        expect(ran.status, ran.stderr).toBe(0)
+        const lines = readFileSync(noted, 'utf8').trim().split('\n')
+        expect(lines.sort(), system).toEqual(
+          [
+            'node e2e/ready.mjs 300',
+            'node e2e/stack.mjs',
+            ...(system === 'Windows' ? ['powershell -NoProfile -ExecutionPolicy Bypass -File e2e/hears-ctrl-c.ps1 node e2e/stack.mjs'] : []),
+          ].sort(),
+        )
+        expect(readFileSync(path.join(own, 'it-stack.ended'), 'utf8').trim()).toBe('0')
+      }
+    } finally {
+      rmSync(temp, { recursive: true, force: true })
+    }
+  })
+
   test('says that the job was cut off where Windows ended the stack with it, and waits for a stack everywhere else', () => {
     const stop = flow.find((step) => step.includes('id: stop'))
     expect(stop).toMatch(/^ {10}JOB: \$\{\{ job\.status \}\}$/m)
