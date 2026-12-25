@@ -239,6 +239,10 @@ button {
 :focus-visible {
   outline: 2px solid var(--ring);
   outline-offset: 2px;
+}
+/* The ring follows what it is round, and words that have no corners of their own are given these.
+   It gives way to every other rule, so that a round button that has the keys stays round */
+:where(:focus-visible) {
   border-radius: 4px;
 }
 
@@ -1800,8 +1804,8 @@ a.card-preview {
   width: 6px;
   height: 6px;
   border-radius: 50%;
-  background: #34d399;
-  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.28);
+  background: var(--ok);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--ok) 28%, transparent);
   animation: dot-breathe 2.4s ease-in-out infinite;
 }
 
@@ -1815,6 +1819,8 @@ a.card-preview {
   animation: spin 0.85s linear infinite;
 }
 
+/* How much waits for the page's agent, counted as the bell counts: nothing went wrong, so it is
+   not red, and it asks nothing of the person, so it is not the amber of a card that does */
 .card-badge {
   position: absolute;
   top: 8px;
@@ -1822,8 +1828,8 @@ a.card-preview {
   min-width: 22px;
   height: 22px;
   border-radius: var(--r-pill);
-  background: var(--danger-solid);
-  color: #fff;
+  background: var(--fg);
+  color: var(--bg);
   font-size: var(--t-xs);
   font-weight: 600;
   font-variant-numeric: tabular-nums;
@@ -1831,7 +1837,7 @@ a.card-preview {
   text-align: center;
   padding: 0 6px;
   z-index: 5;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.4);
+  box-shadow: 0 0 0 2px var(--bg);
   animation: badge-pop 0.36s var(--ease-out) both;
 }
 
@@ -3092,7 +3098,6 @@ input.card-title::selection {
 .need-others:focus-visible {
   outline: 2px solid var(--fg);
   outline-offset: 2px;
-  border-radius: 7px;
 }
 .need-others i {
   width: 6px;
@@ -4224,14 +4229,19 @@ form.row-main {
   min-width: 7.5rem;
   margin: 0;
   padding: 0 30px 0 11px;
-  border: 1px solid var(--line-strong);
+  border: 1px solid var(--line-control);
   background-color: var(--sunken);
   color: var(--fg);
   font-weight: 500;
 }
 .list-view .grid-sort:hover {
   background-color: var(--sunken);
-  border-color: color-mix(in oklab, var(--fg) 24%, transparent);
+  border-color: color-mix(in oklab, var(--fg) 46%, transparent);
+}
+/* One ring, which is the field's own, and not the bar's outline round it as well */
+.list-view .grid-sort:focus {
+  border-color: var(--ring);
+  outline: 2px solid transparent;
 }
 
 /* Turn back on, under an app that has It's add-on turned off, and why it could not be where it was not */
@@ -4352,6 +4362,9 @@ form.row-main {
 .wake-mode-one {
   justify-self: start;
   max-width: 100%;
+}
+.wake-mode-pick {
+  font-size: var(--t-body);
 }
 .wake-mode-one {
   font-size: var(--t-sm);
@@ -7068,8 +7081,11 @@ fieldset.media-bar {
 
 /* With the system's own colours forced, as Windows High Contrast does, what is drawn with shadows
    is not drawn at all: the choices, the switches and the chosen segment are drawn as the system
-   draws them, and a focus that has no outline of its own is given one */
+   draws them, a panel is given its edge, and a focus that has no outline of its own is given one */
 @media (forced-colors: active) {
+  .panel {
+    border: 1px solid CanvasText;
+  }
   .net-radio,
   .list-view input[type="radio"],
   .modal-panel input[type="radio"],

@@ -956,11 +956,14 @@ describe('the machine', () => {
     await shown([threads])
     await open()
     await click(control('machine'))
-    const sw = pop()!.querySelector('.pop-switch button') as HTMLButtonElement
-    expect(pop()!.querySelector('.pop-switch span')!.textContent).toBe('In T3 Code')
-    expect(sw.getAttribute('aria-checked')).toBe('false')
-    await click(sw)
-    expect(sw.getAttribute('aria-checked')).toBe('true')
+    // The switch is an input, and no field to type in: the keys go to the machine that is chosen
+    expect(document.activeElement).toBe(row('studio'))
+    const sw = pop()!.querySelector('input[role="switch"]') as HTMLInputElement
+    expect(sw.labels![0]!.textContent).toBe('In T3 Code')
+    expect(sw.checked).toBe(false)
+    // Its words are part of it, as those of every other switch are
+    await click(sw.labels![0]!.querySelector('span'))
+    expect(sw.checked).toBe(true)
     expect(control('machine')!.textContent).toBe('studio · T3')
     await key(document.activeElement!, 'Escape')
     await type('go')

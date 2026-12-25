@@ -55,6 +55,8 @@ export interface GridCard {
    * workspace's own failure has ("Could not start", "Stopped with an error", "Machine removed").
    */
   mark: string | null
+  /** Whether the mark is of a failure, which has the red dot a failed agent has in its workspace. */
+  failed: boolean
   /** Whether it finished, said something or opened a page since the person last opened it here. */
   unseen: boolean
   /** The page its picture is of, or nothing before it has one. A page with nothing published yet is drawn as its stand-in. */
@@ -191,6 +193,7 @@ export function cardOfWorkspace(w: WorkspaceCardRow, face: PageCardRow | null, s
             : waits
               ? 'Waiting to start'
               : (STILL[status] ?? null),
+    failed: status === 'failed',
     unseen: state === 'rest' && status !== 'unreachable' && came > seenAt(seen, key),
     picture: face && face.version !== null ? { id: face.id, title: face.title, version: face.version } : null,
     pending: face?.pending ?? 0,
@@ -225,6 +228,7 @@ export function cardOfPage(p: PageCardRow, screens: readonly ScreenRow[], now: n
     state,
     sentence: call?.sentence ?? null,
     mark: state === 'working' ? 'Working' : null,
+    failed: false,
     unseen: state === 'rest' && Math.max(p.updatedAt, p.saidAt ?? 0) > seenAt(seen, key),
     picture: { id: p.id, title: p.title, version: p.version },
     pending: p.pending,

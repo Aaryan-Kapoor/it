@@ -85,4 +85,22 @@ describe('the site’s stylesheets', () => {
     expect(rule![1]).toContain('display: block')
     expect(rule![1]).toContain('flex: none')
   })
+
+  test('what has the keys keeps its own corners: the ring’s rule sets none, but by one that gives way to every other', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    expect(/\n:focus-visible \{([^}]*)\}/.exec(shared)![1]).not.toContain('border-radius')
+    expect(shared).toMatch(/\n:where\(:focus-visible\) \{\n {2}border-radius: 4px;/)
+  })
+
+  test('in a workspace, what has its edge from a shadow has a border where High Contrast draws no shadow', () => {
+    const sheet = sheets.find((s) => s.file === 'workspace.css')!.text
+    const at = sheet.indexOf('@media (forced-colors: active)')
+    const forced = new Set(sheet.slice(at, sheet.indexOf('border: 1px solid CanvasText', at)).match(/\.ws-[\w-]+/g))
+    // An edge a pixel wide; the wider ones are a state of something that has one, and a dot has none
+    const edged = [...sheet.slice(0, at).matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+      .filter(([, selector, rule]) => /inset 0 0 0 1px/.test(rule!) && !selector!.includes('::'))
+      .flatMap(([, selector]) => selector!.split(',').map((s) => s.match(/\.ws-[\w-]+/g)?.at(-1)))
+    expect(edged.length).toBeGreaterThan(15)
+    expect(edged.filter((name) => !name || !forced.has(name))).toEqual([])
+  })
 })

@@ -198,8 +198,8 @@ describe('the cards', () => {
         ],
       ),
     )
-    expect(c['w:wfail']).toMatchObject({ state: 'rest', mark: 'Could not start' })
-    expect(c['w:wstop']).toMatchObject({ state: 'rest', mark: 'Stopped' })
+    expect(c['w:wfail']).toMatchObject({ state: 'rest', mark: 'Could not start', failed: true })
+    expect(c['w:wstop']).toMatchObject({ state: 'rest', mark: 'Stopped', failed: false })
   })
 
   test('each failure is said in its own words in the corner, as the workspace says it', () => {
@@ -215,6 +215,7 @@ describe('the cards', () => {
       ),
     )
     expect([c['w:werr']?.mark, c['w:wgone']?.mark, c['w:wwoke']?.mark]).toEqual(['Stopped with an error', 'Machine removed', 'Could not reopen'])
+    expect(Object.values(c).map((x) => x.failed)).toEqual([true, true, true])
   })
 
   test('a call its agent made needs the person though its run failed since: it can still be answered', () => {
