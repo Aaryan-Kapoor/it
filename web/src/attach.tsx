@@ -125,12 +125,17 @@ export function Thumb({ file, label }: { file: Blob; label: string }) {
 }
 
 /**
- * Said under a box to an agent that holds more than a message takes. Nothing typed or pasted is
- * cut to fit, which would send the start of a pasted log without its end, the error usually
- * among it: the person sees how much is there and shortens it, and it is not sent until then.
+ * Said by a box to an agent that holds more than a message takes, or, in the composer, more than a
+ * start does. Nothing typed or pasted is cut to fit, which would send the start of a pasted log
+ * without its end, the error usually among it: the person sees how much is there and shortens it,
+ * and it is not sent until then.
  */
-export const tooLongSaid = (length: number): string =>
-  `This is ${length.toLocaleString('en')} characters, and a message is at most ${LIMITS.messageText.toLocaleString('en')}. Shorten it to send it.`
+export const tooLongSaid = (length: number, of: 'message' | 'start' = 'message'): string =>
+  `This is ${length.toLocaleString('en')} characters, and ${
+    of === 'start'
+      ? `what you ask is at most ${LIMITS.startPrompt.toLocaleString('en')}. Shorten it to start.`
+      : `a message is at most ${LIMITS.messageText.toLocaleString('en')}. Shorten it to send it.`
+  }`
 
 /** Files held somewhere other than the box's own state, with how they are changed. */
 export type FilesHeld = readonly [Picked[], (change: (was: Picked[]) => Picked[]) => void]
@@ -142,11 +147,21 @@ export type FilesHeld = readonly [Picked[], (change: (was: Picked[]) => Picked[]
  * change from the conversation into the page. Like the box above a page, it is kept in this tab
  * alone, and a reload begins with an empty box. Words that could not be sent are put back only
  * into a box that is empty; where the person has typed since, they are kept beside it (`failed`).
+ * The box above a page keeps here too the last few things sent from it (`sent`), which are there
+ * again when the page is. A workspace's are its conversation, which It keeps.
  */
 export interface Draft {
   text: string
   files: Picked[]
   failed: { text: string; files: Picked[] } | null
+  sent?: SentFrom[]
+}
+/** Something sent from the box above a page: the id it was sent under, when, and the action It made of it, once that is known. */
+export interface SentFrom {
+  id: string
+  text: string
+  at: number
+  actionId?: string
 }
 const EMPTY_DRAFT: Draft = { text: '', files: [], failed: null }
 const drafts = new Map<string, Draft>()
@@ -163,12 +178,13 @@ whenLetGo(() => {
 })
 // Through a reload of the tab, the words are kept, and a file is not: it would have to be added again
 keptInTab('drafts', {
-  now: () => [...drafts].flatMap(([key, d]) => (d.text.trim() ? [[key, d.text]] : [])),
+  now: () => [...drafts].flatMap(([key, d]) => (d.sent?.length ? [[key, d.text, d.sent]] : d.text.trim() ? [[key, d.text]] : [])),
   drop: () => drafts.clear(),
   take: (was) => {
     if (!Array.isArray(was)) return
-    for (const [key, text] of was as [unknown, unknown][])
-      if (typeof key === 'string' && typeof text === 'string' && !drafts.has(key)) drafts.set(key, { ...EMPTY_DRAFT, text })
+    for (const [key, text, sent] of was as [unknown, unknown, unknown][])
+      if (typeof key === 'string' && typeof text === 'string' && !drafts.has(key))
+        drafts.set(key, { ...EMPTY_DRAFT, text, ...(Array.isArray(sent) ? { sent: sent as SentFrom[] } : {}) })
     for (const fn of draftHearers) fn()
   },
 })
@@ -182,11 +198,14 @@ export function dropDrafts(gone: (key: string) => boolean): void {
 /** Changes the draft under a name. */
 export function changeDraft(key: string, change: (d: Draft) => Draft): void {
   const next = change(draftOf(key))
-  if (!next.text && !next.files.length && !next.failed) drafts.delete(key)
+  if (!next.text && !next.files.length && !next.failed && !next.sent?.length) drafts.delete(key)
   else drafts.set(key, next)
   tabChanged()
   for (const fn of draftHearers) fn()
 }
+/** Puts words and files that could not be sent back under a name: into a box that is empty, or beside what has been typed in it since, to be sent again. */
+export const giveBack = (key: string, text: string, files: Picked[]): void =>
+  changeDraft(key, (d) => (!d.text.trim() && !d.files.length ? { ...d, text, files, failed: null } : { ...d, failed: { text, files } }))
 /** The draft under a name, and how it is changed, as a box draws it. */
 export function useDraft(key: string): readonly [Draft, (change: (d: Draft) => Draft) => void] {
   const draft = useSyncExternalStore(hearDrafts, () => draftOf(key))

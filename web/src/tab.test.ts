@@ -38,6 +38,23 @@ test('words not sent, and that the person stayed on Pages, are there again after
   expect((await site()).words('page user-1 page-1')).toBe('')
 })
 
+test('what was sent from the box above a page is there again after a reload, with a draft or with none, and goes with the pairing', async () => {
+  const sent = [{ id: 'typed-1', text: 'Make it bigger', at: 1, actionId: 'a1' }]
+  await site()
+  const { changeDraft } = await import('./attach')
+  changeDraft('page user-1 page-1', (d) => ({ ...d, sent }))
+  changeDraft('page user-1 page-2', (d) => ({ ...d, text: 'And a dr', sent }))
+  reload()
+  await site()
+  const { draftOf } = await import('./attach')
+  expect([draftOf('page user-1 page-1').sent, draftOf('page user-1 page-2')]).toMatchObject([sent, { text: 'And a dr', sent }])
+  reload()
+  await site('user-1', 'session-2')
+  const other = await import('./attach')
+  expect(other.draftOf('page user-1 page-1').sent).toBeUndefined()
+  expect(JSON.stringify({ ...sessionStorage })).not.toContain('Make it bigger')
+})
+
 test.each([
   ['another pairing', 'user-1', 'session-2'],
   ['another person', 'user-2', 'session-3'],

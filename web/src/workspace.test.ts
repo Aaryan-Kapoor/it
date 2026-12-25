@@ -301,6 +301,7 @@ describe('where what the person typed has got to', () => {
     expect(deliveryOf('dropped', ws(), 'working', NOW, NOW)).toEqual({ is: 'dropped' })
     expect(deliveryOf(null, ws(), 'working', NOW, NOW)).toBeUndefined()
     expect(deliverySaid({ is: 'dropped' }, 'Claude Code')).toBe('Not given to Claude Code: you stopped it first')
+    expect(deliverySaid({ is: 'dropped' }, null)).toBe('Not given to your agent: you stopped it first')
   })
 
   test('one offered to a conversation that is not running waits until the agent can listen, after a moment', () => {

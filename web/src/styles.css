@@ -2768,18 +2768,17 @@ input.card-title::selection {
   place-items: center;
   width: 26px;
   height: 26px;
-  border-radius: 50%;
-  background: var(--fg);
-  color: var(--bg);
-  font-size: var(--t-sm);
-  font-weight: 600;
+  border-radius: 8px;
+  background: var(--interactive);
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--fg);
 }
-/* The agent's mark, as at the head of the open panel, a size down */
+/* The agent's mark, in a box as in a workspace's conversation, and a size down over its line */
 .page-talk-meta .page-talk-avatar {
   align-self: center;
   width: 20px;
   height: 20px;
-  font-size: var(--t-xs);
+  border-radius: 6px;
 }
 .page-talk-thread .page-talk-meta .page-talk-avatar {
   display: none;
@@ -2847,6 +2846,7 @@ input.card-title::selection {
 }
 .page-talk-mine small {
   font-size: var(--t-xs);
+  text-align: right;
   color: var(--fg-faint);
 }
 /* A message kept in this browser until It has it: the person's own, drawn as not yet gone */
@@ -2921,6 +2921,10 @@ input.card-title::selection {
 }
 .page-talk-form .error {
   color: var(--danger);
+}
+/* More than a message takes: nothing failed, and it waits for the person, as in a workspace */
+.page-talk-form .page-talk-long {
+  color: var(--wait);
 }
 @media (prefers-reduced-motion: reduce) {
   .page-talk {

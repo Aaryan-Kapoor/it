@@ -9,6 +9,21 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 const NOW = Date.now()
 /** The page as the backend gives it, which each test may change before it is drawn. */
 let page: Record<string, unknown>
+/** What became of the last things done on the page, as the backend gives it. */
+let recent: Record<string, unknown>[]
+/** One of them: something typed that It has and nobody has taken yet. */
+const action = (id: string, over: Record<string, unknown> = {}) => ({
+  id,
+  name: 'it:message',
+  at: Date.now(),
+  delivery: 'pending',
+  route: null,
+  outcome: null,
+  handedAt: null,
+  parked: false,
+  heldBack: null,
+  ...over,
+})
 /** What the backend answers a typed message with: nothing, until the test lets it. */
 let answer: { accept: (said: { actionId: string }) => void; refuse: (why: unknown) => void } | null
 const messageMutation = vi.fn(
@@ -27,7 +42,7 @@ vi.mock('convex/react', () => ({
   useAction: () => async () => ({ revoked: true }),
   useConvex: () => client,
   useMutation: () => async () => null,
-  useQuery: (fn: unknown) => ({ 'artifacts:get': page, 'actions:forArtifact': [] })[getFunctionName(fn as never)],
+  useQuery: (fn: unknown) => ({ 'artifacts:get': page, 'actions:forArtifact': recent })[getFunctionName(fn as never)],
 }))
 /** What the page's showing was last told to call when the person types in the page. */
 const frame = vi.hoisted(() => ({ typed: undefined as (() => void) | undefined }))
@@ -47,6 +62,10 @@ const opener = () => [...host.querySelectorAll('button')].find((b) => b.getAttri
 const box = () => host.querySelector<HTMLTextAreaElement>('.page-talk-form textarea')
 const send = () => host.querySelector<HTMLButtonElement>('.page-talk-send')!
 const line = () => host.querySelector('.page-talk-said .page-talk-text')?.textContent ?? null
+/** Each thing the person typed that the box shows, with where it is said to have got to. */
+const mine = () =>
+  [...host.querySelectorAll('.page-talk-mine')].map((p) => [p.querySelector('.page-talk-text')!.textContent, p.querySelector('small')?.textContent])
+const escapeOn = (on: Element) => act(async () => void on.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
 const tick = () => act(async () => new Promise<void>((r) => setTimeout(r, 0)))
 /** Types into the box as a person does, so that the site hears of it. */
 async function type(text: string) {
@@ -75,6 +94,7 @@ beforeEach(() => {
   sessionStorage.clear()
   localStorage.setItem('it.display', 'a-display-key-000001')
   page = { id: 'page-1', slug: 'plan', title: 'Plan', version: 1, agent: 'claude-code', machine: 'the laptop', machineSeenAt: NOW, said: null }
+  recent = []
   answer = null
   messageMutation.mockClear()
 })
@@ -120,10 +140,9 @@ describe('the box a person types to a page’s agent in', () => {
     expect(box()!.value).toBe('')
   })
 
-  test('a second message sent with Enter while the first is on its way is said to wait above the box, and goes once the first has been taken', async () => {
+  test('a second message sent with Enter while the first is on its way is said above the box with it, and goes once the first has been taken', async () => {
     await shown()
     const enter = () => act(async () => void box()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
-    const waiting = () => [...host.querySelectorAll('.page-talk-mine--held .page-talk-text')].map((p) => p.textContent)
     const said = () => messageMutation.mock.calls.map((c) => c[1].text)
     await act(async () => opener().click())
     await type('Add a soup')
@@ -131,17 +150,26 @@ describe('the box a person types to a page’s agent in', () => {
     await type('And something sweet')
     await enter()
     expect(box()!.value).toBe('')
-    expect(waiting()).toEqual(['Add a soup', 'And something sweet'])
+    // On its way, a message is said to be, as in a workspace, and is not drawn as one that has not gone
+    expect(mine()).toEqual([
+      ['Add a soup', 'Sending…'],
+      ['And something sweet', 'Sending…'],
+    ])
+    expect(host.querySelector('.page-talk-mine--held')).toBeNull()
     expect(said()).toEqual(['Add a soup'])
     await act(async () => answer!.accept({ actionId: 'a1' }))
     await tick()
-    expect(waiting()).toEqual(['And something sweet'])
+    expect(mine()).toEqual([
+      ['Add a soup', 'Sent'],
+      ['And something sweet', 'Sending…'],
+    ])
     expect(said()).toEqual(['Add a soup', 'And something sweet'])
     await act(async () => answer!.accept({ actionId: 'a2' }))
     await tick()
-    expect(waiting()).toEqual([])
-    // Both are the person's own, sent, until the agent answers
-    expect([...host.querySelectorAll('.page-talk-mine .page-talk-text')].map((p) => p.textContent)).toEqual(['Add a soup', 'And something sweet'])
+    expect(mine()).toEqual([
+      ['Add a soup', 'Sent'],
+      ['And something sweet', 'Sent'],
+    ])
   })
 
   test('one It is not there to take is not put back in the box, and is said to wait until it goes by itself', async () => {
@@ -151,14 +179,16 @@ describe('the box a person types to a page’s agent in', () => {
     await act(async () => send().click())
     await act(async () => answer!.refuse(new ConvexError({ code: 'unavailable', message: 'Not now.' })))
     expect(box()!.value).toBe('')
-    expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('Add a soupSaved here, not sent yet')
+    expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('Add a soupSaved on this browser, and sent when It can be reached')
     expect(host.querySelector('.page-talk .error')).toBeNull()
     const id = messageMutation.mock.calls[0]![1].clientActionId
     await tick()
     await act(async () => answer!.accept({ actionId: 'a1' }))
     await tick()
     expect(messageMutation.mock.calls.map((c) => c[1].clientActionId)).toEqual([id, id])
+    // Gone by itself, it is among what was sent
     expect(host.querySelector('.page-talk-mine--held')).toBeNull()
+    expect(mine()).toEqual([['Add a soup', 'Sent']])
   })
 
   test('a draft edited away and back to the words on their way stays in the box and is sent as a message of its own', async () => {
@@ -195,7 +225,7 @@ describe('the box a person types to a page’s agent in', () => {
       expect(status()).toBe('Saved on this browser, not sent yet')
       // Said above the box, which is empty for the next message: what is typed now is not written onto this one
       expect(box()!.value).toBe('')
-      expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('are you thereSaved here, not sent yet')
+      expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('are you thereSaved on this browser, and sent when It can be reached')
       await type('and the next')
       await act(async () => answer!.accept({ actionId: 'a1' }))
       expect(box()!.value).toBe('and the next')
@@ -216,6 +246,8 @@ describe('the box a person types to a page’s agent in', () => {
     await act(async () => answer!.refuse(new ConvexError({ code: 'invalid', message: 'That message was refused.' })))
     expect(box()!.value).toBe('hello')
     expect(host.querySelector('.page-talk .error')?.textContent).toBe('That message was refused.')
+    // They are in the box, and not also among what was sent
+    expect(mine()).toEqual([])
     await act(async () => send().click())
     expect(messageMutation.mock.calls[1]![1].clientActionId).not.toBe(first)
     await act(async () => answer!.accept({ actionId: 'a1' }))
@@ -285,6 +317,92 @@ describe('the box a person types to a page’s agent in', () => {
     await tick()
     expect(box()).toBeNull()
     expect(location.pathname).toBe('/p/plan')
+  })
+
+  test('sent with the button, the keyboard is back in the box, and Escape closes the box from anywhere on the site’s part', async () => {
+    await shown()
+    history.replaceState(null, '', '/p/plan')
+    await act(async () => opener().click())
+    await type('make the board bigger')
+    send().focus()
+    await act(async () => send().click())
+    expect(document.activeElement).toBe(box())
+    // On nothing, as after a press on the words
+    box()!.blur()
+    await escapeOn(document.body)
+    expect([box(), location.pathname]).toEqual([null, '/p/plan'])
+    // And on another button of the bar
+    await act(async () => opener().click())
+    const link = host.querySelector<HTMLButtonElement>('.page-nav button[aria-label="Copy link"]')!
+    link.focus()
+    await escapeOn(link)
+    expect([box(), location.pathname]).toEqual([null, '/p/plan'])
+  })
+
+  test('says where each message has got to in a workspace’s words, once It has it', async () => {
+    page = { ...page, wakeFailed: null, stoppedAt: null }
+    await shown()
+    await act(async () => opener().click())
+    await type('make the board bigger')
+    await act(async () => send().click())
+    await act(async () => answer!.accept({ actionId: 'a1' }))
+    const stands = async (over: Record<string, unknown>) => {
+      recent = [action('a1', over)]
+      await drawnAgain()
+      return mine()[0]![1]
+    }
+    const long = { at: Date.now() - 60_000 }
+    expect(await stands({})).toBe('Sent')
+    expect(await stands(long)).toBe('Waits until Claude Code can listen')
+    expect(await stands({ parked: true })).toBe('Waits until Claude Code can listen')
+    expect(await stands({ delivery: 'leased' })).toBe('Sent')
+    expect(await stands({ delivery: 'handed_off', handedAt: Date.now() })).toBe('With Claude Code')
+    expect(await stands({ delivery: 'handed_off', route: 'stopped' })).toBe('Not given to Claude Code: you stopped it first')
+    // The agent is at work on something else
+    page = { ...page, turn: { since: NOW, endedAt: null } }
+    expect(await stands(long)).toBe('Sent. Claude Code is busy, and gets it when it is free')
+    // Whose agent app is not known, it has no name to be called by
+    page = { ...page, agent: null }
+    expect(await stands(long)).toBe('Sent. Your agent is busy, and gets it when it is free')
+    expect(await stands({ delivery: 'handed_off' })).toBe('With your agent')
+  })
+
+  test('what was sent is there again when the page is shown again in the tab, the last five of it, and goes when the browser lets go of what it keeps for the person', async () => {
+    await shown()
+    await act(async () => opener().click())
+    for (const [i, words] of ['one', 'two', 'three', 'four', 'five', 'six'].entries()) {
+      await type(words)
+      await act(async () => send().click())
+      await act(async () => answer!.accept({ actionId: `a${i + 1}` }))
+      await tick()
+    }
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    recent = [action('a6', { delivery: 'handed_off', handedAt: Date.now() })]
+    await drawnAgain()
+    await act(async () => opener().click())
+    expect(mine()).toEqual([
+      ['two', 'Sent'],
+      ['three', 'Sent'],
+      ['four', 'Sent'],
+      ['five', 'Sent'],
+      ['six', 'With Claude Code'],
+    ])
+    const { forgetAll } = await import('./lib')
+    await act(async () => forgetAll('user-1'))
+    expect(mine()).toEqual([])
+  })
+
+  test('is by the agent app’s own mark and not a letter, and what is typed and said runs the way its language does', async () => {
+    page = { ...page, said: { text: 'שלום', at: NOW - 60_000 } }
+    await shown()
+    expect(host.querySelector('.page-talk-avatar svg.amark')).not.toBeNull()
+    expect(host.querySelector('.page-talk-avatar')!.textContent).toBe('')
+    await act(async () => opener().click())
+    expect(host.querySelector('.page-talk-head .page-talk-avatar svg.amark')).not.toBeNull()
+    await type('אפשר ביום ראשון?')
+    await act(async () => send().click())
+    expect([...host.querySelectorAll('.page-talk-text, .page-talk-box')].map((e) => e.getAttribute('dir'))).toEqual(['auto', 'auto', 'auto'])
   })
 
   test('closed with Escape, it leaves the keyboard on the button that opened it', async () => {
@@ -397,10 +515,20 @@ describe('the box a person types to a page’s agent in', () => {
     await type('Which column is the total?')
     await act(async () => send().click())
     await act(async () => answer!.accept({ actionId: 'a1' }))
-    page = { ...page, said: { text: 'The last one, F.', at: NOW } }
+    page = { ...page, said: { text: 'The last one, F.', at: Date.now() + 1 } }
     await drawnAgain()
     const thread = [...host.querySelectorAll('.page-talk-thread .page-talk-text')].map((t) => t.textContent)
     expect(thread).toEqual(['Which column is the total?', 'The last one, F.'])
+    // What is sent next is under it, and what was sent before stays
+    await new Promise((r) => setTimeout(r, 5))
+    await type('And the first?')
+    await act(async () => send().click())
+    await act(async () => answer!.accept({ actionId: 'a2' }))
+    expect([...host.querySelectorAll('.page-talk-thread .page-talk-text')].map((t) => t.textContent)).toEqual([
+      'Which column is the total?',
+      'The last one, F.',
+      'And the first?',
+    ])
   })
 
   test('is not offered on a page that has nothing published', async () => {

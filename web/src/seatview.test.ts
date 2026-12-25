@@ -274,6 +274,30 @@ describe('what is being typed to a workspace', () => {
   })
 })
 
+test('the keyboard is back in the words after Send is pressed, and after a file is taken off, and the box says that Enter sends and takes either direction', async () => {
+  const { learnTakes } = await import('./lib')
+  const { changeDraft } = await import('./attach')
+  learnTakes([TAKES.workspaceFiles])
+  try {
+    await seat({ open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } })
+    expect([box().enterKeyHint || box().getAttribute('enterkeyhint'), box().dir]).toEqual(['send', 'auto'])
+    await type('Use the June file')
+    const button = host.querySelector('.ws-send') as HTMLButtonElement
+    button.focus()
+    await act(async () => button.click())
+    expect(box().value).toBe('')
+    expect(document.activeElement).toBe(box())
+    await act(async () => changeDraft(W.key, (d) => ({ ...d, files: [{ id: 'f1', file: new File(['x'], 'june.csv') }] })))
+    const off = host.querySelector('.att-x') as HTMLButtonElement
+    off.focus()
+    await act(async () => off.click())
+    expect(host.querySelector('.att-x')).toBeNull()
+    expect(document.activeElement).toBe(box())
+  } finally {
+    learnTakes([])
+  }
+})
+
 test('more than a message takes is kept whole in the box, said to be too long, and not sent until it is shortened', async () => {
   const sent: string[] = []
   send = async (t) => {

@@ -1328,11 +1328,13 @@ async function sendOperation(
 ) {
   const key = keyOf(user, artifactId, envelope.clientActionId)
   const pairing = thisPairing()
+  // Named, so that what was typed and goes by itself later can be said to have gone (`outcomeOf`)
+  const which = newSending(key)
   const turn = { ...joinLine(lineOf(user, artifactId), envelope.clientActionId), at: madeNow() }
   const release = holdPending(user)
   const work = () => {
     if (!stillPairedFor(user, pairing)) throw new Error('This browser’s pairing has ended.')
-    return sendNow(convex, user, artifactId, envelope, key, made, turn, () => true, undefined, operation, files)
+    return sendNow(convex, user, artifactId, envelope, key, made, turn, () => true, undefined, operation, files, which)
   }
   try {
     return await (locks()?.request(key, {}, work) ?? work())
@@ -1375,7 +1377,7 @@ whenLetGo((person, whole) => {
 const finals = new Map<string, { how: { actionId: string } | { refused: string }; sending: string | undefined }>()
 const FINALS_MOST = 1000
 /**
- * The latest sending of each key that a page of this tab began, by a name made for it that no
+ * The latest sending of each key that a page or a box of this tab began, by a name made for it that no
  * other sending has: what became of a click is said only where it was that sending. A sending of
  * what was kept before, which ends after a page began a new one, perhaps waiting on its lock all
  * the while, is of the entry it read, and says nothing of the new one. Where the latest is not
