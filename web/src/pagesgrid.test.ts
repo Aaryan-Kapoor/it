@@ -68,7 +68,7 @@ function queryIn({ useEffect, useState }: typeof import('react')) {
     }
     const asking = JSON.stringify(args)
     const [told, tell] = useState(() => ({ asking, said: now() }))
-    useEffect(() => tell((was) => (was.asking === asking && was.said === now() ? was : { asking, said: now() })))
+    useEffect(() => tell((was) => (was.asking === asking && JSON.stringify(was.said) === JSON.stringify(now()) ? was : { asking, said: now() })))
     return told.asking === asking ? told.said : now()
   }
 }
@@ -513,6 +513,17 @@ describe('the cards', () => {
     await draw()
     expect(dotted()).toEqual(['This morning’s brief'])
   })
+})
+
+test('a card opened in another tab of this browser loses its dot here too, and leaves Finished', async () => {
+  const dots = () => [...host.querySelectorAll('.card-unseen')].map((d) => d.closest('.page-card')!.querySelector('.card-title')!.textContent)
+  await draw()
+  expect(dots()).toContain('Outage note to customers')
+  await click(filter('Finished'))
+  // What the other tab keeps as it opens the page, and the browser telling this one of it
+  localStorage.setItem('it.grid.seen', JSON.stringify({ since: NOW - 120 * MIN, at: { 'p:outage': NOW } }))
+  await act(async () => void window.dispatchEvent(new StorageEvent('storage', { key: 'it.grid.seen' })))
+  expect([names(), dots()]).toEqual([expect.not.arrayContaining(['Outage note to customers']), expect.not.arrayContaining(['Outage note to customers'])])
 })
 
 describe('a card’s tray', () => {

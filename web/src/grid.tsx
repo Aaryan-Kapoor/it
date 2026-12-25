@@ -21,6 +21,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
 } from 'react'
 import { handsOn } from './asked'
 import { IconLink, IconMore, IconPin } from './brand'
@@ -38,6 +39,7 @@ import {
   type Filter,
   found,
   type GridCard,
+  hearSeen,
   inFilter,
   LIVE_FIRST_KEPT,
   liveFirstKept,
@@ -45,6 +47,7 @@ import {
   SORTS,
   type Sort,
   seenKept,
+  seenWritten,
   sorted,
   stepFrom,
   type WorkspaceCardRow,
@@ -208,7 +211,10 @@ export function PagesGrid({
   const now = useNow(5_000)
   /** The time machines are judged by, and so whether the agents on them are at work. */
   const heard = heardBy(now)
-  const [seen, setSeen] = useState(() => seenKept(serverNow()))
+  // What the person opened here, over this grid or in another tab of the browser, which is as good as seen in both
+  const written = useSyncExternalStore(hearSeen, seenWritten)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: read again each time what is kept of it has changed
+  const seen = useMemo(() => seenKept(serverNow()), [written])
   const [showing, setShowing] = useState<Showing>('all')
   const [by, setBy] = useState<string | null>(null)
   const [sort, setSort] = useState<Sort>('newest')
@@ -260,7 +266,6 @@ export function PagesGrid({
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above
   useEffect(() => {
     if (!hasCards || !wasOpen) return
-    setSeen(seenKept(serverNow()))
     const open = wasOpen
     wasOpen = null
     const card = shown.find((c) => isOpen(c, open))

@@ -135,6 +135,21 @@ export function noteSeen(key: string, now: number, store: Store | null = safeSto
   return kept
 }
 
+/** What this browser keeps of it as it is written, which says whether any of it has changed. */
+export function seenWritten(): string | null {
+  try {
+    return safeStore()?.getItem(SEEN) ?? null
+  } catch {
+    return null
+  }
+}
+/** Calls `hear` as a card is opened in another tab of this browser. Answers what stops it. */
+export function hearSeen(hear: () => void): () => void {
+  const stored = (e: StorageEvent) => (e.key === null || e.key === SEEN) && hear()
+  window.addEventListener('storage', stored)
+  return () => window.removeEventListener('storage', stored)
+}
+
 /** When the person last had a card open here, or since when this browser has kept that. */
 export const seenAt = (kept: SeenKept, key: string): number => kept.at[key] ?? kept.since
 
