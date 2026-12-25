@@ -3718,6 +3718,21 @@ iframe.page-frame.is-loaded {
     align-items: flex-start;
   }
 }
+/* A narrower window has no such room beside the box over a page: a notice goes to its foot, clear of
+   the box, and where the window is low too, into what little there is beside it */
+@media (max-width: 720px) {
+  .shell[data-view="page"]:has(.page-talk--open) .toast-stack {
+    top: auto;
+    bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+}
+@media (min-width: 521px) and (max-width: 720px) and (max-height: 500px) {
+  .shell[data-view="page"]:has(.page-talk--open) .toast-stack {
+    left: max(8px, env(safe-area-inset-left, 0px));
+    right: auto;
+    width: calc(100vw - 404px);
+  }
+}
 /* What the person has just opened comes before notices too: while the window of calls, a menu, the
    tray, the finder, a dialog or the large composer is open, notices wait behind it, and their time
    to go waits with them (notifications.tsx) */

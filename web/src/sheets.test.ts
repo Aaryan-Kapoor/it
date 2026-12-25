@@ -102,8 +102,12 @@ describe('the site’s stylesheets', () => {
       rules.filter((r) => r.selector.includes('.page-view > .notice')).map((r) => [r.rule.includes('var(--notices-h, 0px)'), r.rule.includes('bottom: auto')]),
     ).toEqual([[true, true]])
     const beside = rules.filter((r) => /right: auto/.test(r.rule)).map((r) => r.selector)
-    expect(beside).toHaveLength(1)
+    expect(beside).toHaveLength(2)
     for (const opened of ['.page-talk--open', '.ws-seat--open', '.ws-cap-call']) expect(beside[0]).toContain(opened)
+    // Narrower than that there is no room beside the box over a page but in a low window: otherwise a notice goes to the foot
+    expect(beside[1]).toContain('.page-talk--open')
+    const box = rules.filter((r) => r.selector.endsWith(':has(.page-talk--open) .toast-stack'))
+    expect(box.map((r) => /top: auto;\s*bottom: calc\(12px/.test(r.rule))).toEqual([true, false])
   })
 
   test('what a page’s bar says of an error or of clicks refused has a row of its own, and moves none of the bar’s buttons', () => {
