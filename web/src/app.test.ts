@@ -407,6 +407,42 @@ describe('a tab open since before It was updated', () => {
   )
 })
 
+describe('a tab open through the update of the machine It runs on', () => {
+  test('is asked to reload once: by the bar over Pages there, and in the top bar on the site’s other parts', async () => {
+    const [major] = version.split('.').map(Number) as [number]
+    const to = `${major + 1}.0.0`
+    cookie = CODES.ownercode00000000001!
+    service = { functions: 'current', version: to }
+    watched['artifacts:list'] = [
+      { id: 'page-1', slug: 'plan', title: 'Plan', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 },
+    ]
+    watched['machines:list'] = [
+      {
+        id: 'm',
+        name: 'desk',
+        lastSeenAt: Date.now(),
+        connectorVersion: to,
+        runsIt: true,
+        latest: to,
+        upgrade: { at: Date.now(), state: 'done', version: to },
+        runs: [],
+        harnesses: [],
+        wanted: [],
+      },
+    ]
+    await start()
+    const asks = () => [...host.querySelectorAll('button')].map((b) => b.textContent).filter((t) => t?.includes('Reload'))
+    expect(asks()).toEqual(['Reload'])
+    expect(host.querySelector('.update-bar')!.textContent).toContain('Reload this tab to use it.')
+    const { navigate } = await import('./lib')
+    await act(async () => {
+      navigate('/machines')
+      await tick()
+    })
+    expect(asks()).toEqual(['It was updated · Reload'])
+  })
+})
+
 describe('Turn on notifications, in the bar', () => {
   test('pressed while It cannot be reached, is said to wait, as its switch says', async () => {
     const there = client.connectionState
