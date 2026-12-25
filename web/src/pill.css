@@ -819,6 +819,19 @@
 .cw-away {
   white-space: nowrap;
 }
+/* The cross every dialog has, on a screen that has no keys to close the window with */
+.cw-head > .cw-close {
+  position: static;
+  flex: none;
+  display: none;
+  width: 44px;
+  height: 44px;
+}
+@media (hover: none) {
+  .cw-head > .cw-close {
+    display: flex;
+  }
+}
 /* Under the head, the small page of the call in view, on its agent's own ground, which comes in
    as the page draws it: nothing of the site's is painted under it first. The others that are
    framed lie under it, out of sight and out of reach, so that the window knows the tallest. They
@@ -1725,5 +1738,46 @@
   .pop-seg button[aria-pressed="true"],
   .pop-side-b[aria-pressed="true"] {
     border: 2px solid CanvasText;
+  }
+}
+
+/* On a phone the cross would leave the page's name no room in the one row: it is beside the name,
+   and what is done with the call is in a row of its own under them, whatever the head says */
+@media (max-width: 480px) and (hover: none) {
+  .cw-head:has(> .cw-close) {
+    flex-wrap: wrap;
+    align-content: flex-start;
+    height: 98px;
+    padding-top: 4px;
+  }
+  .cw-head > .cw-name {
+    order: -2;
+    flex: 1 1 calc(100% - 52px);
+    text-align: left;
+  }
+  .cw-head > .cw-close {
+    order: -1;
+  }
+  .cw-head > .cw-pager {
+    margin-left: -12px;
+  }
+  .cw-head > .cw-gap {
+    order: 1;
+  }
+  .cw-head > .cw-later {
+    order: 2;
+  }
+  .cw-head > :is(.cw-sent, .cw-wait) {
+    min-height: 44px;
+    align-content: center;
+  }
+  .cw-head > .cw-wait {
+    flex: 1 1 60px;
+  }
+  .cw-head > .cw-wait[data-tone="bad"] {
+    flex-basis: calc(100% - 132px);
+  }
+  .cw-head:has(> .cw-close):has(> .cw-wait[data-tone="bad"]) > .cw-name {
+    display: block;
   }
 }

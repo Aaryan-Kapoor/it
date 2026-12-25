@@ -9,7 +9,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 /** The calls that are open, as the stand-in backend lists them. */
-let open: unknown[] = []
+let open: unknown[] | undefined = []
 vi.mock('convex/react', () => ({
   useConvex: () => ({ mutation: async () => null, action: async () => null, query: async () => null }),
   useMutation: () => async () => null,
@@ -145,6 +145,12 @@ describe('the pill’s first word', () => {
     expect(hint()).toBeNull()
     // Nor is it taken for seen: it comes once nothing waits
     expect(localStorage.getItem('it.pillHint')).toBeNull()
+  })
+
+  test('nor before It has said whether one does, so that it does not come up and go again', async () => {
+    open = undefined
+    await shown()
+    expect([host.querySelector('.pl') !== null, hint()]).toEqual([true, null])
   })
 
   test('goes from this tab too when it is closed in another tab of the same browser', async () => {

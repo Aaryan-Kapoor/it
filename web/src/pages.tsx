@@ -28,8 +28,8 @@ import { type Asked, useAsk } from './dialog'
 import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { Go } from './go'
-import { Card as GridCard } from './grid'
-import { found, type PageCardRow, pageCards, SORTS, type Sort, sorted, stepFrom, type WorkspaceCardRow } from './grid-data'
+import { Card as GridCard, usePlaces, useSettled } from './grid'
+import { found, type PageCardRow, pageCards, SORTS, type Sort, stepFrom, type WorkspaceCardRow } from './grid-data'
 import { composing, openInSight } from './keys'
 import { agentName, ago, api, dayOf, headed, heardBy, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, useBackendTakes, useNow, useTitle } from './lib'
 import type { Listening } from './listening'
@@ -173,15 +173,10 @@ export function Grid({
   // A card names the machine its page came from only where the pages come from more than one: the same name on every card says nothing
   const machines = useMemo(() => new Set(cards.map((c) => c.machine).filter(Boolean)).size, [cards])
   const filter = by !== null && agents.includes(by) ? by : null
-  const shown = useMemo(
-    () =>
-      sorted(
-        cards.filter((c) => found(c, query) && (filter === null || c.agent === filter)),
-        sort,
-        false,
-      ),
-    [cards, query, sort, filter],
-  )
+  const wanted = useMemo(() => cards.filter((c) => found(c, query) && (filter === null || c.agent === filter)), [cards, query, filter])
+  const drawnFor = `${filter}\n${query.trim().toLowerCase()}\n${sort}`
+  const shown = useSettled(wanted, cards, drawnFor, sort, false)
+  usePlaces(grid, shown, drawnFor)
   // A press anywhere but on the card closes its actions, and so does Escape, which gives the
   // focus back to the button that opened them
   useAway(

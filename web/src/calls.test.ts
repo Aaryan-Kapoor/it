@@ -451,11 +451,16 @@ describe('answering', () => {
     expect(win()!.querySelector('.cw-sent')!.textContent).toBe('Sent')
   })
 
-  test('the call after an answer is the first of the queue, wherever in it the answered one was', async () => {
+  test('the call after an answer is the one after it, and not one the person passed over, and after the last it is the first', async () => {
     await drawn()
     await opened()
     await press('ArrowRight')
-    await press('ArrowRight')
+    await send(await tall('b', 200), answer())
+    await nowOpen(THREE().filter((c) => c.id !== 'b'))
+    await after(900)
+    expect([name(), place()]).toEqual(['Page c', '2 of 2'])
+    calls = THREE()
+    await drawn()
     const port = await tall('c', 200)
     await send(port, answer())
     await nowOpen(THREE().filter((c) => c.id !== 'c'))
@@ -641,7 +646,33 @@ describe('Put away', () => {
   })
 })
 
+describe('the cross in the head', () => {
+  test('closes the window, as Escape does, with every call still counted and the keys back on the count', async () => {
+    await drawn()
+    await opened()
+    const cross = win()!.querySelector<HTMLButtonElement>('.cw-close')!
+    expect(cross.getAttribute('aria-label')).toBe('Close')
+    await act(async () => cross.click())
+    expect(win()).toBeNull()
+    expect(count()!.textContent).toBe('3 need you')
+    expect(document.activeElement).toBe(count())
+    expect(asked.filter((a) => a.fn === 'attention:putAway')).toEqual([])
+  })
+})
+
 describe('Later', () => {
+  test('goes on from where the person is, past the calls they had passed over', async () => {
+    calls = [...THREE(), call('d', NOW)]
+    await drawn()
+    await opened()
+    await press('ArrowRight')
+    await act(async () => later()!.click())
+    expect([name(), place()]).toEqual(['Page c', '2 of 4'])
+    // Its agent takes that one back: on again, and not back to the first
+    await nowOpen([call('a', NOW - 3000), call('b', NOW - 2000), call('d', NOW)])
+    expect([name(), place()]).toEqual(['Page d', '2 of 3'])
+  })
+
   test('puts the call at the back and shows the next, in this browser alone', async () => {
     await drawn()
     await opened()

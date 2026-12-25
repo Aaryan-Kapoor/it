@@ -29,13 +29,27 @@ const client = {
   action: vi.fn(ask),
   connectionState: () => ({ isWebSocketConnected: true }),
   subscribeToConnectionState: () => () => {},
+  /** What is watched beside what is drawn, by function, for as long as it is. */
+  watchQuery: (fn: unknown) => ({
+    onUpdate: () => {
+      const name = getFunctionName(fn as never)
+      keptAsked.push(name)
+      return () => void keptAsked.splice(keptAsked.indexOf(name), 1)
+    },
+  }),
 }
+/** What was last not to be asked for, by function. */
+const unasked = new Set<string>()
+/** What the site goes on asking for though nothing on the screen does. */
+const keptAsked: string[] = []
 vi.mock('convex/react', () => ({
   useConvex: () => client,
   useConvexAuth: () => ({ isLoading: false, isAuthenticated: true }),
   useMutation: (fn: unknown) => (args: unknown) => client.mutation(fn, args),
   useAction: (fn: unknown) => (args: unknown) => client.action(fn, args),
-  useQuery: (fn: unknown) => {
+  useQuery: (fn: unknown, args: unknown) => {
+    if (args === 'skip') unasked.add(getFunctionName(fn as never))
+    else unasked.delete(getFunctionName(fn as never))
     const said = watched[getFunctionName(fn as never)]
     return typeof said === 'function' ? said() : said
   },
@@ -1333,6 +1347,25 @@ describe('the owner, where It has workspaces', () => {
     expect(left()).toEqual(was)
   })
 
+  test('what Pages asks for is asked for all along once it has been looked at, so that nothing on it is gone and comes back as it is shown again', async () => {
+    cookie = CODES.ownercode00000000001!
+    // A page opened by its link has no Pages under it to come back to, and asks for none of it
+    await start('/p/plan')
+    expect(keptAsked).toEqual([])
+    await go('/')
+    const takes = ['workspaces.start', 'displays.screens', 'workspaces.archived', 'attention.call']
+    const { learnTakes } = await import('./lib')
+    await act(async () => learnTakes(takes))
+    for (const at of ['/p/plan', '/machines', '/settings', '/']) {
+      await go(at)
+      expect([at, ...new Set(keptAsked)].sort()).toEqual(
+        [at, 'attention:open', 'deletions:list', 'displays:screens', 'machines:list', 'workspaces:archived'].sort(),
+      )
+    }
+    await act(async () => root.unmount())
+    expect(keptAsked).toEqual([])
+  })
+
   test('the grid that was kept goes by what was switched in Settings meanwhile, and one that was never looked at is not drawn', async () => {
     cookie = CODES.ownercode00000000001!
     watched['workspaces:list'] = [
@@ -1465,6 +1498,23 @@ describe('the owner, where It has workspaces', () => {
     await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.grid-empty button')].find((b) => b.textContent === 'Clear search')!.click())
     expect(field().value).toBe('')
     expect(names()).toHaveLength(2)
+  })
+
+  test('what was archived has its search over it with nothing else left on Pages, where no search is offered', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:list'] = []
+    watched['workspaces:archived'] = { count: 1, workspaces: [workspace('woldaaaaaaaaaaaaaa', 'Evening chess', { archivedAt: Date.now() })], next: null }
+    await start('/')
+    const { learnTakes } = await import('./lib')
+    await act(async () => learnTakes(['workspaces.start', 'workspaces.archived']))
+    expect(field()).toBeNull()
+    await press('Archived')
+    expect([names(), field() !== null]).toEqual([['Evening chess'], true])
+    await typed('chess')
+    expect(names()).toEqual(['Evening chess'])
+    await typed('')
+    await press('Archived')
+    expect(field()).toBeNull()
   })
 
   test('Ctrl K opens the finder over any view, an opened page and a workspace included, and the finder lists workspaces, which open as themselves', async () => {
@@ -2292,6 +2342,25 @@ describe('a display locked to a page', () => {
     await act(async () => navigate('/p/plan'))
     await act(async () => void host.querySelector<HTMLButtonElement>('header .lock-mark')!.click())
     expect(asked.find((a) => a.what === 'displays:unlock')!.args).toEqual({ displayId: 'display-1' })
+  })
+
+  test('asks for no workspaces on a screen, where the lock has the page’s name, and for them again once it is unlocked', async () => {
+    cookie = CODES.screencode0000000002!
+    answers['displays:register'] = () => ({ ...DISPLAY, takes: ['displays.lock', 'workspaces.start'] })
+    answers['displays:heartbeat'] = () => ({ now: Date.now(), takes: ['displays.lock', 'workspaces.start'] })
+    watched['workspaces:list'] = []
+    watched['artifacts:list'] = [PAGE]
+    watched['displays:mine'] = locked
+    await start('/p/plan')
+    expect([unasked.has('workspaces:list'), host.querySelector('.page-nav-title')?.textContent]).toEqual([true, 'Plan'])
+    watched['displays:mine'] = DISPLAY
+    const react = await import('react')
+    const { App } = await import('./app')
+    await act(async () => {
+      root.render(react.createElement(App))
+      await tick()
+    })
+    expect(unasked.has('workspaces:list')).toBe(false)
   })
 
   test('forgets the finder’s keys pressed on it, which bring no finder up once it is unlocked', async () => {

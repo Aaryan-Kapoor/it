@@ -17,6 +17,7 @@
 import { TAKES } from '@it/protocol'
 import { useQuery } from 'convex/react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { IconX } from './brand'
 import { CALL_WAITS, CallFrame, PUT_AWAY_SAYS, PUT_AWAY_WAITS, usePutAway, useStill } from './call'
 import {
   framedOf,
@@ -88,13 +89,14 @@ export function useLater(): [string[], (id: string, open: readonly OpenCall[]) =
   return [kept, put]
 }
 
-/** The queue of the calls that are open: the one that has waited longest first, and the ones put off last. */
-export function useQueue(on = true): { queue: OpenCall[]; later: string[]; putOff: (id: string) => void } {
+/** The queue of the calls that are open: the one that has waited longest first, and the ones put off last. `known` is whether It has said which are open, or cannot. */
+export function useQueue(on = true): { queue: OpenCall[]; known: boolean; later: string[]; putOff: (id: string) => void } {
   const open = useOpenCalls(on)
+  const takes = useBackendTakes(TAKES.attention)
   const [kept, put] = useLater()
   const queue = useMemo(() => queued(open ?? [], kept), [open, kept])
   const off = useCallback((id: string) => put(id, open ?? []), [put, open])
-  return { queue, later: kept, putOff: off }
+  return { queue, known: open !== undefined || !takes, later: kept, putOff: off }
 }
 
 // ── The count ───────────────────────────────────────────────────────────────────────────────────
@@ -215,7 +217,7 @@ export function CallWindow({
   // answered it: the next takes its place, at the same height, or the window closes
   useEffect(() => {
     if (sent || inQueue) return
-    const next = nextUp(queue, later)
+    const next = last.current && nextUp(queue, later, last.current)
     if (next) setAt(next.id)
     else close()
   }, [sent, inQueue, queue, later, close])
@@ -224,7 +226,7 @@ export function CallWindow({
   useEffect(() => {
     if (!sent) return
     const then = setTimeout(() => {
-      const next = nextUp(now.current.queue, now.current.later, sent.id)
+      const next = nextUp(now.current.queue, now.current.later, sent)
       setSent(null)
       setSentAway(false)
       if (next) setAt(next.id)
@@ -243,7 +245,7 @@ export function CallWindow({
   const putOffNow = () => {
     if (!inQueue || sent) return
     used('call_later')
-    const next = nextUp(queue, putOff(later, at, queue))
+    const next = nextUp(queue, later, inQueue)
     onLater(at)
     if (next) setAt(next.id)
     else close()
@@ -364,6 +366,10 @@ export function CallWindow({
             Put away
           </button>
         )}
+        {/* On a screen that has no keys, where nothing else in the window closes it */}
+        <button type="button" className="modal-close cw-close" title="Close (esc)" aria-label="Close" onClick={() => close(true)}>
+          <IconX />
+        </button>
       </header>
       <div className="cw-body" style={{ height: room }}>
         {framed.map((id) => {

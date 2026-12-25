@@ -3,6 +3,7 @@
 import { NOUN } from '@it/protocol'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { IconX } from './brand'
+import { opensApart } from './go'
 import { type Findable, found as finds } from './grid-data'
 import { composing } from './keys'
 import { ago, navigate, useNow } from './lib'
@@ -13,7 +14,8 @@ export const FIND_PAGE = `Find a ${NOUN.one}`
 
 export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => void }) {
   const [typed, setTyped] = useState('')
-  const [at, setAt] = useState(0)
+  /** The result that is chosen, by its page, and where it is: that place is the choice until a page is chosen, and where the one that was has gone. */
+  const [choice, choose] = useState<{ id: string | null; at: number }>({ id: null, at: 0 })
   const [shown, setShown] = useState(false)
   const now = useNow()
   const list = useRef<HTMLDivElement>(null)
@@ -25,21 +27,36 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
   const field = useRef<HTMLInputElement>(null)
   const panel = useRef<HTMLDivElement>(null)
   useDialogKeys(panel, onClose)
+  // The results are in order as the words are typed, the newest first, and keep their places from
+  // then on, as the cards on Pages do: an agent that says something moves none of them under the
+  // choice or the pointer, and a page that is new meanwhile comes last
+  const held = useRef<{ typed: string; order: string[] }>({ typed, order: [] })
+  if (held.current.typed !== typed) held.current = { typed, order: [] }
   const found = useMemo(() => {
-    const all = [...pages].sort((a, b) => b.updatedAt - a.updatedAt)
-    return all.filter((p) => finds({ ...p, id: p.slug }, typed)).slice(0, 50)
+    const places = new Map(held.current.order.map((id, i) => [id, i]))
+    const place = (p: Findable) => places.get(p.id) ?? places.size
+    const all = pages.filter((p) => finds({ ...p, id: p.slug }, typed)).sort((a, b) => place(a) - place(b) || b.updatedAt - a.updatedAt)
+    held.current.order = all.map((p) => p.id)
+    return all.slice(0, 50)
   }, [pages, typed])
   useEffect(() => {
     const t = requestAnimationFrame(() => setShown(true))
     return () => cancelAnimationFrame(t)
   }, [])
-  const active = Math.min(at, Math.max(0, found.length - 1))
+  const is = found.findIndex((p) => p.id === choice.id)
+  const active = is >= 0 ? is : Math.min(choice.at, Math.max(0, found.length - 1))
+  const setAt = (at: number) => choose({ id: found[at]?.id ?? null, at })
   // With no pages at all there is nothing a search could have missed, and none is answered
   const nothing = pages.length === 0 ? `No ${NOUN.many} yet` : `No ${NOUN.many} match “${typed.trim()}”`
   const open = (p: Findable | undefined) => {
     if (!p) return
     onClose()
     navigate(p.href)
+  }
+  /** Opens a result in a tab of its own, as a card pressed so does, with the finder and its keys as they were. */
+  const openApart = (p: Findable) => {
+    window.open(p.href, '_blank')
+    field.current?.focus()
   }
   // Where the pointer was last seen over the list. A browser says that a pointer moved over a result
   // when the list scrolled under one at rest, as the arrows scroll it: only a pointer that moved
@@ -80,7 +97,7 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
             value={typed}
             onChange={(e) => {
               setTyped(e.target.value)
-              setAt(0)
+              choose({ id: null, at: 0 })
             }}
             onKeyDown={(e) => {
               if (composing(e)) return
@@ -116,9 +133,12 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
               tabIndex={-1}
               aria-selected={i === active}
               onMouseMove={(e) => pointed(e, i)}
-              onClick={() => open(p)}
+              onClick={(e) => (opensApart(e) ? openApart(p) : open(p))}
+              onAuxClick={(e) => e.button === 1 && openApart(p)}
             >
-              <div className="finder-result-title">{p.title}</div>
+              <div className="finder-result-title" dir="auto">
+                {p.title}
+              </div>
               <div className="finder-result-sub">{[p.app, ago(p.updatedAt, now)].filter(Boolean).join(' · ')}</div>
             </div>
           ))}

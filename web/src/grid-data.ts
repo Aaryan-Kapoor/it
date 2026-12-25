@@ -4,7 +4,7 @@
 // person last opened it, which filter it is in, and the order of the grid, which is fixed when the
 // grid is drawn for a filter, a search or an order so that no card moves under the person's eyes
 // because an agent finished. Everything here is worked out from what the backend gave.
-import type { AttentionCall } from '@it/protocol'
+import { type AttentionCall, isWorkspaceId } from '@it/protocol'
 import { appChoiceName } from './appmark'
 import { agentName } from './lib'
 import { atWorkNow, quietAtWork, type Work } from './pages'
@@ -135,6 +135,21 @@ export function noteSeen(key: string, now: number, store: Store | null = safeSto
   return kept
 }
 
+/** What this browser keeps of it as it is written, which says whether any of it has changed. */
+export function seenWritten(): string | null {
+  try {
+    return safeStore()?.getItem(SEEN) ?? null
+  } catch {
+    return null
+  }
+}
+/** Calls `hear` as a card is opened in another tab of this browser. Answers what stops it. */
+export function hearSeen(hear: () => void): () => void {
+  const stored = (e: StorageEvent) => (e.key === null || e.key === SEEN) && hear()
+  window.addEventListener('storage', stored)
+  return () => window.removeEventListener('storage', stored)
+}
+
 /** When the person last had a card open here, or since when this browser has kept that. */
 export const seenAt = (kept: SeenKept, key: string): number => kept.at[key] ?? kept.since
 
@@ -250,11 +265,14 @@ export function cardOfPage(p: PageCardRow, screens: readonly ScreenRow[], now: n
   }
 }
 
+/** How long an agent has to open the first page it put up before the page is a card of its own. */
+const TO_OPEN_MS = 10_000
+
 /**
  * Every card, in no order: one for each workspace, with the page its conversation opened last as
  * its picture, and one for each page that is no workspace's face, but a workspace's page that has
- * nothing published yet. An archived workspace is put away with the page it shows, which is no
- * card of its own either.
+ * nothing published yet, or that its agent is about to open. An archived workspace is put away
+ * with the page it shows, which is no card of its own either.
  */
 export function cardsOf(
   pages: readonly PageCardRow[],
@@ -271,8 +289,15 @@ export function cardsOf(
     if (face) faces.add(face.slug)
     if (!w.archivedAt) cards.push(cardOfWorkspace(w, face, screens, now, seen))
   }
-  const listed = new Set(workspaces.filter((w) => !w.archivedAt).map((w) => w.key))
-  for (const p of pages) if (!faces.has(p.slug) && !staged(p) && !putAway(p, listed)) cards.push(cardOfPage(p, screens, now, seen))
+  const listed = new Map(workspaces.filter((w) => !w.archivedAt).map((w) => [w.key, w]))
+  // An agent puts its first page up and opens it a moment later, and until then its workspace shows
+  // none: the page would be a second card for that moment, and move every other card along and back.
+  // One that it does not open is a card once that moment is over
+  const toOpen = (p: PageCardRow) => {
+    const w = p.workspace && p.version === 1 && now - p.updatedAt < TO_OPEN_MS ? listed.get(p.workspace) : undefined
+    return w !== undefined && !w.face && atWork(standing(w, now).status)
+  }
+  for (const p of pages) if (!faces.has(p.slug) && !staged(p) && !putAway(p, listed) && !toOpen(p)) cards.push(cardOfPage(p, screens, now, seen))
   return cards
 }
 
@@ -407,10 +432,18 @@ export const inFilter = (c: GridCard, f: Filter): boolean =>
 /** What a page or a workspace is found by: its id, which is a page's slug or a workspace's key, its name, and its agent app and its machine as the line under its name says them. */
 export type Sought = Pick<GridCard, 'id' | 'title' | 'app' | 'machine'>
 
-/** Whether one is found by what was typed, in the search over either grid and in the finder alike: in its name or its id, as a page always was, and in its agent app's name or its machine's. */
+/**
+ * Whether one is found by what was typed, in the search over either grid, under Archived and in the
+ * finder alike: where every word of it, in any order, is in its name or its id, as a page always
+ * was found, or in its agent app's name or its machine's. A workspace's id is a key that nobody is
+ * shown, whose letters say nothing, so it finds the workspace only whole.
+ */
 export function found(c: Sought, typed: string): boolean {
-  const q = typed.trim().toLowerCase()
-  return !q || c.id.includes(q) || `${c.title}\n${c.app ?? ''}\n${c.machine ?? ''}`.toLowerCase().includes(q)
+  const said = `${isWorkspaceId(c.id) ? '' : c.id}\n${c.title}\n${c.app ?? ''}\n${c.machine ?? ''}`.toLowerCase()
+  return typed
+    .toLowerCase()
+    .split(/\s+/)
+    .every((word) => said.includes(word) || word === c.id)
 }
 
 // ---------- the order ----------

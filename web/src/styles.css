@@ -1436,7 +1436,8 @@ div.switch {
   overflow-x: auto;
   scrollbar-width: none;
   -webkit-overflow-scrolling: touch;
-  /* Its last name fades out where there are more past it */
+  /* Its last name fades out where there are more past it, and has room after it to be whole where there are none */
+  padding-right: 20px;
   mask-image: linear-gradient(to right, #000 calc(100% - 20px), transparent);
 }
 /* The agent apps to filter by: plain words, the chosen one lightly filled and outlined, lighter than the sections over the site */
@@ -1621,13 +1622,16 @@ li.card {
   gap: 12px;
 
   min-width: 0;
-  cursor: pointer;
   color: var(--fg);
   background: transparent;
   border: 0;
   text-align: left;
 
+  /* It draws nothing outside its own box, which has room for what goes past the picture and the name:
+     the picture as it is lifted, with its edge, and the field its name is changed in */
   contain: layout paint style;
+  padding: 2px 7px 0;
+  margin: -2px -7px 0;
   content-visibility: auto;
   contain-intrinsic-size: auto 260px;
   -webkit-tap-highlight-color: transparent;
@@ -1974,7 +1978,14 @@ a.card-preview {
   max-width: 100%;
 }
 a.card-title {
+  display: flex;
+  align-items: center;
   text-decoration: none;
+}
+a.card-title > [dir] {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 input.card-title {

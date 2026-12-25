@@ -564,6 +564,36 @@ function GivenUp({ user }: { user: string }) {
   )
 }
 
+/**
+ * Goes on asking for what the owner's Pages asks for, while Pages is drawn and hidden, as it is
+ * under a page and under the other sections. What is hidden asks for nothing, and what nobody asks
+ * for is let go of: shown again, Pages would be without its pill, the bar of a newer It, the names
+ * of the screens and the way to what was archived until each was answered afresh, and its cards
+ * would move as each of them went and came. It is little beside the workspaces, which are asked
+ * for all along.
+ */
+function useKeptAsked(on: boolean): void {
+  const convex = useConvex()
+  const screens = useBackendTakes(TAKES.screens)
+  const archived = useBackendTakes(TAKES.archived)
+  const calls = useBackendTakes(TAKES.attention)
+  const reloads = useBackendTakes(TAKES.reloadReport)
+  useEffect(() => {
+    if (!on) return
+    const stops = [
+      convex.watchQuery(api.machines.list, {}),
+      convex.watchQuery(api.deletions.list, {}),
+      ...(screens ? [convex.watchQuery(api.displays.screens, { key: displayKey() })] : []),
+      ...(archived ? [convex.watchQuery(api.workspaces.archived, { numItems: 0 })] : []),
+      ...(calls ? [convex.watchQuery(api.attention.open, {})] : []),
+      ...(reloads ? [convex.watchQuery(api.artifacts.notLoaded, {})] : []),
+    ].map((asked) => asked.onUpdate(() => {}))
+    return () => {
+      for (const stop of stops) stop()
+    }
+  }, [convex, on, screens, archived, calls, reloads])
+}
+
 /** Everything a paired browser shows. A screen is shown what a screen may use, and the owner the rest as well. */
 function Shell({ user, owner }: { user: string; owner: boolean }) {
   const convex = useConvex()
@@ -629,7 +659,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // Where the backend has workspaces, the owner's front screen is the grid of their pages and workspaces, with the pill that starts an agent. A screen's is still its pages
   const workspaces = useBackendTakes(TAKES.workspaces)
   const ownersGrid = workspaces && owner
-  const workspaceList = useQuery(api.workspaces.list, workspaces ? {} : 'skip') as WorkspaceCardRow[] | undefined
+  // A screen that is locked to a page has no use for them: the lock says the page's name, and neither its pages nor the finder is offered there
+  const workspaceList = useQuery(api.workspaces.list, workspaces && (owner || !display?.lockedTo) ? {} : 'skip') as WorkspaceCardRow[] | undefined
   // A screen's pages wait for the workspaces, which say what each goes by there and which were put away, as the owner's grid waits for them
   const gridPages = useMemo(
     () => (owner || !workspaces ? pages : pages && workspaceList && screenPages(pages as PageCardRow[], workspaceList)),
@@ -644,6 +675,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const [stillIn, setStillIn] = useState(false)
   // What is typed into the search, the finder and the tour's dialog, which the bar opens and the shell shows
   const [query, setQuery] = useState('')
+  /** Whether Pages shows what was archived, which is searched though nothing else may be left on Pages. */
+  const [inArchived, setInArchived] = useState(false)
   const [finding, setFinding] = useState(false)
   const [tour, setTour] = useState(false)
   const closeFinder = useCallback(() => setFinding(false), [])
@@ -666,6 +699,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   }, [])
   // Where the owner's grid has workspaces among its cards, and the views beside it
   const owners = ownersGrid && !display?.lockedTo
+  useKeptAsked(owners && (beenOnGrid.current || path === '/' || path === '/pages'))
 
   // Presence, so a notification knows whether this display is open. The answer carries the
   // backend's clock, which is what "recent" is judged by everywhere on the site.
@@ -1161,7 +1195,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
         <Activity mode={onGrid ? 'visible' : 'hidden'}>
           <Guard>
             {owners ? (
-              <PagesGrid pages={pages} query={query} onQuery={setQuery} onOpen={openCard} active={onGrid} />
+              <PagesGrid pages={pages} query={query} onQuery={setQuery} onArchived={setInArchived} onOpen={openCard} active={onGrid} />
             ) : (
               <Grid
                 onOpen={openCard}
@@ -1257,7 +1291,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
               onSignOut={signOut}
               search={
                 // Wherever the grid is drawn: what was typed goes on narrowing it there
-                (onPages || ownersOnly) && (listed?.length ?? 0) > 0 ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null
+                (onPages || ownersOnly) && ((listed?.length ?? 0) > 0 || inArchived) ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null
               }
               onTour={() => setTour(true)}
               barHere={barHere}
