@@ -247,7 +247,9 @@ const webkitChange = (ms: number) =>
  * it is asked.
  */
 export async function leaveFullscreen(): Promise<void> {
-  if (!on) return
+  // A browser can say by its promise that the site went fullscreen a frame before it says so by
+  // the event that sets `on`, so what it has fullscreen now is asked as well
+  if (!on && shownWhole() !== whole()) return
   const d = doc()
   for (let times = 0; times < 4; times++) {
     const top = shownWhole()
