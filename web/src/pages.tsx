@@ -96,7 +96,7 @@ import { theirs } from './theirs'
 import { Starters, useTour, Welcome } from './welcome'
 import { NOTHING_TO_STOP, pinnedSaid, useConnected } from './workspace-data'
 import { I, type MenuProps, MoreButton, useNewest } from './workspace-seat'
-import { allowedFor, type Delivery, deliveryOf, deliverySaid, heldDelivery, type Said, SENDING_SAID_MS } from './workspace-words'
+import { allowedFor, type Delivery, deliveryOf, deliverySaid, heldDelivery, machineOnline, type Said, SENDING_SAID_MS } from './workspace-words'
 
 export interface Card {
   id: string
@@ -556,7 +556,9 @@ export function sayDeleted(slug: string): void {
   if (!was) return
   const key = talkDraft(was.user, was.id)
   const unsent = pendingMessages(was.user, was.id)
-  const typed = [typedIn(was.user, was.id), ...unsent.map((m) => m.text), draftOf(key).text.trim()].filter(Boolean).join('\n\n')
+  // What could not be sent is among it, also where it was kept beside the box. Put back in the box to be mended, it is there twice, and is offered once
+  const { text, failed } = draftOf(key)
+  const typed = [...new Set([typedIn(was.user, was.id), ...unsent.map((m) => m.text), failed?.text.trim(), text.trim()])].filter(Boolean).join('\n\n')
   for (const m of unsent) dismissMessage(was.user, was.id, m.id)
   dropDrafts((k) => k === key)
   if (takenAway.has(was.id) || (was.tour && !typed)) return
@@ -763,8 +765,9 @@ export function PageView({
   const title = (display?.lockedTo?.slug === slug ? display.lockedTo.title : name) ?? page?.title
   const now = useNow()
   useEffect(() => {
-    if (page) wasShown.set(slug, { id: page.id, title: page.title, user, tour: page.tour })
-  }, [page, slug, user])
+    // The page a workspace shows is known here by the workspace's name alone, as it is where the workspace itself is open
+    if (page) wasShown.set(slug, { id: page.id, title: page.title, user, tour: page.tour, ...(face && title ? { workspace: title } : {}) })
+  }, [page, slug, user, face, title])
   const pageId = page?.id
   useEffect(() => {
     if (!pageId) return
@@ -885,6 +888,8 @@ export function PageView({
         {unreachable && <NotReached />}
       </main>
     )
+  /** The machine its agent runs on, while that is not there to be handed anything, or to say whether the agent is still at work. */
+  const off = page.machineGone || machineOnline(page, heardBy(now)) ? null : (page.machine ?? 'its machine')
   const talkSaid = workspaceOnly ? `What ${agentName(page.agent) ?? 'your agent'} said` : `Type to ${agentName(page.agent) ?? 'your agent'}`
   // What a card's menu does for the page is done from the page itself too. The page a workspace shows is
   // open here on a screen, on a display locked to it, and where its workspace came to show it while it
@@ -892,7 +897,7 @@ export function PageView({
   const allowed = { ...allowedFor(owner ? 'owner' : 'screen'), ...(face ? { pin: false, archive: false } : {}) }
   const menu: MenuProps = {
     w: {
-      title: page.title,
+      title: title ?? page.title,
       face: { slug, title: page.title, version: page.version ?? 0 },
       pinned: page.pinned,
       harness: page.agent ?? '',
@@ -1027,7 +1032,8 @@ export function PageView({
             user={user}
             artifactId={page.id as Id<'artifacts'>}
             harness={page.agent}
-            atWork={Boolean(page.run) || atWorkNow(work, heardBy(now))}
+            atWork={off === null && (Boolean(page.run) || atWorkNow(work, heardBy(now)))}
+            off={off}
             said={page.said ?? null}
             open={talking}
             onOpen={() => setTalking(true)}
@@ -1051,7 +1057,7 @@ export function PageView({
       )}
       {/* It is said aloud as it comes, as a workspace's seat says it, from a region that is there before it */}
       <Aloud>{over || called ? needsYouSaid({ sentence: [over?.sentence, called?.sentence].filter(Boolean).join(' ') }) : ''}</Aloud>
-      <ChangedAloud of={page.id} version={page.version} title={page.title} />
+      <ChangedAloud of={page.id} version={page.version} title={title ?? page.title} />
       {page.version === null ? (
         <div className="page-frame-unavailable">This {NOUN.one} has nothing published yet.</div>
       ) : (
@@ -1321,14 +1327,6 @@ export const TUCK_MS = 15_000
 /** How many of the last things sent to a page's agent its box keeps showing. */
 const SENT_MOST = 5
 
-/**
- * What passes between a person at a page and the page's agent that needs nothing of the page
- * itself: the line the agent last said above the page, and a box to type to it in. The box is
- * a second way to the agent, beside what the page has for it, and what is typed in it goes as
- * anything done on the page goes: to the conversation the page belongs to, kept until it is
- * taken. So that someone at a display does not have to go to the agent's own window to say a
- * word, or to read one.
- */
 /** Where something typed above a page has got to, from its action's record: what a workspace says of each of its own messages (`fateOf` in convex/workspaces.ts). */
 function fateOf(x: { delivery: string; route: string | null; parked: boolean; heldBack: unknown }): MessageFate {
   if (x.delivery === 'leased') return 'claimed'
@@ -1351,11 +1349,20 @@ function Thread({ typed, children }: { typed: Said[]; children: ReactNode }) {
 /** Said where a file is dropped or pasted on the box above a page. */
 const NO_FILES = 'A file cannot go with what you type here. Start something new on Pages to send one with it.'
 
+/**
+ * What passes between a person at a page and the page's agent that needs nothing of the page
+ * itself: the line the agent last said above the page, and a box to type to it in. The box is
+ * a second way to the agent, beside what the page has for it, and what is typed in it goes as
+ * anything done on the page goes: to the conversation the page belongs to, kept until it is
+ * taken. So that someone at a display does not have to go to the agent's own window to say a
+ * word, or to read one.
+ */
 function Talk({
   user,
   artifactId,
   harness,
   atWork,
+  off,
   said,
   open,
   onOpen,
@@ -1372,6 +1379,8 @@ function Talk({
   harness: string | null
   /** Whether the agent is at work now, which what is typed to it then waits for. */
   atWork: boolean
+  /** The machine the agent runs on, by its name, while it is off: what is typed then waits for that, as the bar says of anything done on the page. */
+  off: string | null
   said: { text: string; at: number } | null
   open: boolean
   onOpen: () => void
@@ -1416,8 +1425,9 @@ function Talk({
   const boxHolds = useRef<{ id: string; edits: number; text: string; again: boolean } | null>(null)
   useEffect(() => {
     // Words It refused are put back in the box to be mended, and only where it is empty: what was
-    // typed since is never written over. Words still on their way are said above the box instead
-    if (refused && boxHolds.current?.id !== refused.id && edits.current === 0 && !text) {
+    // typed since is never written over. Words still on their way are said above the box instead.
+    // The same words there already are those, put back before the page was left and opened again
+    if (refused && boxHolds.current?.id !== refused.id && edits.current === 0 && (!text || text === refused.text)) {
       setText(refused.text)
       boxHolds.current = { id: refused.id, edits: edits.current, text: refused.text, again: false }
     }
@@ -1449,11 +1459,12 @@ function Talk({
       const how = m.actionId ? { actionId: m.actionId } : outcomeOf(user, artifactId, m.id)
       const actionId = how && 'actionId' in how ? how.actionId : undefined
       const x = recent?.find((a) => a.id === actionId)
-      const delivery: Delivery | undefined = x
+      const got: Delivery | undefined = x
         ? deliveryOf(fateOf(x), { bound: true }, atWork ? 'working' : 'idle', x.at, now)
         : actionId
           ? { is: 'sent' }
           : undefined
+      const delivery: Delivery | undefined = off && got?.is === 'waits' ? { is: 'waits', machine: off } : got
       return { id: m.id, who: 'person' as const, text: m.text, at: x?.at ?? m.at, ...(delivery ? { delivery } : {}) }
     })
   // One that went by itself after the tab was loaded again, or from another tab, is known by the id it

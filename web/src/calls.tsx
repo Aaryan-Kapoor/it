@@ -64,6 +64,8 @@ import { used } from './used'
 export const SENT_MS = 800
 /** And how long it says that an answer was not sent, which takes longer to read. */
 export const OVER_MS = 5000
+/** And that a small page has an error in it, as long as a notice of it would be there: on a phone the head has no room for the way to the other calls beside it. */
+export const FAULT_MS = 7000
 
 /** The calls that are open, the one that has waited longest first, for the owner's own browser. Nothing until they are known, or where they are not this browser's to know. */
 export function useOpenCalls(on = true): OpenCall[] | undefined {
@@ -313,6 +315,13 @@ export function CallWindow({
   // While It cannot be reached the call stays in view and says that it waits for It
   /** Why a call could not be put away, said while it is in view, in the head: the site's own words over the screen wait behind the window. */
   const [refused, setRefused] = useState<{ of: string; why: string } | null>(null)
+  /** And that the small page of a call has an error in it, for the same reason, as it first has and each time it comes into view. */
+  const [fault, setFault] = useState<{ of: string; words: string } | null>(null)
+  useEffect(() => {
+    if (!fault) return
+    const over = setTimeout(() => setFault(null), FAULT_MS)
+    return () => clearTimeout(over)
+  }, [fault])
   const away = usePutAway(shown ?? { id: '', sentence: '', at: 0, framed: false }, (of, why) => setRefused({ of, why }))
   const putAwayNow = () => {
     const c = inQueue
@@ -404,6 +413,12 @@ export function CallWindow({
             {`${NOT_SENT} ${mine.why}`}
           </span>
         )}
+        {/* What came of something the person did is said before it */}
+        {!answered && !mine && !away.away && refused?.of !== shown.id && fault?.of === shown.id && (
+          <span className="cw-wait" data-tone="bad" role="alert" title={fault.words}>
+            {fault.words}
+          </span>
+        )}
         {!answered && mine?.is === 'refused' && mine.again && (
           <button type="button" className="cw-later cw-again" onClick={() => !fresh && mine.again?.()}>
             Send again
@@ -459,6 +474,7 @@ export function CallWindow({
                 quiet={!inView}
                 onAnswered={() => over(c, false)}
                 onOver={() => wasOver(c)}
+                onFault={(words) => setFault({ of: id, words })}
                 // An arrow or Escape pressed in the small page, which it left alone, does what it does in the window
                 onKey={(key) => (key === 'Escape' ? close(true) : step(key === 'ArrowRight' ? 1 : -1))}
                 onHeight={(tall) => tell(id, tall)}

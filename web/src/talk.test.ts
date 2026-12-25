@@ -563,6 +563,82 @@ describe('the box a person types to a page’s agent in', () => {
     said.remove()
   })
 
+  test('what It refused and was typed over since is offered to copy with the rest as the page is deleted, and words that are in the box to be mended are offered once', async () => {
+    await shown()
+    const { changeDraft, draftOf } = await import('./attach')
+    const { sayDeleted } = await import('./pages')
+    const { Toasts } = await import('./notifications')
+    const said = document.body.appendChild(document.createElement('div'))
+    const toasts = createRoot(said)
+    await act(async () => toasts.render(createElement(Toasts)))
+    const written: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void written.push(t) }, configurable: true })
+    await act(async () => opener().click())
+    await type('Please split the rent line')
+    await act(async () => send().click())
+    await act(async () => answer!.refuse(new ConvexError({ code: 'invalid', message: 'That message was refused.' })))
+    expect(box()!.value).toBe('Please split the rent line')
+    await act(async () => changeDraft('page user-1 page-1', (d) => ({ ...d, failed: { text: 'Please add the night ferry', files: [] } })))
+    expect(host.querySelector('.ws-box-failed')?.textContent).toContain('Please add the night ferry')
+    await act(async () => sayDeleted('plan'))
+    await act(async () => said.querySelector<HTMLButtonElement>('.toast-own-act')!.click())
+    expect(written).toEqual(['Please split the rent line\n\nPlease add the night ferry'])
+    expect(draftOf('page user-1 page-1').failed).toBeNull()
+    await act(async () => toasts.unmount())
+    said.remove()
+  })
+
+  test('words It refused that are in the box as the page is opened again are sent from there, and not also kept beside it as not sent', async () => {
+    await shown()
+    await act(async () => opener().click())
+    await type('hello')
+    await act(async () => send().click())
+    await act(async () => answer!.refuse(new ConvexError({ code: 'invalid', message: 'That message was refused.' })))
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await drawnAgain()
+    await act(async () => opener().click())
+    expect(box()!.value).toBe('hello')
+    await act(async () => send().click())
+    await act(async () => answer!.accept({ actionId: 'a1' }))
+    await tick()
+    expect(messageMutation.mock.calls.map((c) => c[1].text)).toEqual(['hello', 'hello'])
+    expect(host.querySelector('.ws-box-failed')?.textContent ?? null).toBeNull()
+    expect(mine()).toEqual([['hello', 'Sent']])
+  })
+
+  test('what waits for a machine that is off says so, as the bar does', async () => {
+    page = { ...page, machineSeenAt: NOW - 3_600_000, wakeFailed: null, stoppedAt: null, pending: 1 }
+    const { changeDraft } = await import('./attach')
+    changeDraft('page user-1 page-1', (d) => ({ ...d, sent: [{ id: 'typed-1', text: 'No fish, please', at: NOW - 60_000, actionId: 'a1' }] }))
+    recent = [action('a1', { at: NOW - 60_000 })]
+    await shown()
+    await act(async () => opener().click())
+    expect(host.querySelector('.page-nav-said')!.textContent).toBe('Waiting for the laptop to come online')
+    expect(mine()).toEqual([['No fish, please', 'Waits until the laptop is on']])
+    // Whether the agent It reopened there is still at work is not known then, and it is not said to be busy
+    page = { ...page, run: { identity: 'r1', stopping: false, note: null } }
+    await drawnAgain()
+    expect(host.querySelector('.page-nav-said')!.textContent).toContain('the laptop is not answering')
+    expect(mine()).toEqual([['No fish, please', 'Waits until the laptop is on']])
+  })
+
+  test('a page a workspace shows is said to have changed, and to have been deleted, by the name its bar has for it, which is the workspace’s', async () => {
+    const { PageView, sayDeleted } = await import('./pages')
+    const { Toasts } = await import('./notifications')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    const shows = { slug: 'plan', user: 'user-1', owner: false, name: 'A week in Lisbon', face: true }
+    const draw = () => act(async () => root.render([createElement(PageView, { ...shows, key: 'page' }), createElement(Toasts, { key: 'said' })]))
+    await draw()
+    expect(host.querySelector('.page-nav-title')!.textContent).toBe('A week in Lisbon')
+    page = { ...page, version: 2 }
+    await draw()
+    expect([...host.querySelectorAll('.page-view > [role="status"]')].map((r) => r.textContent)).toContain('A week in Lisbon was changed')
+    await act(async () => sayDeleted('plan'))
+    expect(host.querySelector('.toast-text')!.textContent).toBe('The page of “A week in Lisbon” was deleted.')
+  })
+
   test('what was typed to the agent of a page that is there no more is kept in the tab no longer, but for the page on the screen, which offers it to be copied', async () => {
     const { changeDraft, draftOf } = await import('./attach')
     const { dropGoneDrafts, wasShown } = await import('./pages')

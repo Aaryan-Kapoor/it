@@ -647,6 +647,37 @@ describe('a call that ends from elsewhere', () => {
     }
   })
 
+  test('that its small page has an error in it is said in the head while it is in view, since a notice waits behind the window', async () => {
+    const said = vi.spyOn(await import('./notifications'), 'say').mockImplementation(() => {})
+    calls = THREE()
+    await drawn()
+    await opened()
+    await arrived(() => frameOf('b') !== null)
+    const b = await greeted(frameOf('b')!)
+    const a = await greeted(frameOf('a')!)
+    const head = () => win()!.querySelector('.cw-wait[data-tone="bad"]')?.textContent ?? null
+    await send(b, { type: 'it:fault', message: 'total is not defined' })
+    expect(head()).toBeNull()
+    await send(a, { type: 'it:fault', message: 'rows is not defined' })
+    expect(head()).toBe('This call has an error in its small page, so it may not send your answer. Tell your agent: rows is not defined')
+    await act(async () => arrows()[1]!.click())
+    expect(name()).toBe('Page b')
+    expect(head()).toBe('This call has an error in its small page, so it may not send your answer. Tell your agent: total is not defined')
+    // It stands there as long as a notice does, and is said again as the call comes back into view
+    const { FAULT_MS } = await import('./calls')
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      await act(async () => arrows()[0]!.click())
+      expect(head()).toContain('rows is not defined')
+      await act(async () => void (await vi.advanceTimersByTimeAsync(FAULT_MS)))
+      expect([name(), head()]).toEqual(['Page a', null])
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(said).not.toHaveBeenCalled()
+    vi.restoreAllMocks()
+  })
+
   test('one that is not in view goes from the queue, and the one in view stays', async () => {
     await drawn()
     await opened()

@@ -2701,12 +2701,12 @@ input.card-title::selection {
 
 /* A display locked to its page has no More to hold the bar's buttons, which all stay in it: on a phone
    the mark, which leads nowhere there, makes room for them, and of the lock's two words the one that
-   says what a press does is kept, since the lock beside it says the rest. With the microphone or the
-   camera on, the lock alone is left */
+   says what a press does is kept, since the lock beside it says the rest. Beside what is live, or the
+   offer to load the tab again, the lock alone is left */
 @media (max-width: 520px) {
   .lock-mark-said,
   .page-nav:has(.lock-mark) .page-nav-mark,
-  .page-nav:has(.media-live) .lock-mark-how {
+  .page-nav:has(.media-live, .updated-ask) .lock-mark-how {
     display: none;
   }
 }
@@ -6636,19 +6636,22 @@ fieldset.media-bar {
 }
 /* A phone's bar is one row with room for about four things, and what gives way in it, for as long as
    something of the microphone or the camera shows there, goes in one order: the mark; then the count
-   of other pages, a press on which leaves the page and ends what is live to it; then the page's name
+   of other pages and the offer to load the tab again after an update, a press on either of which
+   leaves the page and ends what is live to it; then the page's name
    with what is said of the last thing done, which take what is left; and then, where It asks something
    or a photo is taken, all of those and the bar's own buttons. The way back, what is live with its
    Stop, and a question's own words and buttons never do: a question that has no room beside what is
-   live goes onto a row of its own, whole */
+   live goes onto a row of its own, whole. That offer by itself has the room of the mark and of what
+   the name can spare */
 @media (max-width: 720px) {
-  .page-nav:has(.media-ask, .media-waiting, .media-photo, .media-takeback, .media-live) :is(.page-nav-mark, .need-others),
+  .page-nav:has(.media-ask, .media-waiting, .media-photo, .media-takeback, .media-live) :is(.page-nav-mark, .need-others, .updated-ask),
+  .page-nav:has(.updated-ask) :is(.page-nav-mark, .lock-mark-how, .lock-mark-here),
   .page-nav:has(.media-ask, .media-waiting, .media-photo, .media-takeback) .page-nav-mid,
   .page-nav:has(.media-ask, .media-waiting, .media-photo) .page-nav-actions,
   .page-nav-actions:has(.media-takeback) > :not(.media-takeback) {
     display: none;
   }
-  .page-nav:has(.media-live) :is(.page-nav-mid, .page-nav-titlewrap) {
+  .page-nav:has(.media-live, .updated-ask) :is(.page-nav-mid, .page-nav-titlewrap) {
     min-width: 0;
   }
   .media-ask,
