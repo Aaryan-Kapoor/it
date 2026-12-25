@@ -557,7 +557,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       <UpdatedOverPage />
       <OthersNeed mine={(c) => c.workspace === w.key} />
       <div className="page-nav-actions">
-        {page && <MediaAllowed user={user} page={page.id} title={page.title} />}
+        {page && <MediaAllowed user={user} page={page.id} title={w.title} />}
         {!phone && display && takesLock && page && page.version !== null && (
           <Lock display={display as LockableDisplay} page={{ id: page.id }} here={display.lockedTo?.slug === page.slug} />
         )}
@@ -599,7 +599,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
                 key={`${page.id}:${display?.epoch ?? 0}`}
                 artifactId={page.id as Id<'artifacts'>}
                 version={page.version}
-                title={page.title}
+                // By the name the bar has, which is what the page is said to ask for the microphone by
+                title={w.title}
                 user={user}
                 madeBy={{ agent: app, machine: page.machine, owner: ownerOf(page) }}
                 progress={progressSaid}

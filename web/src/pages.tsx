@@ -1014,7 +1014,7 @@ export function PageView({
             The call of the workspace this page is shown by is not this page's, which does not show it to them: it is counted, and leads to the workspace */}
         {owner && !lockedHere && <OthersNeed mine={(c) => c.page?.slug === slug && (c.workspace === null || c.id === call?.id)} />}
         <div className="page-nav-actions">
-          <MediaAllowed user={user} page={page.id} title={page.title} />
+          <MediaAllowed user={user} page={page.id} title={title ?? page.title} />
           {page.version !== null && (
             <button
               ref={talkButton}
@@ -1083,7 +1083,8 @@ export function PageView({
           key={`${page.id}:${display?.epoch ?? 0}`}
           artifactId={page.id as Id<'artifacts'>}
           version={page.version}
-          title={page.title}
+          // By the name the bar has, which is what the page is said to ask for the microphone by
+          title={title ?? page.title}
           user={user}
           madeBy={{ agent: agentName(page.agent), machine: page.machine, owner: ownerOf(page) }}
           progress={progressSaid}
