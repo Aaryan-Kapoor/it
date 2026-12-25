@@ -238,9 +238,88 @@ describe('a browser that is not paired', () => {
     expect(sections()).toEqual(['Pages'])
   })
 
+  describe('a browser that was a screen', () => {
+    const steps = () => [...host.querySelectorAll('.door-step h2')].map((h) => h.textContent)
+    const commands = () => [...host.querySelectorAll('.copyable-text')].map((c) => c.textContent)
+    const AS_A_SCREEN = ['On a browser that is paired as yours, open Displays and choose Add a display', 'Open the address it shows, or type its code here']
+    const AS_YOURS = ['Run this on the computer where It is installed', 'Open the link it prints, or type its code here']
+    const ended = async (session: Awaited<ReturnType<typeof start>>) => {
+      cookie = null
+      await act(async () => void (await session.recheck()))
+      await settle()
+    }
+
+    test('is led back as a screen once its pairing ended, and to the owner’s way only when that is asked for, however often it is opened', async () => {
+      cookie = CODES.screencode0000000002!
+      await ended(await start())
+      expect(host.textContent).toContain('This browser was signed out from another tab or another of your browsers')
+      expect([steps(), commands()]).toEqual([AS_A_SCREEN, []])
+      // As a television is that was off when it was forgotten
+      await act(async () => root.unmount())
+      host.remove()
+      await start()
+      expect([steps(), commands()]).toEqual([AS_A_SCREEN, []])
+      // What it is paired as is still its code's to say, and a screen's code makes it a screen
+      await typeCode('scre enco de00 0000 0002')
+      await press('Pair this browser')
+      expect(sections()).toEqual(['Pages'])
+      cookie = null
+      await act(async () => root.unmount())
+      host.remove()
+      await start()
+      await press('Pair this browser as yours instead')
+      expect([steps(), commands()]).toEqual([AS_YOURS, ['it site']])
+      expect(names()).not.toContain('/session/code')
+    })
+
+    test('is the owner’s once it is paired as theirs, and is shown their way again', async () => {
+      cookie = CODES.screencode0000000002!
+      await ended(await start())
+      await typeCode('owne rcod e000 0000 0001')
+      await press('Pair this browser')
+      expect(sections()).toContain('Machines')
+      await act(async () => root.unmount())
+      host.remove()
+      cookie = null
+      await start()
+      expect([steps(), commands()]).toEqual([AS_YOURS, ['it site']])
+    })
+
+    test('keeps nothing of having been one once everything was erased, and is told to set It up again', async () => {
+      cookie = CODES.screencode0000000002!
+      await start()
+      for (const name of Object.keys(localStorage)) if (name.startsWith('it.')) localStorage.removeItem(name)
+      cookie = null
+      await act(async () => {
+        window.dispatchEvent(new StorageEvent('storage', { key: 'it.letgo', newValue: 'user-1' }))
+        window.dispatchEvent(new StorageEvent('storage', { key: 'it.erased', newValue: '1' }))
+        await tick()
+      })
+      await settle()
+      expect([steps(), commands()]).toEqual([AS_YOURS, ['it setup', 'it site']])
+      expect(Object.keys(localStorage).filter((name) => name.startsWith('it.person'))).toEqual([])
+    })
+
+    test('and one whose screen’s code was used by another before it pressed the button, is told to get another of those', async () => {
+      await start('/pair#screencode0000000002')
+      const code = CODES.screencode0000000002!
+      delete CODES.screencode0000000002
+      try {
+        await press('Make this browser a screen of It')
+      } finally {
+        CODES.screencode0000000002 = code
+      }
+      expect(host.querySelector('[role="alert"]')!.textContent).toContain('Get a new one where it came from')
+      expect([steps(), commands()]).toEqual([AS_A_SCREEN, []])
+      expect(localStorage.getItem('it.person.screen')).toBeNull()
+    })
+  })
+
   test('a code that is wrong, used or run out is said to be, in so many words', async () => {
     await start('/pair#notacode000000000000')
-    expect(host.querySelector('[role="alert"]')!.textContent).toBe('That code is wrong, has already been used, or has run out. Get a new one and try again.')
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(
+      'That code is wrong, has already been used, or has run out. Get a new one where it came from, and try again.',
+    )
     expect(host.textContent).toContain('Connect this browser')
     expect(names()).not.toContain('displays:register')
   })
@@ -405,6 +484,29 @@ describe('a tab open since before It was updated', () => {
       expect(reload).toHaveBeenCalledOnce()
     },
   )
+
+  test('is asked in the bar over a page too, which is all that a screen locked to one ever shows', async () => {
+    cookie = CODES.screencode0000000002!
+    service = { functions: 'current', version: '99.0.0' }
+    watched['artifacts:get'] = {
+      id: 'page-1',
+      slug: 'plan',
+      title: 'Plan',
+      version: 1,
+      updatedAt: Date.now(),
+      agent: 'pi',
+      machine: 'here',
+      run: null,
+      pending: 0,
+    }
+    for (const lockedTo of [null, { id: 'page-1', slug: 'plan', title: 'Plan' }]) {
+      watched['displays:mine'] = { ...DISPLAY, lockedTo }
+      await start('/p/plan')
+      expect([...host.querySelectorAll('.page-nav button')].filter((b) => b.textContent === RELOAD)).toHaveLength(1)
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
 })
 
 describe('a tab open through the update of the machine It runs on', () => {
@@ -2351,6 +2453,20 @@ describe('a display locked to a page', () => {
     expect(host.textContent).toContain('The page this display was locked to was deleted, so the display is not locked any more.')
     await press('OK')
     expect(names()).toContain('displays:lockEndedSeen')
+  })
+
+  test('and says it no more once whoever is there opens another page, but not for going about the site', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:get'] = PAGE
+    watched['displays:mine'] = { ...DISPLAY, lockedTo: null, lockEnded: true }
+    await start('/p/gone')
+    const { navigate } = await import('./lib')
+    await act(async () => navigate('/displays'))
+    await settle()
+    expect(names()).not.toContain('displays:lockEndedSeen')
+    await act(async () => navigate('/p/plan'))
+    await settle()
+    expect(names().filter((what) => what === 'displays:lockEndedSeen')).toHaveLength(1)
   })
 })
 

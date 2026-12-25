@@ -90,8 +90,8 @@ export const statusNow = (w: Pick<Workspace, 'facts'>, now: number) => workspace
 export const OUT_OF_REACH = 'Can’t reach It. This may be out of date'
 
 /**
- * Whether its start waits for its machine to take it because the machine is running as many
- * starts as it runs at once: it begins when one of them ends.
+ * Whether its start waits for its machine to take it because as many starts as the machine runs at
+ * once run already or come before it: it begins once there is room for it.
  */
 export const queued = (facts: Pick<WorkspaceFacts, 'ahead'> | null | undefined): boolean => (facts?.ahead ?? 0) >= STARTS_AT_ONCE
 
@@ -272,7 +272,7 @@ export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Ste
       return [
         {
           kind: 'wait',
-          text: `Waiting for ${machine}, which starts ${NUMBERS[STARTS_AT_ONCE]} agents at a time and has ${NUMBERS[w.facts.ahead!] ?? w.facts.ahead} on their first turn. This one begins when one of them ends`,
+          text: `Waiting for ${machine}, which starts ${NUMBERS[STARTS_AT_ONCE]} agents at a time. This one begins as soon as there is room for it`,
           since: m.asked,
         },
       ]

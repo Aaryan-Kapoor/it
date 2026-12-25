@@ -3175,11 +3175,22 @@ input.card-title::selection {
 .grid-actions .need-others {
   margin-right: 8px;
 }
-/* On a phone it is the dot and the number */
+/* On a phone it is the dot and the number, and of an update what to do about it, with why to the pointer */
 @media (max-width: 720px) {
-  .need-others span {
+  .need-others span,
+  .page-nav .updated-why {
     display: none;
   }
+}
+/* The space before what to do is kept, which a row of things leaves out */
+.updated-why {
+  white-space: pre;
+}
+/* In the bar of an opened page it is as tall as what stands beside it */
+.page-nav .updated-ask {
+  flex: none;
+  height: 28px;
+  border-radius: 7px;
 }
 
 /* Under the bar above a page */
@@ -5051,10 +5062,14 @@ form.row-main {
   white-space: normal;
   text-wrap: balance;
 }
-.door-instead {
-  align-self: center;
-  display: block;
+/* In the middle of the card, over the look of every quiet button, which stands in its line */
+.link.door-instead {
+  display: flex;
+  width: fit-content;
   margin: 0 auto;
+}
+.door-steps ~ .link.door-instead {
+  margin-top: 20px;
 }
 .shell[data-view="page"] > .notice {
   flex-shrink: 0;

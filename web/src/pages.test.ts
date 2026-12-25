@@ -1860,6 +1860,52 @@ describe('the other pages that need the person, in a page’s bar', () => {
   })
 })
 
+describe('the call of the workspace that shows this page', () => {
+  const OVER = { id: 'call-over', sentence: 'Which week suits you?', at: NOW - 60_000, framed: true }
+  const OWN = { id: 'call-own', sentence: 'Is the plan right?', at: NOW - 60_000, framed: false }
+  const calls = () =>
+    [...host.querySelectorAll('.page-call')].map((c) => [c.querySelector('.call-sentence')?.textContent, c.querySelector('.call-elsewhere')?.textContent])
+  const aloud = () => host.querySelector('main > .sr-only[role="status"]')!.textContent
+  const locked = { display: { id: 'display-1', epoch: 0, lockedTo: { id: 'page-1', slug: 'plan', title: 'Plan' } } }
+  afterEach(() => {
+    delete (PAGE as Record<string, unknown>).workspaceCall
+    delete (PAGE as Record<string, unknown>).call
+  })
+
+  test('is said under the bar of a screen, as its card says it, with where it is answered, and is neither shown whole nor put away there', async () => {
+    Object.assign(PAGE, { workspaceCall: OVER })
+    await shown(false)
+    expect(calls()).toEqual([['Which week suits you?', 'This screen shows the question. A browser paired as yours answers it.']])
+    expect(aloud()).toBe('Needs you. Which week suits you?')
+    expect(host.querySelector('.page-call iframe, .page-call button')).toBeNull()
+  })
+
+  test('is said so on a screen though it is its sentence alone, and beside the page’s own', async () => {
+    Object.assign(PAGE, { workspaceCall: { ...OVER, framed: false }, call: OWN })
+    await shown(false)
+    expect(calls()).toEqual([
+      ['Which week suits you?', 'This screen shows the question. A browser paired as yours answers it.'],
+      ['Is the plan right?', undefined],
+    ])
+    expect(aloud()).toBe('Needs you. Which week suits you? Is the plan right?')
+  })
+
+  test('is said on a display of the owner’s that is locked to the page, with what lets them answer, and not ended by being there', async () => {
+    Object.assign(PAGE, { workspaceCall: { ...OVER, framed: false } })
+    changed.length = 0
+    await shown(true, locked)
+    expect(calls()).toEqual([['Which week suits you?', 'This display is locked to this page. Unlock it to answer, or answer in another browser of yours.']])
+    expect(changed.filter((c) => c.name === 'attention:seen')).toEqual([])
+  })
+
+  test('is not said over the page in the owner’s own browser, whose bar leads to the workspace', async () => {
+    Object.assign(PAGE, { workspaceCall: OVER })
+    await shown(true)
+    expect(calls()).toEqual([])
+    expect(aloud()).toBe('')
+  })
+})
+
 test('while It is asked what the page is, the bar is there with the way back and the page’s name as the grid has it', async () => {
   pageAnswered = false
   try {

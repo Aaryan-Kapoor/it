@@ -129,17 +129,18 @@ export function isFor(n: Doc<'notifications'>, d: Doc<'displays'>): boolean {
  * the newest tray's worth of it is read by itself (`by_user_unlisted`), passing over nothing.
  * There is no more of it from now on, and it goes when a month has passed.
  */
-async function broadcastsFor(ctx: QueryCtx, userId: Id<'users'>, display: Doc<'displays'>): Promise<Doc<'notifications'>[]> {
+async function broadcastsFor(ctx: QueryCtx, userId: Id<'users'>, display: Doc<'displays'>): Promise<{ n: Doc<'notifications'>; seen: boolean }[]> {
   if (display.agentsOff) return []
   const rows = await ctx.db
     .query('recipients')
     .withIndex('by_display_time', (q) => q.eq('displayId', display._id).eq('dismissedAt', undefined))
     .order('desc')
     .take(TRAY)
-  const out: Doc<'notifications'>[] = []
+  const out: { n: Doc<'notifications'>; seen: boolean }[] = []
   for (const r of rows) {
     const n = await ctx.db.get(r.notificationId)
-    if (n && n.userId === userId && !n.dismissedAt && isFor(n, display)) out.push(n)
+    // Seen by the person, or on this screen alone
+    if (n && n.userId === userId && !n.dismissedAt && isFor(n, display)) out.push({ n, seen: n.seenAt !== undefined || r.seenAt !== undefined })
   }
   const earlier = await ctx.db
     .query('notifications')
@@ -148,7 +149,7 @@ async function broadcastsFor(ctx: QueryCtx, userId: Id<'users'>, display: Doc<'d
     )
     .order('desc')
     .take(TRAY)
-  for (const n of earlier) if (isFor(n, display)) out.push(n)
+  for (const n of earlier) if (isFor(n, display)) out.push({ n, seen: n.seenAt !== undefined })
   return out
 }
 
@@ -176,10 +177,17 @@ export interface CallShown {
 /**
  * Where the calls that are open and that these notifications told of are shown, by the
  * notification, so that the site does not tell the person again of one that is in front of them. A
- * workspace's own call is shown by the workspace. A page's is under the page's own bar, and in the
- * seat of the workspace that shows the page, where that has no call of its own, which it shows first.
+ * workspace's own call is shown by the workspace, and under the bar of the page the workspace
+ * shows where this browser opens that page as itself (`opensItself`). A page's is under the page's
+ * own bar, and in the seat of the workspace that shows the page, where that has no call of its own,
+ * which it shows first.
  */
-async function callsTold(ctx: QueryCtx, userId: Id<'users'>, told: Doc<'notifications'>[]): Promise<Map<Id<'notifications'>, CallShown>> {
+async function callsTold(
+  ctx: QueryCtx,
+  userId: Id<'users'>,
+  told: Doc<'notifications'>[],
+  opensItself: (page: Id<'artifacts'>) => boolean,
+): Promise<Map<Id<'notifications'>, CallShown>> {
   const out = new Map<Id<'notifications'>, CallShown>()
   if (!told.length) return out
   const ids = new Set(told.map((n) => n._id))
@@ -192,7 +200,9 @@ async function callsTold(ctx: QueryCtx, userId: Id<'users'>, told: Doc<'notifica
     const page = await ctx.db.get(c.artifactId)
     if (!page) continue
     if (page.workspace !== undefined) {
-      out.set(c.notificationId, { slug: null, workspace: keyOfPage(page) })
+      const face = (await ctx.db.get(page.workspace))?.face
+      const itself = face && opensItself(face) ? await ctx.db.get(face) : null
+      out.set(c.notificationId, { slug: itself?.slug ?? null, workspace: keyOfPage(page) })
       continue
     }
     const ws = page.machineId && page.session ? await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id) : null
@@ -219,11 +229,19 @@ export const list = query({
           .order('desc')
           .take(TRAY)
       : []
-    const recent = [...(display ? await broadcastsFor(ctx, user._id, display) : []), ...forThis].sort((a, b) => b.createdAt - a.createdAt)
+    const recent = [...(display ? await broadcastsFor(ctx, user._id, display) : []), ...forThis.map((n) => ({ n, seen: n.seenAt !== undefined }))].sort(
+      (a, b) => b.n.createdAt - a.n.createdAt,
+    )
     const pages = new Map<string, Doc<'artifacts'> | null>()
-    const calls = await callsTold(ctx, user._id, recent)
+    const calls = await callsTold(
+      ctx,
+      user._id,
+      recent.map((r) => r.n),
+      // As a screen opens every page, and a display the page it is locked to
+      (page) => c.session.role !== 'owner' || display?.lockedTo?.artifactId === page,
+    )
     const out = []
-    for (const n of recent) {
+    for (const { n, seen } of recent) {
       if (out.length >= TRAY) break
       if (display && !isFor(n, display)) continue
       if (!display && n.displayId === undefined) continue
@@ -244,7 +262,7 @@ export const list = query({
         sticky: n.sticky,
         buttons: n.buttons ?? [],
         at: n.createdAt,
-        seen: n.seenAt !== undefined,
+        seen,
         answer: n.answer ?? null,
       })
     }
@@ -252,22 +270,46 @@ export const list = query({
   },
 })
 
-/** The notifications among `ids` that are this person's and belong in this display's tray. */
+/** The notifications among `ids` that are this person's and belong in this display's tray, and the display. */
 async function shownOn(ctx: MutationCtx, c: Browser, key: string, ids: Id<'notifications'>[]) {
   const display = await displayByKey(ctx, c, key)
-  const out = []
+  const shown = []
   for (const id of ids.slice(0, 100)) {
     const n = await ctx.db.get(id)
-    if (n && n.userId === c.user._id && isFor(n, display)) out.push(n)
+    if (n && n.userId === c.user._id && isFor(n, display)) shown.push(n)
   }
-  return out
+  return { display, shown }
 }
+
+/** The rows of a notification that was sent to every display, one for each of them. None for one sent to a single display, or by an earlier It. */
+export async function rowsOf(ctx: QueryCtx, n: Doc<'notifications'>): Promise<Doc<'recipients'>[]> {
+  if (!n.listed) return []
+  return ctx.db
+    .query('recipients')
+    .withIndex('by_notification', (q) => q.eq('notificationId', n._id))
+    .take(QUOTA.displays)
+}
+/**
+ * The row that says what a screen did with a notification sent to every display, where that is
+ * said of the screen alone. A screen may be in a guest's hands, or on a wall: what is seen or put
+ * away there has not been seen by the person whose It this is, and stays new for them. What they
+ * do in a browser of their own is done for every display.
+ */
+const rowOfScreen = (c: Browser, display: Doc<'displays'>, rows: Doc<'recipients'>[]): Doc<'recipients'> | undefined =>
+  c.session.role === 'owner' ? undefined : rows.find((r) => r.displayId === display._id)
 
 /** The person opened the tray on this display. Only what the tray was actually showing is marked: `ids` says what that was. */
 export const seen = mutation({
   args: { key: v.string(), ids: v.array(v.id('notifications')) },
   handler: async (ctx, { key, ids }) => {
-    for (const n of await shownOn(ctx, await requireBrowser(ctx), key, ids)) if (!n.seenAt) await ctx.db.patch(n._id, { seenAt: Date.now() })
+    const c = await requireBrowser(ctx)
+    const { display, shown } = await shownOn(ctx, c, key, ids)
+    for (const n of shown) {
+      if (n.seenAt) continue
+      const own = rowOfScreen(c, display, await rowsOf(ctx, n))
+      if (!own) await ctx.db.patch(n._id, { seenAt: Date.now() })
+      else if (!own.seenAt) await ctx.db.patch(own._id, { seenAt: Date.now() })
+    }
     return null
   },
 })
@@ -276,18 +318,19 @@ export const seen = mutation({
 export const dismiss = mutation({
   args: { key: v.string(), ids: v.array(v.id('notifications')) },
   handler: async (ctx, { key, ids }) => {
-    const mine = await shownOn(ctx, await requireBrowser(ctx), key, ids)
-    if (ids.length === 1 && mine.length === 0) fail('not_found', 'No such notification.')
-    for (const n of mine)
+    const c = await requireBrowser(ctx)
+    const { display, shown } = await shownOn(ctx, c, key, ids)
+    if (ids.length === 1 && shown.length === 0) fail('not_found', 'No such notification.')
+    for (const n of shown)
       if (!n.dismissedAt) {
         const at = Date.now()
+        const rows = await rowsOf(ctx, n)
+        const own = rowOfScreen(c, display, rows)
+        // Put away from the screen's own tray, or, by the person, from every tray it is in
+        for (const r of own ? [own] : rows) if (!r.dismissedAt) await ctx.db.patch(r._id, { dismissedAt: at })
+        // It has ended once the last of the displays it went to has put it away
+        if (own && rows.some((r) => r !== own && !r.dismissedAt)) continue
         await ctx.db.patch(n._id, { dismissedAt: at })
-        // Put away from every tray it is in, which is one row for each display it was sent to
-        const rows = await ctx.db
-          .query('recipients')
-          .withIndex('by_notification', (q) => q.eq('notificationId', n._id))
-          .take(QUOTA.displays)
-        for (const r of rows) await ctx.db.patch(r._id, { dismissedAt: at })
         // Counted where it was put away unanswered: one that was answered has been counted as that
         if (!n.answeredAt) await counted(ctx, 'notification.ended', { how: 'dismissed', pushed: (n.pushedTo?.length ?? 0) > 0 })
       }

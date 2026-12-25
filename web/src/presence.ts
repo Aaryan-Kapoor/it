@@ -39,6 +39,14 @@ export function reportPage(phase: PagePhase, mountId?: string): void {
   for (const changed of pageChanged) changed()
 }
 
+/** When the person was last seen to use this tab, on the site or in a page's frame, by the clock that only goes forward. It is taken as used as it is opened. */
+let lastUse = performance.now()
+/**
+ * For how long nobody has been seen to use this tab: what lies over a screen that nobody stands at,
+ * and what would be in the way of somebody who does, goes by it.
+ */
+export const unusedFor = (): number => performance.now() - lastUse
+
 export interface Report {
   /** This tab's own id, made afresh each time the site is loaded. */
   tab: string
@@ -239,6 +247,7 @@ export function startReports(
   /** The person used the site here, now or at `when` a moment ago, by the clock that only goes forward. */
   const used = (when?: number, t = now()) => {
     if (!visible()) return
+    lastUse = performance.now()
     const then = Math.min(when ?? t, t)
     // A use from before the one kept says nothing new
     if (!spent && then <= usedAt - usedLead) return

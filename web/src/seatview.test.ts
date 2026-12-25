@@ -22,6 +22,8 @@ const client = {
   },
   action: async () => ({ ticket: 'a-ticket' }),
 }
+/** Whether It has said yet what screens there are. */
+let screensKnown = true
 vi.mock('convex/react', () => ({
   useConvex: () => client,
   useMutation: () => async () => ({}),
@@ -29,7 +31,7 @@ vi.mock('convex/react', () => ({
   useQuery: (fn: unknown, args: unknown) => {
     if (args === 'skip') return undefined
     if (getFunctionName(fn as never) === 'displays:screens')
-      return [{ id: 'desk', name: 'Desk', paired: true, awakeUntil, shows: { slug: 'map', title: 'Street map' } }]
+      return screensKnown ? [{ id: 'desk', name: 'Desk', paired: true, awakeUntil, shows: { slug: 'map', title: 'Street map' } }] : undefined
     return undefined
   },
 }))
@@ -1094,6 +1096,26 @@ test('Escape, Tab and a choice in the seat’s menu close it with the keyboard b
       }
     }
   }
+})
+
+test('the place of the screen a workspace’s page opens on is kept until the screens are known, so that the box over it does not move', async () => {
+  const { learnTakes } = await import('./lib')
+  const { OpensOn } = await import('./workspace')
+  const drawn = () => act(async () => root.render(createElement(OpensOn, { w: { ...W, showOn: null } as never })))
+  learnTakes([TAKES.screens, TAKES.startShowOn])
+  screensKnown = false
+  try {
+    await drawn()
+    expect(host.innerHTML).toBe('<span class="ws-opens"></span>')
+  } finally {
+    screensKnown = true
+  }
+  await drawn()
+  expect(host.querySelector('.ws-opens')!.textContent).toBe('Open it on a screen as well')
+  // And there is none where It takes no such choice
+  learnTakes([])
+  await drawn()
+  expect(host.innerHTML).toBe('')
 })
 
 test('the menu of where a workspace’s page opens says which is chosen, has the keyboard on it, and gives the keyboard back', async () => {

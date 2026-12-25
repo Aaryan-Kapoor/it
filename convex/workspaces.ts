@@ -32,6 +32,7 @@ import {
   QUOTA,
   START,
   START_FAILURES,
+  STARTS_AT_ONCE,
   type StartFailure,
   type StartPayload,
   startChoiceOffered,
@@ -136,7 +137,7 @@ async function factsOf(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machi
   // What its machine last said of not being able to reopen it: the page's bar says the same (`artifacts.list`)
   const woke = live ? (live.fails ?? []).find((f) => f.harness === at.harness && f.sessionId === at.sessionId) : undefined
   return {
-    ...(start?.delivery === 'pending' && live ? { ahead: await startsRunning(ctx, live) } : {}),
+    ...(start?.delivery === 'pending' && live ? { ahead: await startsAhead(ctx, live, start) } : {}),
     start: start ? start.delivery : null,
     startStopped: start?.route === 'stopped',
     bound: ws.conversation !== undefined,
@@ -183,6 +184,27 @@ async function startsRunning(ctx: QueryCtx, machine: Doc<'machines'>): Promise<n
     const ws = isWorkspaceId(r.sessionId) ? await workspaceByKey(ctx, machine.userId, r.sessionId) : await workspaceOf(ctx, machine._id, r.harness, r.sessionId)
     if (ws && ws.machineId === machine._id && ws.run?.name === r.run) n++
   }
+  return n
+}
+
+/**
+ * How many starts stand before one that its machine has yet to take: those the machine is running
+ * now, and, where that leaves it room for another, those that were made earlier and wait as well,
+ * which it takes first. So as one run ends, the next start alone is about to begin and the rest
+ * wait on. Counted no further than what leaves no room.
+ */
+async function startsAhead(ctx: QueryCtx, machine: Doc<'machines'>, start: Doc<'actions'>): Promise<number> {
+  let n = await startsRunning(ctx, machine)
+  if (n >= STARTS_AT_ONCE) return n
+  const earlier = ctx.db.query('actions').withIndex('by_harness_made', (q) =>
+    q
+      .eq('machineId', machine._id)
+      .eq('delivery', 'pending')
+      .eq('harness', UNBOUND)
+      .lt('madeAt', start.madeAt ?? start.createdAt),
+  )
+  // What was typed to a workspace that has yet to begin is among them, and one its machine put back is not taken now
+  for await (const x of earlier) if (x.name === START && !x.parkedBy && !x.heldBack && ++n >= STARTS_AT_ONCE) break
   return n
 }
 

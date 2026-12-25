@@ -50,6 +50,7 @@ import { progressFor } from './progress'
 import type { PageConnection } from './readiness'
 import { MediaAllowed, MediaBar } from './recording'
 import { useSeat } from './seat'
+import { UpdatedOverPage } from './service'
 import { useSession } from './session'
 import type { MachineRow } from './start-data'
 import { used } from './used'
@@ -528,6 +529,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       </div>
       {/* The microphone and the camera, in It's own bar, where nothing on the page can cover them */}
       {page && <MediaBar page={page.id} />}
+      <UpdatedOverPage />
       <OthersNeed mine={(c) => c.workspace === w.key} />
       <div className="page-nav-actions">
         {page && <MediaAllowed user={user} page={page.id} title={page.title} />}
@@ -790,6 +792,7 @@ function Forming(p: FormingProps) {
   const quiet = status === 'failed' || status === 'stopped'
   const waits = waitsForYou(w, status)
   const held = heldBy(w.facts, status, heardBy(now))
+  const working = !held && atWork(status)
   const tone = toneOf(status, waits, held)
   const steps = stepsOf(w, status, heardBy(now))
 
@@ -800,17 +803,23 @@ function Forming(p: FormingProps) {
     const canvas = field.current
     if (!canvas) return
     const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
-    const f = new Field(canvas, () => p.agentFace.current?.getBoundingClientRect() ?? null, quiet, still)
+    const f = new Field(canvas, () => p.agentFace.current?.getBoundingClientRect() ?? null, quiet, working, still)
     fieldOf.current = f
-    const sized = new ResizeObserver(() => f.redraw())
+    // At rest it is drawn no more, and again where it is laid out anew or the face it glows round moves
+    const again = () => f.redraw()
+    const sized = new ResizeObserver(again)
     sized.observe(canvas)
+    const convo = scroller.current
+    if (convo?.firstElementChild) sized.observe(convo.firstElementChild)
+    convo?.addEventListener('scroll', again, { passive: true })
     return () => {
       sized.disconnect()
+      convo?.removeEventListener('scroll', again)
       f.stop()
       fieldOf.current = null
     }
   }, [])
-  useEffect(() => fieldOf.current?.setQuiet(quiet), [quiet])
+  useEffect(() => fieldOf.current?.stands(quiet, working), [quiet, working])
   const doingAt = w.doing?.at
   useEffect(() => {
     if (doingAt) fieldOf.current?.ripple(1)
@@ -819,7 +828,6 @@ function Forming(p: FormingProps) {
   useNewest(scroller, p.conversation, true)
 
   const firstSaid = p.conversation.find((m) => m.first)
-  const working = !held && atWork(status)
   // The lines before the one it is on now: the one it is on is said large, and once only, while it
   // works. Once it is not at work, the last of them is done with, and is one of the lines before
   const current = working ? doingNow(w) : null
@@ -988,6 +996,8 @@ export function OpensOn({ w }: { w: Workspace }) {
   const box = useRef<HTMLSpanElement>(null)
   const shut = useMenu(box, open, () => setOpen(false))
   const others = (screens ?? []).filter((d) => d.paired && !d.here)
+  // Until the screens are known its place is kept, on a phone too, where the line is there for this alone
+  if (takes && screens === undefined) return <span className="ws-opens" />
   if (!takes || !others.length) return null
   const chosen = others.find((d) => d.id === w.showOn) ?? null
   const pick = (id: string | null) => {

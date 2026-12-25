@@ -1219,7 +1219,7 @@ export interface WorkspaceFacts {
   heard?: boolean
   /** When its machine last said it could not reopen its conversation, and why in its own words, where it has said so and has not run it since. Backends from before do not say. */
   woke?: { at: number; why: string } | null
-  /** While its start waits for its machine to take it: how many other starts that machine is running now (`STARTS_AT_ONCE`). Backends from before do not say. */
+  /** While its start waits for its machine to take it: how many other starts that machine runs now or takes before it (`STARTS_AT_ONCE`). Backends from before do not say. */
   ahead?: number
 }
 

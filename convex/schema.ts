@@ -214,7 +214,7 @@ export default defineSchema({
      * another up here. Every display of one browser's pairing has the same lock.
      */
     lockedTo: v.optional(v.object({ artifactId: v.id('artifacts'), at: v.number() })),
-    /** When the page this display was locked to was deleted, which ended the lock, until the display has said so to whoever is at it. */
+    /** When the page this display was locked to was deleted, which ended the lock, until whoever is at the display has read that, or another page is asked onto it. */
     lockEnded: v.optional(v.number()),
     /** The session of the browser that registered it: forgetting the display ends that session, and that session ending signs the display out. */
     sessionId: v.id('sessions'),
@@ -1031,9 +1031,11 @@ export default defineSchema({
     .index('by_created', ['createdAt']),
 
   // One row for each display a notification sent to every display was for, so that a display's
-  // tray reads its own rows and nothing that went to other displays. What is done with the
-  // notification (seen, answered, dismissed) is kept on the notification, for every display at
-  // once. Its dismissal is copied here as well, so that the tray's index leaves out what was dismissed.
+  // tray reads its own rows and nothing that went to other displays. What the person does with the
+  // notification in a browser of their own (seen, dismissed), and its answer, are kept on the
+  // notification, for every display at once. Its dismissal is copied here as well, so that the
+  // tray's index leaves out what was dismissed. What was seen or dismissed on a paired screen is
+  // kept here alone, for that screen.
   recipients: defineTable({
     userId: v.id('users'),
     notificationId: v.id('notifications'),
@@ -1041,6 +1043,8 @@ export default defineSchema({
     /** The page it is about, so that a page's rows go with the page. */
     artifactId: v.optional(v.id('artifacts')),
     createdAt: v.number(),
+    /** When this screen's tray was opened with it, where the display is a paired screen. */
+    seenAt: v.optional(v.number()),
     dismissedAt: v.optional(v.number()),
   })
     .index('by_display_time', ['displayId', 'dismissedAt', 'createdAt'])

@@ -1558,6 +1558,32 @@ describe('what is kept, and what goes', () => {
     expect(await f.owner.query(api.workspaces.get, { key })).toMatchObject({ status: 'waiting', facts: { ahead: STARTS_AT_ONCE } })
   })
 
+  test('as one of its machine’s runs ends, only the start made first of those that wait is about to begin', async () => {
+    const f = await fixture()
+    const runs: string[] = []
+    for (let i = 0; i < STARTS_AT_ONCE; i++) {
+      const { key } = await f.start({ harness: 'codex' })
+      await begin(f, key, `run-${i}`)
+      runs.push(key)
+    }
+    const waiting: string[] = []
+    for (let i = 0; i < 3; i++) {
+      vi.advanceTimersByTime(1000)
+      waiting.push((await f.start({ harness: 'codex' })).key)
+      // Typed before it begins, which is no start
+      await f.message(waiting[i]!, 'And be quick', `typed-early-${i}`)
+    }
+    const ahead = async () => Promise.all(waiting.map(async (key) => (await f.owner.query(api.workspaces.get, { key })).facts.ahead))
+    expect(await ahead()).toEqual([3, 3, 3])
+    await f.laptop.mutation(api.workspaces.ended, { key: runs[0]!, run: 'run-0', outcome: 'ok' })
+    expect(await ahead()).toEqual([2, 3, 3])
+    // And with two places free, two of them are
+    await f.laptop.mutation(api.workspaces.ended, { key: runs[1]!, run: 'run-1', outcome: 'ok' })
+    expect(await ahead()).toEqual([1, 2, 3])
+    await begin(f, waiting[0]!, 'run-3')
+    expect((await ahead()).slice(1)).toEqual([2, 3])
+  })
+
   test('a workspace whose machine is removed says so', async () => {
     const f = await fixture()
     const { key } = await f.start()

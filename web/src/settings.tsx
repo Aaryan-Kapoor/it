@@ -60,6 +60,8 @@ interface DisplayRow {
   agents?: boolean
   /** The page the display is locked to, or null. An earlier backend leaves it out. */
   lockedTo?: { id: string; slug: string; title: string } | null
+  /** Whether its lock ended because its page was deleted, and no other page has come up there since. An earlier backend leaves it out where every display is listed. */
+  lockEnded?: boolean
 }
 
 /** A page a display can be locked to, as the list of pages gives it. */
@@ -206,6 +208,10 @@ function DisplayItem({
                 : `Last open ${ago(d.lastSeenAt, now)}`}
             {/* Said beside when it was open, and not as another mark beside its name, where there is seldom room for it */}
             {lockable && d.lockedTo && <span title="It keeps to this page, and agents show no other page here."> · Locked to “{d.lockedTo.title}”</span>}
+            {/* On the display itself it is said over the view already */}
+            {lockable && !here && d.lockEnded && (
+              <span title="It keeps to no page now, and agents may show any there."> · Its page was deleted, so it is not locked any more</span>
+            )}
           </span>
         </div>
       )}
@@ -304,7 +310,9 @@ function DisplayItem({
           <label className="switch lock-pick">
             <span className="switch-text">
               {!lockedTo.waiting ? 'Locked to' : lockedTo.shown ? 'Locking to…' : 'Unlocking…'}
-              <small className="switch-sub">Keeps the display to one page, and agents show no other there.</small>
+              <small className="switch-sub">
+                Keeps the display to one page, also after its browser was closed and opened again. Agents show no other there.
+              </small>
             </span>
             <select
               aria-label={`Locked to, ${d.name}`}

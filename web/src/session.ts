@@ -118,13 +118,34 @@ const heldBefore = (): string | null => {
     return null
   }
 }
-/** The browser is paired, for this person and under this session. What it kept for anyone else was kept for a person whose records were erased. */
-function pairedFor(user: string, session: string): void {
+/** Where a browser that is paired as a screen keeps that it is one. */
+const SCREEN = 'it.person.screen'
+/** Whether a code that is known to have been a screen's did not pair this browser when it was put for it. */
+let screensCode = false
+/**
+ * Whether this browser was last paired as a screen, or came with a code for one that did not
+ * pair it. One that was a screen may be a television, or in a guest's hands, and is shown the way
+ * to be a screen again before the way that makes it the owner's. It decides what is shown first
+ * and nothing else: what a browser is paired as is its code's to say, and who may make a code for
+ * the owner's browser is the backend's.
+ */
+export const wasScreen = (): boolean => {
+  if (screensCode) return true
+  try {
+    return localStorage.getItem(SCREEN) !== null
+  } catch {
+    return false
+  }
+}
+/** The browser is paired, for this person, under this session and as this. What it kept for anyone else was kept for a person whose records were erased. */
+function pairedFor(user: string, session: string, role: Role): void {
   const before = keptFor()
   if (before !== null && before !== user) forgetAll(before)
   keepFor(user)
   try {
     if (heldBefore() !== session) localStorage.setItem(HELD, session)
+    if (role === 'owner') localStorage.removeItem(SCREEN)
+    else if (localStorage.getItem(SCREEN) === null) localStorage.setItem(SCREEN, '1')
   } catch {}
   // A session the backend gives a token for is not over, whatever was noted of it
   if (owed().some((o) => o.id === session)) keepOwed(owed().filter((o) => o.id !== session))
@@ -277,7 +298,8 @@ function askOnce(): Promise<Said> {
       kept = { token: a.token, until: asked + a.expiresIn * 1000 }
       // A role this site has not heard of is given the least a session may do
       const role = a.role === 'owner' ? 'owner' : 'screen'
-      pairedFor(a.user, a.session)
+      screensCode = false
+      pairedFor(a.user, a.session, role)
       // The first time this tab finds the browser paired, what is left of the sessions it held before is seen to
       if (!clearedWhilePaired) {
         clearedWhilePaired = true
@@ -557,6 +579,7 @@ export async function pair(typed: string, tries = 1): Promise<void> {
     return waitThen(outcome.wait)
   }
   // Whatever else came of it, a code that was held is held no more: it is spent, or was refused
+  if (held !== null && code === held) screensCode = true
   held = null
   if (outcome !== 'paired') return set({ ...state, code: outcome, wait: null })
   erasedNoMore()

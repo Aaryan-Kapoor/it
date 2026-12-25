@@ -22,7 +22,7 @@ import {
   Mark,
   PagesHeading,
 } from './brand'
-import { type Call, CallCard, SeenCall, useSeen } from './call'
+import { ANSWERED_ELSEWHERE, ANSWERED_UNLOCKED, type Call, CallCard, SeenCall, useSeen } from './call'
 import { OthersNeed } from './calls'
 import { type Asked, useAsk } from './dialog'
 import { barEdge } from './edges'
@@ -58,6 +58,7 @@ import { usePhone } from './pop'
 import { progressFor } from './progress'
 import { CODEX_TRUST, NOTHING_IN_T3, type PageConnection, reportedConnection } from './readiness'
 import { MediaAllowed, MediaBar } from './recording'
+import { UpdatedOverPage } from './service'
 import { useSession } from './session'
 import { StillPicture } from './stills'
 import { Starters, useTour, Welcome } from './welcome'
@@ -697,6 +698,12 @@ export function PageView({
   const seen = useSeen(call, owner)
   /** The call that is under the bar: the one that is open, or the sentence of one that ended as the person came for it. */
   const called = call ?? seen.kept
+  // A display locked to this page keeps to it: there is no way back from it while it is locked
+  const lockedHere = display?.lockedTo?.slug === slug
+  // The call its agent made for the workspace that shows this page. A screen and a display locked to
+  // the page open it as itself, with no seat over it: the call is said here then, as the card says
+  // it, and answered in the workspace. Elsewhere the bar leads to the workspace (OthersNeed)
+  const over = !owner || lockedHere ? ((page as { workspaceCall?: Call | null } | null | undefined)?.workspaceCall ?? null) : null
   // Whether something done here is with the page's agent, or on its way to it, and not yet
   // answered: shown as a line that moves under the bar, which is seen where the few words
   // beside the title are not
@@ -719,8 +726,6 @@ export function PageView({
   const progressSaid = progress ? JSON.stringify(progress) : null
   // The browser's tab is named as the bar is, by the name the grid has until It has said what the page is
   useTitle(title)
-  // A display locked to this page keeps to it: there is no way back from it while it is locked
-  const lockedHere = display?.lockedTo?.slug === slug
   // A workspace's agent is typed to and stopped from the owner's own browsers alone: above a page
   // of a workspace's conversation a screen is offered neither the box nor Stop, which It would
   // refuse it, and the bubble only gives it the agent's lines to read
@@ -874,8 +879,9 @@ export function PageView({
         </div>
         {/* The microphone and the camera, all of it in It's own bar, where nothing on the page can cover it */}
         <MediaBar page={page.id} />
+        <UpdatedOverPage />
         {/* The other pages that need the person, and the way to the first of them. A display locked to this page leads nowhere else.
-            The call of the workspace this page is shown by is not this page's, which shows it nowhere: it is counted, and leads to the workspace */}
+            The call of the workspace this page is shown by is not this page's, which does not show it to them: it is counted, and leads to the workspace */}
         {owner && !lockedHere && <OthersNeed mine={(c) => c.page?.slug === slug && (c.workspace === null || c.id === call?.id)} />}
         <div className="page-nav-actions">
           <MediaAllowed user={user} page={page.id} title={page.title} />
@@ -914,7 +920,7 @@ export function PageView({
             onAway={() => talkButton.current?.focus()}
             onWaiting={setTalkWaiting}
             hearTyping={hearTyping}
-            calling={called !== null}
+            calling={called !== null || over !== null}
             mayType={!workspaceOnly}
             // Closed from the box, with Escape: the keyboard goes back to the button that opened it
             onClose={() => {
@@ -926,9 +932,10 @@ export function PageView({
       </header>
       {asking}
       {/* The call its agent has open for the page, under the bar: its sentence, and its small page in a frame of its own, as its agent wrote it */}
+      {over && <CallCard call={over} shows={false} elsewhere={owner ? ANSWERED_UNLOCKED : ANSWERED_ELSEWHERE} className="page-call" />}
       {call ? <CallCard call={call} most={320} className="page-call" barSays /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} />}
       {/* It is said aloud as it comes, as a workspace's seat says it, from a region that is there before it */}
-      <Aloud>{called ? needsYouSaid(called) : ''}</Aloud>
+      <Aloud>{over || called ? needsYouSaid({ sentence: [over?.sentence, called?.sentence].filter(Boolean).join(' ') }) : ''}</Aloud>
       <ChangedAloud of={page.id} version={page.version} title={page.title} />
       {page.version === null ? (
         <div className="page-frame-unavailable">This {NOUN.one} has nothing published yet.</div>

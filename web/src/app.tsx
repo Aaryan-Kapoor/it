@@ -54,6 +54,7 @@ import {
   useTitle,
   wasErasedHere,
   watchErased,
+  watchSleep,
 } from './lib'
 import { Machines } from './machines'
 import { forgetGrants } from './media'
@@ -79,8 +80,8 @@ import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
 import { ReloadNotice } from './reload'
-import { ServiceNotice } from './service'
-import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, useSession } from './session'
+import { ServiceNotice, Updated } from './service'
+import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, useSession, wasScreen } from './session'
 import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
 import { StillsProvider } from './stills'
@@ -297,6 +298,13 @@ function NotPaired() {
   const screenOnly = code === 'screen' && !asOwner
   // Heard of from another tab too, which erased everything while this one was open
   const erased = useSyncExternalStore(watchErased, wasErasedHere)
+  // What was a screen is led back as one, and to the owner's way only when asked for too: followed on a forgotten television, that made it the owner's browser
+  const again = code !== 'screen' && !asOwner && !erased && wasScreen()
+  const instead = (
+    <button type="button" className="link door-instead" onClick={() => setAsOwner(true)}>
+      Pair this browser as yours instead
+    </button>
+  )
   return (
     <main className="door">
       <div className="door-card">
@@ -321,26 +329,28 @@ function NotPaired() {
           </p>
         )}
         {code === 'screen' && <ScreenOffered />}
-        {screenOnly && (
-          <button type="button" className="link door-instead" onClick={() => setAsOwner(true)}>
-            Pair this browser as yours instead
-          </button>
-        )}
+        {screenOnly && instead}
         {!screenOnly && (
           <ol className="door-steps">
             <li>
               <span className="door-n">1</span>
-              <div className="door-step">
-                <h2>Run this on the computer where It is installed</h2>
-                {/* After an erasing, two commands, one after the other: joined with &&, they were one line that Windows PowerShell refuses whole */}
-                {erased && <Copyable prompt text="it setup" />}
-                <Copyable prompt text="it site" />
-              </div>
+              {again ? (
+                <div className="door-step">
+                  <h2>On a browser that is paired as yours, open Displays and choose Add a display</h2>
+                </div>
+              ) : (
+                <div className="door-step">
+                  <h2>Run this on the computer where It is installed</h2>
+                  {/* After an erasing, two commands, one after the other: joined with &&, they were one line that Windows PowerShell refuses whole */}
+                  {erased && <Copyable prompt text="it setup" />}
+                  <Copyable prompt text="it site" />
+                </div>
+              )}
             </li>
             <li>
               <span className="door-n">2</span>
               <div className="door-step">
-                <h2>Open the link it prints, or type its code here</h2>
+                <h2>{again ? 'Open the address it shows, or type its code here' : 'Open the link it prints, or type its code here'}</h2>
                 <form
                   className="inline"
                   onSubmit={(e) => {
@@ -380,12 +390,13 @@ function NotPaired() {
           !busy && (
             <p className="error" role="alert">
               {code === 'refused'
-                ? 'That code is wrong, has already been used, or has run out. Get a new one and try again.'
+                ? 'That code is wrong, has already been used, or has run out. Get a new one where it came from, and try again.'
                 : 'That code could not be checked just now. Try it again in a moment.'}
             </p>
           )
         )}
-        {!screenOnly && (
+        {again && instead}
+        {!screenOnly && !again && (
           <p className="door-foot">Pairing a phone or another screen? On a browser that is already paired, open Displays and choose Add a display.</p>
         )}
       </div>
@@ -495,7 +506,7 @@ function Paired() {
   )
 }
 
-/** Said on a display whose lock ended because the page it was locked to was deleted, until it is read. */
+/** Said on a display whose lock ended because the page it was locked to was deleted, until it is read or another page is opened there. */
 function LockEnded({ onSeen }: { onSeen: () => void }) {
   return (
     <p className="notice" role="status">
@@ -744,7 +755,12 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(() => {
     connectionBy(() => convex.connectionState().isWebSocketConnected)
     connectionIs(convex.connectionState().isWebSocketConnected)
-    return convex.subscribeToConnectionState((s) => connectionIs(s.isWebSocketConnected))
+    const deaf = convex.subscribeToConnectionState((s) => connectionIs(s.isWebSocketConnected))
+    const unwatch = watchSleep()
+    return () => {
+      deaf()
+      unwatch()
+    }
   }, [convex])
 
   // Clicks that were waiting to be sent go when the connection comes back: when the browser
@@ -842,6 +858,21 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     const page = `/p/${encodeURIComponent(lockedTo)}`
     if (path !== page && path !== '/settings') navigate(page, true)
   }, [lockedTo, path])
+
+  // That its lock ended with its page is said until it is read, or whoever is at the display opens
+  // another page, which it would else lie over. An agent's page that comes up there puts it away as
+  // it is asked for (`askedOnto` in the backend)
+  const lockEnded = display?.lockEnded === true
+  const lockEndedSeen = useCallback(() => void convex.mutation(api.displays.lockEndedSeen, { key }).catch(() => {}), [convex, key])
+  const endedAt = useRef<string | null>(null)
+  useEffect(() => {
+    if (!lockEnded) {
+      endedAt.current = null
+      return
+    }
+    endedAt.current ??= path
+    if (path !== endedAt.current && /^\/[pw]\//.test(path)) lockEndedSeen()
+  }, [lockEnded, path, lockEndedSeen])
 
   // This display was forgotten from somewhere else: it is signed out here too
   const wasRegistered = useRef(false)
@@ -1171,7 +1202,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const notices = (
     <>
       <ServiceNotice />
-      {display?.lockEnded && <LockEnded onSeen={() => void convex.mutation(api.displays.lockEndedSeen, { key }).catch(() => {})} />}
+      {lockEnded && <LockEnded onSeen={lockEndedSeen} />}
       {/* Over what is open, only of that: a page, or the page a workspace shows, and nothing over a workspace that has none */}
       {(!openWorkspace || openFace) && <ReloadNotice slug={slug ?? openFace} />}
       <GivenUp user={user} />
@@ -1436,20 +1467,6 @@ function TopBar({
         </div>
       </div>
     </header>
-  )
-}
-
-/**
- * It was updated while this tab was open, and the tab still runs the site from before: said as
- * one quiet ask beside the bar's others, with Reload. Nothing else reloads such a tab, and its
- * version beside the bar went on naming the old one, which left a person unsure whether the
- * update had happened at all.
- */
-function Updated({ to }: { to: string }) {
-  return (
-    <button type="button" className="chip ask" title={`It ${to} is running. This tab still has the site of It ${version}.`} onClick={() => location.reload()}>
-      It was updated · Reload
-    </button>
   )
 }
 
