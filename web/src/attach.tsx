@@ -8,6 +8,7 @@ import { LIMITS, sizeSaid } from '@it/protocol'
 import { type ClipboardEvent, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Glyph } from './glyphs'
 import { whenLetGo } from './lib'
+import type { Held } from './start-data'
 import { keptInTab, tabChanged } from './tab'
 import { theirs } from './theirs'
 
@@ -175,6 +176,8 @@ export interface Draft {
   sent?: SentFrom[]
   /** The names of the files that a reload of the tab let go of, until the person adds something or what they wrote is sent. */
   lost?: string[]
+  /** The choices a start is held to while it is written (composer-choices.ts): they go once there is neither a word nor a file. */
+  held?: Held
 }
 /** Something sent from the box above a page: the id it was sent under, when, and the action It made of it, once that is known. */
 export interface SentFrom {
@@ -201,8 +204,16 @@ whenLetGo(() => {
 // and its name is kept so that the person is told so (`lostSaid`)
 /** The most of pasted text kept so, of every draft together, which leaves room for the words that were typed (`MOST` in tab.ts). What is past it goes as a file does. */
 const PASTED_KEPT = 300_000
-/** A draft as it is kept: its name, its words, the last things sent, its pasted texts and what is beside its box where there are any, and the names of the files that are not kept. */
-type Kept = [key: string, text: string, sent: SentFrom[] | null, pasted?: string[], failed?: [text: string, pasted: string[]] | null, lost?: string[]]
+/** A draft as it is kept: its name, its words, the last things sent, its pasted texts and what is beside its box where there are any, the names of the files that are not kept, and the choices it is held to. */
+type Kept = [
+  key: string,
+  text: string,
+  sent: SentFrom[] | null,
+  pasted?: string[],
+  failed?: [text: string, pasted: string[]] | null,
+  lost?: string[],
+  held?: Held | null,
+]
 const strings = (x: unknown): string[] => (Array.isArray(x) ? x.filter((t): t is string => typeof t === 'string') : [])
 keptInTab('drafts', {
   now: () => {
@@ -223,13 +234,13 @@ keptInTab('drafts', {
       const kept = words(d.files, lost)
       const beside = d.failed && words(d.failed.files, lost)
       const failed: Kept[4] = d.failed && beside && (d.failed.text || beside.length) ? [d.failed.text, beside] : null
-      return d.text.trim() || d.sent?.length || kept.length || failed || lost.length ? [[key, d.text, d.sent ?? null, kept, failed, lost]] : []
+      return d.text.trim() || d.sent?.length || kept.length || failed || lost.length ? [[key, d.text, d.sent ?? null, kept, failed, lost, d.held ?? null]] : []
     })
   },
   drop: () => drafts.clear(),
   take: (was) => {
     if (!Array.isArray(was)) return
-    for (const [key, text, sent, kept, failed, lost] of was as Partial<Kept>[])
+    for (const [key, text, sent, kept, failed, lost, held] of was as Partial<Kept>[])
       if (typeof key === 'string' && typeof text === 'string' && !drafts.has(key))
         drafts.set(key, {
           text,
@@ -237,6 +248,7 @@ keptInTab('drafts', {
           failed: Array.isArray(failed) ? { text: String(failed[0]), files: strings(failed[1]).map(pickedPaste) } : null,
           ...(Array.isArray(sent) ? { sent } : {}),
           ...(strings(lost).length ? { lost: strings(lost) } : {}),
+          ...(held && typeof held.choices === 'object' && (text.trim() || strings(kept).length) ? { held } : {}),
         })
     for (const fn of draftHearers) fn()
   },
@@ -254,6 +266,8 @@ export function changeDraft(key: string, change: (d: Draft) => Draft): void {
   let next = change(was)
   // Something was added, or the words were sent or taken out: which files went with an earlier load of the tab is past
   if (next.lost && (next.files.some((p) => !was.files.includes(p)) || (was.text.trim() && !next.text.trim()))) next = { ...next, lost: undefined }
+  // Sent or emptied, it is held to nothing any more, and what is written next takes up what was chosen since
+  if (next.held && !next.text.trim() && !next.files.length) next = { ...next, held: undefined }
   if (!next.text && !next.files.length && !next.failed && !next.sent?.length && !next.lost) drafts.delete(key)
   else drafts.set(key, next)
   tabChanged()

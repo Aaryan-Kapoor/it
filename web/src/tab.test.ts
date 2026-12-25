@@ -68,6 +68,21 @@ test('a file that a reload let go of is named beside the words it went with, unt
   expect([said('it:new'), said('w1'), draftOf('w1').files.length]).toEqual([null, null, 1])
 })
 
+test('the choices a start is held to while it is written are there again after a reload with its words, and not without them', async () => {
+  await site()
+  const held = { choices: { machine: 'm1', folder: { m1: '/srv/site' } }, machine: 'studio', show: 'd-tv' }
+  const { changeDraft } = await import('./attach')
+  changeDraft('it:new', (d) => ({ ...d, text: 'Tidy up the photos', held }))
+  changeDraft('it:other', (d) => ({ ...d, files: [{ id: 'f1', file: new File(['x'], 'x.txt') }], held }))
+  reload()
+  await site()
+  const { draftOf } = await import('./attach')
+  expect(draftOf('it:new').held).toEqual(held)
+  // Of a file alone nothing is left to start but its name
+  expect(draftOf('it:other')).toMatchObject({ files: [], lost: ['x.txt'] })
+  expect(draftOf('it:other').held).toBeUndefined()
+})
+
 test('text that became a file as it was pasted is there again after a reload with the words beside it, and so is what could not be sent, and one too long to keep takes no typed words with it', async () => {
   const { createElement: h, act } = await import('react')
   const { createRoot } = await import('react-dom/client')

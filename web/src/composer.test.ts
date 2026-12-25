@@ -1382,6 +1382,126 @@ describe('what is remembered', () => {
   })
 })
 
+describe('something half written', () => {
+  /** What another tab of this browser chooses, which it keeps and this one is told of. */
+  const elsewhere = (choices: Record<string, unknown>) =>
+    act(async () => {
+      localStorage.setItem('it.start.choices', JSON.stringify(choices))
+      window.dispatchEvent(new StorageEvent('storage', { key: 'it.start.choices' }))
+    })
+  const says = () => ['model', 'asks', 'machine', 'folder', 'show'].map((c) => control(c)!.textContent)
+  const OTHERS = {
+    machine: 'm2',
+    app: { m1: 'codex', m2: 'claude-code' },
+    folder: { m1: '/srv/other' },
+    mode: { 'claude-code': 'bypassPermissions' },
+    model: { 'claude-code': 'sonnet' },
+    effort: { 'claude-code': 'max' },
+  }
+  const note = () => host.querySelector('.cp-said > span')?.textContent ?? null
+  /** The machines the pill is given from now on. */
+  const now = async (machines: unknown[]) => {
+    const { Pill } = await import('./pill')
+    await act(async () => root.render(createElement(Pill, { machines: machines as never, screens: SCREENS as never, now: Date.now(), onStarted: () => {} })))
+  }
+
+  test('starts with the choices it was begun with, whatever is chosen in another tab meanwhile, and the next takes up those', async () => {
+    await shown([machine, laptop])
+    await open()
+    const begun = says()
+    await type('Tidy up the photos')
+    await elsewhere(OTHERS)
+    expect(says()).toEqual(begun)
+    // Closed and opened again, and with one choice made in it, it keeps the rest
+    await key(area(), 'Escape')
+    await open()
+    await click(control('model'))
+    await click([...pop()!.querySelectorAll('.pop-seg button')].find((b) => b.textContent === 'High'))
+    expect(says().slice(1)).toEqual(begun.slice(1))
+    // What was chosen in the other tab is not undone by the choice made here
+    expect(kept()).toMatchObject({ machine: 'm2', folder: { m1: '/srv/other' } })
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts()[0]!.args).toMatchObject({ machineId: 'm1', harness: 'claude-code', folder: '~/code/it-site', effort: 'high' })
+    expect(starts()[0]!.args.mode).not.toBe('bypassPermissions')
+    await open()
+    expect([control('machine')!.textContent, control('folder')!.textContent]).toEqual(['laptop', '/Users/ana/notes'])
+  })
+
+  test('a file alone holds them too, and once it is emptied the composer follows the other tabs again', async () => {
+    await shown([machine, laptop])
+    await drop([new File(['sketch'], 'sketch.png', { type: 'image/png' })])
+    const begun = says()
+    await elsewhere(OTHERS)
+    expect(says()).toEqual(begun)
+    await click(host.querySelector('[aria-label="Take off sketch.png"]'))
+    expect(control('machine')!.textContent).toBe('laptop')
+    await elsewhere({ machine: 'm1', folder: { m1: '/srv/third' } })
+    expect([control('machine')!.textContent, control('folder')!.textContent]).toEqual(['studio', '/srv/third'])
+  })
+
+  test('keeps to its folder and its machine where neither was ever chosen and another becomes the first there is', async () => {
+    const off = { ...machine, lastSeenAt: NOW - 3_600_000 }
+    await shown([laptop, machine])
+    await open()
+    expect([control('machine')!.textContent, control('folder')!.textContent]).toEqual(['laptop', '/Users/ana/notes'])
+    await type('Tidy up the photos')
+    await now([machine, { ...laptop, folders: [{ path: '/Users/ana/started-since', name: 'started-since', at: NOW }, ...laptop.folders] }])
+    expect([control('machine')!.textContent, control('folder')!.textContent]).toEqual(['laptop', '/Users/ana/notes'])
+    await now([off, laptop])
+    expect(control('machine')!.textContent).toBe('laptop')
+  })
+
+  test('says so where what it is held to cannot be had any more: an app turned off on its machine, and a machine that was removed', async () => {
+    await shown([machine, laptop])
+    await open()
+    await type('Tidy up the photos')
+    await now([{ ...machine, wanted: ['codex', 'hermes'] }, laptop])
+    expect(control('machine')!.textContent).toBe('studio')
+    expect(note()).toBe('Claude Code is off for It on studio, so Codex starts instead.')
+    await now([laptop])
+    expect(control('machine')!.textContent).toBe('laptop')
+    expect(note()).toBe('studio is not one of your machines any more, so this starts on laptop instead.')
+    // Pressed, that is the machine it is held to from then on, and nothing is said of the first
+    await click(control('machine'))
+    await click(row('laptop'))
+    expect([control('machine')!.textContent, note()]).toEqual(['laptop', null])
+    // And so is any other: what is chosen here is what it goes by
+    await now([{ ...machine, id: 'm3', name: 'attic' }, laptop])
+    await click(control('machine'))
+    await click(row('attic'))
+    expect([control('machine')!.textContent, note()]).toEqual(['attic', null])
+  })
+
+  test('keeps them with its words, the screen among them, and nothing of them once those are gone', async () => {
+    const { changeDraft, draftOf } = await import('./attach')
+    await shown([machine, laptop])
+    await open()
+    await type('Tidy up the photos')
+    await click(control('show'))
+    await click(row('TV'))
+    expect(draftOf('it:new').held).toMatchObject({ machine: 'studio', show: 'd-tv', choices: { machine: 'm1', folder: { m1: '~/code/it-site' } } })
+    // Emptied, nothing of them is left with it
+    changeDraft('it:new', (d) => ({ ...d, text: '' }))
+    expect(draftOf('it:new').held).toBeUndefined()
+  })
+
+  test('and what was put aside for a failed start comes back with its own', async () => {
+    const { fillComposer } = await import('./startfill')
+    await shown([machine, laptop])
+    await open()
+    const begun = says()
+    await type('Tidy up the photos')
+    await act(async () => fillComposer({ prompt: 'Fix the build', machineId: 'm2', harness: 'claude-code', via: null, folder: '/srv/failed', mode: null }))
+    expect([control('machine')!.textContent, control('folder')!.textContent]).toEqual(['laptop', '/srv/failed'])
+    await elsewhere(OTHERS)
+    expect([control('machine')!.textContent, control('folder')!.textContent]).toEqual(['laptop', '/srv/failed'])
+    await click([...host.querySelectorAll('.cp-said button')].find((b) => b.textContent === 'Bring it back'))
+    expect(area().value).toBe('Tidy up the photos')
+    expect(says()).toEqual(begun)
+  })
+})
+
 describe('what goes with it', () => {
   test('the plus opens Files alone: nothing here names a page or a command', async () => {
     await shown()

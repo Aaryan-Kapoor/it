@@ -18,7 +18,7 @@ import { isPasted, type Picked, Thumb, tooLongSaid, type useAttach } from './att
 import { fingers } from './back'
 import { CALL_STILL_MS } from './call'
 import type { Choices } from './composer-choices'
-import { anyStarts, defaultInstead, folderShort, screenChoices, shownHereInstead, startBlocked, startsInstead } from './composer-data'
+import { anyStarts, defaultInstead, folderShort, machineInstead, screenChoices, shownHereInstead, startBlocked, startsInstead } from './composer-data'
 import {
   AsksMenu,
   askGlyph,
@@ -351,10 +351,10 @@ export function Composer({
         : `Can’t reach It. ${goingFiles ? 'The files go when It is back, and the start with them.' : 'The start goes when It is back.'} Keep this tab open.`,
     }
   else if (empty && !typed) note = { tone: 'wait', text: 'Write what you need first.' }
-  else if (filled || aside)
+  else if (filled || aside || c.machineGone)
     note = {
       tone: 'wait',
-      text: [filled, aside && ASIDE_SAYS].filter(Boolean).join(' '),
+      text: [c.machineGone && c.machine && machineInstead(c.machineGone, c.machine.name), filled, aside && ASIDE_SAYS].filter(Boolean).join(' '),
       ...(aside ? { act: { label: 'Bring it back', run: bringBack } } : {}),
     }
   else if (c.instead && c.app && c.machine)

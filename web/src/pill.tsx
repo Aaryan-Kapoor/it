@@ -24,7 +24,7 @@ import { useBack } from './back'
 import { useEndedHere } from './call'
 import { CallCount, CallWindow, useQueue } from './calls'
 import { Composer, type Sent, useStarting } from './composer'
-import { useChoices } from './composer-choices'
+import { useChoices, type Writing } from './composer-choices'
 import { stayKept } from './composer-data'
 import { AppBox, type MenuName } from './composer-menus'
 import { Glyph } from './glyphs'
@@ -135,8 +135,14 @@ export function Pill({
   const [draft, change] = useDraft(DRAFT)
   const [refusedFiles, setRefusedFiles] = useState<string | null>(null)
   const att = useAttach(setRefusedFiles, [draft.files, (files) => change((d) => ({ ...d, files: files(d.files) }))])
-  const c = useChoices(machines, now)
-  const [show, setShown] = useState<string | null>(showKept)
+  // What is being written is held to the choices it was begun with, the screen among them, through a reload of the tab too
+  const writing = draft.text.trim() !== '' || draft.files.length > 0
+  const hold = useCallback<Writing['hold']>((to) => change((d) => ({ ...d, held: to && { ...to, show: showKept } })), [change])
+  const c = useChoices(machines, now, writing ? { writing: { held: draft.held, hold } } : {})
+  const [show, setShown] = useState<string | null>(() => {
+    showKept ??= draftOf(DRAFT).held?.show ?? null
+    return showKept
+  })
   const shell = useRef<HTMLDivElement>(null)
   const words = useRef<HTMLButtonElement>(null)
   const count = useRef<HTMLButtonElement>(null)
@@ -158,6 +164,7 @@ export function Pill({
   const setShow = (id: string | null) => {
     showKept = id
     setShown(id)
+    if (draftOf(DRAFT).held) change((d) => ({ ...d, held: d.held && { ...d.held, show: id } }))
   }
   /** What a failed start filled in is over: the choices and the screen it brought go with it, and are none of the next start's. */
   const unfill = () => {
@@ -256,24 +263,32 @@ export function Pill({
   // back once this is started, emptied or changed for it
   const [aside] = useDraft(ASIDE)
   const putAside = () => {
-    const { text, files, lost } = draftOf(DRAFT)
+    const { text, files, lost, held } = draftOf(DRAFT)
     // What it was filled in with and nobody has changed is nobody's words: it is in the start that failed
     if (!files.length && (!text.trim() || text === filledWith)) return
-    changeDraft(ASIDE, (d) => ({ ...d, text: [d.text, text].filter((t) => t.trim()).join('\n\n'), files: [...d.files, ...files], lost: lost ?? d.lost }))
+    changeDraft(ASIDE, (d) => ({
+      ...d,
+      text: [d.text, text].filter((t) => t.trim()).join('\n\n'),
+      files: [...d.files, ...files],
+      lost: lost ?? d.lost,
+      held: d.held ?? held,
+    }))
   }
   const bringBack = () => {
-    const { text, files, lost } = draftOf(ASIDE)
+    const { text, files, lost, held } = draftOf(ASIDE)
     if (!holdsWords(ASIDE)) return
     changeDraft(ASIDE, () => ({ text: '', files: [], failed: null }))
-    unfill()
     putAside()
-    change((d) => ({ ...d, text, files, lost }))
+    unfill()
+    // With the choices it was written with, as it was put aside with them
+    change((d) => ({ ...d, text, files, lost, held }))
+    if (held) setShow(held.show)
     filledWith = null
   }
   const fill = (f: StartFill) => {
     putAside()
     filledWith = f.prompt
-    change((d) => ({ ...d, text: f.prompt, lost: undefined }))
+    change((d) => ({ ...d, text: f.prompt, lost: undefined, held: undefined }))
     att.clear()
     att.add(takeStartFiles())
     c.fill(f)
