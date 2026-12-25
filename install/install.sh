@@ -525,6 +525,7 @@ tried=0
 IT_HOME="${stage}" "${stage}/program" --version < /dev/null > /dev/null 2> "${stage}/why" || tried=$?
 if [ "${tried}" != 0 ]; then
   say "The program for ${os} ${arch} does not start on this system. Nothing was installed." >&2
+  if [ "${os}" = darwin ]; then say "On a Mac, It needs macOS 13 or newer." >&2; fi
   # And why, as far as the system or the program said: left out, a system without the loader
   # the program asks for, a folder that programs may not be run from and a chip that is too
   # old all read alike, and none of them says what to do.
