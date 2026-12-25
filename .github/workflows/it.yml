@@ -182,7 +182,11 @@ jobs:
       - name: Say so where the tests that start the backend program will be skipped
         if: ${{ !cancelled() && env.IT_BACKEND_BIN == '' }}
         run: echo "::warning::The first run left no backend program on this system, so the tests that start it are skipped in what follows, and the job fails for the first run all the same"
+      # Vitest runs as many files at a time as the machine has processors, less one: two on a Mac runner,
+      # which has three. The tests wait far more than they compute, so a Mac runs a third beside them
       - if: ${{ !cancelled() }}
+        env:
+          VITEST_MAX_WORKERS: ${{ runner.os == 'macOS' && '3' || '' }}
         run: npm test -- --shard=${{ matrix.shard }}/2
       # Separate processes, so that a failure in one suite does not prevent the others from
       # running, and each reports its own result. Each is run once for its system, in the
