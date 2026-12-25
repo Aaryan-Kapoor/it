@@ -715,7 +715,9 @@ describe('a card’s tray', () => {
 
   /** What is in each place of the grid: a card, by its name, or the place that one has just left. */
   const items = () =>
-    [...host.querySelectorAll('.grid > li')].map((li) => (li.classList.contains('grid-gap') ? 'gap' : li.querySelector('.card-title')?.textContent))
+    [...host.querySelectorAll('.grid > li:not(.grid-shield)')].map((li) =>
+      li.classList.contains('grid-gap') ? 'gap' : li.querySelector('.card-title')?.textContent,
+    )
   /** Presses a button of a card with a pointer, which a mouse rests there after it. Safari says of the click of a tap that a mouse made it. */
   const pressAt = (el: Element, x: number, y: number, pointerType = 'mouse') =>
     act(async () => {
