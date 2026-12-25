@@ -406,19 +406,22 @@ export const opensAnew = (
   tried: { network: boolean; tailnet: boolean; internet?: boolean },
   asked: boolean,
 ): boolean => asked || settings.network !== tried.network || settings.tailnet !== tried.tailnet || (settings.internet === true) !== (tried.internet === true)
-/** How long a backend that would not take everything said is told only how the door stands, before it is told everything again. */
+/** How long a backend that goes on refusing everything said is told only how the door stands, before it is told everything again. */
 const SHORT_MS = 600_000
+/** How many times in a row a backend has to refuse everything said before that is taken for how it is, and not for a moment in which it was busy. */
+const REFUSED_TIMES = 3
 /**
  * Something that tells the backend how the service stands, whenever that is not what the
  * backend was last told. A backend that serves the functions of an earlier version of It, kept
  * because this version's could not be put onto the data, takes only how the door stands. It is
  * told that much, so that the site and `it network` go on working, and the rest is left unsaid.
  * So is a backend that refuses everything said and then takes that much: it is told everything
- * again a while later, and whenever what there is to say has changed. Once the door is being
- * stopped, which `over` says, a telling that failed is not followed by the shorter one: the
- * backend is about to be asked to stop, and is asked nothing more first. Each time the shorter
- * one follows a telling that failed, `say` is told so, with the code of what failed and how
- * many times that has happened since the service started.
+ * again at the next look, since it may only have been busy, and only a while later once it has
+ * refused it a few times in a row. Once the door is being stopped, which `over` says, a telling
+ * that failed is not followed by the shorter one: the backend is about to be asked to stop, and
+ * is asked nothing more first. Each time the shorter one follows a telling that failed, `say`
+ * is told so, with the code of what failed and how many times that has happened since the
+ * service started.
  */
 export function teller(
   tell: (said: Partial<Stands>) => Promise<unknown>,
@@ -429,6 +432,7 @@ export function teller(
 ): (stands: Stands) => Promise<void> {
   let told = ''
   let failed = 0
+  let inARow = 0
   let shortUntil = behind ? Number.POSITIVE_INFINITY : 0
   const short = ({ on, wanted, addresses }: Stands) => ({ on, wanted, addresses })
   return async (stands) => {
@@ -437,9 +441,11 @@ export function teller(
     try {
       await tell(said)
       told = JSON.stringify(said)
+      if (said === stands) inARow = 0
     } catch (err) {
       if (said !== stands || over()) throw err
       failed += 1
+      inARow += 1
       say(
         `door: the backend did not take all of how the service stands (${why(err)}), and is told only how the door stands (${failed} ${failed === 1 ? 'time' : 'times'} since the service started)`,
       )
@@ -448,7 +454,7 @@ export function teller(
         throw err
       })
       told = JSON.stringify(short(stands))
-      shortUntil = clock() + SHORT_MS
+      if (inARow >= REFUSED_TIMES) shortUntil = clock() + SHORT_MS
     }
   }
 }
