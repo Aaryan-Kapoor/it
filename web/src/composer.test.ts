@@ -250,6 +250,19 @@ describe('the pill at rest', () => {
     expect(document.activeElement).toBe(area())
   })
 
+  test('files left in it without a word are a draft too, said by how many they are', async () => {
+    const { changeDraft } = await import('./attach')
+    const picked = (n: number) => Array.from({ length: n }, (_, i) => ({ id: `f${i}`, file: new File(['x'], `${i}.txt`, { type: 'text/plain' }) }))
+    changeDraft('it:new', () => ({ text: '', files: picked(1), failed: null }))
+    await shown()
+    expect([restSays(), restName()]).toEqual(['Draft1 file', 'Draft: 1 file'])
+    await act(async () => changeDraft('it:new', (d) => ({ ...d, files: picked(3) })))
+    expect([restSays(), restName()]).toEqual(['Draft3 files', 'Draft: 3 files'])
+    // Where there are words, they are what is said
+    await act(async () => changeDraft('it:new', (d) => ({ ...d, text: 'Compare these' })))
+    expect(restName()).toBe('Draft: Compare these')
+  })
+
   test('with a backend that takes no files it has no plus, and says nothing of dropping one', async () => {
     takes = false
     await shown()
