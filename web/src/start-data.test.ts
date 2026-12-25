@@ -5,6 +5,7 @@ import { ALIVE, type WorkspaceFacts } from '@it/protocol'
 import { describe, expect, test } from 'vitest'
 import {
   appChoices,
+  appStanding,
   defaultMode,
   effortLabel,
   looksLikePath,
@@ -12,6 +13,7 @@ import {
   machineOnline,
   modelShort,
   modelsOffered,
+  noAppSaid,
   remember,
   remembered,
   shortPath,
@@ -94,11 +96,16 @@ describe('the words', () => {
   })
 
   test('a refused start reads as what to do about it', () => {
+    // Trouble of the backend's own says nothing of the start, as where two writes to a machine's record kept clashing
+    expect(startRefusal({ code: 'error', message: 'Something went wrong. Try again.' }, 'Codex', 'tower')).toBe('That did not start. Try again in a moment.')
     expect(startRefusal({ code: 'unavailable', off: true }, 'Codex', 'tower')).toBe('tower is off. Start It there, or choose another machine.')
     expect(startRefusal({ code: 'invalid', notConnected: true }, 'Codex', 'tower')).toContain('not connected to It on tower')
     expect(startRefusal({ code: 'invalid', cannotStart: true }, 'Codex', 'tower')).toContain('too old to start Codex')
+    expect(startRefusal({ code: 'unavailable', notPaired: true, message: 'That screen is not paired.' }, 'Codex', 'tower')).toBe('That screen is not paired.')
     expect(startRefusal({ code: 'rate_limited' }, 'Codex', 'tower')).toBe('Starts came too fast. Try again in a moment.')
-    expect(startRefusal({ code: 'limit', message: 'You have 500 workspaces.' }, 'Codex', 'tower')).toBe('You have 500 workspaces.')
+    expect(startRefusal({ code: 'limit', message: 'It has 500 workspaces, the most it keeps.' }, 'Codex', 'tower')).toBe(
+      'It has 500 workspaces, the most it keeps.',
+    )
   })
 })
 
@@ -127,6 +134,34 @@ describe('what a start may be offered', () => {
     expect(by.openclaw?.startable).toBe(false)
     expect(by['t3:codex']).toMatchObject({ startable: true, name: 'Codex in T3 Code' })
     expect(by['t3:claude-code']).toBeUndefined()
+  })
+
+  test('what is said where no app can be used goes by what was found: what can be connected first, then what is in the way of each, and that none was found only where none was', () => {
+    const on = (name: string, harnesses: MachineRow['harnesses'], wanted: string[] = []) => machine({ name, harnesses, wanted, starts: [] })
+    const connected = (m: MachineRow) => m.harnesses.map((h) => appStanding(m, h))
+    const old = { id: 'codex', addon: 'too_old', detail: 'It needs Codex 0.160.0 or newer.' }
+    const held = { id: 'openclaw', addon: 'unavailable', detail: 'OpenClaw is not switched on.' }
+    expect(noAppSaid([on('studio', [old, held, { id: 'pi', addon: 'not_connected' }])], connected)).toEqual({
+      way: 'connect',
+      names: ['Pi'],
+      said: ['Pi is on studio and not connected to It.'],
+      setup: false,
+    })
+    // On more than one machine, they are the person's machines
+    expect(noAppSaid([on('studio', [{ id: 'pi', addon: 'not_connected' }]), on('attic', [{ id: 'codex', addon: 'not_connected' }])], connected).said).toEqual([
+      'Pi and Codex are on your machines and not connected to It.',
+    ])
+    expect(noAppSaid([on('studio', [old, held], ['codex'])], connected)).toEqual({ way: 'held', names: [], said: [old.detail, held.detail], setup: true })
+    expect(noAppSaid([on('studio', [held])], connected)).toMatchObject({
+      way: 'install',
+      said: [held.detail, 'None of the agent apps It connects to was found on studio.'],
+    })
+    expect(noAppSaid([], connected)).toMatchObject({ way: 'install', said: ['None of the agent apps It connects to was found on your machines.'] })
+    // For a start, OpenClaw is never what is to be connected, and an It that is too old to start an app is said to be that
+    expect(noAppSaid([on('studio', [{ id: 'openclaw', addon: 'not_connected' }])], appChoices).way).toBe('install')
+    expect(noAppSaid([on('studio', [{ id: 'codex', addon: 'connected' }], ['codex'])], appChoices).said).toEqual([
+      'It on studio is too old to start Codex from here. Update It there.',
+    ])
   })
 
   test('a machine is there to take a start only while it has been heard from lately and is neither off nor paused', () => {

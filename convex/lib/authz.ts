@@ -64,7 +64,7 @@ export async function requireMachine(ctx: Ctx): Promise<Extract<Caller, { kind: 
 // the owner paired: it may show pages and answer them, be a display and name itself, take and
 // answer notifications, and sign itself out. Whatever changes what the person has, or says what
 // else they have, is the owner's.
-const OWNER_ONLY = 'Only a browser paired with `it site` can do this.'
+const OWNER_ONLY = 'Only a browser paired as yours can do this.'
 
 export async function requireOwner(ctx: Ctx, expectedSession?: string): Promise<Browser> {
   const c = await requireBrowser(ctx, expectedSession)

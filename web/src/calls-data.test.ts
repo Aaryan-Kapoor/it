@@ -77,16 +77,25 @@ describe('the order of the queue', () => {
 describe('which call comes next', () => {
   const open = [call('a', 100), call('b', 200), call('c', 300)]
 
-  test('after an answer it is the first that was not put off, and never the one that was answered', () => {
-    expect(nextUp(queued(open, []), [], 'a')?.id).toBe('b')
-    expect(nextUp(queued(open, []), [], 'c')?.id).toBe('a')
-    expect(nextUp(queued(open, ['a']), ['a'], 'b')?.id).toBe('c')
+  const [a, b, c] = open as [OpenCall, OpenCall, OpenCall]
+
+  test('it is the one after the call that went, in the queue still or not, and from the end the first', () => {
+    expect(nextUp(queued(open, []), [], a)?.id).toBe('b')
+    expect(nextUp(queued(open, []), [], b)?.id).toBe('c')
+    expect(nextUp(queued([a, c], []), [], b)?.id).toBe('c')
+    expect(nextUp(queued(open, []), [], c)?.id).toBe('a')
+  })
+
+  test('it is never one that was put off, and after one of those it is the first', () => {
+    expect(nextUp(queued(open, ['a']), ['a'], b)?.id).toBe('c')
+    expect(nextUp(queued(open, ['c']), ['c'], b)?.id).toBe('a')
+    expect(nextUp(queued(open, ['b']), ['b'], b)?.id).toBe('a')
   })
 
   test('there is none once every other call was put off', () => {
-    expect(nextUp(queued(open, ['a', 'b']), ['a', 'b'], 'c')).toBeNull()
-    expect(nextUp(queued(open, ['a', 'b', 'c']), ['a', 'b', 'c'])).toBeNull()
-    expect(nextUp([], [])).toBeNull()
+    expect(nextUp(queued(open, ['a', 'b']), ['a', 'b'], c)).toBeNull()
+    expect(nextUp(queued(open, ['a', 'b', 'c']), ['a', 'b', 'c'], c)).toBeNull()
+    expect(nextUp([], [], a)).toBeNull()
   })
 
   test('the arrows go one step, and stop at either end', () => {

@@ -21,7 +21,7 @@ export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
 /**
  * Asks for something It gives one person only so often, a code above all, and asks again a
- * little later where It says to try again shortly. A run asks for more codes in a minute than a
+ * little later where It says to try again in a moment. A run asks for more codes in a minute than a
  * person would, and It lets one more be had every few seconds: so what is asked is asked up to
  * six times, two seconds apart. Whatever else it is answered, or refused with, is passed on.
  */

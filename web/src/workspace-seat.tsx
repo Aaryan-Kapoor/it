@@ -1,40 +1,69 @@
 // The seat: the small box over a workspace's page where its agent is. Collapsed, a capsule that
 // says what the agent is doing, with Stop while it works; open, a panel with the conversation
-// and a box to type in; placed, drawn where the page asked for it. Its menu holds what the bar
-// above a page held. What is typed in it is sent by the site, never by the page.
+// and a box to type in; placed, drawn where the page asked for it. What is not the conversation is in
+// the bar over the page (workspace.tsx), whose menu is here too. What is typed in the seat is sent by
+// the site, never by the page.
 
-import { LIMITS, TAKES } from '@it/protocol'
-import { useAction, useMutation, useQuery } from 'convex/react'
+import { isApple, LIMITS, TAKES } from '@it/protocol'
+import { useMutation } from 'convex/react'
 import {
   type CSSProperties,
-  type KeyboardEvent as KeyEvent,
   type ReactNode,
   type RefObject,
+  useCallback,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
   useSyncExternalStore,
 } from 'react'
+import { Aloud } from './aloud'
 import { AppMark, appChoiceName, appName } from './appmark'
-import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, type Picked, tooLongSaid, useAttach, useDraft } from './attach'
-import { copy, Mark } from './brand'
-import { type Call, CallCard, SeenCall } from './call'
-import { OthersNeed, useOthersNeed } from './calls'
-import { FIND_KEY } from './finder'
+import { handsOn, useLock } from './asked'
+import {
+  AttachButton,
+  changeDraft,
+  DropHint,
+  FileChips,
+  FilesSent,
+  filesSaid,
+  giveBack,
+  lostSaid,
+  NotSent,
+  type Picked,
+  tooLongSaid,
+  useAttach,
+  useDraft,
+  useDropped,
+} from './attach'
+import { IconBin, IconSend } from './brand'
+import { type Call, CallCard, type GoesOn, SeenCall } from './call'
+import { FIND_PAGE } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
-import { ageSaid, api, displayKey, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes } from './lib'
-import { Bell, say } from './notifications'
-import { MediaAllowed, MediaBar } from './recording'
+import { composing } from './keys'
+import { ago, api, displayKey, FIND_KEY, headed, type Id, NOT_YET_REVOKED, refusal, serverNow, useBackendTakes } from './lib'
+import { RowSaid, useMenu } from './menu'
+import { stillPlease } from './morph'
+import { copyAndSay, copyLink, orWaits, say } from './notifications'
+import { SheetHandle } from './pop'
+import { useKept } from './quietly'
+import { awake } from './start-data'
+import { theirs } from './theirs'
+import { useNameField } from './workspace-data'
 import {
   type Allowed,
+  beforeKept,
   clockOf,
   deliverySaid,
+  doingNow,
+  finishedSaid,
   foldedSteps,
   folderSaid,
   type MenuItem,
   menuFor,
   modeLabel,
+  remedyLabel,
   resumeCommand,
   type Said,
   type SeatLine,
@@ -81,14 +110,6 @@ export const I = {
       <rect x="4" y="4" width="16" height="16" rx="3" fill="currentColor" />
     </svg>
   ),
-  send: (w = 15) =>
-    stroke(
-      w,
-      <>
-        <path d="M12 19V5" />
-        <path d="m6 11 6-6 6 6" />
-      </>,
-    ),
   expand: (w = 14) => stroke(w, <path d="m7 14 5-5 5 5" />),
   collapse: (w = 14) => stroke(w, <path d="m7 10 5 5 5-5" />),
   check: (w = 12) => stroke(w, <path d="m5 12.5 4.5 4.5L19 7.5" />),
@@ -176,26 +197,14 @@ export const I = {
 /** The keys that stop the agent, as this system writes them, as the finder's are. */
 export const STOP_KEY = FIND_KEY.startsWith('⌘') ? '⌘.' : 'Ctrl .'
 
-/** Goes to Pages with the keys in its search, as ⌘K does anywhere on the site. */
-export const openSearch = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: !/Mac|iP/.test(navigator.platform) }))
+/**
+ * What Stop says to the pointer, in every look of the seat and before the page: its keys, or,
+ * where the agent's machine is not answering, when it is carried out.
+ */
+export const stopTitle = (quiet: boolean): string => (quiet ? 'Stop when its machine is back' : `Stop (${STOP_KEY})`)
 
-/** The It mark as the seat's first button, which goes to Pages. */
-export function PagesMark({ className }: { className: string }) {
-  return (
-    <a
-      className={className}
-      href="/"
-      title="Pages (esc twice)"
-      aria-label="Pages"
-      onClick={(e) => {
-        e.preventDefault()
-        navigate('/')
-      }}
-    >
-      <Mark />
-    </a>
-  )
-}
+/** Opens the finder over what is shown, as ⌘K does anywhere on the site. */
+export const openSearch = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: isApple(), ctrlKey: !isApple() }))
 
 /** The app's mark with the state's dot on its corner. */
 export function Who({ w, tone, size = 16 }: { w: Pick<Workspace, 'harness' | 'via'>; tone: Tone; size?: number }) {
@@ -207,13 +216,20 @@ export function Who({ w, tone, size = 16 }: { w: Pick<Workspace, 'harness' | 'vi
   )
 }
 
-/** A line of the agent's that changes in place: each new one comes in as a new element, so that it moves in. */
+/** A line of the agent's that changes in place: each new one comes in as a new element, so that it moves in. It runs its own way, and is cut at its own end. */
 export function Line({ text, className }: { text: string; className?: string }) {
   return (
-    <span key={text} className={`ws-line-in ${className ?? ''}`}>
+    <bdi key={text} className={`ws-line-in ${className ?? ''}`}>
       {text}
-    </span>
+    </bdi>
   )
+}
+
+/** The agent's newest words, as the seat at rest on a phone shows them (`useWords`): those that are out beside its button, whether some wait behind the dot on it, and what puts them away as read. */
+export interface SeatWords {
+  out: string | null
+  waiting: boolean
+  putAway: () => void
 }
 
 /** What the seat is given. */
@@ -231,25 +247,24 @@ export interface SeatProps {
   open: boolean
   onOpen: (open: boolean) => void
   onSend: (text: string, files: File[]) => Promise<boolean>
+  /** Told as the box of a seat that the page placed goes with the keyboard in it. */
+  onBoxLeft: () => void
+  /** What its box says while it is empty. */
+  placeholder: string
+  words: SeatWords
+  /** Neither this nor `onRetry` does anything while one is on its way. Their buttons are said to be off meanwhile and not made so, which would take the keyboard from them: refused, they are pressed again. */
   onStop: () => void
-  /** Whether a stop asked here is on its way to It, which has not answered: it is not asked again meanwhile. */
+  /** Whether a stop asked here is on its way to It, which has not answered, or is still being carried out: it is not asked again meanwhile. */
   stopAsked: boolean
   /** Starts a start that failed again, where that can be done. */
   onRetry: (() => void) | null
+  /** What that button says, where it is not Try again: that leads to what was started again already. */
+  retryLabel?: string
   /** Whether a start again is on its way, while which it is not asked for again. */
   retrying: boolean
   /** A call that was its sentence alone and ended when this view was opened, kept in sight until it is put away. */
   seenCall: Call | null
   onPutAway: () => void
-  menu: MenuProps
-  /** The page's own notices, which the bar above a page said: its script's fault, clicks refused, and what became of a click. */
-  notices: ReactNode
-  /** Whether there is a notice that asks something of the person. */
-  alert: string | null
-  /** The page's id, for the microphone and the camera, which are said in the seat where nothing on the page can cover them. */
-  pageId: string | null
-  pageTitle: string
-  user: string
   /** Where the page asked for the seat to be, where it did. */
   placement: { placed: boolean; style: CSSProperties }
   /** Whether the seat is settling after a change of where or how it is drawn, while which it is shielded. */
@@ -258,9 +273,6 @@ export interface SeatProps {
   box?: RefObject<HTMLElement | null>
   /** The seat has just appeared, at the end of the change. */
   appearing: boolean
-  /** Whether the workspace's name is being changed in the open seat. */
-  renaming: boolean
-  setRenaming: (on: boolean) => void
   now: number
 }
 
@@ -276,6 +288,8 @@ const swallow = (e: { preventDefault(): void; stopPropagation(): void }) => {
  */
 const swallowKey = (e: { target: EventTarget | null; preventDefault(): void; stopPropagation(): void }) => {
   const t = e.target
+  // Escape presses nothing: it goes on to the view, so that one that closes the seat and one that then goes back are both heard
+  if ((e as { key?: string }).key === 'Escape') return
   if (t instanceof HTMLElement && t === document.activeElement && t.matches('textarea, input, [contenteditable=""], [contenteditable="true"]')) return
   swallow(e)
 }
@@ -297,7 +311,6 @@ function shielded(settling: boolean) {
     onKeyUpCapture: swallowKey,
     onBeforeInputCapture: swallowKey,
     onPasteCapture: swallowKey,
-    onDropCapture: swallow,
   }
 }
 /** The site's own cover over a settling seat, which takes every press where the seat is drawn, so that none reaches the seat or passes to the page. */
@@ -315,21 +328,83 @@ export function Seat(p: SeatProps) {
     if (wasOpen.current && !p.open && (document.activeElement === null || document.activeElement === document.body)) opener.current?.focus()
     wasOpen.current = p.open
   }, [p.open])
-  const media = p.pageId ? (
-    <div className="ws-media">
-      <MediaBar page={p.pageId} />
-    </div>
-  ) : null
-  if (p.open) return <SeatPanel {...p} app={app} media={media} />
+  // The words of a failure that a phone's button has beside it are put away for that failure alone: one that comes after it is said again
+  const failed = p.line.kind === 'failed'
+  const [failureRead, setFailureRead] = useState(false)
+  useEffect(() => {
+    if (!failed) setFailureRead(false)
+  }, [failed])
+  // What goes from the closed seat with the keyboard on it hands it to the same button: a call once
+  // it is answered or put away, a sentence that was kept, and Stop and Try again, which take one
+  // press. With a call gone the seat may take another look, whose button is there a moment later
+  const toOpener = useCallback(() => {
+    queueMicrotask(() => document.activeElement === document.body && opener.current?.focus())
+    return opener.current
+  }, [])
+  const goesOn = useCallback((el: HTMLElement | null) => handsOn(el, toOpener), [toOpener])
+  if (p.open)
+    return (
+      <>
+        {/* The open seat on a phone is a sheet, as the composer's menus are: what is behind it is dimmed, and a press there closes it */}
+        {button && <div className="pop-ground ws-ground" aria-hidden="true" onClick={() => p.onOpen(false)} />}
+        <SeatPanel {...p} app={app} sheet={button} />
+      </>
+    )
   // A call that carries a small page is shown with it, which the page's own place for the seat has no room for
-  if (p.placement.placed && !p.w.call?.framed) return <SeatPlaced {...p} app={app} media={media} opener={opener} />
-  if (button) return <SeatButton {...p} app={app} media={media} opener={opener} />
-  return <SeatCapsule {...p} app={app} media={media} opener={opener} />
+  const closed: SeatProps & Closed = {
+    ...p,
+    app,
+    opener,
+    toOpener,
+    goesOn,
+    onStop: () => {
+      toOpener()?.focus()
+      p.onStop()
+    },
+    onRetry:
+      p.onRetry &&
+      (() => {
+        toOpener()?.focus()
+        p.onRetry?.()
+      }),
+  }
+  if (p.placement.placed && !p.w.call?.framed) return <SeatPlaced {...closed} />
+  if (button) return <SeatButton {...closed} failure={failed && !failureRead ? p.line.text : null} onFailureRead={() => setFailureRead(true)} />
+  return <SeatCapsule {...closed} />
+}
+/** What every look of the closed seat is given: the button that opens it, and how what goes from it hands the keyboard to that button, called for or as a `ref`. */
+interface Closed {
+  app: string
+  opener: RefObject<HTMLButtonElement | null>
+  toOpener: GoesOn
+  goesOn: (el: HTMLElement | null) => () => void
 }
 
-function SeatCapsule(p: SeatProps & { app: string; media: ReactNode; opener: RefObject<HTMLButtonElement | null> }) {
+/**
+ * The sentence of a call that is kept in sight in the closed seat until it is put away: from when
+ * this view has it, which is a moment before It says that the call is over, so that it is read in
+ * one place and does not move as it ends.
+ */
+const keptCall = (p: SeatProps): Call | null => (p.seenCall && (!p.w.call || p.w.call.id === p.seenCall.id) ? p.seenCall : null)
+
+/** Whether the workspace's box holds something that was not sent, which the closed seat says as the pill does. */
+function useUnsent(p: SeatProps): boolean {
+  const [draft] = useDraft(p.w.key)
+  return p.allowed.type && (draft.text.trim() !== '' || draft.files.length > 0 || draft.failed !== null)
+}
+
+function SeatCapsule(p: SeatProps & Closed) {
   const { line } = p
   const kind = line.kind
+  const kept = keptCall(p)
+  const unsent = useUnsent(p)
+  // A call's sentence is said once: in the head over its small page where it has one, where it is kept once it is seen, and here where it is neither
+  // What it says while it works comes out in place of what it does, for as long as it comes out beside the button on a phone: the line is its own again after that.
+  // What it had said before the person came, and has gone on from since, is not what it does now
+  const saidAt = p.w.said?.at ?? 0
+  const before = useRef(saidAt).current
+  const comes = saidAt > before || saidAt >= (doingNow(p.w)?.at ?? 0)
+  const says = p.w.call && (p.w.call.framed || kept) ? 'Needs you' : kind === 'working' && comes && p.words.out ? p.words.out : line.text
   return (
     <section
       ref={p.box}
@@ -338,38 +413,45 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode; opener: Ref
       {...shielded(p.settling)}
     >
       <Shield on={p.settling} />
-      {p.media}
-      {p.w.call?.framed && <CallCard call={p.w.call} shows={p.allowed.answer} most={360} className="ws-cap-call" />}
+      {p.w.call?.framed && <CallCard call={p.w.call} shows={p.allowed.answer} most={360} className="ws-cap-call" next={p.toOpener} />}
+      {kept && <SeenCall call={kept} onPutAway={p.onPutAway} className="ws-cap-call" next={p.toOpener} />}
       <div className="ws-cap">
-        <PagesMark className="ws-cap-home" />
-        <span className="ws-sepv" />
         <Who w={p.w} tone={p.tone} />
-        <span className="ws-cap-line" role="status" aria-live="polite">
-          {/* A call's sentence is said once: in the head over its small page where it has one, and here where it has none */}
-          <Line text={p.w.call?.framed ? 'Needs you' : line.text} className="ws-cap-main" />
-          {line.after && <small> · {line.after}</small>}
+        {/* What is cut short here is whole in its title, as in the bar */}
+        <span className="ws-cap-line one-line" title={[says, line.after ?? ''].filter(Boolean).map(theirs).join(' · ')}>
+          <Line text={says} className="ws-cap-main" />
+          {line.after && (
+            <small className="one-line">
+              {' · '}
+              <bdi>{line.after}</bdi>
+            </small>
+          )}
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}
         {p.working && p.allowed.stop && (
-          <button type="button" className="ws-b ws-stopx" title={`Stop (${STOP_KEY})`} aria-label={`Stop ${p.app}`} disabled={p.stopAsked} onClick={p.onStop}>
+          <button
+            type="button"
+            className="ws-b ws-stopx"
+            title={stopTitle(kind === 'unreachable')}
+            aria-label={`Stop ${p.app}`}
+            aria-disabled={p.stopAsked || undefined}
+            onClick={p.onStop}
+          >
             {I.stop(10)}
           </button>
         )}
         {kind === 'failed' && p.allowed.retry && p.onRetry && (
-          <button type="button" className="ws-retry" disabled={p.retrying} onClick={p.onRetry}>
-            Try again
+          <button type="button" className="ws-retry" aria-disabled={p.retrying || undefined} onClick={p.onRetry}>
+            {p.retryLabel ?? remedyLabel('retry')}
           </button>
         )}
-        {/* The other pages that need the person, as the dot and their number, which lead to the first of them */}
-        <OthersNeed mine={(c) => c.workspace === p.w.key} className="need-others--small" />
-        <MoreButton menu={p.menu} />
-        {/* One way to open the seat: where a notice asks something of the person, Open carries its mark and says it */}
+        {unsent && <small className="ws-cap-draft">Draft</small>}
         <button
           ref={p.opener}
           type="button"
-          className={`ws-b${p.alert ? ' has-alert' : ''}`}
-          title={p.alert ?? 'Open'}
-          aria-label={p.alert ? `Open the conversation. ${p.alert}` : 'Open the conversation'}
+          className="ws-b"
+          title="Open"
+          aria-label={`Open the conversation${unsent ? ', a draft is kept' : ''}`}
           aria-expanded={false}
           onClick={() => p.onOpen(true)}
         >
@@ -384,13 +466,15 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode; opener: Ref
 // ══ On a phone ══
 
 /**
- * Where the seat rests as a round button rather than as the capsule: a phone's window, held
- * upright or on its side. A computer's and a tablet's have the capsule, which on a phone would lie
- * across the whole foot of the page, over what a page made for a phone keeps there.
+ * Where the seat rests as a round button rather than as the capsule, and opens as a sheet from the
+ * foot of the screen rather than as a box in its corner (workspace.css has the same words): a
+ * phone's window, held upright or on its side. A computer's and a tablet's have the capsule, which
+ * on a phone would lie across the whole foot of the page, over what a page made for a phone keeps
+ * there. A tablet held sideways is as low as a phone while its keyboard is up, and wider than one.
  */
-const RESTS_AS_BUTTON = '(max-width: 760px), (pointer: coarse) and (max-height: 500px)'
+const RESTS_AS_BUTTON = '(max-width: 760px), (pointer: coarse) and (max-width: 1100px) and (max-height: 500px)'
 const restsAsButton = (): boolean => typeof matchMedia === 'function' && matchMedia(RESTS_AS_BUTTON).matches
-function useRestsAsButton(): boolean {
+export function useRestsAsButton(): boolean {
   return useSyncExternalStore((fn) => {
     if (typeof matchMedia !== 'function') return () => {}
     const q = matchMedia(RESTS_AS_BUTTON)
@@ -422,8 +506,9 @@ const MOVE_ENDS_MS = 400
 /**
  * Whether the person is typing in the page with a phone's keyboard up: the page's frame has the
  * keyboard, and what is in view of the window is a quarter shorter than it was at its tallest at
- * this width, as a keyboard makes it whether it makes the window smaller or lies over it. Turning
- * the phone starts it afresh.
+ * this width, as a keyboard makes it whether it makes the window smaller or lies over it. A page
+ * drawn larger by two fingers shows less of the window with no keyboard there, so the height is
+ * counted as it would be at its own size, as `keyboardOver` counts it. Turning the phone starts it afresh.
  */
 function useTypingInPage(): boolean {
   const [typing, setTyping] = useState(false)
@@ -432,7 +517,7 @@ function useTypingInPage(): boolean {
     let width = innerWidth
     let tallest = 0
     const look = () => {
-      const height = view?.height ?? innerHeight
+      const height = view ? view.height * view.scale : innerHeight
       if (innerWidth !== width) {
         width = innerWidth
         tallest = 0
@@ -459,16 +544,16 @@ function useTypingInPage(): boolean {
 
 /**
  * The seat at rest on a phone: a round button in a corner of the page, which opens the seat when
- * it is tapped, where Stop and the way back to Pages are. It shows the agent's app with the dot of
- * its state, a ring that turns while it works, and how many other pages need the person. A call is
- * never only a colour on it: one with a small page is shown whole beside it, to be answered there,
- * and one that is its sentence says it beside it. It rests in the bottom right corner until it is
+ * it is tapped, where Stop is. It shows the agent's app with the dot of its state, and a ring that
+ * turns while it works. A call or a failure is
+ * never only a colour on it: a call with a small page is shown whole beside it, to be answered there,
+ * one that is its sentence says it beside it, and so is a failure said until it is put away, as what
+ * the agent says next is said for a while, and then is a dot on the button until it is read. It rests in the bottom right corner until it is
  * moved to another by a finger, which this browser keeps; while the person types in the page with
  * the keyboard up it steps aside, unless a call is to be answered.
  */
-function SeatButton(p: SeatProps & { app: string; media: ReactNode; opener: RefObject<HTMLButtonElement | null> }) {
+function SeatButton(p: SeatProps & Closed & { failure: string | null; onFailureRead: () => void }) {
   const { line, w } = p
-  const others = useOthersNeed((c) => c.workspace === w.key)
   const typing = useTypingInPage()
   const [corner, setCorner] = useState(cornerKept)
   /** Where a finger that is on the button began, and how far it has moved it. */
@@ -480,8 +565,12 @@ function SeatButton(p: SeatProps & { app: string; media: ReactNode; opener: RefO
   // A call that is its sentence alone says it beside the button, and so does one that ended as
   // the view was opened, until it is put away
   const sentence = w.call && !w.call.framed ? w.call.sentence : (p.seenCall?.sentence ?? null)
+  // Then that the agent failed, before its newest words, in the order the capsule's line has them
+  const failure = framed || sentence ? null : p.failure
+  const words = framed || sentence || failure ? null : p.words.out
+  const unsent = useUnsent(p)
   const aside = typing && !framed
-  const said = [line.text, line.after].filter(Boolean).join(' · ')
+  const said = [line.text, line.after ?? ''].filter(Boolean).map(theirs).join(' · ')
   const describedBy = `ws-rest-said-${w.key}`
   const state = line.kind === 'call' ? 'needs' : line.kind === 'working' ? 'working' : line.kind === 'failed' ? 'failed' : null
   return (
@@ -494,24 +583,30 @@ function SeatButton(p: SeatProps & { app: string; media: ReactNode; opener: RefO
       {...shielded(p.settling)}
     >
       <Shield on={p.settling} />
-      {p.media}
-      {framed && <CallCard call={framed} shows={p.allowed.answer} most={Math.round(Math.min(360, innerHeight * 0.4))} className="ws-cap-call" />}
-      {/* What the agent is doing and says is said aloud as it changes, as the capsule says it, and how it stands is what the button is described by */}
-      <span className="sr-only" id={describedBy} role="status" aria-live="polite">
-        {framed ? `Needs you. ${framed.sentence}` : said}
-        {others ? `. ${others.said}` : ''}
-        {p.alert ? `. ${p.alert}` : ''}
+      {framed && (
+        <CallCard call={framed} shows={p.allowed.answer} most={Math.round(Math.min(360, innerHeight * 0.4))} className="ws-cap-call" next={p.toOpener} />
+      )}
+      {/* How it stands is what the button is described by. As it changes it is said aloud by the view, whatever the seat's look (workspace.tsx) */}
+      <span className="sr-only" id={describedBy}>
+        {framed ? `Needs you. ${theirs(framed.sentence)}` : said}
       </span>
       {!aside && (
         <div className="ws-rest">
-          {sentence && (
-            <span className="ws-rest-said">
+          {(sentence || failure || words) && (
+            <span className="ws-rest-said" data-calls={sentence ? '' : undefined}>
               <button type="button" className="ws-rest-sentence" dir="auto" onClick={() => p.onOpen(true)}>
-                <i className="call-dot" aria-hidden="true" />
-                <span>{sentence}</span>
+                {sentence && <i className="call-dot" aria-hidden="true" />}
+                <span>{sentence ?? failure ?? words}</span>
               </button>
-              {!w.call && (
-                <button type="button" className="ws-rest-away" aria-label="Put this away" onClick={p.onPutAway}>
+              {(words || !w.call) && (
+                <button
+                  ref={p.goesOn}
+                  type="button"
+                  className="ws-rest-away"
+                  aria-label="Put this away"
+                  title="Put this away"
+                  onClick={failure ? p.onFailureRead : words ? p.words.putAway : p.onPutAway}
+                >
                   {I.x(11)}
                 </button>
               )}
@@ -522,11 +617,10 @@ function SeatButton(p: SeatProps & { app: string; media: ReactNode; opener: RefO
             type="button"
             className="ws-rest-b"
             data-s={state ?? undefined}
-            data-alert={p.alert ? true : undefined}
-            aria-label={`Open the conversation with ${p.app}`}
+            data-waiting={p.words.waiting || undefined}
+            aria-label={`Open the conversation with ${p.app}${p.words.waiting ? ', a new line waits' : ''}${unsent ? ', a draft is kept' : ''}`}
             aria-describedby={describedBy}
             aria-expanded={false}
-            title={p.alert ?? undefined}
             onPointerDown={(e) => {
               if (e.button !== 0) return
               finger.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moving: false }
@@ -567,11 +661,7 @@ function SeatButton(p: SeatProps & { app: string; media: ReactNode; opener: RefO
             }}
           >
             <Who w={w} tone={p.tone} size={22} />
-            {others && (
-              <span className="ws-rest-count" aria-hidden="true">
-                {others.n}
-              </span>
-            )}
+            {unsent && <span className="ws-rest-draft">{I.pencil(11)}</span>}
           </button>
         </div>
       )}
@@ -579,107 +669,129 @@ function SeatButton(p: SeatProps & { app: string; media: ReactNode; opener: RefO
   )
 }
 
-function SeatPlaced(p: SeatProps & { app: string; media: ReactNode; opener: RefObject<HTMLButtonElement | null> }) {
+function SeatPlaced(p: SeatProps & Closed) {
   const last = [...p.conversation].reverse().find((m) => m.who === 'agent')
+  // The page gave it only so much room: a sentence that is kept stands in its head, as it did while the call was open.
+  // But what went wrong since, or waits for the tab to be kept open, is said there first, and the sentence is in the open seat.
+  // The agent's last words are whole under the head, which then says how it stands and not the same words cut short
+  const kept = beforeKept(p.line) ? null : keptCall(p)
+  const says = kept ? kept.sentence : p.line.text === last?.text ? finishedSaid(p.app) : p.line.text
   return (
     <section ref={p.box} className="ws-seat ws-seat--placed" style={p.placement.style} aria-label={`${p.app}, in this workspace`} {...shielded(p.settling)}>
       <Shield on={p.settling} />
-      {p.media}
       <div className="ws-dockbox">
         <div className="ws-dockbox-top">
-          <PagesMark className="ws-dockbox-home" />
           <Who w={p.w} tone={p.tone} size={14} />
-          <b role="status">
-            <Line text={p.line.text} />
+          {kept && <i className="call-dot" aria-hidden="true" />}
+          <b title={says}>
+            <Line text={says} />
           </b>
+          {kept && (
+            <button ref={p.goesOn} type="button" className="ws-b ws-b--sm" title="Put this away" aria-label="Put this away" onClick={p.onPutAway}>
+              {I.x()}
+            </button>
+          )}
           {p.clock && <span className="ws-clock">{p.clock}</span>}
           {p.working && p.allowed.stop && (
             <button
               type="button"
               className="ws-b ws-b--sm ws-stopx"
-              title={`Stop (${STOP_KEY})`}
+              title={stopTitle(p.line.kind === 'unreachable')}
               aria-label={`Stop ${p.app}`}
-              disabled={p.stopAsked}
+              aria-disabled={p.stopAsked || undefined}
               onClick={p.onStop}
             >
               {I.stop(9)}
             </button>
           )}
-          <OthersNeed mine={(c) => c.workspace === p.w.key} className="need-others--small" />
           <button ref={p.opener} type="button" className="ws-b ws-b--sm" title="Open" aria-label="Open the conversation" onClick={() => p.onOpen(true)}>
             {I.expand(13)}
           </button>
-          <MoreButton menu={p.menu} small apart />
         </div>
         {last && (
           <p className="ws-dockbox-said" dir="auto">
             {last.text}
           </p>
         )}
-        {p.allowed.type && <TypeBox app={p.app} draftKey={p.w.key} onSend={p.onSend} compact startsAgain={p.line.kind === 'failed'} />}
+        {p.allowed.type && (
+          <TypeBox
+            app={p.app}
+            draftKey={p.w.key}
+            onSend={p.onSend}
+            onLeft={p.onBoxLeft}
+            placeholder={p.placeholder}
+            compact
+            startsAgain={p.line.kind === 'failed'}
+          />
+        )}
       </div>
-      {/* Its menu hangs from the seat, outside the room the page gave it, which would cut it off */}
-      <SeatMenu {...p.menu} />
     </section>
   )
 }
 
-function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
+function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
   const { w, line } = p
+  // Stop goes once it is pressed, and the keys go back to the words, but on a phone, whose keyboard would come up for it
+  const [stopped, setStopped] = useState(0)
+  const onStop = () => {
+    p.onStop()
+    if (!p.sheet) setStopped((n) => n + 1)
+  }
   const body = useRef<HTMLDivElement>(null)
   // It starts at the bottom, where the newest is, and stays there as more comes while the person is there
   useNewest(body, p.conversation)
-  const mode = modeLabel(w.harness, w.mode)
-  // The box to type in has the keyboard as the seat opens, but not where it was opened to rename
-  // the workspace: there the name's field has it, and would be left at once
-  const [typeFirst] = useState(!p.renaming)
+  const where = [w.machine.name ?? '', folderSaid(w.folder), modeLabel(w.harness, w.mode) ?? ''].filter(Boolean).map(theirs).join(' · ')
   return (
-    <section ref={p.box} className="ws-seat ws-seat--open" aria-label={`${p.app}, in ${w.title}`} {...shielded(p.settling)}>
+    <section ref={p.box} className="ws-seat ws-seat--open" aria-label={`${p.app}, in ${theirs(w.title)}`} {...shielded(p.settling)}>
       <Shield on={p.settling} />
-      {p.media}
       <div className="ws-panel">
+        {p.sheet && <SheetHandle onClose={() => p.onOpen(false)} />}
         <div className="ws-p-head">
-          <PagesMark className="ws-p-home" />
+          <span className="ws-p-mark">
+            <AppMark harness={w.harness} via={w.via} size={16} />
+          </span>
           <div className="ws-p-title">
-            <Title w={w} allowed={p.allowed} renaming={p.renaming} setRenaming={p.setRenaming} onRename={p.menu.onRename} />
-            <small>
-              <AppMark harness={w.harness} via={w.via} size={11} />
-              <span className="ws-where">{[appChoiceName(w.harness, w.via), w.machine.name, folderSaid(w.folder), mode].filter(Boolean).join(' · ')}</span>
+            <b>{appChoiceName(w.harness, w.via)}</b>
+            {/* A long machine's name pushes the folder and how it asks out of the head, and they are whole here */}
+            <small title={where}>
+              <span className="ws-where">{where}</span>
             </small>
           </div>
-          <MediaAllowedSlot user={p.user} page={p.pageId} title={p.pageTitle} />
-          <OthersNeed mine={(c) => c.workspace === p.w.key} className="need-others--small" />
-          <span className="ws-bell">
-            <Bell compact />
-          </span>
-          <MoreButton menu={p.menu} inView={{ title: p.allowed.rename }} />
           <button type="button" className="ws-b" title="Close (esc)" aria-label="Close" onClick={() => p.onOpen(false)}>
             {I.collapse()}
           </button>
         </div>
-        <StateStrip {...p} />
-        {p.notices}
+        <StateStrip {...p} onStop={onStop} />
         <div className="ws-p-body" ref={body}>
-          <Talk conversation={p.conversation} doings={p.doings} app={p.app} now={p.now} />
+          <Talk conversation={p.conversation} doings={p.doings} app={p.app} now={p.now} onSend={p.allowed.type ? p.onSend : null} />
           {w.call && <CallCard call={w.call} shows={p.allowed.answer} className="ws-m-call" />}
           {!w.call && p.seenCall && <SeenCall call={p.seenCall} onPutAway={p.onPutAway} />}
           {line.kind === 'failed' && p.allowed.retry && p.onRetry && (
             <div className="ws-p-fail">
-              <span>
-                {line.text} · {line.after}
+              <span dir="auto">
+                {line.text}
+                {line.after && ` · ${line.after}`}
               </span>
-              <button type="button" className="ws-p-fail-try" disabled={p.retrying} onClick={p.onRetry}>
-                Try again
+              <button type="button" className="ws-p-fail-try" aria-disabled={p.retrying || undefined} onClick={p.onRetry}>
+                {p.retryLabel ?? remedyLabel('retry')}
               </button>
             </div>
           )}
         </div>
         {p.allowed.type ? (
           <div className="ws-p-foot">
-            <TypeBox app={p.app} draftKey={w.key} onSend={p.onSend} autoFocus={typeFirst} startsAgain={line.kind === 'failed'} />
+            <TypeBox
+              app={p.app}
+              draftKey={w.key}
+              onSend={p.onSend}
+              placeholder={p.placeholder}
+              autoFocus
+              focusKey={stopped}
+              startsAgain={line.kind === 'failed'}
+            />
             <div className="ws-p-hint">
               <span>
-                <span className="kbd">⏎</span> send
+                <span className="kbd">↵</span> send
               </span>
               <span>
                 <span className="kbd">esc</span> close
@@ -688,38 +800,31 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
             </div>
           </div>
         ) : (
-          <p className="ws-p-screen">This screen shows the workspace. You type to {p.app} from your own browsers.</p>
+          <p className="ws-p-screen">This screen shows the workspace. You type to {p.app} from a browser paired as yours.</p>
         )}
       </div>
     </section>
   )
 }
 
-function MediaAllowedSlot({ user, page, title }: { user: string; page: string | null; title: string }) {
-  return page ? (
-    <span className="ws-media-allowed">
-      <MediaAllowed user={user} page={page} title={title} />
-    </span>
-  ) : null
-}
-
 /** The open seat's strip that says how the agent stands now. */
 function StateStrip(p: SeatProps & { app: string }) {
   const { line } = p
-  if (line.kind === 'working')
+  if (line.kind === 'working' || line.kind === 'stopping')
     return (
       <div className="ws-p-state">
-        <span className="ws-sdot" data-s="working" />
-        <span className="ws-p-state-t" role="status">
+        <span className="ws-sdot" data-s={line.kind === 'stopping' ? p.tone : 'working'} />
+        {/* Whole in its title, as in the closed seat */}
+        <span className="ws-p-state-t" title={line.text}>
           <Line text={line.text} />
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}
         {p.allowed.stop && (
-          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title={`Stop (${STOP_KEY})`}>
+          <button type="button" className="ws-stopb" aria-disabled={p.stopAsked || undefined} onClick={p.onStop} title={stopTitle(false)}>
             {I.stop()} {p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}
-        <span className="ws-prog" aria-hidden="true" />
+        {line.kind === 'working' && <span className="ws-prog" aria-hidden="true" />}
       </div>
     )
   if (line.kind === 'call') {
@@ -728,10 +833,10 @@ function StateStrip(p: SeatProps & { app: string }) {
       <div className="ws-p-state">
         <span className="ws-sdot" data-s="needs" />
         <span className="ws-p-state-t">Needs you</span>
-        <span className="ws-clock">{ageSaid(since, p.now)}</span>
+        <span className="ws-ago">{ago(since, p.now)}</span>
         {/* Its agent may work on while it waits: the run is stopped from here, as while it works */}
         {p.working && p.allowed.stop && (
-          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title={`Stop (${STOP_KEY})`}>
+          <button type="button" className="ws-stopb" aria-disabled={p.stopAsked || undefined} onClick={p.onStop} title={stopTitle(false)}>
             {I.stop()} {p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}
@@ -742,8 +847,14 @@ function StateStrip(p: SeatProps & { app: string }) {
     return (
       <div className="ws-p-state is-failed">
         <span className="ws-sdot" data-s="failed" />
-        <span className="ws-p-state-t">
-          {line.text} · <small>{line.after}</small>
+        <span className="ws-p-state-t" dir="auto" title={[line.text, line.after].filter(Boolean).join(' · ')}>
+          {line.text}
+          {line.after && (
+            <>
+              {' · '}
+              <small>{line.after}</small>
+            </>
+          )}
         </span>
       </div>
     )
@@ -752,21 +863,24 @@ function StateStrip(p: SeatProps & { app: string }) {
     return (
       <div className="ws-p-state">
         <span className="ws-sdot" data-s={p.tone} />
-        <span className="ws-p-state-t">
+        <span className="ws-p-state-t" dir="auto" title={[line.text, line.after].filter(Boolean).join(' · ')}>
           {line.text} · <small>{line.after}</small>
         </span>
         {p.working && p.allowed.stop && (
-          <button type="button" className="ws-stopb" disabled={p.stopAsked || p.w.stopping} onClick={p.onStop} title="Stop when its machine is back">
-            {I.stop()} {p.stopAsked || p.w.stopping ? 'Stopping…' : 'Stop'}
+          <button type="button" className="ws-stopb" aria-disabled={p.stopAsked || p.w.stopping || undefined} onClick={p.onStop} title={stopTitle(true)}>
+            {I.stop()} {p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}
       </div>
     )
+  // When it was stopped, or its turn was over, and not when it last said something, which may be long before
+  const { stoppedAt, turn, ended } = p.w.facts
+  const at = line.kind === 'stopped' ? stoppedAt : Math.max(turn?.endedAt ?? 0, ended?.at ?? 0, p.w.said?.at ?? 0)
   return (
     <div className="ws-p-state">
       <span className="ws-sdot" data-s={p.tone} />
-      <span className="ws-p-state-t">{line.kind === 'stopped' ? 'Stopped' : `${p.app} has finished its turn`}</span>
-      {p.w.said && <span className="ws-clock">{ageSaid(p.w.said.at, p.now)}</span>}
+      <span className="ws-p-state-t">{line.kind === 'stopped' ? 'Stopped' : finishedSaid(p.app)}</span>
+      {at ? <span className="ws-ago">{ago(at, p.now)}</span> : null}
     </div>
   )
 }
@@ -801,8 +915,8 @@ export function useNewest(scroller: RefObject<HTMLElement | null>, conversation:
     sent.current = mine
     const s = scroller.current
     if (!s || !stuck.current || s.scrollHeight - s.scrollTop - s.clientHeight < 1) return
-    // Opened, it is at the bottom at once; what comes after is moved to
-    if (smooth && drawn.current) s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' })
+    // Opened, it is at the bottom at once; what comes after is moved to, but where less motion is asked for, which a scroll asked for by name does not heed by itself
+    if (smooth && drawn.current && !stillPlease()) s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' })
     else s.scrollTop = s.scrollHeight
     last.current = s.scrollTop
     drawn.current = true
@@ -813,15 +927,15 @@ export function useNewest(scroller: RefObject<HTMLElement | null>, conversation:
 export type Doing = { text: string; at: number }
 /** A message of the conversation, or a run of the agent's lines of what it was doing with no message between them. */
 export type Told = { said: Said } | { doing: Doing[] }
-/** What this browser still holds of the person's, and It has not yet: the newest of the conversation, timed by this browser's clock. */
-const HELD_HERE: ReadonlySet<string> = new Set(['sending', 'uploading', 'saved', 'refused'])
+/** What this browser still holds of the person's, and It has not yet: the newest of the conversation, timed by what this browser knows of It's clock. */
+const HELD_HERE: ReadonlySet<string> = new Set(['sending', 'uploading', 'saved', 'notYet', 'refused'])
 
 /**
  * The conversation with the agent's lines of what it was doing put among its messages, each
  * where It heard it, so that a step stands by what it led to; lines with no message between them
  * are a run. It timed both the messages and the lines by its own clock, and they are ordered by
- * that alone: what this browser still holds was timed by the browser's own, which may be some way
- * off It's, and is the person's newest, so it stays last.
+ * that alone: what this browser still holds was timed by what the browser knows of that clock, which
+ * may be some way off, and is the person's newest, so it stays last.
  */
 export function toldInOrder(conversation: Said[], doings: Doing[]): Told[] {
   const lines = [...doings].sort((a, b) => a.at - b.at)
@@ -840,8 +954,24 @@ export function toldInOrder(conversation: Said[], doings: Doing[]): Told[] {
   return out
 }
 
+/** Who said a message, for whoever does not see its side and colour, which say so to the eye. Kept apart from the message, which would else run the way of this name, that comes first in it. */
+export const Speaker = ({ name }: { name: string }) => <bdi className="sr-only">{`${name}: `}</bdi>
+
 /** The conversation in the open seat: the person's words with where each has got to, the agent's words, and its lines of what it was doing folded among them, each run where it came. */
-function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings: Doing[]; app: string; now: number }) {
+function Talk({
+  conversation,
+  doings,
+  app,
+  now,
+  onSend,
+}: {
+  conversation: Said[]
+  doings: Doing[]
+  app: string
+  now: number
+  /** Sends what a stop took again, where this browser may type to the agent. */
+  onSend: SeatProps['onSend'] | null
+}) {
   const rows: ReactNode[] = []
   for (const told of toldInOrder(conversation, doings)) {
     if ('doing' in told) {
@@ -852,28 +982,52 @@ function Talk({ conversation, doings, app, now }: { conversation: Said[]; doings
     rows.push(
       m.who === 'person' ? (
         <div key={m.id} className="ws-m-you" dir="auto">
+          <Speaker name="You" />
           {m.text}
           <FilesSent files={m.files} className="ws-m-files" />
+          {/* The site's own words in a bubble that may run from right to left keep their own way too */}
           <small>
-            {timeOf(m.at)}
-            {m.delivery && (
-              <span className={`ws-delivery is-${m.delivery.is}`}>
-                {' · '}
-                {deliverySaid(m.delivery, app)}
-              </span>
-            )}
+            <bdi>
+              {timeOf(m.at)}
+              {m.delivery && (
+                <span className={`ws-delivery is-${m.delivery.is}`}>
+                  {' · '}
+                  {deliverySaid(m.delivery, app)}
+                </span>
+              )}
+            </bdi>
+            <SendAgain m={m} onSend={onSend} />
           </small>
         </div>
       ) : (
         <div key={m.id} className="ws-m-agent" dir="auto">
+          <Speaker name={app} />
           {m.text}
-          <small>{timeOf(m.at)}</small>
+          <small>
+            <bdi>{timeOf(m.at)}</bdi>
+          </small>
         </div>
       ),
     )
   }
   void now
   return <>{rows}</>
+}
+
+/** Sends a message that a stop took once more, from beside where it says so. The words stay there whatever becomes of that. */
+export function SendAgain({ m, onSend }: { m: Said; onSend: SeatProps['onSend'] | null }) {
+  const [going, setGoing] = useState(false)
+  if (!m.again || !onSend) return null
+  const send = async () => {
+    setGoing(true)
+    await onSend(m.text, []).catch((err) => say(refusal(err).message, 'error'))
+    setGoing(false)
+  }
+  return (
+    <button type="button" className="ws-box-again" disabled={going} onClick={() => void send()}>
+      Send again
+    </button>
+  )
 }
 
 /** A run of the agent's lines of what it was doing, folded into one row that opens to list them. */
@@ -886,7 +1040,7 @@ function Steps({ lines }: { lines: Doing[] }) {
       {lines.map((l) => (
         <div key={`${l.at}:${l.text}`}>
           {I.check(10)}
-          <span>{l.text}</span>
+          <span dir="auto">{l.text}</span>
         </div>
       ))}
     </details>
@@ -915,15 +1069,16 @@ export function timeOf(at: number, now = Date.now()): string {
 /**
  * A box to type to the agent in: one line that grows, sent with Enter, a new line with Shift and
  * Enter. Where the backend takes files with what is typed, files and pictures go with it too:
- * dropped onto the box, pasted, or chosen, shown above the line until they are sent. What is in
+ * dropped anywhere beside the page, pasted, or chosen, shown above the line until they are sent. What is in
  * it is the workspace's draft (`useDraft`), which every box of the workspace shares, so that it
  * outlives the box. Compact, as the placed seat draws it, the files are said in a word beside the
- * line, so that the box never grows past the room the page gave the seat.
+ * line, and that some were left out, so that the box never grows past the room the page gave the seat.
  */
 export function TypeBox({
   app,
   draftKey,
   onSend,
+  onLeft,
   placeholder,
   compact = false,
   autoFocus = false,
@@ -936,6 +1091,8 @@ export function TypeBox({
   /** The workspace whose draft this box shows. */
   draftKey: string
   onSend: (text: string, files: File[]) => Promise<boolean>
+  /** Told as the box goes with the keyboard in it. */
+  onLeft?: () => void
   placeholder?: string
   compact?: boolean
   autoFocus?: boolean
@@ -958,9 +1115,16 @@ export function TypeBox({
   // and what starts the agent again is one start, which the next waits for too
   const [going, setGoing] = useState(0)
   const [ahead, setAhead] = useState(0)
-  const [refused, setRefused] = useState<string | null>(null)
+  const [notAdded, setRefused] = useState<string | null>(null)
+  /** What is said of the files of this box: that some were not added, or that a reload let go of them. */
+  const refused = notAdded ?? lostSaid(draft.lost)
   const att = useAttach(setRefused, [draft.files, (fn) => change((d) => ({ ...d, files: fn(d.files) }))])
+  const dropping = useDropped(takesFiles, att.add)
   const box = useRef<HTMLTextAreaElement>(null)
+  // Asked as it goes, while it is still there to have the keyboard
+  const left = useRef(onLeft)
+  left.current = onLeft
+  useLayoutEffect(() => () => void (box.current && box.current === document.activeElement && left.current?.()), [])
   useEffect(() => {
     const b = box.current
     if (!(autoFocus || focusKey) || !b) return
@@ -976,17 +1140,18 @@ export function TypeBox({
     b.style.height = 'auto'
     b.style.height = `${Math.min(b.scrollHeight, compact ? 54 : 140)}px`
   }, [text, compact])
+  /** The keys go back to the words after something else of the box was pressed, which a press may take away or turn off with the keys on it. */
+  const toWords = () => box.current?.focus({ preventScroll: true })
   const something = text.trim() !== '' || att.files.length > 0
   // More than a message takes is not cut to fit, and not sent until it is shortened (attach.tsx)
-  const tooLong = text.length > LIMITS.messageText
+  const length = text.trim().length
+  const tooLong = length > LIMITS.messageText
   /** Sends these words and files. Where they cannot be sent, they are put back only into an empty box, and kept beside it otherwise. */
   const sendThese = async (words: string, files: Picked[]) => {
     const step = files.length || startsAgain ? 1 : 0
     setGoing((n) => n + 1)
     setAhead((n) => n + step)
     setRefused(null)
-    const giveBack = () =>
-      changeDraft(draftKey, (d) => (!d.text.trim() && !d.files.length ? { ...d, text: words, files, failed: null } : { ...d, failed: { text: words, files } }))
     try {
       if (
         !(await onSend(
@@ -994,9 +1159,9 @@ export function TypeBox({
           files.map((p) => p.file),
         ))
       )
-        giveBack()
+        giveBack(draftKey, words, files)
     } catch (err) {
-      giveBack()
+      giveBack(draftKey, words, files)
       say(refusal(err).message, 'error')
     } finally {
       setGoing((n) => n - 1)
@@ -1004,61 +1169,75 @@ export function TypeBox({
     }
   }
   const send = async () => {
+    // Also where nothing is sent, as by the second click of two: the button took the keyboard
+    toWords()
     if (!something || ahead || tooLong) return
     const words = text
     const files = att.files
-    change((d) => ({ ...d, text: '', files: [], failed: null }))
+    // What is beside the box, unsent, is there until it is sent again or let go of: the small box says only that something is
+    change((d) => ({ ...d, text: '', files: [] }))
     await sendThese(words, files)
+  }
+  /** Puts pasted text that became a file back into the words, where the typing goes on. */
+  const edit = async (p: Picked) => {
+    await att.edit(p, (put) => change((d) => ({ ...d, text: put(d.text) })))
+    box.current?.focus()
   }
   const failed = draft.failed
   return (
     <form
-      className={`${className ?? `ws-p-box${compact ? ' ws-p-box--compact' : ''}`}${att.dropping ? ' is-drop' : ''}`}
+      className={`${className ?? `ws-p-box${compact ? ' ws-p-box--compact' : ''}`}${dropping ? ' is-drop' : ''}`}
       onSubmit={(e) => {
         e.preventDefault()
         void send()
       }}
-      {...(takesFiles ? att.dropProps : {})}
     >
-      {takesFiles && <DropHint shown={att.dropping} text={`Drop to send with what you tell ${app}`} />}
+      {takesFiles && <DropHint shown={dropping} text={`Drop to send with what you type to ${app}`} />}
+      <Aloud>{tooLong ? tooLongSaid(null) : ''}</Aloud>
       {failed && !compact && (
-        <div className="ws-box-failed" role="alert">
-          <span>Not sent: “{failed.text.trim() || `${failed.files.length} ${failed.files.length === 1 ? 'file' : 'files'}`}”</span>
-          <button
-            type="button"
-            className="ws-box-again"
-            disabled={going > 0}
-            onClick={() => {
-              changeDraft(draftKey, (d) => ({ ...d, failed: null }))
-              void sendThese(failed.text, failed.files)
-            }}
-          >
-            Send again
-          </button>
-          <button
-            type="button"
-            className="ws-box-again"
-            aria-label="Let it go"
-            title="Let it go"
-            onClick={() => changeDraft(draftKey, (d) => ({ ...d, failed: null }))}
-          >
-            {I.x(11)}
-          </button>
-        </div>
+        <NotSent
+          unsent={failed}
+          busy={going > 0}
+          onAgain={() => {
+            changeDraft(draftKey, (d) => ({ ...d, failed: null }))
+            toWords()
+            void sendThese(failed.text, failed.files)
+          }}
+          onLetGo={() => {
+            changeDraft(draftKey, (d) => ({ ...d, failed: null }))
+            toWords()
+          }}
+        />
       )}
       {!compact && ((takesFiles && (att.files.length > 0 || refused)) || tooLong) && (
         <div className="ws-box-files">
-          {takesFiles && <FileChips files={att.files} onRemove={att.remove} compact />}
+          {takesFiles && (
+            <FileChips
+              files={att.files}
+              onRemove={(id) => {
+                att.remove(id)
+                toWords()
+              }}
+              onEdit={edit}
+              compact
+            />
+          )}
           {takesFiles && refused && (
-            <p className="ws-box-refused" role="alert">
-              {refused}
+            <p className="ws-box-refused" role="status">
+              <span>{refused}</span>
+              <button
+                type="button"
+                className="ws-box-again"
+                onClick={() => {
+                  setRefused(null)
+                  change((d) => ({ ...d, lost: undefined }))
+                }}
+              >
+                OK
+              </button>
             </p>
           )}
-          {tooLong && (
-            <p className="ws-box-refused" role="alert">
-              {tooLongSaid(text.length)}
-            </p>
-          )}
+          {tooLong && <p className="ws-box-refused">{tooLongSaid(length)}</p>}
         </div>
       )}
       {takesFiles && !compact && <AttachButton className="ws-tool" onClick={att.choose} />}
@@ -1066,29 +1245,42 @@ export function TypeBox({
       <textarea
         ref={box}
         rows={1}
-        aria-label={`Tell ${app} something`}
-        placeholder={placeholder ?? `Tell ${app} something…`}
+        aria-label={`Type to ${app}`}
+        placeholder={placeholder ?? `Type to ${app}…`}
+        dir="auto"
+        enterKeyHint="send"
         value={text}
         onChange={(e) => setText(e.target.value)}
         onPaste={takesFiles ? att.onPaste : undefined}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+          if (e.key === 'Enter' && !e.shiftKey && !composing(e)) {
             e.preventDefault()
             void send()
           }
         }}
       />
-      {compact && (att.files.length > 0 || failed || tooLong) && (
+      {compact && (att.files.length > 0 || failed || tooLong || refused) && (
         <span
           className={`ws-box-count${failed || tooLong ? ' is-failed' : ''}`}
-          title={tooLong ? tooLongSaid(text.length) : failed ? 'Something was not sent. Open the conversation to send it again.' : undefined}
+          title={tooLong ? tooLongSaid(length) : failed ? 'Something was not sent. Open the conversation to send it again.' : (refused ?? undefined)}
         >
-          {tooLong ? 'Too long' : failed ? 'Not sent' : `${att.files.length} ${att.files.length === 1 ? 'file' : 'files'}`}
+          {tooLong
+            ? 'Too long'
+            : failed
+              ? 'Not sent'
+              : notAdded
+                ? att.files.length
+                  ? 'Not all added'
+                  : 'Not added'
+                : refused
+                  ? 'File not kept'
+                  : filesSaid(att.files.length)}
         </span>
       )}
       {children}
-      <button type="submit" className="ws-send" disabled={ahead > 0 || !something || tooLong} aria-label="Send" title="Send (enter)">
-        {I.send(compact ? 13 : 15)}
+      {/* Not turned off with nothing to send, which would let the press that finds it so take the keyboard to nothing */}
+      <button type="submit" className="ws-send" aria-disabled={ahead > 0 || !something || tooLong || undefined} aria-label="Send" title="Send (enter)">
+        <IconSend />
       </button>
     </form>
   )
@@ -1097,7 +1289,7 @@ export function TypeBox({
 /**
  * The workspace's name, which renames it when pressed where the person may, with the field to
  * change it in its place while it is changed. Left by a key, the field gives the keyboard back to
- * the name, so that the person keeps their place.
+ * the name, so that the person keeps their place. It is the name in the bar, as a page's is.
  */
 export function Title({
   w,
@@ -1128,16 +1320,17 @@ export function Title({
         }}
       />
     )
+  // A long name is cut short in the bar, and is whole in its title
   return (
-    <b>
+    <h1 ref={headed} className="page-title page-nav-title" dir="auto" title={allowed.rename ? undefined : w.title}>
       {allowed.rename ? (
-        <button ref={name} type="button" className="ws-title-btn" title="Rename" onClick={() => setRenaming(true)}>
+        <button ref={name} type="button" className="ws-title-btn" title={`${theirs(w.title)}. Rename`} onClick={() => setRenaming(true)}>
           {w.title}
         </button>
       ) : (
         w.title
       )}
-    </b>
+    </h1>
   )
 }
 
@@ -1147,12 +1340,7 @@ export function Title({
  * been typed in it, and what the person typed is never replaced. It is done once, however it ends.
  */
 export function Rename({ title, onDone }: { title: string; onDone: (title: string | null, byKey: boolean) => void }) {
-  const [text, setText] = useState(title)
-  const [from, setFrom] = useState(title)
-  if (title !== from) {
-    setFrom(title)
-    if (text === from) setText(title)
-  }
+  const [text, setText] = useNameField(title, () => end(true, false))
   // It opens with the name chosen, so that what is typed takes its place
   const field = useRef<HTMLInputElement>(null)
   useEffect(() => field.current?.select(), [])
@@ -1167,7 +1355,8 @@ export function Rename({ title, onDone }: { title: string; onDone: (title: strin
     <input
       ref={field}
       className="ws-rename"
-      aria-label="The workspace’s name"
+      aria-label="Page name"
+      dir="auto"
       // biome-ignore lint/a11y/noAutofocus: it opens because the person asked to rename, and is where they type
       autoFocus
       value={text}
@@ -1175,7 +1364,8 @@ export function Rename({ title, onDone }: { title: string; onDone: (title: strin
       onChange={(e) => setText(e.target.value)}
       onBlur={() => end(false, true)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+        if (composing(e)) return
+        if (e.key === 'Enter') {
           e.preventDefault()
           end(true, true)
         }
@@ -1193,35 +1383,44 @@ export function Rename({ title, onDone }: { title: string; onDone: (title: strin
 
 /** What the menu is given. */
 export interface MenuProps {
-  w: Workspace
+  /** What is open: a workspace, or what a page has of the same. */
+  w: Pick<Workspace, 'title' | 'face' | 'pinned' | 'harness' | 'via' | 'status' | 'folderPath'> & {
+    machine: { name: string | null }
+    archivedAt?: number | null
+  }
+  /** Its address, which Copy link copies. */
+  path: string
   allowed: Allowed
   open: boolean
   onOpen: (open: boolean) => void
-  onRename: (title: string) => void
-  onRenameAsked: () => void
-  onArchive: () => void
+  onRenameAsked?: () => void
+  onArchive?: () => void
   /** Brings an archived workspace back among the person's workspaces. */
-  onUnarchive: () => void
+  onUnarchive?: () => void
+  /** Asks whether to delete it. Given for a page that an agent made from its own app, and for no workspace. */
+  onDelete?: () => void
   onPin: () => void
   /** The page the workspace shows, by its id, which a screen is locked to. */
   faceId: string | null
   /** This display, where it is registered, and the page it is locked to. */
-  display: { id: string; lockedTo: { slug: string } | null } | null
+  display: { id: string; lockedTo: { id: string; slug: string } | null } | null
   system: string | null
   /** The conversation's id, where it is known here. */
   conversation: string | null
+  /** What the bar says beside the name, its agent app, its machine and how long ago it changed: said at the menu's head where the bar has no room for it, as on a phone. */
+  about?: readonly (string | null | undefined)[]
 }
 
-/** What is in view beside a menu already, which the menu does not repeat. */
-type InView = { goTo?: boolean; title?: boolean }
+/** What is in view in the bar already, which the menu does not repeat. */
+type InView = { title?: boolean; buttons?: boolean }
 
-/** The three dots, and the menu they open, which hangs from them or, `apart`, from where the seat draws it. */
-function MoreButton({ menu, small = false, inView, apart = false }: { menu: MenuProps; small?: boolean; inView?: InView; apart?: boolean }) {
+/** The three dots at the bar's end, and the menu that hangs from them. */
+export function MoreButton({ menu, inView }: { menu: MenuProps; inView?: InView }) {
   return (
     <span className="ws-more">
       <button
         type="button"
-        className={`ws-b${small ? ' ws-b--sm' : ''}`}
+        className="nav-action"
         title="More"
         aria-label="More"
         aria-haspopup="menu"
@@ -1230,14 +1429,15 @@ function MoreButton({ menu, small = false, inView, apart = false }: { menu: Menu
       >
         {I.more()}
       </button>
-      {!apart && <SeatMenu {...menu} inView={inView} />}
+      <SeatMenu {...menu} inView={inView} />
     </span>
   )
 }
 
-/** The menu: all workspaces, show on a screen, fullscreen, copy link, continue in a terminal, lock this screen, rename and archive. There is no Stop in it. */
+/** The menu at the bar's end: all pages, show on a screen, continue in a terminal, pin and archive, and what the bar has no room for on a phone. There is no Stop in it. */
 export function SeatMenu(m: MenuProps & { inView?: InView }) {
   const box = useRef<HTMLDivElement>(null)
+  const aboutId = useId()
   const [sub, setSub] = useState<'show' | 'terminal' | null>(null)
   const fullscreen = useFullscreen()
   const takesLock = useBackendTakes(TAKES.displayLock)
@@ -1245,65 +1445,54 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
   const takesShowOn = useBackendTakes(TAKES.showOn)
   const takesPins = useBackendTakes(TAKES.pins)
   const takesScreens = takesScreenList && takesShowOn
-  const screens = useQuery(api.displays.screens, m.open && m.allowed.send && takesScreens ? { key: displayKey() } : 'skip') as Screen[] | undefined
+  const screens = useKept(api.displays.screens, m.open && m.allowed.send && takesScreens ? { key: displayKey() } : 'skip', true) as Screen[] | undefined
   const showOn = useMutation(api.displays.showOn)
-  const lock = useAction(api.displays.lock)
-  const unlock = useMutation(api.displays.unlock)
+  const lock = useLock(m.display)
   const { onOpen, open } = m
+  const shut = useMenu(box, open, () => onOpen(false))
   useEffect(() => {
-    if (!open) return setSub(null)
-    const away = (e: PointerEvent) => {
-      if (!(e.target instanceof Element && e.target.closest('.ws-menu, .ws-more, .ws-corner-more'))) onOpen(false)
-    }
-    const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape') return
-      e.preventDefault()
-      e.stopImmediatePropagation()
-      onOpen(false)
-    }
-    document.addEventListener('pointerdown', away)
-    document.addEventListener('keydown', key, true)
-    // The keyboard goes into the menu as it opens
-    requestAnimationFrame(() => box.current?.querySelector<HTMLElement>('[role="menuitem"]')?.focus())
-    return () => {
-      document.removeEventListener('pointerdown', away)
-      document.removeEventListener('keydown', key, true)
-    }
-  }, [open, onOpen])
+    if (!open) setSub(null)
+  }, [open])
   // It opens the way the seat's look lays it, or the other way where the window has room for it
-  // only there (`menuFit`), and is laid again as what is in it changes
+  // only there (`menuFit`), and is laid again as what is in it changes, or the window its size
   // biome-ignore lint/correctness/useExhaustiveDependencies: laid again as what is in it changes
   useLayoutEffect(() => {
-    const b = box.current
-    const from = b?.offsetParent ?? b?.parentElement
-    if (!open || !b || !from) return
-    Object.assign(b.style, { top: '', bottom: '', maxHeight: '', overflowY: '', translate: '' })
-    b.removeAttribute('data-scrolls')
-    if (!b.offsetWidth) return
-    // Measured by its own size, which the way it pops in does not change
-    const r = b.getBoundingClientRect()
-    const left = (r.left + r.right - b.offsetWidth) / 2
-    const fit = menuFit({ top: r.top, left, width: b.offsetWidth, height: b.offsetHeight }, from.getBoundingClientRect(), {
-      width: window.innerWidth,
-      height: window.innerHeight,
-    })
-    if (fit.flip === 'down') Object.assign(b.style, { top: `calc(100% + ${MENU_GAP}px)`, bottom: 'auto' })
-    if (fit.flip === 'up') Object.assign(b.style, { top: 'auto', bottom: `calc(100% + ${MENU_GAP}px)` })
-    // One that scrolls holds its list of screens within it, which beside it would be cut off
-    if (fit.most !== null) {
-      Object.assign(b.style, { maxHeight: `${fit.most}px`, overflowY: 'auto' })
-      b.setAttribute('data-scrolls', '')
+    if (!open) return
+    const lay = () => {
+      const b = box.current
+      const from = b?.offsetParent ?? b?.parentElement
+      if (!b || !from) return
+      Object.assign(b.style, { top: '', bottom: '', maxHeight: '', overflowY: '', translate: '' })
+      b.removeAttribute('data-scrolls')
+      if (!b.offsetWidth) return
+      // Measured by its own size, which the way it pops in does not change
+      const r = b.getBoundingClientRect()
+      const left = (r.left + r.right - b.offsetWidth) / 2
+      const fit = menuFit({ top: r.top, left, width: b.offsetWidth, height: b.offsetHeight }, from.getBoundingClientRect(), {
+        width: window.innerWidth,
+        height: window.innerHeight,
+      })
+      if (fit.flip === 'down') Object.assign(b.style, { top: `calc(100% + ${MENU_GAP}px)`, bottom: 'auto' })
+      if (fit.flip === 'up') Object.assign(b.style, { top: 'auto', bottom: `calc(100% + ${MENU_GAP}px)` })
+      // One that scrolls holds its list of screens within it, which beside it would be cut off
+      if (fit.most !== null) {
+        Object.assign(b.style, { maxHeight: `${fit.most}px`, overflowY: 'auto' })
+        b.setAttribute('data-scrolls', '')
+      }
+      if (fit.dx) b.style.translate = `${fit.dx}px 0`
+      // The list of screens beside it grows up from its foot: where that would take it past the
+      // window's top, it hangs down from the menu's top instead, and scrolls where it is longer
+      const list = b.querySelector<HTMLElement>('.ws-sub-screens')
+      if (!list || getComputedStyle(list).position !== 'absolute') return
+      Object.assign(list.style, { top: '', bottom: '', maxHeight: '', overflowY: '' })
+      if (list.getBoundingClientRect().top >= MENU_GAP) return
+      Object.assign(list.style, { top: '0', bottom: 'auto' })
+      const at = list.getBoundingClientRect()
+      if (at.bottom > window.innerHeight - MENU_GAP) Object.assign(list.style, { maxHeight: `${window.innerHeight - MENU_GAP - at.top}px`, overflowY: 'auto' })
     }
-    if (fit.dx) b.style.translate = `${fit.dx}px 0`
-    // The list of screens beside it grows up from its foot: where that would take it past the
-    // window's top, it hangs down from the menu's top instead, and scrolls where it is longer
-    const list = b.querySelector<HTMLElement>('.ws-sub-screens')
-    if (!list || getComputedStyle(list).position !== 'absolute') return
-    Object.assign(list.style, { top: '', bottom: '', maxHeight: '', overflowY: '' })
-    if (list.getBoundingClientRect().top >= MENU_GAP) return
-    Object.assign(list.style, { top: '0', bottom: 'auto' })
-    const at = list.getBoundingClientRect()
-    if (at.bottom > window.innerHeight - MENU_GAP) Object.assign(list.style, { maxHeight: `${window.innerHeight - MENU_GAP - at.top}px`, overflowY: 'auto' })
+    lay()
+    window.addEventListener('resize', lay)
+    return () => window.removeEventListener('resize', lay)
   }, [open, sub, screens])
   if (!m.open) return null
   const others = (screens ?? []).filter((d) => d.paired && !d.here)
@@ -1314,17 +1503,15 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
       fullscreen: fullscreenAvailable(),
       lock: takesLock && m.display !== null,
       screens: m.allowed.send && takesScreens ? Math.max(others.length, screens === undefined ? 1 : 0) : 0,
-      pin: takesPins,
+      pin: takesPins || m.onDelete !== undefined,
+      page: m.onDelete !== undefined,
     },
     m.inView,
   )
   const command = resumeCommand(m.w.harness, m.w.via, m.conversation, m.w.folderPath, m.system)
   const app = appName(m.w.harness)
   const lockedHere = m.display?.lockedTo !== null && m.display?.lockedTo !== undefined && m.display.lockedTo.slug === m.w.face?.slug
-  const done = (said?: string) => {
-    m.onOpen(false)
-    if (said) say(said)
-  }
+  const done = shut
   const item = (it: MenuItem): ReactNode => {
     switch (it) {
       case 'all':
@@ -1338,14 +1525,87 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
               openSearch()
             }}
           >
-            Search pages
+            {FIND_PAGE}
           </Row>
         )
       case 'show':
         return (
-          <Row key={it} icon={I.screen()} on={sub === 'show'} more onClick={() => setSub(sub === 'show' ? null : 'show')}>
-            Show on a screen
-          </Row>
+          <div key={it}>
+            <Row icon={I.screen()} on={sub === 'show'} more onClick={() => setSub(sub === 'show' ? null : 'show')}>
+              Show on a screen
+            </Row>
+            {/* Beside the menu where there is room, and under its row on a phone and in a menu that scrolls (workspace.css) */}
+            {sub === 'show' && (
+              <div className="ws-sub-screens">
+                <span className="ws-eyebrow">Show it on</span>
+                {screens === undefined && <p className="ws-term-note">Looking for your screens…</p>}
+                {screens !== undefined && others.length === 0 && <p className="ws-term-note">You have no other screen. Add one under Displays.</p>}
+                {others.map((d) => {
+                  const wakes = awake(d, serverNow())
+                  const shows = d.shows ?? d.asked
+                  const here = shows?.slug === m.w.face?.slug
+                  // One locked to this page shows it, and is refused no asking for it
+                  const barred = d.lockedTo && d.lockedTo.slug !== m.w.face?.slug ? d.lockedTo : null
+                  return (
+                    <button
+                      key={d.id}
+                      type="button"
+                      role="menuitem"
+                      className="ws-scr"
+                      disabled={barred !== null}
+                      onClick={() => {
+                        done()
+                        if (!m.w.face) return
+                        void orWaits(showOn({ displayId: d.id as Id<'displays'>, slug: m.w.face.slug })).then(
+                          () =>
+                            say(
+                              wakes
+                                ? `“${theirs(m.w.title)}” is on ${theirs(d.name)}.`
+                                : `“${theirs(m.w.title)}” shows on ${theirs(d.name)} the next time it wakes.`,
+                            ),
+                          (err) =>
+                            say(
+                              refusal(err).code === 'conflict'
+                                ? `${theirs(d.name)} is locked to another page. Unlock it under Displays.`
+                                : refusal(err).message,
+                              'error',
+                            ),
+                        )
+                      }}
+                    >
+                      {/* A picture of what the line under the name says */}
+                      <span className="ws-scr-mini" aria-hidden="true" data-kind={d.kind ?? 'computer'} data-awake={wakes || undefined}>
+                        {shows && (
+                          <span className="ws-scr-shows" dir="auto">
+                            {shows.title}
+                          </span>
+                        )}
+                      </span>
+                      <span>
+                        <b className="ws-scr-name" dir="auto">
+                          {d.name}
+                        </b>
+                        <small>
+                          {here
+                            ? 'Showing it now'
+                            : barred
+                              ? `Locked to “${theirs(barred.title)}”. Unlock it under Displays.`
+                              : !wakes
+                                ? 'It shows the next time it wakes'
+                                : d.shows
+                                  ? `Showing “${theirs(d.shows.title)}”`
+                                  : d.asked
+                                    ? `Shows “${theirs(d.asked.title)}” when it opens It`
+                                    : 'Showing nothing'}
+                        </small>
+                      </span>
+                      {here ? null : barred ? <RowSaid>locked</RowSaid> : wakes ? null : <RowSaid>asleep</RowSaid>}
+                    </button>
+                  )
+                })}
+              </div>
+            )}
+          </div>
         )
       case 'fullscreen':
         return (
@@ -1364,7 +1624,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
         )
       case 'link':
         return (
-          <Row key={it} icon={I.link()} onClick={async () => done((await copy(`${location.origin}/w/${m.w.key}`)) ? 'Link copied' : 'Copy failed')}>
+          <Row key={it} icon={I.link()} onClick={() => void copyLink(m.path).then(done)}>
             Copy link
           </Row>
         )
@@ -1381,24 +1641,19 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                     <div className="ws-term">
                       <span>{m.system === 'win32' ? '>' : '$'}</span> {shortened(command)}
                     </div>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="ws-mi ws-mi--boxed"
-                      onClick={async () => done((await copy(command)) ? 'Command copied' : 'Copy failed')}
-                    >
+                    <button type="button" role="menuitem" className="ws-mi ws-mi--boxed" onClick={() => void copyAndSay(command, 'Command copied').then(done)}>
                       {I.copy(13)}
                       <span>Copy the command</span>
                     </button>
                     <p className="ws-term-note">
-                      Run it in a terminal on {m.w.machine.name ?? 'its machine'}. The conversation goes on there, and this workspace keeps showing what it
-                      says.
+                      Run it in a terminal on <bdi>{m.w.machine.name ?? 'its machine'}</bdi>. The conversation goes on there, and this workspace keeps showing
+                      what it says.
                     </p>
                   </>
                 ) : (
                   <p className="ws-term-note">
                     {m.w.via === 't3'
-                      ? `A T3 Code thread holds this conversation. Open the thread in T3 Code on ${m.w.machine.name ?? 'its machine'} to go on with it there.`
+                      ? `A T3 Code thread holds this conversation. Open the thread in T3 Code on ${theirs(m.w.machine.name ?? 'its machine')} to go on with it there.`
                       : `${app} has not begun its conversation yet, so there is nothing to continue. Once it has, its command is here.`}
                   </p>
                 )}
@@ -1415,15 +1670,13 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
               done()
               const display = m.display
               if (!display || !m.faceId) return
-              if (lockedHere) void unlock({ displayId: display.id as Id<'displays'> }).catch((err) => say(refusal(err).message))
-              else
-                void lock({ displayId: display.id as Id<'displays'>, artifactId: m.faceId as Id<'artifacts'> }).then(
-                  (r) => r.revoked || say(NOT_YET_REVOKED),
-                  (err) => say(refusal(err).message),
-                )
+              void orWaits(lock(display.lockedTo?.id ?? null, lockedHere ? null : m.faceId)).then(
+                (r) => r?.revoked === false && say(NOT_YET_REVOKED, 'error'),
+                (err) => say(refusal(err).message, 'error'),
+              )
             }}
           >
-            {lockedHere ? 'Unlock this screen' : 'Lock this screen to the page'}
+            {lockedHere ? 'Unlock this display' : 'Lock this display to this page'}
           </Row>
         )
       case 'rename':
@@ -1433,7 +1686,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
             icon={I.pencil()}
             onClick={() => {
               done()
-              m.onRenameAsked()
+              m.onRenameAsked?.()
             }}
           >
             Rename
@@ -1449,7 +1702,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
               m.onPin()
             }}
           >
-            {m.w.pinned ? 'Unpin' : 'Pin to the top'}
+            {m.w.pinned ? 'Unpin' : 'Pin'}
           </Row>
         )
       case 'unarchive':
@@ -1459,10 +1712,24 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
             icon={I.archive()}
             onClick={() => {
               done()
-              m.onUnarchive()
+              m.onUnarchive?.()
             }}
           >
             Bring back
+          </Row>
+        )
+      case 'delete':
+        return (
+          <Row
+            key={it}
+            icon={<IconBin />}
+            danger
+            onClick={() => {
+              done()
+              m.onDelete?.()
+            }}
+          >
+            Delete
           </Row>
         )
       case 'archive':
@@ -1472,7 +1739,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
             icon={I.archive()}
             onClick={() => {
               done()
-              m.onArchive()
+              m.onArchive?.()
             }}
           >
             Archive
@@ -1480,56 +1747,14 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
         )
     }
   }
+  // Drawn where the bar has no room for it (workspace.css)
+  const about = (m.about ?? []).filter(Boolean).join(' · ')
   return (
-    <div className="ws-menu" role="menu" aria-label="Workspace" ref={box} onKeyDown={menuKeys}>
-      {sub === 'show' && (
-        <div className="ws-sub-screens">
-          <span className="ws-eyebrow">Show it on</span>
-          {screens === undefined && <p className="ws-term-note">Looking for your screens…</p>}
-          {screens !== undefined && others.length === 0 && <p className="ws-term-note">You have no other screen. Pair one under Screens.</p>}
-          {others.map((d) => {
-            const awake = d.awakeUntil !== null && d.awakeUntil > Date.now()
-            const shows = d.shows ?? d.asked
-            const here = shows?.slug === m.w.face?.slug
-            return (
-              <button
-                key={d.id}
-                type="button"
-                role="menuitem"
-                className="ws-scr"
-                onClick={() => {
-                  done()
-                  if (!m.w.face) return
-                  void showOn({ displayId: d.id as Id<'displays'>, slug: m.w.face.slug }).then(
-                    () => say(awake ? `${m.w.title} is on ${d.name}.` : `${m.w.title} shows on ${d.name} the next time it wakes.`),
-                    (err) =>
-                      say(refusal(err).code === 'conflict' ? `${d.name} is locked to another page. Unlock it there first.` : refusal(err).message, 'error'),
-                  )
-                }}
-              >
-                <span className="ws-scr-mini" data-kind={d.kind ?? 'computer'} data-awake={awake || undefined}>
-                  {shows && <span className="ws-scr-shows">{shows.title}</span>}
-                </span>
-                <span>
-                  <b>{d.name}</b>
-                  <small>
-                    {here
-                      ? 'Showing it now'
-                      : d.lockedTo
-                        ? `Locked to ${d.lockedTo.title}; unlock it there first`
-                        : !awake
-                          ? 'Asleep; it shows the next time it wakes'
-                          : d.shows
-                            ? `Showing ${d.shows.title}`
-                            : d.asked
-                              ? `Shows ${d.asked.title} when it opens It`
-                              : 'Showing nothing'}
-                  </small>
-                </span>
-              </button>
-            )
-          })}
-        </div>
+    <div className="ws-menu" role="menu" aria-label="More" aria-describedby={about ? aboutId : undefined} ref={box}>
+      {about && (
+        <p id={aboutId} className="ws-menu-about">
+          {about}
+        </p>
       )}
       {groups.map((g, i) => (
         // biome-ignore lint/suspicious/noArrayIndexKey: at most two groups, in a fixed order
@@ -1540,17 +1765,6 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
       ))}
     </div>
   )
-}
-
-/** The arrows move among a menu's rows, round from the last to the first, and Home and End go to the first and the last, as in the site's other menus. */
-export function menuKeys(e: KeyEvent<HTMLElement>) {
-  const rows = [...e.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)')]
-  const at = rows.indexOf(document.activeElement as HTMLElement)
-  const n = rows.length
-  const to = e.key === 'ArrowDown' ? (at + 1) % n : e.key === 'ArrowUp' ? (at - 1 + n) % n : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : null
-  if (to === null || !n) return
-  e.preventDefault()
-  rows[to]?.focus()
 }
 
 /** How far a menu is laid from what it hangs from, and from the window's edges. */
@@ -1600,6 +1814,7 @@ function Row({
   keys,
   more,
   on,
+  danger,
   onClick,
   children,
 }: {
@@ -1607,11 +1822,20 @@ function Row({
   keys?: string[]
   more?: boolean
   on?: boolean
+  /** Whether what it does cannot be undone, which it says in red. */
+  danger?: boolean
   onClick: () => void
   children: ReactNode
 }) {
   return (
-    <button type="button" role="menuitem" className={`ws-mi${on ? ' is-on' : ''}`} onClick={onClick} aria-expanded={more ? Boolean(on) : undefined}>
+    <button
+      type="button"
+      role="menuitem"
+      className={`ws-mi${on ? ' is-on' : ''}`}
+      data-danger={danger ? '' : undefined}
+      onClick={onClick}
+      aria-expanded={more ? Boolean(on) : undefined}
+    >
       {icon}
       <span>{children}</span>
       <span className="ws-mi-k">

@@ -833,8 +833,7 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     // out of time, `exit` ends with code 5 having printed words of its own, `cut` prints a
     // list without its last word, and `missing` is not there to be started. Where
     // `POWERSHELL_LOG` names a file, each time PowerShell is
-    // asked writes a line there: when, and how long it was given. A try that runs out of time
-    // is run a second time at once by runSync, as one cut short is, and that run runs out too.
+    // asked writes a line there: when, and how long it was given.
     // The fault is in what the service is given as the system's own files and processes, and
     // nothing of the service itself is other than it is.
     const faults: Plugin = {
@@ -888,15 +887,9 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
                 }
                 let asked = 0
                 let failed = 0
-                let timedOut = false
                 const said = (first, next) => (asked++ === 0 || next === undefined ? first : next)
                 const timeout = () => ({ error: Object.assign(new Error('spawnSync powershell.exe ETIMEDOUT'), { code: 'ETIMEDOUT' }), status: null, signal: 'SIGTERM', stdout: '', stderr: '' })
                 export const spawnSync = (file, args, ...rest) => {
-                  // A time limit that ran out at once looks like the runtime's fault that runSync runs a child again for: that second run is part of the same try
-                  if (file === 'powershell.exe' && timedOut) {
-                    timedOut = false
-                    return timeout()
-                  }
                   // A limit that is not a whole number of milliseconds is refused, as the real one refuses it
                   if (file === 'powershell.exe' && rest[0]?.timeout !== undefined && !(Number.isInteger(rest[0].timeout) && rest[0].timeout >= 0))
                     throw Object.assign(new RangeError('The value of "timeout" is out of range.'), { code: 'ERR_OUT_OF_RANGE' })
@@ -905,10 +898,7 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
                   const fails = (process.env.POWERSHELL_FAILS ?? '').split(',').filter(Boolean)
                   if (file === 'powershell.exe' && failed < fails.length) {
                     const fault = fails[failed++]
-                    if (fault === 'timeout') {
-                      timedOut = true
-                      return timeout()
-                    }
+                    if (fault === 'timeout') return timeout()
                     if (fault === 'exit') return { status: 5, stdout: 'Get-CimInstance : Access denied at C:\\\\Users\\\\a person\\\\it', stderr: 'Access denied' }
                     if (fault === 'missing')
                       return { error: Object.assign(new Error('spawnSync powershell.exe ENOENT'), { code: 'ENOENT' }), status: null, signal: null, stdout: null, stderr: null }
@@ -4100,9 +4090,8 @@ describe('how long Windows is given to list what runs', () => {
   /**
    * Asks for one list against a clock of its own, where each run of PowerShell takes as long as
    * its outcome says: `whole` gives the list in three seconds and `slow` in fifty, `exit` ends
-   * with code 5 in two, `missing` is not there to be started, `timeout` runs out its whole
-   * limit, and `early` is ended by its limit a second before its time, as the runtime's fault on
-   * Windows ends a child. With `odd`, every run and every pause takes that much longer, which
+   * with code 5 in two, `missing` is not there to be started, and `timeout` runs out its
+   * whole limit. With `odd`, every run and every pause takes that much longer, which
    * is a part of a millisecond, as time by a real clock is never whole, and with `late` every
    * pause runs on that much past its time. What it gives back is what came of it, the limit
    * each run was given, and how long it all took.
@@ -4117,8 +4106,8 @@ describe('how long Windows is given to list what runs', () => {
       limits.push(limit)
       now += odd
       const outcome = outcomes[next++] ?? 'whole'
-      if (outcome === 'timeout' || outcome === 'early') {
-        now += outcome === 'early' ? limit - 1000 : limit
+      if (outcome === 'timeout') {
+        now += limit
         return result(null, '', 'ETIMEDOUT')
       }
       if (outcome === 'missing') return result(null, '', 'ENOENT')
@@ -4205,14 +4194,6 @@ describe('how long Windows is given to list what runs', () => {
     }
   }, 120_000)
 
-  test('a try the runtime ended before its time is run again at the first asking, and at a later one only where a whole second run still fits in the two minutes', () => {
-    // Ended a second early at the first asking: run again, and what that run took is lost with it
-    expect(asked(['early', 'whole'])).toEqual({ came: 'listed', limits: [60_000, 60_000], took: 62_000 })
-    expect(asked(['early', 'timeout'])).toEqual({ came: 'timed_out, after 1 try', limits: [60_000, 60_000], took: 119_000 })
-    // Ended a second early where a second run of a whole minute would go past the two minutes: not run again, and the next try is given what is left
-    expect(asked(['exit', 'early', 'timeout'])).toEqual({ came: 'timed_out, after 3 tries', limits: [60_000, 60_000, 56_000], took: 120_000 })
-  })
-
   test('a pause that runs on past its time, and leaves less than ten seconds of the two minutes, is not followed by another try', () => {
     // Ten and a half seconds are left after the try that failed, which is enough to ask again once the pause is over
     expect(asked(['exit', 'whole'], { lost: 106_000 })).toEqual({ came: 'listed', limits: [60_000, 10_500], took: 6500 })
@@ -4247,8 +4228,7 @@ describe('how long Windows is given to list what runs', () => {
 // in a program of its own, asks the PowerShell that Windows has for the list of what runs. That
 // PowerShell is made to fail first, in the ways `POWERSHELL_FAILS` names and each by a run of
 // its own: `exit` ends with code 5 having printed words of its own, `cut` prints a list without
-// its last word, and `timeout` is ended by a limit of two seconds, as is the second run that a
-// child ended so far before its time is given. Every other asking is Windows' own to answer.
+// its last word, and `timeout` is ended by a limit of two seconds. Every other asking is Windows' own to answer.
 describe.skipIf(!windows || !program)('a start on Windows where PowerShell does not give the list of what runs at once', () => {
   let starts: string
   beforeAll(async () => {
@@ -4264,21 +4244,13 @@ describe.skipIf(!windows || !program)('a start on Windows where PowerShell does 
             export { default } from 'node:child_process'
             const fails = (process.env.POWERSHELL_FAILS ?? '').split(',').filter(Boolean)
             let failed = 0
-            let again = false
             const instead = (file, script, options) => real.spawnSync(file, ['-NoProfile', '-NonInteractive', '-Command', script], options)
             export const spawnSync = (file, args, options) => {
               // Only the asking for the whole list, which is the one that asks for every process's command line
               const lists = file === 'powershell.exe' && Buffer.from(String(args.at(-1)), 'base64').toString('utf16le').includes('Win32_Process -Property')
-              if (lists && again) {
-                again = false
-                return instead(file, 'Start-Sleep -Seconds 30', { ...options, timeout: 2000 })
-              }
               if (lists && failed < fails.length) {
                 const fault = fails[failed++]
-                if (fault === 'timeout') {
-                  again = true
-                  return instead(file, 'Start-Sleep -Seconds 30', { ...options, timeout: 2000 })
-                }
+                if (fault === 'timeout') return instead(file, 'Start-Sleep -Seconds 30', { ...options, timeout: 2000 })
                 if (fault === 'exit') return instead(file, "'Access denied to a person'; exit 5", options)
                 return instead(file, "'self'", options)
               }

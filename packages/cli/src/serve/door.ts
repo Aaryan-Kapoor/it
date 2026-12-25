@@ -497,7 +497,8 @@ export function makeDoor(config: ServiceConfig, backend: Backend, say: (line: st
     if (!asked.startsWith('/')) {
       // Inside the standalone program Bun hands the door every target written out in full, with
       // the scheme of the connection it came on, which is plain http even where Tailscale took
-      // the request over https and handed it on: so that scheme names the same place too.
+      // the request over https and handed it on: so that scheme names the same place too. The
+      // place Bun writes there is always the request's Host, whatever place its target named.
       const full = placeOf(asked, schemeOf(a)) ?? (secured(a) ? placeOf(asked, SCHEME) : null)
       if (!full || full.name !== host.name || full.port !== host.port) return null
       asked = full.rest
@@ -724,7 +725,7 @@ export function makeDoor(config: ServiceConfig, backend: Backend, say: (line: st
     if (!named(a)) {
       noted('unknown_host')
       return new Response(
-        `It does not answer to this name. Open it as http://localhost:${config.port} on the machine it runs on, or by one of that machine's own addresses once it has been told to listen to the network.\n`,
+        `It does not answer to this name. Open It as http://localhost:${config.port} on the machine It runs on, or by one of that machine’s own addresses once the network is on.\n`,
         { status: 421, headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff' } },
       )
     }

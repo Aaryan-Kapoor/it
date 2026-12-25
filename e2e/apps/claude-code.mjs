@@ -547,7 +547,7 @@ try {
     const whileItRuns = await barSays('Claude Code is working', patience(30_000))
     check(
       'while a turn the person started runs, the bar above the page says that Claude Code is working, and offers no Stop',
-      whileItRuns === 'Claude Code is working' && (await tab.locator('.page-nav button[aria-label="Stop the agent"]').count()) === 0,
+      whileItRuns === 'Claude Code is working' && (await tab.locator('.page-nav button[aria-label="Stop Claude Code"]').count()) === 0,
       JSON.stringify({ whileItRuns }),
     )
     const ran = await untilFinished(3, patience(60_000))
@@ -680,7 +680,7 @@ try {
     // would go to that run's own add-on, and not to a run of its own. While It runs a reopened
     // conversation the bar above its page offers to stop it
     const runOver = async () => {
-      const stop = tab.locator('.page-nav button[aria-label="Stop the agent"]')
+      const stop = tab.locator('.page-nav button[aria-label="Stop Claude Code"]')
       const end = Date.now() + patience(60_000)
       while ((await stop.count()) > 0 && Date.now() < end) await sleep(250)
       return (await stop.count()) === 0

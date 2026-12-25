@@ -119,7 +119,8 @@ export default defineSchema({
     since: v.number(),
     endedAt: v.optional(v.number()),
     // Where the turn was running when the machine's connector started again knowing nothing of
-    // it: It had stopped there, and the turn is taken to have ended then (`forgetTurns`)
+    // it: It had stopped there, and the turn is taken to have ended then (`forgetTurns`). Or where
+    // the connector said itself that a run It made was cut off so, as of an app that tells no turns
     cut: v.optional(v.boolean()),
   })
     .index('by_conversation', ['machineId', 'harness', 'sessionId'])
@@ -209,12 +210,14 @@ export default defineSchema({
     usedAt: v.optional(v.number()),
     /** Set where the person said that agents may not show pages or send notifications on this display. */
     agentsOff: v.optional(v.boolean()),
+    /** When the person last changed that, so that an older press of the switch, which waited in a browser, does not undo it. */
+    agentsAt: v.optional(v.number()),
     /**
      * The page this display is locked to, and when: it keeps to that page, and no agent brings
      * another up here. Every display of one browser's pairing has the same lock.
      */
     lockedTo: v.optional(v.object({ artifactId: v.id('artifacts'), at: v.number() })),
-    /** When the page this display was locked to was deleted, which ended the lock, until the display has said so to whoever is at it. */
+    /** When the page this display was locked to was deleted, which ended the lock, until whoever is at the display has read that, or another page is asked onto it. */
     lockEnded: v.optional(v.number()),
     /** The session of the browser that registered it: forgetting the display ends that session, and that session ending signs the display out. */
     sessionId: v.id('sessions'),
@@ -330,6 +333,8 @@ export default defineSchema({
      * they choose, from a browser of their own.
      */
     wakeModes: v.optional(v.array(v.object({ harness: v.string(), mode: v.string() }))),
+    /** When each of those choices was last changed for an app: whether it is connected, whether it is reopened, and how. An older press, which waited in a browser, does not undo it. */
+    chosenAt: v.optional(v.array(v.object({ harness: v.string(), what: v.union(v.literal('app'), v.literal('wake'), v.literal('mode')), at: v.number() }))),
     /**
      * The starts its connector can make, by their routes (`startRoute`): an app's name, or a way
      * and an app's name, as `t3:codex`. A workspace is started on a machine only for a route it
@@ -362,10 +367,20 @@ export default defineSchema({
      * The last few conversations a person stopped, when, and where the stop stands in the order
      * the person's clicks and stops are written in (`sequence`): what was waiting for one by then
      * is not reopened for. A stop with no place in that order was made before stops had one, and
-     * is before every click that has one.
+     * is before every click that has one. One that waited in a browser for It says when it was
+     * pressed as well, before the moment It had it.
      */
     stops: v.optional(
-      v.array(v.object({ harness: v.string(), sessionId: v.string(), at: v.number(), run: v.optional(v.string()), sequence: v.optional(v.number()) })),
+      v.array(
+        v.object({
+          harness: v.string(),
+          sessionId: v.string(),
+          at: v.number(),
+          pressed: v.optional(v.number()),
+          run: v.optional(v.string()),
+          sequence: v.optional(v.number()),
+        }),
+      ),
     ),
     /**
      * That the stops kept here from before stops had a place in that order have been seen to:
@@ -837,7 +852,7 @@ export default defineSchema({
      */
     held: v.optional(v.object({ attachment: v.id('attachments'), prompt: v.string() })),
     createdAt: v.number(),
-    /** When something the person or its machine did last changed it, beside what its agent says (`workspaceNow`). */
+    /** When something the person or its machine did last set it going, beside what its agent says (`workspaceNow`): not its name, its pin or its being put away. */
     updatedAt: v.number(),
     archivedAt: v.optional(v.number()),
   })
@@ -1014,6 +1029,8 @@ export default defineSchema({
     title: v.optional(v.string()),
     createdAt: v.number(),
     seenAt: v.optional(v.number()),
+    /** When the person first opened the notifications with it there, where it waits for them: it is new until it is answered or put away, and is pushed to no closed display any more. */
+    openedAt: v.optional(v.number()),
     answeredAt: v.optional(v.number()),
     answer: v.optional(v.string()),
     dismissedAt: v.optional(v.number()),
@@ -1031,9 +1048,11 @@ export default defineSchema({
     .index('by_created', ['createdAt']),
 
   // One row for each display a notification sent to every display was for, so that a display's
-  // tray reads its own rows and nothing that went to other displays. What is done with the
-  // notification (seen, answered, dismissed) is kept on the notification, for every display at
-  // once. Its dismissal is copied here as well, so that the tray's index leaves out what was dismissed.
+  // tray reads its own rows and nothing that went to other displays. What the person does with the
+  // notification in a browser of their own (seen, dismissed), and its answer, are kept on the
+  // notification, for every display at once. Its dismissal is copied here as well, so that the
+  // tray's index leaves out what was dismissed. What was seen or dismissed on a paired screen is
+  // kept here alone, for that screen.
   recipients: defineTable({
     userId: v.id('users'),
     notificationId: v.id('notifications'),
@@ -1041,6 +1060,10 @@ export default defineSchema({
     /** The page it is about, so that a page's rows go with the page. */
     artifactId: v.optional(v.id('artifacts')),
     createdAt: v.number(),
+    /** When this screen's tray was opened with it, or it was put away there, where the display is a paired screen. */
+    seenAt: v.optional(v.number()),
+    /** And when it was opened with one that waits for the person, which is new there until it is answered or put away. */
+    openedAt: v.optional(v.number()),
     dismissedAt: v.optional(v.number()),
   })
     .index('by_display_time', ['displayId', 'dismissedAt', 'createdAt'])

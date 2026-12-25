@@ -26,13 +26,40 @@ const ask = async (fn: unknown, args?: unknown) => {
   asked.push(args)
   return answers[name]?.() ?? null
 }
-const client = { mutation: vi.fn(ask), query: vi.fn(ask), action: vi.fn(ask) }
+/** Whether the stand-in connection to It is there. */
+let online = true
+const hearers = new Set<() => void>()
+const connectionTo = (there: boolean) =>
+  act(async () => {
+    online = there
+    for (const fn of hearers) fn()
+  })
+const connection = {
+  connectionState: () => ({ isWebSocketConnected: online, connectionRetries: online ? 0 : 9 }),
+  subscribeToConnectionState: (fn: () => void) => {
+    hearers.add(fn)
+    return () => void hearers.delete(fn)
+  },
+}
+const client = { mutation: vi.fn(ask), query: vi.fn(ask), action: vi.fn(ask), ...connection }
 vi.mock('convex/react', () => ({
   useConvex: () => client,
   useMutation: (fn: unknown) => (args: unknown) => client.mutation(fn, args),
   useAction: (fn: unknown) => (args: unknown) => client.action(fn, args),
   useQuery: (fn: unknown) => watched[getFunctionName(fn as never)],
 }))
+// What is asked now or not at all goes by itself, and not over the connection: to the same stand-in backend, and to none where it is not there
+vi.mock('./backend', async (original) => {
+  const real = await original<typeof import('./backend')>()
+  return {
+    ...real,
+    askNow: ((from, fn, args, asker) => {
+      if (!online) return real.askNow(from, fn, args, asker)
+      asker?.gone()
+      return ask(fn, args)
+    }) as typeof real.askNow,
+  }
+})
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 /** The stand-in browser itself, for giving the site another address to have been reached by. */
@@ -53,7 +80,7 @@ const networkIs = async (said: { on: boolean; addresses: string[] } | undefined)
   // Shown again as the same thing, so that everything it remembers is kept
   await act(async () => root.render(createElement(shown.type, shown.props as object)))
 }
-const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === label)
+const button = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === label)
 const press = (label: string) => act(async () => button(label)!.click())
 /** The site's own question before a step that cannot be taken back, as it reads, title and words, where one is open. */
 const question = () => {
@@ -68,13 +95,20 @@ const answer = (yes: boolean) =>
   })
 const choose = (address: string) =>
   act(async () => {
-    const select = host.querySelector('select')!
+    const select = document.querySelector('select')!
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, address)
     select.dispatchEvent(new Event('change', { bubbles: true }))
   })
-const text = (selector: string) => host.querySelector(selector)?.textContent ?? null
+/** Presses a key where the keyboard is, and says whether the site took it for itself: an arrow left to the browser chooses what it comes to. */
+const arrow = async (key: string, more: KeyboardEventInit = {}) => {
+  const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more })
+  await act(async () => void document.activeElement!.dispatchEvent(e))
+  return e.defaultPrevented
+}
+const text = (selector: string) => document.querySelector(selector)?.textContent ?? null
 
 beforeEach(() => {
+  online = true
   calls.length = 0
   asked.length = 0
   for (const name of Object.keys(answers)) delete answers[name]
@@ -98,23 +132,40 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
   }
 
+  test('opened while It cannot be reached, it says that the code is made when It is back, and asks for one only then', async () => {
+    watched['network:get'] = { on: true, addresses: [LAN] }
+    await connectionTo(false)
+    await displays()
+    await press('Add a display')
+    expect(text('.modal-lede')).toBe('Can’t reach It. The code is made when It is back.')
+    // Closed again, it leaves nothing to be made that nobody would be shown
+    await press('Close')
+    await connectionTo(true)
+    expect(calls).toEqual([])
+    await connectionTo(false)
+    await press('Add a display')
+    await connectionTo(true)
+    expect(calls).toEqual(['sessions:inviteScreen'])
+    expect(text('.pair-code code')).toBe('abcd efgh ij01 2345 6789')
+  })
+
   test('says once the other screen has used the code that it is paired, and shows the spent code no more', async () => {
     watched['network:get'] = { on: true, addresses: [LAN] }
     await displays()
     await press('Add a display')
-    expect(text('.pair-code')).toBe('abcd efgh ij01 2345 6789')
+    expect(text('.pair-code code')).toBe('abcd efgh ij01 2345 6789')
     // The other screen pairs, and is a display of the person's from then on
     watched['displays:list'] = [
       ...(watched['displays:list'] as unknown[]),
       { id: 'display-9', name: 'Chrome on Android', named: false, lastSeenAt: Date.now(), push: false },
     ]
     await act(async () => root.render(createElement(shown.type, shown.props as object)))
-    expect(host.querySelector('.pair-code')).toBeNull()
-    expect(host.querySelector('.qr')).toBeNull()
-    expect(host.querySelector('.pairing [role="status"]')!.textContent).toBe(
-      'Chrome on Android is paired as a screen. Give it a name of its own with Rename, under Displays.',
+    expect(document.querySelector('.pair-code')).toBeNull()
+    expect(document.querySelector('.qr')).toBeNull()
+    expect(document.querySelector('.pairing [role="status"]')!.textContent).toBe(
+      'Chrome on Android is paired as a screen. Give it a name of its own with Rename, under Displays. How long it stays lit is set on the device itself.',
     )
-    expect(host.textContent).not.toContain('This code pairs one screen')
+    expect(document.body.textContent).not.toContain('This code pairs one screen')
   })
 
   test('with the most displays It keeps, the code is given with a word that the screen it pairs is refused until one is forgotten', async () => {
@@ -128,7 +179,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     }))
     await displays()
     await press('Add a display')
-    expect(host.querySelector('.pairing .error')!.textContent).toBe(
+    expect(document.querySelector('.pairing .error')!.textContent).toBe(
       'It has 25 displays, the most it keeps, so the screen this code pairs is refused until you forget one you no longer use, under Displays.',
     )
   })
@@ -138,65 +189,90 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     watched['network:get'] = { on: true, addresses: ['http://workstation:80', 'http://other:80', 'http://workstation:4700'] }
     await displays()
     await press('Add a display')
-    const options = () => [...host.querySelectorAll('option')].map((o) => o.value)
+    const options = () => [...document.querySelectorAll('option')].map((o) => o.value)
     expect(options()).toEqual(['http://workstation', 'http://other:80', 'http://workstation:4700'])
     await choose('http://other:80')
     await networkIs({ on: true, addresses: ['http://other', 'http://workstation:4700'] })
-    expect(text('.pair-address')).toBe(`http://other/pair#${CODE}`)
+    expect(text('.pair-address code')).toBe(`http://other/pair#${CODE}`)
     await networkIs({ on: true, addresses: ['http://workstation:4700'] })
-    expect(text('.pair-address')).toBe(`http://workstation/pair#${CODE}`)
+    expect(text('.pair-address code')).toBe(`http://workstation/pair#${CODE}`)
   })
 
   test('with the network on, the owner is given the machine’s address on the network to open on the other screen, a QR code of it, and the code in letters', async () => {
-    watched['network:get'] = { on: true, addresses: [LAN] }
+    watched['network:get'] = { on: true, addresses: [LAN], canTailnet: true }
     await displays()
     // Nothing is asked of the backend until the person asks for it
     expect(calls).toEqual([])
-    expect(host.querySelector('.qr')).toBeNull()
+    expect(document.querySelector('.qr')).toBeNull()
     await press('Add a display')
     expect(calls).toEqual(['sessions:inviteScreen'])
-    expect(text('.pair-address')).toBe(`${LAN}/pair#${CODE}`)
-    expect(host.querySelector('.qr path')!.getAttribute('d')).toMatch(/^(M\d+ \d+h1v1h-1z)+$/)
-    expect(text('.pair-code')).toBe('abcd efgh ij01 2345 6789')
-    expect(host.textContent).toContain(`Or open ${LAN} and type`)
-    expect(host.textContent).toContain('This code pairs one screen, once, within ten minutes.')
+    expect(text('.pair-address code')).toBe(`${LAN}/pair#${CODE}`)
+    expect(document.querySelector('.qr path')!.getAttribute('d')).toMatch(/^(M\d+ \d+h1v1h-1z)+$/)
+    expect(text('.pair-code code')).toBe('abcd efgh ij01 2345 6789')
+    expect(document.body.textContent).toContain(`Or open ${LAN} and type`)
+    expect(document.body.textContent).toContain('This code pairs one screen, once, within ten minutes.')
+    // What a screen paired so is not able to do, and how a phone that is to do it is paired
+    expect(text('.pair-only')).toBe(
+      'A screen paired with this cannot start an agent, or answer one you started from Pages. For a phone that can, run it site --no-open on the machine It runs on, and open the link it prints on the phone.',
+    )
     // Nothing of the name this browser reached the site by, which opens nothing on another screen
-    expect(host.querySelector('.pairing')!.textContent).not.toContain('localhost')
+    expect(document.querySelector('.pairing')!.textContent).not.toContain('localhost')
     // With one address there is nothing to choose
-    expect(host.querySelector('select')).toBeNull()
+    expect(document.querySelector('select')).toBeNull()
     // Over the network the machine is on, the person is told who else can open this, and that the tailnet is the way for a phone
     expect(text('.pair-phone')).toBe(
       'Anyone on this network can open It’s pairing screen, and on shared Wi-Fi, such as a venue’s, that is everyone there. Shared Wi-Fi also often keeps devices from reaching each other, and then the address does not open at all. For a phone, choose “My tailnet only”.',
     )
   })
 
+  test('where the tailnet cannot be chosen, a person adding a phone is told what it takes, and where It answers the internet too, that others there can open the pairing screen', async () => {
+    watched['network:get'] = { on: true, addresses: [LAN], canTailnet: false }
+    await displays()
+    await press('Add a display')
+    expect(text('.pair-phone')).toMatch(/For a phone, set up Tailscale on the machine It runs on and on the phone\. “My tailnet only” can then be chosen\.$/)
+    await networkIs({ on: true, addresses: [LAN], internet: true, canTailnet: true } as never)
+    expect(text('.pair-phone')).toMatch(/^Anyone who can reach the machine It runs on, over the internet too, can open It’s pairing screen\./)
+    expect(text('.pair-phone')).not.toContain('on this network')
+  })
+
+  test('the Displays page counts the other addresses there are, one or several', async () => {
+    const line = () => [...document.querySelectorAll('.panel-said')].map((p) => p.textContent).find((t) => t?.startsWith('Another device opens It at'))
+    watched['network:get'] = { on: true, tailnet: false, canTailnet: false, addresses: [LAN] }
+    await displays()
+    expect(line()).toBe(`Another device opens It at ${LAN}.`)
+    await networkIs({ on: true, tailnet: false, canTailnet: false, addresses: [LAN, WIRE] } as never)
+    expect(line()).toBe(`Another device opens It at ${LAN}, or at one more that “Add a display” lists.`)
+    await networkIs({ on: true, tailnet: false, canTailnet: false, addresses: [LAN, WIRE, SIX] } as never)
+    expect(line()).toBe(`Another device opens It at ${LAN}, or at one of 2 more that “Add a display” lists.`)
+  })
+
   test('kept to the tailnet, the pairing screen says nothing of who else is on the network, since nobody else can open it', async () => {
     watched['network:get'] = { on: true, tailnet: true, addresses: ['http://studio.tail1234.ts.net:4700'] }
     await displays()
     await press('Add a display')
-    expect(text('.pair-address')).toBe(`http://studio.tail1234.ts.net:4700/pair#${CODE}`)
-    expect(host.querySelector('.pair-phone')).toBeNull()
+    expect(text('.pair-address code')).toBe(`http://studio.tail1234.ts.net:4700/pair#${CODE}`)
+    expect(document.querySelector('.pair-phone')).toBeNull()
   })
 
   test('with the network off, it says to run `it network on` and gives no address, and the address appears by itself once the network is on', async () => {
     await displays()
     await press('Add a display')
-    expect(host.querySelector('.pair-address')).toBeNull()
-    expect(host.querySelector('.qr')).toBeNull()
-    expect(host.textContent).toContain('Only this computer can reach It. Turn the network on there:')
+    expect(document.querySelector('.pair-address')).toBeNull()
+    expect(document.querySelector('.qr')).toBeNull()
+    expect(document.body.textContent).toContain('Only the machine It runs on can reach It. Turn the network on there:')
     expect(text('.copyable-text')).toBe('it network on')
     // A second browser on the same machine can be paired with the code meanwhile
-    expect(host.textContent).toContain('A browser on this machine can use http://localhost:3000 with')
-    expect(text('.pair-code')).toBe('abcd efgh ij01 2345 6789')
+    expect(document.body.textContent).toContain('A browser on this machine can use http://localhost:3000 with')
+    expect(text('.pair-code code')).toBe('abcd efgh ij01 2345 6789')
     // `it network on` is run: the service tells the backend, and the panel changes under the person's eyes, with the same code
     await networkIs({ on: true, addresses: [LAN] })
-    expect(text('.pair-address')).toBe(`${LAN}/pair#${CODE}`)
-    expect(host.querySelector('.qr')).not.toBeNull()
-    expect(host.textContent).not.toContain('it network on')
+    expect(text('.pair-address code')).toBe(`${LAN}/pair#${CODE}`)
+    expect(document.querySelector('.qr')).not.toBeNull()
+    expect(document.body.textContent).not.toContain('it network on')
     expect(calls).toEqual(['sessions:inviteScreen'])
     // And back, when it is turned off again
     await networkIs({ on: false, addresses: [] })
-    expect(host.querySelector('.pair-address')).toBeNull()
+    expect(document.querySelector('.pair-address')).toBeNull()
     expect(text('.copyable-text')).toBe('it network on')
   })
 
@@ -204,32 +280,32 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     watched['network:get'] = { on: true, addresses: [LAN, WIRE, SIX] }
     await displays()
     await press('Add a display')
-    expect(text('.pair-address')).toBe(`${LAN}/pair#${CODE}`)
-    const first = host.querySelector('.qr path')!.getAttribute('d')
-    expect([...host.querySelectorAll('option')].map((o) => o.textContent)).toEqual([LAN, WIRE, SIX])
-    expect(host.textContent).toContain('Not reachable from there? Try another address')
+    expect(text('.pair-address code')).toBe(`${LAN}/pair#${CODE}`)
+    const first = document.querySelector('.qr path')!.getAttribute('d')
+    expect([...document.querySelectorAll('option')].map((o) => o.textContent)).toEqual([LAN, WIRE, SIX])
+    expect(document.body.textContent).toContain('Not reachable from there? Try another address')
     await choose(SIX)
-    expect(text('.pair-address')).toBe(`${SIX}/pair#${CODE}`)
-    expect(host.querySelector('.qr path')!.getAttribute('d')).not.toBe(first)
-    expect(host.textContent).toContain(`Or open ${SIX} and type`)
+    expect(text('.pair-address code')).toBe(`${SIX}/pair#${CODE}`)
+    expect(document.querySelector('.qr path')!.getAttribute('d')).not.toBe(first)
+    expect(document.body.textContent).toContain(`Or open ${SIX} and type`)
     // An address that has stopped being the machine's is not kept to: the first of those it has now is shown
     await networkIs({ on: true, addresses: [WIRE] })
-    expect(text('.pair-address')).toBe(`${WIRE}/pair#${CODE}`)
-    expect(host.querySelector('select')).toBeNull()
+    expect(text('.pair-address code')).toBe(`${WIRE}/pair#${CODE}`)
+    expect(document.querySelector('select')).toBeNull()
   })
 
   test('with the network on and the machine on no network, it says that, and until the backend has said anything it says nothing of the network', async () => {
     watched['network:get'] = undefined
     await displays()
     await press('Add a display')
-    expect(host.querySelector('.pair-address')).toBeNull()
-    expect(host.textContent).not.toContain('it network on')
-    expect(host.textContent).not.toContain('no address')
-    expect(text('.pair-code')).toBe('abcd efgh ij01 2345 6789')
+    expect(document.querySelector('.pair-address')).toBeNull()
+    expect(document.body.textContent).not.toContain('it network on')
+    expect(document.body.textContent).not.toContain('no address')
+    expect(text('.pair-code code')).toBe('abcd efgh ij01 2345 6789')
     await networkIs({ on: true, addresses: [] })
-    expect(host.textContent).toContain('The network is on, but the machine It runs on has no address on a network just now.')
-    expect(host.textContent).not.toContain('it network on')
-    expect(host.querySelector('.pair-address')).toBeNull()
+    expect(document.body.textContent).toContain('The network is on, but the machine It runs on has no address on a network just now.')
+    expect(document.body.textContent).not.toContain('it network on')
+    expect(document.querySelector('.pair-address')).toBeNull()
   })
 
   test('a code that has run out is taken down, and another can be made', async () => {
@@ -238,13 +314,13 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     answers['sessions:inviteScreen'] = () => ({ code: CODE, expiresAt: Date.now() + 20_000 })
     await displays()
     await press('Add a display')
-    expect(host.querySelector('.pair-code')).not.toBeNull()
+    expect(document.querySelector('.pair-code')).not.toBeNull()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_000)
     })
-    expect(host.querySelector('.pair-code')).toBeNull()
-    expect(host.querySelector('.pair-address')).toBeNull()
-    expect(host.textContent).toContain('That code has run out.')
+    expect(document.querySelector('.pair-code')).toBeNull()
+    expect(document.querySelector('.pair-address')).toBeNull()
+    expect(document.body.textContent).toContain('That code has run out.')
     expect(button('Add a display')).toBeDefined()
   })
 
@@ -254,7 +330,19 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     await displays()
     await press('Add a display')
     expect(text('[role="alert"]')).toBe('Too many at once. Try again in a moment.')
-    expect(host.querySelector('.pair-code')).toBeNull()
+    expect(document.querySelector('.pair-code')).toBeNull()
+  })
+
+  test('the address and the code can each be copied, as every line of “Add a machine” can', async () => {
+    watched['network:get'] = { on: true, addresses: [LAN] }
+    const written: string[] = []
+    vi.stubGlobal('navigator', { ...navigator, clipboard: { writeText: async (words: string) => void written.push(words) } })
+    await displays()
+    await press('Add a display')
+    const copies = [...document.querySelectorAll<HTMLButtonElement>('.pairing .copyable-btn')]
+    expect(copies.map((b) => b.textContent)).toEqual(['Copy: The address', 'Copy: The code'])
+    for (const b of copies) await act(async () => b.click())
+    expect(written).toEqual([`${LAN}/pair#${CODE}`, 'abcd efgh ij01 2345 6789'])
   })
 })
 
@@ -265,11 +353,11 @@ describe('adding a display, in an owner’s browser that reached the site over t
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
     await press('Add a display')
-    expect(text('.pair-address')).toBe(`${WIRE}/pair#${CODE}`)
-    expect([...host.querySelectorAll('option')].map((o) => o.textContent)).toEqual([WIRE, LAN, SIX])
+    expect(text('.pair-address code')).toBe(`${WIRE}/pair#${CODE}`)
+    expect([...document.querySelectorAll('option')].map((o) => o.textContent)).toEqual([WIRE, LAN, SIX])
     // It is given whatever the backend has or has not said yet
     await networkIs(undefined)
-    expect(text('.pair-address')).toBe(`${WIRE}/pair#${CODE}`)
+    expect(text('.pair-address code')).toBe(`${WIRE}/pair#${CODE}`)
   })
 })
 
@@ -293,12 +381,12 @@ describe('what is said of an agent app on a machine', () => {
     await show(createElement(Machines))
     expect(notes()).toEqual(['Add-on needs attention'])
     expect(host.textContent).toContain('Restart the agent app')
-    installed[0]!.runtime = { state: 'active', detail: 'The loaded add-on reports the required delivery APIs.' }
+    installed[0]!.runtime = { state: 'active', detail: 'The add-on is loaded and works with this It.' }
     await act(async () => root.render(createElement(Machines)))
     expect(notes()).toEqual(['Add-on loaded'])
     // No conversation of the app has spoken lately, as between Codex's turns: said plainly, with no
     // tone and no paragraph that would move what is under it as the line flips to and from loaded
-    const resting = 'Installed. No loaded add-on has reported its delivery APIs recently. The app may be closed or waiting for its first turn.'
+    const resting = 'Installed. The add-on has not been heard from lately. The app may be closed or waiting for its first turn.'
     installed[0]!.runtime = { state: 'inactive', detail: resting }
     await act(async () => root.render(createElement(Machines)))
     expect(notes()).toEqual(['Installed'])
@@ -319,7 +407,7 @@ describe('what is said of an agent app on a machine', () => {
     expect(host.textContent).not.toContain('waiting for the add-on to be repaired')
   })
 
-  test('an installed add-on stays unverified until loaded code reports, and is offline while its machine is not heard from', async () => {
+  test('an installed add-on stays unverified until loaded code reports, and its machine is said to be off while its machine is not heard from', async () => {
     const connected = [{ id: 'claude-code', version: '2.1.0', addon: 'connected' }]
     watched['machines:list'] = [machine(Date.now(), connected, ['claude-code'])]
     const { Machines } = await import('./machines')
@@ -331,7 +419,7 @@ describe('what is said of an agent app on a machine', () => {
     watched['machines:list'] = [machine(Date.now() - 3_600_000, connected, ['claude-code'])]
     await show(createElement(Machines))
     // Its add-on is installed, and nothing is handed to a conversation there until the machine is online
-    expect(notes()).toEqual(['Installed, offline'])
+    expect(notes()).toEqual(['Installed, machine off'])
   })
 
   test('an app turned on that the machine no longer finds keeps its row, which says so and what to do, and can be turned off', async () => {
@@ -383,15 +471,15 @@ describe('what is said of an agent app on a machine', () => {
     // Quiet for longer than three of the times it says it is alive
     watched['machines:list'] = [machine(Date.now() - 101_000, connected, ['claude-code'])]
     await show(createElement(Machines))
-    expect(said()).toEqual(['Last seen 2 min ago'])
-    expect(notes()).toEqual(['Installed, offline'])
+    expect(said()).toEqual(['Off, last seen 2 min ago'])
+    expect(notes()).toEqual(['Installed, machine off'])
     await act(async () => root.unmount())
     host.remove()
     // Heard from a moment ago, and then its connector said it was stopping
     watched['machines:list'] = [{ ...machine(Date.now() - 5000, connected, ['claude-code']), off: true }]
     await show(createElement(Machines))
-    expect(said()).toEqual(['Last seen just now'])
-    expect(notes()).toEqual(['Installed, offline'])
+    expect(said()).toEqual(['Off, last seen just now'])
+    expect(notes()).toEqual(['Installed, machine off'])
   })
 
   test('a newer It that a machine has learned is out is said under its name, with the button that has the machine put it in place, the machine It runs on first', async () => {
@@ -436,6 +524,7 @@ describe('what is said of an agent app on a machine', () => {
     expect(said()).toEqual([
       'It 0.1.1 is in place, and has not been heard from since it was started. Run it service logs on that machine to read why. Try again',
     ])
+    expect([...host.querySelectorAll('.newer code')].map((c) => c.textContent)).toEqual(['it service logs'])
     await showing([{ ...desk, latest: '0.1.1', upgrade: { at: 1, state: 'failed', why: 'The newest release of It could not be fetched (it-linux-x64).' } }])
     expect(said()).toEqual(['The update to It 0.1.1 did not finish: The newest release of It could not be fetched (it-linux-x64). Try again'])
     await showing([
@@ -455,7 +544,7 @@ describe('what is said of an agent app on a machine', () => {
       { ...laptop, latest: '0.1.1', upgrade: { at: 1, state: 'installed', version: '0.1.1' } },
     ])
     expect(said()).toEqual([
-      'It 0.1.1 is installed on the laptop. It runs once It is started again there. If you started It in a terminal with it serve, stop it and start it again. Otherwise run it setup in a terminal on that machine, which starts It again and lets the next update start it again by itself. As it starts it brings the add-ons in the agent apps there up to date. An app that is already running goes on with the add-on it loaded until it is restarted, and its line on this page then says so.',
+      'It 0.1.1 is installed on the laptop. It runs once It is started again there. If you started It in a terminal with it serve, stop it and start it again. Otherwise run it setup in a terminal on that machine, which starts It again and lets the next update start it again by itself. As it starts it brings the add-ons in the agent apps there up to date. An app that is already running goes on with the add-on it loaded until it is restarted, and its line here then says so.',
     ])
     // Where Claude Code has It's add-on there, that its conversations that were open go on with the add-on they loaded, and only
     // one whose page says it cannot hear it needs /reload-plugins: an open conversation was seen to go on getting clicks across an update
@@ -465,12 +554,12 @@ describe('what is said of an agent app on a machine', () => {
       { ...laptop, ...claude, latest: '0.1.1', upgrade: { at: 1, state: 'installed', version: '0.1.1' } },
     ])
     expect(said()[0]).toMatch(
-      /up to date\. A Claude Code chat that was already open there goes on with the add-on it loaded, which still takes clicks\. Type \/reload-plugins only in one whose page says it cannot hear it\.$/,
+      /up to date\. A Claude Code conversation that was already open there goes on with the add-on it loaded, which still takes clicks\. Type \/reload-plugins only in one whose page says it cannot hear it\.$/,
     )
     // And once the update the site asked for is over, it says that the new version runs, and the same of Claude Code, for a few hours
     await showing([{ ...desk, connectorVersion: '0.1.1', latest: '0.1.1', ...claude, upgrade: { at: Date.now(), state: 'done', version: '0.1.1' } }])
     expect(said()).toEqual([
-      'It 0.1.1 is running on the desk. A Claude Code chat that was already open there goes on with the add-on it loaded, which still takes clicks. Type /reload-plugins only in one whose page says it cannot hear it.',
+      'It 0.1.1 is running on the desk. A Claude Code conversation that was already open there goes on with the add-on it loaded, which still takes clicks. Type /reload-plugins only in one whose page says it cannot hear it.',
     ])
     await showing([{ ...desk, connectorVersion: '0.1.1', latest: '0.1.1', upgrade: { at: Date.now(), state: 'done', version: '0.1.1' } }])
     expect(said()).toEqual(['It 0.1.1 is running on the desk.'])
@@ -543,8 +632,8 @@ describe('what is said of an agent app on a machine', () => {
     const { Machines } = await import('./machines')
     await show(createElement(Machines))
     expect(switches()).toEqual([
-      ['Auto-wake Claude Code', false],
-      ['Auto-wake Codex', false],
+      ['Auto-wake Claude Code, the desk', false],
+      ['Auto-wake Codex, the desk', false],
     ])
     await act(async () => host.querySelector<HTMLInputElement>('.wake-row input')!.click())
     expect(calls).toEqual(['machines:wake'])
@@ -555,8 +644,8 @@ describe('what is said of an agent app on a machine', () => {
     watched['machines:list'] = [machine(Date.now(), found, ['claude-code', 'codex'], ['claude-code'])]
     await show(createElement(Machines))
     expect(switches()).toEqual([
-      ['Auto-wake Claude Code', true],
-      ['Auto-wake Codex', false],
+      ['Auto-wake Claude Code, the desk', true],
+      ['Auto-wake Codex, the desk', false],
     ])
     await act(async () => host.querySelector<HTMLInputElement>('.wake-row input')!.click())
     expect(asked.at(-1)).toEqual({ machineId: 'machine-1', harness: 'claude-code', on: false })
@@ -579,8 +668,8 @@ describe('what is said of an agent app on a machine', () => {
     watched['machines:list'] = [{ ...machine(Date.now(), found, ['claude-code', 'codex']), system: 'win32', reopens: true }]
     await show(createElement(Machines))
     expect(switches()).toEqual([
-      ['Auto-wake Claude Code', false],
-      ['Auto-wake Codex', false],
+      ['Auto-wake Claude Code, the desk', false],
+      ['Auto-wake Codex, the desk', false],
     ])
     expect(host.textContent).not.toContain('does not reopen closed conversations')
   })
@@ -614,6 +703,8 @@ describe('revoking a machine', () => {
     expect(question()).toBe(
       'Revoke “the desk”? Its agents can ask nothing more of It from this moment, though an upload already begun may still finish. To use it again, run it logout on it and add it again with “Add a machine”.',
     )
+    // A command is drawn as one, since "run it" reads as words
+    expect([...document.querySelectorAll('.modal-panel.asking code')].map((c) => c.textContent)).toEqual(['it logout'])
     // Not confirmed, nothing is asked of the backend
     await answer(false)
     expect(calls).toEqual([])
@@ -621,9 +712,37 @@ describe('revoking a machine', () => {
     await answer(true)
     expect(calls).toEqual(['machines:revoke'])
   })
+
+  test('hands the keyboard on as its card goes: to the next machine, or to the one before it', async () => {
+    const one = { id: 'machine-1', name: 'the desk', lastSeenAt: Date.now(), connectorVersion: '0.1.0', harnesses: [], wanted: [], wakes: [] }
+    const all = [one, { ...one, id: 'machine-2', name: 'the server' }, { ...one, id: 'machine-3', name: 'the attic' }]
+    const { Machines } = await import('./machines')
+    watched['machines:list'] = all
+    await show(createElement(Machines))
+    const on = () => document.activeElement?.getAttribute('aria-label')
+    host.querySelector<HTMLButtonElement>('[aria-label="Revoke the server"]')!.focus()
+    watched['machines:list'] = [all[0], all[2]]
+    await act(async () => root.render(createElement(Machines)))
+    expect(on()).toBe('Rename the attic')
+    watched['machines:list'] = [all[0]]
+    await act(async () => root.render(createElement(Machines)))
+    expect(on()).toBe('Rename the desk')
+  })
 })
 
 describe('adding a machine', () => {
+  test('opened while It cannot be reached, it says that the code is made when It is back, and asks for one only then', async () => {
+    watched['network:get'] = { on: true, addresses: [LAN] }
+    await connectionTo(false)
+    const { Machines } = await import('./machines')
+    await show(createElement(Machines))
+    await press('Add a machine')
+    expect(text('.modal-panel .modal-lede')).toBe('Can’t reach It. The code is made when It is back.')
+    expect(calls).toEqual([])
+    await connectionTo(true)
+    expect(calls).toEqual(['sessions:inviteMachine'])
+  })
+
   const machines = async () => {
     const { Machines } = await import('./machines')
     await show(createElement(Machines))
@@ -635,30 +754,32 @@ describe('adding a machine', () => {
     expect(calls).toEqual([])
     await press('Add a machine')
     expect(calls).toEqual(['sessions:inviteMachine'])
-    const tab = (name: string) => [...host.querySelectorAll('[role="tab"]')].find((t) => t.textContent === name) as HTMLButtonElement
-    expect([...host.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['macOS or Linux', 'Windows', 'Has It'])
+    const tab = (name: string) => [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === name) as HTMLButtonElement
+    expect([...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['macOS or Linux', 'Windows', 'Has It'])
     expect(tab('macOS or Linux').getAttribute('aria-selected')).toBe('true')
     // First the line that installs and joins: It installed by itself at a terminal is set up there, and a computer with an It of its own cannot join
-    expect(host.querySelector('.pairing .modal-lede')!.textContent).toBe('Run this on the other computer. It installs It there and joins it to this one.')
+    expect(document.querySelector('.pairing .modal-lede')!.textContent).toBe('Run this on the other computer. It installs It there and joins it to this one.')
     expect(text('.pair-command.install code')).toBe(
       `curl -fsSL https://github.com/Aaryan-Kapoor/it/releases/latest/download/install.sh | sh -s -- login --url ${LAN} --code ${CODE}`,
     )
-    expect([...host.querySelectorAll('.pair-command')]).toHaveLength(1)
-    expect(host.textContent).toContain('This code works once, on one machine, for ten minutes.')
-    expect(host.querySelector('.pairing')!.textContent).not.toContain('localhost')
+    expect([...document.querySelectorAll('.pair-command')]).toHaveLength(1)
+    expect(document.body.textContent).toContain(
+      'This code joins one machine, once, within ten minutes. That machine can pair a browser as yours, so join only computers you would trust with everything It holds.',
+    )
+    expect(document.querySelector('.pairing')!.textContent).not.toContain('localhost')
     // On Windows It is installed first, and the joining alone is what is pasted where the install asks
     await press('Windows')
     expect(tab('Windows').getAttribute('aria-selected')).toBe('true')
     expect(text('.pair-command.windows code')).toBe('irm https://github.com/Aaryan-Kapoor/it/releases/latest/download/install.ps1 | iex')
-    expect(host.querySelector('.pairing [role="tabpanel"]')!.textContent).toContain(
+    expect(document.querySelector('.pairing [role="tabpanel"]')!.textContent).toContain(
       'When it asks where your It is, choose “On another computer of mine” and paste this line.',
     )
     expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
-    expect(host.querySelector('.pair-command.install')).toBeNull()
+    expect(document.querySelector('.pair-command.install')).toBeNull()
     // And the joining alone is all that a computer needs that has the command already
     await press('Has It')
     expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
-    expect([...host.querySelectorAll('.pair-command')]).toHaveLength(1)
+    expect([...document.querySelectorAll('.pair-command')]).toHaveLength(1)
     // Another of the machine's addresses can be chosen, and one under IPv6 is written so that a shell reads it as one word, in every command
     await choose(SIX)
     expect(text('.pair-command.join code')).toBe(`it login --url "${SIX}" --code ${CODE}`)
@@ -674,10 +795,24 @@ describe('adding a machine', () => {
     expect(document.activeElement).toBe(tab('Has It'))
   })
 
+  test('It’s address over https, which `it login` refuses, is in no command: another is given, and with none the network is offered as with no address at all', async () => {
+    const SECURE = 'https://studio.tail1234.ts.net:4702'
+    watched['network:get'] = { on: true, addresses: [SECURE, LAN] }
+    await machines()
+    await press('Add a machine')
+    await press('Has It')
+    expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
+    expect(document.querySelector('.pairing')!.textContent).not.toContain('https://studio')
+    // With the network off it is the one address there is, and no machine can join at it
+    await networkIs({ on: false, addresses: [SECURE] })
+    expect(document.querySelector('.pair-command')).toBeNull()
+    expect(document.querySelector('.pairing')!.textContent).toContain('Only the machine It runs on can reach It.')
+  })
+
   test('with the network off, it says to run `it network on` first, since another computer cannot reach It, and the command appears once it is on', async () => {
     await machines()
     await press('Add a machine')
-    expect(host.querySelector('.pair-command')).toBeNull()
+    expect(document.querySelector('.pair-command')).toBeNull()
     expect(text('.pairing .copyable-text')).toBe('it network on')
     await networkIs({ on: true, addresses: [LAN] })
     expect(text('.pair-command.install code')).toBe(
@@ -692,16 +827,90 @@ describe('adding a machine', () => {
     answers['sessions:inviteMachine'] = () => ({ code: CODE, expiresAt: Date.now() + 20_000 })
     await machines()
     await press('Add a machine')
-    expect(host.querySelector('.pair-command')).not.toBeNull()
+    expect(document.querySelector('.pair-command')).not.toBeNull()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_000)
     })
-    expect(host.querySelector('.pair-command')).toBeNull()
-    expect(host.textContent).toContain('That code has run out.')
+    expect(document.querySelector('.pair-command')).toBeNull()
+    expect(document.body.textContent).toContain('That code has run out.')
     const { ConvexError } = await import('convex/values')
     answers['sessions:inviteMachine'] = () => Promise.reject(new ConvexError({ code: 'rate_limited', message: 'Too many at once. Try again in a moment.' }))
     await press('Make another')
     expect(text('[role="alert"]')).toBe('Too many at once. Try again in a moment.')
+  })
+
+  test('Try again for a code that was refused says that one is being made, and asks for one, however often it is pressed', async () => {
+    const { ConvexError } = await import('convex/values')
+    let answer!: { yes: (v: unknown) => void; no: (e: unknown) => void }
+    answers['sessions:inviteMachine'] = () => new Promise((yes, no) => (answer = { yes, no }))
+    watched['network:get'] = { on: true, addresses: [LAN] }
+    await machines()
+    await press('Add a machine')
+    const refuse = () => act(async () => answer.no(new ConvexError({ code: 'rate_limited', message: 'Too many at once. Try again in a moment.' })))
+    const lede = () => document.querySelector('.pairing .modal-lede')?.textContent ?? null
+    expect(lede()).toBe('Making a code…')
+    await refuse()
+    expect([lede(), text('[role="alert"]')]).toEqual([null, 'Too many at once. Try again in a moment.'])
+    const again = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!
+    again.focus()
+    for (let n = 0; n < 3; n++) await press('Try again')
+    expect([lede(), document.querySelector('.pairing [role="alert"]')]).toEqual(['Making a code…', null])
+    expect(calls.filter((fn) => fn === 'sessions:inviteMachine')).toHaveLength(2)
+    // Refused again, it is said again, and the keyboard is still where it is pressed
+    await refuse()
+    expect([text('[role="alert"]'), document.activeElement === again]).toEqual(['Too many at once. Try again in a moment.', true])
+    await press('Try again')
+    await act(async () => answer.yes({ code: CODE, expiresAt: Date.now() + 60_000 }))
+    expect(document.querySelector('.pair-command')).not.toBeNull()
+  })
+
+  const MACHINE = {
+    id: 'machine-1',
+    name: 'the desk',
+    lastSeenAt: Date.now(),
+    connectorVersion: '0.1.0',
+    system: 'linux',
+    harnesses: [],
+    wanted: [],
+    wakes: [],
+  }
+
+  test('says once the other computer has joined that it has, and shows the spent code no more', async () => {
+    watched['network:get'] = { on: true, addresses: [LAN] }
+    watched['machines:list'] = [MACHINE]
+    await machines()
+    await press('Add a machine')
+    expect(document.querySelector('.pair-command')).not.toBeNull()
+    watched['machines:list'] = [MACHINE, { ...MACHINE, id: 'machine-2', name: 'studio' }]
+    await act(async () => root.render(createElement(shown.type, shown.props as object)))
+    expect(document.querySelector('.pair-command')).toBeNull()
+    expect(text('.pairing [role="status"]')).toBe('studio has joined. Its agent apps are shown under Machines once It has looked for them there.')
+    expect(document.querySelector('.pairing')!.textContent).not.toContain('This code joins one machine')
+    expect(text('.pairing .modal-actions')).toBe('Done')
+  })
+
+  test('refused a code, another can be asked for from the dialog, as in “Add a display”', async () => {
+    const { ConvexError } = await import('convex/values')
+    watched['network:get'] = { on: true, addresses: [LAN] }
+    answers['sessions:inviteMachine'] = () => Promise.reject(new ConvexError({ code: 'rate_limited', message: 'Too many at once. Try again in a moment.' }))
+    await machines()
+    await press('Add a machine')
+    expect(text('.pairing [role="alert"]')).toBe('Too many at once. Try again in a moment.')
+    expect(text('.pairing .modal-actions')).toBe('Close')
+    answers['sessions:inviteMachine'] = () => ({ code: CODE, expiresAt: Date.now() + 600_000 })
+    await press('Try again')
+    expect(host.querySelector('.pairing [role="alert"]')).toBeNull()
+    expect(text('.pair-command.install code')).toContain(`--code ${CODE}`)
+  })
+
+  test('with the most machines It keeps, the code is given with a word that the machine it joins is refused until one is revoked', async () => {
+    watched['network:get'] = { on: true, addresses: [LAN] }
+    watched['machines:list'] = Array.from({ length: 25 }, (_, i) => ({ ...MACHINE, id: `machine-${i + 1}`, name: `Computer ${i + 1}` }))
+    await machines()
+    await press('Add a machine')
+    expect(text('.pairing .error')).toBe(
+      'It has 25 machines, the most it keeps, so the machine this code joins is refused until you revoke one you no longer use, under Machines.',
+    )
   })
 })
 
@@ -727,6 +936,8 @@ describe('the network as a switch', () => {
   const ways = () => [...host.querySelectorAll<HTMLInputElement>('.net-way input')]
   const said = () => text('.net-said')
   const pick = (n: number) => act(async () => ways()[n]!.click())
+  /** Whether what was chosen is still being done, and nothing more can be chosen meanwhile. */
+  const turns = () => host.querySelector('.net-ways')!.getAttribute('aria-disabled') === 'true'
   const networkStands = (more: Record<string, unknown>) => networkIs(stands(more) as never)
   async function panel() {
     const { NetworkSwitch } = await import('./network')
@@ -747,13 +958,31 @@ describe('the network as a switch', () => {
     expect(asked).toEqual([{ to: 'on' }])
     // What was chosen is shown as chosen while it is being done, and nothing more can be chosen meanwhile
     expect(ways()[1]!.checked).toBe(true)
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(true)
+    expect(turns()).toBe(true)
     expect(said()).toBe('Turning the network on…')
     // The service opened its door and said so, of this very asking: the switch is as the door is, and says no more
     await networkStands({ on: true, addresses: [LAN], answered: { to: 'on', at: Date.now() + 1000, ok: true, asked: ASKED } })
     expect(ways().map((w) => w.checked)).toEqual([false, true, false])
     expect(said()).toBeNull()
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(turns()).toBe(false)
+  })
+
+  test('the arrows move among the choices and choose none, Space or Enter chooses the one they are on, and the keyboard stays there while it is done', async () => {
+    watched['network:get'] = stands({ canTailnet: true })
+    await panel()
+    ways()[0]!.focus()
+    // On the way to the tailnet It is opened to nobody
+    for (const n of [1, 2, 0]) expect([await arrow('ArrowDown'), document.activeElement === ways()[n]]).toEqual([true, true])
+    // With Shift too, which a browser chooses with all the same
+    expect([await arrow('ArrowUp', { shiftKey: true }), document.activeElement === ways()[2]]).toEqual([true, true])
+    expect([asked, ways().map((w) => w.checked)]).toEqual([[], [true, false, false]])
+    await arrow('Enter')
+    expect(asked).toEqual([{ to: 'tailscale' }])
+    expect([turns(), document.activeElement === ways()[2], ways()[2]!.matches(':disabled')]).toEqual([true, true, false])
+    // Nothing more is asked for until that is done
+    await arrow('ArrowUp')
+    await arrow('Enter')
+    expect([asked.length, ways().map((w) => w.checked)]).toEqual([1, [false, false, true]])
   })
 
   test('says why in a sentence where the service could not do what was asked, and goes back to how the door stands', async () => {
@@ -763,7 +992,7 @@ describe('the network as a switch', () => {
     await pick(1)
     await networkStands({ canTailnet: true, answered: { to: 'on', at: Date.now() + 1000, ok: false, why: 'cannot_listen', asked: ASKED } })
     expect(ways().map((w) => w.checked)).toEqual([true, false, false])
-    expect(said()).toContain('It could not listen on that machine’s network addresses, so the network is left off.')
+    expect(said()).toContain('It could not listen on the network addresses of the machine It runs on, so the network is left off.')
   })
 
   test('an answer is this asking’s only if it names it: one for an earlier asking, or for what another tab asked, is not taken for it', async () => {
@@ -783,7 +1012,7 @@ describe('the network as a switch', () => {
     // And it is over for good: what another tab is refused afterwards is not said here as this one's
     await networkStands({ on: true, addresses: [LAN], answered: { to: 'tailscale', at: Date.now() + 2000, ok: false, why: 'no_tailnet', asked: ASKED + 7 } })
     expect(said()).toBeNull()
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(turns()).toBe(false)
   })
 
   test('an asking that another took the place of before the service came to it is over, with nothing said, and the choice is as the network stands', async () => {
@@ -794,7 +1023,29 @@ describe('the network as a switch', () => {
     await networkStands({ asked: { to: 'off', at: ASKED + 3 } })
     expect(said()).toBeNull()
     expect(ways().map((w) => w.checked)).toEqual([true, false, false])
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(turns()).toBe(false)
+  })
+
+  test('nothing is drawn anew by the clock while nothing asked is waited for', async () => {
+    vi.useFakeTimers()
+    watched['network:get'] = stands()
+    const { useNetwork } = await import('./network')
+    let drawn = 0
+    let ask!: ReturnType<typeof useNetwork>['ask']
+    function Watching() {
+      drawn++
+      ask = useNetwork().ask
+      return null
+    }
+    await show(createElement(Watching))
+    drawn = 0
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)))
+    expect(drawn).toBe(0)
+    // And each second while it is
+    await act(async () => void (await ask('on', async () => true)))
+    drawn = 0
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1000)))
+    expect(drawn).toBeGreaterThan(0)
   })
 
   test('nobody is left at a choice they cannot make: an asking that nothing is heard of gives the choice back, and says so', async () => {
@@ -807,10 +1058,10 @@ describe('the network as a switch', () => {
     // The command it names is shown as a command, and not between backticks
     expect(host.querySelector('.net-said code')!.textContent).toBe('it status')
     expect(said()).not.toContain('`')
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(true)
+    expect(turns()).toBe(true)
     await act(async () => void (await vi.advanceTimersByTimeAsync(GIVEN_UP)))
     expect(said()).toBe('It has not said what became of that. The choice shows how the network stands now.')
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(turns()).toBe(false)
     expect(ways().map((w) => w.checked)).toEqual([true, false, false])
   })
 
@@ -827,7 +1078,7 @@ describe('the network as a switch', () => {
       expect(said()).toContain('It has not taken that yet.')
       await act(async () => void (await vi.advanceTimersByTimeAsync(GIVEN_UP)))
       expect(said()).toBe('It has not said what became of that. The choice shows how the network stands now.')
-      expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+      expect(turns()).toBe(false)
     } finally {
       learnClock(Date.now())
     }
@@ -853,11 +1104,11 @@ describe('the network as a switch', () => {
     // The first asking is refused only now
     await act(async () => refuse(new ConvexError({ code: 'busy', message: 'The first asking was refused.' })))
     expect(said()).toBe('Turning the network on…')
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(true)
+    expect(turns()).toBe(true)
     // And the second is still known by its name when the service answers it
     await networkStands({ answered: { to: 'on', at: Date.now() + 1000, ok: false, why: 'cannot_listen', asked: ASKED } })
-    expect(said()).toContain('It could not listen on that machine’s network addresses, so the network is left off.')
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(said()).toContain('It could not listen on the network addresses of the machine It runs on, so the network is left off.')
+    expect(turns()).toBe(false)
   })
 
   test('an asking the backend refuses is over at once, and what the backend said is shown', async () => {
@@ -867,7 +1118,36 @@ describe('the network as a switch', () => {
     await panel()
     await pick(1)
     expect(said()).toBe('The asking was refused.')
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(turns()).toBe(false)
+  })
+
+  test('a choice made while It cannot be reached is refused at once and never made later, with a question asked before it and without one', async () => {
+    const away = 'Can’t reach It, so nothing was changed. Try again when It is back.'
+    watched['network:get'] = stands()
+    await connectionTo(false)
+    await panel()
+    await pick(1)
+    // The choice is as the network stands, and can be made again
+    expect(said()).toBe(away)
+    expect(ways().map((w) => w.checked)).toEqual([true, false, false])
+    expect(turns()).toBe(false)
+    await act(async () => root.unmount())
+    host.remove()
+    // From a browser that would lose It by it, in the question
+    browser.reconfigure({ url: `${LAN}/displays` })
+    watched['network:get'] = stands({ on: true, addresses: [LAN] })
+    await panel()
+    await pick(0)
+    await answer(true)
+    expect(question()).toContain('Turn the network off?')
+    expect(text('.modal-panel.asking [role="alert"]')).toBe(away)
+    await connectionTo(true)
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+    expect(calls).toEqual([])
+    // Pressed again in the same question, it is made, and followed as any other is
+    await act(async () => document.querySelector<HTMLButtonElement>('.modal-panel.asking .danger')!.click())
+    expect(asked).toEqual([{ to: 'off' }])
+    expect([question(), said()]).toEqual([null, 'Turning the network off…'])
   })
 
   test('the three choices say who each lets in, and the tailnet is offered as the one for a phone', async () => {
@@ -875,13 +1155,31 @@ describe('the network as a switch', () => {
     await panel()
     const shown = [...host.querySelectorAll('.net-way')].map((way) => [way.querySelector('b')!.textContent, way.querySelector('small')!.textContent])
     expect(shown).toEqual([
-      ['This computer only', 'Nothing but the machine It runs on can open It.'],
+      ['Only the machine It runs on', 'Nothing but the machine It runs on can open It.'],
       [
         'Anyone on this network',
         'Any device on the same Wi-Fi or wired network can open It and its pairing screen, over plain http. On shared Wi-Fi that is everyone there. Not the internet.',
       ],
       ['My tailnet only', 'Only your own devices that are signed in to Tailscale, wherever they are. The choice for a phone.'],
     ])
+  })
+
+  test('where It answers over https through Tailscale, turning the network off is not said to keep every other device out', async () => {
+    const HTTPS = 'https://laptop.tail1234.ts.net:4702'
+    const off = () => host.querySelector('.net-way small')!
+    for (const on of [false, true]) {
+      watched['network:get'] = stands({ on, canTailnet: true, addresses: [HTTPS, ...(on ? [LAN] : [])] })
+      await panel()
+      expect(off().textContent).toBe(
+        `Only the machine It runs on can open It, and devices on your tailnet at ${HTTPS}, until it https off is run on that machine.`,
+      )
+      expect(off().querySelector('code')!.textContent).toBe('it https off')
+      await act(async () => root.unmount())
+      host.remove()
+    }
+    watched['network:get'] = stands()
+    await panel()
+    expect(off().textContent).toBe('Nothing but the machine It runs on can open It.')
   })
 
   test('on a machine the internet reaches, "on" is still the network the machine is on, and is turned on with nothing asked first', async () => {
@@ -977,7 +1275,7 @@ describe('the network as a switch', () => {
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
     await press('Add a display')
     // Two of them are on the screen, and the browser lets one of a group of the same name be chosen: so each is a group of its own
-    const all = [...host.querySelectorAll<HTMLInputElement>('.net-way input')]
+    const all = [...document.querySelectorAll<HTMLInputElement>('.net-way input')]
     expect(all).toHaveLength(6)
     expect(all.map((w) => w.checked)).toEqual([true, false, false, true, false, false])
     expect(new Set(all.map((w) => w.name)).size).toBe(2)
@@ -1027,10 +1325,10 @@ describe('where the links agents give are', () => {
     await show(createElement(LinkChoice))
   }
 
-  test('with the network off, this computer is the one place offered, and the person is told that another comes once another device can reach It', async () => {
+  test('with the network off, the machine It runs on is the one place offered, and the person is told that another comes once another device can reach It', async () => {
     watched['network:get'] = stands()
     await panel()
-    expect(offered()).toEqual([['This computer', HERE]])
+    expect(offered()).toEqual([['The machine It runs on', HERE]])
     expect(chosen()).toEqual([true])
     expect(text('.net-said')).toBe('Another place is offered here once another device can reach It.')
   })
@@ -1039,7 +1337,7 @@ describe('where the links agents give are', () => {
     watched['network:get'] = stands({ on: true, addresses: [NAMED], tailnet: true, links: { local: HERE, tailnet: NAMED } })
     await panel()
     expect(offered()).toEqual([
-      ['This computer', HERE],
+      ['The machine It runs on', HERE],
       ['My tailnet', NAMED],
     ])
     expect(chosen()).toEqual([true, false])
@@ -1052,17 +1350,46 @@ describe('where the links agents give are', () => {
     expect(host.querySelector('.net-said')).toBeNull()
   })
 
+  test('the arrows move among the places and choose none, and Enter chooses the one they are on, where the keyboard stays', async () => {
+    watched['network:get'] = stands({ on: true, addresses: [NAMED], tailnet: true, links: { local: HERE, tailnet: NAMED } })
+    answers['network:link'] = () => new Promise(() => {})
+    await panel()
+    places()[0]!.focus()
+    expect([await arrow('ArrowDown'), document.activeElement === places()[1], asked]).toEqual([true, true, []])
+    await arrow('Enter')
+    expect([asked, document.activeElement === places()[1], places()[1]!.matches(':disabled')]).toEqual([[{ to: 'tailnet' }], true, false])
+    // Until It has answered, no other is asked for
+    await act(async () => places()[0]!.click())
+    expect(asked).toHaveLength(1)
+  })
+
+  test('chosen while It cannot be reached, it is said to wait', async () => {
+    const { connectionBy, Toasts, WAITS } = await import('./notifications')
+    const { LinkChoice } = await import('./network')
+    watched['network:get'] = stands({ on: true, addresses: [NAMED], tailnet: true, links: { local: HERE, tailnet: NAMED } })
+    answers['network:link'] = () => new Promise(() => {})
+    connectionBy(() => false)
+    try {
+      await show(createElement('div', null, createElement(LinkChoice), createElement(Toasts)))
+      await act(async () => places()[1]!.click())
+      await act(async () => new Promise((r) => setTimeout(r, 850)))
+      expect(text('.toast')).toBe(WAITS)
+    } finally {
+      connectionBy(() => true)
+    }
+  })
+
   test('on for the network the machine is on, the name on the tailnet and the address on the network are both offered, the address as this network’s whatever the machine', async () => {
     watched['network:get'] = stands({ on: true, addresses: [LAN], links: { local: HERE, tailnet: NAMED, network: LAN } })
     await panel()
     expect(offered()).toEqual([
-      ['This computer', HERE],
+      ['The machine It runs on', HERE],
       ['My tailnet', NAMED],
       ['This network', LAN],
     ])
     await networkIs(stands({ on: true, addresses: [LAN], exposed: 'has a public address (203.0.113.7)', links: { local: HERE, network: LAN } }) as never)
     expect(offered()).toEqual([
-      ['This computer', HERE],
+      ['The machine It runs on', HERE],
       ['This network', LAN],
     ])
   })
@@ -1071,7 +1398,7 @@ describe('where the links agents give are', () => {
     watched['network:get'] = stands({ link: 'tailnet' })
     await panel()
     expect(offered()).toEqual([
-      ['This computer', HERE],
+      ['The machine It runs on', HERE],
       ['My tailnet', null],
     ])
     // The choice is the one that was made, and not this computer, which would leave nothing to choose to give it up
@@ -1080,17 +1407,17 @@ describe('where the links agents give are', () => {
     const tailnet = host.querySelectorAll('.link-way')[1]!
     expect(tailnet.querySelector('.chip')!.textContent).toBe('Not reachable now')
     expect(tailnet.textContent).toContain(
-      'It cannot be reached there as the network stands, so agents give this computer’s link until it can. Choose This computer to keep the links there.',
+      'It cannot be reached there as the network stands, so until it can, links are at the machine It runs on. Choose that to keep them there.',
     )
     // Two places are shown, so nothing is said of another to come
     expect(host.querySelector('.net-said')).toBeNull()
   })
 
-  test('choosing this computer while the choice made cannot be reached asks the backend for it, and the place that cannot be reached goes', async () => {
+  test('choosing the machine It runs on while the choice made cannot be reached asks the backend for it, and the place that cannot be reached goes', async () => {
     watched['network:get'] = stands({ link: 'network' })
     await panel()
     expect(offered()).toEqual([
-      ['This computer', HERE],
+      ['The machine It runs on', HERE],
       ['This network', null],
     ])
     await act(async () => places()[0]!.click())
@@ -1098,7 +1425,7 @@ describe('where the links agents give are', () => {
     expect(asked).toEqual([{ to: 'local' }])
     // The backend took it, and says so
     await networkIs(stands() as never)
-    expect(offered()).toEqual([['This computer', HERE]])
+    expect(offered()).toEqual([['The machine It runs on', HERE]])
     expect(chosen()).toEqual([true])
     expect(text('.net-said')).toBe('Another place is offered here once another device can reach It.')
   })
@@ -1118,13 +1445,13 @@ describe('where the links agents give are', () => {
     watched['network:get'] = stands({ on: true, addresses: [NAMED], tailnet: true, links: { local: HERE, tailnet: NAMED } })
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
-    const headings = [...host.querySelectorAll('h3')].map((h) => h.textContent)
+    const headings = [...host.querySelectorAll('h2')].map((h) => h.textContent)
     expect(headings.indexOf('Links agents give')).toBe(headings.indexOf('Network') + 1)
     expect(places()).toHaveLength(2)
     // Two places at once on the page, the network's and the links', each a choice of its own
     expect(new Set([...host.querySelectorAll<HTMLInputElement>('input[type="radio"]')].map((r) => r.name)).size).toBe(2)
     await networkIs({ on: true, addresses: [NAMED], tailnet: true, canTailnet: true } as never)
-    expect([...host.querySelectorAll('h3')].map((h) => h.textContent)).not.toContain('Links agents give')
+    expect([...host.querySelectorAll('h2')].map((h) => h.textContent)).not.toContain('Links agents give')
     expect(places()).toHaveLength(0)
   })
 })
