@@ -638,19 +638,24 @@ describe('the paired browsers the person sees and ends', () => {
   test('only so many browsers are paired at once: one more ends the one seen longest ago, so that every one of them can be listed', async () => {
     const { t, machine } = await installed()
     const first = await ownerOf(t, machine)
-    await register(first, 'the-first-display-key-001')
+    await vi.advanceTimersByTimeAsync(7_000)
+    const second = await ownerOf(t, machine)
+    await register(second, 'the-second-display-key-01')
     const kept: string[] = []
-    for (let i = 1; i < 50; i++) {
+    for (let i = 2; i < 50; i++) {
       await vi.advanceTimersByTimeAsync(7_000)
       kept.push((await ownerOf(t, machine)).session)
     }
-    expect([await alive(first), (await t.run((ctx) => ctx.db.query('sessions').collect())).filter((x) => x.endedAt === undefined).length]).toEqual([true, 50])
-    await vi.advanceTimersByTimeAsync(7_000)
+    expect([await alive(second), (await t.run((ctx) => ctx.db.query('sessions').collect())).filter((x) => x.endedAt === undefined).length]).toEqual([true, 50])
+    // The browser paired first is used again, so the second is the one unused longest. When a
+    // browser was last seen is noted once an hour at the most
+    await vi.advanceTimersByTimeAsync(3_600_000)
+    expect((await tokenFor(t, first.cookie)).status).toBe(200)
     const last = await ownerOf(t, machine)
-    expect([await alive(first), await alive(last)]).toEqual([false, true])
-    expect((await sessionsOf(last)).map((x) => x.id).sort()).toEqual([...kept, last.session].sort())
+    expect([await alive(first), await alive(second), await alive(last)]).toEqual([true, false, true])
+    expect((await sessionsOf(last)).map((x) => x.id).sort()).toEqual([first.session, ...kept, last.session].sort())
     // It ended as any session ends
-    expect((await displayOf(t, 'the-first-display-key-001'))?.epoch).toBe(1)
+    expect((await displayOf(t, 'the-second-display-key-01'))?.epoch).toBe(1)
   })
 })
 
