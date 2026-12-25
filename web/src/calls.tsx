@@ -36,6 +36,7 @@ import {
   tallestOf,
 } from './calls-data'
 import { Glyph } from './glyphs'
+import { DIALOG_OR_MENU, openInSight } from './keys'
 import { api, navigate, useBackendTakes, whenLetGo } from './lib'
 import { type Look, lookOf, morph } from './morph'
 import { Quietly } from './quietly'
@@ -271,7 +272,7 @@ export function CallWindow({
       const el = document.activeElement
       const inside = box.current?.contains(el) ?? false
       if (e.key === 'Escape') {
-        if (document.querySelector('[role="dialog"], [role="menu"]') || (!inside && typingIn(el))) return
+        if (openInSight(DIALOG_OR_MENU) || (!inside && typingIn(el))) return
         e.preventDefault()
         close(true)
       } else if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {

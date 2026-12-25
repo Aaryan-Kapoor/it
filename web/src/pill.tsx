@@ -26,6 +26,7 @@ import { useChoices } from './composer-choices'
 import { stayKept } from './composer-data'
 import { AppBox, type MenuName } from './composer-menus'
 import { Glyph } from './glyphs'
+import { DIALOG_OR_MENU, openInSight } from './keys'
 import { useBackendTakes, whenLetGo } from './lib'
 import { type Look, lookOf, morph, stillPlease, takeOff } from './morph'
 import { notePillHinted, PillHint, pillHinted } from './pillhint'
@@ -336,7 +337,7 @@ export function Pill({
    */
   const typeIn = (e: KeyboardEvent<HTMLButtonElement>) => {
     if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.nativeEvent.isComposing) return
-    if (e.key.length !== 1 || !/\S/.test(e.key) || e.key === '/' || document.querySelector('[role="dialog"], [role="menu"]')) return
+    if (e.key.length !== 1 || !/\S/.test(e.key) || e.key === '/' || openInSight(DIALOG_OR_MENU)) return
     e.preventDefault()
     openPill({ typed: e.key, by: 'keyboard' })
   }

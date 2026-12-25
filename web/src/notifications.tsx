@@ -5,6 +5,7 @@ import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type FocusEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { copy, IconBell, IconX } from './brand'
 import { useStill } from './call'
+import { openInSight } from './keys'
 import { ago, api, displayKey, type Id, navigate, refusal, useNow, usePath } from './lib'
 import { useAway } from './menu'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
@@ -232,13 +233,6 @@ const OPENED = [
 ].join(', ')
 
 /**
- * Whether what the person left open is out of sight with the site's own views, which are kept as
- * they were under a page. A dialog or a menu of theirs is drawn in the body, and is put out of
- * sight with them by itself.
- */
-const underAPage = (el: Element): boolean => el.closest<HTMLElement>('.site')?.style.display === 'none' || (el as HTMLElement).style.display === 'none'
-
-/**
  * Whether something the person opened is over the screen now: looked for again as anything is
  * opened, closed or changes its shape, and as another address is gone to.
  */
@@ -247,7 +241,7 @@ function useOpened(): boolean {
   const path = usePath()
   // biome-ignore lint/correctness/useExhaustiveDependencies: what is in sight is another at another address
   useEffect(() => {
-    const look = () => setOpened([...document.querySelectorAll(OPENED)].some((el) => !underAPage(el)))
+    const look = () => setOpened(openInSight(OPENED))
     look()
     const watch = new MutationObserver(look)
     watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-shape'] })

@@ -46,6 +46,7 @@ import {
   stepFrom,
   type WorkspaceCardRow,
 } from './grid-data'
+import { DIALOG_OR_MENU, openInSight } from './keys'
 import { ago, api, displayKey, heardBy, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { Menu, type MenuAt, type MenuRow, useAway } from './menu'
 import { flightFor } from './morph'
@@ -191,7 +192,7 @@ export function PagesGrid({
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
       const at = document.activeElement
-      if (at?.closest('input, textarea, select, [contenteditable="true"]') || document.querySelector('[role="dialog"], [role="menu"]')) return
+      if (at?.closest('input, textarea, select, [contenteditable="true"]') || openInSight(DIALOG_OR_MENU)) return
       if (e.key === '/') {
         e.preventDefault()
         openPill({ by: 'keyboard' })

@@ -15,6 +15,7 @@ import { leaveFullscreen } from './fullscreen'
 import { Go } from './go'
 import { noteOpen, PagesGrid } from './grid'
 import { findable, noteSeen, type PageCardRow, pageCard, screenPages, type WorkspaceCardRow, workspaceCard } from './grid-data'
+import { openInSight } from './keys'
 import {
   api,
   backendTakes,
@@ -637,12 +638,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (!isFindKey(e)) return
-      // Not over a dialog, which keeps the keyboard to itself: Tab in the finder would go to the dialog under it
-      if (document.querySelector('[role="dialog"]')) {
-        e.preventDefault()
-        return
-      }
       e.preventDefault()
+      // Not over a dialog, which keeps the keyboard to itself: Tab in the finder would go to the dialog under it
+      if (openInSight()) return
       // Before it, so that one Escape closes the finder alone, and the keyboard is then on what had opened the menu
       closeMenus()
       setFinding(true)
