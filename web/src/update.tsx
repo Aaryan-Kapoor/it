@@ -10,6 +10,7 @@ import { version } from '../package.json'
 import { askNow, notDone, type Step } from './backend'
 import { Glyph } from './glyphs'
 import { api, heardBy, type Id, navigate, useNow } from './lib'
+import { orWaits, say } from './notifications'
 import { Quietly } from './quietly'
 import { STAR_URL } from './star'
 import { theirs } from './theirs'
@@ -178,9 +179,19 @@ export function offerOf(machines: readonly Updatable[], now: number, done = ''):
 /**
  * Has a machine update to the newest It it knows of, now or not at all: there is no way back from
  * it here, and as It starts again it stops the agents it runs there, which done later than it was
- * asked would be others than the person was told of.
+ * asked would be others than the person was told of. Pressed again before It has answered, and
+ * wherever, it is the one asking. One that is not answered soon is said to be on its way.
  */
-export const askUpdate = (convex: ConvexReactClient, machine: string) => askNow(convex, api.machines.upgrade, { machineId: machine as Id<'machines'> })
+export function askUpdate(convex: ConvexReactClient, machine: string): Promise<unknown> {
+  const going = askedFor.get(machine)
+  if (going) return going
+  const asked = orWaits(askNow(convex, api.machines.upgrade, { machineId: machine as Id<'machines'> }), { now: true })
+  askedFor.set(machine, asked)
+  const over = () => void askedFor.delete(machine)
+  asked.then(over, over)
+  return asked
+}
+const askedFor = new Map<string, Promise<unknown>>()
 /** And what is said to have been done, or not. */
 export const updating = (name: string): Step => ({ what: name, was: 'updated' })
 
@@ -213,11 +224,15 @@ function useOffer(empty = false) {
       used('upgrade_pressed')
       refused = ''
       tell()
-      const path = location.pathname
       askUpdate(convex, m.id).catch((err: unknown) => {
-        refused = notDone(err, updating(m.name))
+        const why = notDone(err, updating(m.name))
+        refused = why
         tell()
-        if (path === location.pathname && path !== '/' && path !== '/pages') toBar()
+        // Said in the bar where that is there, once it is drawn, and otherwise over whatever the person is at:
+        // taken to the bar, they lost the view they were in and what they were typing in it
+        setTimeout(() => {
+          if (!document.getElementById(SAID_ID)) say(why, 'error')
+        }, 0)
       })
     },
   }

@@ -213,7 +213,10 @@ test('closing and reopening the tray restores the pending choice without allowin
   expect(host.querySelector('.notif-panel')).toBeNull()
   await act(async () => bell().click())
   expect(host.querySelector('.notif-item [role="status"]')?.textContent).toContain('“Fine” is not confirmed yet')
-  expect(button('Roll back').disabled).toBe(true)
+  // Said to be off, and keeping the keyboard, which it is pressed again with where It refuses it
+  button('Roll back').focus()
+  await act(async () => button('Roll back').click())
+  expect([button('Roll back').ariaDisabled, document.activeElement === button('Roll back')]).toEqual(['true', true])
   expect(asked.filter((name) => name === 'notifications:answer')).toHaveLength(1)
   await act(async () => answer!.accept())
   expect(hasPending()).toBe(false)
@@ -785,6 +788,25 @@ describe('a notice over the screen', () => {
       await act(async () => done[2]!())
       expect(own()).toEqual([WAITS])
       await act(async () => done[1]!())
+      expect(own()).toEqual([])
+    } finally {
+      connectionBy(() => true)
+    }
+  })
+
+  test('what is asked for now or not at all is said to be on its way once it has not been answered for a few seconds, and never to be done later', async () => {
+    const { ASKED_NOW, connectionBy, orWaits } = await import('./notifications')
+    const own = () => [...host.querySelectorAll('.toast--own .toast-text')].map((t) => t.textContent)
+    let answered!: () => void
+    await toasts()
+    try {
+      connectionBy(() => false)
+      void orWaits(new Promise<void>((r) => (answered = r)), { now: true })
+      await later(900)
+      expect(own()).toEqual([])
+      await later(3_500)
+      expect(own()).toEqual([ASKED_NOW])
+      await act(async () => answered())
       expect(own()).toEqual([])
     } finally {
       connectionBy(() => true)

@@ -503,13 +503,22 @@ export function useCode<T extends { id: string }>(invite: () => Promise<{ code: 
   const now = useNow(5_000)
   const asking = useRef(invite)
   asking.current = invite
+  /** Whether one is being made. Each is as good as the last for as long as it lasts, so another is not asked for meanwhile, however often that is pressed. */
+  const [making, setMaking] = useState(false)
+  const going = useRef(false)
   const make = useCallback(async () => {
+    if (going.current) return
+    going.current = true
+    setMaking(true)
+    setError('')
     try {
       const r = await asking.current()
       setMade({ code: r.code, expiresAt: typeof r.expiresAt === 'number' ? r.expiresAt : serverNow() + CODE_MS })
-      setError('')
     } catch (err) {
       setError(refusal(err).message)
+    } finally {
+      going.current = false
+      setMaking(false)
     }
   }, [])
   // It is asked for only once It is there, so that a dialog closed again while it was away leaves no
@@ -517,11 +526,17 @@ export function useCode<T extends { id: string }>(invite: () => Promise<{ code: 
   const connected = useConnected()
   const unreachable = useUnreachable()
   const asked = useRef(false)
+  /** Whether it is asked for again, by the person, and not as the dialog opened. */
+  const [again, setAgain] = useState(false)
   useEffect(() => {
     if (asked.current || !connected) return
     asked.current = true
     void make()
   }, [make, connected])
+  const makeAgain = useCallback(() => {
+    setAgain(true)
+    void make()
+  }, [make])
   const letIn = before.current ? there.find((x) => !before.current!.has(x.id)) : undefined
   const ranOut = made !== null && made.expiresAt <= now
   return {
@@ -533,7 +548,9 @@ export function useCode<T extends { id: string }>(invite: () => Promise<{ code: 
     /** Whether any code was made: what closes the dialog is then Done, and before then Close. */
     any: made !== null,
     error,
-    make,
+    making,
+    again,
+    makeAgain,
     /** Whether It is there to make one now, and whether it has been away long enough to be said so. */
     connected,
     unreachable,
@@ -550,21 +567,17 @@ export function Full({ children }: { children: string }) {
 }
 
 /** What stands in a code's place while there is none to use: that it is being made, or that it has run out or was refused, with the button that asks for another. */
-export function NoCode({ of }: { of: Pick<ReturnType<typeof useCode>, 'ranOut' | 'error' | 'make' | 'connected' | 'unreachable'> }) {
-  if (of.ranOut)
-    return (
-      <>
-        <p className="modal-lede">That code has run out.{of.unreachable && ` ${NO_CODE_NOW}`}</p>
-        <button type="button" className="primary" disabled={!of.connected} onClick={() => void of.make()}>
-          Make another
-        </button>
-      </>
-    )
-  if (!of.error) return <p className="modal-lede">{of.unreachable ? CODE_WAITS : 'Making a code…'}</p>
-  // Refused, it can be asked for again from here, and the dialog is not left with nothing to do in it
+export function NoCode({ of }: { of: Pick<ReturnType<typeof useCode>, 'ranOut' | 'error' | 'making' | 'again' | 'makeAgain' | 'connected' | 'unreachable'> }) {
+  const being = <p className="modal-lede">{of.unreachable ? CODE_WAITS : 'Making a code…'}</p>
+  if (!of.ranOut && !of.error && !of.again) return being
+  // Refused, it can be asked for again from here, and the dialog is not left with nothing to do in it.
+  // The button keeps the keyboard while another is made, as it is the one to press if that is refused too
   return (
-    <button type="button" className="primary" disabled={!of.connected} onClick={() => void of.make()}>
-      Try again
-    </button>
+    <>
+      {of.making ? being : of.ranOut && <p className="modal-lede">That code has run out.{of.unreachable && ` ${NO_CODE_NOW}`}</p>}
+      <button type="button" className="primary" disabled={!of.connected} aria-disabled={of.making || undefined} onClick={() => of.making || of.makeAgain()}>
+        {of.ranOut ? 'Make another' : 'Try again'}
+      </button>
+    </>
   )
 }

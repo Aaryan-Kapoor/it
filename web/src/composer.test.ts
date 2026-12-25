@@ -1705,7 +1705,9 @@ describe('a start', () => {
         for (let i = 0; i < 40 && starts().length === 0; i++) await act(async () => new Promise<void>((r) => setImmediate(r)))
         if (there) expect(said()).toBeNull()
         await act(async () => void vi.advanceTimersByTime(4100))
-        expect(said()).toBe('Can’t reach It. The files go when It is back, and the start with them.')
+        expect(said()).toBe(
+          there ? 'It has not answered yet. The start is made once it does.' : 'Can’t reach It. The files go when It is back, and the start with them.',
+        )
       } finally {
         vi.useRealTimers()
       }
@@ -1717,6 +1719,26 @@ describe('a start', () => {
       act(() => root.unmount())
       host.remove()
     }
+  })
+
+  test('not answered for a few seconds over a connection that says it is there, it says so, and once it is answered no more', async () => {
+    const held = slow()
+    await shown()
+    await open()
+    await type('Sort the photos')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await key(area(), 'Enter')
+      await act(async () => void (await vi.advanceTimersByTimeAsync(3_000)))
+      expect(host.querySelector('.cp-said')).toBeNull()
+      await act(async () => void (await vi.advanceTimersByTimeAsync(1_500)))
+      expect(host.querySelector('.cp-said')!.textContent).toBe('It has not answered yet. The start is made once it does.')
+    } finally {
+      vi.useRealTimers()
+    }
+    await act(async () => held.make())
+    await settle()
+    expect(started).toEqual([['wabcdefghijklmnop', false]])
   })
 
   test('answered after the composer was closed and something else written, it leaves those words and the composer as they are, and what is sent next is another start', async () => {

@@ -550,6 +550,33 @@ describe('once the tour is over, or the person wanted none', () => {
     expect(said()).toBeNull()
   })
 
+  test('a tour that It has not answered for is said to wait, by the button that asked, and is asked for once however often that is pressed', async () => {
+    const { UNANSWERED } = await import('./notifications')
+    tour = { ...NOBODY, waitingUntil: NOW + 10_000, by: 'claude-code' }
+    let accept!: (said: { waiting: boolean }) => void
+    askReply = new Promise((yes) => {
+      accept = yes
+    })
+    const { TourDialog } = await import('./welcome')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(TourDialog, { onClose: () => {} })))
+    const said = () => document.querySelector('[role="dialog"] [role="alert"]')?.textContent ?? null
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await act(async () => button('Take the tour')!.click())
+      await act(async () => button('Take the tour')!.click())
+      expect(asked).toEqual(['tour:ask'])
+      await act(async () => void (await vi.advanceTimersByTimeAsync(4_500)))
+      expect(said()).toBe(UNANSWERED)
+    } finally {
+      vi.useRealTimers()
+    }
+    await act(async () => accept({ waiting: true }))
+    expect(said()).toBeNull()
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain('Claude Code is starting the tour')
+  })
+
   test('an agent that waits to give the tour again brings its screen back', async () => {
     tour = { ...NOBODY, doneAt: NOW - 1000, waitingUntil: NOW + 10_000, by: 'claude-code' }
     await shown()

@@ -100,6 +100,26 @@ test('a machine’s name opens chosen, so that what is typed takes its place', a
   expect([document.activeElement === field, field.selectionStart, field.selectionEnd]).toEqual([true, 0, 'the laptop'.length])
 })
 
+test('a new name It refuses is said to be, beside its field, and not once the field is given up', async () => {
+  const said = () => host.querySelector('.row-error')?.textContent ?? null
+  const save = () => act(async () => host.querySelector<HTMLInputElement>('input[aria-label="Machine name"]')!.form!.requestSubmit())
+  await shown()
+  refuses = 'It could not do that.'
+  await act(async () => buttons(host, 'Rename')[0]!.click())
+  await save()
+  expect(said()).toBe('It could not do that.')
+  // Refused only after Cancel
+  waiting = []
+  await save()
+  await act(async () => buttons(host, 'Cancel')[0]!.click())
+  await act(async () => {
+    for (const go of waiting!) go()
+  })
+  expect(said()).toBeNull()
+  await act(async () => buttons(host, 'Rename')[0]!.click())
+  expect(said()).toBeNull()
+})
+
 describe('an agent app that has It’s add-on turned off', () => {
   test('is said to be turned off in that app, and not to be connecting', async () => {
     await shown()

@@ -11,7 +11,7 @@ import { useAway } from './menu'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
 import { unusedFor } from './presence'
-import { answerPush, NOT_SECURE, notSecure, OVERTAKEN, pushDeclined, pushRefused, pushSupport, turnOnPush } from './push'
+import { answerPush, NOT_SECURE, notSecure, OVERTAKEN, pushAsksFirst, pushDeclined, pushRefused, pushSupport, turnOnPush } from './push'
 import { Quietly } from './quietly'
 import { useSession } from './session'
 import { useVisible } from './stills'
@@ -104,6 +104,8 @@ export const sayWithWords = (text: string, typed: string): void =>
 export const WAITS = 'Can’t reach It. This waits, and is done when It is back. Keep this tab open.'
 /** And one that It has not answered over a connection that says it is there, which may carry nothing. */
 export const UNANSWERED = 'It has not answered yet. This waits, and is done once it does. Keep this tab open.'
+/** And one asked for now or not at all (`askNow`), which waits for nothing: that it is still being asked, and that it is not done later. */
+export const ASKED_NOW = 'It has not answered yet. This is not kept for later, and what comes of it is said here.'
 /** How long something asked of It may go unanswered with no connection before it is said to wait: a connection that drops for a moment comes back sooner. */
 const WAITS_AFTER_MS = 800
 let connected = (): boolean => true
@@ -115,6 +117,7 @@ export const connectionBy = (is: () => boolean): void => {
 export interface Waiting {
   tell?: (words: string) => void
   asksPerson?: boolean
+  now?: boolean
 }
 /** What was asked of It and is not answered yet. Once none is left, nothing waits, and what says that something does goes. */
 const unanswered = new Set<Promise<unknown>>()
@@ -124,23 +127,23 @@ const unanswered = new Set<Promise<unknown>>()
  * not answered within a few seconds is said to wait whatever the connection says of itself, as a
  * click on a page is. Said over the screen, or by `tell`, where what was pressed has a place of its
  * own to say it in. `asksPerson` is for what the browser asks the person about first, which waits
- * for their answer and not for It's. Passes on what was asked.
+ * for their answer and not for It's, and `now` for what is asked with `askNow`. Passes on what was asked.
  */
-export function orWaits<T>(asked: Promise<T>, { tell = (words) => say(words, 'error'), asksPerson = false }: Waiting = {}): Promise<T> {
+export function orWaits<T>(asked: Promise<T>, { tell = (words) => say(words, 'error'), asksPerson = false, now = false }: Waiting = {}): Promise<T> {
   let done = false
   if (!asksPerson) unanswered.add(asked)
   const over = () => {
     done = true
     unanswered.delete(asked)
-    if (!unanswered.size) for (const s of said) if (s.text === WAITS || s.text === UNANSWERED) unsay(s.id)
+    if (!unanswered.size) for (const s of said) if ([WAITS, UNANSWERED, ASKED_NOW].includes(s.text)) unsay(s.id)
   }
   asked.then(over, over)
   setTimeout(() => {
     if (done) return
-    if (!connected()) return tell(WAITS)
+    if (!connected() && !now) return tell(WAITS)
     if (asksPerson) return
     setTimeout(() => {
-      if (!done) tell(connected() ? UNANSWERED : WAITS)
+      if (!done) tell(now ? ASKED_NOW : connected() ? UNANSWERED : WAITS)
     }, ON_ITS_WAY_MS - WAITS_AFTER_MS)
   }, WAITS_AFTER_MS)
   return asked
@@ -175,9 +178,12 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
               // Once answered, only the answer given stands out
               className={`toast-btn${i === 0 && n.answer === null ? ' toast-btn--first' : ''}${n.answer === b.action ? ' toast-btn--chosen' : ''}`}
               aria-pressed={n.answer === b.action}
-              disabled={n.answer !== null || sending !== null}
+              disabled={n.answer !== null}
+              // Not disabled while it is on its way, which would take the keyboard from it: refused, it is pressed again
+              aria-disabled={sending !== null || undefined}
               onClick={(e) => {
                 e.stopPropagation()
+                if (sending !== null) return
                 setError('')
                 setSending(b.action)
                 answerNotification(convex, n.id, b.action).then(
@@ -581,6 +587,8 @@ function TrayItem({ n, place, now, onOpen, onDismiss }: { n: Note; place: string
 export function AskForPush({ on, className = 'chip-pair' }: { on: boolean; className?: string }) {
   const convex = useConvex()
   const [refused, setRefused] = useState('')
+  /** Whether they are being turned on, which the button says from the press on. */
+  const [turningOn, setTurningOn] = useState(false)
   const support = pushSupport()
   // What was said is read anew each time, since it may have been said at a switch meanwhile
   const [, answered] = useState(0)
@@ -596,14 +604,17 @@ export function AskForPush({ on, className = 'chip-pair' }: { on: boolean; class
         type="button"
         className="chip ask"
         title={support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : 'Get a notification here when the site is closed'}
+        aria-disabled={turningOn || undefined}
         onClick={async () => {
-          const result = await orWaits(turnOnPush(convex), { asksPerson: true })
+          if (turningOn) return
+          setTurningOn(true)
+          const result = await orWaits(turnOnPush(convex), { asksPerson: pushAsksFirst() }).finally(() => setTurningOn(false))
           if (result === 'on') answer(true)
           // Pressed again meanwhile, or turned off in another place: that press says what became of it
           else if (result !== OVERTAKEN) setRefused(pushRefused(result))
         }}
       >
-        Turn on notifications
+        {turningOn ? 'Turning on…' : 'Turn on notifications'}
       </button>
       <button type="button" className="chip x" aria-label="No thanks, do not ask again" title="Do not ask again" onClick={() => answer(false)}>
         ×
