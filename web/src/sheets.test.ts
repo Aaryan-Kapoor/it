@@ -41,6 +41,7 @@ const UNSTYLED = new Set([
   'page-nav-meta-part',
   'page-request-refused',
   'page-title',
+  'starts',
   'toasts',
   'tray',
   'tray-head',

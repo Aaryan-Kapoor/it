@@ -1236,9 +1236,6 @@
 
 /* ---------- Settings: what new pages start with ---------- */
 
-.starts {
-  margin: 0 0 6px;
-}
 .starts-row {
   display: flex;
   align-items: center;
