@@ -21,8 +21,10 @@ interface Note {
   id: string
   text: string
   slug: string | null
-  /** The workspace it is opened in, which shows what it speaks of. An older backend says nothing of one. */
+  /** The workspace it is opened in, which shows what it speaks of, and may have no page yet. An older backend says nothing of one. */
   workspace?: string | null
+  /** What it is from, by the name its card has. None for one about no page, and an older backend says nothing of it. */
+  name?: string | null
   /** Where the call it told of is shown: under the bar of that page, and in the seat of that workspace. None for one that told of no call, and an older backend says nothing of it. */
   call?: { slug: string | null; workspace: string | null } | null
   sticky: boolean
@@ -40,12 +42,12 @@ const openNote = (n: Note) => navigate(n.workspace ? `/w/${n.workspace}` : `/p/$
 const shownAt = ({ call }: Note, path: string): boolean =>
   call != null && ((call.slug !== null && path === `/p/${call.slug}`) || (call.workspace !== null && path === `/w/${call.workspace}`))
 /**
- * Whether a notification leads anywhere on this display: to its page, and nowhere else on a display
- * locked to another page, which keeps to that page and is offered no way to one it cannot open.
+ * Whether a notification leads anywhere on this display: to its workspace or its page, and nowhere
+ * but that page on a display locked to one, which keeps to it and is offered no way to what it cannot open.
  */
 function useLeads(): (n: Note) => boolean {
   const lockedTo = (useQuery(api.displays.mine, { key: displayKey() }) as { lockedTo?: { slug: string } | null } | null | undefined)?.lockedTo?.slug
-  return (n) => n.slug !== null && (lockedTo === undefined || (n.slug === lockedTo && !n.workspace))
+  return (n) => (lockedTo === undefined ? n.slug !== null || Boolean(n.workspace) : n.slug === lockedTo && !n.workspace)
 }
 
 // ---------- the site's own words ----------
@@ -161,6 +163,8 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
   return (
     <>
       <p className={`note-text ${kind}-text`}>{n.text}</p>
+      {/* Two agents may ask the same thing: over the screen what it is from is under its words, and in the tray beside when it came */}
+      {kind === 'toast' && n.name && <p className="note-from">{n.name}</p>}
       {n.buttons.length > 0 && (
         <div className="note-buttons toast-actions">
           {n.buttons.map((b, i) => (
@@ -528,7 +532,10 @@ function TrayItem({ n, place, now, onOpen, onDismiss }: { n: Note; place: string
       <Settling on={settling} />
       <Body n={n} kind="notif-item" />
       <div className="note-foot">
-        <span className="notif-item-meta">{ago(n.at, now)}</span>
+        <span className="notif-item-meta" title={n.name ?? undefined}>
+          {n.name && <span className="note-name">{n.name}</span>}
+          <span>{`${n.name ? '\u00a0· ' : ''}${ago(n.at, now)}`}</span>
+        </span>
         {leads && (
           <button type="button" className="link notif-open" onClick={onOpen}>
             Open page<span className="sr-only">{`: ${short(n.text)}`}</span>

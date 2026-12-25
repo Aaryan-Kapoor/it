@@ -920,6 +920,37 @@ describe('what a call tells the person', () => {
     vi.clearAllTimers()
   })
 
+  test('a workspace’s own call leads to the workspace before it has a page and once it has, and each notification says what it is from, by the name its card has', async () => {
+    const f = await fixture()
+    const said = async () =>
+      Object.fromEntries(
+        await Promise.all(
+          (await f.owner.query(api.notifications.list, { key: DISPLAY })).map(async (n) => {
+            const push = await f.t.query(internal.push._targets, { notificationId: n.id as Id<'notifications'>, now: Date.now() })
+            return [n.text, [n.slug, n.workspace, n.name, push?.url, push?.title]]
+          }),
+        ),
+      )
+    // Its agent asks before it has made a page
+    await f.laptop.action(api.attention.call, { key: f.key, sentence: 'Which week suits you?' })
+    await f.laptop.mutation(api.notifications.send, { text: 'The bills are in', slug: 'bills' })
+    await f.laptop.mutation(api.notifications.send, { text: 'Something about no page' })
+    const asked = [null, f.key, 'Tidy my downloads', `/w/${f.key}`, 'Tidy my downloads']
+    expect(await said()).toEqual({
+      'Which week suits you?': asked,
+      'The bills are in': ['bills', null, 'Bills', '/p/bills', 'Bills'],
+      'Something about no page': [null, null, null, '/', 'It'],
+    })
+    // The page is made afterwards, and the person renames the workspace: the question is still there, by the name the workspace has now
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { face: f.ids.plan })
+    })
+    await f.owner.mutation(api.workspaces.rename, { key: f.key, title: 'My downloads' })
+    expect(await said()).toMatchObject({ 'Which week suits you?': [null, f.key, 'My downloads', `/w/${f.key}`, 'My downloads'] })
+    vi.clearAllTimers()
+  })
+
   test('a workspace’s own call is said with the page the workspace shows, by its sentence, where the page is opened as itself, and nowhere is more of it given', async () => {
     const f = await fixture()
     const { call } = await f.framed({ key: f.key }, 'Which week suits you?')
@@ -979,7 +1010,6 @@ describe('what a call tells the person', () => {
   test('a notification says where the call it told of is shown, so that the site does not tell it twice there', async () => {
     const f = await fixture()
     const where = async () => Object.fromEntries((await f.owner.query(api.notifications.list, { key: DISPLAY })).map((n) => [n.text, n.call]))
-    // Before the workspace has a page, its notification leads nowhere, and the workspace shows its call all the same
     await f.laptop.action(api.attention.call, { key: f.key, sentence: 'Which week suits you?' })
     await f.laptop.action(api.attention.call, { slug: 'plan', sentence: 'Is the plan right?' })
     await f.laptop.mutation(api.notifications.send, { text: 'The plan is ready', slug: 'plan' })

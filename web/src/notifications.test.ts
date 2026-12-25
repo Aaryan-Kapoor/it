@@ -255,6 +255,38 @@ test('one about a page that a workspace shows is opened in the workspace, from t
   history.replaceState(null, '', '/')
 })
 
+test('one whose workspace has no page yet leads to the workspace, from the tray and from its toast, and each says what it is from by its name', async () => {
+  const { Toasts } = await import('./notifications')
+  const base = { slug: null, sticky: false, buttons: [], seen: false, answer: null }
+  const asks = { ...base, id: 'n-asks', text: 'Which week suits you?', at: Date.now(), workspace: 'wboardaaaaaaaaaaaaa', name: 'Trip to Lisbon' }
+  history.replaceState(null, '', '/settings')
+  // Two agents ask the same thing, and one that tells of no page or an older backend names nothing
+  notes = [asks, { ...asks, id: 'n-other', workspace: 'wbooksaaaaaaaaaaaaa', name: 'Book club' }, { ...base, id: 'n-plain', text: 'Done for today', at: Date.now() }]
+  await drawn()
+  await act(async () => bell().click())
+  const rows = () => [...host.querySelectorAll('.notif-item')]
+  expect(rows().map((r) => r.querySelector('.notif-item-meta')!.textContent)).toEqual(['Trip to Lisbon\u00a0· just now', 'Book club\u00a0· just now', 'just now'])
+  expect(rows().map((r) => r.querySelector('.notif-open') !== null)).toEqual([true, true, false])
+  await act(async () => rows()[1]!.querySelector<HTMLButtonElement>('.notif-open')!.click())
+  expect(location.pathname).toBe('/w/wbooksaaaaaaaaaaaaa')
+  // Over the screen the name is under its words, and a press anywhere on it opens the workspace
+  history.replaceState(null, '', '/settings')
+  notes = []
+  await act(async () => root.render(createElement(Toasts)))
+  notes = [asks]
+  await act(async () => root.render(createElement(Toasts)))
+  const toast = host.querySelector<HTMLElement>('.toast')!
+  expect([toast.dataset.link, toast.querySelector('.note-from')!.textContent]).toEqual(['true', 'Trip to Lisbon'])
+  await act(async () => toast.click())
+  expect(location.pathname).toBe('/w/wboardaaaaaaaaaaaaa')
+  // A display locked to a page keeps to it
+  mine = { lockedTo: { slug: 'gym' } }
+  await drawn()
+  await act(async () => bell().click())
+  expect(host.querySelector('.notif-open')).toBeNull()
+  mine = undefined
+})
+
 test('what is shown over the screen is put away at once, as Escape over a page does, which then has nothing more to put away', async () => {
   const { Toasts, putAwayToasts, say } = await import('./notifications')
   notes = []

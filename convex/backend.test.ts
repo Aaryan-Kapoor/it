@@ -6541,9 +6541,9 @@ describe('notifications', () => {
     expect(await t.action(internal.push.deliver, { notificationId: general.id })).toBe(1)
     const [first, second] = sender.asked
     expect(first).toMatchObject({ subscription: { endpoint: PUSH('alive'), p256dh: 'the-p256dh', auth: 'the-auth' }, ttl: 3600 })
-    // What the display is sent is a line of text and where to go, as a path: it opens that at whatever address it reaches the site by
-    expect(JSON.parse(first!.payload)).toEqual({ title: 'It', body: 'x'.repeat(180), url: '/p/plan', id: about.id })
-    expect(JSON.parse(second!.payload)).toMatchObject({ body: 'about no page in particular', url: '/' })
+    // What the display is sent is what it is from, a line of text and where to go, as a path: it opens that at whatever address it reaches the site by
+    expect(JSON.parse(first!.payload)).toEqual({ title: 'Title of plan', body: 'x'.repeat(180), url: '/p/plan', id: about.id })
+    expect(JSON.parse(second!.payload)).toMatchObject({ title: 'It', body: 'about no page in particular', url: '/' })
     const jwks = createLocalJWKSet(await (await t.fetch('/.well-known/jwks.json')).json())
     const { payload } = await jwtVerify(first!.token, jwks, { issuer: SITE, audience: 'it-push' })
     const digest = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(first!.body))).toString('hex')
