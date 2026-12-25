@@ -490,6 +490,7 @@ A double tap, or a second press a moment after the first, fell on what the first
 | A finger that rests on a card near the foot of a phone | As it lifted, it could choose the row of the menu that had come up under it, such as Pin or Copy link | The menu opens and waits |
 | A card's menu as a phone is turned or a window gets narrower or wider | It stayed where it was, partly or wholly out of the window | It closes, as on a scroll. Where only the height changes it is moved into the window |
 | More in the bar of a page, as a phone is turned | It ran out of the window, with Delete cut off and nothing to scroll | It is laid inside the window again, and scrolls where it is longer |
+| Two quick presses, where the computer stands still for a moment just as a question comes up | The second was heard late, and answered the question before anyone had seen it | That time is not counted, and the second does nothing |
 
 ## Hundreds of pages
 
@@ -647,6 +648,7 @@ In a narrow or a low window (a phone, a phone on its side, a browser zoomed in f
 | The window of calls on a phone, with several calls | 30 of the 141 pixels of "Groceries for the week" at 320 | 67 pixels: the place in the queue is "1/3", and Put away is a cross, as it is on a call over a page |
 | The filters over the pages | "Pinned" faded out at its end with nothing after it | The fade is only where there is more to scroll to |
 | The words on a card without a picture | The oldest row could be cut through its letters | It fades out |
+| A question for the camera or the microphone in the bar on an iPhone, whose letters are wider, with something live already | Went onto a second row and moved the page down, and on the narrowest phones "Keep" ran off the edge | One row, and whole |
 
 ## One look for one meaning
 
