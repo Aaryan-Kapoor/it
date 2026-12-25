@@ -204,6 +204,27 @@ describe('the site’s stylesheets', () => {
     expect(back).toContain('color: var(--fg);')
   })
 
+  test('every menu is one: its box, its rows, how it comes and the row that has the keys are said once, for all of them', () => {
+    const rules = sheets.flatMap((s) =>
+      [...s.text.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({ file: s.file, of: m[1]!.split(',').map((one) => one.trim()), rule: m[2]! })),
+    )
+    const boxes = ['.menu-list', '.menu-pop', '.ws-menu', '.ws-sub-screens', '.pop']
+    const rows = ['.menu-list button', '.menu-pop button', '.ws-mi', '.ws-scr', '.pop-row']
+    const once = (all: string[], own: RegExp) => {
+      const told = rules.filter((r) => all.some((one) => r.of.includes(one)) && own.test(r.rule))
+      expect(told.map((r) => [r.file, r.of])).toEqual([['styles.css', all]])
+      return told[0]!.rule
+    }
+    const box = once(boxes, /(?:^|\s)(?:padding|border|border-radius|background|box-shadow|animation):/)
+    expect(box).toMatch(/border: 1px solid var\(--line-strong\);\s*border-radius: var\(--card-radius\);/)
+    expect(box).toContain('animation: pop-in')
+    expect(once(rows, /(?:^|\s)(?:height|min-height|border-radius|font-size):/)).toMatch(/min-height: var\(--ctl-h\);/)
+    expect(sheets.flatMap((s) => [...s.text.matchAll(/@keyframes pop-in /g)])).toHaveLength(1)
+    for (const row of rows) {
+      expect(rules.some((r) => r.of.includes(`${row}:focus-visible`) && r.rule.includes('box-shadow: inset 0 0 0 1px var(--seg-on-line)'))).toBe(true)
+    }
+  })
+
   test('paper has the colours of the light scheme, whatever scheme the screen has', () => {
     expect(sheets.find((s) => s.file === 'styles.css')!.text).toMatch(/@media \(prefers-color-scheme: light\), print \{\s*:root \{\s*color-scheme: light;/)
   })

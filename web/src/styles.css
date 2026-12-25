@@ -445,6 +445,54 @@ body.is-grabbing-scrollbar {
   text-decoration: none;
 }
 
+/* ══ A menu, whatever opened it ══ */
+
+/* The bar's, a card's, a page's and a workspace's, and the composer's are one: the same box round the
+   same rows, which are as high as every other control. What a row holds, and where the menu hangs, is
+   each one's own */
+.menu-list,
+.menu-pop,
+.ws-menu,
+.ws-sub-screens,
+.pop {
+  padding: 5px;
+  background: var(--surface-2);
+  /* An edge that can be seen on black, where a shadow cannot */
+  border: 1px solid var(--line-strong);
+  border-radius: var(--card-radius);
+  box-shadow: var(--shadow-pop);
+  color: var(--fg);
+  animation: pop-in 0.16s var(--ease-out) both;
+}
+.menu-list button,
+.menu-pop button,
+.ws-mi,
+.ws-scr,
+.pop-row {
+  min-height: var(--ctl-h);
+  padding-inline: 10px;
+  border: 0;
+  border-radius: var(--r-sm);
+  background: none;
+  font-size: var(--t-base);
+  text-align: left;
+  cursor: pointer;
+}
+/* The row under the pointer, and the one that has the keys, which has an edge as well (below) */
+.menu-list button:hover,
+.menu-list button:focus-visible,
+.menu-pop button:hover,
+.menu-pop button:focus-visible,
+.ws-mi:hover:not(:disabled),
+.ws-mi:focus-visible,
+.ws-scr:hover:not(:disabled),
+.ws-scr:focus-visible,
+.pop-row:hover:not([aria-disabled="true"]),
+.pop-row:focus-visible {
+  outline: 0;
+  background: var(--panel-2);
+}
+
 /* ══ The menu behind the three dots ══ */
 
 .menu {
@@ -458,34 +506,15 @@ body.is-grabbing-scrollbar {
   right: 0;
   z-index: 1001;
   min-width: 180px;
-  padding: 5px;
   display: flex;
   flex-direction: column;
-  gap: 1px;
-  background: var(--surface-2);
-  /* An edge that can be seen on black, where a shadow cannot */
-  border: 1px solid var(--line-strong);
-  border-radius: 12px;
-  box-shadow:
-    inset 0 1px 0 var(--highlight),
-    var(--shadow-lift);
-  animation: pop-in 0.16s var(--ease-out) both;
   transform-origin: top right;
 }
 
 .menu-list button {
   display: flex;
   align-items: center;
-  min-height: var(--ctl-h);
-  text-align: left;
-  background: transparent;
-  border: 0;
-  border-radius: var(--r-xs);
-  padding: 0 10px;
-  font-size: var(--t-base);
-  cursor: pointer;
 }
-.menu-list button:hover,
 .menu-list button[aria-current="page"] {
   background: var(--panel-2);
 }
@@ -3800,6 +3829,7 @@ iframe.page-frame.is-loaded {
 }
 /* The row of a menu that has the keys has the same edge, over the fill its own menu gives it */
 .finder-result--active,
+.menu-list button:focus-visible,
 .menu-pop button:focus-visible,
 .pop-row:focus-visible,
 .ws-mi:focus-visible,
@@ -7666,6 +7696,7 @@ fieldset.media-bar {
     outline: 2px solid Highlight;
   }
   .finder-result--active,
+  .menu-list button:focus-visible,
   .pop [data-row]:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -2px;

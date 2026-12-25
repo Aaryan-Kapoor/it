@@ -88,15 +88,6 @@
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--fg-faint);
 }
-.ws-eyebrow {
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--fg-muted);
-}
-
 /* ══ Before the page ══ */
 .ws-forming {
   position: absolute;
@@ -1111,13 +1102,6 @@
   position: absolute;
   z-index: 60;
   width: 284px;
-  padding: 6px;
-  border-radius: 14px;
-  background: var(--overlay);
-  box-shadow:
-    var(--shadow-pop),
-    inset 0 0 0 1px var(--line-strong);
-  animation: pop-in 0.16s var(--ease-out) both;
   text-align: left;
 }
 /* It hangs from the bar */
@@ -1145,24 +1129,16 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 36px;
-  padding: 0 10px;
-  border-radius: 9px;
-  font-size: 13px;
-  text-align: left;
   color: var(--fg);
 }
 .ws-mi[data-danger] {
   color: var(--danger);
 }
-/* The row that would be chosen now, and one whose own menu is open. What is chosen already has its tick, as in every menu */
-.ws-mi:hover:not(:disabled),
-.ws-mi:focus-visible,
+/* A row whose own menu is open. What is chosen already has its tick, as in every menu */
 .ws-mi.is-on {
   background: var(--panel-2);
-  outline: none;
 }
-.ws-mi svg {
+.ws-mi:not([data-danger]) svg {
   color: var(--fg-muted);
 }
 .ws-mi-k {
@@ -1211,22 +1187,18 @@
   right: calc(100% + 8px);
   bottom: 0;
   width: 300px;
-  padding: 8px;
-  border-radius: 14px;
-  background: var(--overlay);
-  box-shadow:
-    var(--shadow-pop),
-    inset 0 0 0 1px var(--line-strong);
-  animation: pop-in 0.16s var(--ease-out) both;
 }
-.ws-sub-screens .ws-eyebrow {
+.ws-eyebrow {
   display: block;
-  padding: 6px 8px 8px;
+  padding: 6px 10px 8px;
+  font-size: var(--t-sm);
+  color: var(--fg-muted);
 }
 .ws-menu[data-scrolls] .ws-sub-screens {
   position: static;
   width: auto;
   padding: 0 0 6px;
+  border: 0;
   box-shadow: none;
   background: none;
   animation: none;
@@ -1237,14 +1209,7 @@
   gap: 11px;
   align-items: center;
   width: 100%;
-  padding: 7px 8px;
-  border-radius: 9px;
-  text-align: left;
-}
-.ws-scr:hover:not(:disabled),
-.ws-scr:focus-visible {
-  background: var(--panel-2);
-  outline: none;
+  padding-block: 7px;
 }
 .ws-scr-mini {
   display: grid;
@@ -1291,12 +1256,11 @@
   display: block;
   /* A name with no space in it breaks where it must, as on Displays */
   overflow-wrap: anywhere;
-  font-size: 13px;
   font-weight: 550;
 }
 .ws-scr small {
   display: block;
-  font-size: 11.5px;
+  font-size: var(--t-xs);
   color: var(--fg-muted);
   line-height: 1.4;
 }
@@ -1607,10 +1571,11 @@
     width: min(284px, calc(100vw - 20px));
   }
   /* There is no room beside the menu: the list is laid under its row, as the command for a terminal is */
-  .ws-sub-screens {
+  .ws-menu .ws-sub-screens {
     position: static;
     width: auto;
     padding: 0 0 6px;
+    border: 0;
     box-shadow: none;
     background: none;
     animation: none;
@@ -1864,8 +1829,7 @@
   .ws-retry,
   .ws-p-fail-try,
   .ws-fail-a button,
-  .ws-copy button,
-  .ws-mi {
+  .ws-copy button {
     height: 40px;
   }
   /* The name in the bar is pressed over the bar's height, but where the bar says something under it */
@@ -1950,10 +1914,8 @@
   .ws-p-fail,
   .ws-p-fail-try,
   .ws-p-box,
-  .ws-menu,
   .ws-mi--boxed,
   .ws-term,
-  .ws-sub-screens,
   .ws-dockbox,
   .ws-rest-b,
   .ws-rest-draft,
@@ -1966,10 +1928,6 @@
   .ws-rest-b[data-s="working"]::before {
     forced-color-adjust: none;
     background: conic-gradient(from 0deg, transparent 0 50%, CanvasText);
-  }
-  /* Laid in the menu and not beside it, the list of screens has no edge of its own */
-  .ws-menu[data-scrolls] .ws-sub-screens {
-    border: 0;
   }
   .ws-mi:focus-visible,
   .ws-scr:focus-visible {
