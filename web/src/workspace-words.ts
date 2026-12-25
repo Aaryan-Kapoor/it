@@ -429,7 +429,8 @@ export function failureWords(
           `${app} was at work on ${machine} and stopped with an error${ran !== null ? `, ${secondsSaid(ran)} after it began` : ''}${code}.`,
           terminal,
           `${app} stopped with an error${ran !== null ? ` after ${secondsSaid(ran)} of work` : ''}${code}`,
-          'it stopped with an error',
+          // That it stopped with an error is said before it
+          ctx.code !== null && ctx.code !== undefined ? `its turn ended with code ${ctx.code}` : '',
           ['retry', 'other-app'],
           true,
           { headline: `${app} stopped with an error`, state: 'stopped with an error', mark: 'Stopped with an error' },
@@ -765,7 +766,7 @@ export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, fai
   if (w.call) return { kind: 'call', text: w.call.sentence }
   if (status === 'failed') {
     const words = failureOf(w, failure)
-    return { kind: 'failed', text: `${app} ${words.state}`, after: words.short }
+    return { kind: 'failed', text: `${app} ${words.state}`, after: words.short || undefined }
   }
   if (heldBy(w.facts, status, now) === 'stopping') return { kind: 'stopping', text: 'Stopping' }
   if (status === 'working' || status === 'starting' || status === 'waiting') {

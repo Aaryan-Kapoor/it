@@ -301,6 +301,8 @@ describe('why a start failed', () => {
     expect([words.headline, words.state, words.mark]).toEqual(['Codex stopped with an error', 'stopped with an error', 'Stopped with an error'])
     expect(words.happened).toBe('Codex was at work on studio and stopped with an error, nine seconds after it began, with code 101.')
     expect(words.step).toBe('Codex stopped with an error after nine seconds of work, with code 101')
+    // The seat says that it stopped with an error, and after it the code, or nothing: not the same again
+    expect(words.short).toBe('its turn ended with code 101')
     expect(words.remedies).not.toContain('folder')
   })
 
