@@ -5,7 +5,7 @@
 import { TAKES, type WorkspaceFailure } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { appChoiceName } from './appmark'
+import { appChoiceName, appName } from './appmark'
 import { draftOf, type FileSaid, giveBack } from './attach'
 import { api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, useBackendTakes, useNow } from './lib'
 import { orWaits, say } from './notifications'
@@ -274,10 +274,17 @@ export function useRemedies(
   }
   /** Whether the person is still at the workspace. What waited for It may be answered long after they went elsewhere, and does not take them from there. */
   const stillHere = () => location.pathname === `/w/${w.key}`
-  const run = async (r: Remedy, typed?: string, files: File[] = []): Promise<void> => {
-    if (r === 'machines') return navigate('/machines')
-    // One start again at a time for a workspace, wherever it was asked for
-    if (r === 'retry' && againGoing.has(w.key)) return
+  /** Does it, and answers whether what was typed, where something was, went with it: where not, it is to be kept where it was typed. */
+  const run = async (r: Remedy, typed?: string, files: File[] = []): Promise<boolean> => {
+    if (r === 'machines') {
+      navigate('/machines')
+      return !typed
+    }
+    // One start again at a time for a workspace, wherever it was asked for. What is typed meanwhile is in none, and stays in its box
+    if (r === 'retry' && againGoing.has(w.key)) {
+      if (typed) say(`${appName(w.harness)} is being started again already. What you typed is still in the box.`)
+      return false
+    }
     if (r === 'retry') {
       againGoing.add(w.key)
       setSending(true)
@@ -301,9 +308,9 @@ export function useRemedies(
         // The start that failed has its successor, and goes from Pages; it is still under Archived
         void archive({ key: w.key }).catch(() => {})
         if (stillHere()) navigate(`/w/${key}`)
-        return
+        return true
       }
-      if (!stillHere()) return
+      if (!stillHere()) return false
       const base: StartFill = {
         prompt: promptAgain(whole, typed ?? ''),
         machineId: w.machine.id,
@@ -321,6 +328,7 @@ export function useRemedies(
       else if (r === 'machine')
         fillComposer(alt.machine ? { ...base, machineId: alt.machine.id, folder: undefined } : { ...base, machineId: undefined, pick: 'machine' }, files)
       else fillComposer({ ...base, ...(r === 'folder' ? { pick: 'folder' as const } : r === 'mode' ? { pick: 'mode' as const } : {}) }, files)
+      return true
     } finally {
       if (r === 'retry') againGoing.delete(w.key)
       setSending(false)

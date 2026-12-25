@@ -1006,7 +1006,8 @@ export function TypeBox({
     if (!something || ahead || tooLong) return
     const words = text
     const files = att.files
-    change((d) => ({ ...d, text: '', files: [], failed: null }))
+    // What is beside the box, unsent, is there until it is sent again or let go of: the small box says only that something is
+    change((d) => ({ ...d, text: '', files: [] }))
     toWords()
     await sendThese(words, files)
   }

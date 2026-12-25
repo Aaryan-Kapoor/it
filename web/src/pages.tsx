@@ -1345,6 +1345,8 @@ function Talk({
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || escapeLeavesFullscreen() || document.querySelector('.modal-overlay, .finder-overlay, .notif-panel'))
         return
+      // Taken here, whichever of the two is heard first: the page's own Escape, which goes back to Pages, leaves one that was taken alone
+      e.preventDefault()
       if (open) closing.current()
       else setTucked(true)
     }

@@ -203,9 +203,17 @@ export function changeDraft(key: string, change: (d: Draft) => Draft): void {
   tabChanged()
   for (const fn of draftHearers) fn()
 }
-/** Puts words and files that could not be sent back under a name: into a box that is empty, or beside what has been typed in it since, to be sent again. */
+/**
+ * Puts words and files that could not be sent back under a name: into a box that is empty, or
+ * beside what has been typed in it since, to be sent again. What was beside it already stays, and
+ * what comes to it there comes after it: nothing that was typed goes without having been sent or let go of.
+ */
 export const giveBack = (key: string, text: string, files: Picked[]): void =>
-  changeDraft(key, (d) => (!d.text.trim() && !d.files.length ? { ...d, text, files, failed: null } : { ...d, failed: { text, files } }))
+  changeDraft(key, (d) => {
+    if (!d.text.trim() && !d.files.length) return { ...d, text, files }
+    const was = d.failed
+    return { ...d, failed: was ? { text: [was.text, text].filter(Boolean).join('\n'), files: [...was.files, ...files] } : { text, files } }
+  })
 /** The draft under a name, and how it is changed, as a box draws it. */
 export function useDraft(key: string): readonly [Draft, (change: (d: Draft) => Draft) => void] {
   const draft = useSyncExternalStore(hearDrafts, () => draftOf(key))

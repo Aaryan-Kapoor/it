@@ -586,8 +586,12 @@ describe('what a page’s agent said above the page', () => {
     await shown()
     const link = host.querySelector<HTMLButtonElement>('.page-nav button[aria-label="Copy link"]')!
     link.focus()
-    const pressEscape = () => act(async () => void link.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    const taken: boolean[] = []
+    const pressEscape = () =>
+      act(async () => void taken.push(!link.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))))
     await pressEscape()
+    // It is said to be taken: between two listeners a browser draws what the first changed, and the page's own would find no line there, and leave
+    expect(taken).toEqual([true])
     expect(host.querySelector('.page-talk--peek')).toBeNull()
     expect(host.querySelector<HTMLButtonElement>('.talk-btn')!.getAttribute('data-waiting')).toBe('true')
     expect(location.pathname).toBe('/p/plan')

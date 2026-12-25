@@ -348,6 +348,31 @@ describe('what is being typed to a workspace', () => {
     await act(async () => box().form!.requestSubmit())
     expect(box().value).toBe('third')
   })
+
+  test('that It refused is kept beside the box until it is sent again or let go of, whatever is typed, sent or refused after it', async () => {
+    const { draftOf } = await import('./attach')
+    const unsent = () => host.querySelector('.ws-box-failed span')?.textContent
+    const refuseAll: ((e: Error) => void)[] = []
+    send = () => new Promise((_, no) => refuseAll.push(no))
+    const at = { open: true, line: { kind: 'idle', text: 'Done' }, w: { ...W, call: null, waitsOn: null } }
+    await seat(at)
+    for (const words of ['first', 'second']) {
+      await type(words)
+      await act(async () => box().form!.requestSubmit())
+    }
+    await type('being typed')
+    for (const no of refuseAll) await act(async () => no(new Error('It could not be reached.')))
+    expect([unsent(), box().value]).toEqual(['Not sent: “first\nsecond”', 'being typed'])
+    // Another that goes takes nothing of it, in the small box either, which says only that something was not sent
+    send = async () => true
+    await act(async () => box().form!.requestSubmit())
+    expect([unsent(), box().value]).toEqual(['Not sent: “first\nsecond”', ''])
+    await seat({ ...at, open: false, placement: { placed: true, style: {} } })
+    await type('from the small box')
+    await act(async () => box().form!.requestSubmit())
+    expect(draftOf(W.key).failed?.text).toBe('first\nsecond')
+    expect(host.querySelector('.ws-box-count')!.textContent).toBe('Not sent')
+  })
 })
 
 test('the keyboard is back in the words after Send is pressed, and after a file is taken off, and the box says that Enter sends and takes either direction', async () => {

@@ -432,8 +432,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     if (typingStartsAgain(w, statusNow)) {
       // With files, the composer is opened with all of it, to be started from there, since a start again from here sends no file;
       // and so it is where starting it again as it was would fail as it did, as in a folder that cannot be used
-      await remedy(againBy(failed, files.length > 0), text, files)
-      return true
+      // Where It refuses that, the words go back into their box, which says why
+      return remedies.run(againBy(failed, files.length > 0), text, files)
     }
     return typing.send(text, files)
   }

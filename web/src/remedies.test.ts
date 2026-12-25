@@ -69,6 +69,8 @@ const TWO_APPS = {
 
 let root: Root
 let host: HTMLElement
+/** Starts it again with something typed added, as a workspace's box does. */
+let typedAgain: (typed: string) => Promise<boolean>
 /** The remedies of a failed start, drawn as plainly as a test needs them: what happened, what to do, and a button for each. */
 async function shown() {
   const { learnTakes } = await import('./lib')
@@ -78,6 +80,7 @@ async function shown() {
   function Failed() {
     const words = failureOf(FAILED)
     const r = useRemedies(FAILED, 'exited', words, [TWO_APPS], NOW, true)
+    typedAgain = (typed) => r.run('retry', typed)
     return createElement(
       'div',
       null,
@@ -130,6 +133,23 @@ describe('a failed start, as its workspace offers to put it right', () => {
     expect(went[0]!.to).toBe('/')
     expect((went[0]!.state as { itStart: unknown }).itStart).toMatchObject({ prompt: WHOLE, harness: 'codex', machineId: 'm1', folder: '~/code/it-site' })
     expect(starts()).toHaveLength(0)
+  })
+
+  test('what is typed to start it again with is told to have gone only where it has: not where It refuses the start, nor where one without it is on its way', async () => {
+    const { ConvexError } = await import('convex/values')
+    answers['workspaces:start'] = () => Promise.reject(new ConvexError({ code: 'offline', message: 'That machine is off.' }))
+    await shown()
+    // A refusal is heard by the box, which puts the words back and says why
+    await act(async () => expect(typedAgain('In formal Spanish')).rejects.toThrow())
+    expect(went).toEqual([])
+    let made!: (v: unknown) => void
+    answers['workspaces:start'] = () => new Promise((ok) => (made = ok))
+    await act(async () => button('Try again').click())
+    await act(async () => expect(await typedAgain('In formal Spanish')).toBe(false))
+    await act(async () => made({ key: 'wagainaaaaaaaaaaaaaa' }))
+    answers['workspaces:start'] = { key: 'wagainbbbbbbbbbbbbbb' }
+    await act(async () => expect(await typedAgain('In formal Spanish')).toBe(true))
+    expect((starts().at(-1)!.args as { prompt: string }).prompt).toContain('In formal Spanish')
   })
 
   test('Try again that waited for It is said to be on its way until then, and does not take the person from wherever they have gone since', async () => {
