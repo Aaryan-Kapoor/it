@@ -225,6 +225,9 @@ export function CallWindow({
   const shown = view ?? last.current
   /** What became of the person's answer to the call in view, which the head says. */
   const mine = useGiven(shown?.id ?? '')
+  /** Why a call could not be put away, said while it is in view, in the head: the site's own words over the screen wait behind the window. */
+  const [refused, setRefused] = useState<{ of: string; why: string } | null>(null)
+  const away = usePutAway(shown ?? { id: '', sentence: '', at: 0, framed: false }, (of, why) => setRefused({ of, why }))
   // The call that was answered or put away is the one in view, and not one the person has gone on to since
   const answered = sent !== null && sent.id === shown?.id
   const inViewNow = useRef(at)
@@ -281,10 +284,15 @@ export function CallWindow({
   useEffect(() => {
     if (under && kept) return wasOver(kept)
     if (sent || view) return
+    // It has the call's being put away, and the queue is without the call before the press on Put away hears of it
+    if (last.current && away.away) {
+      setSentAway(true)
+      return setSent(last.current)
+    }
     const next = last.current && nextUp(queue, later, last.current)
     if (next) setAt(next.id)
     else close()
-  }, [sent, view, under, kept, wasOver, queue, later, close])
+  }, [sent, view, under, kept, away.away, wasOver, queue, later, close])
 
   // Answered: the head says so for most of a second, and then the next call takes its place. That an
   // answer was not sent is there for as long as it takes to read
@@ -330,10 +338,6 @@ export function CallWindow({
     if (next) setAt(next.id)
     else close()
   }
-  // Put away, for good: once It has it, the head says so as it says Sent, and the next call comes.
-  // While It cannot be reached the call stays in view and says that it waits for It
-  /** Why a call could not be put away, said while it is in view, in the head: the site's own words over the screen wait behind the window. */
-  const [refused, setRefused] = useState<{ of: string; why: string } | null>(null)
   /** And that the small page of a call has an error in it, for the same reason, as it first has and each time it comes into view. */
   const [fault, setFault] = useState<{ of: string; words: string } | null>(null)
   useEffect(() => {
@@ -343,7 +347,8 @@ export function CallWindow({
   }, [fault])
   /** And that the small page of a call asks to open something the person is to be asked about, `n` telling one asking from the next. */
   const [toOpen, setToOpen] = useState<{ of: string; n: number; words: string; open: () => void } | null>(null)
-  const away = usePutAway(shown ?? { id: '', sentence: '', at: 0, framed: false }, (of, why) => setRefused({ of, why }))
+  // Put away, for good: once It has it, the head says so as it says Sent, and the next call comes.
+  // While It cannot be reached the call stays in view and says that it waits for It
   const putAwayNow = () => {
     const c = inQueue
     if (!c || answered) return

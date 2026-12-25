@@ -792,6 +792,24 @@ describe('Put away', () => {
     expect(asked.filter((a) => a.fn === 'attention:putAway')).toHaveLength(1)
   })
 
+  test('says that it was put away also where the call has left the queue before It answers, as it does, and then the next call comes', async () => {
+    calls = THREE()
+    await drawn()
+    await opened()
+    online = false
+    try {
+      await act(async () => away()!.click())
+      // The live query is without it as the answer comes
+      await nowOpen(THREE().filter((c) => c.id !== 'a'))
+      expect(name()).toBe('Page a')
+      await act(async () => through?.())
+      expect([name(), win()!.querySelector('.cw-sent')?.textContent]).toEqual(['Page a', 'Put away'])
+      await arrived(() => name() === 'Page b')
+    } finally {
+      online = true
+    }
+  })
+
   test('pressed while It cannot be reached, says so in the head and to a screen reader until It is, keeps the call in view, and then says Put away', async () => {
     const { PUT_AWAY_WAITS } = await import('./call')
     await drawn()

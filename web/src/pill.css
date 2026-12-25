@@ -1516,15 +1516,15 @@
     font-size: var(--t-xs);
     line-height: 14px;
   }
-  /* What the error is takes the whole row for the few seconds it is said */
-  .cw-head:has(> .cw-wait[data-long]) > .cw-later {
-    display: none;
-  }
   .cw-place {
     padding: 0;
   }
   .cw-later {
     padding: 0 5px;
+  }
+  /* What the error is takes the whole row for the few seconds it is said */
+  .cw-head:has(> .cw-wait[data-long]) > .cw-later {
+    display: none;
   }
   .cw-plain {
     padding: 20px 18px 22px;
@@ -1869,6 +1869,8 @@
   .cw-head > :is(.cw-sent, .cw-wait) {
     min-height: 44px;
     align-content: center;
+    /* Which Safari goes by, in a box whose lines are counted */
+    -webkit-box-pack: center;
   }
   .cw-head > .cw-wait {
     flex: 1 1 60px;
