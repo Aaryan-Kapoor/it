@@ -87,13 +87,14 @@ export function useLater(): [string[], (id: string, open: readonly OpenCall[]) =
   return [kept, put]
 }
 
-/** The queue of the calls that are open: the one that has waited longest first, and the ones put off last. */
-export function useQueue(on = true): { queue: OpenCall[]; later: string[]; putOff: (id: string) => void } {
+/** The queue of the calls that are open: the one that has waited longest first, and the ones put off last. `known` is whether It has said which are open, or cannot. */
+export function useQueue(on = true): { queue: OpenCall[]; known: boolean; later: string[]; putOff: (id: string) => void } {
   const open = useOpenCalls(on)
+  const takes = useBackendTakes(TAKES.attention)
   const [kept, put] = useLater()
   const queue = useMemo(() => queued(open ?? [], kept), [open, kept])
   const off = useCallback((id: string) => put(id, open ?? []), [put, open])
-  return { queue, later: kept, putOff: off }
+  return { queue, known: open !== undefined || !takes, later: kept, putOff: off }
 }
 
 // ── The count ───────────────────────────────────────────────────────────────────────────────────
