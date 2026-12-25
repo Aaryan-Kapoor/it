@@ -4,7 +4,7 @@
 // that does it and in a tab that is told. And how long ago something was, said by itself.
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import {
-  ageSaid,
+  ago,
   backendTakes,
   displayKey,
   forgetAll,
@@ -276,27 +276,29 @@ describe('what the backend takes', () => {
   })
 })
 
-describe('how long ago something was, said by itself', () => {
+describe('how long ago something was', () => {
   const NOW = new Date(2026, 11, 5, 18, 42).getTime()
   const MIN = 60_000
   const HOUR = 60 * MIN
   const DAY = 24 * HOUR
 
-  test('is as few words as say it, and none of them “ago”', () => {
-    const age = (ms: number) => ageSaid(NOW - ms, NOW)
-    expect(age(30_000)).toBe('now')
-    expect(age(6 * MIN)).toBe('6 min')
-    expect(age(3 * HOUR)).toBe('3 h')
-    expect(age(DAY)).toBe('yesterday')
-    expect(age(2 * DAY)).toBe('2 days')
-    expect(age(8 * DAY)).toBe('last week')
-    expect(age(21 * DAY)).toBe('3 weeks')
-    expect(age(90 * DAY)).not.toMatch(/ago|week|day/)
+  const age = (ms: number) => ago(NOW - ms, NOW)
+
+  test('is minutes, then hours, then days, and after a month the day it was', () => {
+    expect(age(30_000)).toBe('just now')
+    expect(age(6 * MIN)).toBe('6 min ago')
+    expect(age(3 * HOUR)).toBe('3 h ago')
+    expect(age(DAY)).toBe('1 d ago')
+    expect(age(21 * DAY)).toBe('21 d ago')
+    const day = (at: number, year?: 'numeric') => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year })
+    expect(age(90 * DAY)).toBe(day(NOW - 90 * DAY))
+    // The year is said only where it is another than this one
+    expect(age(400 * DAY)).toBe(day(NOW - 400 * DAY, 'numeric'))
   })
 
-  test('a few hours past midnight are still hours, and not yesterday', () => {
-    const justPast = new Date(2026, 11, 6, 1, 30).getTime()
-    expect(ageSaid(justPast - 3 * HOUR, justPast)).toBe('3 h')
+  test('is never 60 minutes, nor 24 hours: what rounds up to them is the next unit’s', () => {
+    expect([age(59.4 * MIN), age(59.6 * MIN)]).toEqual(['59 min ago', '1 h ago'])
+    expect([age(23.4 * HOUR), age(23.6 * HOUR)]).toEqual(['23 h ago', '1 d ago'])
   })
 })
 

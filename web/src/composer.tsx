@@ -315,13 +315,11 @@ export function Composer({
       ),
       act: { label: 'Open Machines', run: () => navigate('/machines') },
     }
-  else if (refusedFiles) note = { tone: 'wait', text: refusedFiles, act: { label: 'Got it', run: () => onRefusedFiles(null) } }
+  else if (refusedFiles) note = { tone: 'wait', text: refusedFiles, act: { label: 'OK', run: () => onRefusedFiles(null) } }
   else if (going?.waiting)
     note = {
       tone: 'wait',
-      text: goingFiles
-        ? 'It cannot be reached just now. The files go as soon as it can be, and the start with them.'
-        : 'It cannot be reached just now. The start goes as soon as it can be.',
+      text: goingFiles ? 'Can’t reach It. The files go when It is back, and the start with them.' : 'Can’t reach It. The start goes when It is back.',
     }
   else if (filled) note = { tone: 'wait', text: filled }
   else if (c.instead && c.app && c.machine)
@@ -347,6 +345,7 @@ export function Composer({
         data-menu={name}
         aria-haspopup="menu"
         aria-expanded={menu === name}
+        title={name === 'plus' ? label : undefined}
         aria-label={name === 'plus' ? label : undefined}
         aria-labelledby={name === 'plus' ? undefined : `${named}${name}-kind ${named}${name}`}
         data-lit={more.lit ? '' : undefined}
@@ -397,11 +396,18 @@ export function Composer({
     >
       <div className="cp-marks">
         {!phone && (
-          <button type="button" className="cp-mark" aria-label={big ? 'Less room' : 'More room'} aria-pressed={big} onClick={() => onBig(!big)}>
+          <button
+            type="button"
+            className="cp-mark"
+            title={big ? 'Less room' : 'More room'}
+            aria-label={big ? 'Less room' : 'More room'}
+            aria-pressed={big}
+            onClick={() => onBig(!big)}
+          >
             <Glyph name={big ? 'shrink' : 'expand'} size={15} />
           </button>
         )}
-        <button type="button" className="cp-mark" aria-label="Close" onClick={onClose}>
+        <button type="button" className="cp-mark" title="Close (esc)" aria-label="Close" onClick={onClose}>
           <Glyph name="x" size={15} />
         </button>
       </div>
@@ -423,6 +429,7 @@ export function Composer({
                   type="button"
                   className="cp-att-x"
                   aria-label={`Take off ${p.file.name}`}
+                  title="Take it off"
                   onClick={() => {
                     att.remove(p.id)
                     // The keys go back to the words, where they were before the file was taken off

@@ -13,7 +13,7 @@ import { copy } from './brand'
 import { type Call, CallCard, SeenCall } from './call'
 import { FIND_PAGE } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
-import { ageSaid, api, displayKey, FIND_KEY, type Id, NOT_YET_REVOKED, refusal, useBackendTakes } from './lib'
+import { ago, api, displayKey, FIND_KEY, type Id, NOT_YET_REVOKED, refusal, useBackendTakes } from './lib'
 import { useMenu } from './menu'
 import { say } from './notifications'
 import {
@@ -167,6 +167,12 @@ export const I = {
 /** The keys that stop the agent, as this system writes them, as the finder's are. */
 export const STOP_KEY = FIND_KEY.startsWith('⌘') ? '⌘.' : 'Ctrl .'
 
+/**
+ * What Stop says to the pointer, in every look of the seat and before the page: its keys, or,
+ * where the agent's machine is not answering, when it is carried out.
+ */
+export const stopTitle = (quiet: boolean): string => (quiet ? 'Stop when its machine is back' : `Stop (${STOP_KEY})`)
+
 /** Opens the finder over what is shown, as ⌘K does anywhere on the site. */
 export const openSearch = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: !/Mac|iP/.test(navigator.platform) }))
 
@@ -306,7 +312,14 @@ function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonE
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}
         {p.working && p.allowed.stop && (
-          <button type="button" className="ws-b ws-stopx" title={`Stop (${STOP_KEY})`} aria-label={`Stop ${p.app}`} disabled={p.stopAsked} onClick={p.onStop}>
+          <button
+            type="button"
+            className="ws-b ws-stopx"
+            title={stopTitle(kind === 'unreachable')}
+            aria-label={`Stop ${p.app}`}
+            disabled={p.stopAsked}
+            onClick={p.onStop}
+          >
             {I.stop(10)}
           </button>
         )}
@@ -458,7 +471,7 @@ function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
                 <span>{sentence}</span>
               </button>
               {!w.call && (
-                <button type="button" className="ws-rest-away" aria-label="Put this away" onClick={p.onPutAway}>
+                <button type="button" className="ws-rest-away" aria-label="Put this away" title="Put this away" onClick={p.onPutAway}>
                   {I.x(11)}
                 </button>
               )}
@@ -535,7 +548,7 @@ function SeatPlaced(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
             <button
               type="button"
               className="ws-b ws-b--sm ws-stopx"
-              title={`Stop (${STOP_KEY})`}
+              title={stopTitle(p.line.kind === 'unreachable')}
               aria-label={`Stop ${p.app}`}
               disabled={p.stopAsked}
               onClick={p.onStop}
@@ -631,7 +644,7 @@ function StateStrip(p: SeatProps & { app: string }) {
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}
         {p.allowed.stop && (
-          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title={`Stop (${STOP_KEY})`}>
+          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title={stopTitle(false)}>
             {I.stop()} {p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}
@@ -644,10 +657,10 @@ function StateStrip(p: SeatProps & { app: string }) {
       <div className="ws-p-state">
         <span className="ws-sdot" data-s="needs" />
         <span className="ws-p-state-t">Needs you</span>
-        <span className="ws-clock">{ageSaid(since, p.now)}</span>
+        <span className="ws-ago">{ago(since, p.now)}</span>
         {/* Its agent may work on while it waits: the run is stopped from here, as while it works */}
         {p.working && p.allowed.stop && (
-          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title={`Stop (${STOP_KEY})`}>
+          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title={stopTitle(false)}>
             {I.stop()} {p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}
@@ -672,7 +685,7 @@ function StateStrip(p: SeatProps & { app: string }) {
           {line.text} · <small>{line.after}</small>
         </span>
         {p.working && p.allowed.stop && (
-          <button type="button" className="ws-stopb" disabled={p.stopAsked || p.w.stopping} onClick={p.onStop} title="Stop when its machine is back">
+          <button type="button" className="ws-stopb" disabled={p.stopAsked || p.w.stopping} onClick={p.onStop} title={stopTitle(true)}>
             {I.stop()} {p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}
@@ -682,7 +695,7 @@ function StateStrip(p: SeatProps & { app: string }) {
     <div className="ws-p-state">
       <span className="ws-sdot" data-s={p.tone} />
       <span className="ws-p-state-t">{line.kind === 'stopped' ? 'Stopped' : `${p.app} has finished its turn`}</span>
-      {p.w.said && <span className="ws-clock">{ageSaid(p.w.said.at, p.now)}</span>}
+      {p.w.said && <span className="ws-ago">{ago(p.w.said.at, p.now)}</span>}
     </div>
   )
 }
@@ -937,7 +950,7 @@ export function TypeBox({
       }}
       {...(takesFiles ? att.dropProps : {})}
     >
-      {takesFiles && <DropHint shown={att.dropping} text={`Drop to send with what you tell ${app}`} />}
+      {takesFiles && <DropHint shown={att.dropping} text={`Drop to send with what you type to ${app}`} />}
       {failed && !compact && (
         <div className="ws-box-failed" role="alert">
           <span>Not sent: “{failed.text.trim() || `${failed.files.length} ${failed.files.length === 1 ? 'file' : 'files'}`}”</span>
@@ -996,8 +1009,8 @@ export function TypeBox({
       <textarea
         ref={box}
         rows={1}
-        aria-label={`Tell ${app} something`}
-        placeholder={placeholder ?? `Tell ${app} something…`}
+        aria-label={`Type to ${app}`}
+        placeholder={placeholder ?? `Type to ${app}…`}
         dir="auto"
         enterKeyHint="send"
         value={text}
@@ -1292,7 +1305,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                         done()
                         if (!m.w.face) return
                         void showOn({ displayId: d.id as Id<'displays'>, slug: m.w.face.slug }).then(
-                          () => say(awake ? `${m.w.title} is on ${d.name}.` : `${m.w.title} shows on ${d.name} the next time it wakes.`),
+                          () => say(awake ? `“${m.w.title}” is on ${d.name}.` : `“${m.w.title}” shows on ${d.name} the next time it wakes.`),
                           (err) =>
                             say(
                               refusal(err).code === 'conflict' ? `${d.name} is locked to another page. Unlock it there first.` : refusal(err).message,
@@ -1310,13 +1323,13 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                           {here
                             ? 'Showing it now'
                             : d.lockedTo
-                              ? `Locked to ${d.lockedTo.title}; unlock it there first`
+                              ? `Locked to “${d.lockedTo.title}”; unlock it there first`
                               : !awake
                                 ? 'Asleep; it shows the next time it wakes'
                                 : d.shows
-                                  ? `Showing ${d.shows.title}`
+                                  ? `Showing “${d.shows.title}”`
                                   : d.asked
-                                    ? `Shows ${d.asked.title} when it opens It`
+                                    ? `Shows “${d.asked.title}” when it opens It`
                                     : 'Showing nothing'}
                         </small>
                       </span>

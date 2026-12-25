@@ -57,7 +57,7 @@ import { MediaAllowed, MediaBar } from './recording'
 import { useSession } from './session'
 import { StillPicture } from './stills'
 import { Starters, useTour, Welcome } from './welcome'
-import { pinnedSaid, useConnected } from './workspace-data'
+import { NOTHING_TO_STOP, pinnedSaid, useConnected } from './workspace-data'
 import { type MenuProps, MoreButton, useNewest } from './workspace-seat'
 import { allowedFor, type Delivery, deliveryOf, deliverySaid, heldDelivery, type Said } from './workspace-words'
 
@@ -273,7 +273,7 @@ export function Grid({
                             type="button"
                             className="card-action"
                             aria-pressed={p.pinned}
-                            title={p.pinned ? 'Unpin' : 'Pin to the front'}
+                            title={p.pinned ? 'Unpin' : 'Pin'}
                             aria-label={p.pinned ? 'Unpin' : 'Pin'}
                             onClick={(e) => act(e.currentTarget, organize({ artifactId: p.id as Id<'artifacts'>, pinned: !p.pinned }))}
                           >
@@ -618,6 +618,7 @@ export const NotReached = () => <div className="page-frame-unavailable">Can’t 
 
 export function PageView({
   slug,
+  name,
   user,
   owner,
   display = null,
@@ -625,14 +626,16 @@ export function PageView({
 }: {
   opening?: Opening
   slug: string
+  /** What the page goes by in the grid and the finder here: the workspace's own name, for the page a workspace shows. */
+  name?: string
   user: string
   owner: boolean
   display?: LockableDisplay | null
 }) {
   const { service } = useSession()
   const page = useQuery(api.artifacts.get, service?.functions === 'current' ? { slug, history: false } : { slug })
-  // The pages as the grid has them, for the name of this one while it is asked for
-  const listed = useQuery(api.artifacts.list, page === undefined ? {} : 'skip') as { slug: string; title: string }[] | undefined
+  // A display locked to the page is told what it goes by with the lock, whether or not the page has a card here
+  const title = (display?.lockedTo?.slug === slug ? display.lockedTo.title : name) ?? page?.title
   const now = useNow()
   useEffect(() => {
     if (page) wasShown.set(slug, { id: page.id, title: page.title, user })
@@ -681,11 +684,11 @@ export function PageView({
   const progress = page ? progressFor(recent, unreachable ? undefined : work, now, (page as { listening?: Listening }).listening) : null
   const progressSaid = progress ? JSON.stringify(progress) : null
   useEffect(() => {
-    if (page) document.title = `${page.title} · It`
+    if (page) document.title = `${title} · It`
     return () => {
       document.title = 'It'
     }
-  }, [page])
+  }, [page, title])
   // A display locked to this page keeps to it: there is no way back from it while it is locked
   const lockedHere = display?.lockedTo?.slug === slug
   // A workspace's agent is typed to and stopped from the owner's own browsers alone: above a page
@@ -735,7 +738,7 @@ export function PageView({
         <header className="page-bar page-nav">
           <BarWay stays={lockedHere} />
           <div className="page-nav-titlewrap">
-            <h1 className="page-title page-nav-title">{listed?.find((p) => p.slug === slug)?.title}</h1>
+            <h1 className="page-title page-nav-title">{title}</h1>
           </div>
         </header>
         {unreachable && <NotReached />}
@@ -792,8 +795,8 @@ export function PageView({
         <div className="page-nav-mid">
           <div className="page-nav-titlewrap">
             {/* A long name is cut short in the bar, and is whole here */}
-            <h1 className="page-title page-nav-title" title={page.title}>
-              {page.title}
+            <h1 className="page-title page-nav-title" title={title}>
+              {title}
             </h1>
             <BarMeta parts={[agentName(page.agent), page.machine, ago(page.updatedAt, now)]} />
           </div>
@@ -1389,6 +1392,7 @@ function Talk({
     el.style.height = `${el.scrollHeight + el.offsetHeight - el.clientHeight}px`
   }, [text, open])
   const name = agent ?? 'Your agent'
+  const typeTo = `Type to ${agent ?? 'your agent'}`
   // Each new line is said aloud once, as it comes, from a region that is there before it, to whoever cannot see it
   const heard = (
     <span className="sr-only" role="status">
@@ -1530,7 +1534,7 @@ function Talk({
       <section
         id="page-talk"
         className="page-talk page-talk--open"
-        aria-label={`Talk to ${name}`}
+        aria-label={mayType ? typeTo : `What ${agent ?? 'your agent'} said`}
         // Escape closes it from anywhere in it, and leaves the page where it is
         onKeyDown={(e) => {
           if (e.key !== 'Escape') return
@@ -1573,8 +1577,8 @@ function Talk({
               ref={box}
               className="page-talk-box"
               rows={1}
-              aria-label={`Type to ${name === 'Your agent' ? 'your agent' : name}`}
-              placeholder={`Message ${name === 'Your agent' ? 'your agent' : name}…`}
+              aria-label={typeTo}
+              placeholder={`${typeTo}…`}
               autoComplete="off"
               dir="auto"
               enterKeyHint="send"
@@ -1663,6 +1667,8 @@ function Working({
   }, [sending])
   const [asked, setAsked] = useState(false)
   const ending = stopping || asked
+  /** The button's name, by the app, as the one in a workspace's seat has it. */
+  const named = `Stop ${agent ?? 'your agent'}`
   // What else was done on the page while it works: said, so that the person knows it is held and what a stop takes with it
   const recent = useQuery(api.actions.forArtifact, { artifactId })
   const more = Math.max(0, (recent?.filter((a) => a.delivery !== 'handed_off').length ?? 0) - 1)
@@ -1690,8 +1696,9 @@ function Working({
       .then(
         (said) => {
           setSending(false)
-          // It may answer that nothing was running there to stop any more: the stop is offered again, until the bar goes with the run
+          // It may answer that nothing was running there to stop any more: that is said, and the stop is offered again, until the bar goes with the run
           setAsked(said.stopping)
+          if (!said.stopping) say(NOTHING_TO_STOP)
         },
         (err) => {
           setSending(false)
@@ -1720,7 +1727,7 @@ function Working({
         {keepOpen}
         {/* It can still be asked to stop: It keeps the asking, and the machine acts on it the moment it is back. Not a second time while one is on its way */}
         {mayStop && !ending && !sending && (
-          <button type="button" className="working-stop" title="Stop the agent when its machine is back" aria-label="Stop the agent" onClick={askStop}>
+          <button type="button" className="working-stop" title="Stop when its machine is back" aria-label={named} onClick={askStop}>
             <IconStop />
             Stop
           </button>
@@ -1738,13 +1745,7 @@ function Working({
           {notSent > 0 && `, and ${notSent} not sent yet`}
         </span>
         {mayStop && !ending && !sending && (
-          <button
-            type="button"
-            className="working-stop"
-            title={more ? 'Stop the agent. What is waiting goes with it.' : 'Stop the agent'}
-            aria-label="Stop the agent"
-            onClick={askStop}
-          >
+          <button type="button" className="working-stop" title={more ? `${named}. What is waiting goes with it.` : named} aria-label={named} onClick={askStop}>
             <IconStop />
             Stop
           </button>
@@ -2082,19 +2083,19 @@ export function ActionStatus({
     const reason =
       readiness.state === 'needs_approval'
         ? readiness.queue
-          ? `${app}'s hooks need approval. Its open conversation can still receive queued clicks. ${CODEX_TRUST}. ${NOTHING_IN_T3}`
-          : `${app}'s add-on needs approval. ${readiness.harness === 'codex' ? `${CODEX_TRUST}. ${NOTHING_IN_T3}` : 'Open the app to review it'}`
+          ? `${app}’s hooks need approval. Its open conversation can still receive queued clicks. ${CODEX_TRUST}. ${NOTHING_IN_T3}`
+          : `${app}’s add-on needs approval. ${readiness.harness === 'codex' ? `${CODEX_TRUST}. ${NOTHING_IN_T3}` : 'Open the app to review it'}`
         : readiness.state === 'disabled'
-          ? `${app}'s It add-on is turned off on ${machine ?? 'its machine'}, so it does not get this by itself. Turn it back on under Machines`
+          ? `${app}’s It add-on is turned off on ${machine ?? 'its machine'}, so it does not get this by itself. Turn it back on under Machines`
           : readiness.state === 'connecting'
             ? `${app} is still connecting on ${machine ?? 'its machine'}. Check Machines if it does not finish`
             : readiness.state === 'too_old'
               ? `${app} needs an update before It can connect it. Check Machines`
               : readiness.state === 'unavailable'
-                ? `${app}'s add-on is unavailable on ${machine ?? 'its machine'}. Check Machines`
+                ? `${app}’s add-on is unavailable on ${machine ?? 'its machine'}. Check Machines`
                 : readiness.state === 'error'
-                  ? `${app}'s add-on could not connect on ${machine ?? 'its machine'}. Check Machines`
-                  : `It has not confirmed ${app}'s connection on ${machine ?? 'its machine'}. Check Machines`
+                  ? `${app}’s add-on could not connect on ${machine ?? 'its machine'}. Check Machines`
+                  : `It has not confirmed ${app}’s connection on ${machine ?? 'its machine'}. Check Machines`
     return (
       <span className="status" data-tone="wait">
         {prefix + reason}
@@ -2125,13 +2126,13 @@ export function ActionStatus({
     <>
       {retrying && retryLate && (
         <span className="status" data-tone="wait">
-          Sending the retry. Keep this tab open until it is sent
+          Asking to try again. Keep this tab open until it is sent
         </span>
       )}
       {/* Not a second time while one is on its way */}
       {!retrying && (
         <button type="button" className="link" title="Try it again now, without waiting for its conversation to run" onClick={() => void askRetry()}>
-          Retry
+          Try again
         </button>
       )}
       {asking}
@@ -2142,13 +2143,13 @@ export function ActionStatus({
   // second copy of. Said for as long as it waits there, since the reason is kept with the click
   // itself. (Backends from before they kept one say none) A Codex conversation whose last turn
   // the person interrupted is open, and nothing failed: Codex takes it with their next message
-  // there, so it is said to be waiting, and not to be something It could not wake. So is one whose
+  // there, so it is said to be waiting, and not to be something It could not reopen. So is one whose
   // machine asks T3 Code, for a few seconds, whether a thread of it holds the conversation
   if (last.delivery === 'pending' && last.heldBack) {
     const nothingFailed = last.heldBack === CODEX_INTERRUPTED || last.heldBack === T3_CHECKING
     return (
       <span className="status" data-tone={nothingFailed ? 'wait' : 'bad'}>
-        {`${nothingFailed ? `Not handed to ${agent ?? 'your agent'} yet` : `Couldn’t wake ${agent ?? 'your agent'}`}${waiting > 1 ? ` (${waiting})` : ''}: ${last.heldBack}`}
+        {`${nothingFailed ? `Not handed to ${agent ?? 'your agent'} yet` : `Couldn’t reopen ${agent ?? 'your agent'}`}${waiting > 1 ? ` (${waiting})` : ''}: ${last.heldBack}`}
       </span>
     )
   }
@@ -2164,7 +2165,7 @@ export function ActionStatus({
     const goes = Math.min(...aside.map((a) => a.expiresAt ?? Number.POSITIVE_INFINITY))
     const woke = wakeFailed !== null && wakeFailed.at >= last.at
     const tried = woke
-      ? `Couldn’t wake ${agent ?? 'your agent'}${count}: ${wakeFailed.why.replace(/[.\s]+$/, '')}`
+      ? `Couldn’t reopen ${agent ?? 'your agent'}${count}: ${wakeFailed.why.replace(/[.\s]+$/, '')}`
       : `Couldn’t hand ${them} to ${agent ?? 'your agent'}${count}`
     return (
       <>
@@ -2184,7 +2185,7 @@ export function ActionStatus({
     return (
       <>
         <span className="status" data-tone="bad">
-          {`Couldn’t wake ${agent ?? 'your agent'}${waiting > 1 ? ` (${waiting})` : ''}: ${wakeFailed.why.replace(/[.\s]+$/, '')}. ${openItYourself(agent)}`}
+          {`Couldn’t reopen ${agent ?? 'your agent'}${waiting > 1 ? ` (${waiting})` : ''}: ${wakeFailed.why.replace(/[.\s]+$/, '')}. ${openItYourself(agent)}`}
         </span>
         {retryOffered}
       </>

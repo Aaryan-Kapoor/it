@@ -883,6 +883,13 @@
 .ws-p-state .ws-clock {
   padding: 0 2px;
 }
+/* Since when, said in words as everywhere else, and so in the words' own face and not in a clock's */
+.ws-ago {
+  flex: none;
+  padding: 0 2px;
+  font-size: 11.5px;
+  color: var(--fg-muted);
+}
 .ws-p-state .ws-stopb {
   height: 26px;
   padding: 0 9px;

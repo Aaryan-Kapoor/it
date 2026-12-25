@@ -1816,6 +1816,27 @@ describe('the screens a workspace can be sent to', () => {
     ])
   })
 
+  test('the page a workspace shows goes by the workspace’s name wherever a display says what it shows, was asked to show or is locked to, and another page by its title', async () => {
+    const f = await fixture()
+    const { key, page, tv } = await room(f)
+    await f.owner.mutation(api.workspaces.rename, { key, title: 'The year’s numbers' })
+    await f.owner.mutation(api.displays.showOn, { displayId: tv, slug: 'q4-numbers' })
+    await f.t.run((ctx) => ctx.db.patch(tv, { lockedTo: { artifactId: page, at: Date.now() } }))
+    const said = async () => {
+      const row = (await f.owner.query(api.displays.screens, {})).find((d) => d.id === tv)!
+      const listed = (await f.owner.query(api.displays.list, {})).find((d) => d.id === tv)!
+      const mine = (await f.screen.query(api.displays.mine, { key: SCREEN }))!
+      return [row.asked!.title, row.lockedTo!.title, listed.lockedTo!.title, mine.lockedTo!.title]
+    }
+    // Not the page the workspace shows yet: it goes by its own title
+    expect(await said()).toEqual(Array(4).fill('Q4 numbers'))
+    await f.t.run(async (ctx) => {
+      const ws = (await ctx.db.query('workspaces').collect()).find((w) => w.key === key)!
+      await ctx.db.patch(ws._id, { face: page })
+    })
+    expect(await said()).toEqual(Array(4).fill('The year’s numbers'))
+  })
+
   test('the owner’s browser sends a workspace’s face to a screen by its slug, and the screen is told to open it as the workspace’s', async () => {
     const f = await fixture()
     const { key, tv } = await room(f)

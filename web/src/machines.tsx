@@ -20,22 +20,15 @@ import {
 } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { appName } from './appmark'
 import { type Act, handsOn, useAct } from './asked'
+import { askingOf } from './composer-data'
 import { Copyable, Dialog, Why } from './dialog'
 import { ago, api, type Id, opensChosen, useNow, useOpener } from './lib'
 import { Full, NoAddress, NoCode, OtherAddresses, useCode, useWhere } from './network'
 import { RevokeMachine } from './paired'
 import { stopWarning, updateOf, withCode } from './update'
 import { used, useShown } from './used'
-
-const LABEL: Record<string, string> = {
-  'claude-code': 'Claude Code',
-  codex: 'Codex',
-  openclaw: 'OpenClaw',
-  hermes: 'Hermes Agent',
-  opencode: 'OpenCode',
-  pi: 'Pi',
-}
 
 interface Harness {
   id: string
@@ -97,7 +90,7 @@ function standing(h: Harness, wanted: boolean, online: boolean): { word: string;
     return {
       word: 'Not found on this machine',
       ...(wanted ? { tone: 'bad' as const } : {}),
-      detail: `It no longer finds ${LABEL[h.id] ?? 'this app'} on this machine, so nothing you do on its pages reaches it. Install it there again, or check that its command is on the path It's service runs with, or turn it off here.`,
+      detail: `It no longer finds ${appName(h.id)} on this machine, so nothing you do on its pages reaches it. Install it there again, or check that its command is on the path It’s service runs with, or turn it off here.`,
     }
   // A fault only for an app the person chose. One they do not use, found on the machine, is said plainly
   if (h.addon === 'too_old') return { word: 'Version too old', ...(wanted ? { tone: 'bad' as const } : {}), detail: h.detail }
@@ -109,18 +102,18 @@ function standing(h: Harness, wanted: boolean, online: boolean): { word: string;
   // In the app, and turned off there, perhaps on purpose: not connecting, and never turned on again but by the person
   if (wanted && h.addon === 'disabled')
     return {
-      word: `Turned off in ${LABEL[h.id] ?? 'the app'}`,
+      word: `Turned off in ${appName(h.id)}`,
       tone: 'wait',
       detail: (TURNS_ON as readonly string[]).includes(h.id)
-        ? `It’s add-on is turned off inside ${LABEL[h.id] ?? 'the app'} on this machine, so nothing you do on a page reaches it by itself, unless the conversation is in a T3 Code thread. It stays off until you turn it back on.`
+        ? `It’s add-on is turned off inside ${appName(h.id)} on this machine, so nothing you do on a page reaches it by itself, unless the conversation is in a T3 Code thread. It stays off until you turn it back on.`
         : h.id === 'pi'
           ? 'It’s extension is turned off in Pi’s settings on this machine, so nothing you do on a page reaches Pi by itself. Run pi config in a terminal there and turn It’s extension back on.'
-          : `It’s add-on is turned off inside ${LABEL[h.id] ?? 'the app'} on this machine. Turn it back on there.`,
+          : `It’s add-on is turned off inside ${appName(h.id)} on this machine. Turn it back on there.`,
     }
   if (wanted && h.addon !== 'connected') return { word: online ? 'Connecting…' : 'Connects when online', tone: 'wait' }
   if (!wanted && h.addon === 'connected') return { word: online ? 'Disconnecting…' : 'Disconnects when online', tone: 'wait' }
   if (h.addon !== 'connected') return { word: 'Off' }
-  if (!online) return { word: 'Installed, offline', tone: 'wait' }
+  if (!online) return { word: 'Installed, machine off', tone: 'wait' }
   if (h.runtime?.state === 'incompatible') return { word: 'Add-on needs attention', tone: 'bad', detail: h.runtime.detail }
   // Clicks still arrive. Said with what to do, since the person would not otherwise know that a restart brings the add-on up to date
   if (h.runtime?.state === 'active' && h.runtime.outdated) return { word: 'Restart to update the add-on', tone: 'wait', detail: h.runtime.detail }
@@ -413,7 +406,7 @@ function TurnBackOn({ m, h, online, act }: { m: Machine; h: Harness; online: boo
   // By the backend's clock, which is the one the asking was timed by
   const now = useNow(15_000)
   const asked = m.turnOn?.find((t) => t.harness === h.id)
-  const label = LABEL[h.id] ?? 'the app'
+  const label = appName(h.id)
   const atWork = (asked?.state === 'asked' || asked?.state === 'working') && now - asked.at < TURN_ON_MS
   if (atWork)
     return (
@@ -515,7 +508,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
           </form>
         )}
         <span className="status" data-tone={online && !m.paused ? 'ok' : 'wait'}>
-          {online ? (m.paused ? 'Online, paused' : 'Online') : m.connectorVersion === null ? 'Connector not running' : `Last seen ${ago(m.lastSeenAt, now)}`}
+          {online ? (m.paused ? 'Online, paused' : 'Online') : m.connectorVersion === null ? 'Off' : `Off, last seen ${ago(m.lastSeenAt, now)}`}
         </span>
         {/* Which of several machines It is on: revoking that one ends every paired browser, and two machines may go by one name */}
         {m.runsIt && <span className="status">It runs on this machine</span>}
@@ -561,11 +554,14 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
               // Whether the person has chosen a mode for it here, or the app's default is in force only because nothing was chosen.
               // Showing the choice never chooses: only a click does
               const chosenHere = (m.wakeModes ?? []).some((w) => w.harness === h.id)
+              // What that mode is called where new pages are started, where that is another name than the app's own
+              const asking = askingOf(h.id, mode)?.name
+              const asked = asking !== modes?.choices.find((c) => c.id === mode)?.label ? asking : undefined
               return (
                 <li key={h.id} className="row">
                   <label className="row-main switch-row" htmlFor={`app-${machineId}-${h.id}`}>
                     <span className="row-name check-name">
-                      {LABEL[h.id] ?? h.id}
+                      {appName(h.id)}
                       {h.version && <span className="mono row-version">{h.version}</span>}
                     </span>
                   </label>
@@ -575,17 +571,13 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
                   {/* Why, and what to do about it: in words that can be read without a pointer where something is wrong, and a press away where nothing is */}
                   {is.tone !== 'ok' &&
                     is.detail &&
-                    (is.tone === 'bad' ? (
-                      <span className="row-detail">{withCode(is.detail)}</span>
-                    ) : (
-                      <Why about={LABEL[h.id] ?? h.id}>{withCode(is.detail)}</Why>
-                    ))}
+                    (is.tone === 'bad' ? <span className="row-detail">{withCode(is.detail)}</span> : <Why about={appName(h.id)}>{withCode(is.detail)}</Why>)}
                   {/* At the row's end, as every switch of Displays and Settings is, and named with the machine's name, as theirs are with the display's */}
                   <input
                     id={`app-${machineId}-${h.id}`}
                     type="checkbox"
                     role="switch"
-                    aria-label={`${LABEL[h.id] ?? h.id}, ${m.name}`}
+                    aria-label={`${appName(h.id)}, ${m.name}`}
                     aria-checked={wanted}
                     checked={wanted}
                     disabled={fixed}
@@ -610,14 +602,14 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
                               ? 'On, waiting for the add-on to be repaired'
                               : wakes && h.runtime?.idle === false
                                 ? 'On, waiting while this app is open'
-                                : `Opens ${LABEL[h.id] ?? h.id} here, with nobody watching, when you use a page whose conversation is closed.`}
+                                : `Opens ${appName(h.id)} here, with nobody watching, when you use a page whose conversation is closed.`}
                           </span>
                         </span>
                         <input
                           type="checkbox"
                           role="switch"
                           aria-checked={wakes}
-                          aria-label={`Auto-wake ${LABEL[h.id] ?? h.id}, ${m.name}`}
+                          aria-label={`Auto-wake ${appName(h.id)}, ${m.name}`}
                           checked={wakes}
                           // A connection failure must not stop the owner from turning existing permission off.
                           disabled={!wakes && h.addon !== 'connected' && h.addon !== 'needs_approval'}
@@ -627,7 +619,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
                       {modes && (
                         <div className="wake-modes">
                           <label className="wake-name wake-modes-name" htmlFor={`wake-mode-${machineId}-${h.id}`}>
-                            How {LABEL[h.id] ?? h.id} is reopened
+                            How {appName(h.id)} is reopened
                           </label>
                           {modes.choices.length === 1 ? (
                             // One mode is no choice: its name, as plain text
@@ -637,7 +629,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
                           ) : (
                             <select
                               id={`wake-mode-${machineId}-${h.id}`}
-                              aria-label={`How ${LABEL[h.id] ?? h.id} is reopened, ${m.name}`}
+                              aria-label={`How ${appName(h.id)} is reopened, ${m.name}`}
                               className="grid-sort wake-mode-pick"
                               // Nothing chosen shows the starting value as that, and choosing the same mode makes it a
                               // choice of the person's own. What shows it is kept out of the list, where it read as
@@ -664,12 +656,14 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
                             {!(m.modes ?? []).includes(h.id)
                               ? chosenHere
                                 ? 'This machine runs an older It, which holds to this choice only once it is updated.'
-                                : `This machine runs an older It, which reopens ${LABEL[h.id] ?? h.id} as it always did until it is updated.`
+                                : `This machine runs an older It, which reopens ${appName(h.id)} as it always did until it is updated.`
                               : (modes.choices.find((c) => c.id === mode)?.says ?? modes.choices[0]!.says)}
                           </span>
                           {/* What a start goes by where the person chose nothing for new pages (`defaultMode`): the choice is of more than what is reopened */}
                           {(m.starts ?? []).includes(startRoute(h.id)) && startModes(h.id).some((c) => c.id === mode) && (
-                            <span className="row-sub wake-mode-say">New pages start this way too, unless you choose another for them in Settings.</span>
+                            <span className="row-sub wake-mode-say">
+                              New pages start this way too{asked ? `, as “${asked}”` : ''}, unless you choose another for them in Settings.
+                            </span>
                           )}
                         </div>
                       )}
@@ -688,15 +682,12 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
             Not available yet:{' '}
             {notYet
               .slice(0, -1)
-              .map((h) => `${LABEL[h.id] ?? h.id}, `)
+              .map((h) => `${appName(h.id)}, `)
               .join('')}
           </span>
-          <Why
-            about={`${notYet.map((h) => LABEL[h.id] ?? h.id).join(', ')} not available yet`}
-            tail={<span className="row-sub">{LABEL[notYet.at(-1)!.id] ?? notYet.at(-1)!.id}</span>}
-          >
+          <Why about={`${notYet.map((h) => appName(h.id)).join(', ')} not available yet`} tail={<span className="row-sub">{appName(notYet.at(-1)!.id)}</span>}>
             {notYet.map((h) => (
-              <span key={h.id}>{h.detail ? withCode(h.detail) : `It cannot connect to ${LABEL[h.id] ?? h.id} here yet.`}</span>
+              <span key={h.id}>{h.detail ? withCode(h.detail) : `It cannot connect to ${appName(h.id)} here yet.`}</span>
             ))}
           </Why>
         </div>

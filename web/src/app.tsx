@@ -197,7 +197,7 @@ function Splash({ note, waits = false }: { note?: string; waits?: boolean }) {
       {/* What to do, as the two commands to run, each with what it is for */}
       {long && (
         <div className="splash-help">
-          <p>It is not answering yet. This goes on trying, and carries on by itself as soon as it does.</p>
+          <p>Can’t reach It yet. This goes on trying, and carries on by itself as soon as it answers.</p>
           <p className="splash-help-head">If it never does, on the machine It was set up on:</p>
           <ul className="splash-help-steps">
             <li>
@@ -1159,7 +1159,14 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
                 // Not drawn as a page until it is known whether it is a workspace's, which is shown as that
                 <main className="page-view" role="status" aria-busy="true" />
               ) : slug ? (
-                <PageView opening={takeOpening} slug={slug} user={user} owner={owner} display={display ?? null} />
+                <PageView
+                  opening={takeOpening}
+                  slug={slug}
+                  name={listed?.find((x) => x.slug === slug)?.title}
+                  user={user}
+                  owner={owner}
+                  display={display ?? null}
+                />
               ) : null}
             </Guard>
           </div>
@@ -1332,7 +1339,7 @@ function TopBar({
           <span className="grid-meta-live" role="status">
             <span className="live-dot" />
             {/* The word shown is drawn by the stylesheet; this one is there to be said, and changes as the connection does */}
-            <span className="sr-only">{live ? 'Connected' : 'Offline'}</span>
+            <span className="sr-only">{live ? 'Online' : 'Offline'}</span>
           </span>
         </div>
         <div className="grid-actions">
@@ -1477,7 +1484,7 @@ function Reminders({ display }: { display: DisplayView }) {
           >
             {pushNote || 'Turn on notifications'}
           </button>
-          <button type="button" className="chip x" aria-label="Not now" onClick={() => setPushAsked('no')}>
+          <button type="button" className="chip x" aria-label="No thanks, do not ask again" title="Do not ask again" onClick={() => setPushAsked('no')}>
             ×
           </button>
         </span>

@@ -196,6 +196,31 @@ describe('what each kind of session is offered', () => {
     expect(said).toEqual(['Open now', 'Last open 6 min ago'])
   })
 
+  test('another display that has the site open and in view is said to be open now, as this one is', async () => {
+    const { learnTakes } = await import('./lib')
+    learnTakes(['displays.screens'])
+    watched['displays:list'] = [
+      { ...DISPLAYS[0]!, paired: true },
+      { ...DISPLAYS[1]!, paired: true, lastSeenAt: Date.now() - 20_000 },
+    ]
+    const awake = (until: number | null) => [
+      { id: 'display-1', awakeUntil: null },
+      { id: 'display-2', awakeUntil: until },
+    ]
+    const { Displays } = await import('./settings')
+    const said = () => [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll('li')].map((li) => li.querySelector('.row-sub')!.textContent)
+    watched['displays:screens'] = awake(Date.now() + 60_000)
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    expect(said()).toEqual(['Open now', 'Open now'])
+    await act(async () => root.unmount())
+    host.remove()
+    // Hidden or closed a moment ago, it is not
+    watched['displays:screens'] = awake(null)
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    expect(said()).toEqual(['Open now', 'Last open just now'])
+    learnTakes([])
+  })
+
   test('before a display is forgotten, the owner is told what goes with the pairing of the browser it is', async () => {
     const asked: (string | null)[] = []
     const row = { role: 'owner', pairedAt: 0, lastSeenAt: 0, invitedBy: null }
@@ -414,20 +439,20 @@ describe('a name another display has', () => {
   test('is refused in the person’s own words, with the name they typed', async () => {
     const { ConvexError } = await import('convex/values')
     answers['displays:rename'] = () => {
-      throw new ConvexError({ code: 'conflict', message: 'Another screen already has that name. Pick another name.', nameTaken: true })
+      throw new ConvexError({ code: 'conflict', message: 'Another display already has that name. Pick another name.', nameTaken: true })
     }
     const { Settings } = await import('./settings')
     await show(createElement(Settings, { user: 'user-1', owner: false, display: DISPLAYS[0]!, onSignOut: vi.fn() }))
     await press('Rename')
     await type(host.querySelector('input[aria-label="Display name"]') as HTMLInputElement, ' Kitchen TV ')
     await press('Save')
-    expect(host.textContent).toContain('Another screen is already called Kitchen TV. Pick another name.')
+    expect(host.textContent).toContain('Another display is already called Kitchen TV. Pick another name.')
   })
 
   test('on the Displays page, is said under the display that was being named, and nowhere else', async () => {
     const { ConvexError } = await import('convex/values')
     answers['displays:rename'] = () => {
-      throw new ConvexError({ code: 'conflict', message: 'Another screen already has that name. Pick another name.', nameTaken: true })
+      throw new ConvexError({ code: 'conflict', message: 'Another display already has that name. Pick another name.', nameTaken: true })
     }
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
@@ -436,7 +461,7 @@ describe('a name another display has', () => {
     await type(kitchen().querySelector('input[aria-label="Display name"]') as HTMLInputElement, 'chrome on linux')
     await act(async () => [...kitchen().querySelectorAll('button')].find((b) => b.textContent === 'Save')!.click())
     expect([...host.querySelectorAll('[role="alert"]')].map((e) => [e.closest('li') === kitchen(), e.textContent])).toEqual([
-      [true, 'Another screen is already called chrome on linux. Pick another name.'],
+      [true, 'Another display is already called chrome on linux. Pick another name.'],
     ])
     // The field stays open, beside what was said of it
     expect(kitchen().querySelector('input[aria-label="Display name"]')).not.toBeNull()
@@ -467,7 +492,7 @@ describe('notifications that this browser blocks for It', () => {
     const { Settings } = await import('./settings')
     await show(createElement(Settings, { user: 'user-1', owner: true, display: DISPLAYS[0]!, onSignOut: () => {}, starting: true }))
     const notify = () =>
-      [...host.querySelectorAll<HTMLInputElement>('input[role="switch"]')].find((i) => i.closest('label')?.textContent === 'Notify when a page needs you')!
+      [...host.querySelectorAll<HTMLInputElement>('input[role="switch"]')].find((i) => i.closest('label')?.textContent === 'Notifications on this display')!
     pushAnswer = 'Not allowed'
     await act(async () => notify().click())
     expect(host.querySelector('[role="alert"]')!.textContent).toBe(
@@ -496,6 +521,25 @@ describe('the pages a display can be locked to', () => {
         now,
       ).map((c) => c.said),
     ).toEqual(['Pricing · Codex · the laptop · 5 min ago', 'Pricing · Claude Code · the studio · 2 d ago', 'Bills'])
+  })
+
+  test('go by the names their cards have: the page a workspace shows by the workspace’s own', async () => {
+    const { learnTakes } = await import('./lib')
+    learnTakes(['displays.lock', 'workspaces'])
+    watched['displays:list'] = [{ ...DISPLAYS[0]!, lockedTo: null }]
+    watched['artifacts:list'] = [
+      { id: 'page-1', slug: 'trip', title: 'Trip plan', version: 1, workspace: 'w1', face: true },
+      { id: 'page-2', slug: 'costs', title: 'Costs', version: 1, workspace: 'w1' },
+    ]
+    watched['workspaces:list'] = [{ key: 'w1', title: 'Plan a week in Lisbon' }]
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    expect([...host.querySelector<HTMLSelectElement>('label.lock-pick select')!.options].map((o) => o.textContent)).toEqual([
+      'No page',
+      'Plan a week in Lisbon',
+      'Costs',
+    ])
+    learnTakes([])
   })
 })
 
@@ -606,7 +650,7 @@ describe('downloading the records', () => {
     await show(createElement(Settings, { user: 'user-1', owner: true, display: null, onSignOut: () => {} }))
     await press('Download my data')
     const said = host.querySelector('[role="alert"]')!
-    expect(said.textContent).toBe('It could not be reached, so the download did not start. Try again when it is back.')
+    expect(said.textContent).toBe('Can’t reach It, so the download did not start. Try again when It is back.')
     // In the same group as the button, and not under the rest of the page
     expect(said.closest('section')).toBe(button('Download my data')!.closest('section'))
   })
@@ -735,7 +779,7 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     expect([...host.querySelectorAll('.starts + section .rows .row-name')].map((n) => n.textContent)).toEqual([
       'Working and Needs you first',
       'Stay on Pages when something starts',
-      'Notify when a page needs you',
+      'Notifications on this display',
     ])
     expect(switchOf('Stay on Pages when something starts')!.checked).toBe(true)
     await act(async () => switchOf('Stay on Pages when something starts')!.click())
@@ -787,21 +831,21 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
   test('the third is this browser’s notifications, which its row under This browser turns on and off as well', async () => {
     pushes = 'ready'
     await settings()
-    expect(switchOf('Notify when a page needs you')!.checked).toBe(false)
-    await act(async () => switchOf('Notify when a page needs you')!.click())
+    expect(switchOf('Notifications on this display')!.checked).toBe(false)
+    await act(async () => switchOf('Notifications on this display')!.click())
     expect(pushAsked).toEqual(['on'])
     expect([...host.querySelectorAll('label.switch')].map((l) => l.textContent)).toContain('Notifications')
     await act(async () => root.unmount())
     host.remove()
     await settings({ ...mine, push: true })
-    expect(switchOf('Notify when a page needs you')!.checked).toBe(true)
-    await act(async () => switchOf('Notify when a page needs you')!.click())
+    expect(switchOf('Notifications on this display')!.checked).toBe(true)
+    await act(async () => switchOf('Notifications on this display')!.click())
     expect(pushAsked).toEqual(['on', 'off'])
   })
 
   test('where the browser cannot be notified, that switch is not offered', async () => {
     await settings()
-    expect(switchOf('Notify when a page needs you')).toBeUndefined()
+    expect(switchOf('Notifications on this display')).toBeUndefined()
     expect(switchOf('Stay on Pages when something starts')).not.toBeUndefined()
   })
 })

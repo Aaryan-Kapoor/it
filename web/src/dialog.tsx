@@ -35,7 +35,7 @@ export function Dialog({
     // biome-ignore lint/a11y/noStaticElementInteractions: the box itself is the dialog
     <div className={`modal-overlay${shown ? ' modal-overlay--visible' : ''}`} onClick={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={panel} tabIndex={-1} className={`modal-panel ${className}`} role="dialog" aria-modal="true" aria-labelledby={named}>
-        <button type="button" className="modal-close" aria-label="Close" onClick={onClose}>
+        <button type="button" className="modal-close" title="Close (esc)" aria-label="Close" onClick={onClose}>
           <IconX />
         </button>
         {eyebrow && <div className="modal-eyebrow">{eyebrow}</div>}

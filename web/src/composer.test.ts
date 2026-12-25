@@ -909,7 +909,7 @@ describe('the machine', () => {
     expect(rows().map(said)).toEqual([
       ['studio', null],
       ['laptop', 'no Codex'],
-      ['tower', 'offline'],
+      ['tower', 'off'],
       ['shed', 'off'],
       ['attic', 'no agent app'],
     ])
@@ -980,22 +980,22 @@ describe('the machine', () => {
     expect(pop()!.querySelector('.pop-switch')).toBeNull()
   })
 
-  test('a machine that is offline says so on its control, and Enter starts nothing and opens the machines', async () => {
+  test('a machine that is off says so on its control, and Enter starts nothing and opens the machines', async () => {
     localStorage.setItem('it.start.choices', JSON.stringify({ machine: 'm3' }))
     await shown([machine, tower])
     await open()
-    expect(control('machine')!.textContent).toBe('tower · offline')
+    expect(control('machine')!.textContent).toBe('tower · off')
     await type('Make me a dashboard')
     await key(area(), 'Enter')
     expect(starts()).toHaveLength(0)
     // It says why, in the menu where the person is looking, and to a reader of the screen at once
     const why = pop()!.querySelector('.pop-said')!
-    expect(why.textContent).toBe('tower is offline. Start It there, or choose another machine.')
+    expect(why.textContent).toBe('tower is off. Start It there, or choose another machine.')
     expect(why.getAttribute('role')).toBe('alert')
     expect(pop()!.getAttribute('aria-describedby')).toBe(why.id)
     expect(rows().map(said)).toEqual([
       ['studio', null],
-      ['tower', 'offline'],
+      ['tower', 'off'],
     ])
     await click(row('studio'))
     expect(control('machine')!.textContent).toBe('studio')
@@ -1527,7 +1527,7 @@ describe('a start', () => {
     await key(area(), 'Enter')
     const note = host.querySelector('.cp-said') as HTMLElement
     expect(note.getAttribute('role')).toBe('status')
-    expect(note.textContent).toBe('It cannot be reached just now. The start goes as soon as it can be.')
+    expect(note.textContent).toBe('Can’t reach It. The start goes when It is back.')
     expect(starts()).toHaveLength(1)
     online = true
     await act(async () => held.make())

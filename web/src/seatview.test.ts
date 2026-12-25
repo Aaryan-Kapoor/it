@@ -386,11 +386,11 @@ describe('an agent whose machine is not answering', () => {
     await seat({ w, tone: 'idle', line, working: true })
     expect(host.querySelector('.ws-cap-line')!.textContent).toBe('studio is not answering · whether Claude Code is still at work is not known')
     expect(host.querySelector('.ws-seat--cap.is-unreachable')).not.toBeNull()
-    expect(stops()).toHaveLength(1)
+    expect(stops().map((b) => b.title)).toEqual(['Stop when its machine is back'])
     await seat({ w, tone: 'idle', line, working: true, open: true })
     expect(host.querySelector('.ws-p-state')!.textContent).toContain('studio is not answering · whether Claude Code is still at work is not known')
     expect(host.querySelector('.ws-p-state .ws-sdot')!.getAttribute('data-s')).toBe('idle')
-    expect(stops()).toHaveLength(1)
+    expect(stops().map((b) => b.title)).toEqual(['Stop when its machine is back'])
   })
 
   test('that finished its turn without a call is not said to be waiting for the person, open or closed', async () => {

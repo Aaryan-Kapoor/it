@@ -377,7 +377,7 @@ export function MediaGrants({ user }: { user: string }) {
           <li className="row">
             <span className="row-main row-main--why">
               <span className="row-name">No page may use the microphone or the camera here</span>
-              <Why about="The microphone and the camera">A page that calls for one asks you first in its bar, and has it only while It's bar says so.</Why>
+              <Why about="The microphone and the camera">A page that calls for one asks you first in its bar, and has it only while It’s bar says so.</Why>
             </span>
           </li>
         )}

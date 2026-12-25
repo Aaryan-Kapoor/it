@@ -186,7 +186,7 @@ describe('the machines', () => {
     expect(machineChoices([studio, laptop, tower, off, paused, bare], 'codex', NOW).map((m) => [m.name, m.usable, m.state])).toEqual([
       ['studio', true, null],
       ['laptop', true, 'no Codex'],
-      ['tower', false, 'offline'],
+      ['tower', false, 'off'],
       ['shed', false, 'off'],
       ['barn', false, 'paused'],
       ['attic', false, 'no agent app'],
@@ -203,7 +203,7 @@ describe('the machines', () => {
       ['loft', false, 'update It there'],
     ])
     // Where it is not there at all, that is said first
-    expect(machineChoices([{ ...older, lastSeenAt: NOW - 3_600_000 }], 'codex', NOW)[0]!.state).toBe('offline')
+    expect(machineChoices([{ ...older, lastSeenAt: NOW - 3_600_000 }], 'codex', NOW)[0]!.state).toBe('off')
   })
 })
 

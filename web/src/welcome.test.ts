@@ -132,7 +132,7 @@ describe('the way into the tour, for someone with no pages', () => {
     expect(await said({ lastSeenAt: NOW - 10 * 60_000 })).toBe('It is ready to show pages')
     expect(await said({ connectorVersion: null })).toBe('It is ready to show pages')
     expect(await said({ paused: 'versions' })).toBe('It is ready to show pages')
-    expect(host.textContent).toContain('offline or paused')
+    expect(host.textContent).toContain('off or paused')
     expect(await said({ harnesses: [{ id: 'codex', addon: 'needs_approval' }] })).toBe('It is ready to show pages')
     expect(host.textContent).toContain('needs add-on approval')
     expect(host.textContent).toContain('can still receive queued clicks')
@@ -203,7 +203,7 @@ describe('the first screen, while It cannot be reached', () => {
   test('does not say that It is ready to show pages, and says so again once It is back', async () => {
     live = false
     await shown()
-    expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('It is not answering')
+    expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('Can’t reach It')
     live = true
     await act(async () => {
       for (const fn of hearing) fn()
@@ -222,7 +222,7 @@ describe('the first screen, where no agent app is connected', () => {
     expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('No agent app is connected yet')
     // The step to do now is connecting one, and it says why
     expect(host.querySelector('.hello-step[data-state="now"] .hello-step-said')!.textContent).toBe(
-      'None of the agent apps It connects to was found on this machine. It connects to Claude Code, Codex, Hermes, OpenCode and Pi.',
+      'None of the agent apps It connects to was found on this machine. It connects to Claude Code, Codex, Hermes Agent, OpenCode and Pi.',
     )
     expect(host.querySelector('.hello-say .hello-label')!.textContent).toBe('Install one, then run this in a terminal')
     expect(host.querySelector('.hello-say .copyable-text')!.textContent).toBe('it setup')
@@ -397,7 +397,7 @@ describe('the first screen, where no agent app is connected', () => {
     await shown()
     expect(host.querySelector('.starters-h')!.textContent).toBe('Connect an agent app to start')
     expect(host.querySelector('.starters-connect')!.textContent).toContain(
-      'None of the agent apps It connects to was found on this machine. It connects to Claude Code, Codex, Hermes, OpenCode and Pi.',
+      'None of the agent apps It connects to was found on this machine. It connects to Claude Code, Codex, Hermes Agent, OpenCode and Pi.',
     )
     expect(host.querySelector('.starters-label')!.textContent).toBe('Once one is connected, ask it for things like these')
     expect(host.querySelector('.hello-say .copyable-text')!.textContent).toBe('it setup')

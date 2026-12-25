@@ -311,7 +311,17 @@ export function screenPages(
     })
 }
 /** The workspace a page is the face of, of those listed. */
-const shownBy = <W>(p: PageCardRow, listed: ReadonlyMap<string, W>): W | undefined => (p.face && p.workspace ? listed.get(p.workspace) : undefined)
+const shownBy = <W>(p: Pick<PageCardRow, 'face' | 'workspace'>, listed: ReadonlyMap<string, W>): W | undefined =>
+  p.face && p.workspace ? listed.get(p.workspace) : undefined
+
+/** Pages by what their cards are called: the page a workspace shows by the workspace's own name, and any other by its title. */
+export function byCardName<P extends Pick<PageCardRow, 'title' | 'face' | 'workspace'>>(
+  pages: readonly P[],
+  workspaces: readonly Pick<WorkspaceCardRow, 'key' | 'title'>[] | undefined,
+): P[] {
+  const listed = new Map((workspaces ?? []).map((w) => [w.key, w]))
+  return pages.map((p) => ({ ...p, title: shownBy(p, listed)?.title ?? p.title }))
+}
 
 /**
  * The cards of a grid of pages alone, as a paired screen has it: one for each page, which opens

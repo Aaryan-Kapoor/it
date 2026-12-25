@@ -473,7 +473,7 @@ describe('a card’s tray', () => {
       'Pin',
       'Delete',
     ])
-    expect(action('Outage note to customers', 'Pin').getAttribute('title')).toBe('Pin to the front')
+    expect(action('Outage note to customers', 'Pin').getAttribute('title')).toBe('Pin')
     expect(action('This morning’s brief', 'Unpin').getAttribute('aria-pressed')).toBe('true')
     const button = more('Outage note to customers')
     expect([button.getAttribute('aria-label'), button.getAttribute('aria-expanded'), button.getAttribute('aria-controls')]).toEqual([

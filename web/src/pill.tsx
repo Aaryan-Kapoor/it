@@ -424,7 +424,7 @@ export function Pill({
           {holds === 'rest' ? (
             <div className="pl-rest">
               {takesFiles && (
-                <button type="button" className="pl-add" aria-label="Attach files" onClick={attachNow}>
+                <button type="button" className="pl-add" title="Attach files" aria-label="Attach files" onClick={attachNow}>
                   <Glyph name="plus" size={18} />
                 </button>
               )}

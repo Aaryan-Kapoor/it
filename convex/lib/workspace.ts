@@ -181,6 +181,13 @@ export async function workspaceOfPage(ctx: QueryCtx, page: Doc<'artifacts'>): Pr
   return (await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id))?.key ?? null
 }
 
+/** What a page goes by on the site: the page a workspace shows by the workspace's own name, as its card has it, and any other by its title. */
+export async function nameOfPage(ctx: QueryCtx, page: Doc<'artifacts'>): Promise<string> {
+  if (!page.machineId || !page.session) return page.title
+  const ws = await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id)
+  return ws?.face === page._id ? ws.title : page.title
+}
+
 /** A workspace of the person's by its id, whatever it stands at, or nothing. */
 export async function workspaceByKey(ctx: QueryCtx, userId: Id<'users'>, key: string): Promise<Doc<'workspaces'> | null> {
   return ctx.db

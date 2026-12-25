@@ -9,7 +9,6 @@ import {
   type MessageFate,
   STARTS_AT_ONCE,
   startModeOf,
-  startModes,
   type WorkspaceFacts,
   type WorkspaceFailure,
   type WorkspaceStatus,
@@ -17,7 +16,8 @@ import {
   workspaceStatus,
 } from '@it/protocol'
 import { appName } from './appmark'
-import { ageSaid } from './lib'
+import { askingOf } from './composer-data'
+import { ago } from './lib'
 
 /** A call the agent made for the person with `it attention`, for the workspace or for the page it shows. */
 export type Call = AttentionCall
@@ -87,7 +87,7 @@ export interface Workspace {
 export const statusNow = (w: Pick<Workspace, 'facts'>, now: number) => workspaceStatus(w.facts, now)
 
 /** What a workspace says while It cannot be reached from this browser: what it shows is what It last said. */
-export const OUT_OF_REACH = 'It cannot be reached just now, so this may be out of date'
+export const OUT_OF_REACH = 'Can’t reach It. This may be out of date'
 
 /**
  * Whether its start waits for its machine to take it because the machine is running as many
@@ -112,11 +112,10 @@ export function heldBy(facts: WorkspaceFacts | null | undefined, status: Workspa
 /** Whether the workspace's machine has been heard from lately. */
 export const machineOnline = (w: Pick<Workspace, 'machineSeenAt'>, now: number): boolean => w.machineSeenAt !== null && now - w.machineSeenAt < ALIVE.onlineMs
 
-/** The name of the mode it was started in, as the app calls it, or null for an app that has none. */
+/** The mode it was started in, by the name it is chosen by in the composer (`askingOf`), or null for an app that has none. */
 export function modeLabel(harness: string, mode: string | null): string | null {
   const id = startModeOf(harness, mode)
-  if (id === null) return null
-  return startModes(harness).find((m) => m.id === id)?.label ?? id
+  return id === null ? null : (askingOf(harness, id)?.name ?? id)
 }
 
 /** A folder as a person reads it: the home folder of the person who runs It written as `~`. */
@@ -136,7 +135,8 @@ export function clockOf(ms: number): string {
 /** How long a step took, as the steps say it: tenths of a second under a minute, and minutes after. */
 export function stepTime(ms: number): string {
   if (ms < 0) return ''
-  if (ms < 60_000) return `${(Math.round(ms / 100) / 10).toFixed(1)} s`
+  // Never rounded up to 60.0 s, which is said as a minute
+  if (ms < 60_000) return `${(Math.min(599, Math.round(ms / 100)) / 10).toFixed(1)} s`
   return clockOf(ms)
 }
 
@@ -241,7 +241,7 @@ export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Ste
   const machine = w.machine.name ?? 'its machine'
   const where = folderSaid(w.folderPath)
   const mode = modeLabel(w.harness, w.mode)
-  const inMode = mode ? `, in ${mode}` : ''
+  const inMode = mode ? ` · ${mode}` : ''
   const m = w.milestones
   const after = (at: number | null) => (at !== null ? { at: stepTime(at - m.asked) } : {})
   const asked = w.via === 't3' ? `Asked ${machine} to open a T3 Code thread for ${app}` : `Asked ${machine} to start ${app}`
@@ -250,7 +250,7 @@ export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Ste
       const seen = w.facts.machine.seenAt
       steps.push({
         kind: 'wait',
-        text: `${machine} is not answering${seen ? `, seen ${agoSaid(seen, now)}` : ''}. Whether ${app} is still at work there is not known`,
+        text: `${machine} is not answering${seen ? `, seen ${ago(seen, now)}` : ''}. Whether ${app} is still at work there is not known`,
       })
     }
     if (status === 'cut')
@@ -263,7 +263,7 @@ export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Ste
       return [
         {
           kind: 'wait',
-          text: `${machine} is offline${w.machineSeenAt ? `, seen ${agoSaid(w.machineSeenAt, now)}` : ''}. The start waits until it is back`,
+          text: `${machine} is off${w.machineSeenAt ? `, seen ${ago(w.machineSeenAt, now)}` : ''}. The start waits until it is back`,
           since: m.asked,
         },
       ]
@@ -324,17 +324,6 @@ export function failureOf(
     spoken: m?.heard !== null && m?.heard !== undefined,
     why: w.facts?.woke?.why ?? null,
   })
-}
-
-/** How long ago something was, in a few words, in a sentence that goes on after it. A time that stands by itself is said by `ageSaid`. */
-export function agoSaid(at: number, now: number): string {
-  const s = Math.max(0, Math.round((now - at) / 1000))
-  if (s < 60) return 'just now'
-  const m = Math.round(s / 60)
-  if (m < 60) return `${m} min ago`
-  const h = Math.round(m / 60)
-  if (h < 48) return `${h} h ago`
-  return `${Math.round(h / 24)} days ago`
 }
 
 /**
@@ -559,7 +548,7 @@ export function failureWords(
       )
     case 't3_mode':
       return w(
-        `T3 Code would not run the thread${mode ? ` in ${mode}` : ''}.`,
+        `T3 Code would not run the thread${mode ? ` in “${mode}”` : ''}.`,
         'Start it again in another mode.',
         'T3 Code would not run the thread in that mode',
         'T3 Code would not run it in that mode',
@@ -617,7 +606,7 @@ export function deliverySaid(d: Delivery, named: string | null): string {
     case 'uploading':
       return d.sent >= 1 ? 'Files sent, waiting for It to take them' : `Sending the files, ${Math.floor(d.sent * 100)}%`
     case 'saved':
-      return 'Saved on this browser, and sent when It can be reached'
+      return 'Saved on this browser, and sent when It is back'
     case 'refused':
       return `Not sent: ${d.why.replace(/[.\s]+$/, '')}`
     case 'sent':
@@ -743,13 +732,15 @@ export function conversationOf(
 
 /**
  * The agent's lines of what it is doing that came between two of the person's messages, folded
- * into one row of the open seat: how many, and how long from the first to the last.
+ * into one row of the open seat: how many, and how long from the first to the last, in whole
+ * seconds under a minute and by the clock after, as a step of the start says it.
  */
 export function foldedSteps(lines: { text: string; at: number }[]): string {
   if (!lines.length) return ''
   const span = lines[lines.length - 1]!.at - lines[0]!.at
   const n = lines.length
-  const time = span < 60_000 ? `${Math.max(1, Math.round(span / 1000))} s` : `${Math.floor(span / 60_000)} min ${Math.round((span % 60_000) / 1000)} s`
+  const s = Math.max(1, Math.round(span / 1000))
+  const time = s < 60 ? `${s} s` : clockOf(s * 1000)
   return `${n === 1 ? '1 step' : `${n} steps`} · ${time}`
 }
 
@@ -799,7 +790,7 @@ export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, fai
     }
   if (status === 'cut') return { kind: 'cut', text: 'Cut off when It stopped', after: 'type to carry on' }
   if (status === 'stopped') return { kind: 'stopped', text: 'Stopped', ...(w.said ? { after: w.said.text } : {}) }
-  if (w.said) return { kind: 'idle', text: w.said.text, after: ageSaid(w.said.at, now) }
+  if (w.said) return { kind: 'idle', text: w.said.text, after: ago(w.said.at, now) }
   return { kind: 'idle', text: `${app} has finished its turn` }
 }
 

@@ -183,7 +183,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     await press('Add a display')
     expect(host.querySelector('.pair-address')).toBeNull()
     expect(host.querySelector('.qr')).toBeNull()
-    expect(host.textContent).toContain('Only this computer can reach It. Turn the network on there:')
+    expect(host.textContent).toContain('Only the machine It runs on can reach It. Turn the network on there:')
     expect(text('.copyable-text')).toBe('it network on')
     // A second browser on the same machine can be paired with the code meanwhile
     expect(host.textContent).toContain('A browser on this machine can use http://localhost:3000 with')
@@ -331,7 +331,7 @@ describe('what is said of an agent app on a machine', () => {
     expect(host.textContent).not.toContain('waiting for the add-on to be repaired')
   })
 
-  test('an installed add-on stays unverified until loaded code reports, and is offline while its machine is not heard from', async () => {
+  test('an installed add-on stays unverified until loaded code reports, and its machine is said to be off while its machine is not heard from', async () => {
     const connected = [{ id: 'claude-code', version: '2.1.0', addon: 'connected' }]
     watched['machines:list'] = [machine(Date.now(), connected, ['claude-code'])]
     const { Machines } = await import('./machines')
@@ -343,7 +343,7 @@ describe('what is said of an agent app on a machine', () => {
     watched['machines:list'] = [machine(Date.now() - 3_600_000, connected, ['claude-code'])]
     await show(createElement(Machines))
     // Its add-on is installed, and nothing is handed to a conversation there until the machine is online
-    expect(notes()).toEqual(['Installed, offline'])
+    expect(notes()).toEqual(['Installed, machine off'])
   })
 
   test('an app turned on that the machine no longer finds keeps its row, which says so and what to do, and can be turned off', async () => {
@@ -395,15 +395,15 @@ describe('what is said of an agent app on a machine', () => {
     // Quiet for longer than three of the times it says it is alive
     watched['machines:list'] = [machine(Date.now() - 101_000, connected, ['claude-code'])]
     await show(createElement(Machines))
-    expect(said()).toEqual(['Last seen 2 min ago'])
-    expect(notes()).toEqual(['Installed, offline'])
+    expect(said()).toEqual(['Off, last seen 2 min ago'])
+    expect(notes()).toEqual(['Installed, machine off'])
     await act(async () => root.unmount())
     host.remove()
     // Heard from a moment ago, and then its connector said it was stopping
     watched['machines:list'] = [{ ...machine(Date.now() - 5000, connected, ['claude-code']), off: true }]
     await show(createElement(Machines))
-    expect(said()).toEqual(['Last seen just now'])
-    expect(notes()).toEqual(['Installed, offline'])
+    expect(said()).toEqual(['Off, last seen just now'])
+    expect(notes()).toEqual(['Installed, machine off'])
   })
 
   test('a newer It that a machine has learned is out is said under its name, with the button that has the machine put it in place, the machine It runs on first', async () => {
@@ -954,7 +954,7 @@ describe('the network as a switch', () => {
     await panel()
     const shown = [...host.querySelectorAll('.net-way')].map((way) => [way.querySelector('b')!.textContent, way.querySelector('small')!.textContent])
     expect(shown).toEqual([
-      ['This computer only', 'Nothing but the machine It runs on can open It.'],
+      ['Only the machine It runs on', 'Nothing but the machine It runs on can open It.'],
       [
         'Anyone on this network',
         'Any device on the same Wi-Fi or wired network can open It and its pairing screen, over plain http. On shared Wi-Fi that is everyone there. Not the internet.',
@@ -1106,10 +1106,10 @@ describe('where the links agents give are', () => {
     await show(createElement(LinkChoice))
   }
 
-  test('with the network off, this computer is the one place offered, and the person is told that another comes once another device can reach It', async () => {
+  test('with the network off, the machine It runs on is the one place offered, and the person is told that another comes once another device can reach It', async () => {
     watched['network:get'] = stands()
     await panel()
-    expect(offered()).toEqual([['This computer', HERE]])
+    expect(offered()).toEqual([['The machine It runs on', HERE]])
     expect(chosen()).toEqual([true])
     expect(text('.net-said')).toBe('Another place is offered here once another device can reach It.')
   })
@@ -1118,7 +1118,7 @@ describe('where the links agents give are', () => {
     watched['network:get'] = stands({ on: true, addresses: [NAMED], tailnet: true, links: { local: HERE, tailnet: NAMED } })
     await panel()
     expect(offered()).toEqual([
-      ['This computer', HERE],
+      ['The machine It runs on', HERE],
       ['My tailnet', NAMED],
     ])
     expect(chosen()).toEqual([true, false])
@@ -1135,13 +1135,13 @@ describe('where the links agents give are', () => {
     watched['network:get'] = stands({ on: true, addresses: [LAN], links: { local: HERE, tailnet: NAMED, network: LAN } })
     await panel()
     expect(offered()).toEqual([
-      ['This computer', HERE],
+      ['The machine It runs on', HERE],
       ['My tailnet', NAMED],
       ['This network', LAN],
     ])
     await networkIs(stands({ on: true, addresses: [LAN], exposed: 'has a public address (203.0.113.7)', links: { local: HERE, network: LAN } }) as never)
     expect(offered()).toEqual([
-      ['This computer', HERE],
+      ['The machine It runs on', HERE],
       ['This network', LAN],
     ])
   })
@@ -1150,7 +1150,7 @@ describe('where the links agents give are', () => {
     watched['network:get'] = stands({ link: 'tailnet' })
     await panel()
     expect(offered()).toEqual([
-      ['This computer', HERE],
+      ['The machine It runs on', HERE],
       ['My tailnet', null],
     ])
     // The choice is the one that was made, and not this computer, which would leave nothing to choose to give it up
@@ -1159,17 +1159,17 @@ describe('where the links agents give are', () => {
     const tailnet = host.querySelectorAll('.link-way')[1]!
     expect(tailnet.querySelector('.chip')!.textContent).toBe('Not reachable now')
     expect(tailnet.textContent).toContain(
-      'It cannot be reached there as the network stands, so agents give this computer’s link until it can. Choose This computer to keep the links there.',
+      'It cannot be reached there as the network stands, so until it can, links are at the machine It runs on. Choose that to keep them there.',
     )
     // Two places are shown, so nothing is said of another to come
     expect(host.querySelector('.net-said')).toBeNull()
   })
 
-  test('choosing this computer while the choice made cannot be reached asks the backend for it, and the place that cannot be reached goes', async () => {
+  test('choosing the machine It runs on while the choice made cannot be reached asks the backend for it, and the place that cannot be reached goes', async () => {
     watched['network:get'] = stands({ link: 'network' })
     await panel()
     expect(offered()).toEqual([
-      ['This computer', HERE],
+      ['The machine It runs on', HERE],
       ['This network', null],
     ])
     await act(async () => places()[0]!.click())
@@ -1177,7 +1177,7 @@ describe('where the links agents give are', () => {
     expect(asked).toEqual([{ to: 'local' }])
     // The backend took it, and says so
     await networkIs(stands() as never)
-    expect(offered()).toEqual([['This computer', HERE]])
+    expect(offered()).toEqual([['The machine It runs on', HERE]])
     expect(chosen()).toEqual([true])
     expect(text('.net-said')).toBe('Another place is offered here once another device can reach It.')
   })

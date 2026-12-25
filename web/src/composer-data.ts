@@ -230,10 +230,10 @@ export interface MachineChoice {
   state: string | null
 }
 
-/** A machine's state where no start can be made on it now. */
+/** A machine's state where no start can be made on it now. One stopped there and one not heard from are both off, as Machines and a refused start say. */
 export function machineState(m: MachineRow, now: number): string | null {
   if (machineOnline(m, now)) return null
-  return m.off ? 'off' : m.paused ? 'paused' : 'offline'
+  return !m.off && m.paused ? 'paused' : 'off'
 }
 
 /**
@@ -266,9 +266,8 @@ export function startBlocked(machine: MachineRow | null, app: AppChoice | null, 
   if (!machine) return { menu: 'machine', text: 'Choose the machine the agent works on.' }
   const name = machine.name
   const down = machineState(machine, now)
-  if (down === 'off') return { menu: 'machine', text: `${name} is off. Start It there, or choose another machine.` }
   if (down === 'paused') return { menu: 'machine', text: `${name} hands nothing to an agent for now. Update It there, or choose another machine.` }
-  if (down) return { menu: 'machine', text: `${name} is offline. Start It there, or choose another machine.` }
+  if (down) return { menu: 'machine', text: `${name} is off. Start It there, or choose another machine.` }
   if (app) return null
   if (appChoices(machine).some((a) => a.word === 'Update It there'))
     return { menu: 'model', text: `It on ${name} is too old to start its agent apps. Update It there, or choose an app on another machine.` }

@@ -62,7 +62,7 @@ import {
   useWorkspace,
 } from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
-import { I, type MenuProps, MoreButton, Seat, STOP_KEY, seatClock, Title, TypeBox, timeOf, toldInOrder, useNewest, Who } from './workspace-seat'
+import { I, type MenuProps, MoreButton, Seat, seatClock, stopTitle, Title, TypeBox, timeOf, toldInOrder, useNewest, Who } from './workspace-seat'
 import {
   allowedFor,
   clockOf,
@@ -724,8 +724,8 @@ function Forming(p: FormingProps) {
       : again
         ? `Say something to start ${app} again with…`
         : working
-          ? `Tell ${app} something while it works…`
-          : `Tell ${app} something…`
+          ? `Type to ${app} while it works…`
+          : `Type to ${app}…`
 
   return (
     <>
@@ -822,7 +822,13 @@ function Forming(p: FormingProps) {
             startsAgain={startsAgain}
           >
             {stoppable(status) && p.allowed.stop && (
-              <button type="button" className="ws-stopb ws-dock-stop" onClick={p.onStop} disabled={p.stopAsked || w.stopping} title={`Stop (${STOP_KEY})`}>
+              <button
+                type="button"
+                className="ws-stopb ws-dock-stop"
+                onClick={p.onStop}
+                disabled={p.stopAsked || w.stopping}
+                title={stopTitle(status === 'unreachable')}
+              >
                 {I.stop()} <span>{w.stopping ? 'Stopping…' : 'Stop'}</span>
               </button>
             )}
@@ -910,7 +916,7 @@ export function OpensOn({ w }: { w: Workspace }) {
               key={d.id}
               className="ws-mi"
               disabled={Boolean(d.lockedTo)}
-              title={d.lockedTo ? `Locked to ${d.lockedTo.title}. Unlock it there first.` : undefined}
+              title={d.lockedTo ? `Locked to “${d.lockedTo.title}”. Unlock it there first.` : undefined}
               onClick={() => pick(d.id)}
             >
               {I.screen()}
