@@ -2,7 +2,7 @@
 // sight, whether the key is an input method's own, and whether it is the rest of what was being
 // typed in a box that has gone. And what the keys that scroll a page scroll.
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
-import { composing, DIALOG_OR_MENU, guardTyping, openInSight, REST_MS, scrollByKeys, stillTyping } from './keys'
+import { composing, DIALOG_OR_MENU, guardTyping, openInSight, REST_MS, scrollByKeys, slashToType, stillTyping } from './keys'
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -20,6 +20,19 @@ test('a dialog in sight is open, and one that is out of sight with the views kep
 test('a menu counts only where it is asked about', () => {
   document.body.innerHTML = '<div role="menu"></div>'
   expect([openInSight(), openInSight(DIALOG_OR_MENU)]).toEqual([false, true])
+})
+
+test('a slash goes to the box to type to the agent in where it is open in sight, over a page and in a workspace, and opens it where it is not', () => {
+  const open = vi.fn()
+  for (const at of ['page-talk--open', 'ws-seat--open']) {
+    open.mockClear()
+    document.body.innerHTML = `<section class="${at}"><button></button><textarea></textarea></section>`
+    slashToType(open)
+    expect([document.activeElement, open.mock.calls.length]).toEqual([document.querySelector('textarea'), 0])
+    document.querySelector<HTMLElement>('section')!.style.display = 'none'
+    slashToType(open)
+    expect(open).toHaveBeenCalledOnce()
+  }
 })
 
 test('a key is an input method’s own while a word is composed, and so is the Enter with which Safari says a moment later that the word was ended', () => {

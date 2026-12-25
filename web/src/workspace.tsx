@@ -19,7 +19,7 @@ import { OthersNeed } from './calls'
 import { barEdge, noticesEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
 import { showWorking } from './grid'
-import { composing, DIALOG_OR_MENU, openInSight } from './keys'
+import { composing, DIALOG_OR_MENU, openInSight, slashToType } from './keys'
 import { ago, api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, serverNow, stopMade, useBackendTakes, useTitle } from './lib'
 import type { Listening } from './listening'
 import { escapeInBar, ownerOf } from './media'
@@ -401,7 +401,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       if (openInSight(DIALOG_OR_MENU)) return
       if (e.key === '/') {
         e.preventDefault()
-        if (phase === 'page') setSeatOpen(true)
+        if (phase === 'page') slashToType(() => setSeatOpen(true))
         else setFocusDock((n) => n + 1)
       } else if (e.key === 'f' || e.key === 'F') {
         if (!fullscreenAvailable()) return
