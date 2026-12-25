@@ -1903,6 +1903,20 @@ describe('the call of the workspace that shows this page', () => {
     expect(host.querySelector('.page-call iframe, .page-call button')).toBeNull()
   })
 
+  test('answered or put away with the keyboard in it, the page’s own hands the keyboard to the button that opens the box to its agent, as a sentence that was kept does', async () => {
+    Object.assign(PAGE, { call: OWN })
+    await shown()
+    const talk = host.querySelector('.talk-btn')
+    host.querySelector<HTMLElement>('.page-call')!.focus()
+    Object.assign(PAGE, { call: null })
+    await drawnAgain()
+    expect([host.querySelector('.page-call'), document.activeElement === talk]).toEqual([null, true])
+    const away = host.querySelector<HTMLButtonElement>('.call-seen button')!
+    away.focus()
+    await act(async () => away.click())
+    expect([host.querySelector('.call-seen'), document.activeElement === talk]).toEqual([null, true])
+  })
+
   test('is said so on a screen though it is its sentence alone, and beside the page’s own', async () => {
     Object.assign(PAGE, { workspaceCall: { ...OVER, framed: false }, call: OWN })
     await shown(false)

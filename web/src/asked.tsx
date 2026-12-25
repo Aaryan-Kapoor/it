@@ -59,15 +59,21 @@ export function useChosen<T>(stands: T): { shown: T; waiting: boolean; choose: (
  * forgotten, which left the keyboard on nothing: given as its `ref`, it hands the keyboard to what
  * comes into its place, or else to the one before it, as Pages does for a card, or else to the
  * first button there is beside it, or in the view it was in. The keyboard is the row's too while it is in a question asked
- * from it: the row can go before the question has closed.
+ * from it: the row can go before the question has closed. Where something else than a button beside
+ * it is what a person goes on from, `to` says what.
  */
-export const handsOn = (el: HTMLElement | null) => () => {
+export const handsOn = (el: HTMLElement | null, to?: () => HTMLElement | null | undefined) => () => {
   const at = document.activeElement
-  if (!el?.contains(askedFrom(at) ?? at)) return
+  const inIt = el?.contains(at)
+  if (!el || !(inIt || el.contains(askedFrom(at)))) return
+  const give = (next: HTMLElement, how?: FocusOptions) => {
+    if (!inIt) givesBackTo(at, next)
+    next.focus(how)
+  }
+  const said = to?.()
+  if (said) return give(said, { preventScroll: true })
   for (const beside of [el.nextElementSibling, el.previousElementSibling, el.closest('section'), el.closest('main')]) {
     const next = [...(beside instanceof HTMLButtonElement ? [beside] : (beside?.querySelectorAll('button') ?? []))].find((b) => !el.contains(b) && !b.disabled)
-    if (!next) continue
-    givesBackTo(at, next)
-    return next.focus()
+    if (next) return give(next)
   }
 }

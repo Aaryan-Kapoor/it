@@ -996,7 +996,11 @@ export function PageView({
       {asking}
       {/* The call its agent has open for the page, under the bar: its sentence, and its small page in a frame of its own, as its agent wrote it */}
       {over && <CallCard call={over} shows={false} elsewhere={owner ? ANSWERED_UNLOCKED : ANSWERED_ELSEWHERE} className="page-call" />}
-      {call ? <CallCard call={call} most={320} className="page-call" barSays /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} />}
+      {call ? (
+        <CallCard call={call} most={320} className="page-call" barSays next={() => talkButton.current} />
+      ) : (
+        seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} next={() => talkButton.current} />
+      )}
       {/* It is said aloud as it comes, as a workspace's seat says it, from a region that is there before it */}
       <Aloud>{over || called ? needsYouSaid({ sentence: [over?.sentence, called?.sentence].filter(Boolean).join(' ') }) : ''}</Aloud>
       <ChangedAloud of={page.id} version={page.version} title={page.title} />

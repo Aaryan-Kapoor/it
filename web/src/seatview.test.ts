@@ -1121,6 +1121,45 @@ test('closed with the keyboard, the open seat gives the keyboard to the button t
   expect(document.activeElement?.getAttribute('aria-label')).toBe('Open the conversation')
 })
 
+test('what goes from the closed seat with the keyboard on it hands it to the button that opens the seat, whatever look the seat takes then', async () => {
+  const none = { ...W, call: null, waitsOn: null }
+  const plain = { ...CALL, framed: false }
+  const opener = () => document.activeElement?.getAttribute('aria-label')
+  const placed = { placement: { placed: true, style: {} } }
+  // A call that is answered or put away, in its small page or on its card, also where the page has a place for the seat, which it takes then
+  for (const after of [{}, placed]) {
+    await seat(after)
+    ;(host.querySelector('.call') as HTMLElement).focus()
+    await seat({ w: none, line: { kind: 'idle', text: 'Done' }, ...after })
+    expect(opener()).toBe('Open the conversation')
+  }
+  // A sentence that was kept, and is put away
+  for (const look of [{}, placed]) {
+    await seat({ w: none, line: { kind: 'idle', text: 'Done' }, seenCall: plain, ...look })
+    ;(host.querySelector('.ws-seat [aria-label="Put this away"]') as HTMLElement).focus()
+    await seat({ w: none, line: { kind: 'idle', text: 'Done' }, ...look })
+    expect(opener()).toBe('Open the conversation')
+  }
+  // Stop and Try again, which take one press
+  await seat({ w: none, working: true, line: { kind: 'working', text: 'Migrating' } })
+  const stop = host.querySelector('.ws-stopx') as HTMLButtonElement
+  stop.focus()
+  await act(async () => stop.click())
+  expect([stopped.length, opener()]).toEqual([1, 'Open the conversation'])
+  let again = 0
+  await seat({ w: none, line: { kind: 'failed', text: 'Stopped' }, onRetry: () => void again++ })
+  const retry = host.querySelector('.ws-retry') as HTMLButtonElement
+  retry.focus()
+  await act(async () => retry.click())
+  expect([again, opener()]).toEqual([1, 'Open the conversation'])
+  // And a call that goes takes the keyboard from nothing the person is at
+  await seat()
+  const elsewhere = host.querySelector<HTMLButtonElement>('.ws-more button')!
+  elsewhere.focus()
+  await seat({ w: none, line: { kind: 'idle', text: 'Done' } })
+  expect(document.activeElement).toBe(elsewhere)
+})
+
 test('the seat’s menu is moved through with the arrows, Home and End', async () => {
   const { allowedFor } = await import('./workspace-words')
   const w = { ...W, call: null, waitsOn: null }
