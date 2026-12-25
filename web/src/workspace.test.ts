@@ -369,6 +369,27 @@ describe('where what the person typed has got to', () => {
     expect(deliverySaid({ is: 'dropped' }, null)).toBe('Not given to your agent: you stopped it first')
   })
 
+  test('one that waits while its machine is off names the machine, as the bar over a page does, and not one that was removed', () => {
+    const typed = {
+      id: 'm1',
+      who: 'person' as const,
+      text: 'And a chart',
+      at: NOW - 60_000,
+      actionId: 'a1',
+      fate: 'waiting' as const,
+      handedAt: null,
+      answers: null,
+    }
+    const said = (over: Partial<Workspace>) => {
+      const w = ws(over)
+      return deliverySaid(conversationOf({ ...w, messages: [...w.messages, typed] }, [], 'idle', NOW, true)[1]!.delivery!, 'Codex')
+    }
+    expect(said({ machineSeenAt: null })).toBe('Waits until studio is on')
+    expect(said({ machineSeenAt: NOW - 200_000 })).toBe('Waits until studio is on')
+    expect(said({ machineSeenAt: null, machineGone: true })).toBe('Waits until Codex can listen')
+    expect(said({})).toBe('Waits until Codex can listen')
+  })
+
   test('one offered to a conversation that is not running waits until the agent can listen, after a moment', () => {
     expect(deliveryOf('waiting', ws(), 'idle', NOW - 1000, NOW)).toEqual({ is: 'sent' })
     expect(deliveryOf('waiting', ws(), 'idle', NOW - 10_000, NOW)).toEqual({ is: 'waits' })

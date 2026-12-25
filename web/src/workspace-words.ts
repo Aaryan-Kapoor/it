@@ -17,7 +17,7 @@ import {
 } from '@it/protocol'
 import { appName } from './appmark'
 import { askingOf } from './composer-data'
-import { ago } from './lib'
+import { ago, heardBy } from './lib'
 
 /** A call the agent made for the person with `it attention`, for the workspace or for the page it shows. */
 export type Call = AttentionCall
@@ -594,7 +594,7 @@ export type Delivery =
   | { is: 'refused'; why: string }
   | { is: 'sent' }
   | { is: 'busy' }
-  | { is: 'waits' }
+  | { is: 'waits'; machine?: string }
   | { is: 'with' }
   | { is: 'dropped' }
 
@@ -615,7 +615,7 @@ export function deliverySaid(d: Delivery, named: string | null): string {
     case 'busy':
       return `Sent. ${named ?? 'Your agent'} is busy, and gets it when it is free`
     case 'waits':
-      return `Waits until ${app} can listen`
+      return d.machine ? `Waits until ${d.machine} is on` : `Waits until ${app} can listen`
     case 'with':
       return `With ${app}`
     case 'dropped':
@@ -705,8 +705,11 @@ export function conversationOf(
   now: number,
   connected: boolean,
 ): Said[] {
+  // What waits for a machine that is off says so, as the bar over a page does: nothing its agent does would bring it
+  const off = !w.machineGone && !machineOnline(w, heardBy(now)) ? (w.machine.name ?? 'its machine') : null
   const out: Said[] = w.messages.map((m, i) => {
-    const delivery = m.who === 'person' && i > 0 ? deliveryOf(m.fate, w, status, m.at, now) : undefined
+    const got = m.who === 'person' && i > 0 ? deliveryOf(m.fate, w, status, m.at, now) : undefined
+    const delivery: Delivery | undefined = off && got?.is === 'waits' ? { is: 'waits', machine: off } : got
     return {
       id: m.id,
       who: m.who,
