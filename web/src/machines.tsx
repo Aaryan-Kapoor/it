@@ -705,7 +705,7 @@ function AppRow({ m, h, online, act, refused }: { m: Machine; h: Harness; online
                   : (modes.choices.find((c) => c.id === mode)?.says ?? modes.choices[0]!.says)}
               </span>
               {/* What a start goes by where the person chose nothing for new pages (`defaultMode`): the choice is of more than what is reopened */}
-              {(m.starts ?? []).includes(startRoute(h.id)) && startModes(h.id).some((c) => c.id === mode) && (
+              {(m.starts ?? []).some((s) => s === startRoute(h.id) || s === startRoute(h.id, 't3')) && startModes(h.id).some((c) => c.id === mode) && (
                 <span className="row-sub wake-mode-say">
                   New pages start this way too{asked ? `, as “${asked}”` : ''}, unless you choose another for them in Settings.
                 </span>

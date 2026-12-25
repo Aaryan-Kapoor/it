@@ -327,6 +327,10 @@ describe('how a reopened conversation runs, chosen beside an app’s Auto-wake',
     machines = [connected({ starts: ['claude-code'], wakeModes: [{ harness: 'claude-code', mode: CONVERSATIONS_OWN }] })]
     await act(async () => root.render(createElement((await import('./machines')).Machines)))
     expect([says('Codex'), says('Claude Code')]).toEqual([false, false])
+    // Started only as a thread of T3 Code, a new page goes by the same choice
+    machines = [connected({ starts: ['t3:claude-code'] })]
+    await act(async () => root.render(createElement((await import('./machines')).Machines)))
+    expect([says('Codex'), says('Claude Code')]).toEqual([false, true])
   })
 
   test('is shown for no app without an entry, and not where Auto-wake is off', async () => {
