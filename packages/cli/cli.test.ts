@@ -2277,7 +2277,7 @@ describe.skipIf(process.platform === 'win32')('building the standalone programs'
     // A Bun of the version the workflow pins, in another build of it than the notices name
     writeFileSync(
       path.join(scratch, 'bun'),
-      `#!/bin/sh\necho "$1" >> '${asked}'\ncase "$1" in --revision) echo 1.3.11+0000000aa ;; --version) echo 1.3.11 ;; esac\n`,
+      `#!/bin/sh\necho "$1" >> '${asked}'\ncase "$1" in --revision) echo 1.4.5+0000000aa ;; --version) echo 1.4.5 ;; esac\n`,
       { mode: 0o755 },
     )
     const built = path.join(__dirname, 'dist', 'bin')
@@ -2291,7 +2291,7 @@ describe.skipIf(process.platform === 'win32')('building the standalone programs'
       expect([ran.status, ran.stdout]).toEqual([1, ''])
       // It says which Bun the programs are built with, by what that Bun reports of itself, or that the notices do not say
       expect(ran.stderr).toMatch(
-        /^the programs are built with the Bun that (reports itself as \S+, which is what THIRD_PARTY_NOTICES\.md describes, and this Bun reports itself as 1\.3\.11\+0000000aa|THIRD_PARTY_NOTICES\.md describes, and \S+sources\.json does not say which Bun that is)\n$/,
+        /^the programs are built with the Bun that (reports itself as \S+, which is what THIRD_PARTY_NOTICES\.md describes, and this Bun reports itself as 1\.4\.5\+0000000aa|THIRD_PARTY_NOTICES\.md describes, and \S+sources\.json does not say which Bun that is)\n$/,
       )
       // Bun was asked which build it is at most, and never to build
       expect(existsSync(asked) ? readFileSync(asked, 'utf8').trim().split('\n') : []).not.toContain('build')

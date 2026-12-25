@@ -754,7 +754,7 @@ trust_level = "trusted"
   const whileItRuns = await barSays('Codex is working', patience(30_000))
   check(
     'while a turn the person started runs, the bar above the page says that Codex is working, and offers no Stop',
-    whileItRuns === 'Codex is working' && (await tab.locator('.page-nav button[aria-label="Stop the agent"]').count()) === 0,
+    whileItRuns === 'Codex is working' && (await tab.locator('.page-nav button[aria-label="Stop Codex"]').count()) === 0,
     JSON.stringify({ whileItRuns }),
   )
   const ran = await tui.until(/Doneworking/, 60_000)

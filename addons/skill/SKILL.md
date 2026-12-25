@@ -31,7 +31,7 @@ Everything a page shows that can change, and every control on it, lives in its s
 
 1. **Write the page** in ordinary HTML, CSS and JavaScript, one file or a folder, designed as the next section says, with a place for your answers (step 5).
 2. **Publish and show it**: `it create "Deploy plan" --id deploy-plan --file plan.html --state '{"status":"Building"}' --open`. That prints the page's `url`, and `shownOn`, the display asked to bring it up: the one in use.
-3. **Give the user the `url` in chat, every time you make a page**, in one short line that says what is on it. `shownOn` in what is printed names the displays that were asked. Asked is all it says: one whose browser is closed does not open by itself, so the link is how they get there. If `shownOn` is empty, or the command printed `notShown`, read `it help showing` before you say anything about displays. Once, where it fits, say that the page is on their phone too, or that `it site` pairs one, and that they can type to you in the box above the page.
+3. **Give the user the `url` in chat, every time you make a page**, in one short line that says what is on it. `shownOn` in what is printed names the displays that were asked. Asked is all it says: one whose browser is closed does not open by itself, so the link is how they get there. If `shownOn` is empty, or the command printed `notShown`, read `it help showing` before you say anything about displays. Once, where it fits, say that the page is on their phone too, or that "Add a display" under Displays on It's site pairs one, and that they can type to you above the page.
 4. **The user acts on the page.** What they did arrives here as a message that begins `[It]`, names the page and the action, and ends with `[action <id>]`. Where the message is `[It]` and nothing more, those words were handed to you beside it, out of the user's sight: act on them as on any action. If you cannot see what it carried, `it action <id>` prints it.
 5. **Answer on the page.** The user is looking at the page and not at this conversation, so that is where your answer goes: `it patch` or `it set` changes the page's state and the page shows it, `it update` publishes a new version when the page itself must change, and `it say deploy-plan "…"` puts a line of your own words above the page. In chat, a few words at most, and never what the page already shows unless they ask for it there. If they answer in chat, take it from there and bring the page up to date.
 
@@ -84,7 +84,7 @@ A page is shown in a sandbox with no cookies and no storage that lasts, and may 
 
 ## Bring them back
 
-When a long task finishes, or you need an approval or an answer to go on, send one notification with the page's id: `it notify "Tests pass. The release notes are ready for you" --id release`. One line, at most 1000 characters, only for what is worth an interruption, never one per step. A button on it needs `--id`, for the page its press comes back to.
+When a long task finishes, or you need an approval or an answer to go on, send one notification with the page's id: `it notify "Tests pass. The release notes are ready for you" --id release`. One line, at most 1000 characters, only for what is worth an interruption, never one per step. A closed display shows the first 180, and no buttons. A button on it needs `--id`, for the page its press comes back to.
 
 ## Rules
 
@@ -97,7 +97,7 @@ When a long task finishes, or you need an approval or an answer to go on, send o
 
 ## Commands
 
-Run no command that is not here or in `it help`: there are no others.
+There are no commands but these and those in `it help`.
 
 | Command | What it does |
 |---|---|
@@ -113,7 +113,7 @@ Run no command that is not here or in `it help`: there are no others.
 | `it list` · `it read <id>` · `it delete <id>` · `it displays` · `it site` · `it status` | The pages, one page, removing one, the displays, pairing this machine's browser, and how It stands |
 | `it attention "<sentence>" [--id <id>]` | Call the user when you need them: `it help attention` |
 | `it doing "<text>"` · `it say "<text>"` · `it title "<text>"` | In a workspace: what you are doing now, your words, and its name |
-| `it help <topic>` | More, when you need it: `showing`, `page`, `waiting`, `actions`, `workspace`, `attention` |
+| `it help <topic>` | More, when needed: `showing`, `page`, `waiting`, `actions`, `workspace`, `attention` |
 
 ## When the user started you from It
 
@@ -125,4 +125,4 @@ When It reopens this conversation for what a page sent, nobody is watching: do o
 
 ## The tour
 
-When the user asks for the It tour, run `it tour` and follow what it prints, its rules first. It shows pages that come with It, so do not write pages of your own for it unless the tour tells you to.
+When the user asks for the It tour, run `it tour` and follow what it prints, its rules first. Its pages come with It: write none unless it tells you to.

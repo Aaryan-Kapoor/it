@@ -1,13 +1,12 @@
 // A child this program waits for, with a limit on how long it may run (`src/child.ts`).
 //
-// The first group stands in for the child and the clock. The second starts real children, after
-// a quiet stretch longer than their limit, which is what ended a child at once in the standalone
-// program on Windows. Under vitest it runs on Node, where no limit is cut short. CI also runs
-// this file with `bun test ./packages/cli/child.test.ts` on Windows, under the Bun that the
-// standalone program is built with, which is where the second group shows whether It is safe.
+// The last group starts real children after a quiet stretch longer than their limit. A Bun
+// before 1.4.0 ended such a child at once on Windows. CI also runs this file with
+// `bun test ./packages/cli/child.test.ts` on Windows, under the Bun that the standalone program
+// is built with, which is where it shows that a child there is given its whole limit.
 import { execFile, type SpawnSyncReturns, spawnSync } from 'node:child_process'
 import { describe, expect, test } from 'vitest'
-import { printed, runSync, unlessCutShort } from './src/child'
+import { cutShort, printed } from './src/child'
 
 const timedOut = () => Object.assign(new Error('spawnSync child ETIMEDOUT'), { code: 'ETIMEDOUT' })
 const ran = (over: Partial<SpawnSyncReturns<string>>): SpawnSyncReturns<string> => ({
@@ -22,86 +21,10 @@ const ran = (over: Partial<SpawnSyncReturns<string>>): SpawnSyncReturns<string> 
 const cut = ran({ status: null, signal: 'SIGTERM', error: timedOut() })
 const fine = ran({ stdout: 'answer' })
 
-/** A child that gives each of `results` in turn, each after the milliseconds beside it on a clock of its own. */
-function stand(...results: [SpawnSyncReturns<string>, number][]) {
-  let now = 1000
-  let runs = 0
-  return {
-    run: () => {
-      const [result, ms] = results[runs++]!
-      now += ms
-      return result
-    },
-    clock: () => now,
-    runs: () => runs,
-  }
-}
-
-describe('a child that its limit ended before its time', () => {
-  test('is run once more, and what the second run gives is given back', () => {
-    const child = stand([cut, 25], [fine, 2000])
-    expect(unlessCutShort(child.run, 60_000, undefined, child.clock)).toBe(fine)
-    expect(child.runs()).toBe(2)
-  })
-
-  test('is never run a third time, however the second run ends', () => {
-    const child = stand([cut, 25], [cut, 30], [fine, 1])
-    expect(unlessCutShort(child.run, 60_000, undefined, child.clock)).toBe(cut)
-    expect(child.runs()).toBe(2)
-  })
-
-  test('is run once more where the limit was only shortened, however little', () => {
-    for (const ms of [20_000, 29_000]) {
-      const child = stand([cut, ms], [fine, 25_000])
-      expect(unlessCutShort(child.run, 30_000, undefined, child.clock)).toBe(fine)
-      expect(child.runs()).toBe(2)
-    }
-  })
-
-  test('is run once more only where what a second run needs still holds', () => {
-    const held = stand([cut, 25], [fine, 2000])
-    const shown: unknown[] = []
-    expect(unlessCutShort(held.run, 30_000, (first) => shown.push(first) > 0, held.clock)).toBe(fine)
-    // It is asked with what the first run gave
-    expect(shown).toEqual([cut])
-    expect(held.runs()).toBe(2)
-    const gone = stand([cut, 25], [fine, 2000])
-    expect(unlessCutShort(gone.run, 30_000, () => false, gone.clock)).toBe(cut)
-    expect(gone.runs()).toBe(1)
-  })
-})
-
-describe('a child that is run once', () => {
-  test('one that really ran out of its time', () => {
-    // Its clock read a few milliseconds apart from the runtime's, either way
-    for (const ms of [60_004, 59_990]) {
-      const child = stand([cut, ms], [fine, 1])
-      expect(unlessCutShort(child.run, 60_000, () => true, child.clock)).toBe(cut)
-      expect(child.runs()).toBe(1)
-    }
-  })
-
-  test('one that ended well', () => {
-    const child = stand([fine, 5], [fine, 1])
-    expect(unlessCutShort(child.run, 60_000, undefined, child.clock)).toBe(fine)
-    expect(child.runs()).toBe(1)
-  })
-
-  test('one that failed in any other way, however soon', () => {
-    const missing = ran({ status: null, error: Object.assign(new Error('spawnSync child ENOENT'), { code: 'ENOENT' }) })
-    const refused = ran({ status: 1, stderr: 'no' })
-    for (const result of [missing, refused]) {
-      const child = stand([result, 3], [fine, 1])
-      expect(unlessCutShort(child.run, 60_000, undefined, child.clock)).toBe(result)
-      expect(child.runs()).toBe(1)
-    }
-  })
-
-  test('one given no limit, which nothing can have cut short', () => {
-    const child = stand([cut, 3], [fine, 1])
-    expect(unlessCutShort(child.run, undefined, undefined, child.clock)).toBe(cut)
-    expect(child.runs()).toBe(1)
-  })
+test('a child ended well before its limit was ended by something else, and one that came back about then by the limit', () => {
+  expect(cutShort(25, 60_000)).toBe(true)
+  // Its clock read a few milliseconds apart from the runtime's, either way
+  for (const ms of [60_004, 59_990]) expect(cutShort(ms, 60_000)).toBe(false)
 })
 
 describe('what a child printed', () => {
@@ -131,30 +54,16 @@ const runtime =
 
 describe(`a real child after a quiet stretch longer than its limit, under ${runtime} on ${process.platform}`, () => {
   test('is given its whole limit when It waits for it', async () => {
-    runSync(...CHILD, { encoding: 'utf8', timeout: LIMIT })
+    spawnSync(...CHILD, { encoding: 'utf8', timeout: LIMIT })
     await quiet()
     const began = performance.now()
-    const after = runSync(...CHILD, { encoding: 'utf8', timeout: LIMIT })
+    const after = spawnSync(...CHILD, { encoding: 'utf8', timeout: LIMIT })
     const ms = Math.round(performance.now() - began)
     expect({ status: after.status, error: (after.error as NodeJS.ErrnoException | undefined)?.code, out: after.stdout.trim() }, `after ${ms} ms`).toEqual({
       status: 0,
       error: undefined,
       out: 'done',
     })
-  }, 20_000)
-
-  // What the runtime's own spawnSync does in the same place, said and not held to: the fault is
-  // the runtime's, and a later runtime may not have it
-  test('and what the runtime itself makes of it is said', async () => {
-    spawnSync(...CHILD, { encoding: 'utf8', timeout: LIMIT })
-    await quiet()
-    const began = performance.now()
-    const after = spawnSync(...CHILD, { encoding: 'utf8', timeout: LIMIT })
-    const ms = Math.round(performance.now() - began)
-    const code = (after.error as NodeJS.ErrnoException | undefined)?.code
-    console.log(
-      `${runtime} on ${process.platform}: spawnSync with a limit of ${LIMIT} ms, ${QUIET} ms after the one before it, ${code === 'ETIMEDOUT' ? `was ended at its limit after ${ms} ms` : `ended with ${after.status} after ${ms} ms`}`,
-    )
   }, 20_000)
 
   test('is given its whole limit when it is not waited for', async () => {

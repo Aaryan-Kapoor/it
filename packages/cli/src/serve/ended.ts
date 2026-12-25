@@ -42,7 +42,7 @@ export function failure(name: string, r: Ended & { out: string }, ms: number, fo
  * The same, as the log may say it: a word for how the child ended and the numbers that go with
  * it, in milliseconds. `not_started` with the system's code for why, where it could not be
  * started; `timed_out` where its limit ended it, and `cut_short` where the limit ended it before
- * its time, as a fault of the runtime does on Windows (see `child.ts`); `ended_by` with the
+ * its time (see `child.ts`); `ended_by` with the
  * signal; `exit_` with the code it ended with; and `unknown` where nothing says how it ended.
  */
 export function endedAs(r: Ended, ms: number, forMs?: number): string {

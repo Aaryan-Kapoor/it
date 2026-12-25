@@ -541,14 +541,14 @@ describe('what a program a run starts is given', () => {
 })
 
 describe('asking for what It gives only so often', () => {
-  test('is done again where It says to try again shortly, whether that is answered or thrown, and gives what is had in the end', async () => {
+  test('is done again where It says to try again in a moment, whether that is answered or thrown, and gives what is had in the end', async () => {
     let times = 0
     const answered = async () => (++times < 3 ? { ok: false, code: 'rate_limited' } : { ok: true, value: 'had' })
     expect(await patiently(answered, { wait: 1 })).toEqual({ ok: true, value: 'had' })
     expect(times).toBe(3)
     times = 0
     const thrown = async () => {
-      if (++times < 4) throw Object.assign(new Error('Too many requests. Try again shortly.'), { code: 'rate_limited' })
+      if (++times < 4) throw Object.assign(new Error('Too many requests. Try again in a moment.'), { code: 'rate_limited' })
       return 'had'
     }
     expect(await patiently(thrown, { wait: 1 })).toBe('had')
@@ -559,7 +559,7 @@ describe('asking for what It gives only so often', () => {
     let times = 0
     const never = async () => {
       times += 1
-      throw Object.assign(new Error('Too many requests. Try again shortly.'), { code: 'rate_limited' })
+      throw Object.assign(new Error('Too many requests. Try again in a moment.'), { code: 'rate_limited' })
     }
     await expect(patiently(never, { wait: 1 })).rejects.toMatchObject({ code: 'rate_limited' })
     expect(times).toBe(6)

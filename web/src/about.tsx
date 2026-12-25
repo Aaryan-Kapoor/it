@@ -44,7 +44,7 @@ export function About() {
   const said = (is: boolean | null | undefined, yes: string, no: string) => (is === true ? yes : is === false ? no : '…')
   return (
     <section>
-      <h3>Where It runs</h3>
+      <h2>Where It runs</h2>
       <ul className="rows panel">
         <Fact
           name="Starts by itself"

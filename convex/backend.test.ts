@@ -831,7 +831,7 @@ describe('what a paired screen may do, and what it may not', () => {
     expect(refusalCode(refused)).toBe('limit')
     // And is told what can be done, which is the owner's to do
     expect(String(refused)).toContain(
-      `It already has the most displays it can have (${QUOTA.displays}). Ask the person whose It this is to forget a display they no longer use, under Displays, and then try again.`,
+      `It has ${QUOTA.displays} displays, the most it keeps. Ask the person whose It this is to forget a display they no longer use, under Displays, and then try again.`,
     )
     await settle(t)
     expect(await displays()).toEqual(before)
@@ -917,6 +917,97 @@ describe('what a paired screen may do, and what it may not', () => {
       expect(await code(c)).toBe('ok')
   })
 
+  test('what a screen puts away or has seen of a notification sent to every display goes from its own tray, and stays new in the owner’s and is still pushed', async () => {
+    const { t, alice, m, s } = await household()
+    const other = await paired(t, 'alice', 'screen', 'alice-screen-key-002')
+    const laptop = { key: displayKey('alice') }
+    const wall = { key: 'alice-screen-key-002' }
+    const trays = async () =>
+      Promise.all(
+        [alice.browser.query(api.notifications.list, laptop), s.query(api.notifications.list, { key }), other.browser.query(api.notifications.list, wall)].map(
+          async (l) => (await l).map((n) => [n.text, n.seen]),
+        ),
+      )
+    await alice.browser.mutation(api.push.subscribe, { ...laptop, endpoint: PUSH('alive'), p256dh: 'p', auth: 'a' })
+    const { id } = await m.as.mutation(api.notifications.send, { text: 'Dinner is at eight', everywhere: true })
+    // The guest opens the tray, and the owner's bell still counts it
+    await s.mutation(api.notifications.seen, { key, ids: [id] })
+    expect(await trays()).toEqual([[['Dinner is at eight', false]], [['Dinner is at eight', true]], [['Dinner is at eight', false]]])
+    // And presses Clear all
+    await s.mutation(api.notifications.dismiss, { key, ids: [id] })
+    expect(await trays()).toEqual([[['Dinner is at eight', false]], [], [['Dinner is at eight', false]]])
+    // The owner, whose browser has closed since, has it pushed as one that nobody of theirs has seen
+    await vi.advanceTimersByTimeAsync(200_000)
+    await t.finishInProgressScheduledFunctions()
+    expect(sender.asked.map((a) => a.subscription.endpoint)).toEqual([PUSH('alive')])
+    // What the owner has seen or puts away is seen and put away on every screen, as before
+    await alice.browser.mutation(api.notifications.seen, { ...laptop, ids: [id] })
+    expect(await trays()).toEqual([[['Dinner is at eight', true]], [], [['Dinner is at eight', true]]])
+    await alice.browser.mutation(api.notifications.dismiss, { ...laptop, ids: [id] })
+    expect(await trays()).toEqual([[], [], []])
+  })
+
+  test('opening the notifications sees what goes by itself, and leaves one that waits for the person new on every display until it is put away or answered', async () => {
+    const { t, alice, m, s } = await household()
+    const laptop = { key: displayKey('alice') }
+    const trays = async () =>
+      Promise.all(
+        [alice.browser.query(api.notifications.list, laptop), s.query(api.notifications.list, { key })].map(async (l) =>
+          Object.fromEntries((await l).map((n) => [n.text, n.seen])),
+        ),
+      )
+    await alice.browser.mutation(api.push.subscribe, { ...laptop, endpoint: PUSH('laptop'), p256dh: 'p', auth: 'a' })
+    const send = (text: string, more = {}) => m.as.mutation(api.notifications.send, { text, everywhere: true, ...more })
+    const goes = await send('Dinner is at eight')
+    const stays = await send('Bring a coat', { sticky: true })
+    const asks = await send('Ship it?', { slug: 'plan', buttons: [{ label: 'Yes', action: 'yes' }] })
+    const ids = [goes.id, stays.id, asks.id]
+    // On a paired screen it is so of that screen alone
+    await s.mutation(api.notifications.seen, { key, ids, opened: true })
+    expect(await trays()).toEqual([
+      { 'Dinner is at eight': false, 'Bring a coat': false, 'Ship it?': false },
+      { 'Dinner is at eight': true, 'Bring a coat': false, 'Ship it?': false },
+    ])
+    await alice.browser.mutation(api.notifications.seen, { ...laptop, ids, opened: true })
+    const read = { 'Dinner is at eight': true, 'Bring a coat': false, 'Ship it?': false }
+    expect(await trays()).toEqual([read, read])
+    // They have been read all the same, and are not pushed once the browser has closed
+    await vi.advanceTimersByTimeAsync(200_000)
+    await t.finishInProgressScheduledFunctions()
+    expect(sender.asked).toEqual([])
+    // Put away on one, or answered, it is new on none
+    await alice.browser.mutation(api.notifications.seen, { ...laptop, ids: [stays.id] })
+    await alice.browser.mutation(api.notifications.answer, { id: asks.id, action: 'yes', displayKey: laptop.key })
+    // Answered otherwise from the other, which was out of reach meanwhile: told which answer stands
+    const { stands, actionId } = (await s.mutation(api.notifications.answer, { id: asks.id, action: 'no', displayKey: key })) as Record<string, unknown>
+    expect([actionId, stands]).toEqual([null, { action: 'yes', label: 'Yes' }])
+    const done = { 'Dinner is at eight': true, 'Bring a coat': true, 'Ship it?': true }
+    expect(await trays()).toEqual([done, done])
+  })
+
+  test('a notification that every display it went to has put away by itself has ended, and is pushed to none of them', async () => {
+    const { t, alice, m, s } = await household()
+    await alice.browser.mutation(api.displays.allowAgents, { displayId: alice.display.id, allowed: false })
+    await s.mutation(api.push.subscribe, { key, endpoint: PUSH('kitchen'), p256dh: 'p', auth: 'a' })
+    const { id } = await m.as.mutation(api.notifications.send, { text: 'Dinner is at eight', everywhere: true })
+    await s.mutation(api.notifications.dismiss, { key, ids: [id] })
+    expect((await t.run((ctx) => ctx.db.get(id)))?.dismissedAt).toBe(Date.now())
+    await vi.advanceTimersByTimeAsync(200_000)
+    await t.finishInProgressScheduledFunctions()
+    expect(sender.asked).toEqual([])
+  })
+
+  test('a screen that has seen a notification is not pushed it, where the owner still is', async () => {
+    const { t, alice, m, s } = await household()
+    await alice.browser.mutation(api.push.subscribe, { key: displayKey('alice'), endpoint: PUSH('laptop'), p256dh: 'p', auth: 'a' })
+    await s.mutation(api.push.subscribe, { key, endpoint: PUSH('kitchen'), p256dh: 'p', auth: 'a' })
+    const { id } = await m.as.mutation(api.notifications.send, { text: 'Dinner is at eight', everywhere: true })
+    await s.mutation(api.notifications.seen, { key, ids: [id] })
+    await vi.advanceTimersByTimeAsync(200_000)
+    await t.finishInProgressScheduledFunctions()
+    expect(sender.asked.map((a) => a.subscription.endpoint)).toEqual([PUSH('laptop')])
+  })
+
   test('a screen is only ever the display it registered itself: naming another display’s key gets it nowhere', async () => {
     const { t, alice, m, p, screen, s } = await household()
     const theirs = displayKey('alice')
@@ -996,6 +1087,9 @@ describe('several clicks sent in one call, as a tab closes', () => {
     await alice.browser.mutation(api.actions.submit, first)
     const { actionId } = await alice.browser.mutation(api.actions.submit, second)
     await alice.browser.mutation(api.actions.message, typed)
+    // What was typed is said with the id its browser sent it under, and a page's own click without one
+    const seen = await alice.browser.query(api.actions.forArtifact, { artifactId: p.artifactId })
+    expect(seen.map((x) => x.typedAs)).toEqual(['typed-0003', undefined, undefined])
     // Sent again, it is the same click, whatever it names
     expect(await alice.browser.mutation(api.actions.submit, { ...second, behind: 'click-gone' })).toEqual({ actionId })
     expect(await t.run(async (ctx) => (await ctx.db.query('actions').collect()).map((x) => x.clientActionId))).toEqual([
@@ -1312,7 +1406,7 @@ describe('publishing', () => {
     )
     expect(refusalCode(refused)).toBe('limit')
     expect(String(refused)).toContain(
-      `It already has the most pages it can have (${QUOTA.artifacts}). Tell the user, who can delete pages they no longer need from a card’s menu on Pages, or delete pages of yours that are done with \`it delete <id>\`.`,
+      `It has ${QUOTA.artifacts} pages, the most it keeps. Tell the user, who can delete pages they no longer need from a card’s menu on Pages, or delete pages of yours that are done with \`it delete <id>\`.`,
     )
   })
 
@@ -4355,11 +4449,11 @@ describe('showing a page', () => {
     expect(((await (await t.fetch('/cli/config')).json()) as { takes: string[] }).takes).toContain('mounts.picture')
   })
 
-  test('the cleanup removes a showing’s record once it is a day old, and not before', async () => {
+  test('the cleanup removes a showing’s record once it is a week old, and not before', async () => {
     const { t, show, open } = await showing()
     const old = await show()
     await open(old.mountId)
-    await vi.advanceTimersByTimeAsync(23 * 3_600_000)
+    await vi.advanceTimersByTimeAsync((7 * 24 - 1) * 3_600_000)
     const later = await show()
     await t.mutation(internal.retention.sweepRecords, {})
     expect((await t.run((ctx) => ctx.db.query('mounts').collect())).map((r) => r.mountId).sort()).toEqual([old.mountId, later.mountId].sort())
@@ -4559,6 +4653,20 @@ describe('showing a page', () => {
       await alice.browser.mutation(api.displays.signOut, { key: displayKey('alice') })
       await settle(t)
       expect(await handsOn(third.mountId)).toBe(false)
+    })
+
+    test('what was typed in a page that stood in a tab for longer than a showing lasts is still handed to the showing that takes its place', async () => {
+      const { t, alice, again, handsOn, next } = await open({ session: { harness: 'claude-code', id: 'session-1' } })
+      // A page left open past its day, and a computer that slept from a Friday to the Monday, with the hourly cleanup run meanwhile
+      for (const hours of [25, 2 * 24]) {
+        await vi.advanceTimersByTimeAsync(hours * 3_600_000)
+        await t.mutation(internal.retention.sweepRecords, {})
+        expect([hours, await handsOn((await next()).mountId)]).toEqual([hours, true])
+      }
+      // And where it was published again while the computer slept, by the same agent
+      await again({ 'app.js': 5 })
+      expect(await handsOn((await next()).mountId)).toBe(true)
+      expect(await alive(alice.browser)).toBe(true)
     })
 
     test('only the showing’s own person and display move it on, and only while it is theirs to show', async () => {
@@ -5134,6 +5242,115 @@ describe('still pictures of pages', () => {
 })
 
 describe('displays and machines', () => {
+  test('a name that another machine goes by is refused in any letter case, while a machine keeps or recases its own, and a revoked one holds none', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const desk = await machineOf(t, 'alice', 'Desk')
+    const loft = await machineOf(t, 'alice', 'Loft')
+    const name = (id: typeof desk.id, name: string) => code(alice.browser.mutation(api.machines.rename, { machineId: id, name }))
+    expect(await name(loft.id, ' dESK ')).toBe('conflict')
+    // Two that came by one name as they enrolled keep it, each in letters of its own
+    const other = await machineOf(t, 'alice', 'Desk')
+    expect([await name(other.id, 'DESK'), await name(loft.id, 'loft')]).toEqual(['ok', 'ok'])
+    await alice.browser.mutation(api.machines.revoke, { machineId: desk.id })
+    await alice.browser.mutation(api.machines.revoke, { machineId: other.id })
+    expect(await name(loft.id, 'Desk')).toBe('ok')
+    expect((await alice.browser.query(api.machines.list, {})).map((m) => m.name)).toEqual(['Desk'])
+  })
+
+  test('a name, a lock and an unlock that waited in a browser are let go of where another stands there by now, and none of them where what they were made over still does', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const m = await machineOf(t, 'alice', 'Laptop')
+    const [plan, bus] = [await publish(m, 'plan'), await publish(m, 'bus')]
+    const displayId = alice.display.id
+    const row = async () => (await alice.browser.query(api.displays.list, {})).find((d) => d.id === displayId)!
+    const refused = async (asked: Promise<unknown>) => {
+      const err = (await asked.then(
+        () => null,
+        (e: unknown) => e,
+      )) as { data: unknown } | null
+      if (!err) return 'ok'
+      // Said through an action, as a lock is, it is written as text once more
+      let data = err.data
+      while (typeof data === 'string') data = JSON.parse(data)
+      const said = data as { code: string; meanwhile?: boolean; locked?: boolean }
+      return [said.code, said.meanwhile, said.locked]
+    }
+    const name = (name: string, over?: string) => refused(alice.browser.mutation(api.displays.rename, { displayId, name, over }))
+    // A name It made up is nobody's, and one a person gave is
+    expect(await name('Hall', 'Another made-up name')).toBe('ok')
+    expect(await name('Hall, named after', 'Hall')).toBe('ok')
+    expect(await name('Hall, typed first', 'Hall')).toEqual(['conflict', true, undefined])
+    expect(await name('Hall, named after', 'Hall')).toBe('ok')
+    expect((await row()).name).toBe('Hall, named after')
+    const called = (name: string, over?: string) => refused(alice.browser.mutation(api.machines.rename, { machineId: m.id, name, over }))
+    expect([await called('Studio', 'Laptop'), await called('Den', 'Laptop')]).toEqual(['ok', ['conflict', true, undefined]])
+    // What an earlier site sends says nothing of what it was made over, and is done as it was
+    expect([await called('Den'), await name('Hall')]).toEqual(['ok', 'ok'])
+
+    const lock = (artifactId: typeof plan.artifactId, over?: typeof plan.artifactId | null) =>
+      refused(alice.browser.action(api.displays.lock, { displayId, artifactId, over }))
+    const unlock = (over?: typeof plan.artifactId | null) => refused(alice.browser.mutation(api.displays.unlock, { displayId, over }))
+    expect(await lock(plan.artifactId, null)).toBe('ok')
+    // Locked to another page since: it stays locked to that one, and a lock made while it had none is let go of too
+    expect(await lock(bus.artifactId, plan.artifactId)).toBe('ok')
+    expect([await unlock(plan.artifactId), await lock(plan.artifactId, null)]).toEqual([
+      ['conflict', true, true],
+      ['conflict', true, true],
+    ])
+    expect((await row()).lockedTo?.id).toBe(bus.artifactId)
+    // The same lock asked for twice, as one that was sent as the connection went, is no other
+    expect(await lock(bus.artifactId, plan.artifactId)).toBe('ok')
+    // Unlocked since: a lock that was to take the place of the one before it does not bring one back
+    expect([await unlock(bus.artifactId), await unlock(bus.artifactId)]).toEqual(['ok', 'ok'])
+    expect(await lock(plan.artifactId, bus.artifactId)).toEqual(['conflict', true, false])
+    expect((await row()).lockedTo).toBeNull()
+    // But where the lock went with its page nobody unlocked it, and the other page is locked to
+    expect(await lock(bus.artifactId, null)).toBe('ok')
+    await m.as.mutation(api.artifacts.remove, { slug: 'bus' })
+    expect(await lock(plan.artifactId, bus.artifactId)).toBe('ok')
+    expect((await row()).lockedTo?.id).toBe(plan.artifactId)
+  })
+
+  test('a switch pressed on a browser that was cut off does not undo what was pressed after it elsewhere, and one pressed later does', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const m = await machineOf(t, 'alice', 'Laptop')
+    await m.as.mutation(api.machines.report, { connectorVersion: '0.1.0', harnesses: [{ id: 'codex', addon: 'connected' }], system: 'linux' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    const start = Date.now()
+    /** A press as the browser says it: when it was made, by the backend's clock, and how far out that can be. */
+    const at = (s: number) => ({ madeAt: start + s * 1000, madeWithin: 20 })
+    const [machineId, harness] = [m.id, 'codex']
+    const agents = (allowed: boolean, made = {}) => code(alice.browser.mutation(api.displays.allowAgents, { displayId: alice.display.id, allowed, ...made }))
+    const app = (on: boolean, made = {}) => code(alice.browser.mutation(api.machines.toggle, { machineId, harness, on, ...made }))
+    const wake = (on: boolean, made = {}) => code(alice.browser.mutation(api.machines.wake, { machineId, harness, on, ...made }))
+    const mode = (mode: string, made = {}) => code(alice.browser.mutation(api.machines.wakeMode, { machineId, harness, mode, ...made }))
+    const stands = async () => {
+      const d = (await alice.browser.query(api.displays.list, {}))[0]!
+      const x = (await alice.browser.query(api.machines.list, {}))[0]!
+      return [d.agents, x.wanted.includes(harness), x.wakes.some((w) => w.harness === harness), x.wakeModes.find((w) => w.harness === harness)?.mode]
+    }
+    expect([await app(true), await wake(true), await mode('ask')]).toEqual(['ok', 'ok', 'ok'])
+    await vi.advanceTimersByTimeAsync(60_000)
+    // Pressed on the laptop after a minute, as each switch is turned off, and the mode chosen
+    expect([await agents(false), await wake(false), await mode('read-only')]).toEqual(['ok', 'ok', 'ok'])
+    // The phone is back: it had turned each off and on again before that
+    for (const press of [agents, wake] as const) expect([await press(false, at(30)), await press(true, at(31))]).toEqual(['ok', 'conflict'])
+    expect(await mode('full-access', at(31))).toBe('conflict')
+    expect(await stands()).toEqual([false, true, false, 'read-only'])
+    // And what it pressed after the laptop did is done
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect([await agents(true, at(90)), await wake(true, at(90)), await mode('full-access', at(90))]).toEqual(['ok', 'ok', 'ok'])
+    expect(await stands()).toEqual([true, true, true, 'full-access'])
+    // An app turned off by the setup on the machine itself since is not turned on by an older press, nor one said twice
+    await m.as.mutation(api.machines.choose, { harnesses: [] })
+    expect([await app(false, at(80)), await app(true, at(81))]).toEqual(['ok', 'conflict'])
+    expect((await stands())[1]).toBe(false)
+    expect([await app(true), (await stands())[1]]).toEqual(['ok', true])
+  })
+
   test('a new browser is registered on the spot with a generated name, once', async () => {
     const t = backend()
     const alice = await person(t, 'alice')
@@ -5311,6 +5528,7 @@ describe('displays and machines', () => {
         'artifacts.notLoaded',
         'artifacts.take.unowned',
         'turns.say',
+        'turns.say.cut',
         'machines.notLoaded',
         'workspaces.start',
         'workspaces.pin',
@@ -5318,14 +5536,18 @@ describe('displays and machines', () => {
         'attention.putAway',
         'displays.screens',
         'displays.showOn',
+        'stop.madeAt',
         'workspaces.archived',
         'workspaces.prompt',
+        'workspaces.rename.over',
+        'displays.over',
         'workspaces.showOn',
         'workspaces.files',
         'mounts.advance',
         'delivery.receipts',
         'displays.used',
         'pictures.index.older',
+        'notifications.seen.opened',
       ],
       now: expect.any(Number),
     })
@@ -6162,6 +6384,19 @@ describe('whether a turn of a page’s conversation is running, as its machine s
     await vi.advanceTimersByTimeAsync(4000)
     await m.as.mutation(api.turns.say, { for: SESSION, running: false })
     expect((await work()).plan?.turn).toEqual({ since: began, endedAt: began + 4000 })
+    // With no turn running a sign of life of the machine changes nothing in the list, which is not sent again for it
+    const rests = await alice.browser.query(api.artifacts.list, {})
+    expect(rests.map((p) => p.work.machineSeenAt)).toEqual([null, null, null, null])
+    const report = () => m.as.mutation(api.machines.report, { connectorVersion: '0.1.0', harnesses: [] })
+    await vi.advanceTimersByTimeAsync(ALIVE.everyMs)
+    await report()
+    expect(await alice.browser.query(api.artifacts.list, {})).toEqual(rests)
+    // While one runs it says of the agent whether its machine is there still
+    await m.as.mutation(api.turns.say, { for: SESSION, running: true })
+    await vi.advanceTimersByTimeAsync(ALIVE.everyMs)
+    await report()
+    const seen = await work()
+    expect([seen.plan?.machineSeenAt, seen.second?.machineSeenAt, seen.other?.machineSeenAt]).toEqual([Date.now(), Date.now(), null])
     // What its agent said above a page is told with when, since that is no change to the page
     expect((await alice.browser.query(api.artifacts.list, {})).find((p) => p.slug === 'plan')?.saidAt).toBeNull()
   })
@@ -6467,9 +6702,9 @@ describe('notifications', () => {
     expect(await t.action(internal.push.deliver, { notificationId: general.id })).toBe(1)
     const [first, second] = sender.asked
     expect(first).toMatchObject({ subscription: { endpoint: PUSH('alive'), p256dh: 'the-p256dh', auth: 'the-auth' }, ttl: 3600 })
-    // What the display is sent is a line of text and where to go, as a path: it opens that at whatever address it reaches the site by
-    expect(JSON.parse(first!.payload)).toEqual({ title: 'It', body: 'x'.repeat(180), url: '/p/plan', id: about.id })
-    expect(JSON.parse(second!.payload)).toMatchObject({ body: 'about no page in particular', url: '/' })
+    // What the display is sent is what it is from, a line of text and where to go, as a path: it opens that at whatever address it reaches the site by
+    expect(JSON.parse(first!.payload)).toEqual({ title: 'Title of plan', body: 'x'.repeat(180), url: '/p/plan', id: about.id })
+    expect(JSON.parse(second!.payload)).toMatchObject({ title: 'It', body: 'about no page in particular', url: '/' })
     const jwks = createLocalJWKSet(await (await t.fetch('/.well-known/jwks.json')).json())
     const { payload } = await jwtVerify(first!.token, jwks, { issuer: SITE, audience: 'it-push' })
     const digest = Buffer.from(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(first!.body))).toString('hex')

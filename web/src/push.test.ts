@@ -6,7 +6,7 @@ import { getFunctionName } from 'convex/server'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { forgetAll, keepFor, letGoElsewhere } from './lib'
 import { outboxBelongsTo, stillPairedFor, thisPairing } from './outbox'
-import { dropPushHere, forgetPushHere, mendPush, turnOffPush, turnOnPush } from './push'
+import { dropPushHere, forgetPushHere, mendPush, OVERTAKEN, pushSupport, turnOffPush, turnOnPush } from './push'
 
 /** A promise the test settles when it chooses, standing in for a browser that answers late. */
 const late = <T>() => {
@@ -302,7 +302,7 @@ describe('turning notifications on, stopped at each thing it waits for', () => {
       const off = turnOffPush(s.client, () => false)
       await s.all()
       await off
-      expect([wait, await on]).toEqual([wait, 'Signed out'])
+      expect([wait, await on]).toEqual([wait, OVERTAKEN])
       // The script goes only where this attempt registered it, and it had begun to
       const registered = !scriptThere && past(wait, 'the script registered')
       expect([wait, scriptThere, s.register.mock.calls.length > 0, s.registration.unregister.mock.calls.length, s.b.registered]).toEqual([
@@ -340,7 +340,7 @@ describe('turning notifications on, stopped at each thing it waits for', () => {
       forgetAll('alice')
       await new Promise((r) => setTimeout(r, 5))
       await s.all()
-      expect([wait, await on]).toEqual([wait, 'Signed out'])
+      expect([wait, await on]).toEqual([wait, OVERTAKEN])
       await new Promise((r) => setTimeout(r, 5))
       expect([wait, scriptThere, s.b.registered]).toEqual([wait, scriptThere, false])
       if (past(wait, 'the new subscription')) expect([wait, s.made.unsubscribe.mock.calls.length > 0]).toEqual([wait, true])
@@ -357,7 +357,7 @@ describe('turning notifications on, stopped at each thing it waits for', () => {
       await s.until(wait)
       const second = turnOnPush(s.client)
       await s.all()
-      expect([wait, await first, await second]).toEqual([wait, 'Signed out', 'on'])
+      expect([wait, await first, await second]).toEqual([wait, OVERTAKEN, 'on'])
       // Nothing was undone by the one that was overtaken
       expect([wait, s.b.registered, s.registration.unregister.mock.calls.length, s.made.unsubscribe.mock.calls.length]).toEqual([wait, true, 0, 0])
       // What was left before is dropped once by the later attempt, and by the earlier one only where it had already begun to
@@ -404,7 +404,7 @@ describe('turning notifications on, stopped at each thing it waits for', () => {
     const off = turnOffPush(s.client, () => false)
     await vi.advanceTimersByTimeAsync(2000)
     await off
-    expect([await on, key.mock.calls.length, s.b.stored]).toEqual(['Signed out', 1, 0])
+    expect([await on, key.mock.calls.length, s.b.stored]).toEqual([OVERTAKEN, 1, 0])
     vi.useRealTimers()
   })
 
@@ -426,7 +426,7 @@ describe('turning notifications on, stopped at each thing it waits for', () => {
     })
     const on = turnOnPush(s.client)
     await s.all()
-    expect([await on, s.made.unsubscribe.mock.calls.length, s.registration.unregister.mock.calls.length, s.b.registered]).toEqual(['Signed out', 1, 1, false])
+    expect([await on, s.made.unsubscribe.mock.calls.length, s.registration.unregister.mock.calls.length, s.b.registered]).toEqual([OVERTAKEN, 1, 1, false])
   })
 
   test('an erasing that is waiting to hear what the browser is showing closes nothing of a pairing that has begun to turn notifications on since', async () => {
@@ -704,5 +704,33 @@ describe('putting back a subscription the browser has lost, where the backend st
     expect(stored).toBe(false)
     expect(s.subscribed()).toBe(false)
     expect(committed).toEqual(['push:unsubscribe', 'push:subscribe', 'push:unsubscribe'])
+  })
+})
+
+describe('what this browser can be sent', () => {
+  const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15'
+  /** A browser by what it says of itself, and whether it stands on the Home Screen. Safari has no service worker there before it does. */
+  const is = (userAgent: string, touches: number, standalone = false) => {
+    Object.defineProperty(navigator, 'userAgent', { configurable: true, value: userAgent })
+    Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: touches })
+    vi.stubGlobal('matchMedia', () => ({ matches: standalone }))
+    return pushSupport()
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    for (const said of ['userAgent', 'maxTouchPoints']) Reflect.deleteProperty(navigator, said)
+  })
+
+  test('an iPad, whose Safari calls itself a Mac, is told by its touch to add It to the Home Screen first, as an iPhone is, and a Mac is not', async () => {
+    expect(is(MAC.replace('Macintosh; Intel Mac OS X 10_15_7', 'iPhone; CPU iPhone OS 18_5 like Mac OS X'), 5)).toBe('needs-install')
+    expect(is(MAC, 5)).toBe('needs-install')
+    expect(is(MAC, 5, true)).toBe('unsupported')
+    expect(is(MAC, 0)).toBe('unsupported')
+    // And it goes by the name of what it is among the displays
+    const { userAgent } = await import('./lib')
+    is(MAC, 5)
+    expect(userAgent()).toContain('(iPad;')
+    is(MAC, 0)
+    expect(userAgent()).toBe(MAC)
   })
 })

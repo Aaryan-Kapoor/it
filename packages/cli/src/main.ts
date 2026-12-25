@@ -7,6 +7,7 @@
 
 // First, before anything that brings `ws` with it (see there)
 import './no-native'
+import { spawnSync } from 'node:child_process'
 import {
   appendFileSync,
   chmodSync,
@@ -28,6 +29,7 @@ import path from 'node:path'
 import readline from 'node:readline/promises'
 import {
   ATTENTION,
+  appsNotConnected,
   attentionFault,
   contentPort,
   describeClick,
@@ -37,8 +39,10 @@ import {
   httpsPort,
   isSlug,
   LIMITS,
+  listed,
   NOUN,
   newer,
+  noAppFound,
   PROTOCOL_VERSION,
   parseJson,
   sizeSaid,
@@ -84,7 +88,6 @@ import {
   tooOldToReload,
 } from './arrives'
 import { openPairing } from './browser'
-import { runSync } from './child'
 import { CODEX_SAVE_ESCALATE } from './codex-settings'
 import { choices, conversationIds, local, type Route, refusedFor, T3_THREAD_CLAIM } from './connector'
 import { deletePage, deletionStatus } from './delete'
@@ -1775,7 +1778,7 @@ async function pathLine(): Promise<string | undefined> {
 function inPowerShell(script: string): { said: string } | { why: string } {
   const began = Date.now()
   try {
-    const ran = runSync(
+    const ran = spawnSync(
       'powershell.exe',
       ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(`${service.PS_QUIET}\n${script}`, 'utf16le').toString('base64')],
       {
@@ -2428,18 +2431,23 @@ async function setupApps(a: Args, guided: boolean): Promise<HarnessStatus[]> {
 
 /**
  * How the end of a setup at a terminal says that no agent app is connected. Where apps It can
- * connect were found and left unconnected, it names them and says how to connect them. Where
- * none was found, it names the apps It looks for and says what to do, since an agent can use It
- * only once it knows of it.
+ * connect were found and left unconnected, it names them and says how to connect them. Where the
+ * only ones found are too old, each has been named with what it needs under "Left for you", and
+ * that is what is left to do. Where none was found, it names the apps It connects to and says what
+ * to do, since an agent can use It only once it knows of it.
  */
-function noAppConnected(usable: readonly { id: Harness }[]): string {
+function noAppConnected(usable: readonly { id: Harness }[], old: readonly { id: Harness }[]): string {
   const other = 'Any other agent can use It with what `it skill` prints.'
   if (usable.length) {
     const names = [...new Set(usable.map((h) => KNOWN[h.id].label))]
-    return `No agent app is connected. ${listed(names)} ${names.length > 1 ? 'are' : 'is'} on this machine: \`it setup\` connects ${names.length > 1 ? 'them' : 'it'}. ${other}`
+    return `${appsNotConnected(names, 'this machine')} \`it setup\` connects ${names.length > 1 ? 'them' : 'it'}. ${other}`
+  }
+  if (old.length) {
+    const names = old.map((h) => KNOWN[h.id].label)
+    return `No agent app is connected yet: ${listed(names)} ${names.length > 1 ? 'are' : 'is'} too old. Once ${names.length > 1 ? 'one' : 'it'} is updated, \`it setup\` connects it. ${other}`
   }
   const looked = HARNESSES.filter(supported).map((id) => KNOWN[id].label)
-  return `No agent app is connected, because none that It connects to was found on this machine. It looks for ${listed(looked)}: install one, then run \`it setup\` again to connect it. ${other}`
+  return `${noAppFound('this machine')} It connects to ${listed(looked)}. Install one, then run \`it setup\` again. ${other}`
 }
 
 /** Leads a person through setup, network access and pairing their first screen. */
@@ -2494,6 +2502,7 @@ async function settingUpLed(a: Args, begunAlready = false) {
 
     // ---------- the agent apps
     const usable = found.filter((h) => supported(h.id) && h.addon !== 'too_old')
+    const old = found.filter((h) => supported(h.id) && h.addon === 'too_old')
     let wanted: Harness[]
     const choice = await namedChoice(a, found, quiet)
     if (choice) wanted = choice.wanted
@@ -2672,12 +2681,12 @@ async function settingUpLed(a: Args, begunAlready = false) {
       flow.line(`  1. Start it, and leave it running:      ${flow.green(`${it} serve`)}`)
       flow.line(`  2. In another terminal, open its site:  ${flow.green(`${it} site`)}`)
       flow.line()
-      flow.line(on.length ? `Then say this to your agent:  ${flow.green('Give me the It tour.')}` : noAppConnected(usable))
+      flow.line(on.length ? `Then say this to your agent:  ${flow.green('Give me the It tour.')}` : noAppConnected(usable, old))
     } else if (on.length) {
       flow.line(`${flow.bold('It is ready.')} Say this to your agent:`)
       flow.line()
       flow.line(`  ${flow.green('Give me the It tour.')}`)
-    } else flow.line(`${flow.bold('It is ready.')} ${noAppConnected(usable)}`)
+    } else flow.line(`${flow.bold('It is ready.')} ${noAppConnected(usable, old)}`)
     flow.line()
     // The terminal the install script ran in was open before `it` was on its PATH, and a person
     // who types `it` there next is told that there is no such command. One who was told above
@@ -2749,9 +2758,6 @@ async function joinedInstead(a: Args): Promise<boolean> {
     rl.close()
   }
 }
-
-/** Names as a sentence lists them: "A", "A and B", "A, B and C". */
-const listed = (names: readonly string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? ''))
 
 /**
  * The apps that `--only` and `--without` leave as they are, beside the ones they name: each that
@@ -4087,14 +4093,21 @@ async function attention(a: Args): Promise<Record<string, unknown>> {
     })
     replaced = confirmed.replaced
   }
+  // The answer to a workspace's own call reopens its conversation. The answer to a page's call
+  // reaches this conversation by itself only where what is done on that page does, so the agent
+  // is told to end its turn only where It knows that, by what `it create` says as `arrives`
+  const wait = begun.id !== undefined && (await arrivalHere(begun.id))?.byItself !== true
+  const ends = small
+    ? 'What they choose on its small page ends the call'
+    : `The call is its sentence, and ends once they have seen it with the ${NOUN.one} open`
   return {
     call: begun.call,
     ...(begun.id !== undefined ? { id: begun.id } : {}),
     ...(begun.workspace !== undefined ? { workspace: begun.workspace } : {}),
     replaced,
-    next: small
-      ? 'What they choose on its small page reaches this conversation as a message that begins [It], and ends the call. End your turn, and do not wait for it.'
-      : `The call is its sentence, and ends when they open the ${NOUN.one}. End your turn, and do not wait for it.`,
+    next: wait
+      ? `${ends}. It does not know that what they do on that ${NOUN.one} arrives here by itself, so do not end your turn without waiting for it: \`${itForAgent()} wait --id ${begun.id} --timeout 100\`, run again when it prints {"timedOut": true}.`
+      : `${ends}${small ? ', and reaches this conversation as a message that begins [It]' : ''}. End your turn, and do not wait for it.`,
   }
 }
 
@@ -4584,7 +4597,8 @@ async function main(given: string[]): Promise<void> {
         ...columns(
           pages.map((p) => [
             `  ${String(p.id)}`,
-            String(p.title ?? ''),
+            // By the name the person sees it under on the site, where a workspace shows it
+            String(p.shownAs ?? p.title ?? ''),
             [appName(p.agent), p.machine].filter(Boolean).join(' on ') + (p.workspace ? ', in a workspace' : ''),
             ago(p.updatedAt),
             Number(p.pending) > 0 ? `${p.pending} waiting` : '',
