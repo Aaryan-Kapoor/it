@@ -74,7 +74,12 @@ const client = {
     return { mountId: 'mount-' + (args.call ?? args.artifactId), version: 1 }
   },
   // A ticket names the document the pages' port shows for it: the one the address asks for, or the small page
-  action: async (fn, args) => ({ ticket: new URLSearchParams(location.search).get('doc') ?? 'ticket-' + args.mountId }),
+  // And where it asks for a tall call and then a late one, the small page of each
+  action: async (fn, args) => ({
+    ticket: new URLSearchParams(location.search).has('talllate')
+      ? args.mountId === 'mount-c1' ? 'ticket-tall' : 'later'
+      : new URLSearchParams(location.search).get('doc') ?? 'ticket-' + args.mountId,
+  }),
 }
 export const useConvex = () => client
 export const useQuery = (fn) => {
@@ -324,6 +329,12 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       // A document of the page's own that says nothing to It: no script of It's is in it
       if (req.url === '/silent')
         return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end('<!doctype html><p>Nothing here says anything.</p>')
+      // One that comes so late that the call has settled long before
+      if (/\/later?$/.test(req.url ?? ''))
+        return void setTimeout(
+          () => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(SMALL.replace('SITE', origin)),
+          req.url?.endsWith('/later') ? 6000 : 3000,
+        )
       // A small page that is tall from the start
       if (req.url?.endsWith('-tall'))
         return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(SMALL.replace('SITE', origin).replace('height:36px', 'height:480px'))
@@ -1007,6 +1018,73 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       ),
     60_000,
   )
+
+  for (const place of ['window', 'card', 'seat', 'after a tall one'] as const)
+    test.skipIf(!installed(type))(
+      `the small page of a call ${place === 'after a tall one' ? 'in the window, in the room that a tall one before it had,' : PLACE[place]} that comes late, once the call itself has settled, is not answered by a press just as it comes`,
+      async () => {
+        const frame = FRAME[place === 'after a tall one' ? 'window' : place]
+        // Its button is the first thing in it, however much room it is given
+        const button = async (page: Page) => {
+          const r = (await page.locator(frame).first().boundingBox())!
+          return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + 18) }
+        }
+        for (let tries = 5; ; tries--) {
+          const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
+          try {
+            // Not until all of it has loaded, which the late page is part of
+            await page.goto(`${origin}/?${place === 'after a tall one' ? 'draw=window&talllate' : `draw=${place}&doc=late`}&rule`, {
+              waitUntil: 'domcontentloaded',
+            })
+            if (place === 'after a tall one') {
+              await page.waitForFunction(
+                () => document.querySelector('.cw-page[data-in] .call-frame[data-shown="true"]') && !document.querySelector('.cw-shield'),
+              )
+              await page.waitForTimeout(CALL_STILL_MS)
+              const first = await button(page)
+              await page.mouse.click(first.x, first.y)
+              await page.waitForFunction(() => document.querySelector('.cw-page[data-in] .call-frame:not([data-shown="true"])'))
+            }
+            const shields = '.cw-shield, .ws-shield, .call-shield'
+            await page.waitForSelector(frame, { state: 'attached' })
+            await page.waitForSelector(shields, { state: 'detached' })
+            // Settled, with no page there yet
+            const early = await page.evaluate((f) => (document.querySelector(f)!.closest('.call-frame') as HTMLElement).dataset.shown !== 'true', frame)
+            const at = await button(page)
+            await page.mouse.move(at.x, at.y)
+            const came = await page.evaluate(
+              (f) =>
+                new Promise<number>((go) => {
+                  const look = () =>
+                    (document.querySelector(f)!.closest('.call-frame') as HTMLElement).dataset.shown === 'true'
+                      ? go(performance.now())
+                      : requestAnimationFrame(look)
+                  look()
+                }),
+              frame,
+            )
+            await page.waitForTimeout(50)
+            const now = await button(page)
+            await page.mouse.click(now.x, now.y)
+            const since = (await page.evaluate(() => performance.now())) - came
+            if ((!early || since >= CALL_STILL_MS - 150) && tries > 1) continue
+            expect([early, since < CALL_STILL_MS - 150]).toEqual([true, true])
+            await page.waitForTimeout(300)
+            const yes = page.frameLocator(frame).locator('#yes')
+            expect(await yes.textContent()).toBe('Yes')
+            await page.waitForFunction((sel) => document.querySelector(sel) === null, shields)
+            const then = await button(page)
+            await page.mouse.click(then.x, then.y)
+            await page.waitForTimeout(250)
+            expect(await yes.textContent()).toBe('Pressed')
+            return
+          } finally {
+            await page.close()
+          }
+        }
+      },
+      60_000,
+    )
 
   for (const ms of [450, 900])
     test.skipIf(!installed(type))(
