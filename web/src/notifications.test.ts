@@ -14,6 +14,11 @@ let answer: { accept: () => void; refuse: (why: unknown) => void } | null
 const asked: string[] = []
 /** What each mutation the site asked for was given. */
 const given: { name: string; args: unknown }[] = []
+/** What the backend refuses to put notifications away with, and whether it leaves the asking unanswered, as while it cannot be reached. */
+let refusesDismiss: unknown = null
+let away: (() => void) | null | undefined
+/** Whether the backend fails to say what the notifications are. */
+let fails = false
 vi.mock('convex/react', () => ({
   useAction: () => async () => ({ revoked: true }),
   useConvex: () => ({
@@ -29,13 +34,19 @@ vi.mock('convex/react', () => ({
     const name = getFunctionName(fn as never)
     asked.push(name)
     given.push({ name, args })
+    if (name === 'notifications:dismiss' && refusesDismiss) return Promise.reject(refusesDismiss)
+    if (name === 'notifications:dismiss' && away !== undefined) return new Promise<void>((accept) => (away = accept))
     return name === 'notifications:answer'
       ? new Promise<null>((accept, refuse) => {
           answer = { accept: () => accept(null), refuse }
         })
       : Promise.resolve(null)
   },
-  useQuery: (fn: unknown) => (getFunctionName(fn as never) === 'displays:mine' ? mine : notes),
+  useQuery: (fn: unknown) => {
+    if (getFunctionName(fn as never) === 'displays:mine') return mine
+    if (fails) throw new Error('Server Error')
+    return notes
+  },
 }))
 /** This display, as the backend says it is. */
 let mine: { lockedTo: { slug: string } | null } | undefined
@@ -75,6 +86,9 @@ beforeEach(async () => {
   answer = null
   asked.length = 0
   given.length = 0
+  refusesDismiss = null
+  away = undefined
+  fails = false
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
 })
@@ -285,6 +299,103 @@ test('Clear all puts away all there was when it was pressed, the older ones too 
   expect(dismissed()).toHaveLength(2)
 })
 
+test('one that could not be put away says why at the head of the tray, by its x and by Clear all, until it is pressed again or the tray is closed', async () => {
+  refusesDismiss = new ConvexError({ code: 'limit', message: 'Too many at once.' })
+  await drawn()
+  await act(async () => bell().click())
+  const said = () => host.querySelector('.notif-panel > [role="alert"]')?.textContent ?? null
+  expect(said()).toBeNull()
+  await act(async () => host.querySelector<HTMLButtonElement>('.notif-x')!.click())
+  expect(said()).toBe('Too many at once.')
+  expect(host.querySelectorAll('.notif-item')).toHaveLength(1)
+  // Closed and opened again, it says nothing of what was pressed before
+  await act(async () => bell().click())
+  await act(async () => bell().click())
+  expect(said()).toBeNull()
+  await act(async () => button('Clear all').click())
+  expect(said()).toBe('Too many at once.')
+  refusesDismiss = null
+  await act(async () => button('Clear all').click())
+  expect(said()).toBeNull()
+})
+
+test('one put away while It cannot be reached is said in the tray to wait, until it is done', async () => {
+  const { connectionBy, WAITS } = await import('./notifications')
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  connectionBy(() => false)
+  away = null
+  try {
+    await drawn()
+    await act(async () => bell().click())
+    await act(async () => host.querySelector<HTMLButtonElement>('.notif-x')!.click())
+    const said = () => host.querySelector('.notif-panel > [role="alert"]')?.textContent ?? null
+    expect(said()).toBeNull()
+    await act(async () => void vi.advanceTimersByTime(1_000))
+    expect(said()).toBe(WAITS)
+    await act(async () => away!())
+    expect(said()).toBeNull()
+  } finally {
+    connectionBy(() => true)
+    vi.useRealTimers()
+  }
+})
+
+test('the tray says that there is nothing new only once it is known', async () => {
+  notes = undefined as never
+  await drawn()
+  await act(async () => bell().click())
+  expect(host.querySelector('.notif-empty')).toBeNull()
+  notes = []
+  await drawn()
+  expect(host.querySelector('.notif-empty')!.textContent).toBe('Nothing new.')
+})
+
+test('where the backend fails to say what the notifications are, the bell is left out and asked for again, and the site’s own words are still said', async () => {
+  const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+  fails = true
+  try {
+    const { Bell, say, Toasts } = await import('./notifications')
+    await act(async () =>
+      root.render(createElement('div', { className: 'shell' }, createElement(Bell), createElement('main', null, 'The pages'), createElement(Toasts))),
+    )
+    expect(host.querySelector('main')!.textContent).toBe('The pages')
+    expect(bell()).toBeNull()
+    await act(async () => say('Link copied'))
+    expect(host.querySelector('.toast--own')!.textContent).toBe('Link copied')
+    fails = false
+    await act(async () => void vi.advanceTimersByTime(30_000))
+    expect(bell()).not.toBeNull()
+  } finally {
+    vi.useRealTimers()
+    quiet.mockRestore()
+  }
+})
+
+test('what is copied is said to be, and what could not be is said as every failure is', async () => {
+  const { copyAndSay, putAwayToasts, Toasts } = await import('./notifications')
+  putAwayToasts()
+  await act(async () => root.render(createElement(Toasts)))
+  const own = () => [...host.querySelectorAll('.toast--own')].map((t) => [t.textContent, t.classList.contains('toast--error'), t.getAttribute('role')])
+  let refuse = false
+  Object.defineProperty(navigator, 'clipboard', {
+    configurable: true,
+    value: { writeText: async () => (refuse ? Promise.reject(new Error('no')) : undefined) },
+  })
+  try {
+    await act(async () => copyAndSay('x', 'Link copied'))
+    refuse = true
+    await act(async () => copyAndSay('x', 'Link copied'))
+    expect(own().slice(-2)).toEqual([
+      ['Link copied', false, 'status'],
+      ['Copy failed', true, 'alert'],
+    ])
+  } finally {
+    Reflect.deleteProperty(navigator, 'clipboard')
+    await act(async () => void putAwayToasts())
+  }
+})
+
 describe('a notice over the screen', () => {
   /** A notification that has just arrived, which goes by itself unless it asks something or is marked to stay. */
   const arriving = (id: string, at: number, more: Record<string, unknown> = {}) => ({
@@ -333,6 +444,23 @@ describe('a notice over the screen', () => {
     expect(shown()).toEqual(['The words of n1'])
     await later(200)
     expect(shown()).toEqual([])
+  })
+
+  test('does not wait behind a dialog that was left open under a page, which is out of sight there with the view it was opened from', async () => {
+    await toasts()
+    const dialog = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'modal-overlay' }))
+    try {
+      await act(async () => {})
+      expect(stack().hasAttribute('data-waiting')).toBe(true)
+      // As React hides what a hidden view drew in the body
+      dialog.style.setProperty('display', 'none', 'important')
+      history.pushState(null, '', '/p/plan')
+      await act(async () => void dispatchEvent(new PopStateEvent('popstate')))
+      expect(stack().hasAttribute('data-waiting')).toBe(false)
+    } finally {
+      dialog.remove()
+      history.pushState(null, '', '/')
+    }
   })
 
   test('goes after its own time, whatever arrives or goes meanwhile', async () => {

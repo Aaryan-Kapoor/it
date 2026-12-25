@@ -22,7 +22,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { copy, IconLink, IconMore, IconPin } from './brand'
+import { IconLink, IconMore, IconPin } from './brand'
 import { noteStayed, stayKept } from './composer-data'
 import { useAsk } from './dialog'
 import { Glyph } from './glyphs'
@@ -48,11 +48,11 @@ import {
 import { ago, api, displayKey, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { Menu, type MenuAt, type MenuRow, useAway } from './menu'
 import { flightFor } from './morph'
-import { orWaits, say } from './notifications'
+import { copyAndSay, orWaits, say } from './notifications'
 import { agentName, DeletionStatus, deleteAsked, NoneFound, PageCover, StandIn } from './pages'
 import { openPill, Pill } from './pill'
 import type { MachineRow, ScreenRow } from './start-data'
-import { sayArchived } from './workspace-data'
+import { backSaid, sayArchived } from './workspace-data'
 import './grid.css'
 
 /**
@@ -265,7 +265,7 @@ export function PagesGrid({
           : pin({ key: c.workspace.key })
         : organize({ artifactId: c.page!.id as Id<'artifacts'>, pinned: !c.pinned }),
     ).catch(failed)
-  const copyLink = async (c: GridCard) => say((await copy(`${location.origin}${c.href}`)) ? 'Link copied' : 'Copy failed')
+  const copyLink = (c: GridCard) => copyAndSay(`${location.origin}${c.href}`, 'Link copied')
   const archiveIt = (c: GridCard) => {
     const { key, title } = c.workspace!
     orWaits(archive({ key })).then(() => sayArchived(title, () => unarchive({ key })), failed)
@@ -948,7 +948,17 @@ function ArchivedPage({
   return (
     <>
       {cards.map((c) => (
-        <Card key={c.key} c={c} now={of.now} bringBack={() => void orWaits(unarchive({ key: c.id })).catch((err) => say(refusal(err).message, 'error'))} />
+        <Card
+          key={c.key}
+          c={c}
+          now={of.now}
+          bringBack={() =>
+            void orWaits(unarchive({ key: c.id })).then(
+              () => say(backSaid(c.title)),
+              (err) => say(refusal(err).message, 'error'),
+            )
+          }
+        />
       ))}
       {!got.next ? (
         drawn === 0 && of.none

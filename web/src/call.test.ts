@@ -44,6 +44,7 @@ vi.mock('convex/react', () => ({
     if (seenFails) throw new Error('offline')
     return { ended: true }
   },
+  useQuery: () => undefined,
 }))
 /** Whether the backend puts a call away, which an older one does not. */
 let putsAway = true
@@ -464,14 +465,20 @@ describe('putting a call away', () => {
     await arrived(() => since() === 'Put away')
   })
 
-  test('answered, put away or taken back elsewhere first, is gone with nothing said; refused for another reason, it is open again', async () => {
+  test('answered, put away or taken back elsewhere first, is gone with nothing said; refused for another reason, it is open again and says why', async () => {
     const { CALL_STILL_MS } = await import('./call')
+    const { putAwayToasts, Toasts } = await import('./notifications')
+    const over = document.body.appendChild(document.createElement('div'))
+    const words = createRoot(over)
+    await act(async () => words.render(createElement(Toasts)))
+    const said = () => [...over.querySelectorAll('.toast--error')].map((t) => t.textContent)
     await draw()
     await wait(CALL_STILL_MS + 50)
     refuse = new ConvexError({ code: 'conflict', message: 'That call is no longer open.', closed: true })
     await act(async () => cross()!.click())
     await wait(10)
     expect(since()).toBe('Put away')
+    expect(said()).toEqual([])
     act(() => root.unmount())
     host.remove()
     await draw()
@@ -480,6 +487,10 @@ describe('putting a call away', () => {
     await act(async () => cross()!.click())
     await arrived(() => cross() !== null)
     expect(since()).not.toBe('Put away')
+    expect(said()).toEqual(['Too many.'])
+    await act(async () => void putAwayToasts())
+    act(() => words.unmount())
+    over.remove()
   })
 
   test('is offered nowhere this browser cannot answer the call, and by no backend that puts none away', async () => {

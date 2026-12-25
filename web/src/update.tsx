@@ -5,10 +5,11 @@
 // Where an update stands is worked out here once, for these and for the note on the Machines page.
 import { ALIVE, newer, UPGRADE_MS } from '@it/protocol'
 import { useMutation, useQuery } from 'convex/react'
-import { Component, type ReactNode, useRef, useSyncExternalStore } from 'react'
+import { useRef, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
 import { Glyph } from './glyphs'
 import { api, type Id, navigate, refusal, useNow } from './lib'
+import { Quietly } from './quietly'
 import { STAR_URL } from './star'
 import { used, useShown } from './used'
 import { openWhatsNew } from './whatsnew'
@@ -345,30 +346,6 @@ function TopButton({ barHere, empty }: { barHere: boolean; empty?: boolean }) {
       {word}
     </button>
   )
-}
-
-/**
- * Around the bar and the button: where the backend refuses the machines for a moment, they are left
- * out and asked for again half a minute on, and nothing else on the site is taken down with them.
- * A refusal as from nobody is passed on, to be answered as the site answers it anywhere.
- */
-class Quietly extends Component<{ children: ReactNode }, { error: unknown }> {
-  override state = { error: null as unknown }
-  private timer: ReturnType<typeof setTimeout> | undefined
-  static getDerivedStateFromError(error: unknown) {
-    return { error }
-  }
-  override componentDidCatch() {
-    clearTimeout(this.timer)
-    this.timer = setTimeout(() => this.setState({ error: null }), 30_000)
-  }
-  override componentWillUnmount() {
-    clearTimeout(this.timer)
-  }
-  override render() {
-    if (this.state.error && refusal(this.state.error).code === 'unauthenticated') throw this.state.error
-    return this.state.error ? null : this.props.children
-  }
 }
 
 /** The bar that says a newer It is out, over the grid on Pages. */

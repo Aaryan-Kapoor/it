@@ -9,13 +9,12 @@ import { useAction, useMutation, useQuery } from 'convex/react'
 import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
 import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, giveBack, type Picked, tooLongSaid, useAttach, useDraft } from './attach'
-import { copy } from './brand'
 import { type Call, CallCard, SeenCall } from './call'
 import { FIND_PAGE } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { ageSaid, api, displayKey, FIND_KEY, type Id, NOT_YET_REVOKED, refusal, useBackendTakes } from './lib'
 import { useMenu } from './menu'
-import { say } from './notifications'
+import { copyAndSay, say } from './notifications'
 import { SheetHandle } from './pop'
 import {
   type Allowed,
@@ -1257,10 +1256,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
   const command = resumeCommand(m.w.harness, m.w.via, m.conversation, m.w.folderPath, m.system)
   const app = appName(m.w.harness)
   const lockedHere = m.display?.lockedTo !== null && m.display?.lockedTo !== undefined && m.display.lockedTo.slug === m.w.face?.slug
-  const done = (said?: string) => {
-    shut()
-    if (said) say(said)
-  }
+  const done = shut
   const item = (it: MenuItem): ReactNode => {
     switch (it) {
       case 'all':
@@ -1355,7 +1351,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
         )
       case 'link':
         return (
-          <Row key={it} icon={I.link()} onClick={async () => done((await copy(`${location.origin}${m.path}`)) ? 'Link copied' : 'Copy failed')}>
+          <Row key={it} icon={I.link()} onClick={() => void copyAndSay(`${location.origin}${m.path}`, 'Link copied').then(done)}>
             Copy link
           </Row>
         )
@@ -1372,12 +1368,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                     <div className="ws-term">
                       <span>{m.system === 'win32' ? '>' : '$'}</span> {shortened(command)}
                     </div>
-                    <button
-                      type="button"
-                      role="menuitem"
-                      className="ws-mi ws-mi--boxed"
-                      onClick={async () => done((await copy(command)) ? 'Command copied' : 'Copy failed')}
-                    >
+                    <button type="button" role="menuitem" className="ws-mi ws-mi--boxed" onClick={() => void copyAndSay(command, 'Command copied').then(done)}>
                       {I.copy(13)}
                       <span>Copy the command</span>
                     </button>
@@ -1406,11 +1397,11 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
               done()
               const display = m.display
               if (!display || !m.faceId) return
-              if (lockedHere) void unlock({ displayId: display.id as Id<'displays'> }).catch((err) => say(refusal(err).message))
+              if (lockedHere) void unlock({ displayId: display.id as Id<'displays'> }).catch((err) => say(refusal(err).message, 'error'))
               else
                 void lock({ displayId: display.id as Id<'displays'>, artifactId: m.faceId as Id<'artifacts'> }).then(
-                  (r) => r.revoked || say(NOT_YET_REVOKED),
-                  (err) => say(refusal(err).message),
+                  (r) => r.revoked || say(NOT_YET_REVOKED, 'error'),
+                  (err) => say(refusal(err).message, 'error'),
                 )
             }}
           >

@@ -766,6 +766,17 @@
   color: var(--fg-muted);
   text-overflow: ellipsis;
 }
+/* Why a call could not be put away, whole on up to two lines: the name gives way before it */
+.cw-wait[data-tone="bad"] {
+  flex-shrink: 0;
+  display: -webkit-box;
+  max-width: min(370px, 48%);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  color: var(--danger);
+  line-height: 16px;
+  white-space: normal;
+}
 .cw-gap {
   flex: 1;
 }
@@ -1398,6 +1409,14 @@
   .cw-head {
     gap: 4px;
     padding: 0 4px 0 12px;
+  }
+  /* Why a call could not be put away has the room of the name and of the place in the queue for as long as it is said */
+  .cw-head:has(> .cw-wait[data-tone="bad"]) > :is(.cw-name, .cw-pager, .cw-gap) {
+    display: none;
+  }
+  .cw-wait[data-tone="bad"] {
+    flex: 1 1 0;
+    max-width: none;
   }
   .cw-place {
     padding: 0;

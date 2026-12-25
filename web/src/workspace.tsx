@@ -11,7 +11,6 @@ import { useMutation, useQuery } from 'convex/react'
 import { Component, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AppMark, appName } from './appmark'
 import { changeDraft, draftOf, FilesSent } from './attach'
-import { copy } from './brand'
 import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { barEdge } from './edges'
@@ -21,7 +20,7 @@ import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { useMenu } from './menu'
 import { Mounts } from './mount'
-import { Bell, putAwayToasts, say } from './notifications'
+import { Bell, copyAndSay, putAwayToasts, say } from './notifications'
 import { thisSession } from './outbox'
 import {
   ActionStatus,
@@ -951,7 +950,7 @@ function FailCard(p: FormingProps) {
         <div className="ws-copy">
           <span>{p.system === 'win32' ? '>' : '$'}</span>
           <code title={command}>{shortened(command)}</code>
-          <button type="button" onClick={async () => say((await copy(command)) ? 'Command copied' : 'Copy failed')}>
+          <button type="button" onClick={() => void copyAndSay(command, 'Command copied')}>
             {I.copy(12)} Copy
           </button>
         </div>

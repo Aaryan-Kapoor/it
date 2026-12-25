@@ -215,7 +215,7 @@ describe('notifications, on plain http', () => {
       root = createRoot(host)
       await act(async () => root.render(createElement(Bell)))
       await act(async () => (host.querySelector('button.bell') as HTMLButtonElement).click())
-      return host.querySelector('[role="dialog"]')!
+      return document.querySelector('[role="dialog"]')!
     }
     afterEach(async () => {
       await act(async () => root.unmount())
@@ -487,11 +487,11 @@ describe('the whole site, paired, on plain http', () => {
     // What the tour's button offers, copied: with no agent app connected on the machine, the
     // command that connects one, since nothing said to an agent could bring the tour
     await press('Take the tour')
-    await press('Copy', host.querySelector('.modal-panel')!)
+    await press('Copy', document.querySelector('.modal-panel')!)
     expect(copied).toEqual(['it setup'])
-    expect(host.querySelector('.modal-panel .copyable-btn')?.textContent).toBe('Copied')
+    expect(document.querySelector('.modal-panel .copyable-btn')?.textContent).toBe('Copied')
     await key(document, 'Escape')
-    expect(host.querySelector('.modal-panel')).toBeNull()
+    expect(document.querySelector('.modal-panel')).toBeNull()
 
     // A card's link, copied
     await press('Copy link')
@@ -516,9 +516,9 @@ describe('the whole site, paired, on plain http', () => {
     await press('Add a display')
     await settle()
     expect(calls).toContain('sessions:inviteScreen')
-    expect(host.querySelector('.pair-address code')?.textContent).toBe('http://workstation.lan:4700/pair#screencode0000000002')
-    expect(host.querySelector('svg.qr')).not.toBeNull()
-    await press('Done')
+    expect(document.querySelector('.pair-address code')?.textContent).toBe('http://workstation.lan:4700/pair#screencode0000000002')
+    expect(document.querySelector('svg.qr')).not.toBeNull()
+    await press('Done', document.querySelector('.modal-panel')!)
     await go('Pages')
     expect(host.querySelector('.card-title')?.textContent).toBe('Plan')
     expect(wrong()).toEqual([])

@@ -2,6 +2,9 @@
 // rest over the list is over as the list scrolls under it, and a pointer that moves chooses what it
 // is over. It finds a page by what the search on Pages finds it by, and with no pages it answers no
 // search that nobody made.
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, test, vi } from 'vitest'
@@ -99,4 +102,23 @@ test('with no pages at all it says that there are none yet, and answers no searc
   const host = await open([])
   expect(host.querySelector('.finder-empty')!.textContent).toBe('No pages yet')
   expect(host.querySelector('[role="status"]')!.textContent).toBe('No pages yet')
+})
+
+test('it is closed with the cross at the end of its field, which the sheet draws where there are no keys to close it with', async () => {
+  const { Finder } = await import('./finder')
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  let closed = 0
+  await act(async () => root.render(createElement(Finder, { pages: PAGES, onClose: () => void closed++ })))
+  done = () => {
+    act(() => root.unmount())
+    host.remove()
+  }
+  await act(async () => host.querySelector<HTMLButtonElement>('.finder-input-wrap button[aria-label="Close"]')!.click())
+  expect(closed).toBe(1)
+  const sheet = readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'styles.css'), 'utf8')
+  expect(/\n\.finder-close \{([^}]*)\}/.exec(sheet)![1]).toContain('display: none')
+  const noHover = sheet.slice(sheet.lastIndexOf('@media (hover: none) {'))
+  expect(/ {2}\.finder-footer \{\s*display: none;/.test(noHover)).toBe(true)
+  expect(/ {2}\.finder-close \{\s*display: flex;/.test(noHover)).toBe(true)
 })

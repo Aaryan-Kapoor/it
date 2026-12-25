@@ -2,6 +2,7 @@
 // any page is, and opens as itself.
 import { NOUN } from '@it/protocol'
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { IconX } from './brand'
 import { type Findable, found as finds } from './grid-data'
 import { ago, navigate, useNow } from './lib'
 import { useDialogKeys } from './overlay'
@@ -88,6 +89,10 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
               e.preventDefault()
             }}
           />
+          {/* On a screen that has no keys, where the line that says Escape closes it is not drawn */}
+          <button type="button" className="modal-close finder-close" aria-label="Close" onClick={onClose}>
+            <IconX />
+          </button>
         </div>
         {/* That nothing matches is said aloud too. Kept here empty while something does: what is put in place with its words already in it is not always said */}
         <span className="sr-only" role="status">

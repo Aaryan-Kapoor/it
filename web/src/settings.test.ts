@@ -55,7 +55,7 @@ const show = async (what: React.ReactElement) => {
   root = createRoot(host)
   await act(async () => root.render(what))
 }
-const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === label)
+const button = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === label)
 const press = (label: string) => act(async () => button(label)!.click())
 /** The site's own question before a step that cannot be taken back, as it reads, title and words, where one is open. */
 const question = () => {
@@ -520,14 +520,14 @@ describe('erasing everything', () => {
     const { Settings } = await import('./settings')
     await show(createElement(Settings, { user: 'user-1', owner: true, display: DISPLAYS[0]!, onSignOut: () => {} }))
     // The row opens a dialog, which says in two sentences what is removed and what it takes to use It again
-    expect(host.querySelector('input[aria-label="Type erase everything to confirm"]')).toBeNull()
+    expect(document.querySelector('input[aria-label="Type erase everything to confirm"]')).toBeNull()
     await press('Erase')
-    const said = host.querySelector('[role="dialog"]')!.textContent
+    const said = document.querySelector('[role="dialog"]')!.textContent
     expect(said).toContain('This removes every page, its files and every record of them, and signs out every display and machine. It cannot be undone.')
     expect(said).toContain('Afterwards, run it setup to use It again.')
     expect(said).not.toMatch(/this machine|this computer/)
     const erase = () => button('Erase everything') as HTMLButtonElement
-    const phrase = host.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement
+    const phrase = document.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement
     expect(erase().disabled).toBe(true)
     await type(phrase, 'erase')
     expect(erase().disabled).toBe(true)
@@ -541,6 +541,25 @@ describe('erasing everything', () => {
     expect([...Object.keys(localStorage), ...Object.keys(sessionStorage)].sort()).toEqual(['another-programs'])
   })
 
+  test('it is asked as every other step that cannot be undone is, with the step and Cancel along the foot, and Cancel erases nothing and keeps nothing typed', async () => {
+    const { Settings } = await import('./settings')
+    await show(createElement(Settings, { user: 'user-1', owner: true, display: DISPLAYS[0]!, onSignOut: () => {} }))
+    await press('Erase…')
+    const foot = () => [...document.querySelectorAll<HTMLButtonElement>('.modal-panel.asking .modal-actions button')]
+    const phrase = () => document.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement
+    expect(foot().map((b) => [b.textContent, b.className])).toEqual([
+      ['Erase everything', 'danger solid'],
+      ['Cancel', ''],
+    ])
+    expect(document.activeElement).toBe(phrase())
+    await type(phrase(), 'erase everything')
+    await act(async () => foot()[1]!.click())
+    expect(document.querySelector('.modal-panel')).toBeNull()
+    expect(calls).toEqual([])
+    await press('Erase…')
+    expect([phrase().value, foot()[0]!.disabled]).toEqual(['', true])
+  })
+
   test('when the backend refuses, nothing is ended here and the person is told what it said', async () => {
     const { ConvexError } = await import('convex/values')
     const door = vi.fn()
@@ -550,9 +569,9 @@ describe('erasing everything', () => {
     const { isLeaving } = await import('./lib')
     await show(createElement(Settings, { user: 'user-1', owner: true, display: DISPLAYS[0]!, onSignOut: () => {} }))
     await press('Erase')
-    await type(host.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement, 'erase everything')
+    await type(document.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement, 'erase everything')
     await press('Erase everything')
-    expect(host.querySelector('[role="alert"]')!.textContent).toBe('Nothing was erased.')
+    expect(document.querySelector('.modal-panel [role="alert"]')!.textContent).toBe('Nothing was erased.')
     expect(door).not.toHaveBeenCalled()
     // The site is not left believing this browser is on its way out
     expect(isLeaving()).toBe(false)

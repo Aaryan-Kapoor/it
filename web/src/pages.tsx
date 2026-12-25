@@ -5,21 +5,7 @@ import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AppMark } from './appmark'
 import { draftOf, dropDrafts, tooLongSaid, useDraft } from './attach'
-import {
-  copy,
-  IconBack,
-  IconFullscreen,
-  IconLeaveFullscreen,
-  IconLink,
-  IconLock,
-  IconPin,
-  IconSay,
-  IconSend,
-  IconSettings,
-  IconStop,
-  IconX,
-  Mark,
-} from './brand'
+import { IconBack, IconFullscreen, IconLeaveFullscreen, IconLink, IconLock, IconPin, IconSay, IconSend, IconSettings, IconStop, IconX, Mark } from './brand'
 import { type Call, CallCard, SeenCall, useSeen } from './call'
 import { OthersNeed } from './calls'
 import { useAsk } from './dialog'
@@ -32,7 +18,7 @@ import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { useAway } from './menu'
 import { Mounts, type Opening, typedIn } from './mount'
-import { Bell, orWaits, putAwayToasts, say } from './notifications'
+import { Bell, copyAndSay, orWaits, putAwayToasts, say } from './notifications'
 import {
   dismissMessage,
   message,
@@ -262,9 +248,9 @@ export function Grid({
                             className="card-action"
                             title="Copy link"
                             aria-label="Copy link"
-                            onClick={async (e) => {
+                            onClick={(e) => {
                               close(e.currentTarget)
-                              say((await copy(`${location.origin}/p/${p.slug}`)) ? 'Link copied' : 'Copy failed')
+                              void copyAndSay(`${location.origin}/p/${p.slug}`, 'Link copied')
                             }}
                           >
                             <IconLink />
@@ -478,13 +464,7 @@ export function sayDeleted(slug: string): void {
   const key = talkDraft(was.user, was.id)
   const typed = [typedIn(was.user, was.id), draftOf(key).text.trim()].filter(Boolean).join('\n\n')
   dropDrafts((k) => k === key)
-  say(
-    `“${was.title}” was deleted.`,
-    'info',
-    typed
-      ? { label: 'Copy what you typed', run: () => void copy(typed).then((done) => say(done ? 'Copied' : 'Copy failed', done ? 'info' : 'error')) }
-      : undefined,
-  )
+  say(`“${was.title}” was deleted.`, 'info', typed ? { label: 'Copy what you typed', run: () => void copyAndSay(typed, 'Copied') } : undefined)
 }
 
 /** What is asked before a page is deleted, from its card and from the page itself. */
@@ -508,7 +488,7 @@ export interface LockableDisplay {
 export function Lock({ display, page, here }: { display: LockableDisplay; page: { id: string }; here: boolean }) {
   const lock = useAction(api.displays.lock)
   const unlock = useMutation(api.displays.unlock)
-  const failed = (err: unknown) => say(refusal(err).message)
+  const failed = (err: unknown) => say(refusal(err).message, 'error')
   if (here)
     return (
       <>
@@ -535,7 +515,7 @@ export function Lock({ display, page, here }: { display: LockableDisplay; page: 
       aria-label="Lock this display to this page"
       onClick={() =>
         void orWaits(lock({ displayId: display.id as Id<'displays'>, artifactId: page.id as Id<'artifacts'> })).then(
-          (r) => r.revoked || say(NOT_YET_REVOKED),
+          (r) => r.revoked || say(NOT_YET_REVOKED, 'error'),
           failed,
         )
       }
@@ -606,7 +586,7 @@ export function CopyLink({ path }: { path: string }) {
       className="nav-action"
       title="Copy link"
       aria-label="Copy link"
-      onClick={async () => say((await copy(`${location.origin}${path}`)) ? 'Link copied' : 'Copy failed')}
+      onClick={() => void copyAndSay(`${location.origin}${path}`, 'Link copied')}
     >
       <IconLink />
     </button>

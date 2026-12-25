@@ -34,6 +34,7 @@ import { flushSync } from 'react-dom'
 import { actedIn, attendance, frameSays } from './attended'
 import { askTwice } from './backend'
 import { ageSaid, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow } from './lib'
+import { say } from './notifications'
 import { thisSession } from './outbox'
 
 export type Call = AttentionCall
@@ -478,14 +479,20 @@ export const PUT_AWAY_WAITS = 'Can’t reach It. Put away when It is back'
  * whether it is offered here, which takes a backend that does it, whether this call was put away
  * here, and whether that waits for It, as one pressed while It cannot be reached does, for as long
  * as the tab is open. A call answered, put away or taken back elsewhere meanwhile, or replaced by
- * another, is gone already, and nothing is said of it: one in its place is left as it is.
+ * another, is gone already, and nothing is said of it: one in its place is left as it is. Refused
+ * for any other reason it is open again, and `onRefused` is told why, to say it where it is shown.
  */
-export function usePutAway(call: Call): { offered: boolean; away: boolean; waiting: boolean; putAway: () => Promise<boolean> } {
+export function usePutAway(
+  call: Call,
+  onRefused: (why: string) => void,
+): { offered: boolean; away: boolean; waiting: boolean; putAway: () => Promise<boolean> } {
   const convex = useConvex()
   const offered = useBackendTakes(TAKES.putAway)
   const [away, setAway] = useState<string | null>(null)
   const [waiting, setWaiting] = useState(false)
   const live = useRef(true)
+  const refused = useRef(onRefused)
+  refused.current = onRefused
   useEffect(() => {
     live.current = true
     return () => {
@@ -506,6 +513,7 @@ export function usePutAway(call: Call): { offered: boolean; away: boolean; waiti
       if ((refusal(err) as { closed?: boolean }).closed) return true
       if (live.current) setAway((was) => (was === call.id ? null : was))
       note('a call could not be put away', refusal(err).code)
+      refused.current(refusal(err).message)
       return false
     } finally {
       if (live.current) setWaiting(false)
@@ -544,7 +552,7 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
   const now = useNow(30_000)
   const [answered, setAnswered] = useState(false)
   // Put away from here: it goes once It says the call is over, and says so until then
-  const away = usePutAway(call)
+  const away = usePutAway(call, (why) => say(why, 'error'))
   /** Whether its answer was sent while It could not be reached, and waits for It. */
   const [waiting, setWaiting] = useState(false)
   /** How tall its small page last said it is, which changes the card's size as it is drawn. */

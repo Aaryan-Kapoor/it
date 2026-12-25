@@ -2,6 +2,7 @@
 // is waiting to give it and a sentence to copy where none is, and things to ask for once the
 // tour is over. In a stand-in browser with a stand-in backend.
 import { getFunctionName } from 'convex/server'
+import { ConvexError } from 'convex/values'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -57,7 +58,7 @@ vi.mock('./film/play', () => ({
 
 let root: Root
 let host: HTMLElement
-const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === label)
+const button = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === label)
 async function shown(owner = true) {
   const { Grid } = await import('./pages')
   host = document.body.appendChild(document.createElement('div'))
@@ -436,7 +437,29 @@ describe('once the tour is over, or the person wanted none', () => {
     expect([...host.querySelectorAll('.starters-list .copyable-text')].map((c) => c.textContent)).toEqual(STARTERS.map((s) => s.say))
     expect(STARTERS.length).toBeGreaterThanOrEqual(4)
     await act(async () => button('Take the tour')!.click())
-    expect(host.querySelector('[role="dialog"]')!.textContent).toContain('Give me the It tour.')
+    expect(document.querySelector('[role="dialog"]')!.textContent).toContain('Give me the It tour.')
+  })
+
+  test('a tour that was refused is said so in its dialog, by the button that asked, and not behind it', async () => {
+    tour = { ...NOBODY, waitingUntil: NOW + 10_000, by: 'claude-code' }
+    let refuse!: (why: unknown) => void
+    askReply = new Promise((_yes, no) => {
+      refuse = no
+    })
+    const { TourDialog } = await import('./welcome')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(TourDialog, { onClose: () => {} })))
+    const said = () => document.querySelector('[role="dialog"] [role="alert"]')?.textContent ?? null
+    expect(said()).toBeNull()
+    await act(async () => button('Take the tour')!.click())
+    await act(async () => refuse(new ConvexError({ code: 'limit', message: 'Too many at once.' })))
+    expect(said()).toBe('Too many at once.')
+    expect(button('Take the tour')).toBeDefined()
+    // Asked again, it is not said of the new asking
+    askReply = null
+    await act(async () => button('Take the tour')!.click())
+    expect(said()).toBeNull()
   })
 
   test('an agent that waits to give the tour again brings its screen back', async () => {

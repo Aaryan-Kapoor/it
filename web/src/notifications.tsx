@@ -2,14 +2,15 @@
 // they survive a reload; a new one shows as a toast; all of them wait in the tray. The site's
 // own short words ("Link copied") are shown in the same place, and are kept nowhere.
 import { useConvex, useMutation, useQuery } from 'convex/react'
-import { type FocusEvent, useEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { IconBell, IconX } from './brand'
+import { type FocusEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { copy, IconBell, IconX } from './brand'
 import { useStill } from './call'
 import { ago, api, displayKey, type Id, navigate, refusal, useNow, usePath } from './lib'
 import { useAway } from './menu'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
 import { NOT_SECURE, notSecure } from './push'
+import { Quietly } from './quietly'
 
 interface Note {
   id: string
@@ -69,6 +70,11 @@ export function say(text: string, tone: Said['tone'] = 'info', action?: SaidActi
   said = [...said, { id, text, tone, ...(action ? { action } : {}), ms: action ? 7000 : tone === 'error' ? 6000 : 2600 }]
   tell()
 }
+/** Copies something, and says whether it was: with `what`, such as "Link copied", or as anything that did not work is said. */
+export async function copyAndSay(text: string, what: string): Promise<void> {
+  if (await copy(text)) say(what)
+  else say('Copy failed', 'error')
+}
 /** What a press that It is not there to take is said to do. The connection sends it, from this tab's memory alone, once It is back. */
 export const WAITS = 'Can’t reach It. This waits, and is done when It is back. Keep this tab open.'
 /** How long something asked of It may go unanswered with no connection before it is said to wait: a connection that drops for a moment comes back sooner. */
@@ -80,16 +86,17 @@ export const connectionBy = (is: () => boolean): void => {
 }
 /**
  * Says that something pressed waits, where It cannot be reached to do it: nothing else would say
- * so, and it is done later. Passes on what was asked.
+ * so, and it is done later. Said over the screen, or by `tell`, where what was pressed has a place
+ * of its own to say it in. Passes on what was asked.
  */
-export function orWaits<T>(asked: Promise<T>): Promise<T> {
+export function orWaits<T>(asked: Promise<T>, tell: (words: string) => void = (words) => say(words, 'error')): Promise<T> {
   let done = false
   const over = () => {
     done = true
   }
   asked.then(over, over)
   setTimeout(() => {
-    if (!done && !connected()) say(WAITS, 'error')
+    if (!done && !connected()) tell(WAITS)
   }, WAITS_AFTER_MS)
   return asked
 }
@@ -192,8 +199,12 @@ const OPENED = [
   '.modal-overlay',
 ].join(', ')
 
-/** Whether what the person left open is out of sight with the site's own views, which are kept as they were under a page. */
-const underAPage = (el: Element): boolean => el.closest<HTMLElement>('.site')?.style.display === 'none'
+/**
+ * Whether what the person left open is out of sight with the site's own views, which are kept as
+ * they were under a page. A dialog or a menu of theirs is drawn in the body, and is put out of
+ * sight with them by itself.
+ */
+const underAPage = (el: Element): boolean => el.closest<HTMLElement>('.site')?.style.display === 'none' || (el as HTMLElement).style.display === 'none'
 
 /**
  * Whether something the person opened is over the screen now: looked for again as anything is
@@ -253,9 +264,15 @@ function useHeld() {
 /** How many notices are shown at once; one that goes by itself and is pushed past them is left to the tray. */
 const AT_ONCE = 3
 
-/** New notifications, shown over whatever is on screen. */
-export function Toasts() {
-  const notes = useQuery(api.notifications.list, { key: displayKey() }) as Note[] | undefined
+/** New notifications, shown over whatever is on screen. Where It fails to give them for a moment, the site's own words are shown all the same. */
+export const Toasts = () => (
+  <Quietly instead={<Stack notes={undefined} />}>
+    <Listed />
+  </Quietly>
+)
+const Listed = () => <Stack notes={useQuery(api.notifications.list, { key: displayKey() }) as Note[] | undefined} />
+
+function Stack({ notes }: { notes: Note[] | undefined }) {
   const own = useSyncExternalStore(watchSaid, () => said)
   const opened = useOpened()
   // A toast is for what arrives while the site is open. Whatever was already there when it
@@ -437,8 +454,14 @@ function TrayItem({ n, place, now, onOpen, onDismiss }: { n: Note; place: string
   )
 }
 
-/** The bell and its tray, with a count of what has not been seen on this display. `compact` is the bell of the bar over a page. */
-export function Bell({ compact = false }: { compact?: boolean }) {
+/** The bell and its tray, with a count of what has not been seen on this display. `compact` is the bell of the bar over a page. It is left out while It fails to give the notifications. */
+export const Bell = (look: { compact?: boolean }) => (
+  <Quietly>
+    <BellAndTray {...look} />
+  </Quietly>
+)
+
+function BellAndTray({ compact = false }: { compact?: boolean }) {
   const notes = useQuery(api.notifications.list, { key: displayKey() }) as Note[] | undefined
   const seen = useMutation(api.notifications.seen)
   const dismiss = useMutation(api.notifications.dismiss)
@@ -453,6 +476,24 @@ export function Bell({ compact = false }: { compact?: boolean }) {
   useEffect(() => {
     if (open && unseenIds) void seen({ key: displayKey(), ids: unseenIds.split(',') as Id<'notifications'>[] }).catch(() => {})
   }, [open, unseenIds, seen])
+  /**
+   * Why what was last put away here is still there, said at the head of the tray for as long as it
+   * is open: the site's own words over the screen wait behind the tray, and would say it too late.
+   */
+  const [failed, setFailed] = useState('')
+  useEffect(() => {
+    if (!open) setFailed('')
+  }, [open])
+  const putAway = useCallback(
+    (ids: string[]) => {
+      setFailed('')
+      void orWaits(dismiss({ key: displayKey(), ids: ids as Id<'notifications'>[] }), setFailed).then(
+        () => setFailed(''),
+        (err) => setFailed(refusal(err).message),
+      )
+    },
+    [dismiss],
+  )
   // Clear all is all there was when it was pressed: the tray holds the newest few dozen, and what
   // was older comes up into it as those go, to be put away in its turn. Each is asked for once
   const cleared = useRef<{ upTo: number; asked: Set<string> } | null>(null)
@@ -464,8 +505,8 @@ export function Bell({ compact = false }: { compact?: boolean }) {
     if (!older || !cleared.current) return
     const ids = older.split(',')
     for (const id of ids) cleared.current.asked.add(id)
-    void dismiss({ key: displayKey(), ids: ids as Id<'notifications'>[] }).catch(() => {})
-  }, [older, dismiss])
+    putAway(ids)
+  }, [older, putAway])
   // A press anywhere else closes it, on the page under it too, and so does Escape. Closed with the
   // keyboard in it, the keyboard goes to the bell: what it was on is gone, and it would otherwise be
   // left nowhere
@@ -515,7 +556,7 @@ export function Bell({ compact = false }: { compact?: boolean }) {
                   panel.current?.focus()
                   const all = notes ?? []
                   cleared.current = { upTo: Math.max(...all.map((n) => n.at)), asked: new Set(all.map((n) => n.id)) }
-                  void dismiss({ key: displayKey(), ids: all.map((n) => n.id as Id<'notifications'>) })
+                  putAway(all.map((n) => n.id))
                 }}
               >
                 Clear all
@@ -526,7 +567,13 @@ export function Bell({ compact = false }: { compact?: boolean }) {
               <IconX />
             </button>
           </div>
-          {(notes ?? []).length === 0 && <p className="notif-empty">Nothing new.</p>}
+          {failed && (
+            <p className="error notif-failed" role="alert">
+              {failed}
+            </p>
+          )}
+          {/* Not until it is known: before the list has come, nothing is said of it */}
+          {notes?.length === 0 && <p className="notif-empty">Nothing new.</p>}
           {/* Said where notifications are read, on a screen that cannot be told of one once the site is closed */}
           {notSecure() && <p className="tray-note notif-note">{NOT_SECURE}</p>}
           <ul>
@@ -540,7 +587,7 @@ export function Bell({ compact = false }: { compact?: boolean }) {
                   setOpen(false)
                   openNote(n)
                 }}
-                onDismiss={() => void dismiss({ key: displayKey(), ids: [n.id as Id<'notifications'>] })}
+                onDismiss={() => putAway([n.id])}
               />
             ))}
           </ul>

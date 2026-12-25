@@ -53,7 +53,7 @@ const networkIs = async (said: { on: boolean; addresses: string[] } | undefined)
   // Shown again as the same thing, so that everything it remembers is kept
   await act(async () => root.render(createElement(shown.type, shown.props as object)))
 }
-const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === label)
+const button = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === label)
 const press = (label: string) => act(async () => button(label)!.click())
 /** The site's own question before a step that cannot be taken back, as it reads, title and words, where one is open. */
 const question = () => {
@@ -68,11 +68,11 @@ const answer = (yes: boolean) =>
   })
 const choose = (address: string) =>
   act(async () => {
-    const select = host.querySelector('select')!
+    const select = document.querySelector('select')!
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, address)
     select.dispatchEvent(new Event('change', { bubbles: true }))
   })
-const text = (selector: string) => host.querySelector(selector)?.textContent ?? null
+const text = (selector: string) => document.querySelector(selector)?.textContent ?? null
 
 beforeEach(() => {
   calls.length = 0
@@ -109,12 +109,12 @@ describe('adding a display, in the browser on the machine It runs on', () => {
       { id: 'display-9', name: 'Chrome on Android', named: false, lastSeenAt: Date.now(), push: false },
     ]
     await act(async () => root.render(createElement(shown.type, shown.props as object)))
-    expect(host.querySelector('.pair-code')).toBeNull()
-    expect(host.querySelector('.qr')).toBeNull()
-    expect(host.querySelector('.pairing [role="status"]')!.textContent).toBe(
+    expect(document.querySelector('.pair-code')).toBeNull()
+    expect(document.querySelector('.qr')).toBeNull()
+    expect(document.querySelector('.pairing [role="status"]')!.textContent).toBe(
       'Chrome on Android is paired as a screen. Give it a name of its own with Rename, under Displays.',
     )
-    expect(host.textContent).not.toContain('This code pairs one screen')
+    expect(document.body.textContent).not.toContain('This code pairs one screen')
   })
 
   test('with the most displays It keeps, the code is given with a word that the screen it pairs is refused until one is forgotten', async () => {
@@ -128,7 +128,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     }))
     await displays()
     await press('Add a display')
-    expect(host.querySelector('.pairing .error')!.textContent).toBe(
+    expect(document.querySelector('.pairing .error')!.textContent).toBe(
       'It has 25 displays, the most it keeps, so the screen this code pairs is refused until you forget one you no longer use, under Displays.',
     )
   })
@@ -138,7 +138,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     watched['network:get'] = { on: true, addresses: ['http://workstation:80', 'http://other:80', 'http://workstation:4700'] }
     await displays()
     await press('Add a display')
-    const options = () => [...host.querySelectorAll('option')].map((o) => o.value)
+    const options = () => [...document.querySelectorAll('option')].map((o) => o.value)
     expect(options()).toEqual(['http://workstation', 'http://other:80', 'http://workstation:4700'])
     await choose('http://other:80')
     await networkIs({ on: true, addresses: ['http://other', 'http://workstation:4700'] })
@@ -152,18 +152,18 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     await displays()
     // Nothing is asked of the backend until the person asks for it
     expect(calls).toEqual([])
-    expect(host.querySelector('.qr')).toBeNull()
+    expect(document.querySelector('.qr')).toBeNull()
     await press('Add a display')
     expect(calls).toEqual(['sessions:inviteScreen'])
     expect(text('.pair-address code')).toBe(`${LAN}/pair#${CODE}`)
-    expect(host.querySelector('.qr path')!.getAttribute('d')).toMatch(/^(M\d+ \d+h1v1h-1z)+$/)
+    expect(document.querySelector('.qr path')!.getAttribute('d')).toMatch(/^(M\d+ \d+h1v1h-1z)+$/)
     expect(text('.pair-code code')).toBe('abcd efgh ij01 2345 6789')
-    expect(host.textContent).toContain(`Or open ${LAN} and type`)
-    expect(host.textContent).toContain('This code pairs one screen, once, within ten minutes.')
+    expect(document.body.textContent).toContain(`Or open ${LAN} and type`)
+    expect(document.body.textContent).toContain('This code pairs one screen, once, within ten minutes.')
     // Nothing of the name this browser reached the site by, which opens nothing on another screen
-    expect(host.querySelector('.pairing')!.textContent).not.toContain('localhost')
+    expect(document.querySelector('.pairing')!.textContent).not.toContain('localhost')
     // With one address there is nothing to choose
-    expect(host.querySelector('select')).toBeNull()
+    expect(document.querySelector('select')).toBeNull()
     // Over the network the machine is on, the person is told who else can open this, and that the tailnet is the way for a phone
     expect(text('.pair-phone')).toBe(
       'Anyone on this network can open It’s pairing screen, and on shared Wi-Fi, such as a venue’s, that is everyone there. Shared Wi-Fi also often keeps devices from reaching each other, and then the address does not open at all. For a phone, choose “My tailnet only”.',
@@ -175,28 +175,28 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     await displays()
     await press('Add a display')
     expect(text('.pair-address code')).toBe(`http://studio.tail1234.ts.net:4700/pair#${CODE}`)
-    expect(host.querySelector('.pair-phone')).toBeNull()
+    expect(document.querySelector('.pair-phone')).toBeNull()
   })
 
   test('with the network off, it says to run `it network on` and gives no address, and the address appears by itself once the network is on', async () => {
     await displays()
     await press('Add a display')
-    expect(host.querySelector('.pair-address')).toBeNull()
-    expect(host.querySelector('.qr')).toBeNull()
-    expect(host.textContent).toContain('Only this computer can reach It. Turn the network on there:')
+    expect(document.querySelector('.pair-address')).toBeNull()
+    expect(document.querySelector('.qr')).toBeNull()
+    expect(document.body.textContent).toContain('Only this computer can reach It. Turn the network on there:')
     expect(text('.copyable-text')).toBe('it network on')
     // A second browser on the same machine can be paired with the code meanwhile
-    expect(host.textContent).toContain('A browser on this machine can use http://localhost:3000 with')
+    expect(document.body.textContent).toContain('A browser on this machine can use http://localhost:3000 with')
     expect(text('.pair-code code')).toBe('abcd efgh ij01 2345 6789')
     // `it network on` is run: the service tells the backend, and the panel changes under the person's eyes, with the same code
     await networkIs({ on: true, addresses: [LAN] })
     expect(text('.pair-address code')).toBe(`${LAN}/pair#${CODE}`)
-    expect(host.querySelector('.qr')).not.toBeNull()
-    expect(host.textContent).not.toContain('it network on')
+    expect(document.querySelector('.qr')).not.toBeNull()
+    expect(document.body.textContent).not.toContain('it network on')
     expect(calls).toEqual(['sessions:inviteScreen'])
     // And back, when it is turned off again
     await networkIs({ on: false, addresses: [] })
-    expect(host.querySelector('.pair-address')).toBeNull()
+    expect(document.querySelector('.pair-address')).toBeNull()
     expect(text('.copyable-text')).toBe('it network on')
   })
 
@@ -205,31 +205,31 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     await displays()
     await press('Add a display')
     expect(text('.pair-address code')).toBe(`${LAN}/pair#${CODE}`)
-    const first = host.querySelector('.qr path')!.getAttribute('d')
-    expect([...host.querySelectorAll('option')].map((o) => o.textContent)).toEqual([LAN, WIRE, SIX])
-    expect(host.textContent).toContain('Not reachable from there? Try another address')
+    const first = document.querySelector('.qr path')!.getAttribute('d')
+    expect([...document.querySelectorAll('option')].map((o) => o.textContent)).toEqual([LAN, WIRE, SIX])
+    expect(document.body.textContent).toContain('Not reachable from there? Try another address')
     await choose(SIX)
     expect(text('.pair-address code')).toBe(`${SIX}/pair#${CODE}`)
-    expect(host.querySelector('.qr path')!.getAttribute('d')).not.toBe(first)
-    expect(host.textContent).toContain(`Or open ${SIX} and type`)
+    expect(document.querySelector('.qr path')!.getAttribute('d')).not.toBe(first)
+    expect(document.body.textContent).toContain(`Or open ${SIX} and type`)
     // An address that has stopped being the machine's is not kept to: the first of those it has now is shown
     await networkIs({ on: true, addresses: [WIRE] })
     expect(text('.pair-address code')).toBe(`${WIRE}/pair#${CODE}`)
-    expect(host.querySelector('select')).toBeNull()
+    expect(document.querySelector('select')).toBeNull()
   })
 
   test('with the network on and the machine on no network, it says that, and until the backend has said anything it says nothing of the network', async () => {
     watched['network:get'] = undefined
     await displays()
     await press('Add a display')
-    expect(host.querySelector('.pair-address')).toBeNull()
-    expect(host.textContent).not.toContain('it network on')
-    expect(host.textContent).not.toContain('no address')
+    expect(document.querySelector('.pair-address')).toBeNull()
+    expect(document.body.textContent).not.toContain('it network on')
+    expect(document.body.textContent).not.toContain('no address')
     expect(text('.pair-code code')).toBe('abcd efgh ij01 2345 6789')
     await networkIs({ on: true, addresses: [] })
-    expect(host.textContent).toContain('The network is on, but the machine It runs on has no address on a network just now.')
-    expect(host.textContent).not.toContain('it network on')
-    expect(host.querySelector('.pair-address')).toBeNull()
+    expect(document.body.textContent).toContain('The network is on, but the machine It runs on has no address on a network just now.')
+    expect(document.body.textContent).not.toContain('it network on')
+    expect(document.querySelector('.pair-address')).toBeNull()
   })
 
   test('a code that has run out is taken down, and another can be made', async () => {
@@ -238,13 +238,13 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     answers['sessions:inviteScreen'] = () => ({ code: CODE, expiresAt: Date.now() + 20_000 })
     await displays()
     await press('Add a display')
-    expect(host.querySelector('.pair-code')).not.toBeNull()
+    expect(document.querySelector('.pair-code')).not.toBeNull()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_000)
     })
-    expect(host.querySelector('.pair-code')).toBeNull()
-    expect(host.querySelector('.pair-address')).toBeNull()
-    expect(host.textContent).toContain('That code has run out.')
+    expect(document.querySelector('.pair-code')).toBeNull()
+    expect(document.querySelector('.pair-address')).toBeNull()
+    expect(document.body.textContent).toContain('That code has run out.')
     expect(button('Add a display')).toBeDefined()
   })
 
@@ -254,7 +254,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     await displays()
     await press('Add a display')
     expect(text('[role="alert"]')).toBe('Too many at once. Try again in a moment.')
-    expect(host.querySelector('.pair-code')).toBeNull()
+    expect(document.querySelector('.pair-code')).toBeNull()
   })
 
   test('the address and the code can each be copied, as every line of “Add a machine” can', async () => {
@@ -278,7 +278,7 @@ describe('adding a display, in an owner’s browser that reached the site over t
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
     await press('Add a display')
     expect(text('.pair-address code')).toBe(`${WIRE}/pair#${CODE}`)
-    expect([...host.querySelectorAll('option')].map((o) => o.textContent)).toEqual([WIRE, LAN, SIX])
+    expect([...document.querySelectorAll('option')].map((o) => o.textContent)).toEqual([WIRE, LAN, SIX])
     // It is given whatever the backend has or has not said yet
     await networkIs(undefined)
     expect(text('.pair-address code')).toBe(`${WIRE}/pair#${CODE}`)
@@ -663,32 +663,32 @@ describe('adding a machine', () => {
     expect(calls).toEqual([])
     await press('Add a machine')
     expect(calls).toEqual(['sessions:inviteMachine'])
-    const tab = (name: string) => [...host.querySelectorAll('[role="tab"]')].find((t) => t.textContent === name) as HTMLButtonElement
-    expect([...host.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['macOS or Linux', 'Windows', 'Has It'])
+    const tab = (name: string) => [...document.querySelectorAll('[role="tab"]')].find((t) => t.textContent === name) as HTMLButtonElement
+    expect([...document.querySelectorAll('[role="tab"]')].map((t) => t.textContent)).toEqual(['macOS or Linux', 'Windows', 'Has It'])
     expect(tab('macOS or Linux').getAttribute('aria-selected')).toBe('true')
     // First the line that installs and joins: It installed by itself at a terminal is set up there, and a computer with an It of its own cannot join
-    expect(host.querySelector('.pairing .modal-lede')!.textContent).toBe('Run this on the other computer. It installs It there and joins it to this one.')
+    expect(document.querySelector('.pairing .modal-lede')!.textContent).toBe('Run this on the other computer. It installs It there and joins it to this one.')
     expect(text('.pair-command.install code')).toBe(
       `curl -fsSL https://github.com/Aaryan-Kapoor/it/releases/latest/download/install.sh | sh -s -- login --url ${LAN} --code ${CODE}`,
     )
-    expect([...host.querySelectorAll('.pair-command')]).toHaveLength(1)
-    expect(host.textContent).toContain(
+    expect([...document.querySelectorAll('.pair-command')]).toHaveLength(1)
+    expect(document.body.textContent).toContain(
       'This code joins one machine, once, within ten minutes. That machine can pair a browser as yours, so join only computers you would trust with everything It holds.',
     )
-    expect(host.querySelector('.pairing')!.textContent).not.toContain('localhost')
+    expect(document.querySelector('.pairing')!.textContent).not.toContain('localhost')
     // On Windows It is installed first, and the joining alone is what is pasted where the install asks
     await press('Windows')
     expect(tab('Windows').getAttribute('aria-selected')).toBe('true')
     expect(text('.pair-command.windows code')).toBe('irm https://github.com/Aaryan-Kapoor/it/releases/latest/download/install.ps1 | iex')
-    expect(host.querySelector('.pairing [role="tabpanel"]')!.textContent).toContain(
+    expect(document.querySelector('.pairing [role="tabpanel"]')!.textContent).toContain(
       'When it asks where your It is, choose “On another computer of mine” and paste this line.',
     )
     expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
-    expect(host.querySelector('.pair-command.install')).toBeNull()
+    expect(document.querySelector('.pair-command.install')).toBeNull()
     // And the joining alone is all that a computer needs that has the command already
     await press('Has It')
     expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
-    expect([...host.querySelectorAll('.pair-command')]).toHaveLength(1)
+    expect([...document.querySelectorAll('.pair-command')]).toHaveLength(1)
     // Another of the machine's addresses can be chosen, and one under IPv6 is written so that a shell reads it as one word, in every command
     await choose(SIX)
     expect(text('.pair-command.join code')).toBe(`it login --url "${SIX}" --code ${CODE}`)
@@ -707,7 +707,7 @@ describe('adding a machine', () => {
   test('with the network off, it says to run `it network on` first, since another computer cannot reach It, and the command appears once it is on', async () => {
     await machines()
     await press('Add a machine')
-    expect(host.querySelector('.pair-command')).toBeNull()
+    expect(document.querySelector('.pair-command')).toBeNull()
     expect(text('.pairing .copyable-text')).toBe('it network on')
     await networkIs({ on: true, addresses: [LAN] })
     expect(text('.pair-command.install code')).toBe(
@@ -722,12 +722,12 @@ describe('adding a machine', () => {
     answers['sessions:inviteMachine'] = () => ({ code: CODE, expiresAt: Date.now() + 20_000 })
     await machines()
     await press('Add a machine')
-    expect(host.querySelector('.pair-command')).not.toBeNull()
+    expect(document.querySelector('.pair-command')).not.toBeNull()
     await act(async () => {
       await vi.advanceTimersByTimeAsync(30_000)
     })
-    expect(host.querySelector('.pair-command')).toBeNull()
-    expect(host.textContent).toContain('That code has run out.')
+    expect(document.querySelector('.pair-command')).toBeNull()
+    expect(document.body.textContent).toContain('That code has run out.')
     const { ConvexError } = await import('convex/values')
     answers['sessions:inviteMachine'] = () => Promise.reject(new ConvexError({ code: 'rate_limited', message: 'Too many at once. Try again in a moment.' }))
     await press('Make another')
@@ -1056,7 +1056,7 @@ describe('the network as a switch', () => {
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
     await press('Add a display')
     // Two of them are on the screen, and the browser lets one of a group of the same name be chosen: so each is a group of its own
-    const all = [...host.querySelectorAll<HTMLInputElement>('.net-way input')]
+    const all = [...document.querySelectorAll<HTMLInputElement>('.net-way input')]
     expect(all).toHaveLength(6)
     expect(all.map((w) => w.checked)).toEqual([true, false, false, true, false, false])
     expect(new Set(all.map((w) => w.name)).size).toBe(2)

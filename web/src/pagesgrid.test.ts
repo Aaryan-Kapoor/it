@@ -1078,6 +1078,8 @@ describe('the archived pages', () => {
     expect(item('A scoreboard for the quiz').querySelector('.card-actions')).toBeNull()
     await click(item('A scoreboard for the quiz').querySelector('.card-back') as HTMLButtonElement)
     expect(calls('workspaces:unarchive')).toEqual([{ key: OLD.key }])
+    // Where it went is said, as after Undo and from the workspace's own menu
+    expect(toasts()).toContain('“A scoreboard for the quiz” is back among your pages.')
     // All leads back to the grid
     await click(filter('All'))
     expect(names()).toHaveLength(6)

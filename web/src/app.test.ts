@@ -112,7 +112,7 @@ async function start(at = '/') {
   })
   return session
 }
-const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === label || b.getAttribute('aria-label') === label)
+const button = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === label || b.getAttribute('aria-label') === label)
 const press = (label: string) =>
   act(async () => {
     button(label)!.click()
@@ -742,7 +742,7 @@ describe('a page an agent brings up on this display', () => {
     }
     await start()
     await press('Take the tour')
-    expect(host.querySelector('.modal-panel')!.textContent).toContain('Give me the It tour.')
+    expect(document.querySelector('.modal-panel')!.textContent).toContain('Give me the It tour.')
     // The agent was given the sentence, and shows the tour's first page here
     watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'tour-menu', at: 5 } }
     const react = await import('react')
@@ -752,7 +752,7 @@ describe('a page an agent brings up on this display', () => {
       await tick()
     })
     expect(location.pathname).toBe('/p/tour-menu')
-    expect(host.querySelector('.modal-panel')).toBeNull()
+    expect(document.querySelector('.modal-panel')).toBeNull()
   })
 })
 
@@ -1929,6 +1929,12 @@ describe('a display locked to a page', () => {
     await start('/p/plan')
     await act(async () => void host.querySelector<HTMLButtonElement>('header button[aria-label="Lock this display to this page"]')!.click())
     expect(asked.find((a) => a.what === 'displays:lock')!.args).toEqual({ displayId: 'display-1', artifactId: 'page-1' })
+    expect(host.querySelector('.toast--own')).toBeNull()
+    // Refused, it is said as every other refusal is
+    const { ConvexError } = await import('convex/values')
+    answers['displays:lock'] = () => Promise.reject(new ConvexError({ code: 'not_found', message: 'No such display.' }))
+    await act(async () => void host.querySelector<HTMLButtonElement>('header button[aria-label="Lock this display to this page"]')!.click())
+    await vi.waitFor(() => expect(host.querySelector('.toast--error[role="alert"]')?.textContent).toBe('No such display.'))
   })
 
   test('says that its lock ended when the page it was locked to was deleted, until that is read', async () => {
@@ -1966,7 +1972,7 @@ describe('finding a page with the keyboard', () => {
     for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
       await key(panel, 'k', modifier)
       expect(field()).toBeNull()
-      expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(1)
+      expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
     }
     // Tab goes round what is in the tray, its own Close among it, and never out of it
     for (const shiftKey of [false, true]) {
@@ -1974,7 +1980,7 @@ describe('finding a page with the keyboard', () => {
       expect(panel.contains(document.activeElement)).toBe(true)
     }
     await key(panel, 'Escape')
-    expect(host.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(document.activeElement).toBe(bell)
     await key(bell, 'k', { ctrlKey: true })
     expect(document.activeElement).toBe(field())
@@ -1989,13 +1995,13 @@ describe('finding a page with the keyboard', () => {
     const tour = button('Take the tour')!
     tour.focus()
     await act(async () => tour.click())
-    expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(2)
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(2)
     await key(document, 'Escape')
-    expect(host.querySelector('.modal-panel')).toBeNull()
+    expect(document.querySelector('.modal-panel')).toBeNull()
     expect(host.querySelector('.notif-panel')).toBe(panel)
     expect(document.activeElement).toBe(panel)
     await key(document, 'Escape')
-    expect(host.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
   })
 
   test('the keyboard stays in the finder while it is open: Tab goes nowhere else, Escape closes it wherever the keyboard is, and the keyboard is then back where it was', async () => {
@@ -2004,6 +2010,8 @@ describe('finding a page with the keyboard', () => {
     tour.focus()
     await key(document, 'k', { ctrlKey: true })
     expect(document.activeElement).toBe(field())
+    // Its cross is drawn only where there are no keys (styles.css), which the stand-in browser does not read
+    host.querySelector<HTMLElement>('.finder-close')!.style.display = 'none'
     for (const shiftKey of [false, true]) {
       const tab = await key(field()!, 'Tab', { shiftKey })
       expect([shiftKey, tab.defaultPrevented, document.activeElement === field()]).toEqual([shiftKey, true, true])
@@ -2067,10 +2075,10 @@ describe('finding a page with the keyboard', () => {
   test('it is not opened over a dialog, which keeps the keyboard to itself', async () => {
     await start()
     await press('Take the tour')
-    expect(host.querySelector('.modal-panel')).not.toBeNull()
+    expect(document.querySelector('.modal-panel')).not.toBeNull()
     await key(document, 'k', { ctrlKey: true })
     expect(field()).toBeNull()
-    expect(host.querySelector('.modal-panel')).not.toBeNull()
+    expect(document.querySelector('.modal-panel')).not.toBeNull()
   })
 })
 
@@ -2086,7 +2094,7 @@ describe('erasing everything', () => {
     expect(Object.keys(localStorage).filter((name) => name.startsWith('it.')).length).toBeGreaterThan(2)
     // The phrase is asked for in a dialog of its own, which the row's button opens
     await press('Erase')
-    const phrase = host.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement
+    const phrase = document.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(phrase, 'erase everything')
       phrase.dispatchEvent(new Event('input', { bubbles: true }))
@@ -2107,7 +2115,7 @@ describe('erasing everything', () => {
   const confirmErasing = async () => {
     // The phrase is asked for in a dialog of its own, which the row's button opens
     await press('Erase')
-    const phrase = host.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement
+    const phrase = document.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(phrase, 'erase everything')
       phrase.dispatchEvent(new Event('input', { bubbles: true }))

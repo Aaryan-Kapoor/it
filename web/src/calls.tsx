@@ -38,6 +38,7 @@ import {
 import { Glyph } from './glyphs'
 import { api, navigate, useBackendTakes, whenLetGo } from './lib'
 import { type Look, lookOf, morph } from './morph'
+import { Quietly } from './quietly'
 import { useSession } from './session'
 import { used } from './used'
 
@@ -245,10 +246,13 @@ export function CallWindow({
   }
   // Put away, for good: once It has it, the head says so as it says Sent, and the next call comes.
   // While It cannot be reached the call stays in view and says that it waits for It
-  const away = usePutAway(shown ?? { id: '', sentence: '', at: 0, framed: false })
+  /** Why the call in view could not be put away, said in the head: the site's own words over the screen wait behind the window. */
+  const [refused, setRefused] = useState<{ of: string; why: string } | null>(null)
+  const away = usePutAway(shown ?? { id: '', sentence: '', at: 0, framed: false }, (why) => shown && setRefused({ of: shown.id, why }))
   const putAwayNow = () => {
     const c = inQueue
     if (!c || sent) return
+    setRefused(null)
     void away.putAway().then((gone) => {
       if (!gone) return
       setSentAway(true)
@@ -320,6 +324,11 @@ export function CallWindow({
         )}
         {!answered && waiting === shown.id && <span className="cw-wait">{CALL_WAITS}</span>}
         {!answered && away.waiting && <span className="cw-wait">{PUT_AWAY_WAITS}</span>}
+        {!answered && refused?.of === shown.id && (
+          <span className="cw-wait" data-tone="bad" role="alert" title={refused.why}>
+            {refused.why}
+          </span>
+        )}
         <span className="cw-gap" />
         {!answered && queue.length > 1 && place >= 0 && (
           <span className="cw-pager">
@@ -410,9 +419,15 @@ export function useOthersNeed(mine: (c: OpenCall) => boolean): ReturnType<typeof
 /**
  * In the bar of an opened page or workspace: how many other pages need the person, which leads
  * to the first of them. `mine` picks the calls of the page that is open. On a phone it is the
- * dot and the number.
+ * dot and the number. Where It fails to say, it is left out, and the page stays.
  */
-export function OthersNeed({ mine }: { mine: (c: OpenCall) => boolean }) {
+export const OthersNeed = (those: { mine: (c: OpenCall) => boolean }) => (
+  <Quietly>
+    <Others {...those} />
+  </Quietly>
+)
+
+function Others({ mine }: { mine: (c: OpenCall) => boolean }) {
   const others = useOthersNeed(mine)
   if (!others) return null
   const [n, ...words] = others.said.split(' ')

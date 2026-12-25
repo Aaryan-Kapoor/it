@@ -198,6 +198,10 @@
 .page-card.is-menu-open .card-state {
   max-width: calc(100% - 128px);
 }
+/* An archived card's chip gives way to the button that brings it back, which is always there */
+.page-card:has(.card-back) .card-state {
+  max-width: calc(100% - 110px);
+}
 /* A paired screen's cards have nothing that comes up there, and their sentence keeps its room */
 .page-card:not(:has(.card-actions, .card-back)):hover .card-state,
 .page-card:not(:has(.card-actions, .card-back)):focus-within .card-state {
@@ -213,10 +217,6 @@
   border-radius: 50%;
   background: var(--fg);
   vertical-align: middle;
-}
-/* An archived card's chip gives way to the button that brings it back, which is always there */
-.page-card:has(.card-back) .card-state {
-  max-width: calc(100% - 110px);
 }
 /* The other display a card is shown on, after the line of who made it */
 .card-screen {

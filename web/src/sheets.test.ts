@@ -78,6 +78,14 @@ describe('the site’s stylesheets', () => {
     expect([...UNSTYLED].filter((name) => !names.has(name))).toEqual([])
   })
 
+  test('the pairing card and the waiting screen are in the middle by the room around them, so that one taller than the screen begins at its top', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    // Centred by the box, what did not fit began above it, where nothing can be scrolled to
+    expect(/\n\.door,\s*\n\.splash \{([^}]*)\}/.exec(shared)![1]).not.toContain('justify-content')
+    expect(shared).toMatch(/\.door > :first-child,\s*\.splash > :first-child \{\s*margin-top: auto;/)
+    expect(shared).toMatch(/\.door > :last-child,\s*\.splash > :last-child \{\s*margin-bottom: auto;/)
+  })
+
   test('an icon and an agent app’s mark are blocks of their own size in every view, by a rule that no view keeps to itself', () => {
     const shared = sheets.find((s) => s.file === 'styles.css')!.text
     const rule = /(?:^|\n)\.amark,\s*\n\.glyph \{([^}]*)\}/.exec(shared)

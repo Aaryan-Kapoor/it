@@ -170,18 +170,21 @@ export function useTour() {
   const now = useNow(2_000)
   /** When the person pressed the button here, and whether an agent was waiting to hear it. */
   const [pressed, setPressed] = useState<{ at: number; heard: boolean } | null>(null)
+  /** Why the asking was refused, said by the button that asked: the site's own words over the screen wait behind the tour's dialog. */
+  const [refused, setRefused] = useState('')
   // A reply to an older asking must not bring the tour back after the person chose Skip.
   const request = useRef(0)
   const waiting = tour !== undefined && tour.waitingUntil !== null && tour.waitingUntil > now
   const by = agentName(tour?.by ?? null) ?? 'Your agent'
   const ask = useCallback(() => {
     const mine = ++request.current
+    setRefused('')
     asking({}).then(
       (said) => {
         if (request.current === mine) setPressed({ at: Date.now(), heard: (said as { waiting: boolean }).waiting })
       },
       (err) => {
-        if (request.current === mine) toast(refusal(err).message, 'error')
+        if (request.current === mine) setRefused(refusal(err).message)
       },
     )
   }, [asking])
@@ -209,6 +212,8 @@ export function useTour() {
     coming: pressed?.heard === true,
     /** They asked and nothing has come of it for a while, or nobody was waiting: the sentence is what is left. */
     stalled: pressed !== null && (!pressed.heard || Date.now() - pressed.at > TOUR_SLOW_MS),
+    /** Why the last asking was refused, where it was. */
+    refused,
     /** A tour was finished, or the person wanted none. */
     done: tour !== undefined && tour.doneAt !== null,
     ask,
@@ -304,6 +309,11 @@ export function TourAsk({ tour, quiet = false }: { tour: ReturnType<typeof useTo
           Take the tour
         </button>
         {!quiet && <p className="hello-hint">{tour.by} is ready, and shows you round in a couple of minutes, on this screen.</p>}
+        {tour.refused && (
+          <p className="error" role="alert">
+            {tour.refused}
+          </p>
+        )}
       </>
     )
   const stalled = tour.stalled && tour.coming
