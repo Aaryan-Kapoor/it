@@ -52,6 +52,7 @@ import {
   useTitle,
   wasErasedHere,
   watchErased,
+  watchSleep,
 } from './lib'
 import { Machines } from './machines'
 import { forgetGrants } from './media'
@@ -741,7 +742,12 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(() => {
     connectionBy(() => convex.connectionState().isWebSocketConnected)
     connectionIs(convex.connectionState().isWebSocketConnected)
-    return convex.subscribeToConnectionState((s) => connectionIs(s.isWebSocketConnected))
+    const deaf = convex.subscribeToConnectionState((s) => connectionIs(s.isWebSocketConnected))
+    const unwatch = watchSleep()
+    return () => {
+      deaf()
+      unwatch()
+    }
   }, [convex])
 
   // Clicks that were waiting to be sent go when the connection comes back: when the browser

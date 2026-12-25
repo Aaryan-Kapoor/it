@@ -2,7 +2,9 @@
 // thing the site works out for itself: whether a browser has been paired again since it
 // registered as a display. Letting go of everything the site keeps in a browser, in the tab
 // that does it and in a tab that is told. And how long ago something was, said by itself.
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { Activity, type ActivityProps, act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import {
   ago,
   backendTakes,
@@ -390,5 +392,130 @@ describe('the time a machine is judged by', () => {
       vi.useRealTimers()
       learnClock(Date.now())
     }
+  })
+
+  describe('and after the computer slept', () => {
+    const MIN = 60_000
+    const NIGHT = 480 * MIN
+    let lib: typeof import('./lib')
+    let stop: () => void
+    beforeEach(async () => {
+      vi.resetModules()
+      vi.useFakeTimers({ now: LOST })
+      lib = await import('./lib')
+      lib.connectionIs(true)
+      stop = lib.watchSleep()
+    })
+    afterEach(() => {
+      stop()
+      vi.useRealTimers()
+    })
+    /** The computer sleeps: the time goes on, and no timer runs. */
+    const sleep = (ms: number) => vi.setSystemTime(Date.now() + ms)
+    const heard = () => lib.heardBy(lib.serverNow())
+    const answered = () => {
+      const at = lib.readClocks()
+      lib.learnClock(Date.now(), { sent: at, back: at })
+    }
+
+    test('it is as of when it fell asleep until It has answered and the machines have had the time to speak', () => {
+      const asked = vi.fn()
+      lib.setClockAsker(asked)
+      vi.advanceTimersByTime(5 * MIN)
+      expect(heard()).toBe(LOST + 5 * MIN)
+      expect(asked).not.toHaveBeenCalled()
+      sleep(NIGHT)
+      vi.advanceTimersByTime(1000)
+      const slept = LOST + 5 * MIN
+      expect(heard()).toBe(slept)
+      // Asked at once, so that no more time goes by than it takes to be answered
+      expect(asked).toHaveBeenCalledTimes(1)
+      // What the browser says of a connection that may have died in the night is no answer
+      lib.connectionIs(true)
+      vi.advanceTimersByTime(40_000)
+      expect(heard()).toBe(slept)
+      answered()
+      vi.advanceTimersByTime(30_000)
+      expect(heard()).toBe(slept)
+      vi.advanceTimersByTime(6000)
+      expect(heard()).toBe(Date.now())
+    })
+
+    test('it is still that where the connection is found to have died in the night, for as long as It is away', () => {
+      sleep(NIGHT)
+      // Found before the tab looked at the time by itself, and found a minute later
+      lib.connectionIs(false)
+      expect(heard()).toBe(LOST)
+      vi.advanceTimersByTime(3 * MIN)
+      expect(heard()).toBe(LOST)
+      lib.connectionIs(true)
+      vi.advanceTimersByTime(36_000)
+      expect(heard()).toBe(Date.now())
+      const second = Date.now()
+      sleep(NIGHT)
+      vi.advanceTimersByTime(MIN)
+      lib.connectionIs(false)
+      vi.advanceTimersByTime(60 * MIN)
+      expect(heard()).toBe(second)
+      // Asleep once more while It is away, nothing was heard in between
+      sleep(NIGHT)
+      vi.advanceTimersByTime(5 * MIN)
+      expect(heard()).toBe(second)
+    })
+
+    test('a tab out of sight, which looks at the time once a minute, has not slept', () => {
+      stop()
+      for (let n = 0; n < 5; n++) {
+        sleep(MIN + 1000)
+        lib.stillAwake()
+        expect(heard()).toBe(Date.now())
+      }
+    })
+  })
+})
+
+describe('the time that is drawn', () => {
+  let root: Root
+  let drawn: string[]
+  let now: typeof import('./lib')
+  beforeEach(async () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    vi.resetModules()
+    vi.useFakeTimers({ now: 1_800_000_000_000 })
+    now = await import('./lib')
+    drawn = []
+    root = createRoot(document.createElement('div'))
+  })
+  afterEach(async () => {
+    await act(async () => root.unmount())
+    vi.useRealTimers()
+  })
+  const at = 1_800_000_000_000
+  function Ago() {
+    drawn.push(now.ago(at, now.useNow()))
+    return null
+  }
+
+  test('is looked at again as the computer wakes, and as the tab is shown', async () => {
+    const stop = now.watchSleep()
+    await act(async () => root.render(createElement(Ago)))
+    // Drawn once, and not again for the moment between the first look and the next
+    expect(drawn).toEqual(['just now'])
+    vi.setSystemTime(at + 8 * 3_600_000)
+    await act(async () => vi.advanceTimersByTime(1000))
+    expect(drawn.at(-1)).toBe('8 h ago')
+    stop()
+    vi.setSystemTime(at + 9 * 3_600_000)
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+    expect(drawn.at(-1)).toBe('9 h ago')
+  })
+
+  test('is looked at again as the view it is in is shown again', async () => {
+    const view = (mode: 'visible' | 'hidden') => createElement(Activity, { mode } as ActivityProps, createElement(Ago))
+    await act(async () => root.render(view('visible')))
+    await act(async () => root.render(view('hidden')))
+    vi.setSystemTime(at + 3_600_000)
+    await act(async () => root.render(view('visible')))
+    expect(drawn.at(-1)).toBe('1 h ago')
   })
 })
