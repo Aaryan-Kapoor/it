@@ -1563,6 +1563,29 @@ describe('the owner, where It has workspaces', () => {
       expect(location.pathname).toBe(`/w/${KEY}`)
     })
 
+    test('says so where another page of its conversation takes the place of the one that was deleted, and nothing where its agent only opened another', async () => {
+      const { ConvexError } = await import('convex/values')
+      const SECOND = { ...FACE, id: 'page-10', slug: 'scores', title: 'The scores' }
+      const second = open({ face: { slug: 'scores', title: 'The scores', version: 1 } })
+      const gone = new Set<string>()
+      answers['artifacts:get'] = ({ slug }) => {
+        if (gone.has(slug)) throw new ConvexError({ code: 'not_found', message: `There is no page ${slug}.` })
+        return slug === 'board' ? FACE : SECOND
+      }
+      await start(`/w/${KEY}`)
+      watched['workspaces:get'] = second
+      watched['artifacts:get'] = SECOND
+      await again()
+      await settle()
+      expect(toast()).toBeNull()
+      gone.add('scores')
+      watched['workspaces:get'] = open()
+      watched['artifacts:get'] = FACE
+      await again()
+      await settle()
+      expect(toast()).toBe('“The scores” was deleted.')
+    })
+
     test('on a phone, brings out what its agent said while the person was away as its page is opened, and calls it read only once it was in view', async () => {
       vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('max-width'), addEventListener() {}, removeEventListener() {} }))
       watched['workspaces:get'] = open({ said: { text: 'The board is up', at: Date.now() - 1000 } })

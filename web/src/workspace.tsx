@@ -208,8 +208,9 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     setSeatOpen(true)
   }, [pageId, user, wkey, allowed.type])
   // The page it shows, deleted while it is here, is said to have been, as one at its own address is,
-  // with what was typed in it to copy. One that another conversation has taken is still there, and
-  // nothing is said of it
+  // with what was typed in it to copy, also where an earlier page of its conversation takes its place.
+  // One that another conversation has taken, or that its agent only opened another after, is still
+  // there, and nothing is said of it
   const convex = useConvex()
   const facing = useRef<string | null>(null)
   useEffect(() => {
@@ -218,7 +219,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   useEffect(() => {
     const was = facing.current
     if (w) facing.current = slug ?? null
-    if (!w || slug || !was) return
+    if (!w || !was || was === slug) return
     convex.query(api.artifacts.get, { slug: was }).catch((err) => refusal(err).code === 'not_found' && sayDeleted(was))
   }, [w, slug, convex])
   const words = useWords(wkey, w?.said ?? null, seatOpen || phase === 'forming' || phase === 'changing', w?.call != null, now)
