@@ -79,7 +79,7 @@ import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
 import { ReloadNotice } from './reload'
 import { ServiceNotice } from './service'
-import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, useSession } from './session'
+import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, tryCodeAgain, useSession } from './session'
 import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
 import { StillsProvider } from './stills'
@@ -231,6 +231,42 @@ const waitFirst = (seconds: number): string =>
     seconds >= 55 ? 'a minute' : seconds === 1 ? '1 second' : `${seconds} seconds`
   }, and then try it again.`
 
+/** Said where It was in trouble as it was asked of a code, which says nothing of the code. */
+const NOT_CHECKED = 'That code could not be checked just now.'
+const CHECK_AGAIN = `${NOT_CHECKED} Try it again in a moment.`
+
+/**
+ * Said where the code this browser was opened with could not be checked. It is nowhere on the
+ * screen, having been taken out of the address as it came: it is kept (session.ts), and is tried
+ * again by itself, or here at once.
+ */
+function CodeKept() {
+  const [busy, setBusy] = useState(false)
+  return (
+    <div className="offer" role="status">
+      {busy ? (
+        <span>Checking the code…</span>
+      ) : (
+        <span className="error" role="alert">
+          {NOT_CHECKED} It will try again by itself.
+        </span>
+      )}
+      <button
+        type="button"
+        // Not disabled while it is asked, which would take the keyboard from it: it is pressed again where It is still in trouble
+        aria-disabled={busy || undefined}
+        onClick={() => {
+          if (busy) return
+          setBusy(true)
+          void tryCodeAgain().finally(() => setBusy(false))
+        }}
+      >
+        Try again now
+      </button>
+    </div>
+  )
+}
+
 /**
  * Said in a browser that was opened at an address with a screen's code in it. The code is not
  * used by the address being opened: an address can be opened anywhere, and in the owner's own
@@ -241,6 +277,8 @@ const waitFirst = (seconds: number): string =>
 function ScreenOffered({ onDecline, already }: { onDecline?: () => void; already?: string | null }) {
   const { wait } = useSession()
   const [busy, setBusy] = useState(false)
+  /** It could not be asked of the code when this was last pressed: the code is held still, and is as good as it was. */
+  const [trouble, setTrouble] = useState(false)
   return (
     <div className={onDecline ? 'notice' : 'offer'} role="status">
       {/* A browser that is a screen already is most likely not the screen the address was sent to: it is told so, and leaving the code for that one comes first */}
@@ -249,9 +287,9 @@ function ScreenOffered({ onDecline, already }: { onDecline?: () => void; already
           ? `This browser is already ${already ? `the screen “${already}”` : 'a screen of It'}. This address pairs one other screen, once: leave it for that screen, unless this browser is to be paired again.`
           : 'This address pairs one screen, once. Use it here only if this browser is that screen.'}
       </span>
-      {wait !== null && !busy && (
+      {(wait !== null || trouble) && !busy && (
         <span className="error" role="alert">
-          {waitFirst(wait)}
+          {wait !== null ? waitFirst(wait) : CHECK_AGAIN}
         </span>
       )}
       {onDecline && (
@@ -262,10 +300,14 @@ function ScreenOffered({ onDecline, already }: { onDecline?: () => void; already
       <button
         type="button"
         className={onDecline ? 'link' : undefined}
-        disabled={busy}
+        // Not disabled, which would take the keyboard from it: it is pressed again where the code was not tried
+        aria-disabled={busy || undefined}
         onClick={() => {
+          if (busy) return
           setBusy(true)
-          void pairAsScreen().finally(() => setBusy(false))
+          void pairAsScreen()
+            .then((asked) => setTrouble(!asked))
+            .finally(() => setBusy(false))
         }}
       >
         {busy ? 'Pairing…' : onDecline ? 'Pair this browser again' : 'Make this browser a screen of It'}
@@ -293,7 +335,8 @@ function NotPaired() {
   const [busy, setBusy] = useState(false)
   // Opened with a screen's code, it offers that alone, and the owner's way in only when asked for
   const [asOwner, setAsOwner] = useState(false)
-  const screenOnly = code === 'screen' && !asOwner
+  // (and not taken away where the person is typing another code already, as they may be while the one they came with is still being asked about)
+  const screenOnly = code === 'screen' && !asOwner && !typed
   // Heard of from another tab too, which erased everything while this one was open
   const erased = useSyncExternalStore(watchErased, wasErasedHere)
   return (
@@ -320,6 +363,7 @@ function NotPaired() {
           </p>
         )}
         {code === 'screen' && <ScreenOffered />}
+        {code === 'kept' && <CodeKept />}
         {screenOnly && (
           <button type="button" className="link door-instead" onClick={() => setAsOwner(true)}>
             Pair this browser as yours instead
@@ -376,11 +420,12 @@ function NotPaired() {
         ) : (
           code &&
           code !== 'screen' &&
+          code !== 'kept' &&
           !busy && (
             <p className="error" role="alert">
               {code === 'refused'
                 ? 'That code is wrong, has already been used, or has run out. Get a new one and try again.'
-                : 'That code could not be checked just now. Try it again in a moment.'}
+                : CHECK_AGAIN}
             </p>
           )
         )}

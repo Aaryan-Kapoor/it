@@ -36,9 +36,9 @@ export interface Session {
    * What became of the last code this browser was given, when it did not pair: refused, never
    * put to the backend, left unused because it was for another screen and this browser is the
    * owner's, or, as `screen`, held until the person says that this browser is the screen it
-   * was made for.
+   * was made for. One that came in the address and met trouble is `kept`, and tried again.
    */
-  code: 'refused' | 'trouble' | 'owner' | 'screen' | null
+  code: 'refused' | 'trouble' | 'kept' | 'owner' | 'screen' | null
   /**
    * In how many seconds a code may be tried again, when the last one was not tried at all: the
    * door has had too many wrong codes from this browser's address within a minute, and tries
@@ -421,8 +421,9 @@ export function takeCode(): string | null {
   return bare(code) || null
 }
 
-// A screen's code that came in the address, held until the person says that this browser is
-// the screen it was made for. It is in no storage and no address: it goes with the tab.
+// A code that came in the address, held for as long as it may yet pair this browser: a screen's
+// until the person says that this browser is the screen it was made for, and any that met trouble
+// until It has answered for it. It is in no storage and no address: it goes with the tab.
 let held: string | null = null
 
 /**
@@ -436,7 +437,7 @@ function stillToSay(role: Role): Session['code'] {
     held = null
     return 'owner'
   }
-  return state.code === 'screen' && held !== null ? 'screen' : null
+  return (state.code === 'screen' || state.code === 'kept') && held !== null ? state.code : null
 }
 
 /** A code was not tried, and none will be from this browser's address for so many seconds. */
@@ -495,27 +496,56 @@ async function roleOf(code: string): Promise<'owner' | 'screen' | 'refused' | 't
  * at it, must not find that browser made a screen and the code spent. It is held, and the
  * site asks the person whether this browser is that screen (`pairAsScreen`).
  */
-async function arrived(code: string): Promise<void> {
+async function arrived(code: string, tries = 4): Promise<void> {
+  held = code
   let role: Awaited<ReturnType<typeof roleOf>> = 'trouble'
   // Trouble passes: it is asked again a few times, a little later each time
-  for (let i = 0; i < 4 && role === 'trouble'; i++) {
+  for (let i = 0; i < tries && role === 'trouble'; i++) {
     if (i > 0) await sleep(1000 * 2 ** (i - 1))
     role = await roleOf(code)
   }
-  if (role === 'owner') return pair(code, 4)
-  if (typeof role === 'object') {
-    set({ ...state, code: null, wait: role.wait })
-    return waitThen(role.wait, () => void arrived(code))
-  }
-  if (role !== 'screen') return set({ ...state, code: role, wait: null })
-  held = code
-  set({ ...state, code: 'screen', wait: null })
+  // Let go of meanwhile, as when the person typed another
+  if (held !== code) return
+  if (role === 'owner') return void (await pair(code, tries))
+  if (role === 'trouble') return keep()
+  if (role === 'screen') return set({ ...state, code: 'screen', wait: null })
+  held = null
+  if (role === 'refused') return set({ ...state, code: 'refused', wait: null })
+  set({ ...state, code: null, wait: role.wait })
+  waitThen(role.wait, () => void arrived(code))
 }
 
-/** The person says that this browser is the screen the code in its address was made for: the code that was held is redeemed. */
-export async function pairAsScreen(): Promise<void> {
-  const code = held
-  if (code !== null) await pair(code, 4)
+/** How long a code that is kept waits before it is tried again by itself. */
+const KEPT_AGAIN_MS = 15_000
+let keptAgain: ReturnType<typeof setTimeout> | undefined
+/**
+ * Trouble says nothing of a code, and one that came in the address is nowhere else: it is kept,
+ * said to be, and tried again by itself until It has answered for it, or the person has done
+ * something else about it.
+ */
+function keep(): void {
+  set({ ...state, code: 'kept', wait: null })
+  clearTimeout(keptAgain)
+  keptAgain = setTimeout(() => void tryCodeAgain(), KEPT_AGAIN_MS)
+}
+let trying: Promise<void> | null = null
+/** Tries a code that is kept again now, once, as it is by itself: one at a time, whoever asks. */
+export function tryCodeAgain(): Promise<void> {
+  if (state.code !== 'kept' || held === null) return Promise.resolve()
+  clearTimeout(keptAgain)
+  trying ??= arrived(held, 1).finally(() => {
+    trying = null
+  })
+  return trying
+}
+
+/**
+ * The person says that this browser is the screen the code in its address was made for: the code
+ * that was held is redeemed. False where It could not be asked: the code is held still then, and
+ * whoever asked says so.
+ */
+export async function pairAsScreen(): Promise<boolean> {
+  return held === null || pair(held, 4)
 }
 
 /**
@@ -543,8 +573,10 @@ async function redeem(code: string): Promise<'paired' | 'refused' | 'trouble' | 
  * that did not pair is kept in `code`, for the screen that says how to pair. A code the door
  * did not try, because too many wrong ones had come from this browser's address, is as good as
  * it was: `wait` says how long until it can be put again, and one that was held is held still.
+ * So is one that came in the address and met trouble. False where that, and no answer, is what
+ * came of a code.
  */
-export async function pair(typed: string, tries = 1): Promise<void> {
+export async function pair(typed: string, tries = 1): Promise<boolean> {
   const code = bare(typed)
   let outcome: Awaited<ReturnType<typeof redeem>> = code ? 'trouble' : 'refused'
   // Trouble passes: the code is put again a few times, a little later each time
@@ -553,17 +585,30 @@ export async function pair(typed: string, tries = 1): Promise<void> {
     outcome = await redeem(code)
   }
   if (typeof outcome === 'object') {
-    set({ ...state, code: held !== null && state.code === 'screen' ? 'screen' : null, wait: outcome.wait })
-    return waitThen(outcome.wait)
+    const offered = held !== null && state.code === 'screen'
+    set({ ...state, code: offered ? 'screen' : null, wait: outcome.wait })
+    // The person's own that came in the address is put again by itself once the wait is over, and a screen's when they press again
+    waitThen(outcome.wait, !offered && held === code ? () => void arrived(code) : undefined)
+    return true
+  }
+  // One typed by hand is still in its field, and one that came in the address is only here. A screen's is offered as it was
+  if (outcome === 'trouble' && held === code) {
+    if (state.code === 'screen') set({ ...state, wait: null })
+    else keep()
+    return false
   }
   // Whatever else came of it, a code that was held is held no more: it is spent, or was refused
   held = null
-  if (outcome !== 'paired') return set({ ...state, code: outcome, wait: null })
+  if (outcome !== 'paired') {
+    set({ ...state, code: outcome, wait: null })
+    return outcome !== 'trouble'
+  }
   erasedNoMore()
   letGo()
   tellOtherTabs()
   set({ ...state, code: null, wait: null })
   await answered()
+  return true
 }
 
 /** The person has read what became of the last code, or has declined one that was held, and it need not be said again. */
@@ -599,6 +644,8 @@ export async function begin(): Promise<void> {
   if (code !== null) await arrived(code)
   // Until it is known: an answer overtaken by a pairing or a sign-out in another tab is not one
   while (!state.loaded) await answered()
+  // It answers again, or did all along but for the code: one that is kept need not wait to be tried
+  await tryCodeAgain()
 }
 
 // ---------- signing out ----------

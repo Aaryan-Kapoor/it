@@ -496,8 +496,8 @@ body.is-grabbing-scrollbar {
   box-shadow: none;
 }
 button:disabled,
-/* One of a dialog's while its step is on its way, which keeps the keyboard */
-.modal-panel button[aria-disabled="true"] {
+/* One whose step is on its way, which keeps the keyboard */
+:is(.modal-panel, .offer, .notice) button[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
 }

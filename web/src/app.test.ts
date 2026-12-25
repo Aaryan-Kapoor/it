@@ -57,6 +57,8 @@ let service: { functions: string; version?: string } | undefined
 let endFails = false
 /** Set by a test to the seconds left of the minute in which the door has had ten wrong codes from this browser's address: it tries none until then. */
 let wrongCodesFor: number | null = null
+/** Set by a test that wants the door to be in trouble when it is asked of a code. */
+let codesFail = false
 const door = async (path: string, init: RequestInit = {}) => {
   // What is asked of the backend in a request of its own, which nothing sends again, as an erasing is
   if (path === '/api/mutation') {
@@ -74,6 +76,7 @@ const door = async (path: string, init: RequestInit = {}) => {
     return cookie ? answer(200, { token: 'a-token', expiresIn: 300, user: 'user-1', ...cookie, ...(service ? { service } : {}) }) : answer(401)
   if (wrongCodesFor !== null && (path === '/session/code' || path === '/session/redeem'))
     return new Response(JSON.stringify({ error: 'too_many_wrong_codes' }), { status: 429, headers: { 'retry-after': String(wrongCodesFor) } })
+  if (codesFail && (path === '/session/code' || path === '/session/redeem')) return answer(500)
   if (path === '/session/code') {
     // What a code is for, which uses nothing of it
     const made = CODES[(JSON.parse(init.body as string) as { code: string }).code]
@@ -152,6 +155,7 @@ beforeEach(() => {
   service = undefined
   endFails = false
   wrongCodesFor = null
+  codesFail = false
   answers = {
     'displays:register': () => DISPLAY,
     'displays:heartbeat': () => ({ now: Date.now() }),
@@ -279,6 +283,45 @@ describe('a browser that is not paired', () => {
     // Said once, where the code was put from
     expect(host.querySelectorAll('[role="alert"]').length).toBe(1)
     wrongCodesFor = null
+    await press('Make this browser a screen of It')
+    expect(sections()).toEqual(['Pages'])
+  })
+})
+
+describe('a code that It could not be asked about for trouble', () => {
+  /** The waits between one try and the next are over at once, and every other wait is as it is. */
+  const triesAtOnce = () => {
+    const real = setTimeout
+    vi.stubGlobal('setTimeout', (fn: () => void, ms?: number, ...rest: unknown[]) => real(fn, ms !== undefined && [1000, 2000, 4000].includes(ms) ? 0 : ms, ...rest))
+  }
+
+  test('that came in the address, it is said to be tried again by itself, with a button to do it now, which says that it is at it and keeps the keyboard', async () => {
+    codesFail = true
+    triesAtOnce()
+    await start('/pair#screencode0000000002')
+    await settle()
+    const said = 'That code could not be checked just now. It will try again by itself.'
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(said)
+    const again = button('Try again now')!
+    again.focus()
+    await press('Try again now')
+    // Refused again: said again, and the keyboard is where it was
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(said)
+    expect(document.activeElement).toBe(button('Try again now'))
+    codesFail = false
+    await press('Try again now')
+    expect(host.querySelector('.offer')!.textContent).toContain('This address pairs one screen, once.')
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  test('that is a screen’s and was being redeemed, it is still offered, and why is said beside the button', async () => {
+    await start('/pair#screencode0000000002')
+    codesFail = true
+    triesAtOnce()
+    await press('Make this browser a screen of It')
+    await settle()
+    expect(host.querySelector('.offer [role="alert"]')!.textContent).toBe('That code could not be checked just now. Try it again in a moment.')
+    codesFail = false
     await press('Make this browser a screen of It')
     expect(sections()).toEqual(['Pages'])
   })
