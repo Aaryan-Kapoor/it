@@ -3161,9 +3161,11 @@ input.card-title::selection {
 .need-others span {
   margin-left: -3px;
 }
-/* In the site's bar it stands a little apart from the buttons after it */
+/* In the site's bar, which is taller than a page's, it is as tall as the buttons there, and stands a little apart from those after it */
 .grid-actions .need-others {
+  height: var(--ctl-h);
   margin-right: 8px;
+  border-radius: var(--r-sm);
 }
 /* On a phone it is the dot and the number */
 @media (max-width: 720px) {
