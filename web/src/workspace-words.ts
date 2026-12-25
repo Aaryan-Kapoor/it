@@ -755,12 +755,14 @@ export interface SeatLine {
   text: string
   /** What follows them after a dot, in the muted ink. */
   after?: string
+  /** Whether it says that something pressed here waits in this tab, which is to be kept open. */
+  waits?: true
 }
-
-/**
 /** The lines that report a fault, or what became of a stop: each is read where the seat has one place for its line and the sentence of a call it keeps. */
 const BEFORE_KEPT: ReadonlySet<SeatKind> = new Set(['failed', 'unreachable', 'cut', 'stopping'])
 export const beforeKept = (line: SeatLine): boolean => line.waits === true || BEFORE_KEPT.has(line.kind)
+
+/**
  * The collapsed seat's look and line. A call its agent made comes first, in its sentence; then a
  * failure, in its own words; then the agent at work, with its line, or that it is being stopped,
  * whatever it said last; then what It cannot know of it, as the page's bar would say it; then the agent's last words, quietly, as a turn that ended
@@ -824,14 +826,15 @@ export type MenuItem = 'all' | 'show' | 'fullscreen' | 'link' | 'terminal' | 'lo
  * made from its own app (`page`), which has no conversation to go on with, goes by the name its agent
  * gives it, and is deleted where a workspace is archived, as their cards' menus have it. Stop is never in it: it is
  * always in view beside the agent's state while the agent works. One answer has one place: what is
- * in view in the bar already is not in it as well.
+ * in view in the bar already is not in it as well. A phone's bar may have to say something so long
+ * that it takes the name's place, so the name is not counted on to be in view there.
  */
 export function menuFor(
   w: Pick<Workspace, 'face' | 'harness' | 'via' | 'status'> & { archivedAt?: number | null },
   allowed: Allowed,
   /** What this browser and the backend can do: `pin` only where the backend pins (`TAKES.pins`). */
   can: { fullscreen: boolean; lock: boolean; screens: number; pin?: boolean; page?: boolean },
-  /** What is in view in the bar already, which it then does not repeat: a name that renames when pressed, and, but on a phone, the buttons that lock, copy the link and go fullscreen. */
+  /** What is in view in the bar already, which it then does not repeat: but on a phone, a name that renames when pressed and the buttons that lock, copy the link and go fullscreen. */
   inView: { title?: boolean; buttons?: boolean } = {},
 ): MenuItem[][] {
   const top: MenuItem[] = ['all']

@@ -576,6 +576,7 @@ describe('one answer, one place', () => {
     ])
     // On a phone, where the name needs the room, the bar has none of those buttons and the menu has them all
     expect(menuFor(ws({ face }), allowedFor('owner'), can, { title: true })[0]).toEqual(['all', 'show', 'fullscreen', 'link', 'terminal', 'lock'])
+    // Nor is the name there while the bar has much to say, so that the menu renames it as well
     expect(menuFor(ws({ face }), allowedFor('owner'), can).flat()).toContain('rename')
     // Pinning is offered only where the backend pins
     expect(menuFor(ws({ face }), allowedFor('owner'), { ...can, pin: false }).flat()).not.toContain('pin')

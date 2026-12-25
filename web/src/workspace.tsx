@@ -550,7 +550,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
         <Bell compact />
         {!phone && <CopyLink path={menu.path} />}
         {!phone && <FullscreenButton />}
-        <MoreButton menu={menu} inView={{ title: allowed.rename, buttons: !phone }} />
+        <MoreButton menu={menu} inView={{ title: allowed.rename && !phone, buttons: !phone }} />
       </div>
     </header>
   )

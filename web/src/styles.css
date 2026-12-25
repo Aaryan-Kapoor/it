@@ -2505,7 +2505,14 @@ input.card-title::selection {
   .page-nav-mid:has(> .page-nav-said:not(:empty, [data-whole])) > .page-nav-titlewrap::before {
     display: none;
   }
-  .page-nav-mid:has(> .page-nav-said[data-long]:not([data-whole])) > .page-nav-titlewrap {
+  .page-nav-mid:has(> .page-nav-said[data-long]:not([data-whole])) > .page-nav-titlewrap:not(:has(.ws-rename)) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    clip-path: inset(50%);
+  }
+  /* But a name that is being changed keeps its place, and what is said is seen once that is done */
+  .page-nav-mid:has(.ws-rename) > .page-nav-said {
     position: absolute;
     width: 1px;
     height: 1px;

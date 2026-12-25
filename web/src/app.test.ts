@@ -1672,6 +1672,10 @@ describe('the owner, where It has workspaces', () => {
       expect(host.querySelector('.ws-rest-sentence')?.textContent).toBe('The board is up')
       expect(sessionStorage.getItem(`it.said.${KEY}`)).toBeNull()
       await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+      // Its name may be out of view there behind what the bar says, and is changed from More too
+      await press('More')
+      await press('Rename')
+      expect(document.activeElement).toBe(host.querySelector('.ws-rename'))
       await act(async () => host.querySelector<HTMLButtonElement>('.ws-rest-b')!.click())
       expect(sessionStorage.getItem(`it.said.${KEY}`)).not.toBeNull()
     })
