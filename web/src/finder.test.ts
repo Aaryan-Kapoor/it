@@ -155,9 +155,15 @@ test('a page is found by its name, its id, its agent app or its machine, as the 
   expect(await hits('Laptop')).toEqual(['Release notes'])
   expect(await hits('a chessboard')).toEqual([])
   expect(host.querySelector('.finder-empty')!.textContent).toBe('No pages match “a chessboard”')
-  // The line under a result says the way its agent runs, as its card does
+  // The line under a result says the way its agent runs and its machine, as its card does
+  const line = () => host.querySelector('.finder-result-sub')!.textContent!.split(' · ')
+  await hits('studio')
+  expect([line()[0], line().at(-1)]).toEqual(['Codex in T3 Code', 'studio'])
+  // With one machine alone, whose name would say nothing, it is left out, as on the cards
+  await now([{ ...PAGES[0]!, app: 'Codex', machine: 'studio' }, PAGES[1]!])
   await hits('codex')
-  expect(host.querySelector('.finder-result-sub')!.textContent).toContain('Codex in T3 Code')
+  expect(line()).toHaveLength(2)
+  expect(line()).not.toContain('studio')
 })
 
 test('with no pages at all it says that there are none yet, and answers no search that nobody made', async () => {

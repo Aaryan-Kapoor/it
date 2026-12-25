@@ -46,6 +46,8 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
   const is = found.findIndex((p) => p.id === choice.id)
   const active = is >= 0 ? is : Math.min(choice.at, Math.max(0, found.length - 1))
   const setAt = (at: number) => choose({ id: found[at]?.id ?? null, at })
+  // A result names its machine as its card does, only where there are more than one
+  const several = useMemo(() => new Set(pages.map((p) => p.machine).filter(Boolean)).size > 1, [pages])
   // With no pages at all there is nothing a search could have missed, and none is answered
   const nothing = pages.length === 0 ? `No ${NOUN.many} yet` : `No ${NOUN.many} match “${typed.trim()}”`
   const open = (p: Findable | undefined) => {
@@ -139,7 +141,7 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
               <div className="finder-result-title" dir="auto">
                 {p.title}
               </div>
-              <div className="finder-result-sub">{[p.app, ago(p.updatedAt, now)].filter(Boolean).join(' · ')}</div>
+              <div className="finder-result-sub">{[p.app, ago(p.updatedAt, now), several && p.machine].filter(Boolean).join(' · ')}</div>
             </div>
           ))}
         </div>
