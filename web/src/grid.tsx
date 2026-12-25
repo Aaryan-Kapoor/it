@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { handsOn } from './asked'
 import { IconLink, IconMore, IconPin } from './brand'
 import { noteStayed, stayKept } from './composer-data'
 import { useAsk } from './dialog'
@@ -45,6 +46,7 @@ import {
   seenKept,
   stepFrom,
   type WorkspaceCardRow,
+  workspaceCard,
 } from './grid-data'
 import { composing, DIALOG_OR_MENU, openInSight } from './keys'
 import { ago, api, displayKey, heardBy, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
@@ -699,7 +701,8 @@ export function Card({
   }
   const trayId = `card-actions-${c.key}`
   return (
-    <li className={`card page-card${tray?.open ? ' is-menu-open' : ''}`} data-state={c.state}>
+    // One brought back leaves the archived pages, with the keys on its button
+    <li ref={bringBack && handsOn} className={`card page-card${tray?.open ? ' is-menu-open' : ''}`} data-state={c.state}>
       {/* The agent's sentence is cut to the picture's width, and told whole to a pointer that rests on it, as the name under it is. Not on the link, whose name has it already */}
       <div className="card-frame-box" title={c.sentence ?? undefined}>
         <a
@@ -919,10 +922,24 @@ interface ArchivedOf {
  */
 function Archived({ list, onKeyDown, ...of }: ArchivedOf & { list: RefObject<HTMLUListElement | null>; onKeyDown: (e: ReactKeyboardEvent) => void }) {
   const [upTo, setUpTo] = useState(1)
+  // Whether the next few were asked for with the keys, which More had: they go to the first of those as they come
+  const byKeys = useRef(false)
+  const more = (keys: boolean) => {
+    byKeys.current = keys
+    setUpTo((n) => n + 1)
+  }
+  const come = useCallback(
+    (first: string) => {
+      if (!byKeys.current) return
+      byKeys.current = false
+      if (document.activeElement === document.body) cardEl(list.current, first)?.focus()
+    },
+    [list],
+  )
   return (
     <ul className="grid" ref={list} onKeyDown={onKeyDown}>
       {/* What is looked for may be among those not asked for yet, so a search asks for them all */}
-      <ArchivedPage {...of} cursor={null} left={of.query.trim() ? Number.POSITIVE_INFINITY : upTo} before={0} onMore={() => setUpTo((n) => n + 1)} />
+      <ArchivedPage {...of} cursor={null} left={of.query.trim() ? Number.POSITIVE_INFINITY : upTo} before={0} onMore={more} onCome={come} />
     </ul>
   )
 }
@@ -933,12 +950,16 @@ function ArchivedPage({
   left,
   before,
   onMore,
+  onCome,
   ...of
 }: ArchivedOf & {
   cursor: string | null
   left: number
   before: number
-  onMore: () => void
+  /** Told whether More was pressed with the keys. */
+  onMore: (keys: boolean) => void
+  /** Told the first card of those after `cursor`, once they are drawn. */
+  onCome: (first: string) => void
 }) {
   const said = useQuery(api.workspaces.archived, { cursor, numItems: ARCHIVED_PAGE }) as { workspaces: WorkspaceCardRow[]; next: string | null } | undefined
   // One brought back moves where the next few begin, and they are asked for again: until they are given, those that were there stay
@@ -948,6 +969,10 @@ function ArchivedPage({
   const unarchive = useMutation(api.workspaces.unarchive)
   const [seen] = useState(() => seenKept(serverNow()))
   const unreachable = useUnreachable()
+  const first = got?.workspaces[0]?.key
+  useLayoutEffect(() => {
+    if (cursor !== null && first) onCome(workspaceCard(first))
+  }, [cursor, first, onCome])
   if (!got)
     return unreachable ? (
       <li className="grid-empty">
@@ -980,10 +1005,10 @@ function ArchivedPage({
       {!got.next ? (
         drawn === 0 && of.none
       ) : left > 1 ? (
-        <ArchivedPage {...of} cursor={got.next} left={left - 1} before={drawn} onMore={onMore} />
+        <ArchivedPage {...of} cursor={got.next} left={left - 1} before={drawn} onMore={onMore} onCome={onCome} />
       ) : (
         <li className="grid-more">
-          <button type="button" className="grid-archived" onClick={onMore}>
+          <button type="button" className="grid-archived" onClick={(e) => onMore(e.detail === 0)}>
             More
           </button>
         </li>

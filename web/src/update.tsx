@@ -223,6 +223,10 @@ function useOffer(empty = false) {
 }
 
 const SAID_ID = 'it-update'
+/** The bar goes at a press in it, and the keys go to the button that says the same in the top bar, or where there is none to the first there is in the view. */
+function fromBar() {
+  setTimeout(() => (document.querySelector<HTMLElement>('.update-top') ?? document.querySelector<HTMLElement>('main button:not(:disabled)'))?.focus(), 0)
+}
 /** Brings the bar up over Pages, with the keys on it. */
 function toBar() {
   putOff('')
@@ -298,7 +302,14 @@ function Bar({ empty }: { empty?: boolean }) {
         )}
       </p>
       {(is === 'out' || (is === 'done' && !stale)) && (
-        <button type="button" className="update-later" onClick={() => putOff(`${to} ${Date.now()}`, is === 'done' ? DONE : LATER)}>
+        <button
+          type="button"
+          className="update-later"
+          onClick={() => {
+            putOff(`${to} ${Date.now()}`, is === 'done' ? DONE : LATER)
+            fromBar()
+          }}
+        >
           {is === 'done' ? 'Done' : 'Later'}
         </button>
       )}

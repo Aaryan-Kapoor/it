@@ -359,7 +359,15 @@ export function Pill({
       )}
       <div className="pl-dock" data-shape={shape}>
         {takesFiles && att.chooser}
-        {!hinted && holds === 'rest' && needs === 0 && !typed && <PillHint onTry={() => setHolds('composer')} onGone={() => setHinted(true)} />}
+        {!hinted && holds === 'rest' && needs === 0 && !typed && (
+          <PillHint
+            onTry={() => setHolds('composer')}
+            onGone={(keys) => {
+              setHinted(true)
+              if (keys) words.current?.focus({ preventScroll: true })
+            }}
+          />
+        )}
         <div className="pl" ref={shell} data-shape={shape} data-drop={dropping ? '' : undefined}>
           {holds === 'rest' ? (
             <div className="pl-rest">

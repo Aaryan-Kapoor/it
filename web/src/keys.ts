@@ -6,7 +6,7 @@
  * page. A dialog or a menu opened from them is drawn in the body, and is put out of sight with them
  * by itself.
  */
-const outOfSight = (el: Element | null): boolean => el !== null && ((el as HTMLElement).style?.display === 'none' || outOfSight(el.parentElement))
+export const outOfSight = (el: Element | null): boolean => el !== null && ((el as HTMLElement).style?.display === 'none' || outOfSight(el.parentElement))
 
 /** Whether something of the kind is open in sight: a dialog, the finder and the notifications among them, unless another kind is named. */
 export const openInSight = (what = '[role="dialog"]'): boolean => [...document.querySelectorAll(what)].some((el) => !outOfSight(el))

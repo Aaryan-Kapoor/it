@@ -1225,6 +1225,27 @@ describe('the archived pages', () => {
     expect(host.querySelector('.grid-more')).toBeNull()
   })
 
+  test('the keyboard goes to the next one’s button as one is brought back, and to the first of the next few as More brings them', async () => {
+    twoPages()
+    await draw()
+    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
+    const back = (title: string) => item(title).querySelector('.card-back') as HTMLButtonElement
+    const more = host.querySelector('.grid-more button') as HTMLButtonElement
+    more.focus()
+    await click(more)
+    expect(document.activeElement).toBe(card('Evening chess'))
+    back('A scoreboard for the quiz').focus()
+    await click(back('A scoreboard for the quiz'))
+    const given = data['workspaces:archived'] as (args: { cursor?: string | null }) => { workspaces: { title: string }[] }
+    data['workspaces:archived'] = (args: { cursor?: string | null }) => {
+      const page = given(args)
+      return { ...page, workspaces: page.workspaces.filter((w) => w.title !== 'A scoreboard for the quiz') }
+    }
+    await draw()
+    expect(names()).toEqual(['The menu', 'Evening chess'])
+    expect(document.activeElement).toBe(back('The menu'))
+  })
+
   test('take the arrows as every other card does', async () => {
     twoPages()
     await draw()
