@@ -142,7 +142,7 @@ describe.skipIf(Boolean(why))('the signatures on the programs Bun builds for a M
         path.join(folder, 'one.js'),
         '--compile',
         '--minify',
-        `--target=bun-darwin-${target}${target === 'x64' ? '-modern' : ''}`,
+        `--target=bun-darwin-${target}`,
         `--compile-executable-path=${RUNTIMES[target]}`,
         '--outfile',
         to,
@@ -234,9 +234,9 @@ describe.skipIf(Boolean(why))('the signatures on the programs Bun builds for a M
     expect(said).toMatchObject({ name: 'a.out', adhoc: true, wrong: 0, uncovered: 0 })
     const covered = silicon.length - said.size
     expect(said.pages).toBe(Math.ceil(covered / 4096))
-    // The last page is a short one, which Bun hashes with zeros after it where Apple's codesign hashes it as it is
+    // The last page is a short one, which Bun hashes as it is, as Apple's codesign does
     expect(covered % 4096).toBeGreaterThan(0)
-    expect(said.padded).toBe(true)
+    expect(said.padded).toBe(false)
     // Apple's own way is read as well: the runtime this program was built from was signed with codesign
     expect(signature(readFileSync(RUNTIMES.arm64))).toMatchObject({ name: 'bun', adhoc: false, wrong: 0, uncovered: 0, padded: false })
   })

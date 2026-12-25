@@ -65,19 +65,24 @@ describe('the notices of the Bun runtime', () => {
 
   test('have the words of a license for Bun, for JavaScriptCore and WebKit, and for every library Bun’s statement names', () => {
     expect(libraries.length).toBeGreaterThan(15)
+    // Two of them have no license file anywhere, and the notices say that in the text's place
+    const without = sources.libraries.filter((entry) => entry.without).map((entry) => entry.named)
+    expect(without).toEqual(['postcss-media-query-parser', '@handlebars/parser'])
     const parts = ['Bun', 'JavaScriptCore and WebKit', ...libraries]
     const starts = parts.map((named) => lines.indexOf(`#### ${named}`))
     for (const [i, named] of parts.entries()) {
       expect(starts[i], named).toBeGreaterThan(i ? starts[i - 1] : -1)
-      expect(hasText(under(`#### ${named}`)), named).toBe(true)
+      expect(hasText(under(`#### ${named}`)), named).toBe(!without.includes(named))
     }
   })
 
   test('say for every library which repository and which commit its text is from', () => {
-    for (const named of libraries) expect(under(`#### ${named}`), named).toMatch(/^\nFrom <https:\/\/[^>]+> at commit `[0-9a-f]{40}`/)
+    for (const { named, without } of sources.libraries)
+      if (without) expect(under(`#### ${named}`), named).toBe(`\n${without}\n`)
+      else expect(under(`#### ${named}`), named).toMatch(/^\nFrom <https:\/\/[^>]+> at commit `[0-9a-f]{40}`/)
   })
 
-  test('have the words of a license for every package Bun’s statement says it embeds, at the version Bun’s repository names, or say why they have none', () => {
+  test('have the words of a license for every package Bun’s statement says it embeds, with the version it is from, or say why they have none', () => {
     expect(packages.length).toBeGreaterThan(15)
     const without = []
     for (const named of packages) {
@@ -95,9 +100,20 @@ describe('the notices of the Bun runtime', () => {
     expect(without).toEqual(['stream-browserify'])
   })
 
-  test('have the words for what Bun builds in and its statement does not name: three libraries its build files register, SQLite, zig-clap, and what WebKit keeps beside its own code', () => {
+  test('have the words of a license for every Rust crate of another’s that becomes part of Bun, and say which version each is', () => {
+    expect(sources.crates.length).toBeGreaterThan(50)
+    for (const { named, version: at } of sources.crates) {
+      const part = under(`#### ${named} ${at}`)
+      expect(part, named).toContain(
+        `From the crate \`${named}\` at version ${at}, as crates.io gives it out: <https://static.crates.io/crates/${named}/${named}-${at}.crate>.`,
+      )
+      expect(hasText(part), named).toBe(true)
+    }
+  })
+
+  test('have the words for what Bun builds in and its statement does not name: two libraries its build files register, SQLite, zig-clap, what WebKit keeps beside its own code, and Rust’s standard library', () => {
     const names = sources.unnamed.map((entry) => entry.named)
-    expect(names).toEqual(['ls-hpack', 'highway', 'HdrHistogram_c', 'SQLite', 'zig-clap', "What WebKit's WTF carries"])
+    expect(names).toEqual(['HdrHistogram_c', 'SQLite', 'rust-argon2', 'zig-clap', "What WebKit's WTF carries", "Rust's standard library"])
     for (const named of names) {
       const part = under(`#### ${named}`)
       expect(part, named).toMatch(/^\nFrom <https:\/\/[^>]+> at commit `[0-9a-f]{40}`/)
@@ -107,11 +123,15 @@ describe('the notices of the Bun runtime', () => {
     expect(under('#### SQLite')).toContain('The author disclaims copyright to this source code.')
   })
 
-  test('say which build of Bun they describe, by what it reports of itself, and that its tag is another commit', () => {
+  test('say which build of Bun they describe, by what it reports of itself, and whether its tag is that commit', () => {
     expect(sources.bun.reports).toBe(`${version}+${sources.bun.commit.slice(0, 9)}`)
-    expect(sources.bun.tagged).not.toBe(sources.bun.commit)
     expect(lines[2]).toContain(`reports itself as \`${sources.bun.reports}\`: version ${version}, built from commit \`${sources.bun.commit}\``)
-    expect(lines[2]).toContain(`The tag \`bun-v${version}\` of that repository is another commit, \`${sources.bun.tagged}\``)
+    expect(sources.bun.tagged).toBe(sources.bun.commit)
+    expect(lines[2]).toContain(`The tag \`bun-v${version}\` of that repository is that commit.`)
+    const one = copy()
+    const tagged = 'a'.repeat(40)
+    one.keep({ ...sources, bun: { ...sources.bun, tagged } })
+    expect(runtimeNotice(one.folder, version)[2]).toContain(`The tag \`bun-v${version}\` of that repository is another commit, \`${tagged}\``)
     // The script that is asked about Bun holds the Bun it runs to that
     const script = readFileSync(path.join(root, 'scripts', 'notices.mjs'), 'utf8')
     expect(script).toMatch(/execFileSync\('bun', \['--revision'\], \{ encoding: 'utf8' \}\)\.trim\(\)\n\s+if \(reported !== described\) throw new Error/)
@@ -149,6 +169,12 @@ describe('what stops the notices of the runtime from being written', () => {
     const one = copy()
     writeFileSync(one.stated, statement.replace('| [`brotli`]', '| [`another`](https://example.com/another) | MIT |\n| [`brotli`]'))
     expect(() => runtimeNotice(one.folder, version)).toThrow(/names another under "Linked libraries"/)
+    // A row may name several, and each of them needs its text
+    writeFileSync(
+      one.stated,
+      statement.replace('[`levn`](https://github.com/gkz/levn)', '[`levn`](https://github.com/gkz/levn), [`another`](https://example.com/another)'),
+    )
+    expect(() => runtimeNotice(one.folder, version)).toThrow(/names another under "Linked libraries"/)
     const other = copy()
     writeFileSync(other.stated, statement.replace('| [`assert`]', '| [`one-more`](https://npmjs.com/package/one-more) | MIT |\n| [`assert`]'))
     expect(() => runtimeNotice(other.folder, version)).toThrow(/names one-more under "Polyfills"/)
@@ -159,10 +185,10 @@ describe('what stops the notices of the runtime from being written', () => {
       refusal((changed) => {
         changed.unnamed[0].texts = []
       }),
-    ).toMatch(/names no text for ls-hpack/)
+    ).toMatch(/names no text for HdrHistogram_c/)
     expect(
       refusal((changed) => {
-        delete changed.unnamed[3].texts
+        delete changed.unnamed[1].texts
       }),
     ).toMatch(/names no text for SQLite/)
   })
@@ -173,25 +199,25 @@ describe('what stops the notices of the runtime from being written', () => {
     }
     expect(
       refusal((changed, one) => {
-        none(changed.unnamed[1])
-        changed.unnamed[1].without = 'Not known.'
-        for (const file of ['highway-LICENSE.txt', 'highway-LICENSE-BSD3.txt']) rmSync(path.join(one.texts, file))
+        none(changed.unnamed[2])
+        changed.unnamed[2].without = 'Not known.'
+        rmSync(path.join(one.texts, 'rust-argon2-LICENSE-MIT.txt'))
       }),
-    ).toMatch(/gives no text for highway, and has to say why in a sentence/)
+    ).toMatch(/gives no text for rust-argon2, and has to say why in a sentence/)
     expect(
       refusal((changed) => {
-        changed.unnamed[1].without = 'Bun’s repository names no commit of this library, so no text of it is given.'
+        changed.unnamed[2].without = 'Bun’s repository names no commit of this library, so no text of it is given.'
       }),
-    ).toMatch(/gives no text for highway, and has to say why in a sentence, under without, and name no text beside it/)
+    ).toMatch(/gives no text for rust-argon2, and has to say why in a sentence, under without, and name no text beside it/)
     // Said in a sentence, with no text named, it is what the notices say in the text's place
     const one = copy()
     const changed = one.sources()
-    none(changed.unnamed[1])
-    changed.unnamed[1].without = 'Bun’s repository names no commit of this library, so no text of it is given.'
-    for (const file of ['highway-LICENSE.txt', 'highway-LICENSE-BSD3.txt']) rmSync(path.join(one.texts, file))
+    none(changed.unnamed[2])
+    changed.unnamed[2].without = 'Bun’s repository names no commit of this library, so no text of it is given.'
+    rmSync(path.join(one.texts, 'rust-argon2-LICENSE-MIT.txt'))
     one.keep(changed)
     const lines = runtimeNotice(one.folder, version)
-    expect(lines[lines.indexOf('#### highway') + 2]).toBe(changed.unnamed[1].without)
+    expect(lines[lines.indexOf('#### rust-argon2') + 2]).toBe(changed.unnamed[2].without)
   })
 
   test('something on the list of what the statement does not name that the statement names, or that is there twice', () => {
@@ -204,7 +230,7 @@ describe('what stops the notices of the runtime from being written', () => {
       refusal((changed) => {
         changed.unnamed.push({ ...changed.unnamed[0] })
       }),
-    ).toMatch(/has ls-hpack under unnamed, .* each once/)
+    ).toMatch(/has HdrHistogram_c under unnamed, .* each once/)
   })
 
   test('a text that is named and is not there, or is empty', () => {
@@ -235,7 +261,7 @@ describe('what stops the notices of the runtime from being written', () => {
       refusal((changed) => {
         changed.polyfills[0].version = 'latest'
       }),
-    ).toMatch(/does not say .* the text for assert is from/)
+    ).toMatch(/does not say .* the text for acorn is from/)
   })
 
   test('a text that is kept and that nothing accounts for', () => {

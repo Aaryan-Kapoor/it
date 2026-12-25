@@ -127,6 +127,20 @@ describe('what the workflow is trusted with', () => {
     expect(lines.filter((line) => /uses: actions\/setup-node@/.test(line))).toHaveLength(versions.filter((line) => line.startsWith('node')).length)
     expect(lines.filter((line) => /uses: oven-sh\/setup-bun@/.test(line))).toHaveLength(versions.filter((line) => line.startsWith('bun')).length)
   })
+
+  // Several workflows name the version themselves. One left behind at an update would test a
+  // program built with another Bun than the one people are given
+  test('every workflow that names a version of Bun names the same one', () => {
+    const folder = path.join(root, '.github', 'workflows')
+    const named = readdirSync(folder)
+      .filter((file) => /\.ya?ml$/.test(file))
+      .flatMap((file) =>
+        [...readFileSync(path.join(folder, file), 'utf8').matchAll(/^\s*(?:BUN_VERSION|bun-version): *([^\s$].*)$/gm)].map((m) => [file, m[1]]),
+      )
+    expect(named.length).toBeGreaterThan(1)
+    const pinned = workflow.match(/^ {2}BUN_VERSION: (\S+)$/m)[1]
+    expect(named.filter(([, version]) => version !== pinned)).toEqual([])
+  })
 })
 
 /** What the first job checks once everything is built, each as the step that runs it says it. */
