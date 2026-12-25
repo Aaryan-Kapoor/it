@@ -43,6 +43,7 @@ import {
   notReached,
   overClashes,
   Problem,
+  psQuote,
   sessionAsked,
   sessionNote,
   siteAddress,
@@ -1568,55 +1569,82 @@ describe('what takes It’s folder off the PATH Windows keeps, when It is taken 
   test('an entry is the folder when Windows would read it as that, whatever stands at its end, and every mark PowerShell reads as an apostrophe is written twice', () => {
     expect(line).toContain("[Environment]::ExpandEnvironmentVariables($_).TrimEnd('\\') -eq 'C:\\Users\\O’’Neil\\it''s\\bin')")
   })
-  // On Windows itself, against the PATH the system keeps for whoever runs the tests: a folder
-  // made up for this is put on it with the line a person is given, and taken off again
+  // On Windows itself, and never against the PATH of whoever runs the tests. The one PowerShell
+  // started here is given a key of its own to have as the account's part of the registry, which
+  // Windows does for the program that asks and for no other. Windows forgets the key at the next
+  // sign-out, should the test be ended before it has deleted it. Nothing is written until the
+  // account's settings, read as the lines read them, are seen to be the ones in that key.
   test.runIf(process.platform === 'win32')(
     'run on Windows, it takes off the folder that was put on, in whatever form it was written there, and leaves every other entry, and the kind of value, as they were',
     () => {
-      const ps = (script: string) =>
-        spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
-          encoding: 'utf8',
-        })
-      const kept = () =>
-        ps(
-          "$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment'); [string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames') + '|' + $(if ($k.GetValueNames() -contains 'Path') { $k.GetValueKind('Path') } else { 'none' })",
-        ).stdout.trim()
-      const before = kept()
-      const folder = path.join(os.homedir(), `it-test-${process.pid}`, 'bin')
-      try {
-        expect(ps(windowsPathRemoval(folder)).stdout.trim()).toBe('absent')
-        expect(kept()).toBe(before)
-        expect(ps(windowsPathCommand(folder)).status).toBe(0)
-        expect(kept().split('|')[0]!.split(';')).toContain(folder)
-        // And once more as a person might have written it by hand: with the name of their folder left as a name, and a mark at its end
-        const byName = `%USERPROFILE%\\it-test-${process.pid}\\bin\\`
-        ps(
-          `$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true); $k.SetValue('Path', ([string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames')) + ';${byName}', $k.GetValueKind('Path'))`,
-        )
-        expect(kept().split('|')[0]).toContain(byName)
-        expect(ps(windowsPathRemoval(folder)).stdout.trim()).toBe('off')
-        const after = kept()
-        expect(after.split('|')[0]).not.toContain(`it-test-${process.pid}`)
-        // Every entry that was there before is there still, in its order, and where there was a PATH before, it is that PATH to the letter, and the kind of value it was
-        expect(after.split('|')[0]!.split(';').filter(Boolean)).toEqual(before.split('|')[0]!.split(';').filter(Boolean))
-        if (!before.endsWith('|none')) expect(after).toBe(before)
-        expect(ps(windowsPathRemoval(folder)).stdout.trim()).toBe('absent')
+      const mark = `it-test-${process.pid}`
+      const folder = path.join(os.homedir(), mark, 'bin')
+      // As a person might have written it by hand: with the name of their folder left as a name, and a mark at its end
+      const byName = `%USERPROFILE%\\${mark}\\bin\\`
+      const before = '%JAVA_HOME%\\bin;C:\\Users\\José\\bin;;C:\\Tools'
+      const kept =
+        "$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment'); [string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames') + '|' + $k.GetValueKind('Path'); $k.Close()"
+      // The PATH Windows really keeps for the account, by the other way to it, which is not turned aside. Only whether the test's folder is on it is said.
+      const real =
+        "$k = [Microsoft.Win32.Registry]::Users.OpenSubKey([Security.Principal.WindowsIdentity]::GetCurrent().User.Value + '\\Environment'); " +
+        `if ($k -and ([string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames')).Contains('${mark}')) { 'changed' } else { 'left alone' }`
+      const steps: [run: string, says: string][] = [
+        [windowsPathRemoval(folder), 'absent'],
+        [kept, `${before}|ExpandString`],
+        [windowsPathCommand(folder), ''],
+        [kept, `${folder};${before}|ExpandString`],
+        [real, 'left alone'],
+        [
+          `$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true); $k.SetValue('Path', ([string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames')) + ';${byName}', $k.GetValueKind('Path')); $k.Close()`,
+          '',
+        ],
+        [kept, `${folder};${before};${byName}|ExpandString`],
+        [windowsPathRemoval(folder), 'off'],
+        [kept, `${before}|ExpandString`],
+        [windowsPathRemoval(folder), 'absent'],
         // Ended partway, after the PATH was written and before running programs were told, it
         // finishes what it began when it is run again, and leaves the PATH as it was
-        ps("[Environment]::SetEnvironmentVariable('IT_PATH_CHANGED', '1', 'User')")
-        expect(ps(windowsPathRemoval(folder)).stdout.trim()).toBe('off')
-        expect(ps("[Environment]::GetEnvironmentVariable('IT_PATH_CHANGED', 'User') -eq $null").stdout.trim()).toBe('True')
-        expect(kept()).toBe(after)
-        expect(ps(windowsPathRemoval(folder)).stdout.trim()).toBe('absent')
-      } finally {
-        ps("[Environment]::SetEnvironmentVariable('IT_PATH_CHANGED', [NullString]::Value, 'User')")
-        // Whatever became of the test, the PATH is put back exactly as it was found
-        const [value, kind] = [before.slice(0, before.lastIndexOf('|')), before.slice(before.lastIndexOf('|') + 1)]
-        if (kind !== 'none')
-          ps(
-            `$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true); $k.SetValue('Path', ${`'${value.replace(/'/g, "''")}'`}, [Microsoft.Win32.RegistryValueKind]::${kind})`,
-          )
-      }
+        ["[Environment]::SetEnvironmentVariable('IT_PATH_CHANGED', '1', 'User')", ''],
+        [windowsPathRemoval(folder), 'off'],
+        ["$null -eq [Environment]::GetEnvironmentVariable('IT_PATH_CHANGED', 'User')", 'True'],
+        [kept, `${before}|ExpandString`],
+        [windowsPathRemoval(folder), 'absent'],
+        [real, 'left alone'],
+      ]
+      const script = `$ErrorActionPreference = 'Stop'
+$ProgressPreference = 'SilentlyContinue'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+$windows = Add-Type -Namespace ItTest -Name Windows -PassThru -MemberDefinition '[DllImport("advapi32.dll")] public static extern int RegOverridePredefKey(IntPtr key, IntPtr instead);'
+$account = [Microsoft.Win32.Registry]::CurrentUser
+$whole = [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree
+$forgotten = [Microsoft.Win32.RegistryOptions]::Volatile
+$own = $account.CreateSubKey('Software\\${mark}', $whole, $forgotten)
+try {
+  $settings = $own.CreateSubKey('Environment', $whole, $forgotten)
+  $settings.SetValue('IT_TEST', '${mark}')
+  $settings.SetValue('Path', ${psQuote(before)}, 'ExpandString')
+  $settings.Close()
+  # The number Windows has for HKEY_CURRENT_USER
+  $user = [IntPtr](-2147483647)
+  $refused = $windows::RegOverridePredefKey($user, $own.Handle.DangerousGetHandle())
+  if ($refused) { throw "Windows did not give this PowerShell a key of its own: $refused" }
+  try {
+    $read = $account.OpenSubKey('Environment')
+    if (-not $read -or $read.GetValue('IT_TEST') -ne '${mark}') { throw 'This PowerShell still has the settings of the account' }
+    $read.Close()
+    $ErrorActionPreference = 'Continue'
+${steps.map(([run]) => `    'said: ' + [string](& { ${run} })`).join('\n')}
+  } finally { [void]$windows::RegOverridePredefKey($user, [IntPtr]::Zero) }
+} finally {
+  $own.Close()
+  $account.DeleteSubKeyTree('Software\\${mark}')
+}`
+      const ran = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+        encoding: 'utf8',
+        timeout: 100_000,
+      })
+      expect(ran.status, `${ran.error ?? ''}${ran.stdout}${ran.stderr}`).toBe(0)
+      expect(ran.stdout.split(/\r?\n/).filter(Boolean), ran.stderr).toEqual(steps.map(([, says]) => `said: ${says}`))
     },
     120_000,
   )
