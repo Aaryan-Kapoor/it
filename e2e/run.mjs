@@ -5899,7 +5899,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // The site keeps that unconfirmed app status until the delivery is acknowledged.
   check(
     'until it is acknowledged the site says the stand-in app connection has not been confirmed',
-    await until(() => page.locator('.status', { hasText: "It has not confirmed Claude Code's connection" }).isVisible()),
+    await until(() => page.locator('.status', { hasText: 'It has not confirmed Claude Code’s connection' }).isVisible()),
   )
   if (!delivered) throw new Error('no click reached the conversation that made the page, so there is nothing for its add-on to acknowledge')
   await mod.ack(delivered.clicks.map((c) => c.id))
@@ -6655,8 +6655,29 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     keptHere && judged && savedBefore.length === 1 && (await it(B, ['actions', '--id', sslug])).length === 0,
     `said so: ${Boolean(keptHere)}; the bar under the page said: “${barSaid}”; kept: ${JSON.stringify(savedBefore)}`,
   )
+  // And what is pressed on the site itself meanwhile: the page is pinned from the menu of its own bar,
+  // in the tab that stayed open. It is said to wait there, and is done once the connection is back.
+  // One token serves for all that is asked of the backend here, which gives a browser only so many in a minute
+  const itsToken = (await sessionOf(page)).token
+  const pinnedThere = async () => (await ask('query', 'artifacts:list', {}, itsToken)).value?.find((p) => p.slug === sslug)?.pinned
+  const saidToWait = page.locator('.toast', { hasText: 'This waits, and is done' })
+  const beforeThePress = await pinnedThere()
+  // A button that is not there is this check's to say, and does not end the run
+  const press = (button) => button.click({ timeout: 10_000 }).catch(() => {})
+  await press(page.locator('.page-nav button[aria-label="More"]'))
+  await press(page.getByRole('menuitem', { name: 'Pin', exact: true }))
+  const pinWaited = { said: Boolean(await until(() => saidToWait.isVisible(), 20_000)), notYet: (await pinnedThere()) === false }
   const mended = clicksSent.length
   mend()
+  const pinDone = {
+    done: Boolean(await until(async () => (await pinnedThere()) === true, 60_000, 500)),
+    saidNoMore: Boolean(await until(async () => (await saidToWait.count()) === 0, 15_000)),
+  }
+  check(
+    'a page pinned from its own bar with the connection down is said to wait, and is pinned when the connection is back, with nothing said to wait any more',
+    beforeThePress === false && pinWaited.said && pinWaited.notYet && pinDone.done && pinDone.saidNoMore,
+    JSON.stringify({ beforeThePress, ...pinWaited, ...pinDone }),
+  )
   const arrived = await until(
     async () => {
       const all = await it(B, ['actions', '--id', sslug])
@@ -8026,6 +8047,18 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       )
       if (!came) return undefined
       if (!opens) return /\/w\/(w[a-z0-9]+)$/.exec((await first.getAttribute('href').catch(() => null)) ?? '')?.[1]
+      // From here each frame the browser draws of the workspace is looked at, for one with no bar over it
+      await onPages.evaluate(() => {
+        window.drawn = { frames: 0, bare: 0 }
+        const look = () => {
+          if (location.pathname.startsWith('/w/')) {
+            window.drawn.frames++
+            if (!document.querySelector('.page-view > header.page-nav')) window.drawn.bare++
+          }
+          requestAnimationFrame(look)
+        }
+        look()
+      })
       await onPages.keyboard.press('Enter')
       await until(() => /\/w\/w[a-z0-9]+$/.test(onPages.url()), 20_000, 200)
       return /\/w\/(w[a-z0-9]+)$/.exec(onPages.url())?.[1]
@@ -8046,6 +8079,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         )
       : undefined
     const seated = intoPage ? await until(() => onPages.locator('.ws-seat').first().isVisible(), 20_000, 250) : undefined
+    const fromTheCard = await onPages.evaluate(() => window.drawn).catch(() => undefined)
     check(
       'started from the pill at the foot of the pages, the agent’s card comes up first with the keys on it, and opened, its workspace changes into the page its agent made, with the seat over it',
       Boolean(siteKey) && Boolean(intoPage) && Boolean(seated) && (await workspaceOf(siteKey))?.face?.slug === `plan-${siteKey.slice(1, 13)}`,
@@ -8270,6 +8304,112 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         Boolean(wentOn) &&
         (await calledFor()) === undefined,
       `${JSON.stringify({ called: Boolean(called), counted: Boolean(counted), stayedOnPages, inWindow: Boolean(inWindow), offered: Boolean(offeredInPill), dimmed, saidSent: Boolean(saidSent), answered: Boolean(answeredInPill), wentOn: Boolean(wentOn) })} ${onPages.url().replace(/#.*/, '')}`,
+    )
+    // One bar over every page. An agent's own page has the one that a page made from an agent's app has,
+    // with the way back, the name and what stands at its end in the same places, on a computer and on a phone
+    const beside = `beside-${randomBytes(3).toString('hex')}`
+    await it(W, ['create', marked('e2e beside'), '--id', beside, '--html', '<h1>Beside</h1>'])
+    // Within the site, as a link in it goes, and not by loading it again
+    const goTo = (to) =>
+      onPages.evaluate((path) => {
+        history.pushState(null, '', path)
+        dispatchEvent(new PopStateEvent('popstate'))
+      }, to)
+    const computer = { width: 1280, height: 800 }
+    const phone = { width: 390, height: 844 }
+    const barAt = async (where) => {
+      await goTo(where)
+      await until(async () => (await onPages.locator('.mount iframe[data-shown="true"]').count()) === 1, 20_000)
+      return onPages.evaluate(() => {
+        const bars = [...document.querySelectorAll('header.page-nav')]
+        const at = (el, of) => {
+          const r = el?.getBoundingClientRect()
+          return r?.width ? of.map((side) => Math.round(r[side])).join() : 'not there'
+        }
+        const button = (name) => at(bars[0]?.querySelector(`button[aria-label^="${name}"]`), ['left', 'top', 'width', 'height'])
+        return {
+          bars: bars.length,
+          bar: at(bars[0], ['left', 'top', 'width', 'height']),
+          back: button('Back to your pages'),
+          name: at(bars[0]?.querySelector('.page-nav-title'), ['left']),
+          bell: button('Notifications'),
+          link: button('Copy link'),
+          fullscreen: button('Fullscreen'),
+          more: button('More'),
+        }
+      })
+    }
+    const barsOver = []
+    for (const window_ of [computer, phone]) {
+      await onPages.setViewportSize(window_)
+      barsOver.push({ agents: await barAt(`/w/${siteKey}`), other: await barAt(`/p/${beside}`) })
+    }
+    check(
+      'an agent’s page has the one bar every page has, from the moment its card is opened: the way back, the name, the bell, the link, fullscreen and More stand in the same places as over a page made elsewhere, on a computer and on a phone',
+      Boolean(siteKey) &&
+        fromTheCard?.frames > 0 &&
+        fromTheCard.bare === 0 &&
+        barsOver.every(({ agents, other }) => agents.bars === 1 && JSON.stringify(agents) === JSON.stringify(other)) &&
+        !Object.values(barsOver[0].agents).includes('not there') &&
+        [barsOver[1].agents.back, barsOver[1].agents.name, barsOver[1].agents.bell, barsOver[1].agents.more].every((at) => at !== 'not there'),
+      JSON.stringify({ fromTheCard, barsOver }),
+    )
+    // A notice that comes keeps clear of what the person is using, which the stylesheet alone decides: of
+    // the bar, of the agent's box, which reaches up to the bar in a low window, of the box over a page, and
+    // of the pill, which has the foot of a phone's screen
+    const noticeSays = 'The trains are booked'
+    await it(W, ['notify', `${noticeSays} ${PRIVATE_MARK}notice`, '--sticky'])
+    const notice = onPages.locator('.toast', { hasText: noticeSays })
+    /** How much of each thing in use the notice lies over, in pixels each way, once it has come to rest. */
+    const covered = async (used) => {
+      await until(() => notice.isVisible(), 20_000)
+      let last
+      await until(async () => {
+        const now = JSON.stringify(await notice.boundingBox())
+        const still = now === last
+        last = now
+        return still
+      }, 5000)
+      return onPages.evaluate(
+        ([words, all]) => {
+          const n = [...document.querySelectorAll('.toast')].find((t) => t.textContent.includes(words))?.getBoundingClientRect()
+          if (!n) return ['no notice']
+          const off = n.left < 0 || n.top < 0 || n.right > innerWidth || n.bottom > innerHeight ? ['the window’s edge'] : []
+          return [
+            ...off,
+            ...all.flatMap((what) => {
+              const r = document.querySelector(what)?.getBoundingClientRect()
+              if (!r?.width) return [`${what} is not there`]
+              const [x, y] = [Math.min(n.right, r.right) - Math.max(n.left, r.left), Math.min(n.bottom, r.bottom) - Math.max(n.top, r.top)].map(Math.round)
+              return x > 0 && y > 0 ? [`${what} by ${x}x${y}`] : []
+            }),
+          ]
+        },
+        [noticeSays, used],
+      )
+    }
+    const lay = {}
+    await onPages.setViewportSize({ width: 1024, height: 480 })
+    await barAt(`/w/${siteKey}`)
+    // What does not open is found by the check below not to be there, and does not end the run
+    const opens = async (button, box) => {
+      await button.click({ timeout: 10_000 }).catch(() => {})
+      await until(() => onPages.locator(box).isVisible(), 10_000)
+    }
+    await opens(onPages.locator('.ws-seat').getByRole('button', { name: 'Open the conversation' }).first(), '.ws-seat--open')
+    lay.openSeat = await covered(['.ws-seat--open', 'header.page-nav'])
+    await onPages.setViewportSize(computer)
+    await barAt(`/p/${beside}`)
+    await opens(onPages.locator('.page-nav .talk-btn'), '.page-talk--open')
+    lay.openBox = await covered(['.page-talk--open', 'header.page-nav'])
+    await onPages.setViewportSize(phone)
+    await goTo('/')
+    await until(() => onPages.locator('.pl-dock .pl').isVisible(), 10_000)
+    lay.pill = await covered(['.pl-dock .pl', 'header.bar'])
+    check(
+      'a notice lies over nothing the person is using: not the agent’s open box in a low window, nor the open box over a page, the pill on a phone or the bar',
+      Object.values(lay).every((over) => over.length === 0),
+      JSON.stringify(lay),
     )
     await stopped(connectorW)
     await it(W, ['logout']).catch(() => {})

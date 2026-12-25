@@ -391,6 +391,24 @@ describe('the switch that opens a display to agents or closes it', () => {
     }
   })
 
+  test('shows what was pressed until It has answered, and pressed again it is taken back', async () => {
+    const { learnTakes } = await import('./lib')
+    learnTakes(['displays.allowAgents'])
+    const waiting: (() => void)[] = []
+    answers['displays:allowAgents'] = () => new Promise<void>((answer) => waiting.push(answer))
+    watched['displays:list'] = ROWS
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    await act(async () => switches()[0]!.click())
+    expect([switches()[0]!.checked, switches()[0]!.getAttribute('aria-checked')]).toEqual([false, 'false'])
+    await act(async () => switches()[0]!.click())
+    expect(switches()[0]!.checked).toBe(true)
+    expect(calls.filter((c) => c.fn === 'displays:allowAgents').map((c) => c.args.allowed)).toEqual([false, true])
+    for (const answer of waiting) await act(async () => answer())
+    expect(switches()[0]!.checked).toBe(true)
+    learnTakes([])
+  })
+
   test('is offered to a screen for itself', async () => {
     const { learnTakes } = await import('./lib')
     learnTakes(['displays.allowAgents'])
@@ -1027,9 +1045,20 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     expect(pushAsked).toEqual(['on', 'off'])
   })
 
+  test('where It was opened over plain http, both places say why there is no switch for notifications, in the bell’s words', async () => {
+    const { NOT_SECURE } = await import('./push')
+    vi.stubGlobal('isSecureContext', false)
+    await settings()
+    const rows = [...host.querySelectorAll('.switch')].filter((s) => s.textContent!.startsWith('Notifications'))
+    expect(rows.map((s) => [s.tagName, s.textContent, s.querySelector('input')])).toEqual([
+      ['DIV', `Notifications on this display${NOT_SECURE}`, null],
+      ['DIV', `Notifications${NOT_SECURE}`, null],
+    ])
+  })
+
   test('where the browser cannot be notified, that switch is not offered', async () => {
     await settings()
-    expect(switchOf('Notifications on this display')).toBeUndefined()
+    expect(host.textContent).not.toContain('Notifications')
     expect(switchOf('Stay on Pages when something starts')).not.toBeUndefined()
   })
 })

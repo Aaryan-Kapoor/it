@@ -392,11 +392,11 @@ function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonE
  * foot of the screen rather than as a box in its corner (workspace.css has the same words): a
  * phone's window, held upright or on its side. A computer's and a tablet's have the capsule, which
  * on a phone would lie across the whole foot of the page, over what a page made for a phone keeps
- * there.
+ * there. A tablet held sideways is as low as a phone while its keyboard is up, and wider than one.
  */
-const RESTS_AS_BUTTON = '(max-width: 760px), (pointer: coarse) and (max-height: 500px)'
+const RESTS_AS_BUTTON = '(max-width: 760px), (pointer: coarse) and (max-width: 1100px) and (max-height: 500px)'
 const restsAsButton = (): boolean => typeof matchMedia === 'function' && matchMedia(RESTS_AS_BUTTON).matches
-function useRestsAsButton(): boolean {
+export function useRestsAsButton(): boolean {
   return useSyncExternalStore((fn) => {
     if (typeof matchMedia !== 'function') return () => {}
     const q = matchMedia(RESTS_AS_BUTTON)

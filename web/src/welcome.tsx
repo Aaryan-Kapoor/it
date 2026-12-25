@@ -354,10 +354,13 @@ export function TourDialog({ onClose, owner = false }: { onClose: () => void; ow
 
 /**
  * The agent apps on the person's machines, for the owner: those that are connected, those of
- * them on machines currently available, and those that were found there and could be connected. Unknown
- * until the backend has said.
+ * them on machines currently available, those that were found there and could be connected, and those
+ * that were found and cannot be until the person has done something about the app itself: turned It's
+ * add-on back on in it, or updated it. Unknown until the backend has said.
  */
-function useApps(owner: boolean): { connected: string[]; ready: string[]; approval: string[]; more: string[]; t3?: boolean } | undefined {
+function useApps(
+  owner: boolean,
+): { connected: string[]; ready: string[]; approval: string[]; more: string[]; turnedOff: string[]; tooOld: string[]; t3?: boolean } | undefined {
   const machines = useQuery(api.machines.list, owner ? {} : 'skip') as
     | {
         harnesses: { id: string; addon: string; detail?: string }[]
@@ -371,7 +374,12 @@ function useApps(owner: boolean): { connected: string[]; ready: string[]; approv
   const now = useNow()
   if (!owner || !machines) return undefined
   const named = (ids: string[]) => [...new Set(ids)].map((id) => agentName(id) ?? id)
-  const appsOn = (m: (typeof machines)[number]) => m.harnesses.map((h) => ({ ...h, addon: m.wanted && !m.wanted.includes(h.id) ? 'not_connected' : h.addon }))
+  // One the person has not chosen is not connected, whatever is still in it, but for one that could not be if they did: too old, or not connected to by It yet
+  const appsOn = (m: (typeof machines)[number]) =>
+    m.harnesses.map((h) => ({
+      ...h,
+      addon: m.wanted && !m.wanted.includes(h.id) && h.addon !== 'too_old' && h.addon !== 'unavailable' ? 'not_connected' : h.addon,
+    }))
   const all = machines.flatMap(appsOn)
   const connected = (h: { addon: string }) => h.addon === 'connected' || h.addon === 'needs_approval'
   const on = all.filter(connected).map((h) => h.id)
@@ -386,11 +394,13 @@ function useApps(owner: boolean): { connected: string[]; ready: string[]; approv
       .filter((h) => h.addon === 'needs_approval' && !ready.includes(h.id))
       .map((h) => h.id),
   )
-  // Found and not connected, and nothing stands in the way of connecting it: not one that is too old, or that It cannot connect yet
-  const off = all.filter((h) => !on.includes(h.id) && h.addon !== 'unavailable' && h.addon !== 'too_old').map((h) => h.id)
+  // Found and not connected, and nothing stands in the way of connecting it: not one that is too old, or that It cannot connect yet, or that is
+  // on under Machines already and turned off in the app
+  const off = all.filter((h) => !on.includes(h.id) && !['unavailable', 'too_old', 'disabled'].includes(h.addon)).map((h) => h.id)
+  const as = (addon: string) => named(all.filter((h) => h.addon === addon).map((h) => h.id))
   // Codex waiting on a machine where T3 Code is too, which its words from setup say
   const t3 = there.some((m) => m.harnesses.some((h) => h.id === 'codex' && h.addon === 'needs_approval' && h.detail?.includes(CODEX_IN_T3)))
-  return { connected: named(on), ready: named(ready), approval: named(approval), more: named(off), t3 }
+  return { connected: named(on), ready: named(ready), approval: named(approval), more: named(off), turnedOff: as('disabled'), tooOld: as('too_old'), t3 }
 }
 
 /** A list of names as a person says it: "Claude Code", "Claude Code and Codex", "Claude Code, Codex and Pi". */
@@ -416,13 +426,15 @@ const noAgent = (apps: ReturnType<typeof useApps>, tour: { waiting: boolean; com
 
 /**
  * What the owner is told in place of what to say to an agent, where no agent app is connected:
- * to connect those that were found on their machines, or, where none was, which apps It connects
- * to, how to connect one once it is installed, and that any other agent can use It all the same.
+ * to connect those that were found on their machines, or, where what was found is turned off in
+ * the app or too old, that it is, with the way to Machines, which says what to do, or, where none
+ * was, which apps It connects to, how to connect one once it is installed, and that any other
+ * agent can use It all the same.
  * `then` says what connecting one leads to on the screen it is on, and `onGo` closes the dialog it is
  * in as it leads elsewhere, which may be where the person is already.
  */
 function NoAgent({ apps, then, lede, onGo }: { apps: NonNullable<ReturnType<typeof useApps>>; then?: string; lede?: string; onGo?: () => void }) {
-  const { more } = apps
+  const { more, turnedOff, tooOld } = apps
   if (more.length > 0)
     return (
       <>
@@ -434,6 +446,21 @@ function NoAgent({ apps, then, lede, onGo }: { apps: NonNullable<ReturnType<type
         <div className="hello-say">
           <To href="/machines" className="hello-go" onGo={onGo}>
             {`Connect ${listed(more)}`}
+          </To>
+        </div>
+      </>
+    )
+  if (turnedOff.length + tooOld.length > 0)
+    return (
+      <>
+        <p className={lede ?? 'hello-step-said'}>
+          {turnedOff.length > 0 && `It’s add-on is turned off inside ${listed(turnedOff)}. `}
+          {tooOld.length > 0 && `${listed(tooOld)} ${tooOld.length > 1 ? 'are' : 'is'} too old for It to connect to. `}
+          Machines says what to do.
+        </p>
+        <div className="hello-say">
+          <To href="/machines" className="hello-go" onGo={onGo}>
+            Open Machines
           </To>
         </div>
       </>

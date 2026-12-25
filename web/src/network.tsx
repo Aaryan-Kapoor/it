@@ -5,7 +5,7 @@
 // owner's browser reads that here, and what it shows changes by itself when `it network on` or
 // `it network off` is run.
 import { useConvex, useMutation, useQuery } from 'convex/react'
-import { useCallback, useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { type Asker, askNow, notDone } from './backend'
 import { CODE_WAITS, Copyable, NO_CODE_NOW, type Now, useAsk } from './dialog'
 import { api, pairingAddress, refusal, serverNow, useNow } from './lib'
@@ -262,8 +262,16 @@ export function NetworkSwitch() {
     on: 'Anyone on this network',
     tailscale: 'My tailnet only',
   }
-  const hint: Record<Way, string> = {
-    off: 'Nothing but the machine It runs on can open It.',
+  // Tailscale goes on handing It what comes to the address over https, whichever of the three is chosen
+  const https = net.addresses.find((address) => address.startsWith('https://'))
+  const hint: Record<Way, ReactNode> = {
+    off: https ? (
+      <>
+        Only the machine It runs on can open It, and devices on your tailnet at {https}, until <code>it https off</code> is run on that machine.
+      </>
+    ) : (
+      'Nothing but the machine It runs on can open It.'
+    ),
     on: 'Any device on the same Wi-Fi or wired network can open It and its pairing screen, over plain http. On shared Wi-Fi that is everyone there. Not the internet.',
     tailscale: net.canTailnet
       ? 'Only your own devices that are signed in to Tailscale, wherever they are. The choice for a phone.'

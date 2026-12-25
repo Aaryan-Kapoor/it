@@ -407,6 +407,67 @@ describe('a tab open since before It was updated', () => {
   )
 })
 
+describe('a tab open through the update of the machine It runs on', () => {
+  test('is asked to reload once: by the bar over Pages there, and in the top bar on the site’s other parts', async () => {
+    const [major] = version.split('.').map(Number) as [number]
+    const to = `${major + 1}.0.0`
+    cookie = CODES.ownercode00000000001!
+    service = { functions: 'current', version: to }
+    watched['artifacts:list'] = [
+      { id: 'page-1', slug: 'plan', title: 'Plan', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 },
+    ]
+    watched['machines:list'] = [
+      {
+        id: 'm',
+        name: 'desk',
+        lastSeenAt: Date.now(),
+        connectorVersion: to,
+        runsIt: true,
+        latest: to,
+        upgrade: { at: Date.now(), state: 'done', version: to },
+        runs: [],
+        harnesses: [],
+        wanted: [],
+      },
+    ]
+    await start()
+    const asks = () => [...host.querySelectorAll('button')].map((b) => b.textContent).filter((t) => t?.includes('Reload'))
+    expect(asks()).toEqual(['Reload'])
+    expect(host.querySelector('.update-bar')!.textContent).toContain('Reload this tab to use it.')
+    const { navigate } = await import('./lib')
+    await act(async () => {
+      navigate('/machines')
+      await tick()
+    })
+    expect(asks()).toEqual(['It was updated · Reload'])
+  })
+})
+
+describe('Turn on notifications, in the bar', () => {
+  test('pressed while It cannot be reached, is said to wait, as its switch says', async () => {
+    const there = client.connectionState
+    vi.stubGlobal('Notification', { permission: 'granted' })
+    vi.stubGlobal('PushManager', class {})
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: { getRegistration: async () => ({}), register: async () => ({}), ready: Promise.resolve(), addEventListener: () => {} },
+    })
+    answers['push:publicKey'] = () => new Promise(() => {})
+    try {
+      cookie = CODES.ownercode00000000001!
+      await start()
+      const { WAITS } = await import('./notifications')
+      client.connectionState = () => ({ isWebSocketConnected: false })
+      await press('Turn on notifications')
+      await act(() => tick(850))
+      expect([...host.querySelectorAll('.toast')].map((t) => t.textContent)).toEqual([WAITS])
+    } finally {
+      client.connectionState = there
+      Reflect.deleteProperty(navigator, 'serviceWorker')
+    }
+  })
+})
+
 describe('a newer It', () => {
   const PAGE = { id: 'page-1', slug: 'plan', title: 'Plan', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 }
   const drawn = () => ['.update-bar', '.update-top'].map((s) => host.querySelector(s) !== null)
@@ -1874,6 +1935,25 @@ describe('the owner, where It has workspaces', () => {
       // At once, while the seat that closed still settles: Escape presses nothing in it
       await pressEscape()
       expect(location.pathname).toBe('/')
+    })
+
+    test('on a phone, the page under the seat’s sheet is out of reach of Tab and of a screen reader for as long as the sheet is open', async () => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = NOTES
+      watched['workspaces:get'] = opened({ face: { slug: 'notes', title: 'Release notes', version: 1 } })
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('760px'), addEventListener() {}, removeEventListener() {} }))
+      await start('/')
+      await go('/w/wotheraaaaaaaaaaaaa')
+      await settle()
+      const face = () => host.querySelector('.ws-face')!
+      expect(face().hasAttribute('inert')).toBe(false)
+      await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+      await act(async () => host.querySelector<HTMLButtonElement>('.ws-rest-b')!.click())
+      expect(host.querySelector('.ws-ground')).not.toBeNull()
+      expect(face().hasAttribute('inert')).toBe(true)
+      await act(async () => host.querySelector<HTMLButtonElement>('.ws-ground')!.click())
+      expect(face().hasAttribute('inert')).toBe(false)
     })
 
     test.each([
