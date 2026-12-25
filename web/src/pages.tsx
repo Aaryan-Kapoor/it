@@ -522,7 +522,9 @@ export function sayDeleted(slug: string): void {
   if (!was) return
   const key = talkDraft(was.user, was.id)
   const unsent = pendingMessages(was.user, was.id)
-  const typed = [typedIn(was.user, was.id), ...unsent.map((m) => m.text), draftOf(key).text.trim()].filter(Boolean).join('\n\n')
+  // What could not be sent is among it, also where it was kept beside the box. Put back in the box to be mended, it is there twice, and is offered once
+  const { text, failed } = draftOf(key)
+  const typed = [...new Set([typedIn(was.user, was.id), ...unsent.map((m) => m.text), failed?.text.trim(), text.trim()])].filter(Boolean).join('\n\n')
   for (const m of unsent) dismissMessage(was.user, was.id, m.id)
   dropDrafts((k) => k === key)
   if (takenAway.has(was.id) || (was.tour && !typed)) return

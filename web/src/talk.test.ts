@@ -563,6 +563,31 @@ describe('the box a person types to a page’s agent in', () => {
     said.remove()
   })
 
+  test('what It refused and was typed over since is offered to copy with the rest as the page is deleted, and words that are in the box to be mended are offered once', async () => {
+    await shown()
+    const { changeDraft, draftOf } = await import('./attach')
+    const { sayDeleted } = await import('./pages')
+    const { Toasts } = await import('./notifications')
+    const said = document.body.appendChild(document.createElement('div'))
+    const toasts = createRoot(said)
+    await act(async () => toasts.render(createElement(Toasts)))
+    const written: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void written.push(t) }, configurable: true })
+    await act(async () => opener().click())
+    await type('Please split the rent line')
+    await act(async () => send().click())
+    await act(async () => answer!.refuse(new ConvexError({ code: 'invalid', message: 'That message was refused.' })))
+    expect(box()!.value).toBe('Please split the rent line')
+    await act(async () => changeDraft('page user-1 page-1', (d) => ({ ...d, failed: { text: 'Please add the night ferry', files: [] } })))
+    expect(host.querySelector('.ws-box-failed')?.textContent).toContain('Please add the night ferry')
+    await act(async () => sayDeleted('plan'))
+    await act(async () => said.querySelector<HTMLButtonElement>('.toast-own-act')!.click())
+    expect(written).toEqual(['Please split the rent line\n\nPlease add the night ferry'])
+    expect(draftOf('page user-1 page-1').failed).toBeNull()
+    await act(async () => toasts.unmount())
+    said.remove()
+  })
+
   test('what was typed to the agent of a page that is there no more is kept in the tab no longer, but for the page on the screen, which offers it to be copied', async () => {
     const { changeDraft, draftOf } = await import('./attach')
     const { dropGoneDrafts, wasShown } = await import('./pages')
