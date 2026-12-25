@@ -44,6 +44,7 @@ import type { Readable, Writable } from 'node:stream'
 import { inflateSync } from 'node:zlib'
 import { RUNTIME, withTags } from '@it/content'
 import { contentType, isSafePath, PICTURE } from '@it/protocol'
+import { outOfTheWay } from '../priority'
 import { OSASCRIPT, WebKit } from './webkit'
 import { stepOf, windowsPictures } from './windows-pictures'
 
@@ -709,6 +710,7 @@ export async function launch(
   try {
     if (child.pid !== undefined && !mark) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL)
   } catch {}
+  if (child.pid !== undefined && mark) void outOfTheWay(child.pid)
   // Emptied all along, so that it never fills; only the latest is kept, and nothing once the browser has come up and is
   // known by its number where it has one: what a page writes may come here too, and nothing is taken from that
   let told = ''

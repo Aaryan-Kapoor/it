@@ -9,6 +9,7 @@ import { connectorHeld, runConnector } from '../connector'
 import { eraseDeliveryRecovery } from '../delivery-recovery'
 import { beginRun, endRun, serviceCrashed, serviceNow, step, systemCodeOf } from '../failing'
 import { direct, elsewhere, inHome, type Machine, machine, machineFile, notSetUp, Problem, readJson, stallsSaid, tookSaid, why, writePrivate } from '../lib'
+import { atUsualPriority } from '../priority'
 import { conversationsFile } from '../publish'
 import { launcherLooked, RESTART_CODE, startsByItself, stopFile, supervised } from '../service'
 import { standalone, sweepOldPrograms } from '../upgrade'
@@ -58,6 +59,8 @@ export async function serve(say: (line: string) => void = (line) => void process
   const told = () => heard ?? 'SIGTERM'
   process.on('SIGINT', hear)
   process.on('SIGTERM', hear)
+  // Before anything is started, as whatever this program starts is given the priority it has at that moment
+  if (supervised() && (await atUsualPriority())) say('runs at the usual priority of a program: Windows had started it as background work (priority_raised)')
   // Where the system has no signal to ask with, the service is asked to stop by a file in It's
   // folder, and stops as it does for a signal. One left from before this service began asks nothing.
   rmSync(stopFile(), { force: true })
@@ -73,11 +76,15 @@ export async function serve(say: (line: string) => void = (line) => void process
   let taskEnded = false
   const unwatch =
     process.platform === 'win32' && supervised()
-      ? watchTask((why) => {
-          taskEnded = true
-          say(`${why}; the service stops`)
-          hear('SIGTERM')
-        }, say)
+      ? watchTask(
+          (why) => {
+            taskEnded = true
+            say(`${why}; the service stops`)
+            hear('SIGTERM')
+          },
+          say,
+          { raise: (pid) => atUsualPriority(pid) },
+        )
       : () => {}
   // On Windows, It's folder is kept to the person from the moment the service starts and for as
   // long as it runs, whatever another program opens it to meanwhile
