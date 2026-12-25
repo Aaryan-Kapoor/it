@@ -3,7 +3,7 @@
 // and nothing it says is taken from then on.
 import { PICTURE } from '@it/protocol'
 import { ConvexProvider } from 'convex/react'
-import { act, createElement } from 'react'
+import { Activity, act, createElement, type FunctionComponent, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 import { StillFiles } from './still-files'
@@ -115,6 +115,9 @@ describe('the picture of the page that is open', () => {
 
 // ---------- a card's picture ----------
 
+/** What keeps the grid drawn and hidden, as the site keeps it (app.tsx). */
+const Kept = Activity as FunctionComponent<{ mode: 'visible' | 'hidden'; children?: ReactNode }>
+
 describe('a card’s still picture', () => {
   /** The cards a stand-in for the browser says are on the screen or near it, and how to say so of them. */
   let seen: { el: Element; hear: (entries: { isIntersecting: boolean }[]) => void; options?: IntersectionObserverInit }[] = []
@@ -190,17 +193,26 @@ describe('a card’s still picture', () => {
     host.className = 'page-card'
     const root = createRoot(host)
     // Drawn once, and never again by anything above it
-    await act(async () =>
-      root.render(createElement(StillsContext.Provider, { value: { mode: 'on', index, files } }, createElement(StillPicture, { artifactId: 'p1' }))),
-    )
+    const value = { mode: 'on', index, files } as const
+    const draw = (mode: 'visible' | 'hidden') =>
+      act(async () =>
+        root.render(createElement(StillsContext.Provider, { value }, createElement(Kept, { mode }, createElement(StillPicture, { artifactId: 'p1' })))),
+      )
+    await draw('visible')
     return {
+      /** Hides the grid the card is in, and shows it again. */
+      hide: (hidden: boolean) => draw(hidden ? 'hidden' : 'visible'),
       canvas: () => host.querySelector('canvas'),
       waiting: () => host.querySelector('.card-still-wait') !== null,
       /** The backend says of another picture of the page, as when a newer one was drawn. */
       show: (file: string) =>
         act(async () =>
           root.render(
-            createElement(StillsContext.Provider, { value: { mode: 'on', index: pictures(file), files } }, createElement(StillPicture, { artifactId: 'p1' })),
+            createElement(
+              StillsContext.Provider,
+              { value: { mode: 'on', index: pictures(file), files } },
+              createElement(Kept, { mode: 'visible' }, createElement(StillPicture, { artifactId: 'p1' })),
+            ),
           ),
         ),
       host,
@@ -258,6 +270,29 @@ describe('a card’s still picture', () => {
     await act(async () => decoded.shift()?.resolve())
     await settle()
     expect([c.canvas()?.hasAttribute('data-drawn'), drawnOn, c.canvas()?.width]).toEqual([false, 0, 0])
+    c.done()
+  })
+
+  test('stays drawn while the grid is hidden, as Pages is under a page, and is not drawn again as the grid is back', async () => {
+    setUp()
+    const c = await card(async (ids) => ids.map((file) => ({ file, bytes: new ArrayBuffer(4) })))
+    await inView(true)
+    await settle()
+    await frame()
+    await settle()
+    await act(async () => decoded.shift()?.resolve())
+    await settle()
+    const now = () => [c.canvas()?.hasAttribute('data-drawn'), c.canvas()?.width, c.waiting(), drawnOn, asked.length]
+    expect(now()).toEqual([true, 320, false, 1, 1])
+    await c.hide(true)
+    await c.hide(false)
+    expect(now()).toEqual([true, 320, false, 1, 1])
+    await frame()
+    await settle()
+    expect(now()).toEqual([true, 320, false, 1, 1])
+    // The browser says that it has gone from the screen meanwhile: only then is it given back
+    await inView(false)
+    expect(now().slice(0, 2)).toEqual([false, 0])
     c.done()
   })
 

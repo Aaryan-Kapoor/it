@@ -59,7 +59,7 @@ vi.mock('./mount', () => ({
 
 let root: Root
 let host: HTMLElement
-const opener = () => [...host.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Type to Claude Code')!
+const opener = () => [...host.querySelectorAll('button')].find((b) => b.getAttribute('aria-label')?.startsWith('Type to Claude Code'))!
 const box = () => host.querySelector<HTMLTextAreaElement>('.page-talk-form textarea')
 const send = () => host.querySelector<HTMLButtonElement>('.page-talk-send')!
 const line = () => host.querySelector('.page-talk-said .page-talk-text')?.textContent ?? null
@@ -111,7 +111,7 @@ describe('the box a person types to a page’s agent in', () => {
     await act(async () => opener().click())
     expect(box()).not.toBeNull()
     expect(document.activeElement).toBe(box())
-    expect(send().disabled).toBe(true)
+    expect(send().getAttribute('aria-disabled')).toBe('true')
     await type('make the board bigger')
     await act(async () => send().click())
     expect(messageMutation).toHaveBeenCalledTimes(1)
@@ -120,7 +120,7 @@ describe('the box a person types to a page’s agent in', () => {
     expect(args).toMatchObject({ artifactId: 'page-1', displayKey: 'a-display-key-000001', text: 'make the board bigger' })
     expect(args.clientActionId).toMatch(/^typed-[0-9a-f]{24}$/)
     // On its way: it is not sent a second time by a second press
-    expect(send().disabled).toBe(true)
+    expect(send().getAttribute('aria-disabled')).toBe('true')
     await act(async () => answer!.accept({ actionId: 'a1' }))
     expect(box()!.value).toBe('')
   })
@@ -151,6 +151,9 @@ describe('the box a person types to a page’s agent in', () => {
     await type('And something sweet')
     await enter()
     expect(box()!.value).toBe('')
+    // The bar says aloud what becomes of it, as of anything done on the page, and the box does not say it as well, nor that it went before it has
+    expect([...host.querySelectorAll('.page-talk [role="status"]')].map((r) => r.textContent)).toEqual([''])
+    expect(host.querySelector('.page-nav-said')!.textContent).toBe('Sending…')
     // On its way, a message is said to be, as in a workspace, and is not drawn as one that has not gone
     expect(mine()).toEqual([
       ['Add a soup', 'Sending…'],
@@ -171,16 +174,17 @@ describe('the box a person types to a page’s agent in', () => {
       ['Add a soup', 'Sent'],
       ['And something sweet', 'Sent'],
     ])
+    expect([...host.querySelectorAll('.page-talk [role="status"]')].map((r) => r.textContent)).toEqual([''])
   })
 
-  test('one It is not there to take is not put back in the box, and is said to wait until it goes by itself', async () => {
+  test('one It does not take yet is not put back in the box, and is said to wait, and why, until it goes by itself', async () => {
     await shown()
     await act(async () => opener().click())
     await type('Add a soup')
     await act(async () => send().click())
     await act(async () => answer!.refuse(new ConvexError({ code: 'unavailable', message: 'Not now.' })))
     expect(box()!.value).toBe('')
-    expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('Add a soupSaved on this browser, and sent when It is back')
+    expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('You: Add a soupNot sent yet. Not now. It goes by itself once it can')
     expect(host.querySelector('.page-talk .error')).toBeNull()
     const id = messageMutation.mock.calls[0]![1].clientActionId
     await tick()
@@ -226,7 +230,7 @@ describe('the box a person types to a page’s agent in', () => {
       expect(status()).toBe('Saved on this browser, not sent yet')
       // Said above the box, which is empty for the next message: what is typed now is not written onto this one
       expect(box()!.value).toBe('')
-      expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('are you thereSaved on this browser, and sent when It is back')
+      expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('You: are you thereSaved on this browser, and sent when It is back')
       await type('and the next')
       await act(async () => answer!.accept({ actionId: 'a1' }))
       expect(box()!.value).toBe('and the next')
@@ -297,7 +301,7 @@ describe('the box a person types to a page’s agent in', () => {
     for (const aloud of seen.querySelectorAll('.sr-only')) aloud.remove()
     expect(seen.textContent!.split('Refused elsewhere')).toHaveLength(2)
     expect(host.querySelector('.page-talk .error')?.textContent).toBe(edited ? undefined : 'Refused elsewhere')
-    expect(send().disabled).toBe(false)
+    expect(send().getAttribute('aria-disabled')).toBe(null)
     localStorage.removeItem(key)
     await act(async () => void window.dispatchEvent(new StorageEvent('storage', { key })))
     expect(box()!.value).toBe(edited ? 'My local draft' : '')
@@ -410,6 +414,57 @@ describe('the box a person types to a page’s agent in', () => {
     const { forgetAll } = await import('./lib')
     await act(async () => forgetAll('user-1'))
     expect(mine()).toEqual([])
+  })
+
+  test('says of a file that is dropped or pasted that it cannot go from here, and leaves none to the browser, which would open it in a tab of its own', async () => {
+    const error = () => host.querySelector('.page-talk .error')?.textContent ?? null
+    const given = (kind: string, name: string, value: unknown) => Object.defineProperty(new Event(kind, { bubbles: true, cancelable: true }), name, { value })
+    const file = new File(['x'], 'bed.png', { type: 'image/png' })
+    await shown()
+    await act(async () => opener().click())
+    for (const e of [
+      given('drop', 'dataTransfer', { types: ['Files'], files: [file], items: [] }),
+      given('paste', 'clipboardData', { files: [file], getData: () => '' }),
+    ]) {
+      await act(async () => void box()!.dispatchEvent(e))
+      expect([e.defaultPrevented, error()]).toEqual([true, 'A file cannot go with what you type here. Start something new on Pages to send one with it.'])
+      await type(`${box()!.value}a`)
+      expect(error()).toBeNull()
+    }
+    const words = given('paste', 'clipboardData', { files: [], getData: () => 'words' })
+    await act(async () => void box()!.dispatchEvent(words))
+    expect([words.defaultPrevented, error()]).toEqual([false, null])
+  })
+
+  test('is said by the bubble to be there while it is closed, to the eye and to a screen reader, and not once it was sent', async () => {
+    const bubble = () => host.querySelector('.talk-btn')!
+    const said = () => [bubble().getAttribute('aria-label'), bubble().querySelector('.talk-draft') !== null]
+    await shown()
+    expect(said()).toEqual(['Type to Claude Code', false])
+    await act(async () => opener().click())
+    await type('Make it b')
+    expect(said()).toEqual(['Type to Claude Code', false])
+    await escapeOn(box()!)
+    expect(said()).toEqual(['Type to Claude Code, a draft is kept', true])
+    await act(async () => (bubble() as HTMLButtonElement).click())
+    await type('')
+    await escapeOn(box()!)
+    expect(said()).toEqual(['Type to Claude Code', false])
+  })
+
+  test('what went by itself after the tab was loaded again, or from another tab, says under it where it has got to, and goes on saying that it was sent', async () => {
+    // As the tab is after a reload: the words are kept with the id they were sent under, and not what It made of them
+    const { changeDraft, draftOf } = await import('./attach')
+    changeDraft('page user-1 page-1', (d) => ({ ...d, sent: [{ id: 'typed-1', text: 'No fish, please', at: NOW }] }))
+    recent = [action('a9', { typedAs: 'typed-1', delivery: 'handed_off', handedAt: Date.now() }), action('a8', { typedAs: 'typed-0' })]
+    await shown()
+    await act(async () => opener().click())
+    expect(mine()).toEqual([['No fish, please', 'With Claude Code']])
+    // It is kept with the words, so that more done on the page since, or another reload, takes nothing from it
+    expect(draftOf('page user-1 page-1').sent).toMatchObject([{ id: 'typed-1', actionId: 'a9' }])
+    recent = []
+    await drawnAgain()
+    expect(mine()).toEqual([['No fish, please', 'Sent']])
   })
 
   test('is by the agent app’s own mark and not a letter, and what is typed and said runs the way its language does', async () => {
@@ -530,8 +585,8 @@ describe('the box a person types to a page’s agent in', () => {
     await type(log)
     expect(box()!.value).toBe(log)
     expect(box()!.maxLength).toBe(-1)
-    expect(send().disabled).toBe(true)
-    expect(host.querySelector('.page-talk-form [role="alert"]')?.textContent).toBe(
+    expect(send().getAttribute('aria-disabled')).toBe('true')
+    expect(host.querySelector('.page-talk-form .page-talk-long')?.textContent).toBe(
       `This is ${log.length.toLocaleString('en')} characters, and a message is at most 4,000. Shorten it to send it.`,
     )
     await act(async () => void box()!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })))
@@ -646,7 +701,7 @@ describe('what a page’s agent said above the page', () => {
     page = { ...page, call: null }
     await shown()
     // Said aloud as it comes, from a region that was there before it, and once
-    const aloud = () => [...host.querySelectorAll('.page-view > [role="status"]')].map((r) => r.textContent)
+    const aloud = () => [...host.querySelectorAll('.page-view > [role="status"]')].slice(0, 1).map((r) => r.textContent)
     const region = host.querySelector('.page-view > .sr-only[role="status"]')
     expect(aloud()).toEqual([''])
     page = { ...page, call: { id: 'call1', sentence: 'The report is ready', at: NOW, framed: false } }

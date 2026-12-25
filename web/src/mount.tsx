@@ -46,7 +46,7 @@ import {
 } from './fullscreen'
 import './keyboard'
 import { stillTyping } from './keys'
-import { api, backendTakes, displayKey, type Id, note, refusal, whenLetGo } from './lib'
+import { api, backendTakes, displayKey, type Id, note, refusal, whenLetGo, wordsOf } from './lib'
 import { useLiveState } from './live'
 import {
   allow,
@@ -1281,7 +1281,7 @@ export function Mount({
           type: 'it:result',
           requestId,
           ok: false,
-          error: said.code === 'error' && err instanceof Error && !('data' in err) ? err.message : said.message,
+          error: wordsOf(err),
           ...(said.code === 'rate_limited' && typeof said.retryAfterMs === 'number' ? { retryAfterMs: said.retryAfterMs } : {}),
         })
       }

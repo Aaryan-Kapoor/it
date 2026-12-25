@@ -17,7 +17,7 @@ import { type ActionEnvelope, type ClockReading, fileName, fileType, LIMITS, MES
 import type { ConvexReactClient } from 'convex/react'
 import { ConvexError } from 'convex/values'
 import { kept as kept_ } from './kept'
-import { api, backendNow, backendTakes, displayKey, type Id, letGoOf, note, readClocks, refusal, timesLetGo, whenLetGo } from './lib'
+import { api, backendNow, backendTakes, displayKey, type Id, letGoOf, note, readClocks, refusal, timesLetGo, whenLetGo, wordsOf } from './lib'
 import { discardPending, hasPending, holdPending, watchPending } from './pending'
 import { heldToken } from './session'
 import { sha256Of } from './sha256'
@@ -237,7 +237,20 @@ const drop = (key: string): void => {
 /** Lets go of a click and of its files with it, at once: no file stays behind a click that has gone, however lately it was kept. */
 function forget(key: string): void {
   localStorage.removeItem(key)
+  notYet.delete(key)
   letGoOfBytes(key)
+}
+
+/** Why It did not take yet what this tab last sent it and goes on trying to send, by what it is kept under. In this tab alone, which is the one that was told. */
+const notYet = new Map<string, string>()
+/** Notes that, where It was there to answer: while it is away, that is all there is to say. */
+function noteNotYet(key: string, err: unknown): void {
+  const { code, message } = refusal(err)
+  const why = { limit: message, unavailable: message, rate_limited: 'Too much was sent to It at once', behind: 'What you did before this is still waiting' }[
+    code as string
+  ]
+  notYet.set(key, (why ?? 'Something went wrong in It').replace(/[.\s]+$/, ''))
+  changed()
 }
 
 // The files of the clicks this tab is sending at this moment, as the page gave them. Those of a
@@ -1099,7 +1112,7 @@ export function noteLost(user: string, artifactId: string, err: unknown): void {
     if (counted.has(err)) return
     counted.add(err)
   }
-  const message = err instanceof Error && !('data' in err) ? err.message : refusal(err).message
+  const message = wordsOf(err)
   const fast = refusal(err).code === 'rate_limited' || message === TOO_MANY_WAITING || message === SENDING_TOO_MUCH
   noteRefused(user, artifactId, fast ? 'fast' : message)
 }
@@ -1292,12 +1305,13 @@ export function messageWorkspace(convex: ConvexReactClient, user: string, key: s
 }
 /**
  * Every message typed under this name that this browser still keeps, the oldest first: on its way,
- * waiting to be sent, or refused for good with why, which is kept until the person sends another.
+ * waiting to be sent, with why where It is there and has not taken it yet, or refused for good with
+ * why, which is kept until the person sends another.
  */
 export function pendingMessages(
   user: string,
   artifactId: string,
-): { id: string; text: string; at: number; refused?: string; sending: boolean; files?: { name: string; type: string; size: number }[] }[] {
+): { id: string; text: string; at: number; refused?: string; notYet?: string; sending: boolean; files?: { name: string; type: string; size: number }[] }[] {
   return entries(user)
     .filter(([, e]) => e.artifactId === artifactId && e.operation?.kind === 'message')
     .map(([key, e]) => ({
@@ -1305,6 +1319,7 @@ export function pendingMessages(
       text: e.operation?.kind === 'message' ? e.operation.text : '',
       at: e.at,
       ...(e.refused ? { refused: e.refused } : {}),
+      ...(notYet.has(key) ? { notYet: notYet.get(key) } : {}),
       sending: sending.has(key),
       ...(e.files?.length ? { files: e.files.map((f) => ({ name: f.name, type: f.type, size: f.size })) } : {}),
     }))
@@ -1775,6 +1790,7 @@ async function sendNow(
         place.went = false
         place.goes = false
         place.asked = undefined
+        if (operation && mine() && !settled(err)) noteNotYet(key, err)
         if (settled(err)) {
           memoryGrants.delete(key)
           hasMoved(lineOf(user, artifactId))
@@ -1829,6 +1845,7 @@ async function sendNow(
         localStorage.setItem(key, JSON.stringify({ ...entry, left: true, held: undefined }))
       } catch {}
     }
+    if (!stays) notYet.delete(key)
     if (!kept) {
       unkeptBytes -= inMemory
       const others = [...(unkept.get(unkeptKey(user, artifactId)) ?? [])]
@@ -2087,6 +2104,7 @@ async function replay(convex: ConvexReactClient, user: string, key: string): Pro
       }
       return 'done'
     }
+    if (entry.operation) noteNotYet(key, err)
     // Told to slow down: waited out, and the same click is tried again
     if (refusal(err).code === 'rate_limited') return Math.min(waitFor(err), 60_000)
     // Not paired at this moment, the backend in trouble, the page's queue full, or

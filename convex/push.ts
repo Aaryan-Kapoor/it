@@ -16,7 +16,7 @@ import { sha256 } from './lib/hash'
 import { rateLimit } from './lib/limits'
 import { kind, log } from './lib/log'
 import { mint } from './lib/signing'
-import { isFor, shownIn } from './notifications'
+import { isFor, rowsOf, shownIn } from './notifications'
 
 export const subscribe = mutation({
   args: { key: v.string(), endpoint: v.string(), p256dh: v.string(), auth: v.string() },
@@ -72,12 +72,17 @@ async function paired(ctx: QueryCtx, d: Doc<'displays'>): Promise<boolean> {
   return session !== null && session.endedAt === undefined
 }
 
+/** The screens that have seen or dismissed a notification sent to every display, each for itself alone. */
+const doneWithOn = async (ctx: QueryCtx, n: Doc<'notifications'>): Promise<Id<'displays'>[]> =>
+  (await rowsOf(ctx, n)).filter((r) => r.seenAt || r.dismissedAt).map((r) => r.displayId)
+
 /**
  * Who should be pushed a notification: the displays it is for that are closed at `now`, that
  * agents may use, and that have not been pushed it already. Nobody, once someone has seen or
- * dismissed it. Closed is what `openNow` says it is, as it says which display is in use; `now`
- * is the caller's, since a query's answer is kept and given again while what it read stays as
- * it was, and the push a few minutes on would otherwise be judged by the time of the first.
+ * dismissed it, and not a screen that has done so for itself alone. Closed is what `openNow`
+ * says it is, as it says which display is in use; `now` is the caller's, since a query's answer
+ * is kept and given again while what it read stays as it was, and the push a few minutes on
+ * would otherwise be judged by the time of the first.
  */
 export const _targets = internalQuery({
   args: { notificationId: v.id('notifications'), now: v.number() },
@@ -94,7 +99,7 @@ export const _targets = internalQuery({
       .query('displays')
       .withIndex('by_user', (q) => q.eq('userId', n.userId))
       .take(50)
-    const already = new Set<string>(n.pushedTo ?? [])
+    const already = new Set<string>([...(n.pushedTo ?? []), ...(await doneWithOn(ctx, n))])
     const targets = []
     for (const d of displays) {
       if (!d.push || d.agentsOff || already.has(d._id) || !isFor(n, d) || openNow(d, await seenOf(ctx, d), now)) continue
@@ -126,6 +131,7 @@ export const _still = internalQuery({
     const owner = await ctx.db.get(n.userId)
     if (!owner || owner.deletedAt) return false
     if (n.artifactId && !(await ctx.db.get(n.artifactId))) return false
+    if ((await doneWithOn(ctx, n)).includes(displayId)) return false
     const d = await ctx.db.get(displayId)
     return Boolean(d && d.userId === n.userId && d.push?.endpoint === endpoint && !d.agentsOff && isFor(n, d) && (await paired(ctx, d)))
   },

@@ -10,7 +10,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, test, vi } from 'vitest'
 import type { Findable } from './grid-data'
 
-vi.mock('./lib', async (original) => ({ ...(await original<typeof import('./lib')>()), navigate: () => {} }))
+vi.mock('./lib', async (original) => ({ ...(await original<typeof import('./lib')>()), navigate: (to: string) => void went.push(to) }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const PAGES = Array.from({ length: 16 }, (_, i) => ({
@@ -24,12 +24,18 @@ const PAGES = Array.from({ length: 16 }, (_, i) => ({
 }))
 let done = () => {}
 afterEach(() => done())
+/** Draws the finder that is open again, over the pages as they are now. */
+let now = async (_pages: Findable[]) => {}
+/** Where the finder went, and whether it closed. */
+const went: string[] = []
 /** Opens the finder over these pages. */
-async function open(pages: Findable[], onClose = () => {}) {
+async function open(pages: Findable[], onClose: () => void = () => void went.push('closed')) {
   const { Finder } = await import('./finder')
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  await act(async () => root.render(createElement(Finder, { pages, onClose })))
+  now = (pages) => act(async () => root.render(createElement(Finder, { pages, onClose })))
+  went.length = 0
+  await now(pages)
   done = () => {
     act(() => root.unmount())
     host.remove()
@@ -72,6 +78,49 @@ test('the arrows move the choice one result at a time, though the list scrolls u
   // The pointer moved: it chooses what it is over
   await over(9, 200, 170)
   expect(chosen()).toBe(9)
+})
+
+test('the results keep their places while an agent speaks and as a page comes or goes, and Enter opens the one that was chosen', async () => {
+  const host = await open(PAGES.slice(0, 4))
+  const field = host.querySelector('.finder-input') as HTMLInputElement
+  const press = (key: string) => act(async () => void field.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })))
+  const titles = () => [...host.querySelectorAll('.finder-result-title')].map((t) => t.textContent)
+  const chosen = () => host.querySelector('[aria-selected="true"] .finder-result-title')?.textContent
+  await press('ArrowDown')
+  await press('ArrowDown')
+  expect(chosen()).toBe('Page 2')
+  // The last one's agent says a line, and a page is made
+  const spoke = [PAGES[0]!, PAGES[1]!, PAGES[2]!, { ...PAGES[3]!, updatedAt: 2000 }, { ...PAGES[4]!, title: 'A new one', updatedAt: 3000 }]
+  await now(spoke)
+  expect([titles(), chosen()]).toEqual([['Page 0', 'Page 1', 'Page 2', 'Page 3', 'A new one'], 'Page 2'])
+  // One before it is deleted: the choice stays on its page
+  await now(spoke.slice(1))
+  expect(chosen()).toBe('Page 2')
+  await press('Enter')
+  expect(went).toEqual(['closed', '/p/page-2'])
+  // Typed anew, the newest are first again
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'page')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  expect([titles(), chosen()]).toEqual([['A new one', 'Page 3', 'Page 1', 'Page 2'], 'A new one'])
+})
+
+test('a result pressed with Ctrl, ⌘ or the middle button opens in a tab of its own, as a card does, and the finder stays with the keys in its field', async () => {
+  const host = await open(PAGES.slice(0, 2))
+  const apart = vi.spyOn(window, 'open').mockImplementation(() => null)
+  const result = host.querySelectorAll('.finder-result')[1] as HTMLElement
+  result.focus()
+  await act(async () => void result.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, ctrlKey: true })))
+  await act(async () => void result.dispatchEvent(new MouseEvent('auxclick', { bubbles: true, cancelable: true, button: 1 })))
+  expect([apart.mock.calls.map((c) => c[0]), went, document.activeElement === host.querySelector('.finder-input')]).toEqual([
+    ['/p/page-1', '/p/page-1'],
+    [],
+    true,
+  ])
+  apart.mockRestore()
+  await act(async () => result.click())
+  expect(went).toEqual(['closed', '/p/page-1'])
 })
 
 test('the keys of an input method are its own: the Enter that takes a word opens nothing, the arrows leave the choice, and Escape leaves the finder open', async () => {

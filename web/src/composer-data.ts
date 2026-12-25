@@ -123,24 +123,19 @@ export function appRows(machines: readonly MachineRow[], machine: MachineRow | n
   return rows
 }
 
-/** Apps named together as a sentence has them: "Codex", "Claude Code and Codex", "Pi, Claude Code and Codex". */
-const together = (names: readonly string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? ''))
-
-/**
- * What is said where no agent app can be started on any machine, and the chosen machine has apps
- * that are only switched off for It: that they are. Nothing where it has none.
- */
-export function appsOffSaid(machine: MachineRow | null): string | null {
-  const off = machine ? appChoices(machine).filter((a) => a.word === 'Found, not connected' && a.harness !== 'openclaw') : []
-  if (!machine || !off.length) return null
-  return `${together(off.map((a) => a.name))} ${off.length > 1 ? 'are' : 'is'} off for It on ${machine.name}. Turn ${off.length > 1 ? 'one' : 'it'} on under Machines.`
-}
-
 /** What the composer says where the app chosen last on a machine cannot be started there now, and another is started instead. */
 export function startsInstead(kept: AppChoice, app: AppChoice, machine: string): string {
   const why = kept.word === 'Found, not connected' ? 'is off for It' : kept.word === 'Turned off' ? 'has It’s add-on turned off' : 'cannot be started'
   return `${appChoiceName(kept.harness, kept.via)} ${why} on ${machine}, so ${appChoiceName(app.harness, app.via)} starts instead.`
 }
+
+/** The same of a model chosen last for an app that its machine offers no more, by its own name, since what it was called there has gone with it. */
+export const defaultInstead = (model: string, harness: string, machine: string): string =>
+  `${model} is not offered on ${machine} any more, so ${defaultName(harness)} is used instead.`
+
+/** And of a screen chosen for a start that cannot show a page now: its name, where it is still one of the person's, and why. */
+export const shownHereInstead = (screen: ScreenChoice | undefined): string =>
+  `${screen ? `${screen.name} is ${screen.state === 'locked' ? 'locked to another page' : 'not paired now'}` : 'The screen you chose is not one of yours any more'}, so this is shown on this screen instead.`
 
 // ---------- the models ----------
 
@@ -256,6 +251,9 @@ export function machineChoices(machines: readonly MachineRow[], harness: string 
     }
   })
 }
+
+/** Whether any of the machines has an agent app that can be started, whichever is chosen. */
+export const anyStarts = (machines: readonly MachineRow[]): boolean => machines.some((m) => appChoices(m).some((a) => a.startable))
 
 /**
  * Why a start cannot be made on the chosen machine, said in the menu that Start opens to put it

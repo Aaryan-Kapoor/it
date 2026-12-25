@@ -29,17 +29,17 @@ import {
   START,
   TAKES,
 } from '@it/protocol'
-import { type ConvexReactClient, useConvex, useMutation } from 'convex/react'
+import { useConvex, useMutation } from 'convex/react'
 import { type CSSProperties, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
+import { Aloud } from './aloud'
 import { actedIn, attendance, frameSays } from './attended'
-import { askTwice } from './backend'
+import { askTwice, unlessAnswered } from './backend'
 import { stillTyping } from './keys'
 import { ago, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow, whenLetGo } from './lib'
 import { didNotLoad, faultOf, NotShown, Opening, openAsked, READY_MS, SLOW_MS, useTriedAgain } from './mount'
 import { say } from './notifications'
 import { thisSession } from './outbox'
-import { ON_ITS_WAY_MS } from './workspace-words'
 
 export type Call = AttentionCall
 
@@ -643,31 +643,13 @@ export function CallFrame({
   )
 }
 
-/**
- * Tells `waits` that what is asked of It now waits for it: at once where It cannot be reached, and
- * where it has not answered within a few seconds whatever the connection says of itself, since one
- * can say that it is there and carry nothing. Gives back what is called once It has answered,
- * which says that it waits no more.
- */
-function unlessAnswered(convex: ConvexReactClient, waits: (waiting: boolean) => void): () => void {
-  let said = false
-  const say = () => {
-    said = true
-    waits(true)
-  }
-  const late = setTimeout(say, ON_ITS_WAY_MS)
-  if (!convex.connectionState().isWebSocketConnected) say()
-  return () => {
-    clearTimeout(late)
-    if (said) waits(false)
-  }
-}
-
 /** Says over the screen that the person's answer to a call was not taken. */
 export const sayOver = (): void => say(CALL_OVER, 'error')
 
 /** What a screen that is not the person's own browser is told of a call it shows and cannot answer. */
 export const ANSWERED_ELSEWHERE = 'This screen shows the question. A browser paired as yours answers it.'
+/** And what the person's own browser is told while it is locked to a page: the lock keeps it from the workspace, where the call is answered. */
+export const ANSWERED_UNLOCKED = 'This display is locked to this page. Unlock it to answer, or answer in another browser of yours.'
 
 /** What Put away does, as the pointer and a screen reader are told: unlike Later, it ends the call, and its agent hears of it. */
 export const PUT_AWAY_SAYS = 'Close it unanswered. Its agent is told you put it away'
@@ -681,16 +663,17 @@ export const PUT_AWAY_WAITS = 'Can’t reach It. Put away when It is back'
  * here, and whether that waits for It, as one pressed while It cannot be reached does, for as long
  * as the tab is open. A call answered, put away or taken back elsewhere meanwhile, or replaced by
  * another, is gone already, and nothing is said of it: one in its place is left as it is. Refused
- * for any other reason it is open again, and `onRefused` is told why, to say it where it is shown.
+ * for any other reason it is open again, and `onRefused` is told which call it was, since another may
+ * be in view by then, and why, to say it where it is shown.
  */
 export function usePutAway(
   call: Call,
-  onRefused: (why: string) => void,
+  onRefused: (id: string, why: string) => void,
 ): { offered: boolean; away: boolean; waiting: boolean; putAway: () => Promise<boolean> } {
   const convex = useConvex()
   const offered = useBackendTakes(TAKES.putAway)
-  const [away, setAway] = useState<string | null>(null)
-  const [waiting, setWaiting] = useState(false)
+  /** The calls put away here, each with whether that waits for It. */
+  const [gone, setGone] = useState<Readonly<Record<string, boolean>>>({})
   const live = useRef(true)
   const refused = useRef(onRefused)
   refused.current = onRefused
@@ -702,29 +685,25 @@ export function usePutAway(
   }, [])
   /** Puts it away, and says once It has whether it is gone: put away here, or gone already. */
   const putAway = useCallback(async (): Promise<boolean> => {
-    if (away === call.id) return false
-    setAway(call.id)
+    if (call.id in gone) return false
+    const tell = (waits: boolean) => live.current && setGone((was) => ({ ...was, [call.id]: waits }))
+    tell(false)
     endedHere.set(call.id, false)
-    const done = unlessAnswered(convex, (waits) => live.current && setWaiting(waits))
-    try {
-      await convex.mutation(api.attention.putAway, { call: call.id, expectedSession: thisSession() })
+    const done = unlessAnswered(convex, tell)
+    const why = await convex.mutation(api.attention.putAway, { call: call.id, expectedSession: thisSession() }).then(() => null, refusal)
+    done()
+    // Gone already is what was asked: anything else leaves it open, and in view
+    if (!why || (why as { closed?: boolean }).closed) {
       endedHere.set(call.id, true)
       return true
-    } catch (err) {
-      const closed = (refusal(err) as { closed?: boolean }).closed === true
-      if (closed) endedHere.set(call.id, true)
-      else endedHere.delete(call.id)
-      // Gone already, which is what was asked: anything else leaves it open, and in view
-      if (closed) return true
-      if (live.current) setAway((was) => (was === call.id ? null : was))
-      note('a call could not be put away', refusal(err).code)
-      refused.current(refusal(err).message)
-      return false
-    } finally {
-      done()
     }
-  }, [convex, call.id, away])
-  return { offered, away: away === call.id, waiting: away === call.id && waiting, putAway }
+    endedHere.delete(call.id)
+    if (live.current) setGone(({ [call.id]: _, ...was }) => was)
+    note('a call could not be put away', why.code)
+    refused.current(call.id, why.message)
+    return false
+  }, [convex, call.id, gone])
+  return { offered, away: call.id in gone, waiting: gone[call.id] === true, putAway }
 }
 
 /** The cross that puts a call away, as the one that puts away a sentence that was kept does, said in full to the pointer and a screen reader. */
@@ -751,18 +730,44 @@ function PutAwayButton({ onPress, still }: { onPress: () => unknown; still: bool
  * A call as it is shown where its page or its workspace is open: a thin head of the site's own,
  * with the call's sentence and since when, and under it the small page in its frame, as its
  * agent wrote it, or nothing where the call is its sentence alone. `shows` is false where this
- * browser is not shown the small page, as a screen is not shown a workspace's own call.
+ * browser is not shown the small page, as a screen is not shown a workspace's own call: the
+ * sentence is there with `elsewhere`, which says where the call is answered.
  */
-export function CallCard({ call, shows = true, most, className }: { call: Call; shows?: boolean; most?: number; className?: string }) {
+export function CallCard({
+  call,
+  shows = true,
+  elsewhere = ANSWERED_ELSEWHERE,
+  most,
+  className,
+  barSays = false,
+}: {
+  call: Call
+  shows?: boolean
+  elsewhere?: string
+  most?: number
+  className?: string
+  /** Whether it is under the bar of its page, which says aloud that the answer went as it does of anything done there: the card does not say it as well. */
+  barSays?: boolean
+}) {
   const now = useNow(30_000)
   const [answered, setAnswered] = useState(false)
   // Put away from here: it goes once It says the call is over, and says so until then
-  const away = usePutAway(call, (why) => say(why, 'error'))
+  const away = usePutAway(call, (_, why) => say(why, 'error'))
   /** What became of the person's answer to it, given here or in another view of it in this tab. */
   const mine = useGiven(call.id)
   /** How tall its small page last said it is, which changes the card's size as it is drawn. */
   const [tall, setTall] = useState(0)
   const box = useRef<HTMLElement>(null)
+  // As the card goes, with the keyboard in it or in its small page, the keyboard goes to what the card was drawn in, and not to nothing
+  useLayoutEffect(() => {
+    const el = box.current
+    return () => {
+      const holder = el?.contains(document.activeElement) ? el.parentElement?.closest<HTMLElement>('section, main') : null
+      if (!holder) return
+      holder.tabIndex = -1
+      holder.focus({ preventScroll: true })
+    }
+  }, [])
   // Another call in this one's place is a new one, not yet answered
   // biome-ignore lint/correctness/useExhaustiveDependencies: the call's id is what it is reset for
   useEffect(() => setAnswered(false), [call.id])
@@ -775,6 +780,7 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
   return (
     <section
       ref={box}
+      tabIndex={-1}
       className={`call${className ? ` ${className}` : ''}`}
       aria-label="Needs you"
       data-answered={taken || undefined}
@@ -799,7 +805,18 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
                   : ago(call.at, now)}
         </span>
         {/* Where this browser may answer it, and until it is answered or put away */}
-        {shows && away.offered && !taken && !onItsWay(mine) && !away.away && <PutAwayButton onPress={away.putAway} still={!fresh} />}
+        {shows && away.offered && !taken && !onItsWay(mine) && !away.away && (
+          <PutAwayButton
+            onPress={() => {
+              // The cross goes from under the keyboard as it is pressed, which stays on the card
+              box.current?.focus({ preventScroll: true })
+              void away.putAway()
+            }}
+            still={!fresh}
+          />
+        )}
+        {/* What became of it is said aloud in the words the window of calls says it in */}
+        <Aloud>{away.away ? (away.waiting ? PUT_AWAY_WAITS : 'Put away') : taken ? (barSays ? '' : 'Sent') : waiting ? CALL_WAITS : ''}</Aloud>
       </div>
       {mine?.is === 'refused' && !taken && !away.away && (
         <p className="call-refused" role="alert">
@@ -811,13 +828,9 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
           )}
         </p>
       )}
-      {call.framed &&
-        (shows ? (
-          <CallFrame call={call} title={call.sentence} most={most} onAnswered={() => setAnswered(true)} onHeight={setTall} />
-        ) : (
-          // Said to a screen, which may itself be a phone: where it is answered, and not that it is answered on a phone
-          <p className="call-elsewhere">{ANSWERED_ELSEWHERE}</p>
-        ))}
+      {call.framed && shows && <CallFrame call={call} title={call.sentence} most={most} onAnswered={() => setAnswered(true)} onHeight={setTall} />}
+      {/* Said to a screen, which may itself be a phone: where it is answered, and not that it is answered on a phone */}
+      {!shows && <p className="call-elsewhere">{elsewhere}</p>}
     </section>
   )
 }
@@ -863,16 +876,10 @@ export function useSeen(call: Call | null | undefined, owner: boolean): { kept: 
   return { kept, putAway: () => setKept(null) }
 }
 
-/**
- * What a call is for, said aloud after the words that say the agent needs the person, where those do
- * not say it: the card that shows its sentence is put in place with it, which is often not said.
- */
-export const ForWhat = ({ call }: { call: Call | null }) => (call ? <span className="sr-only">{`. ${call.sentence}`}</span> : null)
-
-/** A call that was its sentence alone, which ended when the person opened this view: its sentence, in sight until it is put away. `said` is where the view has said it aloud already, as the call came. */
-export function SeenCall({ call, onPutAway, className, said = false }: { call: Call; onPutAway: () => void; className?: string; said?: boolean }) {
+/** A call that was its sentence alone, which ended when the person opened this view: its sentence, in sight until it is put away. It was said aloud as the call came, and is not said again as it is kept. */
+export function SeenCall({ call, onPutAway, className }: { call: Call; onPutAway: () => void; className?: string }) {
   return (
-    <p className={`call-seen${className ? ` ${className}` : ''}`} role={said ? undefined : 'status'}>
+    <p className={`call-seen${className ? ` ${className}` : ''}`}>
       <i className="call-dot" aria-hidden="true" />
       <span>{call.sentence}</span>
       <button type="button" className="call-away" aria-label="Put this away" title="Put this away" onClick={onPutAway}>

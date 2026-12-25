@@ -3,20 +3,51 @@
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, type MessageFate, NOUN, QUOTA, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
 import { type ConvexReactClient, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { Aloud, ChangedAloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark } from './appmark'
-import { draftOf, dropDrafts, tooLongSaid, useDraft } from './attach'
+import { draftOf, dropDrafts, NotSent, pastedFiles, type SentFrom, together, tooLongSaid, useDraft, useDropped } from './attach'
 import { askNow, askTillAnswered } from './backend'
-import { IconBack, IconFullscreen, IconLeaveFullscreen, IconLink, IconLock, IconPin, IconSay, IconSend, IconSettings, IconStop, IconX, Mark } from './brand'
-import { type Call, CallCard, SeenCall, useSeen } from './call'
+import {
+  IconBack,
+  IconFullscreen,
+  IconLeaveFullscreen,
+  IconLink,
+  IconLock,
+  IconPin,
+  IconSay,
+  IconSend,
+  IconSettings,
+  IconStop,
+  IconX,
+  Mark,
+  PagesHeading,
+} from './brand'
+import { ANSWERED_ELSEWHERE, ANSWERED_UNLOCKED, type Call, CallCard, SeenCall, useSeen } from './call'
 import { OthersNeed } from './calls'
 import { type Asked, useAsk } from './dialog'
 import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { Go } from './go'
-import { Card as GridCard } from './grid'
-import { found, type PageCardRow, pageCards, SORTS, type Sort, sorted, stepFrom, type WorkspaceCardRow } from './grid-data'
+import { Card as GridCard, usePlaces, useSettled } from './grid'
+import { found, type PageCardRow, pageCards, SORTS, type Sort, stepFrom, type WorkspaceCardRow } from './grid-data'
 import { composing, openInSight } from './keys'
-import { agentName, ago, api, dayOf, heardBy, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, useBackendTakes, useNow, useTitle } from './lib'
+import {
+  agentName,
+  ago,
+  api,
+  dayOf,
+  headed,
+  heardBy,
+  type Id,
+  NOT_YET_REVOKED,
+  navigate,
+  refusal,
+  serverNow,
+  stopMade,
+  useBackendTakes,
+  useNow,
+  useTitle,
+} from './lib'
 import type { Listening } from './listening'
 import { escapeInBar, ownerOf } from './media'
 import { useAway } from './menu'
@@ -44,11 +75,12 @@ import { usePhone } from './pop'
 import { progressFor } from './progress'
 import { CODEX_TRUST, NOTHING_IN_T3, type PageConnection, reportedConnection } from './readiness'
 import { MediaAllowed, MediaBar } from './recording'
+import { UpdatedOverPage } from './service'
 import { useSession } from './session'
 import { StillPicture } from './stills'
 import { Starters, useTour, Welcome } from './welcome'
 import { NOTHING_TO_STOP, pinnedSaid, useConnected } from './workspace-data'
-import { type MenuProps, MoreButton, useNewest } from './workspace-seat'
+import { I, type MenuProps, MoreButton, useNewest } from './workspace-seat'
 import { allowedFor, type Delivery, deliveryOf, deliverySaid, heldDelivery, type Said, SENDING_SAID_MS } from './workspace-words'
 
 export interface Card {
@@ -120,7 +152,7 @@ export function Grid({
   const [menu, setMenu] = useState<string | null>(null)
   const organize = useMutation(api.artifacts.organize)
   const convex = useConvex()
-  const [ask, asking] = useAsk()
+  const [askDelete, asking] = useAskDelete(convex, pages)
   const grid = useRef<HTMLUListElement>(null)
   // The arrows move among the cards as they lie on the screen, as on the owner's grid, and from
   // nowhere in particular they go to the first card: a remote with arrows and Enter reaches a page
@@ -158,15 +190,10 @@ export function Grid({
   // A card names the machine its page came from only where the pages come from more than one: the same name on every card says nothing
   const machines = useMemo(() => new Set(cards.map((c) => c.machine).filter(Boolean)).size, [cards])
   const filter = by !== null && agents.includes(by) ? by : null
-  const shown = useMemo(
-    () =>
-      sorted(
-        cards.filter((c) => found(c, query) && (filter === null || c.agent === filter)),
-        sort,
-        false,
-      ),
-    [cards, query, sort, filter],
-  )
+  const wanted = useMemo(() => cards.filter((c) => found(c, query) && (filter === null || c.agent === filter)), [cards, query, filter])
+  const drawnFor = `${filter}\n${query.trim().toLowerCase()}\n${sort}`
+  const shown = useSettled(wanted, cards, drawnFor, sort, false)
+  usePlaces(grid, shown, drawnFor)
   // A press anywhere but on the card closes its actions, and so does Escape, which gives the
   // focus back to the button that opened them
   useAway(
@@ -200,6 +227,8 @@ export function Grid({
   }
   return (
     <main className="grid-view">
+      <PagesHeading />
+      <NoneAloud none={shown.length === 0} query={query} filtered={filter !== null} />
       {owner && <DeletionStatus />}
       <div className="grid-toolbar">
         {/* biome-ignore lint/a11y/useSemanticElements: a row of toggles, which a fieldset would draw a box around */}
@@ -253,7 +282,7 @@ export function Grid({
                             type="button"
                             className="card-action"
                             title="Copy link"
-                            aria-label="Copy link"
+                            aria-label={`Copy link to ${c.title}`}
                             onClick={(e) => {
                               close(e.currentTarget)
                               void copyLink(`/p/${p.slug}`)
@@ -264,9 +293,9 @@ export function Grid({
                           <button
                             type="button"
                             className="card-action"
-                            aria-pressed={p.pinned}
+                            data-on={p.pinned || undefined}
                             title={p.pinned ? 'Unpin' : 'Pin'}
-                            aria-label={p.pinned ? 'Unpin' : 'Pin'}
+                            aria-label={`${p.pinned ? 'Unpin' : 'Pin'} ${c.title}`}
                             onClick={(e) => act(e.currentTarget, organize({ artifactId: p.id as Id<'artifacts'>, pinned: !p.pinned }))}
                           >
                             <IconPin />
@@ -275,10 +304,10 @@ export function Grid({
                             type="button"
                             className="card-action card-action--danger"
                             title="Delete"
-                            aria-label="Delete"
+                            aria-label={`Delete ${c.title}`}
                             onClick={async (e) => {
                               const from = e.currentTarget
-                              await ask(deleteAsked(convex, p))
+                              await askDelete(p)
                               close(from)
                             }}
                           >
@@ -303,6 +332,14 @@ export function Grid({
  * that filter alone and may well be another page's, so it says that much and no more, and
  * `onAll` looks for them in every page. `children` is what a grid offers for words that no page has.
  */
+const noneSaid = (query: string, filtered: boolean): string => {
+  const typed = query.trim()
+  return !typed ? 'Nothing in this filter' : filtered ? `Nothing in this filter matches “${typed}”` : `No ${NOUN.many} match “${typed}”`
+}
+/** The same said aloud, beside the grid, where it is there before there is nothing to show. */
+export const NoneAloud = ({ none, query, filtered }: { none: boolean; query: string; filtered: boolean }) => (
+  <Aloud>{none ? noneSaid(query, filtered) : ''}</Aloud>
+)
 export function NoneFound({
   query,
   filtered,
@@ -319,9 +356,7 @@ export function NoneFound({
   const typed = query.trim()
   return (
     <li className="grid-empty">
-      <p className="grid-empty-line">
-        {!typed ? 'Nothing in this filter' : filtered ? `Nothing in this filter matches “${typed}”` : `No ${NOUN.many} match “${typed}”`}
-      </p>
+      <p className="grid-empty-line">{noneSaid(query, filtered)}</p>
       {typed && (
         <span className="grid-empty-acts">
           <button type="button" className="grid-empty-reset" onClick={onClear}>
@@ -432,6 +467,7 @@ function Empty({ owner, notice, children }: { owner: boolean; notice?: ReactNode
     )
   return notice ? (
     <main className="grid-view">
+      <PagesHeading />
       {notice}
       <p className="grid-empty">No pages to show. Ask your agent to make a page.</p>
       {children}
@@ -454,9 +490,13 @@ interface Shown {
   id: string
   title: string
   user: string
+  /** The tour's own mark, where it is a page of the tour. */
+  tour?: string | null
   /** The name of the workspace that showed it, where one did: the person has seen no other. */
   workspace?: string
 }
+/** That a page was deleted, by its name. */
+export const deletedSaid = (title: string): string => `“${title}” was deleted.`
 /** What a page's box to its agent keeps what is typed in it under, in this tab. */
 const talkDraft = (user: string, page: string): string => `page ${user} ${page}`
 /** Lets go of what was typed to the agents of pages that are there no more. The page on the screen is `sayDeleted`'s, which offers its words to be copied. */
@@ -469,7 +509,9 @@ export function dropGoneDrafts(user: string, pages: readonly { id: string }[]): 
  * A page that was on this screen was deleted while it was: said in a word as the screen goes
  * back to the pages, with what the person had typed in it and to its agent, to copy, where they
  * had typed anything. What they had sent its agent and It has not taken is among that, since it
- * is sent to nobody now.
+ * is sent to nobody now. Not of a page of the tour, which goes because the person is done with it:
+ * that it was deleted would be the first thing It says to someone who has just met it. Only words of
+ * theirs in it are worth a notice then.
  */
 export function sayDeleted(slug: string): void {
   const was = wasShown.get(slug)
@@ -480,8 +522,8 @@ export function sayDeleted(slug: string): void {
   const typed = [typedIn(was.user, was.id), ...unsent.map((m) => m.text), draftOf(key).text.trim()].filter(Boolean).join('\n\n')
   for (const m of unsent) dismissMessage(was.user, was.id, m.id)
   dropDrafts((k) => k === key)
-  if (takenAway.has(was.id)) return
-  sayWithWords(`${was.workspace ? `The page of “${was.workspace}”` : `“${was.title}”`} was deleted.`, typed)
+  if (takenAway.has(was.id) || (was.tour && !typed)) return
+  sayWithWords(was.workspace ? `The page of ${deletedSaid(was.workspace)}` : deletedSaid(was.title), typed)
 }
 /** Another page was brought up here over one that the person had typed in, whose fields are empty when they come back to it: what they typed is there to copy. */
 export function sayBroughtOver(slug: string): void {
@@ -496,7 +538,7 @@ const takenAway = new Set<string>()
  * What is asked before a page is deleted, from its card and from the page itself, and deleting it.
  * `leaving` is called as It is asked to, while the page is still where it was.
  */
-export const deleteAsked = (convex: ConvexReactClient, page: { id: string; title: string }, leaving?: () => void): Asked => ({
+const deleteAsked = (convex: ConvexReactClient, page: { id: string; title: string }, leaving?: () => void): Asked => ({
   title: `Delete “${page.title}”?`,
   said: 'It will leave every display.',
   act: 'Delete',
@@ -518,11 +560,33 @@ export const deleteAsked = (convex: ConvexReactClient, page: { id: string; title
           },
         },
       ).catch((err) => {
+        // Deleted elsewhere already, which is what was asked
+        if (refusal(err).code === 'not_found') return
         takenAway.delete(page.id)
         throw err
       }),
   },
 })
+/** Asks before a page is deleted from its card. The question goes with the card where the page is deleted elsewhere meanwhile, since what it asks has been done. */
+export function useAskDelete(
+  convex: ConvexReactClient,
+  pages: readonly { id: string }[] | undefined,
+): [(page: { id: string; title: string }, leaving?: () => void) => Promise<boolean>, ReactNode] {
+  const [ask, asking, letGo] = useAsk()
+  const [about, setAbout] = useState<string | null>(null)
+  const gone = about !== null && pages !== undefined && !pages.some((p) => p.id === about)
+  useEffect(() => {
+    if (gone) letGo()
+  }, [gone, letGo])
+  const askDelete = useCallback(
+    (page: { id: string; title: string }, leaving?: () => void) => {
+      setAbout(page.id)
+      return ask(deleteAsked(convex, page, leaving)).finally(() => setAbout((was) => (was === page.id ? null : was)))
+    },
+    [ask, convex],
+  )
+  return [askDelete, asking]
+}
 
 /** The display a page is shown on, as far as locking it goes: which it is, its sign-out number, and the page it is locked to. */
 export interface LockableDisplay {
@@ -664,7 +728,7 @@ export function PageView({
   const title = (display?.lockedTo?.slug === slug ? display.lockedTo.title : name) ?? page?.title
   const now = useNow()
   useEffect(() => {
-    if (page) wasShown.set(slug, { id: page.id, title: page.title, user })
+    if (page) wasShown.set(slug, { id: page.id, title: page.title, user, tour: page.tour })
   }, [page, slug, user])
   const pageId = page?.id
   useEffect(() => {
@@ -683,6 +747,9 @@ export function PageView({
   const [talking, setTalking] = useState(false)
   // A line of the agent's tucked into the bubble, waiting to be read: said in the bubble's name and drawn as a dot on it
   const [talkWaiting, setTalkWaiting] = useState(false)
+  // Whether the box to its agent holds something that was not sent, which the bubble says as the pill and the closed seat do
+  const [typedTo] = useDraft(talkDraft(user, page?.id ?? ''))
+  const talkKept = typedTo.text.trim() !== '' || typedTo.failed !== null
   const talkButton = useRef<HTMLButtonElement>(null)
   // Who hears that the person has just typed in the page: the agent's line, which then goes back into the bubble
   const typers = useRef(new Set<() => void>())
@@ -698,6 +765,12 @@ export function PageView({
   const seen = useSeen(call, owner)
   /** The call that is under the bar: the one that is open, or the sentence of one that ended as the person came for it. */
   const called = call ?? seen.kept
+  // A display locked to this page keeps to it: there is no way back from it while it is locked
+  const lockedHere = display?.lockedTo?.slug === slug
+  // The call its agent made for the workspace that shows this page. A screen and a display locked to
+  // the page open it as itself, with no seat over it: the call is said here then, as the card says
+  // it, and answered in the workspace. Elsewhere the bar leads to the workspace (OthersNeed)
+  const over = !owner || lockedHere ? ((page as { workspaceCall?: Call | null } | null | undefined)?.workspaceCall ?? null) : null
   // Whether something done here is with the page's agent, or on its way to it, and not yet
   // answered: shown as a line that moves under the bar, which is seen where the few words
   // beside the title are not
@@ -720,8 +793,6 @@ export function PageView({
   const progressSaid = progress ? JSON.stringify(progress) : null
   // The browser's tab is named as the bar is, by the name the grid has until It has said what the page is
   useTitle(title)
-  // A display locked to this page keeps to it: there is no way back from it while it is locked
-  const lockedHere = display?.lockedTo?.slug === slug
   // A workspace's agent is typed to and stopped from the owner's own browsers alone: above a page
   // of a workspace's conversation a screen is offered neither the box nor Stop, which It would
   // refuse it, and the bubble only gives it the agent's lines to read
@@ -819,7 +890,7 @@ export function PageView({
         <div className="page-nav-mid">
           <div className="page-nav-titlewrap">
             {/* A long name is cut short in the bar, and is whole here */}
-            <h1 className="page-title page-nav-title" title={title}>
+            <h1 ref={headed} className="page-title page-nav-title" title={title}>
               {title}
             </h1>
             <BarMeta parts={[agentName(page.agent), page.machine, ago(page.updatedAt, now)]} />
@@ -877,8 +948,9 @@ export function PageView({
         </div>
         {/* The microphone and the camera, all of it in It's own bar, where nothing on the page can cover it */}
         <MediaBar page={page.id} />
+        <UpdatedOverPage />
         {/* The other pages that need the person, and the way to the first of them. A display locked to this page leads nowhere else.
-            The call of the workspace this page is shown by is not this page's, which shows it nowhere: it is counted, and leads to the workspace */}
+            The call of the workspace this page is shown by is not this page's, which does not show it to them: it is counted, and leads to the workspace */}
         {owner && !lockedHere && <OthersNeed mine={(c) => c.page?.slug === slug && (c.workspace === null || c.id === call?.id)} />}
         <div className="page-nav-actions">
           <MediaAllowed user={user} page={page.id} title={page.title} />
@@ -888,13 +960,15 @@ export function PageView({
               type="button"
               className="nav-action talk-btn"
               data-waiting={talkWaiting || undefined}
+              data-draft={talkKept && !talking ? '' : undefined}
               aria-expanded={talking}
               aria-controls={talking ? 'page-talk' : undefined}
               title={mayTalk ? `${talkSaid} (/)` : talkSaid}
-              aria-label={`${talkSaid}${talkWaiting ? ', a new line waits' : ''}`}
+              aria-label={`${talkSaid}${talkWaiting ? ', a new line waits' : ''}${talkKept && !talking ? ', a draft is kept' : ''}`}
               onClick={() => setTalking(!talking)}
             >
               <IconSay />
+              {talkKept && !talking && <small className="talk-draft">{I.pencil(8)}</small>}
             </button>
           )}
           {!inMore && display && takesLock && page.version !== null && <Lock display={display} page={{ id: page.id }} here={lockedHere} />}
@@ -917,7 +991,7 @@ export function PageView({
             onAway={() => talkButton.current?.focus()}
             onWaiting={setTalkWaiting}
             hearTyping={hearTyping}
-            calling={called !== null}
+            calling={called !== null || over !== null}
             mayType={!workspaceOnly}
             // Closed from the box, with Escape: the keyboard goes back to the button that opened it
             onClose={() => {
@@ -929,11 +1003,11 @@ export function PageView({
       </header>
       {asking}
       {/* The call its agent has open for the page, under the bar: its sentence, and its small page in a frame of its own, as its agent wrote it */}
-      {call ? <CallCard call={call} most={320} className="page-call" /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} said />}
+      {over && <CallCard call={over} shows={false} elsewhere={owner ? ANSWERED_UNLOCKED : ANSWERED_ELSEWHERE} className="page-call" />}
+      {call ? <CallCard call={call} most={320} className="page-call" barSays /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} />}
       {/* It is said aloud as it comes, as a workspace's seat says it, from a region that is there before it */}
-      <span className="sr-only" role="status">
-        {called ? `Needs you. ${called.sentence}` : ''}
-      </span>
+      <Aloud>{over || called ? needsYouSaid({ sentence: [over?.sentence, called?.sentence].filter(Boolean).join(' ') }) : ''}</Aloud>
+      <ChangedAloud of={page.id} version={page.version} title={page.title} />
       {page.version === null ? (
         <div className="page-frame-unavailable">This {NOUN.one} has nothing published yet.</div>
       ) : (
@@ -1158,9 +1232,10 @@ export const workingSaid = (agent: string | null): string => `${agent ?? 'Your a
  */
 export const MAY_WAIT_MS = 30_000
 export const workingOrWaiting = (agent: string | null): string => `${workingSaid(agent)}, or waiting for you in its own window`
-function WorkingNow({ agent, mayWait = false }: { agent: string | null; mayWait?: boolean }) {
+function WorkingNow({ agent, seated, mayWait = false }: { agent: string | null; seated: boolean; mayWait?: boolean }) {
   return (
-    <span className="working">
+    // In a workspace that it works is said aloud with what it is doing (workspace.tsx), and is not said by the bar as well
+    <span className="working" aria-hidden={(seated && !mayWait) || undefined}>
       <span className="working-dot" />
       <span className="working-long">{mayWait ? workingOrWaiting(agent) : workingSaid(agent)}</span>
       <span className="working-short">Working</span>
@@ -1229,6 +1304,9 @@ function Thread({ typed, children }: { typed: Said[]; children: ReactNode }) {
   )
 }
 
+/** Said where a file is dropped or pasted on the box above a page. */
+const NO_FILES = 'A file cannot go with what you type here. Start something new on Pages to send one with it.'
+
 function Talk({
   user,
   artifactId,
@@ -1283,6 +1361,8 @@ function Talk({
   const text = draft.text
   const setText = useCallback((typed: string) => change((d) => ({ ...d, text: typed })), [change])
   const [error, setError] = useState('')
+  // No file goes with what is typed here: said, where the browser would open one that is dropped in a tab of its own
+  useDropped(open && mayType, () => setError(NO_FILES))
   const box = useRef<HTMLTextAreaElement>(null)
   const peek = useRef<HTMLElement>(null)
   const edits = useRef(0)
@@ -1332,6 +1412,12 @@ function Talk({
           : undefined
       return { id: m.id, who: 'person' as const, text: m.text, at: x?.at ?? m.at, ...(delivery ? { delivery } : {}) }
     })
+  // One that went by itself after the tab was loaded again, or from another tab, is known by the id it
+  // was sent under. What It made of it is noted with it, as of any other, once It says so
+  useEffect(() => {
+    const made = (m: SentFrom) => (m.actionId ? undefined : recent?.find((a) => (a as { typedAs?: string }).typedAs === m.id)?.id)
+    if (draft.sent?.some(made)) change((d) => ({ ...d, sent: d.sent?.map((m) => ({ ...m, actionId: m.actionId ?? made(m) })) }))
+  }, [recent, draft.sent, change])
   const lineAt = line?.at ?? null
   // Whether a call is open now, as a new line comes: it is read there and not passed in, since a new line is what this answers to
   const callingNow = useRef(calling)
@@ -1422,12 +1508,8 @@ function Talk({
   }, [text, open])
   const name = agent ?? 'Your agent'
   const typeTo = `Type to ${agent ?? 'your agent'}`
-  // Each new line is said aloud once, as it comes, from a region that is there before it, to whoever cannot see it
-  const heard = (
-    <span className="sr-only" role="status">
-      {line ? `${name}: ${line.text}` : ''}
-    </span>
-  )
+  // Each new line is said aloud once, as it comes and as a workspace says it, from a region that is there before it, to whoever cannot see it
+  const heard = <Aloud>{line ? wordsSaid(name, line.text) : ''}</Aloud>
   // The region stays where it is as what is beside it comes and goes, so that it is not made afresh with the line already in it
   if (!open && !line)
     return (
@@ -1436,22 +1518,27 @@ function Talk({
         {null}
       </>
     )
-  const tooLong = text.length > LIMITS.messageText
+  const length = text.trim().length
+  const tooLong = length > LIMITS.messageText
   // Said above the box, but for refused words that are in it to be mended. Timed by this browser's own clock, as they were made by it
   const above = kept
     .filter((m) => !m.refused || m.text !== text)
     .map((m) => ({ id: m.id, who: 'person' as const, text: m.text, at: m.at, delivery: heldDelivery(m, Date.now(), connected) }))
-  // One that has not gone yet, and is not only on its way
-  const waits = above.filter((m) => m.delivery.is !== 'sending').at(-1)
-  const last = sent.at(-1)
+  const turnedDown = above.findLast((m) => m.delivery.is === 'refused')
   const answered = (m: Said) => said !== null && said.at > m.at
-  const send = async () => {
+  const send = () => {
+    // The keys go back to the words from the button they were pressed on, also where nothing is sent, as by the second click of two
+    box.current?.focus({ preventScroll: true })
     const typed = text.trim()
     if (!typed || tooLong) return
     const held = boxHolds.current
     boxHolds.current = null
     if (refused) dismissMessage(user, artifactId, refused.id)
-    const id = held?.again && held.text === typed ? held.id : fresh()
+    // Refused words that found something else typed here are kept beside the box, and are not gone with the next that is sent
+    if (refused && held?.id !== refused.id) change((d) => ({ ...d, failed: together(d.failed, { text: refused.text, files: [] }) }))
+    void go(typed, held?.again && held.text === typed ? held.id : fresh())
+  }
+  const go = async (typed: string, id: string) => {
     setError('')
     // The box is emptied as the message goes: it is kept in this browser until It has it, and
     // said above the box meanwhile, so that what is typed next is a message of its own and not
@@ -1459,11 +1546,9 @@ function Talk({
     // after this one, as everything done on a page does (outbox.ts)
     change((d) => ({
       ...d,
-      text: '',
+      text: d.text.trim() === typed ? '' : d.text,
       sent: [...(d.sent ?? []).filter((m) => m.id !== id && m.id !== refused?.id), { id, text: typed, at: serverNow() }].slice(-SENT_MOST),
     }))
-    // The button turns off as the box empties, with the keyboard on it where it was pressed: the keys go back to the words
-    box.current?.focus({ preventScroll: true })
     try {
       const { actionId } = await message(convex, user, artifactId, id, typed)
       if (actionId) change((d) => ({ ...d, sent: d.sent?.map((m) => (m.id === id ? { ...m, actionId } : m)) }))
@@ -1471,10 +1556,10 @@ function Talk({
       const still = pendingMessages(user, artifactId).find((m) => m.id === id)
       // Kept, and sent again by itself: said above the box, and not put back to be sent a second time
       if (still && !still.refused) return
-      // Not sent: the words are put back to be mended, where nothing has been typed since
+      // Not sent: the words are put back to be mended, or are kept beside the box, where something has been typed since. One that It refused is still said above the box
       change((was) => {
         const d = { ...was, sent: was.sent?.filter((m) => m.id !== id) }
-        if (d.text) return d
+        if (d.text) return still ? d : { ...d, failed: together(d.failed, { text: typed, files: [] }) }
         boxHolds.current = { id, edits: edits.current, text: typed, again: !still }
         return { ...d, text: typed }
       })
@@ -1483,7 +1568,8 @@ function Talk({
   }
   /** What the person typed, as their own bubble with where it has got to, drawn as not yet gone where it waits in this browser. */
   const mine = (m: Said) => (
-    <p className={`page-talk-mine${m.delivery?.is === 'saved' || m.delivery?.is === 'refused' ? ' page-talk-mine--held' : ''}`} key={m.id}>
+    <p className={`page-talk-mine${['saved', 'notYet', 'refused'].includes(m.delivery?.is ?? '') ? ' page-talk-mine--held' : ''}`} key={m.id}>
+      <span className="sr-only">You: </span>
       <span className="page-talk-text" dir="auto">
         {m.text}
       </span>
@@ -1599,9 +1685,24 @@ function Talk({
             className="page-talk-form"
             onSubmit={(e) => {
               e.preventDefault()
-              void send()
+              send()
             }}
           >
+            {draft.failed && (
+              <NotSent
+                unsent={draft.failed}
+                onAgain={() => {
+                  const words = draft.failed!.text
+                  change((d) => ({ ...d, failed: null }))
+                  box.current?.focus({ preventScroll: true })
+                  void go(words, fresh())
+                }}
+                onLetGo={() => {
+                  change((d) => ({ ...d, failed: null }))
+                  box.current?.focus({ preventScroll: true })
+                }}
+              />
+            )}
             <textarea
               ref={box}
               className="page-talk-box"
@@ -1612,16 +1713,22 @@ function Talk({
               dir="auto"
               enterKeyHint="send"
               value={text}
+              onPaste={(e) => {
+                if (!pastedFiles(e).length) return
+                e.preventDefault()
+                setError(NO_FILES)
+              }}
               onChange={(e) => {
                 edits.current++
                 setText(e.target.value)
+                if (error === NO_FILES) setError('')
               }}
               onKeyDown={(e) => {
                 if (composing(e)) return
                 // Enter sends, and Shift and Enter starts a new line
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
-                  void send()
+                  send()
                   return
                 }
                 // Escape closes the box, and does not leave the page as it does anywhere else on the bar
@@ -1631,19 +1738,12 @@ function Talk({
                 onClose()
               }}
             />
-            <button type="submit" className="page-talk-send" disabled={!text.trim() || tooLong} aria-label="Send" title="Send (enter)">
+            <button type="submit" className="page-talk-send" aria-disabled={!text.trim() || tooLong || undefined} aria-label="Send" title="Send (enter)">
               <IconSend />
             </button>
-            {waits && <span className="sr-only" role="status">{`${deliverySaid(waits.delivery, agent)}: ${waits.text}`}</span>}
-            {/* That it went is said aloud as well as shown, from a region that is there before it */}
-            <span className="sr-only" role="status">
-              {last && !answered(last) && !kept.length ? `Sent: ${last.text}` : ''}
-            </span>
-            {tooLong && (
-              <span className="page-talk-long" role="alert">
-                {tooLongSaid(text.length)}
-              </span>
-            )}
+            {/* That it is on its way, waits here or went the bar says aloud, as of anything done on the page. What was refused is said here, with why, and what is too long to send */}
+            <Aloud>{tooLong ? tooLongSaid(null) : turnedDown ? `${deliverySaid(turnedDown.delivery, agent)}: ${turnedDown.text}` : ''}</Aloud>
+            {tooLong && <span className="page-talk-long">{tooLongSaid(length)}</span>}
             {/* Why words It refused were refused, beside them where they are in the box to be mended. Not in it, they are said above it, with why */}
             {(error || (refused && refused.text === text)) && (
               <span className="error" role="alert">
@@ -1724,7 +1824,7 @@ function Working({
   const askStop = () => {
     setSending(true)
     const release = holdPending(user)
-    stop({ artifactId, expectedRun, expectedSession: thisSession() })
+    stop({ artifactId, expectedRun, ...stopMade(), expectedSession: thisSession() })
       .then(
         (said) => {
           setSending(false)
@@ -1784,7 +1884,7 @@ function Working({
   const notSent = unsent(user, artifactId)
   return (
     <>
-      <span className="working" role="status">
+      <span className="working">
         <span className="working-dot" data-ending={ending || undefined} />
         <span className="working-words">
           {ending ? 'Stopping' : more ? `Working, ${more} more waiting` : 'Working'}
@@ -1813,8 +1913,24 @@ function OutOfReach({ saved }: { saved: boolean }) {
   )
 }
 
+/**
+ * Where the last thing the person did has got to, with what can be asked of It about it. The
+ * question asked before that is held here, beside whatever is said: that changes as the agent takes
+ * the click or the connection is lost, and the question stays until it is answered.
+ */
+export function ActionStatus(of: Omit<Parameters<typeof StatusSaid>[0], 'ask'>) {
+  const [ask, asking] = useAsk()
+  return (
+    <>
+      <StatusSaid {...of} ask={ask} />
+      {asking}
+    </>
+  )
+}
+
 /** Where the last thing the person did has got to: saved here, accepted, or with the agent. */
-export function ActionStatus({
+function StatusSaid({
+  ask,
   artifactId,
   user,
   machine,
@@ -1839,6 +1955,8 @@ export function ActionStatus({
   conversation = true,
   workspace = false,
 }: {
+  /** Asks the person before a step, in a question that outlives what is said here. */
+  ask: ReturnType<typeof useAsk>[0]
   artifactId: Id<'artifacts'>
   user: string
   machine: string | null
@@ -1889,7 +2007,6 @@ export function ActionStatus({
   const convex = useConvex()
   const setWake = useMutation(api.machines.wake)
   const retry = useMutation(api.actions.retry)
-  const [ask, asking] = useAsk()
   const recent = useQuery(api.actions.forArtifact, { artifactId })
   // Asking for what was set aside to be tried again is It's to keep once It has answered, and is
   // said to be on its way until then, as a stop is, once it has been for a moment
@@ -1980,7 +2097,7 @@ export function ActionStatus({
   // (What the bar says beside this of a page's fault and of clicks refused asks something of the person too, and the agent is not said to be working beside it)
   const working =
     !faulted && refusedClick(user, artifactId) === null && refusedLately(user, artifactId) === null && atWorkNow({ turn, machineSeenAt, stoppedAt }, heard)
-  if (!last) return working ? <WorkingNow agent={agent} /> : null
+  if (!last) return working ? <WorkingNow agent={agent} seated={workspace} /> : null
   // Everything among the last things done was dealt with, and something older still waits
   if (last.delivery === 'handed_off' && waiting > 0)
     return (
@@ -1993,7 +2110,8 @@ export function ActionStatus({
   // can be done about it: gone from the bar, it looked done when nothing had come of it.
   // (An agent that is still at work on it is neither: its turn is said for as long as it runs)
   const atWork = turnFor(last, { turn, machineSeenAt, stoppedAt, stoppedSequence }, heard)
-  if (now - last.at > 10 * 60_000 && last.delivery === 'handed_off' && atWork !== 'running') return working ? <WorkingNow agent={agent} /> : null
+  if (now - last.at > 10 * 60_000 && last.delivery === 'handed_off' && atWork !== 'running')
+    return working ? <WorkingNow agent={agent} seated={workspace} /> : null
   // The agent was stopped after the last thing done here: said as that, whatever became of it.
   // What was waiting then went with the stop, and the next thing done reopens the conversation.
   // (Not of something its agent had already said was done, or could not be done: a stop that
@@ -2004,7 +2122,7 @@ export function ActionStatus({
   // (And so is what that very stop dropped as it arrived: something a browser held from before the stop and sent after it)
   const withThatStop = last.route === 'stopped' && stoppedSequence !== null && (last as { stoppedSequence?: number | null }).stoppedSequence === stoppedSequence
   const stopped = stoppedAt !== null && (beforeStop(last, { stoppedAt, stoppedSequence }) || withThatStop)
-  if (stopped && !settled && working) return <WorkingNow agent={agent} />
+  if (stopped && !settled && working) return <WorkingNow agent={agent} seated={workspace} />
   if (stopped && !settled) {
     // Everything of that conversation's that was waiting went with the stop, and is said to have.
     // Each is counted by the stop it went with: what an earlier stop of the same conversation
@@ -2021,7 +2139,7 @@ export function ActionStatus({
   }
   // Dropped by a stop the page no longer says the time of, having changed conversation or machine
   // since. The person stopped it all the same, and it is never said as something the agent could not do
-  if (last.route === 'stopped') return working ? <WorkingNow agent={agent} /> : <span className="status">Stopped</span>
+  if (last.route === 'stopped') return working ? <WorkingNow agent={agent} seated={workspace} /> : <span className="status">Stopped</span>
   if (last.delivery === 'handed_off') {
     // The agent has changed the page since: its answer is on the page, and the bar has nothing to add.
     // Left up, "Your agent has it" read as an agent still at work, minutes after it had answered.
@@ -2054,7 +2172,7 @@ export function ActionStatus({
     const handed = last.handedAt ?? last.at
     const begunByIt = turn !== null && turn.since >= last.at && turn.since <= handed + 10_000
     const mayWait = atWork === 'running' && begunByIt && !changed && (last.outcome === null || last.outcome === 'running') && now - handed > MAY_WAIT_MS
-    if (working && !failed && !failedToo) return <WorkingNow agent={agent} mayWait={mayWait} />
+    if (working && !failed && !failedToo) return <WorkingNow agent={agent} seated={workspace} mayWait={mayWait} />
     if ((last.outcome === null || last.outcome === 'running' || (last.outcome === 'failed' && !failed)) && changed && !failedToo) return null
     // Its turn ended after it was handed over, and the page is as it was: said as that. Left as
     // "Your agent has it", it read as an agent still at work on something it had finished with
@@ -2186,7 +2304,6 @@ export function ActionStatus({
           Try again
         </button>
       )}
-      {asking}
     </>
   )
   // Its machine will not start its conversation for it, and says why, with what to do: as for a
@@ -2282,7 +2399,6 @@ export function ActionStatus({
           Wake it
         </button>
       )}
-      {asking}
     </>
   )
 }
@@ -2325,6 +2441,7 @@ export function NotYetHere({ className, title, comes }: { className: string; tit
         </>
       ) : (
         <div className="grid-empty">
+          <PagesHeading />
           <p className="grid-empty-line">{awaySaid(comes)}</p>
         </div>
       )}

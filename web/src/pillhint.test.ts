@@ -9,7 +9,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 /** The calls that are open, as the stand-in backend lists them. */
-let open: unknown[] = []
+let open: unknown[] | undefined = []
 vi.mock('convex/react', () => ({
   useConvex: () => ({ mutation: async () => null, action: async () => null, query: async () => null }),
   useMutation: () => async () => null,
@@ -36,8 +36,18 @@ const dialogName = () => {
 const composer = () => host.querySelector('.cp')
 const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === text)
 
+/** A machine that is there and can start an agent. */
+const studio = () => ({
+  id: 'm1',
+  name: 'studio',
+  lastSeenAt: Date.now(),
+  connectorVersion: '0.1.46',
+  harnesses: [{ id: 'codex', version: '0.167.0', addon: 'connected' }],
+  wanted: ['codex'],
+  starts: ['codex'],
+})
 /** The pill as Pages draws it, with What's new beside it as the app draws it. */
-async function shown() {
+async function shown(machines: unknown[] = [studio()]) {
   const { Pill } = await import('./pill')
   const { useWhatsNew, WhatsNew } = await import('./whatsnew')
   function Pages() {
@@ -45,7 +55,7 @@ async function shown() {
     return createElement(
       Fragment,
       null,
-      createElement(Pill, { machines: [], screens: [], now: Date.now(), onStarted: () => {} }),
+      createElement(Pill, { machines: machines as never, screens: [], now: Date.now(), onStarted: () => {} }),
       news ? createElement(WhatsNew, { onClose: closeNews }) : null,
     )
   }
@@ -81,6 +91,18 @@ describe('the pill’s first word', () => {
     await gone()
     await shown()
     expect(hint()).toBeNull()
+  })
+
+  test('is not drawn while there is no agent app to start, nor taken for seen, and comes once there is one', async () => {
+    for (const machines of [[], [{ ...studio(), wanted: [] }], [{ ...studio(), harnesses: [], wanted: [] }]]) {
+      await shown(machines)
+      expect(hint()).toBeNull()
+      expect(host.querySelector('.pl-words')).not.toBeNull()
+      expect(localStorage.getItem('it.pillHint')).toBeNull()
+      await gone()
+    }
+    await shown()
+    expect(hint()?.textContent).toContain('Start an agent from here')
   })
 
   test('opens the composer with Try it, and is not drawn again once it is closed', async () => {
@@ -145,6 +167,12 @@ describe('the pill’s first word', () => {
     expect(hint()).toBeNull()
     // Nor is it taken for seen: it comes once nothing waits
     expect(localStorage.getItem('it.pillHint')).toBeNull()
+  })
+
+  test('nor before It has said whether one does, so that it does not come up and go again', async () => {
+    open = undefined
+    await shown()
+    expect([host.querySelector('.pl') !== null, hint()]).toEqual([true, null])
   })
 
   test('goes from this tab too when it is closed in another tab of the same browser', async () => {
@@ -220,6 +248,17 @@ describe('What’s new', () => {
     await click(document.querySelectorAll('.wn-dot')[4])
     await click(button('Done'))
     expect(closed()).toBe(1)
+  })
+
+  test('begins each thing at its top, however far down the one before it was read', async () => {
+    await opened()
+    const panel = document.querySelector('.modal-panel')!
+    for (const go of [() => click(button('Next')), () => click(button('Back')), () => click(document.querySelectorAll('.wn-dot')[3])]) {
+      // Next is at the foot, so on a phone held on its side the panel is scrolled down to it
+      panel.scrollTop = 85
+      await go()
+      expect(panel.scrollTop).toBe(0)
+    }
   })
 
   test('holds in the call’s panel a question that can be answered: its scrubber moves the scene and lights its frame, its arrows scrub and do not turn the panel, and the frame used goes on the page as its cover', async () => {

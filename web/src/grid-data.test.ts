@@ -136,6 +136,18 @@ describe('the cards', () => {
     expect([workspaceCard('wa'), pageCard('other')]).toEqual(['w:wa', 'p:other'])
   })
 
+  test('the first page of an agent at work is no second card in the moment before it is opened, and is a card where it is not', () => {
+    const started = ws('wa', { facts: working })
+    const first = (over: Partial<PageCardRow> = {}) => page('plan', { workspace: 'wa', updatedAt: NOW - 1000, ...over })
+    const keys = (p: PageCardRow, w: WorkspaceCardRow = started) => cards([p], [w]).map((c) => c.key)
+    expect(keys(first())).toEqual(['w:wa'])
+    expect(keys(first({ face: true }), { ...started, face: { slug: 'plan', title: 'Page plan', version: 1 } })).toEqual(['w:wa'])
+    // Left unopened, made anew, or put up by an agent that has ended since, it can be reached from its own card
+    expect(keys(first({ updatedAt: NOW - 11_000 }))).toEqual(['w:wa', 'p:plan'])
+    expect(keys(first({ version: 2 }))).toEqual(['w:wa', 'p:plan'])
+    expect(keys(first(), ws('wa'))).toEqual(['w:wa', 'p:plan'])
+  })
+
   test('a workspace with no page yet shows its agent’s latest words, the newest last', () => {
     const [c] = cards(
       [],
@@ -479,11 +491,21 @@ describe('the filters and the search', () => {
     expect(hits('TOWER')).toEqual(['w:wrest'])
     expect(hits('codex')).toEqual(['p:fresh', 'p:needs', 'p:pinned'])
     expect(hits('  ')).toHaveLength(5)
+    // Each word by itself, in any order, and wherever it is said of the card
+    expect(hits('page  fresh')).toEqual(['p:fresh'])
+    expect(hits('fresh codex')).toEqual(['p:fresh'])
+    expect(hits('fresh claude')).toEqual([])
     expect(hits('a chessboard')).toEqual([])
     // By its id, as a page is: its slug, or a workspace's key
     expect(hits('needs')).toEqual(['p:needs'])
     expect(hits('wrest')).toEqual(['w:wrest'])
   })
+})
+
+test('a workspace is not found by some letters of its key, which nobody is shown, and is by the whole of it, as a page is by a part of its id', () => {
+  const key = 'wgffu6dgrzbnh5pmqzafy'
+  const of = (id: string) => ({ id, title: 'Plan a week in Lisbon', app: 'Codex', machine: 'studio' })
+  expect([found(of(key), 'qz'), found(of(key), key), found(of('lisbon-qz'), 'qz')]).toEqual([false, true, true])
 })
 
 describe('the order', () => {
