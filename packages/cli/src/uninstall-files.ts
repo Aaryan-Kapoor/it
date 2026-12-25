@@ -1,8 +1,8 @@
+import { spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { lstatSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSync, rmSync, unlinkSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { runSync } from './child'
 import { INSTALLATION_FILE } from './installation'
 import { withInstallerLock } from './installer-lock'
 import { claimLeft, claimLock } from './legacy-lock'
@@ -25,6 +25,7 @@ export const ROOT_FILES = [
   'releases.json',
   'connector.json',
   'connector.sock',
+  'connector.new',
   'heard.json',
   'journal.jsonl',
   'delivery-recovery.json',
@@ -265,7 +266,7 @@ export function finishInstallationRemoval(folder: string): string[] {
   return lstatSync(folder, { throwIfNoEntry: false }) ? readdirSync(folder) : []
 }
 
-const reg = (args: string[]) => runSync('reg.exe', args, { windowsHide: true, timeout: 15_000 }).status === 0
+const reg = (args: string[]) => spawnSync('reg.exe', args, { windowsHide: true, timeout: 15_000 }).status === 0
 
 /**
  * Asks Windows to delete a file the next time this person signs in, and says whether it was
@@ -298,7 +299,16 @@ export function stepOutOf(
   folder: string,
   { program = process.execPath, places = [os.tmpdir(), path.dirname(path.resolve(folder))], ask = reg } = {},
 ): { said: string } | { left: string } | undefined {
-  const inside = path.relative(path.resolve(folder), path.resolve(program))
+  // By where each really is: the folder may be named through a link, or by its short 8.3 name,
+  // while the system names the program by its whole path
+  const really = (at: string) => {
+    try {
+      return realpathSync.native(at)
+    } catch {
+      return path.resolve(at)
+    }
+  }
+  const inside = path.relative(really(folder), really(program))
   // Run as a script, the program is Node's and is not in the folder
   if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) return undefined
   const name = `it-removed-${process.pid}-${Date.now().toString(36)}.exe`

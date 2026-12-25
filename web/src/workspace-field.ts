@@ -39,8 +39,9 @@ function fit(canvas: HTMLCanvasElement): { g: CanvasRenderingContext2D; w: numbe
 /**
  * The field: a dot at the middle of every cell, brighter and larger near the agent's face, and a
  * ripple that runs out from the face each time `ripple` is called, the dots it passes turning
- * green at the brightest. Quiet after a failure: then nothing moves. With less motion asked for
- * it is drawn once, and again only when its size or the face's place changes.
+ * green at the brightest. Quiet after a failure: then nothing moves. It is drawn on every frame
+ * only while a ripple runs, and is otherwise left as it stands: drawn once, and again when its
+ * size, its colours or the face's place changes, as it always is with less motion asked for.
  */
 export class Field {
   private ripples: { at: number; k: number }[] = []
@@ -57,14 +58,15 @@ export class Field {
     private readonly canvas: HTMLCanvasElement,
     private readonly face: () => DOMRect | null,
     private quiet: boolean,
+    working: boolean,
     private readonly still: boolean,
   ) {
     this.colours = inks(canvas)
     this.scheme?.addEventListener?.('change', this.onScheme)
     // The first ripple, as the conversation begins
     if (!still && !quiet) this.ripples.push({ at: performance.now() - 650, k: 1 })
+    this.stands(quiet, working)
     this.loop()
-    this.setQuiet(quiet)
   }
 
   /** A new line from the agent: a ripple at full strength. */
@@ -72,18 +74,19 @@ export class Field {
     if (this.quiet || this.still) return
     this.ripples.push({ at: performance.now(), k })
     while (this.ripples.length > 8) this.ripples.shift()
+    this.loop()
   }
 
-  /** Whether the field is quiet, as after a failure, or alive with a faint ripple every few seconds. */
-  setQuiet(quiet: boolean): void {
+  /** How its agent stands: the field is quiet, as after a failure, and a faint ripple every few seconds says that it is alive while it works. */
+  stands(quiet: boolean, working: boolean): void {
     this.quiet = quiet
     clearInterval(this.alive)
     this.alive = undefined
-    if (!quiet && !this.still) this.alive = setInterval(() => this.ripple(0.35), ALIVE_EVERY_MS)
-    if (this.still) this.draw(performance.now())
+    if (working && !quiet && !this.still) this.alive = setInterval(() => this.ripple(0.35), ALIVE_EVERY_MS)
+    this.redraw()
   }
 
-  /** Draws it again now, as when its box changed. */
+  /** Draws it again now, as when its box changed or the agent's face moved. */
   redraw(): void {
     this.draw(performance.now())
   }
@@ -94,15 +97,19 @@ export class Field {
     this.scheme?.removeEventListener?.('change', this.onScheme)
   }
 
+  /** Draws from the next frame on, until no ripple is left, whose last drawing is the field at rest. */
   private loop(): void {
+    if (this.frame) return
     const tick = (now: number) => {
+      this.frame = 0
       this.draw(now)
-      if (!this.still) this.frame = requestAnimationFrame(tick)
+      if (this.ripples.length) this.loop()
     }
     this.frame = requestAnimationFrame(tick)
   }
 
   private draw(now: number): void {
+    this.ripples = this.ripples.filter((r) => (now - r.at) / 1000 <= RIPPLE_S)
     const fitted = fit(this.canvas)
     if (!fitted) return
     const { g, w, h } = fitted
@@ -112,7 +119,6 @@ export class Field {
     const ox = box ? box.left + box.width / 2 - at.left : w / 2
     const oy = box ? box.top + box.height / 2 - at.top : h / 3
     const { fg, ok } = this.colours
-    this.ripples = this.ripples.filter((r) => (now - r.at) / 1000 <= RIPPLE_S)
     g.clearRect(0, 0, w, h)
     for (let y = cell / 2; y < h; y += cell)
       for (let x = cell / 2; x < w; x += cell) {

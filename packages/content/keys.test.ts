@@ -51,7 +51,8 @@ const PAGE = `<!doctype html><html><head><script>window.__IT__ = { app: location
     window.channels++
     channel.port1.onmessage = (m) => {
       if (m.data?.type === 'it:key') window.keys.push(m.data.key)
-      else if (m.data?.type !== 'it:height') window.keys.push('other:' + m.data?.type)
+      // How tall it is, and what stands in its fields, are told apart from any key
+      else if (m.data?.type !== 'it:height' && m.data?.type !== 'it:carry') window.keys.push('other:' + m.data?.type)
     }
     window.postMessage({ type: 'it:port', v: 2, ...(frames ? { call: true } : {}) }, location.origin, [channel.port2])
   })
@@ -125,7 +126,7 @@ describe.each(BROWSERS)('the keys the small page of a call leaves alone, in %s',
     expect(await pressed(tab, 'a', 'Tab', 'ArrowDown', 'ArrowUp', 'Shift+ArrowRight', 'Control+ArrowLeft', 'Alt+ArrowRight')).toEqual([])
   })
 
-  test.skipIf(!here(type))('an arrow pressed in a field is the field’s own, where Escape is still told, and nothing typed there is', async () => {
+  test.skipIf(!here(type))('an arrow pressed in a field is the field’s own, where Escape is still told, and no key typed there is', async () => {
     const tab = await opened('/?call')
     await tab.focus('#field')
     expect(await pressed(tab, 'ArrowLeft', 'ArrowRight', 'x', 'y')).toEqual([])

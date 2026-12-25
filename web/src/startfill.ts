@@ -12,6 +12,11 @@ export interface StartFill {
   via?: string | null
   folder?: string
   mode?: string | null
+  /** The model and the effort for that app on that machine, or nothing for the app's own. Left out, they are the ones this browser remembers. */
+  model?: string | null
+  effort?: string | null
+  /** The screen it is to be shown on, or nothing for the one the composer is on. Left out, the one chosen here stays. */
+  showOn?: string | null
   /** The choice to open at once, ready to change. */
   pick?: 'app' | 'machine' | 'folder' | 'mode'
   /** Why it is filled in, said in the composer, such as files of the first try that go only if attached again. */
@@ -30,7 +35,7 @@ export function isStartFill(x: unknown): x is StartFill {
   const optional = (k: string, t: string) => f[k] === undefined || f[k] === null || typeof f[k] === t
   return (
     typeof f.prompt === 'string' &&
-    ['machineId', 'harness', 'via', 'folder', 'mode', 'note'].every((k) => optional(k, 'string')) &&
+    ['machineId', 'harness', 'via', 'folder', 'mode', 'model', 'effort', 'showOn', 'note'].every((k) => optional(k, 'string')) &&
     (f.pick === undefined || ['app', 'machine', 'folder', 'mode'].includes(f.pick as string))
   )
 }

@@ -393,6 +393,28 @@ export const notLetRead = (asked, from = 'null') =>
   new RegExp(`^Access to fetch at '${literally(asked)}' from origin '${literally(from)}' has been blocked by CORS policy`)
 /** For the live connection to a site, refused or with nothing there to make it to: the site's own, at the address the site keeps it at, and no other connection. */
 export const noConnectionTo = (site) => new RegExp(`^WebSocket connection to '${literally(site.replace(/^http/, 'ws'))}/api/[^'/]+/sync' failed`)
+/**
+ * For something the site sent on its live connection just as It was closing it. It says goodbye
+ * before it cuts a connection, and for the moment in between the browser takes nothing more. The
+ * site sends it again once it is connected again. The browser says neither which connection nor
+ * to where.
+ */
+export const SENT_AS_IT_CLOSED = /^WebSocket is already in CLOSING or CLOSED state\.$/
+/** What the client of the live connection writes as the backend closes the connection by itself, for being asked too much at that moment. */
+const CLOSED_BY_BACKEND = /^log: WebSocket closed with code 1013\b/
+/**
+ * The same words where nobody closes or restarts anything. The backend ends a tab's live
+ * connection by itself when a change the tab asked for could not be made for all the others
+ * asking at that moment, as when many tabs report themselves at once. The client writes that down
+ * and connects again, and sends again whatever was not answered. So it is foreseen only as often
+ * as the browser wrote of such a closing from here on, a few messages for each, and only in a tab that
+ * is seen to have come back afterwards.
+ */
+export const sentAsBackendClosed = (who, because) => {
+  const before = who.said.length
+  const closings = () => who.said.slice(before).filter((line) => CLOSED_BY_BACKEND.test(line)).length
+  return { says: SENT_AS_IT_CLOSED, comesBack: true, times: () => 3 * closings(), may: true, because }
+}
 /** For a page that tried to take the tab it is shown in elsewhere and may not: by the address the tab is at. */
 export const mayNotLeave = (tab) => new RegExp(`^Unsafe attempt to initiate navigation for frame with URL '${literally(tab)}'`)
 /**
@@ -679,7 +701,7 @@ async function untilPaired(page, how) {
 /**
  * The address that pairs one browser as the owner's: `it site` on the machine It runs on asks
  * for it and prints it. It works once. `--no-open` keeps the program from opening a browser of
- * its own. Where It says to try again shortly, it is asked for again: It makes only so many
+ * its own. Where It says to try again in a moment, it is asked for again: It makes only so many
  * codes in a minute.
  */
 export const ownerAddress = async ({ home = STACK.home, run = it } = {}) => (await patiently(() => run(home, ['site', '--no-open']))).url
@@ -691,7 +713,7 @@ export async function pairAsOwner(page, opts) {
 
 /**
  * Presses the button of a panel that asks It for a code, and waits for what the panel shows
- * once it has one (`given`). Where the panel says instead to try again shortly, the button is
+ * once it has one (`given`). Where the panel says instead to try again in a moment, the button is
  * pressed again a little later, as a person would press it: It makes only so many codes in a
  * minute, and a run asks for more than a person does. Whatever else the panel comes to show is
  * left for whoever reads the panel next.
@@ -703,10 +725,11 @@ async function pressedForACode(page, name, given) {
     if (!(await dialog.isVisible())) await page.getByRole('button', { name, exact: true }).first().click()
     let toldToWait = false
     for (const end = Date.now() + 15_000; Date.now() < end && !toldToWait && !(await given.isVisible()); await page.waitForTimeout(100)) {
-      toldToWait = await dialog.getByText('Try again shortly').isVisible()
+      toldToWait = await dialog.getByText('Try again in a moment').isVisible()
     }
     if (!toldToWait) return
-    await dialog.getByRole('button', { name: 'Done' }).click()
+    // What closes it says Close while no code was made, as the cross at its corner is named
+    await dialog.locator('.modal-actions button').click()
     await page.waitForTimeout(2000)
   }
 }
@@ -721,9 +744,9 @@ export async function screenCode(owner) {
   try {
     await tab.goto(`${APP}/displays`)
     await pressedForACode(tab, 'Add a display', tab.locator('.pair-code'))
-    const shown = (await tab.locator('.pair-code').innerText({ timeout: 15_000 })).trim()
+    const shown = (await tab.locator('.pair-code code').innerText({ timeout: 15_000 })).trim()
     const address = await tab
-      .locator('.pair-address')
+      .locator('.pair-address code')
       .innerText({ timeout: 500 })
       .then(
         (text) => text.trim(),

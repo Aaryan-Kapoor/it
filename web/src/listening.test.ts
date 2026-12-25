@@ -8,7 +8,7 @@ const other = { harness: 'claude-code', slugs: ['chess'], title: 'Chess', seenAt
 
 describe('the notice that asks for /reload-plugins', () => {
   test('on a page of a conversation that has not loaded the add-on, says so of this page', () => {
-    expect(reloadWords([one], 'notes')).toBe('Your Claude Code chat can’t hear this page yet. Type /reload-plugins in that chat.')
+    expect(reloadWords([one], 'notes')).toBe('Your Claude Code conversation cannot hear this page yet. Type /reload-plugins in that conversation.')
   })
 
   test('on a page of a conversation that hears it, says nothing, whatever other conversations do', () => {
@@ -17,8 +17,8 @@ describe('the notice that asks for /reload-plugins', () => {
   })
 
   test('elsewhere on the site, names the one conversation by its page, or says how many there are', () => {
-    expect(reloadWords([one])).toBe('Your Claude Code chat can’t hear “Deploy plan” yet. Type /reload-plugins in that chat.')
-    expect(reloadWords([one, other])).toBe('2 of your Claude Code chats can’t hear their pages yet. Type /reload-plugins in each of them.')
+    expect(reloadWords([one])).toBe('Your Claude Code conversation cannot hear “Deploy plan” yet. Type /reload-plugins in that conversation.')
+    expect(reloadWords([one, other])).toBe('2 of your Claude Code conversations cannot hear their pages yet. Type /reload-plugins in each of them.')
     expect(reloadWords([])).toBeNull()
   })
 
