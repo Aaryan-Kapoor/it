@@ -9,11 +9,11 @@ import { type MutationCtx, mutation, type QueryCtx, query } from './_generated/s
 import { madeAt, record } from './actions'
 import { aim, nameOf, targetOf } from './lib/aim'
 import { artifactBySlug, type Browser, displayByKey, findDisplay, requireBrowser, requireMachine } from './lib/authz'
-import { openCall } from './lib/calls'
+import { MOST_OPEN, openCall } from './lib/calls'
 import { counted } from './lib/counted'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
-import { workspaceOf } from './lib/workspace'
+import { keyOfPage, workspaceOf } from './lib/workspace'
 import { button } from './schema'
 import { revisionNow } from './state'
 
@@ -167,6 +167,41 @@ export async function shownIn(ctx: QueryCtx, n: Doc<'notifications'>, page: Doc<
   return (await openCall(ctx, ws.page))?.notificationId === n._id ? ws.key : null
 }
 
+/** Where the call a notification told of is shown: the page that has it under its bar, and the workspace whose seat shows it. */
+export interface CallShown {
+  slug: string | null
+  workspace: string | null
+}
+
+/**
+ * Where the calls that are open and that these notifications told of are shown, by the
+ * notification, so that the site does not tell the person again of one that is in front of them. A
+ * workspace's own call is shown by the workspace. A page's is under the page's own bar, and in the
+ * seat of the workspace that shows the page, where that has no call of its own, which it shows first.
+ */
+async function callsTold(ctx: QueryCtx, userId: Id<'users'>, told: Doc<'notifications'>[]): Promise<Map<Id<'notifications'>, CallShown>> {
+  const out = new Map<Id<'notifications'>, CallShown>()
+  if (!told.length) return out
+  const ids = new Set(told.map((n) => n._id))
+  const calls = await ctx.db
+    .query('calls')
+    .withIndex('by_user_open', (q) => q.eq('userId', userId).eq('open', true))
+    .take(MOST_OPEN)
+  for (const c of calls) {
+    if (!c.notificationId || !ids.has(c.notificationId)) continue
+    const page = await ctx.db.get(c.artifactId)
+    if (!page) continue
+    if (page.workspace !== undefined) {
+      out.set(c.notificationId, { slug: null, workspace: keyOfPage(page) })
+      continue
+    }
+    const ws = page.machineId && page.session ? await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id) : null
+    const inSeat = ws !== null && !ws.held && ws.face === page._id && (await openCall(ctx, ws.page)) === null
+    out.set(c.notificationId, { slug: page.slug, workspace: inSeat ? ws.key : null })
+  }
+  return out
+}
+
 /** The tray: what this display should show, newest first. */
 export const list = query({
   args: { key: v.string() },
@@ -186,6 +221,7 @@ export const list = query({
       : []
     const recent = [...(display ? await broadcastsFor(ctx, user._id, display) : []), ...forThis].sort((a, b) => b.createdAt - a.createdAt)
     const pages = new Map<string, Doc<'artifacts'> | null>()
+    const calls = await callsTold(ctx, user._id, recent)
     const out = []
     for (const n of recent) {
       if (out.length >= TRAY) break
@@ -203,6 +239,8 @@ export const list = query({
         slug: page?.slug ?? null,
         // Where it is opened: the workspace that shows what it speaks of, or else its page
         workspace: page ? await shownIn(ctx, n, page) : null,
+        // Where the call it told of is shown, for one that told of a call: such a call is still open, since what told of it goes with it
+        call: calls.get(n._id) ?? null,
         sticky: n.sticky,
         buttons: n.buttons ?? [],
         at: n.createdAt,

@@ -635,6 +635,8 @@ export function PageView({
   // A call its agent made for this page: one that is its sentence alone ends as the owner opens the page, and is kept in sight here
   const call = (page as { call?: Call | null } | null | undefined)?.call ?? null
   const seen = useSeen(call, owner)
+  /** The call that is under the bar: the one that is open, or the sentence of one that ended as the person came for it. */
+  const called = call ?? seen.kept
   // Whether something done here is with the page's agent, or on its way to it, and not yet
   // answered: shown as a line that moves under the bar, which is seen where the few words
   // beside the title are not
@@ -861,7 +863,7 @@ export function PageView({
             onAway={() => talkButton.current?.focus()}
             onWaiting={setTalkWaiting}
             hearTyping={hearTyping}
-            calling={call !== null}
+            calling={called !== null}
             mayType={!workspaceOnly}
             // Closed from the box, with Escape: the keyboard goes back to the button that opened it
             onClose={() => {
@@ -873,7 +875,11 @@ export function PageView({
       </header>
       {asking}
       {/* The call its agent has open for the page, under the bar: its sentence, and its small page in a frame of its own, as its agent wrote it */}
-      {call ? <CallCard call={call} most={320} className="page-call" /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} />}
+      {call ? <CallCard call={call} most={320} className="page-call" /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} said />}
+      {/* It is said aloud as it comes, as a workspace's seat says it, from a region that is there before it */}
+      <span className="sr-only" role="status">
+        {called ? `Needs you. ${called.sentence}` : ''}
+      </span>
       {page.version === null ? (
         <div className="page-frame-unavailable">This {NOUN.one} has nothing published yet.</div>
       ) : (
@@ -1196,7 +1202,7 @@ function Talk({
   onClose: () => void
   /** Gives the keyboard back to the bubble, when the line it was on goes away from under it */
   onAway: () => void
-  /** Whether the agent has a call open for the page, under the bar: a call comes first, so a new line waits in the bubble rather than coming out over it */
+  /** Whether a call its agent made for the page is under the bar, open or as the sentence it left: a call comes first, so a new line waits in the bubble rather than coming out over it */
   calling?: boolean
   /** Told whether a line is tucked into the bubble, waiting to be read, so that the bubble can say so */
   onWaiting: (waiting: boolean) => void

@@ -11,7 +11,7 @@ import { useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AppMark, appName } from './appmark'
 import { changeDraft, draftOf, FilesSent } from './attach'
-import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
+import { type Call, CallCard, ForWhat, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
@@ -837,7 +837,10 @@ function Forming(p: FormingProps) {
               <div className="ws-agent-head">
                 <b>{app}</b>
                 {/* How it stands is said aloud as it changes, as the seat over a page says it */}
-                <span role="status">{stateWord(status, waits, hasSpoken(w), p.failed, held)}</span>
+                <span role="status">
+                  {stateWord(status, waits, hasSpoken(w), p.failed, held)}
+                  <ForWhat call={w.call} />
+                </span>
                 {clockMs !== null && <span className="ws-agent-clock">{clockOf(clockMs)}</span>}
               </div>
               {p.unreachable && (

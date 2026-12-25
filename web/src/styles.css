@@ -2417,8 +2417,8 @@ input.card-title::selection {
 .page-nav .status {
   margin-right: 4px;
 }
-/* The controls keep their row. What the bar says of an error in the page, or of clicks refused,
-   moves below them when it does not fit. */
+/* The controls keep their row, and their places in it. What the bar says of an error in the page,
+   or of clicks refused, has a row of its own below them. */
 .page-nav .status,
 .page-nav .working {
   order: 1;
@@ -2427,7 +2427,7 @@ input.card-title::selection {
   white-space: normal;
   overflow-wrap: anywhere;
 }
-.page-nav .page-request-refused {
+.page-nav > .status {
   flex-basis: 100%;
 }
 /* What the bar says of what was done on the page comes before the controls, on their row, and
@@ -3658,8 +3658,8 @@ iframe.page-frame.is-loaded {
 
 .toast-stack {
   position: fixed;
-  /* Under the bar as it is drawn, however many rows it takes (edges.ts) */
-  top: calc(var(--bar-h, calc(var(--header-h) + env(safe-area-inset-top, 0px))) + 10px);
+  /* Under the bar as it is drawn, however many rows it takes, and under the notices below the site's (edges.ts) */
+  top: calc(var(--bar-h, calc(var(--header-h) + env(safe-area-inset-top, 0px))) + var(--notices-h, 0px) + 10px);
   right: 16px;
   z-index: 1000;
   display: flex;
@@ -3677,11 +3677,26 @@ iframe.page-frame.is-loaded {
 .shell[data-view="page"]:has(.page-talk--peek) .toast-stack {
   top: calc(var(--bar-h, calc(var(--nav-h) + env(safe-area-inset-top, 0px))) + var(--peek-h, 140px) + 16px);
 }
-/* Calls come before notices. Over a page with a call open under the bar, a notice goes to the foot
-   of the screen, where it does not cover the call */
-.shell[data-view="page"]:has(.page-call) .toast-stack {
+/* Calls come before notices. Over a page with a call under the bar, open or as the sentence it
+   left, a notice goes to the foot of the screen, where it does not cover the call. So too over one
+   that says there that it is archived, with Bring back beside it */
+.shell[data-view="page"]:has(.page-call, .page-view > .call-seen, .page-view > .notice) .toast-stack {
   top: auto;
   bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+/* The box the person opened to type to the agent, over a page or as a workspace's seat, stands at
+   the right for as long as they talk, and so does a workspace's call over its closed seat: a
+   notice comes at the left, beside it, however tall it grows and however low the window is. What
+   the person presses and what goes wrong there is said here too, so it does not wait behind them */
+@media (min-width: 721px) {
+  .shell:has(.page-talk--open, .ws-seat--open, .ws-cap-call) .toast-stack {
+    width: min(380px, calc(100vw - 488px));
+  }
+  .shell:has(.page-talk--open, .ws-seat--open, .ws-seat:not([data-corner$="l"]) > .ws-cap-call) .toast-stack {
+    left: max(16px, env(safe-area-inset-left, 0px));
+    right: auto;
+    align-items: flex-start;
+  }
 }
 /* What the person has just opened comes before notices too: while the window of calls, a menu, the
    tray, the finder, a dialog or the large composer is open, notices wait behind it, and their time
@@ -6797,7 +6812,7 @@ fieldset.media-bar {
   .shell:has(.pl-dock) .toast-stack,
   .shell:has(.ws-dock) .toast-stack,
   .shell:has(.ws-seat) .toast-stack {
-    top: calc(var(--bar-h, env(safe-area-inset-top, 0px)) + 10px);
+    top: calc(var(--bar-h, env(safe-area-inset-top, 0px)) + var(--notices-h, 0px) + 10px);
     bottom: auto;
   }
   /* Over a page, a notice rises above the agent's new line, which has the foot of the screen, and does not cover it */

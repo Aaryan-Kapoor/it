@@ -71,5 +71,5 @@ export function keepKeyboardEdge(): (() => void) | undefined {
   }
 }
 
-/** How tall the notices under the site's bar stand, as `--notices-h`, for the first screen, which is drawn over them, to begin under them. */
+/** How tall the notices under the site's bar stand, as `--notices-h`, for the first screen, which is drawn over them, to begin under them, and for a notification to come under them, clear of their buttons. */
 export const noticesEdge = measuring('--notices-h', (el) => el.offsetHeight)

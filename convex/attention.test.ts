@@ -920,6 +920,29 @@ describe('what a call tells the person', () => {
     vi.clearAllTimers()
   })
 
+  test('a notification says where the call it told of is shown, so that the site does not tell it twice there', async () => {
+    const f = await fixture()
+    const where = async () => Object.fromEntries((await f.owner.query(api.notifications.list, { key: DISPLAY })).map((n) => [n.text, n.call]))
+    // Before the workspace has a page, its notification leads nowhere, and the workspace shows its call all the same
+    await f.laptop.action(api.attention.call, { key: f.key, sentence: 'Which week suits you?' })
+    await f.laptop.action(api.attention.call, { slug: 'plan', sentence: 'Is the plan right?' })
+    await f.laptop.mutation(api.notifications.send, { text: 'The plan is ready', slug: 'plan' })
+    expect(await where()).toEqual({
+      'Which week suits you?': { slug: null, workspace: f.key },
+      'Is the plan right?': { slug: 'plan', workspace: null },
+      'The plan is ready': null,
+    })
+    // The workspace shows the plan: its own call comes first in its seat, and the plan's is there once it has none
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { face: f.ids.plan })
+    })
+    expect(await where()).toMatchObject({ 'Which week suits you?': { slug: null, workspace: f.key }, 'Is the plan right?': { slug: 'plan', workspace: null } })
+    await f.laptop.mutation(api.attention.off, { key: f.key })
+    expect(await where()).toEqual({ 'Is the plan right?': { slug: 'plan', workspace: f.key }, 'The plan is ready': null })
+    vi.clearAllTimers()
+  })
+
   test('calls on many pages, and `it notify`, are told the person from one allowance of notifications, and a call past it is open all the same, untold', async () => {
     const f = await fixture()
     const pages = 40

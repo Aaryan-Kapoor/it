@@ -9,7 +9,7 @@ import { useAction, useMutation, useQuery } from 'convex/react'
 import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
 import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, giveBack, type Picked, tooLongSaid, useAttach, useDraft, useDropped } from './attach'
-import { type Call, CallCard, SeenCall } from './call'
+import { type Call, CallCard, ForWhat, SeenCall } from './call'
 import { FIND_PAGE } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { ageSaid, api, displayKey, FIND_KEY, type Id, NOT_YET_REVOKED, refusal, serverNow, useBackendTakes } from './lib'
@@ -330,12 +330,13 @@ function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonE
     >
       <Shield on={p.settling} />
       {p.w.call?.framed && <CallCard call={p.w.call} shows={p.allowed.answer} most={360} className="ws-cap-call" />}
-      {kept && <SeenCall call={kept} onPutAway={p.onPutAway} className="ws-cap-call" />}
+      {kept && <SeenCall call={kept} onPutAway={p.onPutAway} className="ws-cap-call" said />}
       <div className="ws-cap">
         <Who w={p.w} tone={p.tone} />
         {/* What is cut short here is whole in its title, as in the bar */}
         <span className="ws-cap-line" role="status" aria-live="polite" title={[says, line.after].filter(Boolean).join(' · ')}>
           <Line text={says} className="ws-cap-main" />
+          <ForWhat call={says === line.text ? null : p.w.call} />
           {line.after && <small> · {line.after}</small>}
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}
@@ -701,7 +702,10 @@ function StateStrip(p: SeatProps & { app: string }) {
     return (
       <div className="ws-p-state">
         <span className="ws-sdot" data-s="needs" />
-        <span className="ws-p-state-t">Needs you</span>
+        <span className="ws-p-state-t" role="status">
+          Needs you
+          <ForWhat call={p.w.call} />
+        </span>
         <span className="ws-clock">{ageSaid(since, p.now)}</span>
         {/* Its agent may work on while it waits: the run is stopped from here, as while it works */}
         {p.working && p.allowed.stop && (
@@ -1044,8 +1048,11 @@ export function TypeBox({
             />
           )}
           {takesFiles && refused && (
-            <p className="ws-box-refused" role="alert">
-              {refused}
+            <p className="ws-box-refused" role="status">
+              <span>{refused}</span>
+              <button type="button" className="ws-box-again" onClick={() => setRefused(null)}>
+                Got it
+              </button>
             </p>
           )}
           {tooLong && (

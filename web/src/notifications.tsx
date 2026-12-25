@@ -19,6 +19,8 @@ interface Note {
   slug: string | null
   /** The workspace it is opened in, which shows what it speaks of. An older backend says nothing of one. */
   workspace?: string | null
+  /** Where the call it told of is shown: under the bar of that page, and in the seat of that workspace. None for one that told of no call, and an older backend says nothing of it. */
+  call?: { slug: string | null; workspace: string | null } | null
   sticky: boolean
   buttons: { label: string; action: string }[]
   at: number
@@ -28,6 +30,9 @@ interface Note {
 const TOAST_MS = 8_000
 /** Where a notification is opened: in the workspace that shows what it speaks of, and else at its page. */
 const openNote = (n: Note) => navigate(n.workspace ? `/w/${n.workspace}` : `/p/${n.slug}`)
+/** Whether a notification told of a call that is shown at this address: where the person is there, the call is told once, by itself. */
+const shownAt = ({ call }: Note, path: string): boolean =>
+  call != null && ((call.slug !== null && path === `/p/${call.slug}`) || (call.workspace !== null && path === `/w/${call.workspace}`))
 /**
  * Whether a notification leads anywhere on this display: to its page, and nowhere else on a display
  * locked to another page, which keeps to that page and is offered no way to one it cannot open.
@@ -62,13 +67,19 @@ const unsay = (id: number) => {
   said = said.filter((s) => s.id !== id)
   tell()
 }
+/** How long words take to be found and read to their end, at an easy pace. */
+const readIn = (text: string): number => 1000 + text.length * 50
 /**
  * Shows a few words over whatever is on screen, for a moment, with one thing to do about them
- * where there is one. Words with something to do stay long enough to be read and done.
+ * where there is one. Words with something to do stay long enough to be read and done, and a long
+ * sentence long enough to be read to its end. The same words said again while they are still there
+ * take their own place, with their whole time again, and do not stand there twice.
  */
 export function say(text: string, tone: Said['tone'] = 'info', action?: SaidAction): void {
   const id = nextId++
-  said = [...said, { id, text, tone, ...(action ? { action } : {}), ms: action ? 7000 : tone === 'error' ? 6000 : 2600 }]
+  const ms = Math.max(action ? 7000 : tone === 'error' ? 6000 : 2600, readIn(text))
+  const others = said.filter((s) => s.text !== text || s.tone !== tone || s.action || action)
+  said = [...others, { id, text, tone, ...(action ? { action } : {}), ms }]
   tell()
 }
 /** Copies something, and says whether it was: with `what`, such as "Link copied", or as anything that did not work is said. */
@@ -92,6 +103,8 @@ export interface Waiting {
   tell?: (words: string) => void
   asksPerson?: boolean
 }
+/** What was asked of It and is not answered yet. Once none is left, nothing waits, and what says that something does goes. */
+const unanswered = new Set<Promise<unknown>>()
 /**
  * Says that something pressed waits, where It cannot be reached to do it: nothing else would say
  * so, and it is done later. A connection can say that it is there and carry nothing, so what is
@@ -102,8 +115,11 @@ export interface Waiting {
  */
 export function orWaits<T>(asked: Promise<T>, { tell = (words) => say(words, 'error'), asksPerson = false }: Waiting = {}): Promise<T> {
   let done = false
+  if (!asksPerson) unanswered.add(asked)
   const over = () => {
     done = true
+    unanswered.delete(asked)
+    if (!unanswered.size) for (const s of said) if (s.text === WAITS || s.text === UNANSWERED) unsay(s.id)
   }
   asked.then(over, over)
   setTimeout(() => {
@@ -291,21 +307,32 @@ const Listed = () => <Stack notes={useQuery(api.notifications.list, { key: displ
 function Stack({ notes }: { notes: Note[] | undefined }) {
   const own = useSyncExternalStore(watchSaid, () => said)
   const opened = useOpened()
+  const path = usePath()
+  const seen = useMutation(api.notifications.seen)
   // A toast is for what arrives while the site is open. Whatever was already there when it
   // loaded is in the tray; "already there" is the newest one at that moment, so no clock of
   // this browser's is compared with the backend's.
   const since = useRef<number | null>(null)
   if (notes !== undefined && since.current === null) since.current = notes.reduce((newest, n) => Math.max(newest, n.at), 0)
   const [gone, setGone] = useState<Set<string>>(new Set())
-  const waiting = (notes ?? []).filter((n) => since.current !== null && n.at > since.current && !gone.has(n.id) && !n.answer)
+  // One that tells of the call the person has in front of them is not shown over it, nor once they leave it
+  const waiting = (notes ?? []).filter((n) => since.current !== null && n.at > since.current && !gone.has(n.id) && !n.answer && !shownAt(n, path))
   const fresh = waiting.slice(0, AT_ONCE)
   const hide = (id: string) => setGone((g) => new Set(g).add(id))
+  // Pressed, or put away with its cross or Escape, it has been seen, as in the tray: the bell no
+  // longer counts it as new, and it is not pushed to a display that has been closed since. It is
+  // still in the tray. One that went by itself may not have been seen by anyone
+  const putAway = useCallback(
+    (ids: string[]) => {
+      setGone((g) => new Set([...g, ...ids]))
+      void seen({ key: displayKey(), ids: ids as Id<'notifications'>[] }).catch(() => {})
+    },
+    [seen],
+  )
   // One that goes by itself and has been pushed past those shown by newer ones is not shown once
   // they have gone: an older word coming up after the newer had gone said what was no longer so.
   // One with buttons, or marked to stay, waits for its turn
-  const passed = waiting
-    .slice(AT_ONCE)
-    .filter((n) => !n.sticky && n.buttons.length === 0)
+  const passed = [...waiting.slice(AT_ONCE).filter((n) => !n.sticky && n.buttons.length === 0), ...(notes ?? []).filter((n) => shownAt(n, path))]
     .map((n) => n.id)
     .join(',')
   useEffect(() => {
@@ -316,7 +343,7 @@ function Stack({ notes }: { notes: Note[] | undefined }) {
   useEffect(() => {
     const away = () => {
       if (!shownIds && !own.length) return false
-      if (shownIds) setGone((g) => new Set([...g, ...shownIds.split(',')]))
+      if (shownIds) putAway(shownIds.split(','))
       for (const s of own) unsay(s.id)
       return true
     }
@@ -324,7 +351,7 @@ function Stack({ notes }: { notes: Note[] | undefined }) {
     return () => {
       if (toPutAway === away) toPutAway = null
     }
-  }, [shownIds, own])
+  }, [shownIds, own, putAway])
 
   // The region is there while nothing is in it, so that what comes into it is said: one made with its words already in it is often not
   return (
@@ -333,7 +360,7 @@ function Stack({ notes }: { notes: Note[] | undefined }) {
         <Own key={`own-${s.id}`} s={s} waiting={opened} />
       ))}
       {fresh.map((n, i) => (
-        <Toast key={n.id} n={n} place={placeOf(own.length, fresh, i)} waiting={opened} onHide={() => hide(n.id)} />
+        <Toast key={n.id} n={n} place={placeOf(own.length, fresh, i)} waiting={opened} onHide={() => hide(n.id)} onPutAway={() => putAway([n.id])} />
       ))}
     </div>
   )
@@ -395,8 +422,8 @@ function Settling({ on }: { on: boolean }) {
   )
 }
 
-/** A new notification, over whatever is on screen: pressed, it opens its page where it has one. */
-function Toast({ n, place, waiting, onHide }: { n: Note; place: string; waiting: boolean; onHide: () => void }) {
+/** A new notification, over whatever is on screen: pressed, it opens its page where it has one. It goes by itself (`onHide`), or is put away by the person. */
+function Toast({ n, place, waiting, onHide, onPutAway }: { n: Note; place: string; waiting: boolean; onHide: () => void; onPutAway: () => void }) {
   const box = useRef<HTMLDivElement>(null)
   const settling = !useStill(box, `${n.id} ${place}`)
   const leads = useLeads()(n)
@@ -413,7 +440,7 @@ function Toast({ n, place, waiting, onHide }: { n: Note; place: string; waiting:
       {...on}
       onClick={() => {
         if (leads) openNote(n)
-        onHide()
+        onPutAway()
       }}
     >
       <Settling on={settling} />
@@ -424,7 +451,7 @@ function Toast({ n, place, waiting, onHide }: { n: Note; place: string; waiting:
         aria-label="Dismiss"
         onClick={(e) => {
           e.stopPropagation()
-          onHide()
+          onPutAway()
         }}
       >
         ×
@@ -483,7 +510,9 @@ function BellAndTray({ compact = false }: { compact?: boolean }) {
   const dismiss = useMutation(api.notifications.dismiss)
   const [open, setOpen] = useState(false)
   const now = useNow()
-  const unseen = (notes ?? []).filter((n) => !n.seen).length
+  const path = usePath()
+  // What told of the call that is in front of the person is not counted as something new beside it
+  const unseen = (notes ?? []).filter((n) => !n.seen && !shownAt(n, path)).length
   // Exactly what the tray is showing, and nothing the person has not been shown
   const unseenIds = (notes ?? [])
     .filter((n) => !n.seen)
