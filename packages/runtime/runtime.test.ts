@@ -16,6 +16,11 @@ interface Port {
 const APP = 'http://app.test'
 /** Where the page is told to ask to keep its showing going. */
 const KEEP = '/s/a-token/__it/keep'
+/** Has the stand-in go by the name Chromium goes by. It goes by none of its own, as Firefox and Safari do not. */
+const inChromium = (w: any) =>
+  Object.defineProperty(w.navigator, 'userAgent', {
+    value: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36',
+  })
 
 /** Loads the script into a fresh page, with a clock the test moves by hand. `before` is done to the page first, as a browser would have. */
 function load(html = '', before: (w: any) => void = () => {}) {
@@ -716,6 +721,7 @@ describe('the script inside a page', () => {
     test('a link that would open a window holding what the page made is not followed, and one followed in the frame is', async () => {
       const p = load(
         '<a id="script" href="javascript:void(0)" target="_blank">script</a><a id="data" href="data:text/html,hi" target="w">data</a><a id="blob" href="blob:http://content.test/0f0" target="_top">blob</a><a id="here" href="javascript:void(0)">here</a><a id="saved" href="blob:http://content.test/0f1" target="_blank" download="notes.txt">saved</a>',
+        inChromium,
       )
       const doc = p.w.document
       // Whether the click was to be followed once It had seen it: a handler of the page's own, after It's, says, and then keeps the stand-in browser from following it
@@ -736,6 +742,7 @@ describe('the script inside a page', () => {
       const p = load(
         '<a id="notes" href="notes.txt" download>notes</a><a id="named" href="data/sales.json" download="June sales.json">sales</a><a id="away" href="https://elsewhere.invalid/x.pdf" download>away</a>',
         (w) => {
+          inChromium(w)
           w.fetch = async (url: string) => ({ ok: true, status: 200, blob: async () => new w.Blob([`the file at ${url}`]) })
           w.URL.createObjectURL = () => 'blob:http://content.test/kept'
           w.URL.revokeObjectURL = () => {}
@@ -757,6 +764,88 @@ describe('the script inside a page', () => {
         { href: 'blob:http://content.test/kept', download: 'notes.txt' },
         { href: 'blob:http://content.test/kept', download: 'June sales.json' },
       ])
+    })
+
+    /** A page whose files answer, with what is handed to each frame it downloads from, which the stand-in browser does not run: what is `refused` by name is not taken there. */
+    const saving = (html: string, { before, refused }: { before?: (w: any) => void; refused?: string } = {}) => {
+      const handed: { name: string; file: string; origin: string }[] = []
+      const p = load(html, (w) => {
+        w.MessageChannel = MessageChannel
+        w.fetch = async (url: string) =>
+          url.endsWith('gone.csv') ? { ok: false, status: 404 } : { ok: true, status: 200, blob: async () => `what is at ${url.slice(0, 40)}` }
+        const root = w.document.documentElement
+        const append = root.append
+        root.append = (frame: HTMLElement) => {
+          const postMessage = ({ file, name }: { file: string; name: string }, origin: string, [port]: MessagePort[]) => {
+            if (name === refused) return
+            handed.push({ name, file, origin })
+            port!.postMessage(1)
+          }
+          Object.defineProperty(frame, 'contentWindow', { value: { postMessage } })
+          append.call(root, frame)
+        }
+        before?.(w)
+      })
+      const taken = async () => {
+        await new Promise((r) => setTimeout(r, 50))
+        return handed
+      }
+      return { ...p, taken }
+    }
+
+    test('where the browser downloads nothing that a page holds from its frame, as Firefox and Safari do not, a file is downloaded from a frame inside the page: one of its own, one its script made, and one written into its address', async () => {
+      const p = saving(
+        '<a id="own" href="notes.txt" download>own</a><a id="made" href="blob:null/0f1" download="made.csv">made</a><a id="data" href="data:text/csv,a%2Cb" download>data</a><a id="kept" href="blob:null/0f2" download="kept.csv">kept</a>',
+      )
+      const doc = p.w.document
+      doc.getElementById('kept').addEventListener('click', (e: Event) => e.preventDefault())
+      const went = ['own', 'made', 'data', 'kept'].map((id) =>
+        doc.getElementById(id).dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, cancelable: true })),
+      )
+      expect(went).toEqual([false, false, false, false])
+      // Most scripts that save a file never put the link they follow in the document, and follow it by either of these
+      const loose = (name: string) => Object.assign(doc.createElement('a'), { href: `blob:null/${name}`, download: `${name}.png` })
+      loose('clicked').click()
+      loose('sent').dispatchEvent(new p.w.MouseEvent('click', { cancelable: true }))
+      // One that cannot be kept from being followed finds the link leading nowhere, and leaves it as it was
+      const plain = loose('plain')
+      plain.dispatchEvent(new p.w.MouseEvent('click'))
+      expect(plain.href).toBe('blob:null/plain')
+      const taken = loose('taken')
+      taken.addEventListener('click', (e: Event) => e.preventDefault())
+      taken.click()
+      expect(await p.taken()).toEqual([
+        { name: 'notes.txt', file: 'what is at http://content.test/s/a-token/v/3/notes.', origin: '*' },
+        { name: 'made.csv', file: 'what is at blob:null/0f1', origin: '*' },
+        { name: 'download', file: 'what is at data:text/csv,a%2Cb', origin: '*' },
+        { name: 'clicked.png', file: 'what is at blob:null/clicked', origin: '*' },
+        { name: 'sent.png', file: 'what is at blob:null/sent', origin: '*' },
+        { name: 'plain.png', file: 'what is at blob:null/plain', origin: '*' },
+      ])
+    })
+
+    test('Chromium downloads what a page holds by itself, and is left to', async () => {
+      const p = saving('<a id="made" href="blob:null/0f1" download="made.csv">made</a>', { before: inChromium })
+      let followed = false
+      p.w.addEventListener('click', (e: Event) => {
+        followed = !e.defaultPrevented
+        e.preventDefault()
+      })
+      p.w.document.getElementById('made').dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, cancelable: true }))
+      expect([followed, await p.taken()]).toEqual([true, []])
+    })
+
+    test('a file that could not be downloaded is said to the site, which says it above the page: one the page has not got, and one the browser did not take', async () => {
+      const p = saving('<a id="gone" href="gone.csv" download>gone</a><a id="made" href="blob:null/0f1" download="made.csv">made</a>', { refused: 'made.csv' })
+      const port = p.answer()
+      for (const id of ['gone', 'made']) p.w.document.getElementById(id).dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, cancelable: true }))
+      await new Promise((r) => setTimeout(r, 5))
+      await p.advance(6000)
+      expect(port.sent.filter((m) => m.type === 'it:fault').map((m) => m.message)).toEqual([
+        'gone.csv could not be downloaded: the file answered 404',
+        'made.csv could not be downloaded: this browser did not take it',
+      ])
+      expect(p.w.document.querySelector('html > iframe[hidden]')).toBeNull()
     })
 
     test('a window the page opens is given no opener and no referrer, one to another site opens in a tab of its own, and one of what the page made is not opened', async () => {
@@ -969,6 +1058,7 @@ describe('the script inside a page', () => {
           '<a id="saved" href="blob:http://content.test/0f1" download="notes.txt">saved</a>',
           '<a id="out" href="https://elsewhere.invalid/">elsewhere</a>',
         ].join(''),
+        inChromium,
       )
       const doc = p.w.document
       // Whether the way was still open by the time the page's own handler on the link heard of it, and once It had seen it after the page's handlers

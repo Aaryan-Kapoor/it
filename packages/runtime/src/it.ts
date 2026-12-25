@@ -1293,28 +1293,118 @@ function onTheWay(e: Event, capture: boolean, sends = true): void {
     e.preventDefault()
     openedBySite(to.href)
   }
-  // A link to one of the page's own files that asks for it to be downloaded: a browser takes
-  // `download` only from a link of the document's own origin, which a page's own files are not
-  // (SANDBOX), and would show the file in the page's place. So the file is fetched from here and
-  // handed to the browser to download, and the page stays as it was
-  if (to && link.hasAttribute('download') && (to.protocol === 'http:' || to.protocol === 'https:') && to.origin === home) {
-    e.preventDefault()
-    void downloaded(to, link.getAttribute('download') ?? '')
+  saves(link, e)
+}
+/**
+ * Whether the browser downloads what the page itself holds, a `blob:` or a `data:` address, from the
+ * page's own frame. Firefox and Safari hold what a link in a frame leads to, a download as well, to
+ * the addresses the site around it may show there, and refuse one of the page's making with no word
+ * to its script. Chromium alone, by any name it goes by, asks that of what is shown and not of what
+ * is downloaded.
+ */
+const DOWNLOADS_ITS_OWN = /Chrome\//.test(navigator.userAgent)
+/**
+ * A link that asks for a file to be downloaded, followed by `e`, is seen to here where the browser
+ * would not download it from the page's frame. A browser takes `download` only from a link of the
+ * document's own origin, which a page's own files are not (SANDBOX), and would show the file in the
+ * page's place: so one of those is fetched from here. And what the page itself holds goes the same
+ * way where the browser downloads nothing of that kind from this frame. The page stays as it was.
+ */
+function saves(link: Element, e: Event): void {
+  const to = leadsTo(link)
+  if (!to || !link.hasAttribute('download') || e.defaultPrevented) return
+  const itsFile = (to.protocol === 'http:' || to.protocol === 'https:') && to.origin === home
+  if (!itsFile && (DOWNLOADS_ITS_OWN || (to.protocol !== 'blob:' && to.protocol !== 'data:'))) return
+  if (e.cancelable) e.preventDefault()
+  else withhold(link)
+  void downloaded(to, link.getAttribute('download')?.trim() || (itsFile && decoded(to.pathname.split('/').pop() ?? '')) || 'download')
+}
+/**
+ * A click that a script sends without saying that it can be kept from doing what it does, as
+ * `new MouseEvent('click')` is, would be followed by the browser as well. The link leads nowhere until
+ * that click has been sent, and then where it led.
+ */
+const withheld: [link: Element, href: string][] = []
+function withhold(link: Element): void {
+  const href = link.getAttribute('href')
+  if (href === null) return
+  withheld.push([link, href])
+  link.removeAttribute('href')
+}
+/** A file's name as its address has it, or as it is written there where that is no name in letters. */
+function decoded(name: string): string {
+  try {
+    return decodeURIComponent(name)
+  } catch {
+    return name
   }
 }
-/** Downloads one of the page's own files under the name its link gives, or else the file's own. */
-async function downloaded(to: URL, named: string): Promise<void> {
+/** Downloads what an address of the page's own leads to under a name. A script may let go of a `blob:` address the moment it has followed it, so it is asked for at once. */
+async function downloaded(to: URL, name: string): Promise<void> {
   try {
     const answer = await fetch(to.href)
     if (!answer.ok) throw new Error(`the file answered ${answer.status}`)
-    const kept = URL.createObjectURL(await answer.blob())
+    const file = await answer.blob()
+    if (!DOWNLOADS_ITS_OWN) return await downloadedAside(file, name)
+    const kept = URL.createObjectURL(file)
     const a = document.createElement('a')
     a.href = kept
-    a.download = named.trim() || decodeURIComponent(to.pathname.split('/').pop() ?? '') || 'download'
+    a.download = name
     a.click()
-    setTimeout(() => URL.revokeObjectURL(kept), 60_000)
+    setTimeout(() => URL.revokeObjectURL(kept), DOWNLOADING_MS)
   } catch (err) {
-    console.warn(`[It] ${to.pathname.split('/').pop()} could not be downloaded: ${err instanceof Error ? err.message : 'it did not arrive'}`)
+    // Said above the page and to its agent, as what the page's script fails with is: the person pressed something, and nothing came of it
+    const said = `${name} could not be downloaded: ${err instanceof Error ? err.message : 'it did not arrive'}`
+    console.warn(`[It] ${said}`)
+    fault(said)
+  }
+}
+/** How long what is being downloaded is kept for the browser to read, and how long the document it is downloaded from has to take it. */
+const DOWNLOADING_MS = 60_000
+const TAKEN_MS = 5000
+/** The document a file is downloaded from: it is handed the file and its name, once, and presses a link to it. */
+const ASIDE =
+  "<script>onmessage=(e)=>{const a=document.createElement('a');a.href=URL.createObjectURL(e.data.file);a.download=e.data.name;document.body.append(a);a.click();e.ports[0].postMessage(1)}</script><body>"
+/**
+ * Downloads a file from a frame of the page's own, out of sight in it: what a frame in the page may
+ * lead to is held to the page's policy, which names no addresses, and not to the site's. So nothing
+ * is opened for it. The frame is in the sandbox the page is in, with no origin but its own, and is
+ * let do nothing that the page is not. Fails where the frame does not take the file, as where the
+ * page has a policy of its own that lets no script written into it run.
+ */
+function downloadedAside(file: Blob, name: string): Promise<void> {
+  const aside = document.createElement('iframe')
+  aside.hidden = true
+  aside.srcdoc = ASIDE
+  return new Promise<void>((done, fail) => {
+    const { port1, port2 } = new MessageChannel()
+    const late = setTimeout(() => {
+      aside.remove()
+      fail(new Error('this browser did not take it'))
+    }, TAKEN_MS)
+    port1.onmessage = () => {
+      clearTimeout(late)
+      port1.close()
+      setTimeout(() => aside.remove(), DOWNLOADING_MS)
+      done()
+    }
+    aside.addEventListener('load', () => aside.contentWindow?.postMessage({ file, name }, '*', [port2]), { once: true })
+    document.documentElement.append(aside)
+  })
+}
+/**
+ * A link that a script made and follows without having put it in the document, as most do that save
+ * a file: no event of it reaches the window, so it is heard on the link itself, after the page's own
+ * handlers there.
+ */
+function savingApart<T>(link: EventTarget, follow: () => T): T {
+  if (!(link instanceof Element) || !isLink(link) || link.isConnected || !link.hasAttribute('download')) return follow()
+  const followed = (e: Event) => saves(link, e)
+  link.addEventListener('click', followed)
+  try {
+    return follow()
+  } finally {
+    link.removeEventListener('click', followed)
   }
 }
 /** What hears links followed: in the window, before the page's handlers and after them, and in a root, after the handlers there. Each is one function, so that putting it back where it is already does nothing. */
@@ -1440,8 +1530,14 @@ function beforeFollowing(target: unknown): void {
 }
 const dispatch = EventTarget.prototype.dispatchEvent
 EventTarget.prototype.dispatchEvent = function (this: EventTarget, event: Event) {
-  if (event?.type === 'click') beforeFollowing(this)
-  return dispatch.call(this, event)
+  if (event?.type !== 'click') return dispatch.call(this, event)
+  beforeFollowing(this)
+  try {
+    // As in the browser, only a click of the mouse's kind follows a link
+    return event instanceof MouseEvent ? savingApart(this, () => dispatch.call(this, event)) : dispatch.call(this, event)
+  } finally {
+    for (const [link, href] of withheld.splice(0)) link.setAttribute('href', href)
+  }
 }
 const requestSubmit = HTMLFormElement.prototype.requestSubmit
 if (typeof requestSubmit === 'function')
@@ -1460,7 +1556,7 @@ HTMLElement.prototype.click = function (this: HTMLElement) {
       if (to && SYSTEM.has(to.protocol) && !this.hasAttribute('download') && siteOpens()) return openedBySite(to.href)
     }
   }
-  return clickElement.call(this)
+  savingApart(this, () => clickElement.call(this))
 }
 const submitForm = HTMLFormElement.prototype.submit
 HTMLFormElement.prototype.submit = function (this: HTMLFormElement) {
