@@ -3508,6 +3508,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     async () => ({ said: await mediaQuestion.textContent(), cameraChip: await liveRow.count() }),
     () => ({ said: '', cameraChip: 0 }),
   )
+  // The question has come up where the one before it was allowed, and what has just come up takes no press for a moment
+  await page.waitForTimeout(1200)
   if (askedForTheMic.said) await mediaQuestion.getByRole('button', { name: 'Allow', exact: true }).click()
   const besideSaid = await recOut(page)
     .filter({ hasText: /^(hearing|refused)/ })
