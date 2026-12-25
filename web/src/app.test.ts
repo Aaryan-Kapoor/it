@@ -407,6 +407,67 @@ describe('a tab open since before It was updated', () => {
   )
 })
 
+describe('a tab open through the update of the machine It runs on', () => {
+  test('is asked to reload once: by the bar over Pages there, and in the top bar on the site’s other parts', async () => {
+    const [major] = version.split('.').map(Number) as [number]
+    const to = `${major + 1}.0.0`
+    cookie = CODES.ownercode00000000001!
+    service = { functions: 'current', version: to }
+    watched['artifacts:list'] = [
+      { id: 'page-1', slug: 'plan', title: 'Plan', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 },
+    ]
+    watched['machines:list'] = [
+      {
+        id: 'm',
+        name: 'desk',
+        lastSeenAt: Date.now(),
+        connectorVersion: to,
+        runsIt: true,
+        latest: to,
+        upgrade: { at: Date.now(), state: 'done', version: to },
+        runs: [],
+        harnesses: [],
+        wanted: [],
+      },
+    ]
+    await start()
+    const asks = () => [...host.querySelectorAll('button')].map((b) => b.textContent).filter((t) => t?.includes('Reload'))
+    expect(asks()).toEqual(['Reload'])
+    expect(host.querySelector('.update-bar')!.textContent).toContain('Reload this tab to use it.')
+    const { navigate } = await import('./lib')
+    await act(async () => {
+      navigate('/machines')
+      await tick()
+    })
+    expect(asks()).toEqual(['It was updated · Reload'])
+  })
+})
+
+describe('Turn on notifications, in the bar', () => {
+  test('pressed while It cannot be reached, is said to wait, as its switch says', async () => {
+    const there = client.connectionState
+    vi.stubGlobal('Notification', { permission: 'granted' })
+    vi.stubGlobal('PushManager', class {})
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: { getRegistration: async () => ({}), register: async () => ({}), ready: Promise.resolve(), addEventListener: () => {} },
+    })
+    answers['push:publicKey'] = () => new Promise(() => {})
+    try {
+      cookie = CODES.ownercode00000000001!
+      await start()
+      const { WAITS } = await import('./notifications')
+      client.connectionState = () => ({ isWebSocketConnected: false })
+      await press('Turn on notifications')
+      await act(() => tick(850))
+      expect([...host.querySelectorAll('.toast')].map((t) => t.textContent)).toEqual([WAITS])
+    } finally {
+      client.connectionState = there
+      Reflect.deleteProperty(navigator, 'serviceWorker')
+    }
+  })
+})
+
 describe('a newer It', () => {
   const PAGE = { id: 'page-1', slug: 'plan', title: 'Plan', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 }
   const drawn = () => ['.update-bar', '.update-top'].map((s) => host.querySelector(s) !== null)
@@ -1714,12 +1775,49 @@ describe('the owner, where It has workspaces', () => {
       await settle()
       const { askPerson } = await import('./media')
       const asked = askPerson({ page: NOTES.id, title: 'Release notes', agent: null, machine: null, kinds: ['camera'] })
-      const pressEscape = () => act(async () => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+      const pressEscape = () =>
+        act(async () => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
       await pressEscape()
       expect(await asked.answer).toBe(false)
       expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
       await pressEscape()
       expect(location.pathname).toBe('/')
+    })
+
+    test('takes neither the slash nor F while something open over it has the keyboard, and takes both again once that is closed', async () => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = NOTES
+      watched['workspaces:get'] = opened({ face: { slug: 'notes', title: 'Release notes', version: 1 } })
+      // A browser that can go fullscreen, and what it is asked for
+      let whole = 0
+      Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, value: true })
+      document.documentElement.requestFullscreen = async () => void whole++
+      const keyed = async (key: string) => {
+        await act(async () => {
+          document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+          await tick()
+        })
+      }
+      try {
+        await start('/')
+        await go('/w/wotheraaaaaaaaaaaaa')
+        await settle()
+        await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+        await act(async () => host.querySelector<HTMLButtonElement>('.page-nav .notif-btn')!.click())
+        const tray = host.querySelector('.notif-panel')
+        await keyed('/')
+        await keyed('f')
+        expect([host.querySelector('.ws-seat--open'), whole, document.activeElement === tray]).toEqual([null, 0, true])
+        await keyed('Escape')
+        expect(host.querySelector('.notif-panel')).toBeNull()
+        await keyed('f')
+        await keyed('/')
+        expect([host.querySelector('.ws-seat--open') !== null, whole]).toEqual([true, 1])
+      } finally {
+        Reflect.deleteProperty(document, 'fullscreenEnabled')
+        Reflect.deleteProperty(document.documentElement, 'requestFullscreen')
+      }
     })
 
     test('is left with one Escape, as a page is, and with two where its seat is open', async () => {
@@ -1741,12 +1839,37 @@ describe('the owner, where It has workspaces', () => {
       await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
       await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Open the conversation"]')!.click())
       expect(host.querySelector('.ws-seat--open')).not.toBeNull()
+      // One that puts away a word of an input method is that method's, as most browsers say it and as Safari does
+      const box = host.querySelector<HTMLTextAreaElement>('.ws-seat--open textarea')!
+      box.focus()
+      for (const own of [{ isComposing: true }, { keyCode: 229 }])
+        await act(async () => void box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...own })))
+      expect([host.querySelector('.ws-seat--open') !== null, document.activeElement === box]).toEqual([true, true])
       await pressEscape()
       expect(host.querySelector('.ws-seat--open')).toBeNull()
       expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
       // At once, while the seat that closed still settles: Escape presses nothing in it
       await pressEscape()
       expect(location.pathname).toBe('/')
+    })
+
+    test('on a phone, the page under the seat’s sheet is out of reach of Tab and of a screen reader for as long as the sheet is open', async () => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = NOTES
+      watched['workspaces:get'] = opened({ face: { slug: 'notes', title: 'Release notes', version: 1 } })
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('760px'), addEventListener() {}, removeEventListener() {} }))
+      await start('/')
+      await go('/w/wotheraaaaaaaaaaaaa')
+      await settle()
+      const face = () => host.querySelector('.ws-face')!
+      expect(face().hasAttribute('inert')).toBe(false)
+      await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+      await act(async () => host.querySelector<HTMLButtonElement>('.ws-rest-b')!.click())
+      expect(host.querySelector('.ws-ground')).not.toBeNull()
+      expect(face().hasAttribute('inert')).toBe(true)
+      await act(async () => host.querySelector<HTMLButtonElement>('.ws-ground')!.click())
+      expect(face().hasAttribute('inert')).toBe(false)
     })
 
     test.each([
@@ -1853,6 +1976,9 @@ describe('the owner, where It has workspaces', () => {
         expect(host.querySelector('.name-refused')).not.toBeNull()
         delete answers['displays:rename']
       }
+      // An input method's own Escape puts a word away, and not the field
+      if (leave === 'Escape') await act(async () => void f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, isComposing: true })))
+      expect([leave, field()]).toEqual([leave, f])
       if (leave === 'Escape') await act(async () => void f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
       else await press(leave)
       expect([leave, field(), document.activeElement === named()]).toEqual([leave, null, true])

@@ -1,6 +1,6 @@
 // The site's one dialog (dialog.tsx), in a stand-in browser: where it is drawn, where it opens, and
 // the question asked in it.
-import { act, createElement, type ReactNode } from 'react'
+import { act, createElement, type ReactNode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, test, vi } from 'vitest'
 import { type Asker, Unanswered } from './backend'
@@ -47,6 +47,50 @@ test('a question asked from the bar over a page is drawn in the body, over the w
   expect(document.querySelector('.modal-overlay')).toBeNull()
   // And the keys go back to what asked
   expect(document.activeElement).toBe(wake)
+})
+
+test('a dialog gives the keyboard back to the button that was pressed for it, also where the browser gives no button the keyboard as it is pressed, as Safari does', async () => {
+  let open!: (is: boolean) => void
+  function Opens() {
+    const [is, set] = useState(false)
+    open = set
+    return createElement(
+      'span',
+      null,
+      createElement('button', { type: 'button', onClick: () => set(true) }, 'Take the tour'),
+      is && createElement(Dialog, { title: 'The tour', onClose: () => set(false), children: createElement('p', null, 'Welcome') }),
+    )
+  }
+  const host = await inABar(createElement(Opens))
+  const tour = host.querySelector('button')!
+  await act(async () => {
+    tour.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+    tour.click()
+  })
+  expect(document.querySelector('.modal-overlay')).not.toBeNull()
+  await act(async () => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+  expect([document.querySelector('.modal-overlay'), document.activeElement === tour]).toEqual([null, true])
+  // One that opened by itself long after a press is not taken for opened by it
+  tour.blur()
+  vi.spyOn(performance, 'now').mockReturnValue(performance.now() + 60_000)
+  await act(async () => open(true))
+  await act(async () => open(false))
+  expect(document.activeElement).toBe(document.body)
+  vi.restoreAllMocks()
+})
+
+test('Tab goes round what is in a dialog by the dialog’s own steps, so that a browser that passes over buttons does not leave it', async () => {
+  const fields = createElement('span', null, createElement('input', { defaultValue: 'plan' }), createElement('button', { type: 'button' }, 'Save'))
+  await inABar(createElement(Dialog, { title: 'Name it', onClose: () => {}, children: fields }))
+  const seen: string[] = []
+  for (const shiftKey of [false, false, false, false, true, true]) {
+    const tab = new KeyboardEvent('keydown', { key: 'Tab', shiftKey, bubbles: true, cancelable: true })
+    await act(async () => void document.activeElement!.dispatchEvent(tab))
+    seen.push(
+      `${document.activeElement!.getAttribute('aria-label') ?? (document.activeElement!.textContent || 'the field')}${tab.defaultPrevented ? '' : ' by the browser'}`,
+    )
+  }
+  expect(seen).toEqual(['Close', 'the field', 'Save', 'Close', 'Save', 'the field'])
 })
 
 /** A question with a step that cannot be undone, drawn and pressed: the step as it is taken, and what ends it. */

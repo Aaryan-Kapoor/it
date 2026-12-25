@@ -1,5 +1,6 @@
 import type { RefObject } from 'react'
 import { useEffect, useRef, useState } from 'react'
+import { composing } from './keys'
 import { hearLeft } from './lib'
 
 // Only the last opened dialog takes keys. Capture keeps Escape from reaching the page below. A dialog
@@ -8,6 +9,29 @@ import { hearLeft } from './lib'
 const layers: HTMLElement[] = []
 /** What had the keyboard as each open dialog opened, which is what asked for it and is given it back. */
 const askedBy = new Map<HTMLElement, HTMLElement | null>()
+/**
+ * The control that was pressed last by a pointer, for a moment. Safari gives the keyboard to no
+ * button that is pressed, so what opens as one is pressed would find that nothing had it, and
+ * give it back to nothing.
+ */
+let pressed: { on: HTMLElement; at: number } | null = null
+if (typeof document !== 'undefined')
+  document.addEventListener(
+    'pointerdown',
+    (e) => {
+      const on = e.target instanceof Element ? e.target.closest<HTMLElement>('button, a[href], [role="button"], summary') : null
+      pressed = on ? { on, at: performance.now() } : null
+    },
+    true,
+  )
+/** How long after a press what opens is taken to have been opened by it: a long press opens some, and what It has to say first others. */
+const OPENED_BY_MS = 2000
+/** What asks for a dialog as it opens: what has the keyboard, or else the control that was just pressed. */
+const asking = (): HTMLElement | null => {
+  const at = document.activeElement
+  if (at instanceof HTMLElement && at !== document.body) return at
+  return pressed && performance.now() - pressed.at < OPENED_BY_MS ? pressed.on : null
+}
 const boxOf = (at: Element | null) => layers.find((box) => box.contains(at))
 /** What a dialog that has the keyboard was asked for by, where one has it. */
 export const askedFrom = (at: Element | null): HTMLElement | null => askedBy.get(boxOf(at)!) ?? null
@@ -18,7 +42,7 @@ export const givesBackTo = (at: Element | null, next: HTMLElement): void => {
 }
 /** `held` keeps Escape from closing it, for as long as what was asked in it can be called back no more and is not answered. */
 export function useDialogKeys(panel: RefObject<HTMLElement | null>, close: () => void, open = true, opener?: RefObject<HTMLElement | null>, held = false) {
-  const [before] = useState(() => (document.activeElement instanceof HTMLElement ? document.activeElement : null))
+  const [before] = useState(asking)
   const closing = useRef(close)
   closing.current = close
   const heldNow = useRef(held)
@@ -30,7 +54,7 @@ export function useDialogKeys(panel: RefObject<HTMLElement | null>, close: () =>
     askedBy.set(box, before)
     if (!box.contains(document.activeElement)) box.focus()
     const key = (event: KeyboardEvent) => {
-      if (layers.at(-1) !== box) return
+      if (layers.at(-1) !== box || composing(event)) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopImmediatePropagation()
@@ -44,13 +68,15 @@ export function useDialogKeys(panel: RefObject<HTMLElement | null>, close: () =>
             getComputedStyle(element).display !== 'none' &&
             getComputedStyle(element).visibility !== 'hidden',
         )
-        const first = all[0]
-        const last = all.at(-1)
-        const at = document.activeElement
-        if (!first || !last || !all.includes(at as HTMLElement) || (event.shiftKey && at === first) || (!event.shiftKey && at === last)) {
-          event.preventDefault()
-          ;(event.shiftKey ? (last ?? box) : (first ?? box)).focus()
-        }
+        // Each step is made here, as in a menu (pop.tsx), and none is left to the browser: Safari on a
+        // Mac passes over buttons unless it is set otherwise, and would go to a field behind the dialog
+        event.preventDefault()
+        const at = all.indexOf(document.activeElement as HTMLElement)
+        const next = event.shiftKey ? (at <= 0 ? all.length - 1 : at - 1) : at + 1 === all.length ? 0 : at + 1
+        const to = all[next] ?? box
+        to.focus()
+        // As a browser does with a field that Tab comes to
+        if (to instanceof HTMLInputElement) to.select()
       }
     }
     document.addEventListener('keydown', key, true)

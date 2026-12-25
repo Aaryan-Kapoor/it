@@ -16,6 +16,7 @@ import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid,
 import { breakable, Copyable, Dialog, useAsk, useTaking, Why } from './dialog'
 import { Glyph } from './glyphs'
 import { byCardName, keepLiveFirst, liveFirstNow } from './grid-data'
+import { composing } from './keys'
 import {
   agentName,
   ago,
@@ -40,7 +41,7 @@ import { say } from './notifications'
 import { thisPairing } from './outbox'
 import { NotYetHere } from './pages'
 import { goesAlong, type Paired, PairedBrowsers } from './paired'
-import { pushSupport, turnOffPush, turnOnPush } from './push'
+import { NOT_SECURE, notSecure, pushSupport, turnOffPush, turnOnPush } from './push'
 import { MediaGrants } from './recording'
 import type { MachineRow } from './start-data'
 import './pill.css'
@@ -148,6 +149,7 @@ function DisplayItem({
   }, [name, forgetRefusal])
   const support = pushSupport()
   const push = useChosen(d.push)
+  const agents = useChosen(d.agents !== false)
   const lockedTo = useChosen(d.lockedTo?.id ?? '')
   // Its name heads it, as a machine's does: under Displays on its own, and in Settings under the group it is in there
   const Name = owner ? 'h2' : 'h3'
@@ -170,7 +172,7 @@ function DisplayItem({
             maxLength={60}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && setName(null)}
+            onKeyDown={(e) => e.key === 'Escape' && !composing(e) && setName(null)}
           />
           <button type="submit" disabled={!name.trim()}>
             Save
@@ -272,6 +274,15 @@ function DisplayItem({
             />
           </label>
         )}
+        {/* No switch where it could not work, and why in its place: this is where one looks for it */}
+        {here && notSecure() && (
+          <div className="switch">
+            <span className="switch-text">
+              Notifications
+              <small className="switch-sub">{NOT_SECURE}</small>
+            </span>
+          </div>
+        )}
         {switchable && (owner || here) && d.agents !== undefined && (
           <label className="switch">
             <span className="switch-text">
@@ -282,9 +293,9 @@ function DisplayItem({
               type="checkbox"
               role="switch"
               aria-label={`Open to agents, ${d.name}`}
-              aria-checked={d.agents}
-              checked={d.agents}
-              onChange={() => act(allowAgents({ displayId: d.id as Id<'displays'>, allowed: !d.agents }))}
+              aria-checked={agents.shown}
+              checked={agents.shown}
+              onChange={() => agents.choose(!agents.shown, act(allowAgents({ displayId: d.id as Id<'displays'>, allowed: !agents.shown })))}
             />
           </label>
         )}
@@ -411,6 +422,7 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
 function Network() {
   const net = useNetwork()
   if (!net.offered) return null
+  const others = net.addresses.length - 1
   return (
     <section>
       <div className="section-head">
@@ -421,7 +433,7 @@ function Network() {
         {net.addresses.length > 0 && (
           <p className="panel-said">
             Another device opens It at <span className="mono">{net.addresses[0]}</span>
-            {net.addresses.length > 1 ? `, or at one of ${net.addresses.length - 1} more that “Add a display” lists.` : '.'}
+            {others > 0 ? `, or at ${others > 1 ? `one of ${others} more` : 'one more'} that “Add a display” lists.` : '.'}
           </p>
         )}
         <PhoneNote className="panel-said" />
@@ -470,7 +482,7 @@ function AddDisplay({ onClose, displays = [] }: { onClose: () => void; displays?
     <Dialog title="Add a display" onClose={onClose} className="pairing">
       {of.letIn ? (
         <p className="modal-lede" role="status">
-          {`${of.letIn.name} is paired as a screen. Give it a name of its own with Rename, under Displays.`}
+          {`${of.letIn.name} is paired as a screen. Give it a name of its own with Rename, under Displays. How long it stays lit is set on the device itself.`}
         </p>
       ) : !of.code ? (
         <NoCode of={of} />
@@ -551,11 +563,12 @@ function Qr({ text }: { text: string }) {
   )
 }
 
-/** One switch on a line of its own, by its name, with what stands in its way under the name where something does. */
-function SwitchRow({ name, on, onChange, sub, refused }: { name: string; on: boolean; onChange: () => void; sub?: string; refused?: ReactNode }) {
+/** One switch on a line of its own, by its name, with what stands in its way under the name where something does. With nothing to change, there is no switch on the line. */
+function SwitchRow({ name, on, onChange, sub, refused }: { name: string; on?: boolean; onChange?: () => void; sub?: string; refused?: ReactNode }) {
+  const Line = onChange ? 'label' : 'div'
   return (
     <li className="row">
-      <label className="switch switch--row">
+      <Line className="switch switch--row">
         {sub ? (
           <span className="switch-text">
             <span className="row-name">{name}</span>
@@ -564,8 +577,8 @@ function SwitchRow({ name, on, onChange, sub, refused }: { name: string; on: boo
         ) : (
           <span className="row-name">{name}</span>
         )}
-        <input type="checkbox" role="switch" aria-checked={on} checked={on} onChange={onChange} />
-      </label>
+        {onChange && <input type="checkbox" role="switch" aria-checked={on} checked={on} onChange={onChange} />}
+      </Line>
       {refused}
     </li>
   )
@@ -607,6 +620,7 @@ function PagesChoices({ display }: { display: DisplayRow | null }) {
             setStay(!stay)
           }}
         />
+        {display && notSecure() && <SwitchRow name="Notifications on this display" sub={NOT_SECURE} />}
         {display && support !== 'unsupported' && (
           <SwitchRow
             name="Notifications on this display"
@@ -865,7 +879,9 @@ export function Settings({
             ) : (
               <span className="row-main">
                 <span className="row-name">Paired as a screen</span>
-                <span className="row-sub">It can open every page and answer on it.</span>
+                <span className="row-sub">
+                  {display?.lockedTo ? 'Unlocked, it can open every page and answer on it.' : 'It can open every page and answer on it.'}
+                </span>
               </span>
             )}
             <span className="row-actions">

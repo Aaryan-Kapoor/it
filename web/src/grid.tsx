@@ -22,6 +22,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import { handsOn } from './asked'
 import { IconLink, IconMore, IconPin } from './brand'
 import { noteStayed, stayKept } from './composer-data'
 import { useAsk } from './dialog'
@@ -45,11 +46,13 @@ import {
   seenKept,
   stepFrom,
   type WorkspaceCardRow,
+  workspaceCard,
 } from './grid-data'
+import { composing, DIALOG_OR_MENU, openInSight } from './keys'
 import { ago, api, displayKey, heardBy, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { Menu, type MenuAt, type MenuRow, useAway } from './menu'
 import { flightFor } from './morph'
-import { copyAndSay, orWaits, say } from './notifications'
+import { copyLink, orWaits, say } from './notifications'
 import { agentName, awaySaid, DeletionStatus, deleteAsked, NoneFound, NotYetHere, PageCover, StandIn, useUnreachable } from './pages'
 import { openPill, Pill } from './pill'
 import type { MachineRow, ScreenRow } from './start-data'
@@ -189,9 +192,9 @@ export function PagesGrid({
   // Typing anywhere on Pages begins a page: the slash opens the composer in the pill's place, and a letter opens it with the letter typed
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.isComposing) return
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || composing(e)) return
       const at = document.activeElement
-      if (at?.closest('input, textarea, select, [contenteditable="true"]') || document.querySelector('[role="dialog"], [role="menu"]')) return
+      if (at?.closest('input, textarea, select, [contenteditable="true"]') || openInSight(DIALOG_OR_MENU)) return
       if (e.key === '/') {
         e.preventDefault()
         openPill({ by: 'keyboard' })
@@ -270,7 +273,6 @@ export function PagesGrid({
           : pin({ key: c.workspace.key })
         : organize({ artifactId: c.page!.id as Id<'artifacts'>, pinned: !c.pinned }),
     ).catch(failed)
-  const copyLink = (c: GridCard) => copyAndSay(`${location.origin}${c.href}`, 'Link copied')
   const archiveIt = (c: GridCard) => {
     const { key, title } = c.workspace!
     orWaits(archive({ key })).then(() => sayArchived(title, () => unarchive({ key })), failed)
@@ -300,7 +302,7 @@ export function PagesGrid({
       label: 'Copy link',
       run: () => {
         backTo(c.key)
-        void copyLink(c)
+        void copyLink(c.href)
       },
     },
     ...(canPin(c)
@@ -480,7 +482,7 @@ export function PagesGrid({
                             aria-label="Copy link"
                             onClick={(e) => {
                               closeTray(e.currentTarget)
-                              void copyLink(c)
+                              void copyLink(c.href)
                             }}
                           >
                             <IconLink />
@@ -698,7 +700,8 @@ export function Card({
   }
   const trayId = `card-actions-${c.key}`
   return (
-    <li className={`card page-card${tray?.open ? ' is-menu-open' : ''}`} data-state={c.state}>
+    // One brought back leaves the archived pages, with the keys on its button
+    <li ref={bringBack && handsOn} className={`card page-card${tray?.open ? ' is-menu-open' : ''}`} data-state={c.state}>
       {/* The agent's sentence is cut to the picture's width, and told whole to a pointer that rests on it, as the name under it is. Not on the link, whose name has it already */}
       <div className="card-frame-box" title={c.sentence ?? undefined}>
         <a
@@ -715,9 +718,12 @@ export function Card({
             onMenu &&
             ((e) => {
               e.preventDefault()
-              // Asked for with the keys, it opens at the card
+              // Asked for with the keys, it opens at the card. A browser gives that a place too, the middle
+              // of the card, and may say it of the mouse: what tells the two apart is the button, the right
+              // one, or on a Mac the left one with Control. A finger or a pen that rests presses none either
               const r = e.currentTarget.getBoundingClientRect()
-              const keys = !e.clientX && !e.clientY
+              const { pointerType } = e.nativeEvent as PointerEvent
+              const keys = e.button !== 2 && !e.ctrlKey && pointerType !== 'touch' && pointerType !== 'pen'
               onMenu(keys ? { x: r.left + 12, y: r.top + 12 } : { x: e.clientX, y: e.clientY }, keys)
             })
           }
@@ -887,8 +893,7 @@ function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: (byK
       onBlur={(e) => e.currentTarget.checkVisibility?.() !== false && done(true, false)}
       onKeyDown={(e) => {
         e.stopPropagation()
-        // Enter that takes a word from an input method, and Escape that puts one away, are that method's
-        if (e.nativeEvent.isComposing) return
+        if (composing(e)) return
         if (e.key === 'Enter') {
           e.preventDefault()
           done(true, true)
@@ -916,10 +921,24 @@ interface ArchivedOf {
  */
 function Archived({ list, onKeyDown, ...of }: ArchivedOf & { list: RefObject<HTMLUListElement | null>; onKeyDown: (e: ReactKeyboardEvent) => void }) {
   const [upTo, setUpTo] = useState(1)
+  // Whether the next few were asked for with the keys, which More had: they go to the first of those as they come
+  const byKeys = useRef(false)
+  const more = (keys: boolean) => {
+    byKeys.current = keys
+    setUpTo((n) => n + 1)
+  }
+  const come = useCallback(
+    (first: string) => {
+      if (!byKeys.current) return
+      byKeys.current = false
+      if (document.activeElement === document.body) cardEl(list.current, first)?.focus()
+    },
+    [list],
+  )
   return (
     <ul className="grid" ref={list} onKeyDown={onKeyDown}>
       {/* What is looked for may be among those not asked for yet, so a search asks for them all */}
-      <ArchivedPage {...of} cursor={null} left={of.query.trim() ? Number.POSITIVE_INFINITY : upTo} before={0} onMore={() => setUpTo((n) => n + 1)} />
+      <ArchivedPage {...of} cursor={null} left={of.query.trim() ? Number.POSITIVE_INFINITY : upTo} before={0} onMore={more} onCome={come} />
     </ul>
   )
 }
@@ -930,12 +949,16 @@ function ArchivedPage({
   left,
   before,
   onMore,
+  onCome,
   ...of
 }: ArchivedOf & {
   cursor: string | null
   left: number
   before: number
-  onMore: () => void
+  /** Told whether More was pressed with the keys. */
+  onMore: (keys: boolean) => void
+  /** Told the first card of those after `cursor`, once they are drawn. */
+  onCome: (first: string) => void
 }) {
   const said = useQuery(api.workspaces.archived, { cursor, numItems: ARCHIVED_PAGE }) as { workspaces: WorkspaceCardRow[]; next: string | null } | undefined
   // One brought back moves where the next few begin, and they are asked for again: until they are given, those that were there stay
@@ -945,6 +968,10 @@ function ArchivedPage({
   const unarchive = useMutation(api.workspaces.unarchive)
   const [seen] = useState(() => seenKept(serverNow()))
   const unreachable = useUnreachable()
+  const first = got?.workspaces[0]?.key
+  useLayoutEffect(() => {
+    if (cursor !== null && first) onCome(workspaceCard(first))
+  }, [cursor, first, onCome])
   if (!got)
     return unreachable ? (
       <li className="grid-empty">
@@ -977,10 +1004,10 @@ function ArchivedPage({
       {!got.next ? (
         drawn === 0 && of.none
       ) : left > 1 ? (
-        <ArchivedPage {...of} cursor={got.next} left={left - 1} before={drawn} onMore={onMore} />
+        <ArchivedPage {...of} cursor={got.next} left={left - 1} before={drawn} onMore={onMore} onCome={onCome} />
       ) : (
         <li className="grid-more">
-          <button type="button" className="grid-archived" onClick={onMore}>
+          <button type="button" className="grid-archived" onClick={(e) => onMore(e.detail === 0)}>
             More
           </button>
         </li>

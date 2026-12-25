@@ -149,6 +149,9 @@ describe('the bar over the grid', () => {
     await press('Later')
     expect(bar()).toBeNull()
     expect(top()!.textContent).toBe('Update')
+    // Which has the keys, since what was pressed has gone
+    await act(async () => new Promise((r) => setTimeout(r, 5)))
+    expect(document.activeElement).toBe(top())
     // Opened again it stays put off, until its while is over
     await shown()
     expect(bar()).toBeNull()

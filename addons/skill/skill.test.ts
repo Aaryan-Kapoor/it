@@ -480,6 +480,13 @@ describe('the agent skill', () => {
     expect(LIMITS.attentionSentence).toBe(300)
     expect(attention).toContain('one line of at most 300 characters')
     expect(ATTENTION.file).toBe('index.html')
+    // In the window on the front screen the head has the page's name and not the sentence, so the small page of the example asks for itself
+    expect(attention).toContain('the head is only the name of your page, so the small page says for itself what is asked')
+    expect(source('../../web/src/calls.tsx')).toContain('<span>{shown.name}</span>')
+    // How much of the sentence a display whose site is closed shows, as of any notification
+    expect(source('../../convex/push.ts')).toContain('job.body.slice(0, 180)')
+    expect(attention).toContain('of which a screen where It is closed shows the first 180')
+    expect(short).toContain('A closed display shows the first 180, and no buttons.')
     // A call with no small page ends when its page is opened, and one with a small page by its first answer
     expect(attention).toContain('it ends when the user opens the page')
     expect(attention).toContain("The first action it sends reaches you as an action of that page, marked as the call's answer, and ends the call.")
@@ -499,6 +506,7 @@ describe('the agent skill', () => {
     // The example is a fragment with two buttons, each of which sends an action through It
     const example = /```\nit attention "([^"]+)" --html '([\s\S]*?)'\n```/.exec(attention)!
     expect(attentionFault(example[1]!, Buffer.byteLength(example[2]!))).toBeNull()
+    for (const said of [example[1], example[2]]) expect(said).toContain('the 312 files older than a year?')
     const w = new JSDOM(`<!doctype html><body>${example[2]!.replace(/<script>[\s\S]*?<\/script>/, '')}</body>`, { runScripts: 'outside-only' }).window as any
     onTestFinished(() => w.close())
     const sent: string[] = []
@@ -542,6 +550,12 @@ describe('the agent skill', () => {
     expect(source('../../packages/cli/src/arrives.ts')).toContain("via: 'reopen'")
     expect(source('../../convex/machines.ts')).toContain('whether or not Auto-wake is on')
     expect(more.workspace).toContain('whether or not Auto-wake is on, in the mode they started it in')
+  })
+
+  test('tells an agent how a phone is paired by the button the site has for it, and not by the command that pairs a browser on the computer', () => {
+    expect(short).toContain('that "Add a display" under Displays on It\'s site pairs one')
+    expect(source('../../web/src/settings.tsx')).toContain('<Dialog title="Add a display"')
+    expect(skill).not.toContain('`it site` pairs one')
   })
 
   test('tells an agent what to do when no display took the page, and how to wait where nothing arrives by itself', () => {

@@ -123,6 +123,8 @@
   --t-lead: 16px;
   --t-lg: 17px;
   --t-xl: 22px;
+  /* What a size of its own, between these, grows by where they do, on a very wide screen */
+  --t-up: 0px;
 
   /* Controls: one height for every button, field and choice, taller where a finger presses */
   --ctl-h: 32px;
@@ -688,6 +690,10 @@ input[role="switch"]:disabled {
   font-size: var(--t-sm);
   color: var(--fg-muted);
   cursor: pointer;
+}
+/* A line that says why there is no switch on it has nothing to press */
+div.switch {
+  cursor: default;
 }
 /* A switch that is the whole of its row: what it switches at the left, the switch at the right */
 .switch--row {
@@ -2210,7 +2216,7 @@ input.card-title::selection {
   align-items: baseline;
   flex: 1;
   height: var(--nav-h);
-  font-size: 13px;
+  font-size: calc(13px + var(--t-up));
   /* The title keeps room of its own in the bar's row, so that what the bar says beside it goes
      below the controls sooner than take that room: with none, a long word of a failed wake was
      laid out in the title's row at a 960-pixel window, and the words beside the title were
@@ -2246,7 +2252,7 @@ input.card-title::selection {
   align-items: baseline;
   gap: 0;
   margin-left: 8px;
-  font-size: 11.5px;
+  font-size: var(--t-xs);
   color: var(--fg-muted);
   white-space: nowrap;
   /* Gives way long before the title does, where the two do not both fit */
@@ -2346,7 +2352,7 @@ input.card-title::selection {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: calc(12px + var(--t-up));
   color: var(--fg-muted);
   white-space: nowrap;
 }
@@ -2371,7 +2377,7 @@ input.card-title::selection {
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  font-size: 12px;
+  font-size: calc(12px + var(--t-up));
   color: var(--fg-muted);
   white-space: nowrap;
 }
@@ -2398,7 +2404,7 @@ input.card-title::selection {
   background: var(--interactive);
   color: var(--fg-muted);
   font: inherit;
-  font-size: 12px;
+  font-size: calc(12px + var(--t-up));
   cursor: pointer;
   flex: none;
 }
@@ -3001,7 +3007,7 @@ input.card-title::selection {
   align-items: baseline;
   gap: 9px;
   padding: 10px 13px;
-  font-size: 13px;
+  font-size: calc(13px + var(--t-up));
   line-height: 1.4;
 }
 .call-dot {
@@ -3021,7 +3027,7 @@ input.card-title::selection {
 }
 .call-since {
   flex: none;
-  font-size: 11.5px;
+  font-size: var(--t-xs);
   color: var(--fg-faint);
   font-variant-numeric: tabular-nums;
 }
@@ -3067,7 +3073,7 @@ input.card-title::selection {
 }
 .call-elsewhere {
   padding: 0 13px 11px;
-  font-size: 12.5px;
+  font-size: var(--t-sm);
   color: var(--fg-muted);
 }
 .call-seen {
@@ -3076,7 +3082,7 @@ input.card-title::selection {
   gap: 9px;
   padding: 8px 8px 8px 13px;
   border-radius: 12px;
-  font-size: 13px;
+  font-size: calc(13px + var(--t-up));
   background: var(--interactive);
   box-shadow: inset 0 0 0 1px var(--line);
 }
@@ -3143,7 +3149,7 @@ input.card-title::selection {
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--wait) 64%, transparent);
   color: var(--fg);
   font: inherit;
-  font-size: 12.5px;
+  font-size: var(--t-sm);
   font-weight: 550;
   line-height: 18.75px;
   white-space: nowrap;
@@ -3327,11 +3333,11 @@ iframe.page-frame.is-loaded {
   position: static;
   gap: 8px;
   padding: 0;
-  font-size: 12.5px;
+  font-size: var(--t-sm);
   line-height: 1.45;
 }
 .call-word .mount-why {
-  font-size: 13px;
+  font-size: calc(13px + var(--t-up));
 }
 
 /* ══ Dialogs ══ */
@@ -4653,11 +4659,13 @@ form.row-main {
   font-size: var(--t-sm);
   overflow-wrap: anywhere;
 }
-.net-way:has(input:disabled) {
+.net-way:has(input:disabled),
+.net-ways[aria-disabled="true"] .net-way {
   cursor: default;
   opacity: 0.55;
 }
-.net-way:has(input:disabled):hover {
+.net-way:has(input:disabled):hover,
+.net-ways[aria-disabled="true"] .net-way:hover {
   background: none;
 }
 .net-said,
@@ -5026,6 +5034,8 @@ form.row-main {
 .page-view > .notice {
   flex: none;
   margin: 8px 12px;
+  /* Under the bar's own, whose menu and notifications open over it */
+  z-index: 1;
 }
 .door-card .offer {
   flex-direction: column;
@@ -6957,6 +6967,7 @@ fieldset.media-bar {
     --t-lead: 17.5px;
     --t-lg: 19px;
     --t-xl: 24px;
+    --t-up: 1px;
   }
 }
 

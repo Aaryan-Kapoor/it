@@ -2,10 +2,11 @@
 // they survive a reload; a new one shows as a toast; all of them wait in the tray. The site's
 // own short words ("Link copied") are shown in the same place, and are kept nowhere.
 import { useConvex, useMutation, useQuery } from 'convex/react'
-import { type FocusEvent, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { type FocusEvent, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { copy, IconBell, IconX } from './brand'
 import { useStill } from './call'
-import { ago, api, displayKey, type Id, navigate, refusal, useNow, usePath } from './lib'
+import { openInSight, outOfSight } from './keys'
+import { ago, api, displayKey, type Id, navigate, onThatMachine, refusal, useNow, usePath } from './lib'
 import { useAway } from './menu'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
@@ -87,6 +88,9 @@ export async function copyAndSay(text: string, what: string): Promise<void> {
   if (await copy(text)) say(what)
   else say('Copy failed', 'error')
 }
+/** Copies the link of a page, as this browser has it, and says so. One copied where the site is open at localhost opens nowhere else, which is said with it. */
+export const copyLink = (path: string): Promise<void> =>
+  copyAndSay(`${location.origin}${path}`, onThatMachine() ? 'Link copied. It opens on this computer only.' : 'Link copied')
 /** What a press that It is not there to take is said to do. The connection sends it, from this tab's memory alone, once It is back. */
 export const WAITS = 'Can’t reach It. This waits, and is done when It is back. Keep this tab open.'
 /** And one that It has not answered over a connection that says it is there, which may carry nothing. */
@@ -232,13 +236,6 @@ const OPENED = [
 ].join(', ')
 
 /**
- * Whether what the person left open is out of sight with the site's own views, which are kept as
- * they were under a page. A dialog or a menu of theirs is drawn in the body, and is put out of
- * sight with them by itself.
- */
-const underAPage = (el: Element): boolean => el.closest<HTMLElement>('.site')?.style.display === 'none' || (el as HTMLElement).style.display === 'none'
-
-/**
  * Whether something the person opened is over the screen now: looked for again as anything is
  * opened, closed or changes its shape, and as another address is gone to.
  */
@@ -247,7 +244,7 @@ function useOpened(): boolean {
   const path = usePath()
   // biome-ignore lint/correctness/useExhaustiveDependencies: what is in sight is another at another address
   useEffect(() => {
-    const look = () => setOpened([...document.querySelectorAll(OPENED)].some((el) => !underAPage(el)))
+    const look = () => setOpened(openInSight(OPENED))
     look()
     const watch = new MutationObserver(look)
     watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-shape'] })
@@ -366,12 +363,36 @@ function Stack({ notes }: { notes: Note[] | undefined }) {
   )
 }
 
+/**
+ * A notice that goes with the keyboard in it hands it on: to the cross of the one after it, or before
+ * it, and never to a button of theirs, which an agent wrote and a second Enter would press; or else
+ * to the bell, whose tray has what was put away.
+ */
+function useKeysOn(box: RefObject<HTMLElement | null>): void {
+  useLayoutEffect(() => {
+    const el = box.current
+    return () => {
+      if (!el?.contains(document.activeElement)) return
+      const beside = [el.nextElementSibling, el.previousElementSibling].map((n) => n?.querySelector<HTMLElement>('.toast-close'))
+      // Once it has gone, and not as it goes: React hears of no focus meanwhile, and a notice stays only for as long as it knows that it has the keyboard
+      queueMicrotask(() => {
+        if (document.activeElement !== document.body) return
+        const bell = [...document.querySelectorAll<HTMLElement>('.notif-btn')].find((b) => !outOfSight(b))
+        ;(beside.find((x) => x?.isConnected) ?? bell)?.focus()
+      })
+    }
+  }, [box])
+}
+
 /** The site's own few words, which go by themselves once they have been there to be read. */
 function Own({ s, waiting }: { s: Said; waiting: boolean }) {
+  const box = useRef<HTMLDivElement>(null)
+  useKeysOn(box)
   const { held, on } = useHeld()
   useTimeToGo(s.ms, !waiting && !held, () => unsay(s.id))
   return (
     <div
+      ref={box}
       className={`toast toast--own${s.tone === 'error' ? ' toast--error' : ''}${s.action ? ' toast--act' : ''}`}
       role={s.tone === 'error' ? 'alert' : 'status'}
       {...on}
@@ -425,6 +446,7 @@ function Settling({ on }: { on: boolean }) {
 /** A new notification, over whatever is on screen: pressed, it opens its page where it has one. It goes by itself (`onHide`), or is put away by the person. */
 function Toast({ n, place, waiting, onHide, onPutAway }: { n: Note; place: string; waiting: boolean; onHide: () => void; onPutAway: () => void }) {
   const box = useRef<HTMLDivElement>(null)
+  useKeysOn(box)
   const settling = !useStill(box, `${n.id} ${place}`)
   const leads = useLeads()(n)
   // One that asks nothing goes away by itself, its time its own; one with buttons, or marked to stay, waits

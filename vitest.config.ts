@@ -18,21 +18,23 @@ delete process.env.XDG_CONFIG_HOME
 // nothing, and one that is about T3 Code names its own.
 process.env.T3CODE_HOME = '/nonexistent/no-t3-code-for-tests'
 
+// Some of the tests start programs, some of them many, and a runner that several files share is
+// slower than the machine a test was written on. A test that says nothing of its own is given
+// this long, and one that needs longer says so itself.
+const testTimeout = 30_000
+
 export default defineConfig({
   test: {
     projects: [
-      { test: { name: 'backend', include: ['convex/**/*.test.ts'], environment: 'edge-runtime', server: { deps: { inline: ['convex-test'] } } } },
-      { test: { name: 'dom', include: ['web/**/*.test.ts', 'packages/runtime/**/*.test.ts'], environment: 'jsdom' } },
+      { test: { name: 'backend', include: ['convex/**/*.test.ts'], environment: 'edge-runtime', testTimeout, server: { deps: { inline: ['convex-test'] } } } },
+      { test: { name: 'dom', include: ['web/**/*.test.ts', 'packages/runtime/**/*.test.ts'], environment: 'jsdom', testTimeout } },
       {
         test: {
           name: 'node',
           include: ['packages/cli/**/*.test.ts', 'packages/content/**/*.test.ts', 'addons/**/*.test.ts', 'e2e/**/*.test.mjs'],
           exclude: windows ? [...configDefaults.exclude, 'addons/*/addon.test.ts'] : configDefaults.exclude,
           environment: 'node',
-          // These tests start programs, some of them many, and a runner that several files
-          // share is slower than the machine a test was written on. A test that says nothing
-          // of its own is given this long, and one that needs longer says so itself.
-          testTimeout: 30_000,
+          testTimeout,
           // No test reports usage to the real address, whatever it runs, and none draws pictures of
           // pages in a browser of the machine's but a test that is about that
           env: { IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage', IT_OFFLINE_PICTURES: '0' },
