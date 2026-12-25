@@ -29,6 +29,7 @@ const OURS = new Set([
   // The site's own words, and sentences of its that had each name in them set apart as they were made
   'about.tsx Fact name',
   'attach.tsx DropHint text',
+  'calls.tsx AsksToOpen words',
   'calls.tsx CallWindow fault.words',
   'composer-menus.tsx MenuSaid text',
   'composer.tsx Composer c.asking.name',
