@@ -163,7 +163,7 @@ import { joinedBefore, login, runsItsOwn } from './login'
 import { lenientAboutServiceMarks, nodeTooOld, quietAboutItsDatabase } from './node'
 import { failure, foldRepeats, forPerson } from './output'
 import { keepToOwner } from './owner'
-import { conversationFolder, gather, noteConversation, publish, sendSmallPage, unlinkedNote } from './publish'
+import { chosenLink, conversationFolder, gather, noteConversation, publish, sendSmallPage, unlinkedNote } from './publish'
 import { alone, asAdmin, nothingLeft, standing, startBackend } from './serve/backend'
 import { HTTPS_NAME, noteHttps, noteNetwork, readConfig } from './serve/config'
 import { failure as endedSaying } from './serve/ended'
@@ -683,7 +683,7 @@ interface Shown {
 }
 /** The page's address to give the person, as `it create` gives it: `url`, and `urlNote` where it is not at the place chosen for links. */
 function addressOf(shown: Shown): { url?: string; urlNote?: string } {
-  const link = typeof shown.link === 'string' && /^http:\/\/[^/?#]+\/p\//.test(shown.link) ? shown.link : undefined
+  const link = chosenLink(shown.link)
   const url = link ?? (typeof shown.url === 'string' ? throughDoor(shown.url) : undefined)
   if (!url) return {}
   return { url, ...(shown.unlinked && !link ? { urlNote: unlinkedNote(shown.unlinked) } : {}) }

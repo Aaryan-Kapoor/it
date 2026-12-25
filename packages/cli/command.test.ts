@@ -1733,6 +1733,17 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
       expect(printed(await run(m, ['notify', 'hi', '--everywhere'], b.env))).toEqual({ id: 'n1', sentTo: ['Desk', 'TV'], sentToIds: ['d', 't'] })
       expect(b.asked.find((x) => x.path === 'notifications:send')!.args).toEqual({ text: 'hi', everywhere: true })
       const named = await run(m, ['open', 'board', '--on', 'all'], b.env)
+      // And where that place is reached over https, in what a refusal says as well
+      answer = { ...answer, link: 'https://studio.tail1234.ts.net:21002/p/board' }
+      said = printed(await run(m, ['open', 'board'], b.env))
+      expect(said.url).toBe('https://studio.tail1234.ts.net:21002/p/board')
+      expect(said).not.toHaveProperty('urlNote')
+      const kept = answer
+      answer = { ...answer, displays: [], displayIds: [], notShown: [{ display: 'TV', displayId: 'k57tv', reason: 'not_paired' }] }
+      expect(error(await run(m, ['open', 'board', '--on', 'TV'], b.env)).hint).toMatch(
+        /give the user its link: https:\/\/studio\.tail1234\.ts\.net:21002\/p\/board$/,
+      )
+      answer = kept
       expect([named.code, error(named).code]).toEqual([1, 'not_found'])
       expect(error(named).hint).toBe('Displays: "Desk". To ask every display, use --everywhere in place of --on.')
       for (const words of [
