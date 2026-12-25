@@ -1,10 +1,10 @@
 {
   "bun": {
     "repository": "https://github.com/oven-sh/bun",
-    "reports": "1.3.11+af24e281e",
-    "commit": "af24e281ebacd6ac77c0f14b4206599cf4ae1c9f",
-    "tag": "bun-v1.3.11",
-    "tagged": "a04817ce2b7f1a1e8b7cbf8af8f2c027ab072f1d",
+    "reports": "1.3.13+bf2e2cecf",
+    "commit": "bf2e2cecf27e800962b1e7f03d66278f9d5d2e79",
+    "tag": "bun-v1.3.13",
+    "tagged": "bf2e2cecf27e800962b1e7f03d66278f9d5d2e79",
     "says": "Bun itself is MIT-licensed.",
     "note": "Bun's repository at that commit has no license file but that statement at its root, and none of `LICENSE.md`, `README.md`, `package.json` and `docs/project/license.mdx` there has the words of the MIT license or says who holds the copyright in Bun. These are the words of the MIT license as mimalloc's `LICENSE` gives them at the commit named for it below, with the line that names mimalloc's copyright holders left out.",
     "texts": [
@@ -17,8 +17,8 @@
   "webkit": {
     "says": "## JavaScriptCore",
     "repository": "https://github.com/oven-sh/WebKit",
-    "commit": "00e825523d549a556d75985f486e4954af6ab8c7",
-    "pinned": "cmake/tools/SetupWebKit.cmake",
+    "commit": "4d5e75ebd84a14edbc7ae264245dcd77fe597c10",
+    "pinned": "scripts/build/deps/webkit.ts",
     "note": "The folders of it that Bun's statement names, `Source/JavaScriptCore` and `Source/WebCore`, hold these license files.",
     "texts": [
       {
@@ -40,18 +40,19 @@
     ]
   },
   "links": {
-    "https://boringssl.googlesource.com/boringssl/+/refs/heads/master/LICENSE": "https://github.com/oven-sh/boringssl/blob/4f4f5ef8ebc6e23cbf393428f0ab1b526773f7ac/LICENSE",
-    "https://github.com/libarchive/libarchive/blob/master/COPYING": "https://github.com/libarchive/libarchive/blob/9525f90ca4bd14c7b335e2f8c84a4607b0af6bdf/COPYING",
-    "https://github.com/cloudflare/lol-html/tree/master/c-api": "https://github.com/cloudflare/lol-html/tree/e3aa54798602dd27250fafde1b5a66f080046252/c-api",
+    "https://boringssl.googlesource.com/boringssl/+/refs/heads/master/LICENSE": "https://github.com/oven-sh/boringssl/blob/0c5fce43b7ed5eb6001487ee48ac65766f5ddcd1/LICENSE",
+    "https://github.com/libarchive/libarchive/blob/master/COPYING": "https://github.com/libarchive/libarchive/blob/ded82291ab41d5e355831b96b0e1ff49e24d8939/COPYING",
+    "https://github.com/cloudflare/lol-html/tree/master/c-api": "https://github.com/cloudflare/lol-html/tree/77127cd2b8545998756e8d64e36ee2313c4bb312/c-api",
     "https://github.com/unicode-org/icu/blob/main/icu4c/LICENSE": "https://github.com/unicode-org/icu/blob/ff3514f257ea10afe7e710e9f946f68d256704b1/icu4c/LICENSE",
-    "https://github.com/aklomp/base64/blob/master/LICENSE": "https://github.com/aklomp/base64/blob/bf058e571ac5002b75b03fed38e33ed4e8d45eff/LICENSE"
+    "https://github.com/aklomp/base64/blob/master/LICENSE": "https://github.com/aklomp/base64/blob/bf058e571ac5002b75b03fed38e33ed4e8d45eff/LICENSE",
+    "https://github.com/llvm/llvm-project/blob/llvmorg-19.1.0/libcxxabi/src/cxa_thread_atexit.cpp": "https://github.com/llvm/llvm-project/blob/a4bf6cd7cfb1a1421ba92bca9d017b49936c55e4/libcxxabi/src/cxa_thread_atexit.cpp"
   },
   "libraries": [
     {
       "named": "boringssl",
       "repository": "https://github.com/oven-sh/boringssl",
-      "commit": "4f4f5ef8ebc6e23cbf393428f0ab1b526773f7ac",
-      "pinned": "cmake/targets/BuildBoringSSL.cmake",
+      "commit": "0c5fce43b7ed5eb6001487ee48ac65766f5ddcd1",
+      "pinned": "scripts/build/deps/boringssl.ts",
       "texts": [
         {
           "from": "LICENSE",
@@ -63,7 +64,7 @@
       "named": "brotli",
       "repository": "https://github.com/google/brotli",
       "commit": "ed738e842d2fbdf2d6459e39267a633c4a9b2f5d",
-      "pinned": "cmake/targets/BuildBrotli.cmake",
+      "pinned": "scripts/build/deps/brotli.ts",
       "note": "Bun's repository names the tag `v1.1.0`, which is this commit.",
       "texts": [
         {
@@ -75,8 +76,8 @@
     {
       "named": "libarchive",
       "repository": "https://github.com/libarchive/libarchive",
-      "commit": "9525f90ca4bd14c7b335e2f8c84a4607b0af6bdf",
-      "pinned": "cmake/targets/BuildLibArchive.cmake",
+      "commit": "ded82291ab41d5e355831b96b0e1ff49e24d8939",
+      "pinned": "scripts/build/deps/libarchive.ts",
       "texts": [
         {
           "from": "COPYING",
@@ -87,8 +88,8 @@
     {
       "named": "lol-html",
       "repository": "https://github.com/cloudflare/lol-html",
-      "commit": "e3aa54798602dd27250fafde1b5a66f080046252",
-      "pinned": "cmake/targets/BuildLolHtml.cmake",
+      "commit": "77127cd2b8545998756e8d64e36ee2313c4bb312",
+      "pinned": "scripts/build/deps/lolhtml.ts",
       "texts": [
         {
           "from": "LICENSE",
@@ -99,8 +100,8 @@
     {
       "named": "mimalloc",
       "repository": "https://github.com/oven-sh/mimalloc",
-      "commit": "1beadf9651a7bfdec6b5367c380ecc3fe1c40d1a",
-      "pinned": "cmake/targets/BuildMimalloc.cmake",
+      "commit": "57029fb1f193e633462e76af745599e1dbfd4b58",
+      "pinned": "scripts/build/deps/mimalloc.ts",
       "texts": [
         {
           "from": "LICENSE",
@@ -112,7 +113,7 @@
       "named": "picohttp",
       "repository": "https://github.com/h2o/picohttpparser",
       "commit": "066d2b1e9ab820703db0837a7255d92d30f0c9f5",
-      "pinned": "cmake/targets/BuildBun.cmake",
+      "pinned": "scripts/build/deps/picohttpparser.ts",
       "note": "The library has no license file. This is the comment that its source file opens with.",
       "texts": [
         {
@@ -125,7 +126,7 @@
       "named": "zstd",
       "repository": "https://github.com/facebook/zstd",
       "commit": "f8745da6ff1ad1e7bab384bd1f9d742439278e99",
-      "pinned": "cmake/targets/CloneZstd.cmake",
+      "pinned": "scripts/build/deps/zstd.ts",
       "texts": [
         {
           "from": "LICENSE",
@@ -140,8 +141,8 @@
     {
       "named": "simdutf",
       "repository": "https://github.com/oven-sh/WebKit",
-      "commit": "00e825523d549a556d75985f486e4954af6ab8c7",
-      "pinned": "cmake/tools/SetupWebKit.cmake",
+      "commit": "4d5e75ebd84a14edbc7ae264245dcd77fe597c10",
+      "pinned": "scripts/build/deps/webkit.ts",
       "note": "Bun uses the simdutf that WebKit carries, and this is the license file WebKit keeps beside it.",
       "texts": [
         {
@@ -154,7 +155,7 @@
       "named": "tinycc",
       "repository": "https://github.com/oven-sh/tinycc",
       "commit": "12882eee073cfe5c7621bcfadf679e1372d4537b",
-      "pinned": "cmake/targets/BuildTinyCC.cmake",
+      "pinned": "scripts/build/deps/tinycc.ts",
       "texts": [
         {
           "from": "COPYING",
@@ -169,7 +170,7 @@
     {
       "named": "uSockets",
       "repository": "https://github.com/oven-sh/bun",
-      "commit": "af24e281ebacd6ac77c0f14b4206599cf4ae1c9f",
+      "commit": "bf2e2cecf27e800962b1e7f03d66278f9d5d2e79",
       "pinned": null,
       "note": "Bun keeps this library in its own repository, and the text is from there.",
       "texts": [
@@ -180,14 +181,14 @@
       ]
     },
     {
-      "named": "zlib-cloudflare",
-      "repository": "https://github.com/cloudflare/zlib",
-      "commit": "886098f3f339617b4243b286f5ed364b9989e245",
-      "pinned": "cmake/targets/BuildZlib.cmake",
+      "named": "zlib-ng",
+      "repository": "https://github.com/zlib-ng/zlib-ng",
+      "commit": "12731092979c6d07f42da27da673a9f6c7b13586",
+      "pinned": "scripts/build/deps/zlib.ts",
       "texts": [
         {
-          "from": "LICENSE",
-          "kept": "zlib-LICENSE.txt"
+          "from": "LICENSE.md",
+          "kept": "zlib-ng-LICENSE.md.txt"
         }
       ]
     },
@@ -195,7 +196,7 @@
       "named": "c-ares",
       "repository": "https://github.com/c-ares/c-ares",
       "commit": "3ac47ee46edd8ea40370222f91613fc16c434853",
-      "pinned": "cmake/targets/BuildCares.cmake",
+      "pinned": "scripts/build/deps/cares.ts",
       "texts": [
         {
           "from": "LICENSE.md",
@@ -208,7 +209,7 @@
       "repository": "https://github.com/unicode-org/icu",
       "commit": "ff3514f257ea10afe7e710e9f946f68d256704b1",
       "pinned": null,
-      "note": "Bun's build files name no commit of ICU. On Linux and on Windows `cmake/targets/BuildBun.cmake` links the ICU that comes with the WebKit Bun is built with, and on macOS the system's own, and Bun's statement calls it version 72. Which commit of ICU that WebKit was built with is not established. The text is from the tag `release-72-1` of ICU's repository, which is this commit.",
+      "note": "Bun's build files name no commit of ICU. On Linux and on Windows `scripts/build/deps/webkit.ts` links the ICU that comes with the WebKit Bun is built with, and on macOS the system's own, and Bun's statement calls it version 72. Which commit of ICU that WebKit was built with is not established. The text is from the tag `release-72-1` of ICU's repository, which is this commit.",
       "texts": [
         {
           "from": "icu4c/LICENSE",
@@ -233,7 +234,7 @@
       "named": "libuv",
       "repository": "https://github.com/libuv/libuv",
       "commit": "f3ce527ea940d926c40878ba5de219640c362811",
-      "pinned": "cmake/targets/BuildLibuv.cmake",
+      "pinned": "scripts/build/deps/libuv.ts",
       "texts": [
         {
           "from": "LICENSE",
@@ -249,7 +250,7 @@
       "named": "libdeflate",
       "repository": "https://github.com/ebiggers/libdeflate",
       "commit": "c8c56a20f8f621e6a966b716b31f1dedab6a41e3",
-      "pinned": "cmake/targets/BuildLibDeflate.cmake",
+      "pinned": "scripts/build/deps/libdeflate.ts",
       "texts": [
         {
           "from": "COPYING",
@@ -260,7 +261,7 @@
     {
       "named": "uucode",
       "repository": "https://github.com/oven-sh/bun",
-      "commit": "af24e281ebacd6ac77c0f14b4206599cf4ae1c9f",
+      "commit": "bf2e2cecf27e800962b1e7f03d66278f9d5d2e79",
       "pinned": null,
       "note": "Bun keeps this library in its own repository, and the text is from there. The licenses folder that the text speaks of is not in Bun's copy.",
       "texts": [
@@ -273,7 +274,7 @@
     {
       "named": "uWebsockets",
       "repository": "https://github.com/oven-sh/bun",
-      "commit": "af24e281ebacd6ac77c0f14b4206599cf4ae1c9f",
+      "commit": "bf2e2cecf27e800962b1e7f03d66278f9d5d2e79",
       "pinned": null,
       "note": "Bun keeps its fork of this library in its own repository, and the text is from there.",
       "texts": [
@@ -293,6 +294,19 @@
         {
           "from": "LICENSE",
           "kept": "tigerbeetle-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "LLVM libc++abi",
+      "repository": "https://github.com/llvm/llvm-project",
+      "commit": "a4bf6cd7cfb1a1421ba92bca9d017b49936c55e4",
+      "pinned": null,
+      "note": "Bun's statement names one file of this library at the tag `llvmorg-19.1.0`, which is this commit. Bun keeps a changed copy of that file's code in `src/bun.js/bindings/workaround-missing-symbols.cpp`, and the text is from the library's own folder.",
+      "texts": [
+        {
+          "from": "libcxxabi/LICENSE.TXT",
+          "kept": "libcxxabi-LICENSE.TXT"
         }
       ]
     }
@@ -529,7 +543,7 @@
       "named": "ls-hpack",
       "repository": "https://github.com/litespeedtech/ls-hpack",
       "commit": "8905c024b6d052f083a3d11d0a169b3c2735c8a1",
-      "pinned": "cmake/targets/BuildLshpack.cmake",
+      "pinned": "scripts/build/deps/lshpack.ts",
       "note": "Bun's build file has it built with the xxHash it keeps under `deps/xxhash`, and on Windows with the `queue.h` it keeps under `compat/queue`. Neither has a license file of its own, and what is given for each is the comment its source file opens with.",
       "texts": [
         {
@@ -550,7 +564,7 @@
       "named": "highway",
       "repository": "https://github.com/google/highway",
       "commit": "ac0d5d297b13ab1b89f48484fc7911082d76a93f",
-      "pinned": "cmake/targets/BuildHighway.cmake",
+      "pinned": "scripts/build/deps/highway.ts",
       "texts": [
         {
           "from": "LICENSE",
@@ -566,7 +580,7 @@
       "named": "HdrHistogram_c",
       "repository": "https://github.com/HdrHistogram/HdrHistogram_c",
       "commit": "be60a9987ee48d0abf0d7b6a175bad8d6c1585d1",
-      "pinned": "cmake/targets/BuildHdrHistogram.cmake",
+      "pinned": "scripts/build/deps/hdrhistogram.ts",
       "texts": [
         {
           "from": "LICENSE.txt",
@@ -581,9 +595,9 @@
     {
       "named": "SQLite",
       "repository": "https://github.com/oven-sh/bun",
-      "commit": "af24e281ebacd6ac77c0f14b4206599cf4ae1c9f",
+      "commit": "bf2e2cecf27e800962b1e7f03d66278f9d5d2e79",
       "pinned": null,
-      "note": "Bun keeps SQLite in its own repository as one file. Its build files build that file in on every system but macOS, where `cmake/Options.cmake` has the system's own SQLite used. The file says that it is made of the source files of SQLite version 3.51.2. SQLite has no license file there, and this is the comment that the first of those source files opens with.",
+      "note": "Bun keeps SQLite in its own repository as one file. Its build files build that file in on every system but macOS, where `scripts/build/config.ts` has the system's own SQLite used. The file says that it is made of the source files of SQLite version 3.51.2. SQLite has no license file there, and this is the comment that the first of those source files opens with.",
       "texts": [
         {
           "from": "src/bun.js/bindings/sqlite/sqlite3.c",
@@ -594,7 +608,7 @@
     {
       "named": "zig-clap",
       "repository": "https://github.com/oven-sh/bun",
-      "commit": "af24e281ebacd6ac77c0f14b4206599cf4ae1c9f",
+      "commit": "bf2e2cecf27e800962b1e7f03d66278f9d5d2e79",
       "pinned": null,
       "note": "Bun keeps this library in its own repository, and the text is from there. `src/deps/zig-clap/gyro.zzz` there gives its version as 0.3.0 and its source as <https://github.com/Hejsil/zig-clap>.",
       "texts": [
@@ -607,8 +621,8 @@
     {
       "named": "What WebKit's WTF carries",
       "repository": "https://github.com/oven-sh/WebKit",
-      "commit": "00e825523d549a556d75985f486e4954af6ab8c7",
-      "pinned": "cmake/tools/SetupWebKit.cmake",
+      "commit": "4d5e75ebd84a14edbc7ae264245dcd77fe597c10",
+      "pinned": "scripts/build/deps/webkit.ts",
       "note": "These are the license files that WebKit keeps in `Source/WTF`, beside the code of others that it carries there.",
       "texts": [
         {

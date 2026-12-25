@@ -107,11 +107,21 @@ describe('the notices of the Bun runtime', () => {
     expect(under('#### SQLite')).toContain('The author disclaims copyright to this source code.')
   })
 
-  test('say which build of Bun they describe, by what it reports of itself, and that its tag is another commit', () => {
+  test('say which build of Bun they describe, by what it reports of itself, and whether its tag is that commit or another', () => {
     expect(sources.bun.reports).toBe(`${version}+${sources.bun.commit.slice(0, 9)}`)
-    expect(sources.bun.tagged).not.toBe(sources.bun.commit)
     expect(lines[2]).toContain(`reports itself as \`${sources.bun.reports}\`: version ${version}, built from commit \`${sources.bun.commit}\``)
-    expect(lines[2]).toContain(`The tag \`bun-v${version}\` of that repository is another commit, \`${sources.bun.tagged}\``)
+    // Bun 1.3.11 was released from another commit than its tag is on, and 1.3.13 from the tag's own
+    const said = (tagged) => {
+      const one = copy()
+      const changed = one.sources()
+      changed.bun.tagged = tagged
+      one.keep(changed)
+      return runtimeNotice(one.folder, version)[2]
+    }
+    const other = '0'.repeat(40)
+    expect(said(sources.bun.commit)).toContain(`The tag \`bun-v${version}\` of that repository is that commit.`)
+    expect(said(other)).toContain(`The tag \`bun-v${version}\` of that repository is another commit, \`${other}\``)
+    expect(lines[2]).toBe(said(sources.bun.tagged))
     // The script that is asked about Bun holds the Bun it runs to that
     const script = readFileSync(path.join(root, 'scripts', 'notices.mjs'), 'utf8')
     expect(script).toMatch(/execFileSync\('bun', \['--revision'\], \{ encoding: 'utf8' \}\)\.trim\(\)\n\s+if \(reported !== described\) throw new Error/)

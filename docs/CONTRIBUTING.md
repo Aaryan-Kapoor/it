@@ -27,7 +27,7 @@ npm run generate        # everything the program carries, and then the program
 
 The program carries the other parts inside it. `npm run generate` builds the script that is placed in every page, packs the add-ons, builds the site, bundles the backend's functions, and then builds the `it` command with all four in it, as `packages/cli/dist/it.mjs`. Run it again after changing any of the four.
 
-The program as it is built for Node runs on Node 22.13 or a later Node 22, on Node 23.4 or a later Node 23, and on any Node after that: it uses `node:sqlite`, which those have without a flag. Run under another Node, it says in a sentence which one it needs, and does nothing else. The standalone programs that people install are built with `node packages/cli/release.mjs`, which takes the build of Bun 1.3.11 that the third-party notices describe, and refuses any other.
+The program as it is built for Node runs on Node 22.13 or a later Node 22, on Node 23.4 or a later Node 23, and on any Node after that: it uses `node:sqlite`, which those have without a flag. Run under another Node, it says in a sentence which one it needs, and does nothing else. The standalone programs that people install are built with `node packages/cli/release.mjs`, which takes the build of Bun 1.3.13 that the third-party notices describe, and refuses any other.
 
 ## Running It from a checkout
 
