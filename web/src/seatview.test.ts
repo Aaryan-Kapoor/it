@@ -945,7 +945,7 @@ describe('a stop asked while It cannot be reached', () => {
 
   test('is said to be on its way, with the tab to keep open, once it has been for longer than an answer takes, and no longer once It has it', async () => {
     const { useStopSending } = await import('./workspace')
-    const { SENDING_SAID_MS } = await import('./pages')
+    const { SENDING_SAID_MS } = await import('./workspace-words')
     let sending: boolean[] = []
     const Probe = ({ asked, stopping }: { asked: boolean; stopping: boolean }) => {
       sending.push(useStopSending(asked, stopping))

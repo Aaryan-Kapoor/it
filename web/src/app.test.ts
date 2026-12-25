@@ -62,7 +62,11 @@ const door = async (path: string, init: RequestInit = {}) => {
   if (path === '/api/mutation') {
     const { path: fn, args } = JSON.parse(init.body as string)
     asked.push({ what: fn, args })
-    return Response.json({ status: 'success', value: (await answers[fn]?.(args)) ?? null })
+    try {
+      return Response.json({ status: 'success', value: (await answers[fn]?.(args)) ?? null })
+    } catch (err) {
+      return Response.json({ status: 'error', errorMessage: 'Uncaught ConvexError', errorData: (err as { data?: unknown }).data })
+    }
   }
   asked.push({ what: path, ...(init.body ? { args: JSON.parse(init.body as string) } : {}) })
   const answer = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status })

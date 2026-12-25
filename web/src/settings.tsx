@@ -2,18 +2,18 @@
 // and erasing everything.
 
 import { QUOTA, TAKES } from '@it/protocol'
-import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
+import { useConvex, useMutation, useQuery } from 'convex/react'
 import { ConvexError } from 'convex/values'
 import qrcode from 'qrcode-generator'
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { version } from '../package.json'
 import { About } from './about'
 import { type Act, handsOn, useAct, useChosen } from './asked'
-import { askNow, Unanswered } from './backend'
+import { askNow, askTillAnswered } from './backend'
 import { useChoices } from './composer-choices'
 import { keepStay, stayKept } from './composer-data'
 import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, NoAppSaid } from './composer-menus'
-import { breakable, Copyable, Dialog, useAsk, Why } from './dialog'
+import { breakable, Copyable, Dialog, useAsk, useTaking, Why } from './dialog'
 import { Glyph } from './glyphs'
 import { byCardName, keepLiveFirst, liveFirstNow } from './grid-data'
 import {
@@ -36,6 +36,7 @@ import {
   useOpener,
 } from './lib'
 import { Full, LinkChoice, NetworkSwitch, NoAddress, NoCode, OtherAddresses, PhoneNote, useCode, useNetwork, useWhere } from './network'
+import { say } from './notifications'
 import { thisPairing } from './outbox'
 import { NotYetHere } from './pages'
 import { goesAlong, type Paired, PairedBrowsers } from './paired'
@@ -134,9 +135,7 @@ function DisplayItem({
   const [ask, asking] = useAsk()
   const convex = useConvex()
   const rename = useMutation(api.displays.rename)
-  const forget = useMutation(api.displays.forget)
   const allowAgents = useMutation(api.displays.allowAgents)
-  const lock = useAction(api.displays.lock)
   const unlock = useMutation(api.displays.unlock)
   const lockable = useBackendTakes(TAKES.displayLock)
   // Offered only where the backend has the switch: one whose functions are older has none
@@ -218,7 +217,7 @@ function DisplayItem({
             type="button"
             className="link danger"
             aria-label={`Forget ${d.name}`}
-            onClick={async () => {
+            onClick={() => {
               // What becomes of its place in the list is said as well: ending its pairing, under Paired browsers, asks nearly the same and leaves it there
               const said = [
                 here
@@ -230,8 +229,17 @@ function DisplayItem({
                 along,
               ]
               const title = here ? 'Forget this display?' : `Forget “${d.name}”?`
-              if (await ask({ title, said: said.filter(Boolean).join(' '), act: 'Forget', danger: true }))
-                void act(forget({ displayId: d.id as Id<'displays'> }))
+              void ask({
+                title,
+                said: said.filter(Boolean).join(' '),
+                act: 'Forget',
+                danger: true,
+                now: {
+                  what: 'this display',
+                  was: 'forgotten',
+                  take: (asker) => askNow(convex, api.displays.forget, { displayId: d.id as Id<'displays'> }, asker),
+                },
+              })
             }}
           >
             Forget
@@ -294,8 +302,8 @@ function DisplayItem({
                   e.target.value,
                   act(
                     e.target.value
-                      ? lock({ displayId: d.id as Id<'displays'>, artifactId: e.target.value as Id<'artifacts'> }).then((r) =>
-                          r.revoked ? undefined : Promise.reject(new ConvexError({ code: 'unavailable', message: NOT_YET_REVOKED })),
+                      ? askTillAnswered(convex, api.displays.lock, { displayId: d.id as Id<'displays'>, artifactId: e.target.value as Id<'artifacts'> }).then(
+                          (r) => (r.revoked ? undefined : Promise.reject(new ConvexError({ code: 'unavailable', message: NOT_YET_REVOKED }))),
                         )
                       : unlock({ displayId: d.id as Id<'displays'> }),
                   ),
@@ -710,10 +718,6 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
 
 /** What the person types to confirm, which is also the word the backend asks for with a request of that weight. */
 const PHRASE = 'erase everything'
-/** Said where It could not be reached to erase everything: nothing was asked of it, and nothing will be once it is back. */
-const NOT_ERASED = 'Can’t reach It, so nothing was erased. Try again when It is back.'
-/** Said where It was lost between being asked and answering. Where it did erase everything, this browser is signed out once it is back. */
-const MAYBE_ERASED = 'It stopped answering, so it is not known whether everything was erased. Look again when it is back.'
 
 export function Settings({
   user,
@@ -734,7 +738,6 @@ export function Settings({
   const now = useNow()
   const { act, refused } = useAct()
   const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
   const [typed, setTyped] = useState('')
 
   const [downloadNote, setDownloadNote] = useState('')
@@ -783,9 +786,8 @@ export function Settings({
       if (preparing.current === stop) preparing.current = null
     }
   }
+  const { taking, held, take, stop, said } = useTaking()
   const erase = async () => {
-    setBusy(true)
-    setError('')
     try {
       // From here this browser is on its way out by its own doing: the rest of the site must
       // not sign it out from under the steps that follow
@@ -794,7 +796,13 @@ export function Settings({
       // confirmed. The backend refuses a request that names anyone but whoever is asking.
       const began = thisPairing()
       // Now or not at all: it cannot be undone, so it is never kept to be done once It is back
-      await askNow(convex, api.account.requestDeletion, { confirm: PHRASE, user })
+      const erased = await take({
+        what: 'everything',
+        was: 'erased',
+        take: (asker) => askNow(convex, api.account.requestDeletion, { confirm: PHRASE, user }, asker),
+      })
+      // Where it did erase everything, and was lost before it could say so, this browser is signed out once It is back
+      if (!erased) return doneLeaving()
       // Everything It held is being erased. What this browser kept goes at once: which display
       // it is, what was done on a page and not yet sent, and the rest. Nothing that is still
       // under way for the person keeps any of it again, and the browser's other tabs are told.
@@ -818,15 +826,17 @@ export function Settings({
       }
     } catch (err) {
       doneLeaving()
-      setError(!(err instanceof Unanswered) ? refusal(err).message : err.sent ? MAYBE_ERASED : NOT_ERASED)
-      setBusy(false)
+      stop()
+      say(refusal(err).message, 'error')
     }
   }
   const [erasing, setErasing] = useState(false)
   const closeErase = useCallback(() => {
+    // Nothing is erased that It had not been asked to by the time the question was closed
+    stop()
     setErasing(false)
     setTyped('')
-  }, [])
+  }, [stop])
   // Drawn once the machines are known, as Machines and Displays are once their lists are: what new
   // pages start with is at the top, and put in later it moves all that is under it from under the pointer
   if (starting && owner && !machines) return <NotYetHere className="list-view" title="Settings" comes="Your settings are shown" />
@@ -905,11 +915,6 @@ export function Settings({
           <About />
         </>
       )}
-      {error && !erasing && (
-        <p className="error" role="alert">
-          {error}
-        </p>
-      )}
       <p className="list-foot">
         <span>{`It ${version}`}</span>
         <a href="/LICENSE.md" target="_blank" rel="noreferrer">
@@ -920,7 +925,7 @@ export function Settings({
         </a>
       </p>
       {erasing && (
-        <Dialog title="Erase everything" onClose={closeErase} className="asking">
+        <Dialog title="Erase everything" onClose={closeErase} className="asking" held={held}>
           <p className="modal-lede">
             This removes every page, its files and every record of them, and signs out every display and machine. It cannot be undone. Afterwards, run{' '}
             <code>it setup</code> to use It again.
@@ -935,7 +940,7 @@ export function Settings({
             className="inline"
             onSubmit={(e) => {
               e.preventDefault()
-              if (!busy && typed.trim().toLowerCase() === PHRASE) void erase()
+              if (!busy && !taking && typed.trim().toLowerCase() === PHRASE) void erase()
             }}
           >
             <input
@@ -950,16 +955,18 @@ export function Settings({
               spellCheck={false}
             />
           </form>
-          {error && (
-            <p className="error" role="alert">
-              {error}
-            </p>
-          )}
+          {said}
           <div className="modal-actions">
-            <button type="submit" form="erase-confirm" className="danger solid" disabled={busy || typed.trim().toLowerCase() !== PHRASE}>
+            <button
+              type="submit"
+              form="erase-confirm"
+              className="danger solid"
+              disabled={busy || typed.trim().toLowerCase() !== PHRASE}
+              aria-disabled={taking || undefined}
+            >
               Erase everything
             </button>
-            <button type="button" onClick={closeErase}>
+            <button type="button" aria-disabled={held || undefined} onClick={() => held || closeErase()}>
               Cancel
             </button>
           </div>

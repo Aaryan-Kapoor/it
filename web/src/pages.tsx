@@ -1,14 +1,15 @@
 // The person's pages: the grid of all of them, and one of them shown.
 
 import { ALIVE, CODEX_INTERRUPTED, LIMITS, type MessageFate, NOUN, QUOTA, T3_CHECKING, TAKES, WAKE_BACK_MS, wakeNoteText } from '@it/protocol'
-import { useAction, useConvex, useMutation, useQuery } from 'convex/react'
+import { type ConvexReactClient, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AppMark } from './appmark'
 import { draftOf, dropDrafts, tooLongSaid, useDraft } from './attach'
+import { askNow, askTillAnswered } from './backend'
 import { IconBack, IconFullscreen, IconLeaveFullscreen, IconLink, IconLock, IconPin, IconSay, IconSend, IconSettings, IconStop, IconX, Mark } from './brand'
 import { type Call, CallCard, SeenCall, useSeen } from './call'
 import { OthersNeed } from './calls'
-import { useAsk } from './dialog'
+import { type Asked, useAsk } from './dialog'
 import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { Go } from './go'
@@ -46,7 +47,7 @@ import { StillPicture } from './stills'
 import { Starters, useTour, Welcome } from './welcome'
 import { NOTHING_TO_STOP, pinnedSaid, useConnected } from './workspace-data'
 import { type MenuProps, MoreButton, useNewest } from './workspace-seat'
-import { allowedFor, type Delivery, deliveryOf, deliverySaid, heldDelivery, type Said } from './workspace-words'
+import { allowedFor, type Delivery, deliveryOf, deliverySaid, heldDelivery, type Said, SENDING_SAID_MS } from './workspace-words'
 
 export interface Card {
   id: string
@@ -116,7 +117,7 @@ export function Grid({
   // The card whose actions are open, on a screen that cannot hover to show them
   const [menu, setMenu] = useState<string | null>(null)
   const organize = useMutation(api.artifacts.organize)
-  const remove = useMutation(api.artifacts.remove)
+  const convex = useConvex()
   const [ask, asking] = useAsk()
   const grid = useRef<HTMLUListElement>(null)
   // The arrows move among the cards as they lie on the screen, as on the owner's grid, and from
@@ -275,8 +276,8 @@ export function Grid({
                             aria-label="Delete"
                             onClick={async (e) => {
                               const from = e.currentTarget
-                              if (await ask(deleteAsked(p.title))) act(from, remove({ artifactId: p.id as Id<'artifacts'> }))
-                              else close(from)
+                              await ask(deleteAsked(convex, p))
+                              close(from)
                             }}
                           >
                             <IconX />
@@ -467,11 +468,43 @@ export function sayDeleted(slug: string): void {
   const key = talkDraft(was.user, was.id)
   const typed = [typedIn(was.user, was.id), draftOf(key).text.trim()].filter(Boolean).join('\n\n')
   dropDrafts((k) => k === key)
+  if (takenAway.has(was.id)) return
   say(`“${was.title}” was deleted.`, 'info', typed ? { label: 'Copy what you typed', run: () => void copyAndSay(typed, 'Copied') } : undefined)
 }
 
-/** What is asked before a page is deleted, from its card and from the page itself. */
-export const deleteAsked = (title: string) => ({ title: `Delete “${title}”?`, said: 'It will leave every display.', act: 'Delete', danger: true })
+/** The pages the person deleted in this tab, which are said by nobody to have gone. */
+const takenAway = new Set<string>()
+/**
+ * What is asked before a page is deleted, from its card and from the page itself, and deleting it.
+ * `leaving` is called as It is asked to, while the page is still where it was.
+ */
+export const deleteAsked = (convex: ConvexReactClient, page: { id: string; title: string }, leaving?: () => void): Asked => ({
+  title: `Delete “${page.title}”?`,
+  said: 'It will leave every display.',
+  act: 'Delete',
+  danger: true,
+  now: {
+    what: `this ${NOUN.one}`,
+    was: 'deleted',
+    take: (asker) =>
+      askNow(
+        convex,
+        api.artifacts.remove,
+        { artifactId: page.id as Id<'artifacts'> },
+        {
+          ...asker,
+          gone: () => {
+            takenAway.add(page.id)
+            leaving?.()
+            asker.gone()
+          },
+        },
+      ).catch((err) => {
+        takenAway.delete(page.id)
+        throw err
+      }),
+  },
+})
 
 /** The display a page is shown on, as far as locking it goes: which it is, its sign-out number, and the page it is locked to. */
 export interface LockableDisplay {
@@ -489,7 +522,7 @@ export interface LockableDisplay {
  * whoever stands at the screen.
  */
 export function Lock({ display, page, here }: { display: LockableDisplay; page: { id: string }; here: boolean }) {
-  const lock = useAction(api.displays.lock)
+  const convex = useConvex()
   const unlock = useMutation(api.displays.unlock)
   const failed = (err: unknown) => say(refusal(err).message, 'error')
   if (here)
@@ -517,7 +550,7 @@ export function Lock({ display, page, here }: { display: LockableDisplay; page: 
       title="Lock this display to this page: it keeps to it, and agents show no other page here"
       aria-label="Lock this display to this page"
       onClick={() =>
-        void orWaits(lock({ displayId: display.id as Id<'displays'>, artifactId: page.id as Id<'artifacts'> })).then(
+        void orWaits(askTillAnswered(convex, api.displays.lock, { displayId: display.id as Id<'displays'>, artifactId: page.id as Id<'artifacts'> })).then(
           (r) => r.revoked || say(NOT_YET_REVOKED, 'error'),
           failed,
         )
@@ -622,9 +655,9 @@ export function PageView({
   /** What the page's own script last failed with, and which version of the page that was. */
   const [fault, setFault] = useState<{ of: string; message: string; agentTold: boolean } | null>(null)
   const [menuOpen, setMenuOpen] = useState(false)
+  const convex = useConvex()
   const [ask, asking] = useAsk()
   const organize = useMutation(api.artifacts.organize)
-  const remove = useMutation(api.artifacts.remove)
   const phone = usePhone()
   /** Whether the box to type to the page's agent in is open, and the button that opens it. */
   const [talking, setTalking] = useState(false)
@@ -748,10 +781,7 @@ export function PageView({
         (err) => say(refusal(err).message, 'error'),
       ),
     onDelete: async () => {
-      if (!(await ask(deleteAsked(page.title)))) return
-      // Gone from first: it is not here to be missed, and Pages says nothing of a page the person took away themselves
-      navigate('/')
-      void orWaits(remove({ artifactId: page.id as Id<'artifacts'> })).catch((err) => say(refusal(err).message, 'error'))
+      if (await ask(deleteAsked(convex, page))) navigate('/')
     },
     faceId: page.id,
     display: display ? { id: display.id, lockedTo: display.lockedTo } : null,
@@ -1757,9 +1787,6 @@ function Working({
     </>
   )
 }
-
-/** How long a stop has been on its way to It before the bar says so. */
-export const SENDING_SAID_MS = 700
 
 /** That It cannot be reached, over every page alike and whatever its agent was last heard to do, with what becomes of what is done there: `saved` where something waits here to be sent. */
 function OutOfReach({ saved }: { saved: boolean }) {

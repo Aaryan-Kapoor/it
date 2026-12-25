@@ -493,7 +493,9 @@ body.is-grabbing-scrollbar {
   transform: translateY(0.5px);
   box-shadow: none;
 }
-button:disabled {
+button:disabled,
+/* One of a dialog's while its step is on its way, which keeps the keyboard */
+.modal-panel button[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
 }
@@ -3495,7 +3497,8 @@ iframe.page-frame.is-loaded {
   color: var(--fg);
   font-weight: 600;
 }
-.modal-panel > .error {
+.modal-panel > .error,
+.modal-panel > .step-said {
   margin-top: 12px;
 }
 

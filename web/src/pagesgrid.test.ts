@@ -43,6 +43,22 @@ vi.mock('convex/react', () => ({
     return typeof said === 'function' ? said(args) : said
   },
 }))
+// What is asked now or not at all goes by itself, and not over the connection: where It is lost, the real one finds that out
+vi.mock('./backend', async (original) => {
+  const real = await original<typeof import('./backend')>()
+  return {
+    ...real,
+    askNow: (async (client, fn, args, asker) => {
+      if (lost) return real.askNow(client, fn, args, asker)
+      asker?.gone()
+      asked.push({ name: getFunctionName(fn as never), args: args as Record<string, unknown> })
+      await answered
+      return null
+    }) as typeof real.askNow,
+  }
+})
+/** What the answer to that waits for, where a test looks at what is there before it comes. */
+let answered: Promise<void> | undefined
 const went: string[] = []
 vi.mock('./lib', async (original) => ({
   ...(await original<typeof import('./lib')>()),
@@ -556,7 +572,7 @@ describe('a card’s tray', () => {
     expect(toasts()).toContain('Archived “Three days in Lisbon”.Undo')
   })
 
-  test('while It cannot be reached, Pin, Delete and Archive say that they wait, and say nothing of it while it can', async () => {
+  test('while It cannot be reached, Pin and Archive say that they wait, and say nothing of it while it can', async () => {
     const { connectionBy, WAITS } = await import('./notifications')
     const waits = async (press: () => Promise<unknown>) => {
       await press()
@@ -570,12 +586,36 @@ describe('a card’s tray', () => {
     try {
       expect(await waits(() => click(action('Outage note to customers', 'Pin')))).toBe(1)
       expect(await waits(() => click(action('Three days in Lisbon', 'Archive')))).toBe(1)
-      await click(action('Outage note to customers', 'Delete'))
-      expect(await waits(() => answer(true))).toBe(1)
     } finally {
       away = false
       connectionBy(() => true)
     }
+  })
+
+  test('while It cannot be reached, Delete is refused in the question itself, from the tray and from the menu, and nothing is deleted once It is back', async () => {
+    const refused = () => document.querySelector('.modal-panel.asking [role="alert"]')?.textContent
+    await draw()
+    lost = true
+    try {
+      await click(action('Outage note to customers', 'Delete'))
+      await answer(true)
+      expect([question(), refused()]).toEqual([
+        'Delete “Outage note to customers”? It will leave every display.',
+        'Can’t reach It, so nothing was deleted. Try again when It is back.',
+      ])
+      await answer(false)
+      await act(async () => void card('Outage note to customers').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+      await click(row('Delete'))
+      await answer(true)
+      expect(refused()).toBe('Can’t reach It, so nothing was deleted. Try again when It is back.')
+    } finally {
+      lost = false
+    }
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+    expect(calls('artifacts:remove')).toEqual([])
+    // The question is where it was, to be answered again
+    await answer(true)
+    expect([question(), calls('artifacts:remove')]).toEqual([null, [{ artifactId: 'id-outage' }]])
   })
 
   test('a card archived or deleted with the pointer leaves its place empty until the pointer moves, so that the next card’s tray does not come under it', async () => {
@@ -1056,6 +1096,21 @@ describe('a card’s menu', () => {
     await answer(true)
     expect(calls('artifacts:remove')).toEqual([{ artifactId: 'id-outage' }])
     expect(titleOf(document.activeElement!)?.textContent).toBe(outage)
+    // As it does where the card has gone from the grid before It has answered
+    let say!: () => void
+    answered = new Promise((r) => (say = r))
+    const brief = names()[names().indexOf('This morning’s brief') + 1]!
+    await act(async () => void card('This morning’s brief').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    await click(row('Delete'))
+    await answer(true)
+    data['artifacts:list'] = PAGES.filter((p) => p.title !== 'This morning’s brief')
+    await draw()
+    await act(async () => say())
+    answered = undefined
+    expect(question()).toBeNull()
+    expect(titleOf(document.activeElement!)?.textContent).toBe(brief)
+    data['artifacts:list'] = PAGES
+    await draw()
     // From its tray, with the keys
     const last = order.at(-1)!
     action(last, 'Archive').focus()

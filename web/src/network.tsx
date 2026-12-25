@@ -4,9 +4,10 @@
 // and tells the backend whether the network is on and at which addresses it is reached; the
 // owner's browser reads that here, and what it shows changes by itself when `it network on` or
 // `it network off` is run.
-import { useMutation, useQuery } from 'convex/react'
+import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
-import { CODE_WAITS, Copyable, NO_CODE_NOW, useAsk } from './dialog'
+import { type Asker, askNow, notDone } from './backend'
+import { CODE_WAITS, Copyable, NO_CODE_NOW, type Now, useAsk } from './dialog'
 import { api, pairingAddress, refusal, serverNow, useNow } from './lib'
 import { orWaits } from './notifications'
 import { useUnreachable } from './pages'
@@ -101,6 +102,8 @@ const WHY_NOT: Record<string, string> = {
   no_tailnet: 'That machine is on no tailnet, so there is none to keep It to.',
   too_late: 'It was not running to do that. Try it again.',
 }
+/** What a choice of who can reach It does, for what is said where it was not done. */
+const CHANGED = { what: 'the network', was: 'changed' }
 /** Whether this browser reached the site at a name that only means the machine It runs on. */
 const onThatMachine = () => ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
 
@@ -111,7 +114,7 @@ const onThatMachine = () => ['localhost', '127.0.0.1', '[::1]'].includes(locatio
  */
 export function useNetwork() {
   const said = useQuery(api.network.get, {}) as Stands | undefined
-  const asking = useMutation(api.network.ask)
+  const convex = useConvex()
   // Looked at again every second, for the two waits below. The time `useNow` gives is the
   // backend's, and is not what they are counted by: an asking is timed from when this browser
   // made it, by this browser's own clock, and one that is ahead of the backend's would
@@ -151,8 +154,13 @@ export function useNetwork() {
   }, [givenUp])
   const waiting = mine !== null
   const ask = useCallback(
-    async (to: Way, first: (loses: string) => Promise<boolean> = async () => true) => {
+    async (to: Way, first: (loses: string, now: Now) => Promise<boolean>) => {
       if (!said || waiting) return
+      // Now or not at all: done once It was back, it would change who can reach It long after the choice was given up on here
+      const asks = async (asker?: Asker): Promise<number | null> => {
+        const given = (await askNow(convex, api.network.ask, { to }, asker)) as { asked?: number } | null
+        return given?.asked ?? null
+      }
       // What a browser that came over the network loses with the way it came by is said before it is done: with the
       // network off, kept to the tailnet, and, where It answers the internet too, kept to the network the machine is on
       if ((to !== 'on' || said.internet === true) && said.on && !onThatMachine()) {
@@ -162,25 +170,33 @@ export function useNetwork() {
             : to === 'tailscale'
               ? 'Kept to your tailnet, It answers this browser only if it reached It over the tailnet.'
               : 'Kept to the network the machine It runs on is on, It answers this browser only if it reached It there, and not over the internet. If it did not, it loses It, and the internet is opened to again only at that machine.'
-        if (!(await first(loses))) return
+        let id: number | null = null
+        const take = async (asker: Asker) => {
+          id = await asks(asker)
+        }
+        if (!(await first(loses, { ...CHANGED, take }))) return
+        setFailed('')
+        last.current = Date.now()
+        setMine({ to, at: last.current, id })
+        return
       }
       setFailed('')
       const at = Date.now()
       last.current = at
       setMine({ to, at, id: null })
-      asking({ to }).then(
+      asks().then(
         // The name the backend gave it, by which its answer is known
-        (given) => setMine((was) => (was && was.at === at ? { ...was, id: (given as { asked?: number } | null)?.asked ?? null } : was)),
+        (id) => setMine((was) => (was && was.at === at ? { ...was, id } : was)),
         (err) => {
           // Refused only after it was given up on and something else was asked: that asking
           // goes on, and what is said is its own
           if (last.current !== at) return
           setMine(null)
-          setFailed(refusal(err).message)
+          setFailed(notDone(err, CHANGED))
         },
       )
     },
-    [asking, said, waiting],
+    [convex, said, waiting],
   )
   return {
     /** How it stands now: undefined until the backend has said. */
@@ -283,7 +299,7 @@ export function NetworkSwitch() {
               name={group}
               checked={shown === to}
               disabled={to === 'tailscale' && !net.canTailnet}
-              onChange={() => void net.ask(to, (loses) => askFirst({ ...question[to], said: loses, danger: to === 'off' }))}
+              onChange={() => void net.ask(to, (loses, now) => askFirst({ ...question[to], said: loses, danger: to === 'off', now }))}
             />
             <span>
               <b>{label[to]}</b>

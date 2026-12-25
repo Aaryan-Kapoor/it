@@ -20,14 +20,14 @@ import {
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { appName } from './appmark'
-import { type Act, handsOn, useAct } from './asked'
+import { type Act, type ActNow, handsOn, useAct } from './asked'
 import { askingOf } from './composer-data'
 import { Copyable, Dialog, Why } from './dialog'
 import { ago, api, type Id, opensChosen, useNow, useOpener } from './lib'
 import { Full, NoAddress, NoCode, OtherAddresses, useCode, useWhere } from './network'
 import { NotYetHere } from './pages'
 import { RevokeMachine } from './paired'
-import { isOnline, stopWarning, updateOf, withCode } from './update'
+import { askUpdate, isOnline, stopWarning, updateOf, updating, withCode } from './update'
 import { used, useShown } from './used'
 
 interface Harness {
@@ -313,8 +313,8 @@ const CLAUDE_OPEN =
  * machine It runs on goes first: another at a newer version than that one would ask for
  * what the backend there does not have yet.
  */
-function NewerOut({ m, host, online, act }: { m: Machine; host: string | null; online: boolean; act: Act }) {
-  const upgrade = useMutation(api.machines.upgrade)
+function NewerOut({ m, host, online, act }: { m: Machine; host: string | null; online: boolean; act: ActNow }) {
+  const convex = useConvex()
   // By the backend's clock, which is the one the asking was timed by
   const now = useNow(15_000)
   const stands = updateOf(m, host, now)
@@ -368,7 +368,7 @@ function NewerOut({ m, host, online, act }: { m: Machine; host: string | null; o
       {first ? (
         'Update the machine It runs on first.'
       ) : (
-        <UpdateButton online={online} warning={stopWarning(m)} again={again} onUpdate={() => void act(upgrade({ machineId: m.id as Id<'machines'> }))} />
+        <UpdateButton online={online} warning={stopWarning(m)} again={again} onUpdate={() => void act(askUpdate(convex, m.id), updating(m.name))} />
       )}
     </p>
   )
@@ -456,7 +456,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
   const wake = useMutation(api.machines.wake)
   const chooseMode = useMutation(api.machines.wakeMode)
   const rename = useMutation(api.machines.rename)
-  const { act, refused, forget } = useAct()
+  const { act, actNow, refused, forget } = useAct()
   const [name, setName] = useState<string | null>(null)
   const renaming = useOpener<HTMLButtonElement>(name !== null)
   // A name that was refused and is given up takes what was said of it along with its field
@@ -518,11 +518,11 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
             Rename
           </button>
         )}
-        <RevokeMachine m={m} act={act} />
+        <RevokeMachine m={m} />
         {/* What was refused of the machine itself, under its name. What was refused of one of its apps is under that app */}
         {refused()}
       </header>
-      <NewerOut m={m} host={host} online={online} act={act} />
+      <NewerOut m={m} host={host} online={online} act={actNow} />
       {/* There, and handing nothing to an agent for now: said with why, since everything else about it looks ready */}
       {online && m.paused && <p className="panel-note">{pausedFor(m.paused, m.name)}</p>}
       {known.length === 0 ? (
