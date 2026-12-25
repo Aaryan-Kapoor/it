@@ -152,9 +152,6 @@ const CHECKS = ['npm run check:ci', 'npm run check:history', 'npm run check:noti
  */
 const MUST_RUN = [
   ['programs', '"$program" serve'],
-  ['programs', 'node e2e/install-line.mjs'],
-  ['programs-smoke', 'node e2e/install-line.mjs', 'macOS'],
-  ['programs-smoke', 'node e2e/service.mjs'],
   ['programs-smoke', 'node e2e/windows-json.mjs', 'Windows'],
   ['programs-smoke', 'packages/cli/child.test.ts', 'Windows'],
   ['programs-smoke', 'packages/cli/wake-windows.test.ts', 'Windows'],
@@ -405,19 +402,25 @@ describe('what the jobs are held to running', () => {
     expect(places).toMatch(/echo "IT_E2E_INVENTORY=\$RUNNER_TEMP\/it-run-holds\.jsonl" >> "\$GITHUB_ENV"/)
   })
 
-  test('the standalone programs are checked against their checksums and against the notices, and the two other systems start theirs, a Mac of each kind its own', () => {
+  test('the standalone programs are checked against their checksums and against the notices, and every system starts and installs its own, a Mac of each kind too', () => {
     for (const text of [
       'node packages/cli/release.mjs',
       'sha256sum -c SHA256SUMS',
       '$beside/prebuilds/linux-x64',
-      'node e2e/install.mjs',
       'node scripts/notices.mjs --check --bun',
       'actions/upload-artifact@',
     ])
       expect(stepWith('programs', text), text).toBeGreaterThan(-1)
     const started = [...jobs['programs-smoke'].join('\n').matchAll(/- os: (\S+)\n\s+program: (\S+)/g)].map((m) => `${m[1]} ${m[2]}`)
-    expect(started).toEqual(['macos-latest it-darwin-arm64', 'macos-15-intel it-darwin-x64', 'windows-latest it-windows-x64.exe'])
-    expect(stepWith('programs-smoke', 'node e2e/install.mjs "$RUNNER_TEMP/it-programs"')).toBeGreaterThan(-1)
+    expect(started).toEqual(['macos-latest it-darwin-arm64', 'macos-15-intel it-darwin-x64', 'windows-latest it-windows-x64.exe', 'ubuntu-latest it-linux-x64'])
+    const installs = steps('programs-smoke')[stepWith('programs-smoke', 'node e2e/install.mjs "$RUNNER_TEMP/it-programs"')]
+    expect(installs).toBeDefined()
+    expect(installs).not.toMatch(/^ {8}if:/m)
+    // The line is pasted wherever it is one for a terminal's shell, Linux included, and Windows has its own
+    const pasted = steps('programs-smoke')[stepWith('programs-smoke', 'node e2e/install-line.mjs "$RUNNER_TEMP/it-programs"')]
+    expect(pasted).toMatch(/^ {8}if: runner\.os != 'Windows'$/m)
+    const service = steps('programs-smoke')[stepWith('programs-smoke', 'node e2e/service.mjs')]
+    expect(service).toMatch(/^ {8}if: runner\.os != 'Linux'$/m)
     // On both Macs, what macOS makes of the program's signature is printed before the program is started. An Intel
     // program is meant to have none, which codesign ends as a failure for, so what it ends with fails nothing.
     const said = stepWith('programs-smoke', 'codesign -dv "./$PROGRAM"')
@@ -451,7 +454,7 @@ describe('what the jobs are held to running', () => {
     // The first of them follows the build, and so is run when the build passed. The ones after it say so themselves.
     expect(stepWith('programs', 'sha256sum -c SHA256SUMS')).toBe(stepWith('programs', 'node packages/cli/release.mjs') + 1)
     expect(steps('programs')[stepWith('programs', 'sha256sum -c SHA256SUMS')]).not.toMatch(/^ {6}(?:- | {2})if:/m)
-    for (const text of ['$beside/prebuilds/linux-x64', 'node e2e/install.mjs', 'node scripts/notices.mjs --check --bun'])
+    for (const text of ['$beside/prebuilds/linux-x64', 'node scripts/notices.mjs --check --bun'])
       expect(steps('programs')[stepWith('programs', text)], text).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && steps\.build\.outcome == 'success' \}\}$/m)
     const kept = steps('programs')[stepWith('programs', 'actions/upload-artifact@')]
     expect(kept).not.toMatch(/^ {6}(?:- | {2})if:/m)
