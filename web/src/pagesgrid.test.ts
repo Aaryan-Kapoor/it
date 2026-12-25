@@ -1271,6 +1271,19 @@ describe('a card’s menu', () => {
     }
   })
 
+  test('goes with its card, and does not come up by itself once that is back', async () => {
+    await draw()
+    await ask(card('Three days in Lisbon'))
+    expect(menu()).not.toBeNull()
+    data['workspaces:list'] = [NOTES, PR, RUNS]
+    await draw()
+    expect(menu()).toBeNull()
+    data['workspaces:list'] = [LISBON, NOTES, PR, RUNS]
+    await draw()
+    expect(card('Three days in Lisbon')).toBeDefined()
+    expect(menu()).toBeNull()
+  })
+
   test('closes when the person scrolls the grid under it, rather than come to lie over another card, and not when the browser moves the grid by itself as a card comes', async () => {
     await draw()
     await ask(card('Three days in Lisbon'))

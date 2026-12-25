@@ -311,11 +311,16 @@ export function PagesGrid({
 
   const ready = pages !== undefined && list !== undefined
   const all = useMemo(() => (ready ? cardsOf(pages, list, screens, heard, seen) : []), [ready, pages, list, screens, heard, seen])
-  const renamed = renaming === null || !ready || all.some((c) => c.key === renaming)
-  // Left noted, a card brought back later would open its field by itself, and take the keyboard with it
+  const there = (key: string | null | undefined) => key == null || !ready || all.some((c) => c.key === key)
+  const renamed = there(renaming)
+  const menuThere = there(cardMenu?.key)
+  const trayThere = there(tray)
+  // Left noted, a card brought back later would open its field, its menu or its tray by itself, and take the keyboard with it
   useEffect(() => {
     if (!renamed) setRenaming(null)
-  }, [renamed])
+    if (!menuThere) setCardMenu(null)
+    if (!trayThere) setTray(null)
+  }, [renamed, menuThere, trayThere])
   const machineCount = useMemo(() => new Set(all.map((c) => c.machine).filter(Boolean)).size, [all])
   const filter: Filter = showing === 'archived' ? 'all' : showing
   useLayoutEffect(() => {
