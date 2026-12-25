@@ -13,8 +13,8 @@
 // kept in this tab, for them to copy where the call goes with it. Nothing else is taken from it: it
 // keeps nothing, opens no device and hosts no player.
 //
-// A call with no small page is its sentence alone, and ends when the person opens its page in a
-// browser of their own (`useSeen`).
+// A call with no small page is its sentence alone, and ends once the person has had it in front of
+// them, with its page open in a browser of their own that they are at (`useSeen`).
 import {
   type AttentionCall,
   CALL_FRAME,
@@ -39,7 +39,7 @@ import { handsOn } from './asked'
 import { actedIn, attendance, frameSays } from './attended'
 import { askTwice, unlessAnswered } from './backend'
 import { stillTyping } from './keys'
-import { ago, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow, whenLetGo } from './lib'
+import { ago, api, backendNow, displayKey, note, onClockLearned, refusal, useBackendTakes, useNow, whenLetGo } from './lib'
 import {
   type AskToOpen,
   CARRIED_MOST,
@@ -58,6 +58,7 @@ import {
 import { say, sayWithWords } from './notifications'
 import { onWay, useOnWay } from './onway'
 import { thisSession } from './outbox'
+import { onUsed, usedSince } from './presence'
 import { theirs } from './theirs'
 
 export type Call = AttentionCall
@@ -929,11 +930,20 @@ export function CallCard({
   )
 }
 
+/** How long a sentence is in front of somebody before it counts as seen: as long as it takes to notice it. One passed on the way to something else was not. */
+export const SEEN_MS = 1500
 /**
- * A call that is its sentence alone ends when the person opens its page: this tells It so, once
- * for each such call, from the owner's own browser, while the tab is showing. The sentence it
- * ended is kept here for as long as the view is open, so that the person who came for it can
- * still read it, until they put it away or another call takes its place.
+ * A call that is its sentence alone ends once the person has seen it with its page open: this tells
+ * It so, once for each such call, from the owner's own browser. A tab that is showing is not a person
+ * looking at it. So the sentence has to have been in sight for `SEEN_MS` in a tab that somebody has
+ * been at since the call was made: that they opened the view for it, or used the tab since. Until then
+ * it stands there, on a display that nobody is at for as long as nobody comes, and the call is open
+ * everywhere. Somebody who only reads, and touches nothing, cannot be told from nobody: it ends with
+ * the next thing they do.
+ *
+ * The sentence is kept here for as long as the view is open, so that the person who came for it can
+ * still read it, until they put it away or another call takes its place. One that ended before it was
+ * seen here, taken back by its agent or seen on another screen, goes.
  */
 export function useSeen(call: Call | null | undefined, owner: boolean): { kept: Call | null; putAway: () => void } {
   const seen = useMutation(api.attention.seen)
@@ -950,29 +960,65 @@ export function useSeen(call: Call | null | undefined, owner: boolean): { kept: 
     sayOver(was.id)
   }, [call, under])
   const [kept, setKept] = useState<Call | null>(null)
+  /** The call It was last told was seen here. */
   const told = useRef('')
+  const plain = call && !call.framed && owner ? call : null
+  const now = useRef({ call, plain, seen })
+  now.current = { call, plain, seen }
+  const tell = useCallback(() => {
+    const { plain: c, seen } = now.current
+    // Not of one the person has just put away, which is told its agent as that
+    if (!c || told.current === c.id || endedHere.has(c.id)) return
+    told.current = c.id
+    seen({ call: c.id, expectedSession: thisSession() }).catch(() => {
+      // Not told: it is told again once the person has been at it for as long again
+      if (told.current === c.id) told.current = ''
+    })
+  }, [])
+  const known = call === undefined ? undefined : (call?.id ?? null)
   useEffect(() => {
-    if (!call) return
+    if (known === undefined) return
     // A call with a small page takes the place of a sentence that was kept
-    if (call.framed) return setKept(null)
-    if (!owner || told.current === call.id) return
-    const tell = () => {
-      if (document.visibilityState !== 'visible' || told.current === call.id) return
-      told.current = call.id
-      setKept(call)
-      seen({ call: call.id, expectedSession: thisSession() }).catch(() => {
-        // Not told: it is told again when the view is next shown
-        told.current = ''
-      })
+    if (known !== null) return setKept(now.current.plain)
+    setKept((was) => (was && told.current === was.id && !awayHere.has(was.id) ? was : null))
+  }, [known])
+  const id = plain?.id
+  const at = plain?.at ?? 0
+  useEffect(() => {
+    if (!id) return
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const look = () => {
+      if (document.visibilityState !== 'visible') {
+        clearTimeout(timer)
+        timer = undefined
+        return
+      }
+      if (timer !== undefined || told.current === id || !usedSince(at)) return
+      timer = setTimeout(() => {
+        timer = undefined
+        tell()
+      }, SEEN_MS)
     }
-    tell()
-    document.addEventListener('visibilitychange', tell)
-    return () => document.removeEventListener('visibilitychange', tell)
-  }, [call, owner, seen])
-  return { kept, putAway: () => setKept(null) }
+    look()
+    const stops = [onUsed(look), onClockLearned(look)]
+    document.addEventListener('visibilitychange', look)
+    return () => {
+      clearTimeout(timer)
+      for (const stop of stops) stop()
+      document.removeEventListener('visibilitychange', look)
+    }
+  }, [id, at, tell])
+  return {
+    kept,
+    putAway: () => {
+      // Put away by hand while It still has it open: it was seen, whatever else is known
+      tell()
+      setKept(null)
+    },
+  }
 }
 
-/** A call that was its sentence alone, which ended when the person opened this view: its sentence, in sight until it is put away. It was said aloud as the call came, and is not said again as it is kept. */
+/** A call that was its sentence alone, which ended once the person had seen it in this view: its sentence, in sight until it is put away. It was said aloud as the call came, and is not said again as it is kept. */
 export function SeenCall({ call, onPutAway, className, next }: { call: Call; onPutAway: () => void; className?: string; next?: GoesOn }) {
   const box = useRef<HTMLParagraphElement>(null)
   useGoesOn(box, next)

@@ -487,8 +487,8 @@ describe('the agent skill', () => {
     expect(source('../../convex/push.ts')).toContain('job.body.slice(0, 180)')
     expect(attention).toContain('of which a screen where It is closed shows the first 180')
     expect(short).toContain('A closed display shows the first 180, and no buttons.')
-    // A call with no small page ends when its page is opened, and one with a small page by its first answer
-    expect(attention).toContain('it ends when the user opens the page')
+    // A call with no small page ends once it is seen with its page open, and one with a small page by its first answer
+    expect(attention).toContain('it ends once the user has seen it with the page open')
     expect(attention).toContain("The first action it sends reaches you as an action of that page, marked as the call's answer, and ends the call.")
     expect(source('../../convex/attention.ts')).toContain("await endCall(ctx, kept, 'answered')")
     // Its small page sends no files, which the site refuses

@@ -4097,7 +4097,9 @@ async function attention(a: Args): Promise<Record<string, unknown>> {
   // reaches this conversation by itself only where what is done on that page does, so the agent
   // is told to end its turn only where It knows that, by what `it create` says as `arrives`
   const wait = begun.id !== undefined && (await arrivalHere(begun.id))?.byItself !== true
-  const ends = small ? 'What they choose on its small page ends the call' : `The call is its sentence, and ends when they open the ${NOUN.one}`
+  const ends = small
+    ? 'What they choose on its small page ends the call'
+    : `The call is its sentence, and ends once they have seen it with the ${NOUN.one} open`
   return {
     call: begun.call,
     ...(begun.id !== undefined ? { id: begun.id } : {}),

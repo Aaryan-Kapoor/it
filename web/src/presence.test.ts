@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { learnClock, readClocks, reportClock } from './lib'
-import { ACTIVATION_MS, LOOK_EVERY_MS, lastWord, type Report, reportPage, startReports, USED_EVERY_MS, VISIBLE_EVERY_MS } from './presence'
+import { ACTIVATION_MS, LOOK_EVERY_MS, lastWord, onUsed, type Report, reportPage, startReports, USED_EVERY_MS, unusedFor, VISIBLE_EVERY_MS } from './presence'
 
 let stop: (() => void) | undefined
 let shown: 'visible' | 'hidden'
@@ -663,4 +663,57 @@ test('a use said once the ten seconds are up says when it happened, and says not
   click()
   await vi.advanceTimersByTimeAsync(0)
   expect(usesOf(plain)).toEqual([expect.not.objectContaining({ usedAt: expect.anything() })])
+})
+
+test('somebody is at the tab as they press, move the mouse or turn to it, and not as a page takes the keyboard by itself, and a tab that slept was used no later than before it did', async () => {
+  let active = false
+  Object.defineProperty(navigator, 'userActivation', {
+    value: {
+      get isActive() {
+        return active
+      },
+    },
+    configurable: true,
+  })
+  const page = document.body.appendChild(document.createElement('iframe'))
+  try {
+    const sent = reporter()
+    let times = 0
+    const deaf = onUsed(() => times++)
+    click()
+    expect([unusedFor(), times]).toEqual([0, 1])
+    await vi.advanceTimersByTimeAsync(20_000)
+    expect(unusedFor()).toBe(20_000)
+    const mouse = (screenX: number, pointerType = 'mouse') =>
+      window.dispatchEvent(Object.assign(new Event('pointermove'), { pointerType, screenX, screenY: 1 }))
+    mouse(5)
+    mouse(5)
+    expect(times).toBe(1)
+    mouse(6)
+    expect([unusedFor(), times]).toEqual([0, 2])
+    // The backend is told of what was pressed alone
+    expect(sent.filter((r) => r.used)).toHaveLength(1)
+    // A page that takes the keyboard as it loads, and then the person's own click in it, which the browser says a moment later
+    await vi.advanceTimersByTimeAsync(20_000)
+    page.focus()
+    window.dispatchEvent(new Event('blur'))
+    await vi.advanceTimersByTimeAsync(LOOK_EVERY_MS * 2)
+    expect(times).toBe(2)
+    window.dispatchEvent(new Event('blur'))
+    active = true
+    await vi.advanceTimersByTimeAsync(LOOK_EVERY_MS)
+    expect([times > 2, unusedFor() <= LOOK_EVERY_MS]).toEqual([true, true])
+    active = false
+    hide()
+    await vi.advanceTimersByTimeAsync(60_000)
+    show()
+    expect(unusedFor()).toBe(0)
+    // Asleep, the clock that only goes forward stands still, and the browser's own does not
+    vi.setSystemTime(Date.now() + 3_600_000)
+    expect(unusedFor()).toBe(3_600_000)
+    deaf()
+  } finally {
+    page.remove()
+    Reflect.deleteProperty(navigator, 'userActivation')
+  }
 })

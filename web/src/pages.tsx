@@ -819,7 +819,7 @@ export function PageView({
     typers.current.add(fn)
     return () => void typers.current.delete(fn)
   }, [])
-  // A call its agent made for this page: one that is its sentence alone ends as the owner opens the page, and is kept in sight here
+  // A call its agent made for this page: one that is its sentence alone ends once the owner has seen it with the page open, and is kept in sight here
   // Not known yet, or gone with its page, it is no call that has ended (`useSeen`)
   const call = page ? ((page as { call?: Call | null }).call ?? null) : undefined
   const seen = useSeen(call, owner)

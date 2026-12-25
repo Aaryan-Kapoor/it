@@ -3,8 +3,8 @@
 // framed from the pages' port, sandboxed; its channel says the site frames a call; the frame is
 // as tall as the small page says, within the site's own bounds; what it sends is sent as the
 // call's answer, with the site's own word for whether anyone was there, and nothing else it asks
-// is done; and a call that is its sentence alone is ended once, by the owner's browser, when its
-// page is opened in a tab that is showing.
+// is done; and a call that is its sentence alone is ended once, by the owner's browser, when it has
+// been in sight for a moment in a tab that somebody is at.
 import { CALL_FRAME, MESSAGE, SANDBOX, START } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
@@ -994,28 +994,61 @@ describe('a call that is its sentence alone', () => {
     visibility = 'visible'
     Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => visibility })
   })
+  let stop = () => {}
+  /** The site as it stands: the backend's clock learned, and what the person does in the tab looked at. */
+  beforeEach(async () => {
+    vi.useFakeTimers({ now: Date.now() })
+    // The browser says that nobody has just acted, which it says of a press alone
+    Object.defineProperty(navigator, 'userActivation', { value: { isActive: false }, configurable: true })
+    const { learnClock, readClocks } = await import('./lib')
+    const { startReports } = await import('./presence')
+    const asked = readClocks()
+    learnClock(Date.now(), { sent: asked, back: asked })
+    stop = startReports(
+      async () => ({}),
+      () => false,
+    )
+  })
+  afterEach(() => {
+    stop()
+    Reflect.deleteProperty(navigator, 'userActivation')
+    vi.useRealTimers()
+  })
+  const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+  const press = () => act(async () => void window.dispatchEvent(new Event('pointerdown')))
+  const mouseTo = (screenX: number) =>
+    act(async () => void window.dispatchEvent(Object.assign(new Event('pointermove'), { pointerType: 'mouse', screenX, screenY: 5 })))
+  /** The same call, made this moment. */
+  const madeNow = (id = 'call1') => ({ ...plain, id, at: Date.now() })
   /** A view that opens a page with this call, as the owner's browser or a screen's, and says what it keeps in sight. */
   async function opened(call: unknown, owner: boolean) {
-    const { useSeen } = await import('./call')
+    const { SEEN_MS, useSeen } = await import('./call')
     const kept: (string | null)[] = []
+    let putAway = () => {}
     const View = ({ call, owner }: { call: never; owner: boolean }) => {
       const seen = useSeen(call, owner)
       kept.push(seen.kept?.sentence ?? null)
+      putAway = seen.putAway
       return null
     }
     host = document.body.appendChild(document.createElement('div'))
     root = createRoot(host)
     const draw = (c: unknown, o = owner) => act(async () => root.render(createElement(View, { call: c as never, owner: o })))
     await draw(call)
-    return { kept, draw }
+    return { kept, draw, SEEN_MS, putAway: () => act(async () => putAway()) }
   }
 
-  test('is ended once when the owner opens its page, and its sentence stays in sight after it has gone', async () => {
+  test('is ended once when the owner has opened its page and had it in sight for a moment, and its sentence stays there after it has gone', async () => {
     const view = await opened(plain, true)
-    expect(seenAsked).toEqual([{ call: 'call1', expectedSession: undefined }])
     expect(view.kept.at(-1)).toBe(CALL.sentence)
+    await pass(view.SEEN_MS - 100)
+    expect(seenAsked).toEqual([])
+    await pass(200)
+    expect(seenAsked).toEqual([{ call: 'call1', expectedSession: undefined }])
     // Drawn again with the same call, and then with none once It has ended it, it is told nothing more
-    await view.draw(plain)
+    await view.draw({ ...plain })
+    await press()
+    await pass(view.SEEN_MS * 2)
     await view.draw(null)
     expect(seenAsked).toHaveLength(1)
     expect(view.kept.at(-1)).toBe(CALL.sentence)
@@ -1025,18 +1058,89 @@ describe('a call that is its sentence alone', () => {
     expect(seenAsked).toHaveLength(1)
   })
 
+  test('that was only passed on the way to another view is not ended', async () => {
+    const view = await opened(plain, true)
+    await pass(250)
+    act(() => root.unmount())
+    await pass(view.SEEN_MS * 4)
+    expect(seenAsked).toEqual([])
+  })
+
+  test('stands where it is, and is open, for as long as nobody is at the tab it came in, and ends once somebody is', async () => {
+    const view = await opened(null, true)
+    await press()
+    await pass(3000)
+    await view.draw(madeNow())
+    await pass(60 * 60_000)
+    expect([seenAsked, view.kept.at(-1)]).toEqual([[], CALL.sentence])
+    // The browser says that the mouse moved where only what is under it did
+    await mouseTo(400)
+    await mouseTo(400)
+    await pass(view.SEEN_MS + 50)
+    expect(seenAsked).toEqual([])
+    await mouseTo(420)
+    await pass(view.SEEN_MS + 50)
+    expect(seenAsked).toHaveLength(1)
+    // The next one comes as they have gone again, and a press ends it
+    await pass(60_000)
+    await view.draw(madeNow('call2'))
+    await pass(60_000)
+    expect(seenAsked).toHaveLength(1)
+    await press()
+    await pass(view.SEEN_MS + 50)
+    expect(seenAsked.map((s) => s.call)).toEqual(['call1', 'call2'])
+  })
+
+  test('is not ended by an agent that brings its page up where nobody is, nor by a page that takes the keyboard there by itself', async () => {
+    await pass(60_000)
+    const view = await opened(madeNow(), true)
+    const page = document.body.appendChild(document.createElement('iframe'))
+    page.focus()
+    await act(async () => void window.dispatchEvent(new Event('blur')))
+    await pass(view.SEEN_MS * 4)
+    expect(seenAsked).toEqual([])
+    page.remove()
+  })
+
+  test('that ends elsewhere before it was seen here goes with its sentence, and one put away here by hand is seen', async () => {
+    await pass(60_000)
+    const view = await opened(madeNow(), true)
+    await view.draw(null)
+    expect([view.kept.at(-1), seenAsked]).toEqual([null, []])
+    await view.draw(madeNow('call2'))
+    await view.putAway()
+    expect([view.kept.at(-1), seenAsked.map((s) => s.call)]).toEqual([null, ['call2']])
+  })
+
+  test('is told again with the next thing the person does, where It could not be told', async () => {
+    seenFails = true
+    const view = await opened(plain, true)
+    await pass(view.SEEN_MS + 50)
+    expect(seenAsked).toHaveLength(1)
+    seenFails = false
+    await press()
+    await pass(view.SEEN_MS + 50)
+    expect(seenAsked).toHaveLength(2)
+    await view.draw(null)
+    expect(view.kept.at(-1)).toBe(CALL.sentence)
+  })
+
   test('is ended by no screen, by no call that carries a small page, and by no tab that is not showing until it is', async () => {
-    await opened(plain, false)
+    const { SEEN_MS } = await opened(plain, false)
+    await pass(SEEN_MS + 50)
     expect(seenAsked).toEqual([])
     act(() => root.unmount())
     await opened(CALL, true)
+    await pass(SEEN_MS + 50)
     expect(seenAsked).toEqual([])
     act(() => root.unmount())
     visibility = 'hidden'
     await opened(plain, true)
+    await pass(SEEN_MS + 50)
     expect(seenAsked).toEqual([])
     visibility = 'visible'
     await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+    await pass(SEEN_MS + 50)
     expect(seenAsked).toHaveLength(1)
   })
 })

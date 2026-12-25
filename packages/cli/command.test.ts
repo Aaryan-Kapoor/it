@@ -10120,7 +10120,7 @@ describe('a conversation It started from a workspace', () => {
         call: 'call-1',
         workspace: WORKSPACE,
         replaced: false,
-        next: expect.stringContaining('ends when they open the page'),
+        next: expect.stringContaining('ends once they have seen it with the page open'),
       })
       expect(b.asked.find((x) => x.path === 'attention:call')!.args).toEqual({ key: WORKSPACE, conversation, sentence: 'The plan is ready' })
       expect(b.uploads).toEqual([])

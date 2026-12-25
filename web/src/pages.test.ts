@@ -207,6 +207,14 @@ afterEach(async () => {
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
+/** The sentence of a call is in front of the person for as long as it takes to be seen, on a site that knows the backend's clock. */
+async function sentenceSeen(): Promise<void> {
+  const { learnClock, readClocks } = await import('./lib')
+  const { SEEN_MS } = await import('./call')
+  const asked = readClocks()
+  await act(async () => void learnClock(Date.now(), { sent: asked, back: asked }))
+  await act(() => new Promise<void>((r) => setTimeout(r, SEEN_MS + 100)))
+}
 /** Lets so much time pass, on a clock the test holds. */
 const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
 /** The connection says that it has gone, or that it is there again, to whatever asked to be told. */
@@ -1944,6 +1952,7 @@ describe('the call of the workspace that shows this page', () => {
   test('answered or put away with the keyboard in it, the page’s own hands the keyboard to the button that opens the box to its agent, as a sentence that was kept does', async () => {
     Object.assign(PAGE, { call: OWN })
     await shown()
+    await sentenceSeen()
     const talk = host.querySelector('.talk-btn')
     host.querySelector<HTMLElement>('.page-call')!.focus()
     Object.assign(PAGE, { call: null })

@@ -166,7 +166,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   )
   const slug = w?.face?.slug
   const page = useQuery(api.artifacts.get, slug ? (service?.functions === 'current' ? { slug, history: false } : { slug }) : 'skip')
-  // A call that is its sentence alone ends when the person opens the workspace, and is kept in sight here
+  // A call that is its sentence alone ends once the person has seen it with the workspace open, and is kept in sight here
   const seen = useSeen(w?.call, role === 'owner')
 
   // ══ Which of its views it is in: the conversation, the change into the page, or the page ══
