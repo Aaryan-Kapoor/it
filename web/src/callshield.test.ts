@@ -1043,7 +1043,8 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
               await page.waitForTimeout(CALL_STILL_MS)
               const first = await button(page)
               await page.mouse.click(first.x, first.y)
-              await page.waitForFunction(() => document.querySelector('.cw-page[data-in] .call-frame:not([data-shown="true"])'))
+              // The next is in view, its page there or not: on a slow computer it may have come by now, and this begins anew
+              await page.waitForFunction(() => document.querySelector<HTMLIFrameElement>('.cw-page[data-in] iframe')?.src.endsWith('/later'))
             }
             const shields = '.cw-shield, .ws-shield, .call-shield'
             await page.waitForSelector(frame, { state: 'attached' })
