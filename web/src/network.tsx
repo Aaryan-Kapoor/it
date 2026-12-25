@@ -5,7 +5,7 @@
 // owner's browser reads that here, and what it shows changes by itself when `it network on` or
 // `it network off` is run.
 import { useConvex, useMutation, useQuery } from 'convex/react'
-import { type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { type Asker, askNow, notDone } from './backend'
 import { CODE_WAITS, Copyable, NO_CODE_NOW, type Now, useAsk } from './dialog'
 import { api, pairingAddress, refusal, serverNow, useNow } from './lib'
@@ -224,6 +224,24 @@ export function useNetwork() {
 
 const WAYS: Way[] = ['off', 'on', 'tailscale']
 
+/** Which way each arrow goes in a list of ways to choose from. */
+const STEPS: Record<string, 1 | -1 | undefined> = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }
+/**
+ * How the keyboard goes through a list of ways to choose from, each of which is done as it is chosen.
+ * Left to the browser, an arrow chooses what it comes to, and so opened It to everyone on the network
+ * on the way to the tailnet. Here the arrows move and choose nothing, and Space or Enter chooses.
+ */
+const movesOnly = (e: KeyboardEvent<HTMLFieldSetElement>) => {
+  if (e.metaKey || e.ctrlKey || e.altKey) return
+  const at = e.target as HTMLInputElement
+  const step = STEPS[e.key]
+  if (e.key !== 'Enter' && !step) return
+  e.preventDefault()
+  if (!step) return at.click()
+  const ways = [...e.currentTarget.querySelectorAll<HTMLInputElement>('input:not(:disabled)')]
+  ways[(ways.indexOf(at) + step + ways.length) % ways.length]?.focus()
+}
+
 /**
  * What a person adding a phone over the network the machine is on is told: who else can open
  * the same pairing screen, that shared Wi-Fi often keeps devices from reaching each other, and
@@ -307,7 +325,8 @@ export function NetworkSwitch() {
           {net.exposed ? `, and that machine ${net.exposed}` : ''}. Choosing one of these stops that.
         </p>
       )}
-      <fieldset className="net-ways" disabled={net.turning !== null}>
+      {/* Said to be disabled while it turns, and not made so, which would take the keyboard from the way just chosen. Nothing is asked for meanwhile (`ask`) */}
+      <fieldset className="net-ways" aria-disabled={net.turning !== null || undefined} onKeyDown={movesOnly}>
         <legend className="sr-only">Who can reach It</legend>
         {WAYS.map((to) => (
           <label key={to} className="net-way" data-on={shown === to || undefined}>
@@ -402,6 +421,7 @@ export function LinkChoice() {
   const ways = LINK_WAYS.filter((to) => offered.includes(to) || to === unreachable)
   const shown = turning ?? said.link
   const choose = (to: LinkWay) => {
+    if (turning) return
     setFailed('')
     setTurning(to)
     orWaits(choosing({ to })).then(
@@ -424,7 +444,7 @@ export function LinkChoice() {
   }
   return (
     <div className="net">
-      <fieldset className="link-ways" disabled={turning !== null}>
+      <fieldset className="link-ways" aria-disabled={turning !== null || undefined} onKeyDown={movesOnly}>
         <legend className="sr-only">Where the links agents give are</legend>
         {ways.map((to) => (
           <label key={to} className="link-way" data-on={shown === to || undefined}>

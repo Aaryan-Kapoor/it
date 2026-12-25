@@ -15,6 +15,7 @@ import { type Call, CallCard, ForWhat, SeenCall, useSeen, useStill } from './cal
 import { OthersNeed } from './calls'
 import { barEdge, noticesEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
+import { composing, openInSight } from './keys'
 import { ago, api, displayKey, heardBy, type Id, navigate, refusal, serverNow, Titled, useBackendTakes, useTitle } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
@@ -345,11 +346,11 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const startSending = useLate(remedies.sending)
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return
+      if (e.defaultPrevented || composing(e)) return
       const t = e.target as HTMLElement | null
       const typingHere = t?.closest?.('input, textarea, select, [contenteditable="true"]') != null
       if (e.key === 'Escape') {
-        if (escapeLeavesFullscreen() || document.querySelector('.modal-overlay, .finder-overlay, .notif-panel')) return
+        if (escapeLeavesFullscreen() || openInSight()) return
         if (seatOpen) {
           setSeatOpen(false)
           return
@@ -357,7 +358,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
         // Escape in the box to type in is no way out of the workspace: it leaves the box, as it closes
         // the box above a page, and the next one goes back. What was typed is kept
         if (typingHere) {
-          if (!e.isComposing) t?.blur()
+          t?.blur()
           return
         }
         if (!putAwayToasts()) navigate('/')
@@ -369,6 +370,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
         return
       }
       if (typingHere || e.metaKey || e.ctrlKey || e.altKey) return
+      // As over a page: what is open over the workspace has the keyboard, and nothing under it takes a letter
+      if (openInSight()) return
       if (e.key === '/') {
         e.preventDefault()
         if (phase === 'page') setSeatOpen(true)
