@@ -2067,12 +2067,12 @@ input.card-title::selection {
 .card-sub > .card-sep {
   margin-left: 0.28em;
 }
-/* Where there is no room for the whole line, the display it is on is cut short first, beside its mark, and then the machine */
+/* Where there is no room for the whole line, the display it is on is cut short first, beside its mark, and then the machine and the workspace its page is from */
 .card-sub > .card-screen {
   flex: 0 1000 auto;
   min-width: 48px;
 }
-.card-sub > .card-where {
+.card-sub > :is(.card-where, .card-from) {
   flex: 0 1 auto;
   min-width: 0;
   overflow: hidden;

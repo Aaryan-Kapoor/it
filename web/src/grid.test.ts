@@ -408,7 +408,7 @@ describe('the stylesheet', () => {
   test('cuts the display a card is shown on short beside its mark, and before the machine', () => {
     expect(sheet).toMatch(/\n\.card-sub \{\n {2}display: flex;/)
     expect(sheet).toMatch(/\n\.card-sub > \.card-screen \{\n {2}flex: 0 1000 auto;\n {2}min-width: 48px;/)
-    expect(sheet).toMatch(/\n\.card-sub > \.card-where \{\n {2}flex: 0 1 auto;/)
+    expect(sheet).toMatch(/\n\.card-sub > :is\(\.card-where, \.card-from\) \{\n {2}flex: 0 1 auto;/)
   })
 
   test('hides the button where a screen hovers, and shows it where it cannot', () => {

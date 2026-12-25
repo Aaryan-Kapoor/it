@@ -5,6 +5,7 @@
 import { ALIVE, type WorkspaceFacts } from '@it/protocol'
 import { describe, expect, test } from 'vitest'
 import {
+  agentsAtWork,
   arranged,
   asLeft,
   type Box,
@@ -415,6 +416,31 @@ describe('the cards', () => {
       [{ updatedAt: old }, { updatedAt: NOW }],
     ])
       expect(at(p!, w!)).toEqual([NOW, NOW, NOW])
+  })
+
+  test('a page its workspace has moved on from says which workspace it is from, and the one agent of both is counted once', () => {
+    const face = { slug: 'second', title: 'Page second', version: 1 }
+    const turn = { turn: { since: NOW - MIN, endedAt: null }, machineSeenAt: NOW, stoppedAt: null }
+    const pages = [
+      page('first', { workspace: 'wa', work: turn }),
+      page('second', { workspace: 'wa', face: true, work: turn }),
+      // An agent of its own app with two pages, and one with one
+      page('one', { session: { harness: 'codex', id: 's1' }, work: turn }),
+      page('two', { session: { harness: 'codex', id: 's1' }, work: turn }),
+      page('alone', { session: { harness: 'claude-code', id: 's1' }, work: turn }),
+    ]
+    const drawn = cards(pages, [ws('wa', { title: 'A week in Lisbon', facts: working, face })])
+    expect(drawn.map((c) => [c.key, c.from])).toEqual([
+      ['w:wa', null],
+      ['p:first', 'A week in Lisbon'],
+      ['p:one', null],
+      ['p:two', null],
+      ['p:alone', null],
+    ])
+    expect(drawn.filter((c) => c.state === 'working')).toHaveLength(5)
+    expect(agentsAtWork(drawn)).toBe(3)
+    // While that agent calls for the person it is not counted as at work by the page before either
+    expect(agentsAtWork(cards(pages, [ws('wa', { call, facts: working, face })]))).toBe(2)
   })
 
   test('the line under a card names the other screen that shows it, or that it is to be shown on', () => {

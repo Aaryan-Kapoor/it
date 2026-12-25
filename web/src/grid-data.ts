@@ -45,6 +45,8 @@ export interface GridCard {
   harness: string | null
   via: string | null
   machine: string | null
+  /** The workspace its page was made in, by its name, for a page that is not the one that workspace shows. */
+  from: string | null
   /** When it last changed or its agent last said something (`newsOf`), which its age counts from and the order goes by. */
   at: number
   pinned: boolean
@@ -197,6 +199,7 @@ export function cardOfWorkspace(w: WorkspaceCardRow, face: PageCardRow | null, s
     agent: w.harness,
     harness: w.harness,
     via: w.via,
+    from: null,
     machine: w.machine.name,
     at: newsOf(face, w),
     pinned: w.pinned === true,
@@ -243,8 +246,12 @@ const HELD: Record<Held, string> = { waits: 'Waiting to start', stopping: 'Stopp
 /** When something last came of a page: it changed, or its agent said something above it, which is news of it as an agent's words are news of its workspace. */
 const newsOf = (p: Pick<PageCardRow, 'updatedAt' | 'saidAt'>): number => Math.max(p.updatedAt, p.saidAt ?? 0)
 
-/** The card of a page that is no workspace's face. Its agent says nothing to It of what it is doing, so its card says only that it is at work, or, as a workspace's does, that its machine stopped answering while it was. */
-export function cardOfPage(p: PageCardRow, screens: readonly ScreenRow[], now: number, seen: SeenKept): GridCard {
+/**
+ * The card of a page that is no workspace's face. Its agent says nothing to It of what it is doing, so
+ * its card says only that it is at work, or, as a workspace's does, that its machine stopped answering
+ * while it was. `from` is the workspace it was made in, where that is one of those listed.
+ */
+export function cardOfPage(p: PageCardRow, screens: readonly ScreenRow[], now: number, seen: SeenKept, from: { title: string } | null = null): GridCard {
   const call = p.call ?? null
   const quiet = !call && quietAtWork(p.work ?? undefined, now)
   const state: CardState = call ? 'needs' : atWorkNow(p.work ?? undefined, now) ? 'working' : 'rest'
@@ -266,6 +273,7 @@ export function cardOfPage(p: PageCardRow, screens: readonly ScreenRow[], now: n
     mark: state === 'working' ? 'Working' : quiet ? STILL.unreachable! : null,
     failed: false,
     unseen: state === 'rest' && !quiet && newsOf(p) > seenAt(seen, key),
+    from: from?.title ?? null,
     picture: { id: p.id, title: p.title, version: p.version },
     pending: p.pending,
     words: [],
@@ -321,6 +329,19 @@ export function cardsOf(
  */
 function toOpen(p: PageCardRow, listed: ReadonlyMap<string, WorkspaceCardRow>, now: number): boolean {
   const w = p.workspace && !p.face && p.version === 1 && now - p.updatedAt < TO_OPEN_MS ? listed.get(p.workspace) : undefined
+/**
+ * How many agents are at work, of the cards: an agent is one conversation, and is counted once
+ * however many pages of it have a card. A page made in a workspace is of the workspace's agent, whose
+ * own card says how that stands.
+ */
+export function agentsAtWork(cards: readonly GridCard[]): number {
+  const shown = new Set(cards.map((c) => c.workspace?.key))
+  const agents = cards
+    .filter((c) => c.state === 'working' && !(c.page?.workspace && shown.has(c.page.workspace)))
+    .map((c) => (c.page?.session ? `${c.page.session.harness} ${c.page.session.id}` : c.key))
+  return new Set(agents).size
+}
+
   return w !== undefined && !w.face && atWork(standing(w, now).status)
 }
 
