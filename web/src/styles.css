@@ -5146,6 +5146,17 @@ form.row-main {
   color: var(--fg-muted);
   font-size: var(--t-base);
 }
+/* Said under the mark of index.html where the browser runs no script, which stays where it is */
+.no-script {
+  position: absolute;
+  inset: calc(50% + 36px) 24px auto;
+  z-index: 1;
+  max-width: 46ch;
+  margin: 0 auto;
+  color: var(--fg-muted);
+  font-size: var(--t-base);
+  text-align: center;
+}
 /* What to do where It goes on not answering: a quiet card under the mark, with the two commands
    in rows of their own, each with what it is for */
 .splash-help {
