@@ -1697,9 +1697,11 @@
 .ws-m-files .att-sent-one {
   background: var(--bg);
 }
+/* In one piece where there is room, and over more lines on a phone where the screen's name is long: its menu is laid by its middle, and stays in the window */
 .ws-opens {
   position: relative;
-  white-space: nowrap;
+  display: inline-block;
+  max-width: 100%;
 }
 .ws-opens b {
   font-weight: 550;
