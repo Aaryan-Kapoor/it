@@ -106,10 +106,11 @@ jobs:
   #
   # Each system's unit tests are cut into two halves by vitest's own --shard,
   # each on a runner of its own, and together the halves run every test file
-  # once. A half is a file's worth at least, and connector.test.ts alone is
-  # most of one: more halves would only wait longer for a runner, on macOS
-  # most of all, where runners are fewest. Whatever runs once beside vitest,
-  # under Bun or in Python, runs in the first half, which is the lighter one.
+  # once. They are cut by the time the files take (scripts/test-order.mjs). A
+  # half is a file's worth at least, and connector.test.ts alone is most of
+  # one: more halves would only wait longer for a runner, on macOS most of
+  # all, where runners are fewest. Whatever runs once beside vitest, under Bun
+  # or in Python, runs in the first half, which is given fewer files for it.
   # The job that gates a merge reads all the halves as one result, as it read
   # one job for each system: it passes only when every half on Linux and on
   # macOS has passed.

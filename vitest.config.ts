@@ -1,4 +1,5 @@
 import { configDefaults, defineConfig } from 'vitest/config'
+import { ByTime } from './scripts/test-order.mjs'
 
 // On Windows one group of tests is left out here, because of what the tests stand on and not
 // because of what they test. Each add-on's tests start a stand-in connector that listens at a
@@ -20,6 +21,7 @@ process.env.T3CODE_HOME = '/nonexistent/no-t3-code-for-tests'
 
 export default defineConfig({
   test: {
+    sequence: { sequencer: ByTime },
     projects: [
       { test: { name: 'backend', include: ['convex/**/*.test.ts'], environment: 'edge-runtime', server: { deps: { inline: ['convex-test'] } } } },
       { test: { name: 'dom', include: ['web/**/*.test.ts', 'packages/runtime/**/*.test.ts'], environment: 'jsdom' } },
