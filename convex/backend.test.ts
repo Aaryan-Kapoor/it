@@ -5244,6 +5244,64 @@ describe('still pictures of pages', () => {
     expect((await t.query(internal.pictures._offlineWanted, { most: 3 })).wanted).toEqual([])
   })
 
+  test('the service is told of a page as it is published, its state changes or a version of it is taken back, once however often that is, and is given it once', async () => {
+    const { t, alice, m, p, key, revision } = await opened()
+    const noted = () => t.query(internal.pictures._offlineChanged, {})
+    const changed = async () => (await noted()).map((n) => n.artifactId)
+    /** The version each is said to have been published at since it was last asked for, or 0. */
+    const published = async () => (await noted()).map((n) => n.version)
+    const take = async (...artifactIds: Id<'artifacts'>[]) => (await t.mutation(internal.pictures._offlineTake, { artifactIds })).wanted
+    const drew = async (revision: number, version = 1) =>
+      t.mutation(internal.pictures._keepOffline, { artifactId: p.artifactId, version, revision, scheme: 'dark' as const, bytes: PNG })
+    const couldNot = async (revision: number) => t.mutation(internal.pictures._offlineCouldNot, { artifactId: p.artifactId, version: 1, revision })
+    const left = () => alice.browser.query(api.pictures.wanted, { artifactId: p.artifactId, displayKey: key })
+    await t.mutation(internal.pictures._offlineDraws, { draws: true })
+    // Published by `opened`. An earlier It reads the note as nothing: no grid draws the page for it
+    expect([await changed(), await published()]).toEqual([[p.artifactId], [1]])
+    expect(await t.run(async (ctx) => (await ctx.db.query('undrawn').collect()).map((u) => u.version))).toEqual([-1])
+    expect(await left()).toBeNull()
+    expect(await take(p.artifactId)).toEqual([{ artifactId: p.artifactId, version: 1, revision: 0, prefix: expect.stringMatching(/\/1\/$/), state: '{}' }])
+    expect(await changed()).toEqual([])
+    expect(await drew(0)).toEqual({ kept: true, late: false })
+    // Changed twice before it is taken: noted once, and given as it is by then
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":1}' })
+    const [first] = await noted()
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":2}' })
+    expect(await noted()).toEqual([first])
+    expect(first!.version).toBe(0)
+    expect(await take(p.artifactId)).toEqual([expect.objectContaining({ version: 1, revision: 2, state: '{"total":2}' })])
+    // Changed again while it was tried and could not be drawn: still noted, and by another note than the one taken
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":3}' })
+    await couldNot(2)
+    const [again] = await noted()
+    expect([again!.artifactId, again!.at === first!.at]).toEqual([p.artifactId, false])
+    // Drawn as it is now, as where a look came by it: noted no more once it is asked for, and not given
+    expect(await drew(3)).toEqual({ kept: true, late: false })
+    expect([await take(p.artifactId), await changed()]).toEqual([[], []])
+    // Tried as it is now while it was still noted: a grid may draw it, and it is noted no more
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":4}' })
+    await couldNot(await revision())
+    expect([await changed(), await left()]).toEqual([[], `1:${await revision()}`])
+    // Changed and then published before it is taken, and changed after that: it is said to be published. Then taken back
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":5}' })
+    expect(await published()).toEqual([0])
+    await publish(m, 'plan')
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":6}' })
+    expect(await published()).toEqual([2])
+    expect((await take(...(await changed()))).map((w) => w.version)).toEqual([2])
+    await m.as.mutation(api.artifacts.rollback, { slug: 'plan', version: 1 })
+    expect(await published()).toEqual([1])
+    expect((await take(...(await changed()))).map((w) => w.version)).toEqual([1])
+    // The one changed last comes first, and one that is gone is noted and given no more
+    const two = await publish(m, 'second')
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":5}' })
+    expect(await changed()).toEqual([p.artifactId, two.artifactId])
+    await m.as.mutation(api.artifacts.remove, { slug: 'plan' })
+    expect(await take(p.artifactId)).toEqual([])
+    await settle(t)
+    expect(await changed()).toEqual([two.artifactId])
+  })
+
   /** Copies of a published page, oldest first, as if each had been published a moment after the one before. */
   async function library(t: T, first: Id<'artifacts'>, count: number) {
     const made = [first]

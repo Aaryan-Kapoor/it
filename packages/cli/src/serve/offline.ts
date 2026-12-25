@@ -1315,11 +1315,22 @@ interface Wanted {
   copied?: boolean
 }
 
+/** A page the backend says has changed: by when that was noted, and the version published since it was last asked for, or 0. */
+interface Noted {
+  artifactId: string
+  at: number
+  version: number
+}
+
 /**
  * Looks for pages with no picture of them as they are now and draws them on this machine, one at
  * a time: every page there is, in turn, from the newest to the oldest, and again from the newest
  * once every page has been come to, with those changed last looked at each time. While there are
- * more it goes on at once; once there are none it looks again every little while. The browser is
+ * more it goes on at once; once there are none it looks again every little while. Where the backend
+ * tells it of each page that changes (`hear`), it asks for those by name instead, and looks through
+ * every page again only once in ten such whiles, as long as nothing waits. A page it is told was
+ * published has it look at once, where it drew none such the last time it looked, so that many
+ * published in a row share a browser. The functions of an earlier It tell it of none. The browser is
  * started when there is something to draw, started afresh every so many pages, and ended when
  * there is nothing to draw. Each page is tried once for each version and state of it, and drawn
  * again no sooner than a while after it was drawn last. Ends with `stop`.
@@ -1327,12 +1338,15 @@ interface Wanted {
 export function startOffline({
   read,
   ask,
+  hear,
   say,
   renderer = findRenderer(),
   every = EVERY_MS,
 }: {
   read: (prefix: string, file: string, most: number) => Promise<Uint8Array | null>
   ask: (name: string, args: Record<string, unknown>) => Promise<unknown>
+  /** Hears what a function that only reads answers, now and each time that changes, or that it cannot be run. Returns how to stop. */
+  hear?: (name: string, told: (answer: unknown) => void, refused: () => void) => () => void
   say: (line: string) => void
   renderer?: Renderer
   every?: number
@@ -1396,6 +1410,23 @@ export function startOffline({
   let stopped = false
   let running: Promise<void> = Promise.resolve()
   let timer: NodeJS.Timeout | null = null
+  /** Whether the backend tells of the pages that change, and those it told of that are still to be asked for. */
+  let hearing = false
+  let noted = new Map<string, Noted>()
+  /** Until when no look is made through every page, by a clock that is never set back; whether the one going on has come by nothing that still waits; and whether it goes on at once. */
+  let restUntil = 0
+  let clean = true
+  let sweeping = false
+  let lastByName = false
+  /** Which pages were tried since it last waited, and which of those may be drawn once more soon. */
+  const turn = new Set<string>()
+  const again = new Set<string>()
+  /** Whether no answer came since then, whether one was drawn that had been published, when it began to wait, whether it goes on without a wait, and whether it has looked at all, as it does not before the service has started. */
+  let unheard = false
+  let drewNew = false
+  let waits = 0
+  let going = false
+  let begun = false
   /** How often in a row the browser has not started, whether that was as it cannot, and until when none is started again: a browser that does not start is no page's fault. */
   let notStarted = 0
   let cannot = nothing
@@ -1414,10 +1445,15 @@ export function startOffline({
     if (failed.size > REMEMBERED) failed.delete(failed.keys().next().value as string)
   }
   /** A page just drawn is not drawn again for a while, and for longer each time it had changed again before its picture was kept. */
-  const pace = (id: string, late: boolean) => {
-    const times = late ? (paced.get(id)?.late ?? 0) + 1 : 0
+  const pace = (id: string, late: boolean, published: boolean) => {
+    const last = paced.get(id)
+    const times = late ? (last?.late ?? 0) + 1 : 0
+    // One just published may be drawn once more soon, as an agent sets something in what it has made, but for one drawn within the last minutes
+    const soon = published && !(last && Date.now() - last.at < 10 * every)
+    if (soon) again.add(id)
+    else again.delete(id)
     paced.delete(id)
-    paced.set(id, { at: Date.now() + PACE_MS[Math.min(times, PACE_MS.length - 1)]!, late: times })
+    paced.set(id, { at: Date.now() + (soon ? every / 3 : PACE_MS[Math.min(times, PACE_MS.length - 1)]!), late: times })
     if (paced.size > REMEMBERED) paced.delete(paced.keys().next().value as string)
   }
   /** What the backend is told to pass over: what is waiting to be tried again, and what has come to an end, the latest first. */
@@ -1432,18 +1468,51 @@ export function startOffline({
     drawnBy = 0
     await b?.end()
   }
+  /**
+   * The pages told of that may be drawn now: those published first, and of either the one that waits
+   * longest. Each is drawn once before it waits again, so that several that keep changing do not
+   * keep it drawing without an end.
+   */
+  const named = () => {
+    const published = (id: string) => noted.get(id)!.version > 0
+    const may = [...noted.keys()].filter((id) => (paced.get(id)?.at ?? 0) <= Date.now() && (sweeping || !turn.has(id))).reverse()
+    return [...may.filter(published), ...may.filter((id) => !published(id))]
+  }
   /** Draws what one asking gives. Whether there may be more to draw at once. */
   const once = async (): Promise<boolean> => {
     await tell(!cannot)
     if (nothing) return false
     // While the browser is waited on to be started again, nothing is asked for: there is nothing to draw with
     if (!browser && Date.now() < startAt) return false
-    const said = (await ask('pictures:_offlineWanted', { most: AT_ONCE, skip: passedOver(), cursor }).catch(() => null)) as {
-      wanted: Wanted[]
-      cursor: string | null
-    } | null
-    if (!said) return false
-    cursor = said.cursor
+    const resting = performance.now() < restUntil
+    // By turns with a look that is to be made, so that neither keeps the other waiting
+    const byName = resting || !lastByName ? named().slice(0, AT_ONCE) : []
+    lastByName = byName.length > 0
+    if (byName.length === 0 && resting) return false
+    // Until all that is given now is done with, every page is looked through as often as ever
+    const rested = restUntil
+    restUntil = 0
+    const asked = byName.map((id) => noted.get(id)!)
+    const from = performance.now()
+    // And until this has come to its end: a browser that does not start leaves the rest of it undrawn
+    const cleanSoFar = clean || (byName.length === 0 && cursor === null)
+    clean = false
+    const said = (await (byName.length > 0
+      ? ask('pictures:_offlineTake', { artifactIds: byName })
+      : ask('pictures:_offlineWanted', { most: AT_ONCE, skip: passedOver(), cursor })
+    ).catch(() => null)) as { wanted: Wanted[]; cursor?: string | null } | null
+    if (!said) {
+      // Asked again when it looks next, and not at once
+      unheard = true
+      return false
+    }
+    if (byName.length > 0) {
+      for (const one of asked) if (noted.get(one.artifactId)?.at === one.at) noted.delete(one.artifactId)
+      // Each has changed since it was tried, also one taken back to a version drawn before, whose picture went with that
+      for (const w of said.wanted) tried.delete(`${w.artifactId}:${w.version}:${w.revision}`)
+    } else cursor = said.cursor ?? null
+    /** Whether one was given that is not done with, and that no note tells of again. */
+    let left = false
     let attempted = false
     /** Whether a page came that has no picture at all of it as it is now. */
     let bare = false
@@ -1451,15 +1520,22 @@ export function startOffline({
       if (stopped) return false
       const key = `${w.artifactId}:${w.version}:${w.revision}`
       // The skip list sent to the backend is shorter than the list kept here.
-      if (tried.has(key) || (failed.get(key)?.at ?? 0) > Date.now()) continue
+      if (tried.has(key)) continue
       // A page drawn a moment ago waits its turn, however it has changed since
-      if ((paced.get(w.artifactId)?.at ?? 0) > Date.now()) continue
+      if ((failed.get(key)?.at ?? 0) > Date.now() || (paced.get(w.artifactId)?.at ?? 0) > Date.now()) {
+        left ||= !noted.has(w.artifactId)
+        continue
+      }
       attempted = true
+      turn.add(w.artifactId)
+      const published = [...asked, noted.get(w.artifactId)].some((one) => one?.artifactId === w.artifactId && one.version > 0)
+      drewNew ||= published
       bare ||= !w.copied
       // A page too large to read quickly is drawn by neither kind of copy, and one not read now is tried again later
       const html = await read(w.prefix, 'index.html', 2 * 1024 * 1024).catch(() => null)
       if (!html) {
         later(key)
+        left = true
         continue
       }
       const began = Date.now()
@@ -1538,23 +1614,49 @@ export function startOffline({
       // A browser that failed or took too long, and a picture not handed over, are of the moment; anything else is the page's own
       // A page that runs out of time however often it is tried is let rest, until it changes
       const rests = 'why' in came && came.why === 'slow' && failed.get(key)?.times === RETRY_MS.length
-      if (!rests && (('why' in came && (came.why === 'browser' || came.why === 'slow')) || kept === null || stopped)) later(key)
-      else remember(key)
+      if (!rests && (('why' in came && (came.why === 'browser' || came.why === 'slow')) || kept === null || stopped)) {
+        later(key)
+        left = true
+      } else remember(key)
       // Tried and not drawn: a grid may draw this version and state of it, and the machine still does where it can later
       if ('why' in came && !stopped)
         await ask('pictures:_offlineCouldNot', { artifactId: w.artifactId, version: w.version, revision: w.revision }).catch(() => null)
-      if ('picture' in came) pace(w.artifactId, late)
+      if ('picture' in came) pace(w.artifactId, late, published)
       const said = 'picture' in came ? (kept ? (late ? 'kept, of a state since changed' : 'kept') : kept === null ? 'not handed over' : 'not kept') : came.why
       say(`pictures: drew a page here in ${Date.now() - began} ms (${said}${light})`)
     }
+    clean = cleanSoFar && !left
+    if (byName.length > 0) {
+      // Not where it was refused meanwhile, and is told of nothing from now on
+      if (!left && hearing) restUntil = rested
+      return named().length > 0 || sweeping
+    }
     // Pages that all had a picture already are drawn a few at a time, with the wait between looks after them, so that a
-    // library of them, as there may be once It is updated, does not keep the computer busy until it is through
-    if (attempted && !bare) return false
+    // library of them, as there may be once It is updated, does not keep the computer busy until it is through.
     // More where some were given, or where every page has not been come to yet
-    return attempted || said.cursor !== null
+    sweeping = !(attempted && !bare) && (attempted || cursor !== null)
+    if (hearing && clean && cursor === null && !attempted) {
+      // Nothing waits but what is told of, and what is tried again at its time, which is looked for no later than ever
+      const soonest = Math.min(...[...failed.values()].map((f) => f.at - Date.now()).filter((ms) => ms > -every))
+      restUntil = from + Math.max(0, Math.min(10 * every, soonest))
+    }
+    return sweeping || named().length > 0
+  }
+  /** How long it waits: until its next look, or until what it is told of may bring that forward. */
+  const wait = () => {
+    if (!drewNew && !unheard && Date.now() >= startAt && named().some((id) => noted.get(id)!.version > 0)) return 0
+    const soonest = waits + ([...noted.keys()].some((id) => again.has(id)) ? every / 3 + AGAIN_SOON_MS : every)
+    return Math.max(0, soonest - performance.now())
   }
   const tick = () => {
     if (stopped) return
+    timer = null
+    if (!going) {
+      unheard = false
+      drewNew = false
+      turn.clear()
+      again.clear()
+    }
     let more = false
     running = running
       .then(once)
@@ -1571,16 +1673,42 @@ export function startOffline({
     void running.then(() => {
       // With nothing to draw with, it is over once the backend knows
       if (stopped || (nothing && told === false)) return
-      timer = setTimeout(tick, more ? AGAIN_SOON_MS : every)
+      going = more
+      begun = true
+      waits = performance.now()
+      timer = setTimeout(tick, more ? AGAIN_SOON_MS : wait())
       timer.unref?.()
     })
   }
   timer = setTimeout(tick, Math.min(every, 10_000))
   timer.unref?.()
+  const sooner = () => {
+    if (!timer || !begun || going || stopped) return
+    clearTimeout(timer)
+    timer = setTimeout(tick, wait())
+    timer.unref?.()
+  }
+  const unhear =
+    nothing || !hear
+      ? undefined
+      : hear(
+          'pictures:_offlineChanged',
+          (answer) => {
+            hearing = true
+            noted = new Map((answer as Noted[]).map((n) => [n.artifactId, n]))
+            sooner()
+          },
+          () => {
+            hearing = false
+            noted.clear()
+            restUntil = 0
+          },
+        )
   return {
     idle: () => running,
     async stop() {
       stopped = true
+      unhear?.()
       if (timer) clearTimeout(timer)
       await starting?.end()
       await endBrowser()

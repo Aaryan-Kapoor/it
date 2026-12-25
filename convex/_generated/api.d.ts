@@ -33,6 +33,7 @@ import type * as lib_hash from "../lib/hash.js";
 import type * as lib_limits from "../lib/limits.js";
 import type * as lib_listening from "../lib/listening.js";
 import type * as lib_log from "../lib/log.js";
+import type * as lib_look from "../lib/look.js";
 import type * as lib_signing from "../lib/signing.js";
 import type * as lib_tally from "../lib/tally.js";
 import type * as lib_workspace from "../lib/workspace.js";
@@ -83,6 +84,7 @@ declare const fullApi: ApiFromModules<{
   "lib/limits": typeof lib_limits;
   "lib/listening": typeof lib_listening;
   "lib/log": typeof lib_log;
+  "lib/look": typeof lib_look;
   "lib/signing": typeof lib_signing;
   "lib/tally": typeof lib_tally;
   "lib/workspace": typeof lib_workspace;

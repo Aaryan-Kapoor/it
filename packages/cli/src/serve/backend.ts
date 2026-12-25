@@ -30,11 +30,12 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { STORAGE } from '@it/protocol'
-import { ConvexHttpClient } from 'convex/browser'
+import { ConvexClient, ConvexHttpClient } from 'convex/browser'
+import { anyApi, type FunctionReference } from 'convex/server'
 import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate'
 import { backendEnded, step } from '../failing'
 import { FUNCTIONS_HASH, functions } from '../functions.generated'
-import { ask, awaited, backendAt, beside, direct, inHome, Problem, plainWord, psQuote, readJson, tookSaid, VERSION } from '../lib'
+import { ask, awaited, backendAt, beside, direct, directWebSocket, inHome, Problem, plainWord, psQuote, readJson, tookSaid, VERSION } from '../lib'
 import { startedAt } from '../win32'
 import {
   backendFolder,
@@ -2937,4 +2938,29 @@ export async function asAdmin(backend: Pick<Backend, 'api' | 'adminKey'>, name: 
   }) as unknown as { setAdminAuth(key: string): void; function(name: string, component: undefined, args: unknown): Promise<unknown> }
   client.setAdminAuth(backend.adminKey)
   return client.function(name.includes(':') ? name : name.replace(/\.([^./]+)$/, ':$1'), undefined, args ?? {})
+}
+
+/**
+ * Hears what one of It's functions that only reads and takes nothing answers, run as `asAdmin`
+ * runs one: now, and again each time what it read has changed, over one connection that is opened
+ * anew by itself where it is lost. `refused` is called where the function cannot be run, as where
+ * the functions loaded are an earlier It's, or no connection can be opened to it at all. Returns
+ * how to stop.
+ */
+export function hearAsAdmin(backend: Pick<Backend, 'api' | 'adminKey'>, name: string, told: (answer: unknown) => void, refused: () => void): () => void {
+  let client: ConvexClient
+  try {
+    client = new ConvexClient(backend.api, { logger: false, webSocketConstructor: directWebSocket() })
+  } catch {
+    // A Node told to open its connections through a proxy: nothing is heard, and nothing else of the service is stopped by that
+    refused()
+    return () => {}
+  }
+  ;(client as unknown as { setAdminAuth(key: string): void }).setAdminAuth(backend.adminKey)
+  const [module, named] = name.split(':') as [string, string]
+  const unhear = client.onUpdate((anyApi as unknown as Record<string, Record<string, FunctionReference<'query'>>>)[module]![named]!, {}, told, refused)
+  return () => {
+    unhear()
+    void client.close().catch(() => {})
+  }
 }
