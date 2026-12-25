@@ -344,7 +344,7 @@ test('one put away while It cannot be reached is said in the tray to wait, until
 })
 
 test('one put away in a tray that is closed before It answers is said over the screen to wait, and so is why it is still there', async () => {
-  const { connectionBy, Toasts, WAITS } = await import('./notifications')
+  const { connectionBy, putAwayToasts, Toasts, WAITS } = await import('./notifications')
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
   connectionBy(() => false)
   away = null
@@ -366,6 +366,7 @@ test('one put away in a tray that is closed before It answers is said over the s
     refusesDismiss = null
     connectionBy(() => true)
     vi.useRealTimers()
+    await act(async () => void putAwayToasts())
     await act(async () => over.unmount())
     beside.remove()
   }
