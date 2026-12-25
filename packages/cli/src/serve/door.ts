@@ -31,6 +31,7 @@ import type { Duplex } from 'node:stream'
 import { createContent, pagePolicy, STILL_MARK, stillPolicy } from '@it/content'
 import { contentPort, httpsPort, onThisMachine, UPLOAD, uploadBudgetMs } from '@it/protocol'
 import { direct, inHome, Problem, VERSION, why } from '../lib'
+import type { Ffi } from '../win32'
 import type { Backend } from './backend'
 import { doorKey, type ServiceConfig, storageAsked } from './config'
 import { recordExports } from './export'
@@ -889,14 +890,6 @@ type Listen = (address: string, port: number, door: Door, api: URL, patience: nu
 /** Whether this is the standalone program, which Bun runs. */
 const standalone = 'Bun' in globalThis
 
-/** What of `bun:ffi` the door uses, as far as it uses it. */
-interface Ffi {
-  dlopen<T extends Record<string, { args: unknown[]; returns: unknown }>>(
-    library: string,
-    symbols: T,
-  ): { symbols: { [K in keyof T]: (...args: (number | bigint | ArrayBufferView)[]) => number } }
-  FFIType: { ptr: unknown; u64: unknown; u32: unknown; i32: unknown }
-}
 /** What opens one listening socket, kept to itself: `open` is run, and the socket it made is given to no program the service starts. */
 type KeptToItself = <T>(port: number, open: () => T) => T
 

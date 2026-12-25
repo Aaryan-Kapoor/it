@@ -36,6 +36,7 @@ import { runSync, unlessCutShort } from '../child'
 import { backendEnded, step } from '../failing'
 import { FUNCTIONS_HASH, functions } from '../functions.generated'
 import { ask, backendAt, direct, inHome, Problem, plainWord, psQuote, readJson, tookSaid, VERSION } from '../lib'
+import { startedAt } from '../win32'
 import {
   backendFolder,
   doorKey,
@@ -401,6 +402,9 @@ export function startOf(pid: number): string | null | undefined {
     // Asking when costs the start of another program here, and a number no process has needs none:
     // a lock that was left behind is told to be so at once
     if (!alive(pid)) return null
+    // The standalone program asks Windows itself, and PowerShell only where that says nothing
+    const itself = startedAt(pid)
+    if (itself) return itself
     // Windows PowerShell will not say when a process of another user or session was started,
     // a system one such as svchost.exe above all, and a number is often given to one of those
     // after a restart. The system's own list of processes says it for every process, a
@@ -467,8 +471,8 @@ export function isHolder(found: string | null | undefined, noted: string): boole
 
 /**
  * When this program itself was started, asked for once: it does not change while the program
- * runs, and on Windows each asking starts another program to answer it, which a lock that is
- * tried many times a second cannot wait for. Empty where the system would not say, and then
+ * runs, and on Windows under Node each asking starts another program to answer it, which a lock
+ * that is tried many times a second cannot wait for. Empty where the system would not say, and then
  * asked again the next time.
  */
 let startedAs: string | undefined
