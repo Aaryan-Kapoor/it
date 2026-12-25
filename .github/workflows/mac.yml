@@ -1,0 +1,96 @@
+name: One command on a Mac
+
+# For a question that only a Mac can answer. It runs one command on the Mac that is chosen, in
+# a checkout of the branch it is started on, and brings back what the screen showed, what the
+# command said and what macOS wrote of It meanwhile:
+#
+#   gh workflow run mac.yml --ref <branch> -f mac=xcode-27 -f command='node e2e/mine.mjs'
+#   gh run download <the run's number>
+#
+# The command finds It built (packages/cli/dist/it.mjs), Bun to build the standalone programs
+# with, and in OUT the folder that is brought back, for pictures and files of its own. The copy
+# of this file on that branch is the one that runs, so a question that needs more can add it there.
+#
+# It is only ever started by hand. Like the main workflow: every action is pinned to a commit, no
+# job keeps the checkout's credentials, the token can only read, and no job is given a secret.
+on:
+  workflow_dispatch:
+    inputs:
+      mac:
+        description: The Mac. xcode-27 is macOS 27, and macos-latest is macOS 26.
+        type: choice
+        options: [macos-latest, xcode-27, macos-15, macos-26-intel, macos-15-intel]
+      command:
+        description: The command, which bash runs at the top of the repository
+        required: true
+      minutes:
+        description: How many minutes it may take
+        type: number
+        default: 10
+
+run-name: ${{ inputs.command }} (${{ inputs.mac }})
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  NODE_VERSION: 24
+
+jobs:
+  mac:
+    name: ${{ inputs.mac }}
+    runs-on: ${{ inputs.mac }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - name: The Bun the programs are built with, which the main workflow names
+        run: grep -E '^  BUN_VERSION:' .github/workflows/it.yml | tr -d ' ' | tr ':' '=' >> "$GITHUB_ENV"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: npm ci
+      - run: npm run generate
+      - name: Record the screen
+        run: |
+          sw_vers
+          mkdir -p "$RUNNER_TEMP/out/logs"
+          echo "OUT=$RUNNER_TEMP/out" >> "$GITHUB_ENV"
+          echo "BEGAN=$(date '+%Y-%m-%d %H:%M:%S')" >> "$GITHUB_ENV"
+          # Under job control, without which bash has it ignore the signal that ends a recording
+          set -m
+          screencapture -v "$RUNNER_TEMP/out/screen.mov" < /dev/null > /dev/null 2>&1 &
+          echo $! > "$RUNNER_TEMP/recorder.pid"
+      - name: The command
+        timeout-minutes: ${{ inputs.minutes }}
+        env:
+          COMMAND: ${{ inputs.command }}
+        run: bash -eo pipefail -c "$COMMAND" 2>&1 | tee "$OUT/logs/command.txt"
+      - name: What the Mac has to say of it
+        if: always() && env.OUT
+        run: |
+          screencapture -x "$OUT/at-the-end.png" || true
+          kill -INT "$(cat "$RUNNER_TEMP/recorder.pid")" || true
+          for _ in $(seq 1 30); do [ -s "$OUT/screen.mov" ] && break; sleep 1; done
+          log show --start "$BEGAN" --style compact --predicate 'process == "it" OR process BEGINSWITH "it-darwin" OR process BEGINSWITH "convex-local" OR process == "osascript" OR eventMessage CONTAINS "dev.it"' > "$OUT/logs/macos.txt" || true
+          find ~/Library/Logs/DiagnosticReports -type f -newer "$RUNNER_TEMP/recorder.pid" -exec cp {} "$OUT/logs/" \; || true
+          cp -R ~/.it/logs "$OUT/logs/it" 2>/dev/null || true
+      # What is brought back can be read by anyone who can read the repository
+      - name: Leave out the logs where one holds a credential
+        if: always() && env.OUT
+        run: node e2e/logs.mjs "$OUT/logs" || { rm -rf "$OUT/logs"; exit 1; }
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: always() && env.OUT
+        with:
+          name: mac
+          path: ${{ env.OUT }}
+          retention-days: 7
