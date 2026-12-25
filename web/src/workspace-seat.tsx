@@ -61,6 +61,7 @@ import {
   type MenuItem,
   menuFor,
   modeLabel,
+  remedyLabel,
   resumeCommand,
   type Said,
   type SeatLine,
@@ -264,6 +265,8 @@ export interface SeatProps {
   stopAsked: boolean
   /** Starts a start that failed again, where that can be done. */
   onRetry: (() => void) | null
+  /** What that button says, where it is not Try again: that leads to what was started again already. */
+  retryLabel?: string
   /** Whether a start again is on its way, while which it is not asked for again. */
   retrying: boolean
   /** A call that was its sentence alone and ended when this view was opened, kept in sight until it is put away. */
@@ -442,7 +445,7 @@ function SeatCapsule(p: SeatProps & Closed) {
         )}
         {kind === 'failed' && p.allowed.retry && p.onRetry && (
           <button type="button" className="ws-retry" aria-disabled={p.retrying || undefined} onClick={p.onRetry}>
-            Try again
+            {p.retryLabel ?? remedyLabel('retry')}
           </button>
         )}
         {unsent && <small className="ws-cap-draft">Draft</small>}
@@ -773,7 +776,7 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
                 {line.after && ` · ${line.after}`}
               </span>
               <button type="button" className="ws-p-fail-try" aria-disabled={p.retrying || undefined} onClick={p.onRetry}>
-                Try again
+                {p.retryLabel ?? remedyLabel('retry')}
               </button>
             </div>
           )}

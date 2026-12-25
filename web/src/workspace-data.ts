@@ -2,7 +2,7 @@
 // worked out again as time passes, the agent's recent lines, what the person types (kept in this
 // browser until It has it, as a click is), and the person's own controls over it.
 
-import { startChoiceOffered, startRoute, TAKES, type WorkspaceFailure } from '@it/protocol'
+import { againId, startChoiceOffered, startRoute, TAKES, type WorkspaceFailure } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { appChoiceName, appName } from './appmark'
@@ -13,6 +13,7 @@ import { orWaits, say, UNDO } from './notifications'
 import { stopsGoing, useOnWay } from './onway'
 import { dismissMessage, messageWorkspace, outboxChanges, pendingMessages, sendingProgress, thisSession, watchOutbox, workspaceOutbox } from './outbox'
 import { holdPending } from './pending'
+import { Sha256 } from './sha256'
 import { alternativesFor, type MachineRow, machineOnline, startRefused } from './start-data'
 import { fillComposer, type StartFill } from './startfill'
 import { theirs } from './theirs'
@@ -218,7 +219,7 @@ export function useNameField(title: string): [string, (text: string) => void] {
 }
 
 /** What of a workspace is needed to start it again. */
-export type Again = Pick<Workspace, 'key' | 'title' | 'harness' | 'via' | 'machine' | 'folderPath' | 'mode' | 'showOn'>
+export type Again = Pick<Workspace, 'key' | 'title' | 'harness' | 'via' | 'machine' | 'folderPath' | 'mode' | 'showOn' | 'again'>
 /** What else was chosen for a start, which a start again is made with: the model and its effort, and the screen its page opens on as well. */
 export interface Chosen {
   model?: string
@@ -245,7 +246,7 @@ export async function startAgain(
   harness = w.harness,
   via: string | null = w.via,
   /** The start's one id, which the backend takes as the same start where it is sent again. */
-  clientId = fresh().replace('typed-', 'again-'),
+  clientId = againId(w.key),
   chosen: Chosen = {},
 ): Promise<string> {
   const { key } = await start({
@@ -263,20 +264,17 @@ export async function startAgain(
 }
 
 /**
- * The starts again that are on their way, by the workspace they follow, and the one id each is
- * sent under, by the workspace and what it asks. However often Try again is pressed, and wherever
- * (the seat or the workspace's card), one start is made: a press while one is on
- * its way does nothing, and one pressed again after a lost answer is sent under the same id,
- * which the backend takes as the same start. The id is let go once the start is made, or refused
- * for good.
+ * The starts again that are on their way, by the workspace they follow: a press while one is on its
+ * way does nothing. However often Try again is pressed, and wherever (the seat or the workspace's
+ * card, this browser or another, or one that was cut off and sends it late), one start is made: each
+ * is sent under the one id that is made of the workspace it follows (`againId`), with what was typed
+ * to be added to what it asks, where something was, which makes it another start. One that was
+ * refused was not made, and is made under the same id once it can be.
  */
 const againGoing = new Set<string>()
-const againIds = new Map<string, string>()
-/** Whether a refusal says something of the start itself, so that what is sent next is another start. */
-const forGood = (err: unknown): boolean => {
-  const r = refusal(err) as ReturnType<typeof refusal> & { off?: unknown; paused?: unknown }
-  return r.code !== 'error' && (r.code !== 'unavailable' || Boolean(r.off || r.paused))
-}
+/** What was typed to be added to a start again, as its id has it: short, and the same wherever the same is typed. */
+const addedAs = (typed: string): string | undefined =>
+  typed.trim() ? new Sha256().update(new TextEncoder().encode(typed.trim())).hex().slice(0, 32) : undefined
 
 /** The sentence that says the files of a first try are not sent again, where there were any. */
 export function filesNotAgain(files: readonly FileSaid[]): string | null {
@@ -315,8 +313,10 @@ export function useRemedies(
   const here = machines?.find((m) => m.id === w.machine.id)
   const canRetry = failure !== 'machine_gone' && here !== undefined && machineOnline(here, now)
   const list: { r: Remedy; label: string }[] = []
+  // Started again already, here or in another browser: the way to that is all there is to do about it
+  if (w.again && words.remedies.length) list.push({ r: 'started', label: remedyLabel('started') })
   for (const r of words.remedies) {
-    if (!owner) break
+    if (!owner || w.again) break
     if (r === 'retry' && canRetry) list.push({ r, label: remedyLabel(r) })
     else if (r === 'other-app' && alt.app) list.push({ r, label: remedyLabel(r, appChoiceName(alt.app.harness, alt.app.via)) })
     else if ((r === 'other-app' || r === 'machine') && alt.machine) list.push({ r: 'machine', label: remedyLabel('machine', theirs(alt.machine.name)) })
@@ -350,6 +350,10 @@ export function useRemedies(
       navigate('/machines')
       return !typed
     }
+    if (r === 'started') {
+      if (w.again) navigate(`/w/${w.again}`)
+      return !typed
+    }
     // One start again at a time for a workspace, wherever it was asked for. What is typed meanwhile is in none, and stays in its box
     if (r === 'retry' && againGoing.has(w.key)) {
       if (typed) say(`${appName(w.harness)} is being started again already. What you typed is still in the box.`)
@@ -364,9 +368,7 @@ export function useRemedies(
       const { prompt: whole, model, effort } = await wholeOf()
       if (r === 'retry') {
         const asked = promptAgain(whole, typed ?? '')
-        const named = `${w.key}\n${asked}`
-        const id = againIds.get(named) ?? fresh().replace('typed-', 'again-')
-        againIds.set(named, id)
+        const id = againId(w.key, addedAs(typed ?? ''))
         let key: string
         try {
           // Under its one id it is the same start, so that it is asked once more where the first asking met trouble
@@ -381,11 +383,9 @@ export function useRemedies(
             return again(chosen)
           })
         } catch (err) {
-          if (forGood(err)) againIds.delete(named)
           // In the composer's words, with both named, where the machine still has a name
           throw w.machine.name === null ? err : startRefused(err, appChoiceName(w.harness, w.via), w.machine.name)
         }
-        againIds.delete(named)
         // The start that failed has its successor, and goes from Pages; it is still under Archived
         void archive({ key: w.key }).catch(() => {})
         if (stillHere()) navigate(`/w/${key}`)

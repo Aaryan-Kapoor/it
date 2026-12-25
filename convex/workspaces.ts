@@ -22,6 +22,8 @@
 import {
   ALIVE,
   type AttentionCall,
+  againId,
+  againOf,
   fileName,
   fileType,
   HARNESSES,
@@ -80,6 +82,8 @@ const isConversation = (id: string): boolean => id.length >= 1 && id.length <= 2
 const ACTIONS_SHOWN = 30
 /** How many of a workspace's messages, or of what waits on its record, one step removes. */
 const BATCH = 100
+/** How many starts one after another are followed from one that failed to the last. */
+const AGAIN_FOLLOWED = 20
 
 const nameOfFolder = (path: string): string =>
   path
@@ -99,6 +103,27 @@ async function byKey(ctx: QueryCtx, userId: Id<'users'>, key: string): Promise<D
 }
 async function ownWorkspace(ctx: QueryCtx, userId: Id<'users'>, key: string): Promise<Doc<'workspaces'>> {
   return (await byKey(ctx, userId, key)) ?? fail('not_found', 'No such workspace.')
+}
+/**
+ * What a workspace that failed was started again as, or nothing where it was not: known by the id
+ * the start that followed it was sent under (`againId`). Of several, as where something else was
+ * added to what each asked, the newest; and where that one was started again as well, what came of
+ * that, so that whoever still has the first open is led to the one there is now.
+ */
+async function startedAgainAs(ctx: QueryCtx, userId: Id<'users'>, key: string): Promise<string | null> {
+  let last: string | null = null
+  for (let n = 0; n < AGAIN_FOLLOWED; n++) {
+    const of = againId(last ?? key)
+    const after = await ctx.db
+      .query('workspaces')
+      // Its own id, and those with something after a hyphen: a full stop is the character after that
+      .withIndex('by_user_client', (q) => q.eq('userId', userId).gte('clientId', of).lt('clientId', `${of}.`))
+      .take(BATCH)
+    const newest = after.filter((w) => !w.held).sort((a, b) => b._creationTime - a._creationTime)[0]
+    if (!newest) break
+    last = newest.key
+  }
+  return last
 }
 /**
  * The call a workspace shows: the one its agent made for the workspace itself, or else the one it
@@ -195,7 +220,9 @@ async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machi
  * connected there, in a folder of that machine, in one of the app's modes or its default. The
  * workspace is made with its own record and its start, an action addressed to that machine,
  * which the machine's connector takes from its inbox and runs with the app's own command. The
- * same `clientId` sent again, as after a lost answer, is the same start.
+ * same `clientId` sent again, as after a lost answer, is the same start. One that starts again what
+ * failed, just as it was (`againId`), is answered with the start that followed that already, where
+ * one did: pressed in two browsers, or late by one that was cut off, it is one start.
  *
  * Files the person sent with what they asked go with the start as files go with a page's action
  * (files.ts). The first asking names them (`files`): the workspace is made with its record, and
@@ -234,6 +261,9 @@ export const start = mutation({
     const c = await requireOwner(ctx, args.expectedSession)
     const userId = c.user._id
     if (!CLIENT_ID.test(args.clientId)) fail('invalid', 'That is not a start id.')
+    const failed = againOf(args.clientId)
+    const followed = failed && (await startedAgainAs(ctx, userId, failed))
+    if (followed) return { key: followed }
     const again = await ctx.db
       .query('workspaces')
       .withIndex('by_user_client', (q) => q.eq('userId', userId).eq('clientId', args.clientId))
@@ -728,6 +758,8 @@ export const get = query({
       })),
       startedOn: ws.startedOn ?? null,
       stoppedAt: ws.stoppedAt ?? null,
+      // What it was started again as, for a browser that still has it open to lead there
+      again: await startedAgainAs(ctx, user._id, ws.key),
     }
   },
 })

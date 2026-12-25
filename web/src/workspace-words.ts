@@ -83,6 +83,8 @@ export interface Workspace {
   createdAt: number
   updatedAt: number
   archivedAt: number | null
+  /** The workspace it was started again as, where it was. (Functions from before they said so say nothing) */
+  again?: string | null
 }
 
 /** The status as it stands now, by the clock of this browser: a machine that goes quiet says nothing of it, so it is worked out again as time passes. */
@@ -337,11 +339,16 @@ export function failureOf(
  * composer filled in with what was asked, to change its folder, what was asked, its mode,
  * its machine or its app; or go to Machines.
  */
-export type Remedy = 'retry' | 'other-app' | 'folder' | 'edit' | 'mode' | 'machine' | 'machines'
+export type Remedy = 'started' | 'retry' | 'other-app' | 'folder' | 'edit' | 'mode' | 'machine' | 'machines'
+
+/** Said of a start that failed, or was stopped, once it was started again, here or in another browser, in the place of what could be done about it. */
+export const STARTED_AGAIN = 'It was started again.'
 
 /** The words of each remedy, on the workspace's card and its seat alike. `instead` names the other app or machine where there is one. */
 export function remedyLabel(r: Remedy, instead?: string): string {
   switch (r) {
+    case 'started':
+      return 'Open the new one'
     case 'retry':
       return 'Try again'
     case 'other-app':

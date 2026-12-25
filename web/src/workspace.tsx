@@ -106,6 +106,7 @@ import {
   resumeCommand,
   type Said,
   SENDING_SAID_MS,
+  STARTED_AGAIN,
   seatLine,
   shortened,
   standsSaid,
@@ -121,7 +122,17 @@ import {
 } from './workspace-words'
 
 /** What the remedies of a failed start are asked of before the workspace is there, which is nothing. */
-const NO_WORKSPACE: Again = { key: '', title: '', harness: '', via: null, machine: { id: '', name: null }, folderPath: '', mode: null, showOn: null }
+const NO_WORKSPACE: Again = {
+  key: '',
+  title: '',
+  harness: '',
+  via: null,
+  machine: { id: '', name: null },
+  folderPath: '',
+  mode: null,
+  showOn: null,
+  again: null,
+}
 const NO_FAILURE: FailureWords = { headline: '', state: '', mark: '', happened: '', todo: '', step: '', short: '', remedies: [], showsInTerminal: false }
 const STOPPED_EARLY: FailureWords = { ...NO_FAILURE, remedies: ['retry'] }
 
@@ -461,7 +472,9 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const conversationId = w.conversation
 
   const remedy = (r: Remedy, typed?: string, files?: File[]) => remedies.run(r, typed, files).catch((err) => say(refusal(err).message, 'error'))
-  const onRetry = remedies.list.some((x) => x.r === 'retry') ? () => void remedy('retry') : null
+  // The seat has room for one button: Try again, or the way to what it was started again as
+  const retry = remedies.list.find((x) => x.r === 'retry' || x.r === 'started')
+  const onRetry = retry ? () => void remedy(retry.r) : null
   const onSend = async (text: string, files: File[] = []): Promise<boolean> => {
     // A start that failed, or was stopped, before its conversation began has nothing for a message to go to: it is started again, with what was typed added
     if (typingStartsAgain(w, statusNow)) {
@@ -670,6 +683,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
             onStop={stop}
             stopAsked={controls.stopping || w.stopping}
             onRetry={onRetry}
+            retryLabel={retry?.label}
             retrying={remedies.busy}
             seenCall={seen.kept}
             onPutAway={seen.putAway}
@@ -1122,7 +1136,7 @@ function FailCard(p: FormingProps) {
         {words.headline}
       </h3>
       <p>
-        {words.happened} {words.todo}
+        {words.happened} {w.again ? STARTED_AGAIN : words.todo}
       </p>
       {command && (
         <div className="ws-copy">
@@ -1142,6 +1156,8 @@ function FailCard(p: FormingProps) {
 function Remedies(p: FormingProps) {
   return (
     <>
+      {/* On the card of one that failed this is said after what happened */}
+      {p.w.again && !p.failed && <p className="ws-fail-files">{STARTED_AGAIN}</p>}
       {p.filesNote && p.remedies.some((x) => x.r === 'retry') && <p className="ws-fail-files">{p.filesNote} Try again starts it without them.</p>}
       {p.choiceNote && p.remedies.some((x) => x.r === 'retry') && <p className="ws-fail-files">{p.choiceNote}</p>}
       {p.remedies.length > 0 && (

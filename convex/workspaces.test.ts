@@ -6,6 +6,7 @@
 // is stood in for by a stub that answers everything.
 import {
   ALIVE,
+  againId,
   briefClick,
   type Click,
   describeClick,
@@ -2239,6 +2240,84 @@ describe('what the person asked, for starting it again', () => {
     expect(await code(f.screen.query(api.workspaces.prompt, { key }))).toBe('forbidden')
     expect(await code(f.laptop.query(api.workspaces.prompt, { key }))).toBe('forbidden')
     expect(await code(f.owner.query(api.workspaces.prompt, { key: 'wnosuchworkspace0000' }))).toBe('not_found')
+  })
+})
+
+describe('starting again what failed', () => {
+  /** A start whose agent stopped with an error before it said anything. */
+  async function failed(f: F, key: string, run: string) {
+    await begin(f, key, run)
+    await f.laptop.mutation(api.workspaces.ended, { key, run, outcome: 'failed', failure: 'exited', code: 1 })
+  }
+  const all = (f: F) => f.t.run(async (ctx) => (await ctx.db.query('workspaces').collect()).map((w) => w.key).sort())
+  const said = async (f: F, key: string, as = f.owner) => (await as.query(api.workspaces.get, { key })).again
+
+  test('makes one start however often it is asked and from however many browsers, at once or by one that was cut off, and the one that failed leads to it', async () => {
+    const f = await fixture()
+    const { key } = await f.start()
+    await failed(f, key, 'run-1')
+    expect(await said(f, key)).toBeNull()
+    // The laptop and the phone at the same moment
+    const [a, b] = await Promise.all([f.start({ clientId: againId(key) }), f.start({ clientId: againId(key) })])
+    expect(b).toEqual(a)
+    // And a third browser that was cut off as it was pressed there, long after, with the machine off by then
+    vi.advanceTimersByTime(DAY)
+    expect(await f.start({ clientId: againId(key) })).toEqual(a)
+    expect(await all(f)).toEqual([key, a.key].sort())
+    // Any browser that still shows the one that failed is told what it was started again as, a screen too
+    expect([await said(f, key), await said(f, key, f.screen)]).toEqual([a.key, a.key])
+    expect(await said(f, a.key)).toBeNull()
+  })
+
+  test('is another start where something was added to what is asked, and one that was asked as it was goes to that and makes no second', async () => {
+    const f = await fixture()
+    const { key } = await f.start()
+    await failed(f, key, 'run-1')
+    const more = await f.start({ prompt: 'Plan the vegetable garden.\n\nNo tomatoes.', clientId: againId(key, 'a1b2c3d4') })
+    expect(await f.start({ prompt: 'Plan the vegetable garden.\n\nNo tomatoes.', clientId: againId(key, 'a1b2c3d4') })).toEqual(more)
+    // Pressed before that by a browser that was cut off, with nothing added: the work is under way, and nothing the person wrote is lost
+    expect(await f.start({ clientId: againId(key) })).toEqual(more)
+    // Where that browser had words of its own to add, they are not dropped without a word
+    vi.advanceTimersByTime(1000)
+    const other = await f.start({ prompt: 'Plan the vegetable garden.\n\nWith a pond.', clientId: againId(key, 'e5f6a7b8') })
+    expect(other.key).not.toBe(more.key)
+    expect(await said(f, key)).toBe(other.key)
+  })
+
+  test('that fails too is tried again as a start of its own, and the first leads to the last of them', async () => {
+    const f = await fixture()
+    const { key } = await f.start()
+    await failed(f, key, 'run-1')
+    const second = (await f.start({ clientId: againId(key) })).key
+    await failed(f, second, 'run-2')
+    // Pressed on the first once more, it leads to the second, where it can be tried again
+    expect((await f.start({ clientId: againId(key) })).key).toBe(second)
+    const third = (await f.start({ clientId: againId(second) })).key
+    expect(new Set([key, second, third]).size).toBe(3)
+    expect([await said(f, key), await said(f, second), await said(f, third)]).toEqual([third, third, null])
+    expect((await f.start({ clientId: againId(key) })).key).toBe(third)
+  })
+
+  test('that was refused left nothing behind, and is made under the same id once it can be', async () => {
+    const f = await fixture()
+    const { key } = await f.start()
+    await failed(f, key, 'run-1')
+    await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { paused: 'protocol' }))
+    expect(await code(f.start({ clientId: againId(key) }))).toBe('unavailable')
+    expect(await said(f, key)).toBeNull()
+    await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { paused: undefined }))
+    const { key: made } = await f.start({ clientId: againId(key) })
+    expect(await said(f, key)).toBe(made)
+  })
+
+  test('is made anew where the start that followed it has been removed since', async () => {
+    const f = await fixture()
+    const { key } = await f.start()
+    await failed(f, key, 'run-1')
+    const { key: gone } = await f.start({ clientId: againId(key) })
+    await f.t.run(async (ctx) => ctx.db.delete((await ctx.db.query('workspaces').collect()).find((w) => w.key === gone)!._id))
+    expect(await said(f, key)).toBeNull()
+    expect((await f.start({ clientId: againId(key) })).key).not.toBe(gone)
   })
 })
 
