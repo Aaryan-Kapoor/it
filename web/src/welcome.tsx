@@ -1,7 +1,7 @@
 // What a display shows while there is nothing on it: the things It can be, played one after
 // another as the launch film draws them, and beside them the sentence that gets a person
 // started, to give to their agent.
-import { ALIVE, TOUR } from '@it/protocol'
+import { ALIVE, listed, TOUR } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Copyable, Dialog } from './dialog'
@@ -10,6 +10,8 @@ import { Go } from './go'
 import { agentName, api, heardBy, navigate, refusal, SETUP_CONNECTS, useNow } from './lib'
 import { say as toast } from './notifications'
 import { CODEX_IN_T3, CODEX_TRUST } from './readiness'
+import { appStanding, type MachineRow, type NoApp, noAppSaid } from './start-data'
+import { withCode } from './update'
 
 /** What the person gives their agent to be led through It. */
 export const TOUR_PROMPT = 'Give me the It tour.'
@@ -354,47 +356,32 @@ export function TourDialog({ onClose, owner = false }: { onClose: () => void; ow
 
 /**
  * The agent apps on the person's machines, for the owner: those that are connected, those of
- * them on machines currently available, and those that were found there and could be connected. Unknown
- * until the backend has said.
+ * them on machines currently available, those that were found there and can be connected, as
+ * Machines has them (`appStanding`), and what is said where none is connected. Unknown until the
+ * backend has said.
  */
-function useApps(owner: boolean): { connected: string[]; ready: string[]; approval: string[]; more: string[]; t3?: boolean } | undefined {
-  const machines = useQuery(api.machines.list, owner ? {} : 'skip') as
-    | {
-        harnesses: { id: string; addon: string; detail?: string }[]
-        wanted?: string[]
-        lastSeenAt: number
-        connectorVersion: string | null
-        off?: boolean
-        paused?: string | null
-      }[]
-    | undefined
+function useApps(owner: boolean): { connected: string[]; ready: string[]; approval: string[]; more: NoApp; none: NoApp; t3?: boolean } | undefined {
+  const machines = useQuery(api.machines.list, owner ? {} : 'skip') as MachineRow[] | undefined
   const now = useNow()
   if (!owner || !machines) return undefined
   const named = (ids: string[]) => [...new Set(ids)].map((id) => agentName(id) ?? id)
-  const appsOn = (m: (typeof machines)[number]) => m.harnesses.map((h) => ({ ...h, addon: m.wanted && !m.wanted.includes(h.id) ? 'not_connected' : h.addon }))
-  const all = machines.flatMap(appsOn)
-  const connected = (h: { addon: string }) => h.addon === 'connected' || h.addon === 'needs_approval'
-  const on = all.filter(connected).map((h) => h.id)
+  const appsOn = (m: MachineRow) => m.harnesses.map((h) => appStanding(m, h))
+  // An app that is connected can be started in, or once the person has approved it there
+  const on = machines.flatMap((m) => appsOn(m).filter((a) => a.startable)).map((a) => a.harness)
   const there = machines.filter((m) => !m.off && !m.paused && m.connectorVersion !== null && heardBy(now) - m.lastSeenAt < ALIVE.onlineMs)
-  const ready = there.flatMap((m) =>
-    appsOn(m)
-      .filter((h) => h.addon === 'connected')
-      .map((h) => h.id),
-  )
-  const approval = there.flatMap((m) =>
-    appsOn(m)
-      .filter((h) => h.addon === 'needs_approval' && !ready.includes(h.id))
-      .map((h) => h.id),
-  )
-  // Found and not connected, and nothing stands in the way of connecting it: not one that is too old, or that It cannot connect yet
-  const off = all.filter((h) => !on.includes(h.id) && h.addon !== 'unavailable' && h.addon !== 'too_old').map((h) => h.id)
+  const ready = there.flatMap((m) => appsOn(m).filter((a) => a.word === 'Connected')).map((a) => a.harness)
+  const approval = there.flatMap((m) => appsOn(m).filter((a) => a.word === 'Needs your approval' && !ready.includes(a.harness))).map((a) => a.harness)
   // Codex waiting on a machine where T3 Code is too, which its words from setup say
   const t3 = there.some((m) => m.harnesses.some((h) => h.id === 'codex' && h.addon === 'needs_approval' && h.detail?.includes(CODEX_IN_T3)))
-  return { connected: named(on), ready: named(ready), approval: named(approval), more: named(off), t3 }
+  return {
+    connected: named(on),
+    ready: named(ready),
+    approval: named(approval),
+    more: noAppSaid(machines, (m) => appsOn(m).filter((a) => !on.includes(a.harness))),
+    none: noAppSaid(machines, appsOn),
+    t3,
+  }
 }
-
-/** A list of names as a person says it: "Claude Code", "Claude Code and Codex", "Claude Code, Codex and Pi". */
-const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? ''))
 
 /** A link to another part of the site, as this screen draws it. */
 function To({ href, children, className = 'hello-connect', onGo }: { href: string; children: string; className?: string; onGo?: () => void }) {
@@ -415,40 +402,51 @@ const noAgent = (apps: ReturnType<typeof useApps>, tour: { waiting: boolean; com
   apps !== undefined && apps.connected.length === 0 && !tour.waiting && !tour.coming
 
 /**
- * What the owner is told in place of what to say to an agent, where no agent app is connected:
- * to connect those that were found on their machines, or, where none was, which apps It connects
- * to, how to connect one once it is installed, and that any other agent can use It all the same.
+ * What the owner is told in place of what to say to an agent, where no agent app is connected
+ * (`noAppSaid`): to connect those that were found on their machines, what is in the way of one that
+ * was found and cannot be connected yet, or, where none was found, which apps It connects to, how
+ * to connect one once it is installed, and that any other agent can use It all the same.
  * `then` says what connecting one leads to on the screen it is on, and `onGo` closes the dialog it is
  * in as it leads elsewhere, which may be where the person is already.
  */
 function NoAgent({ apps, then, lede, onGo }: { apps: NonNullable<ReturnType<typeof useApps>>; then?: string; lede?: string; onGo?: () => void }) {
-  const { more } = apps
-  if (more.length > 0)
+  const { way, names, said, setup } = apps.none
+  if (way === 'connect')
     return (
       <>
-        {lede && (
-          <p className={lede}>
-            {`${listed(more)} ${more.length > 1 ? 'are' : 'is'} on this machine and not connected to It. Connect ${more.length > 1 ? 'them' : 'it'}, and ${then}`}
-          </p>
-        )}
+        {lede && <p className={lede}>{`${said[0]} Connect ${names.length > 1 ? 'them' : 'it'}, and ${then}`}</p>}
         <div className="hello-say">
           <To href="/machines" className="hello-go" onGo={onGo}>
-            {`Connect ${listed(more)}`}
+            {`Connect ${listed(names)}`}
           </To>
         </div>
       </>
     )
+  const none = way === 'install'
   return (
     <>
-      <p
-        className={lede ?? 'hello-step-said'}
-      >{`None of the agent apps It connects to was found on this machine. It connects to ${listed(SETUP_CONNECTS)}.`}</p>
-      <div className="hello-say">
-        <div className="hello-label">Install one, then run this in a terminal</div>
-        <Copyable text="it setup" />
-        <p className="hello-hint">
-          Any other agent can use It too: give it what <code>it skill</code> prints.
+      {said.map((line, i) => (
+        <p key={line} className={lede ?? 'hello-step-said'}>
+          {withCode(line)}
+          {none && i === said.length - 1 && ` It connects to ${listed(SETUP_CONNECTS)}.`}
         </p>
+      ))}
+      <div className="hello-say">
+        {setup ? (
+          <>
+            <div className="hello-label">{none ? 'Install one, then run this in a terminal' : 'Once that is done, run this in a terminal'}</div>
+            <Copyable text="it setup" />
+          </>
+        ) : (
+          <To href="/machines" className="hello-go" onGo={onGo}>
+            Open Machines
+          </To>
+        )}
+        {none && (
+          <p className="hello-hint">
+            Any other agent can use It too: give it what <code>it skill</code> prints.
+          </p>
+        )}
       </div>
     </>
   )
@@ -733,9 +731,7 @@ export function Welcome({ owner, tour, children }: { owner: boolean; tour: Retur
               {apps.connected.length > 0 ? (
                 <>
                   <p className="hello-step-said">{`${listed(apps.connected)} ${apps.connected.length > 1 ? 'are' : 'is'} connected.`}</p>
-                  {apps.more.length > 0 && (
-                    <To href="/machines">{`${listed(apps.more)} ${apps.more.length > 1 ? 'are' : 'is'} on this machine too. Connect ${apps.more.length > 1 ? 'them' : 'it'}`}</To>
-                  )}
+                  {apps.more.way === 'connect' && <To href="/machines">{`${apps.more.said[0]} Connect ${apps.more.names.length > 1 ? 'them' : 'it'}`}</To>}
                 </>
               ) : none ? (
                 <NoAgent apps={apps} />

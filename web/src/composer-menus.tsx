@@ -8,21 +8,11 @@
 import { type KeyboardEvent, type ReactNode, useId, useState } from 'react'
 import { AppMark, appName } from './appmark'
 import type { Choices } from './composer-choices'
-import {
-  type Asking,
-  appsOffSaid,
-  defaultName,
-  favouriteRows,
-  isFavourite,
-  type ModelRow,
-  machineState,
-  modelRows,
-  modelsFound,
-  screenChoices,
-} from './composer-data'
+import { type Asking, defaultName, favouriteRows, isFavourite, type ModelRow, machineState, modelRows, modelsFound, screenChoices } from './composer-data'
 import { Glyph, type GlyphName } from './glyphs'
 import { Pop, type PopRow, PopRows, usePhone } from './pop'
-import { effortLabel, looksLikePath, type ScreenRow, wholePathLike } from './start-data'
+import { appChoices, effortLabel, looksLikePath, noAppSaid, type ScreenRow, wholePathLike } from './start-data'
+import { withCode } from './update'
 
 /** A menu of the composer, by what it chooses. */
 export type MenuName = 'model' | 'asks' | 'machine' | 'folder' | 'show' | 'plus'
@@ -75,13 +65,14 @@ export function ModelSaid({ c }: { c: Choices }) {
 
 /** That no agent app can be started, and what to do about it, in the composer and beside the same controls in Settings. */
 export function NoAppSaid({ machine }: { machine: Choices['machine'] }) {
-  return (
-    appsOffSaid(machine) ?? (
-      <>
-        No agent app is connected yet. Install one and run <code>it setup</code>, or add a machine that has one.
-      </>
-    )
-  )
+  const { way, names, said } = noAppSaid(machine ? [machine] : [], appChoices)
+  const then =
+    way === 'connect'
+      ? `Connect ${names.length > 1 ? 'one' : 'it'} under Machines.`
+      : way === 'install'
+        ? 'Install one and run `it setup`, or add a machine that has one.'
+        : ''
+  return withCode([...said, then].filter(Boolean).join(' '))
 }
 
 /** The line picture of a way of asking: shut where it asks first, a pen where it edits on its own, and open where it never asks. */

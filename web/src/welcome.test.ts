@@ -13,6 +13,7 @@ const NOBODY = { waitingUntil: null, by: null, askedAt: null, takenAt: null, don
 let tour: Record<string, unknown> | undefined
 let machines:
   | {
+      name?: string
       wanted?: string[]
       harnesses: { id: string; addon: string; detail?: string }[]
       lastSeenAt?: number
@@ -21,6 +22,14 @@ let machines:
       paused?: string | null
     }[]
   | undefined
+/** The machines as the backend gives them: each always has a name, and says which apps are turned on for It there, which is every one that is connected. */
+const listedMachines = () =>
+  machines?.map((m, i) => ({
+    id: `m${i + 1}`,
+    name: i ? `studio ${i + 1}` : 'studio',
+    wanted: m.harnesses.filter((h) => h.addon === 'connected' || h.addon === 'needs_approval').map((h) => h.id),
+    ...m,
+  }))
 /** What the backend was asked to do, and what it answers an asking for the tour with. */
 const asked: string[] = []
 let waitingWhenAsked = true
@@ -44,7 +53,7 @@ vi.mock('convex/react', () => ({
     return getFunctionName(fn as never) === 'tour:ask' ? (askReply ?? { waiting: waitingWhenAsked, by: 'claude-code' }) : doneReply
   },
   useQuery: (fn: unknown, args: unknown) =>
-    args === 'skip' ? undefined : { 'tour:get': tour, 'machines:list': machines, 'deletions:list': [] }[getFunctionName(fn as never)],
+    args === 'skip' ? undefined : { 'tour:get': tour, 'machines:list': listedMachines(), 'deletions:list': [] }[getFunctionName(fn as never)],
 }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 /** What the film on the first screen was last told: whether to stand still when it was begun, and each time since. */
@@ -189,7 +198,7 @@ describe('the way into the tour, for someone with no pages', () => {
     const links = (where: string) => [...host.querySelectorAll(`${where} a`)].map((a) => [a.textContent, a.getAttribute('href')])
     // The first step is done, and says which other apps there are to connect
     expect(host.querySelector('.hello-step')!.getAttribute('data-state')).toBe('done')
-    expect(links('.hello-steps')).toEqual([['Codex and Pi are on this machine too. Connect them', '/machines']])
+    expect(links('.hello-steps')).toEqual([['Codex and Pi are on studio and not connected to It. Connect them', '/machines']])
     expect(links('.hello-setup')).toEqual([['Add your phone or another screen', '/displays']])
   })
 
@@ -223,7 +232,7 @@ describe('the first screen, where no agent app is connected', () => {
     expect(host.querySelector('.hello-eyebrow')!.textContent).toBe('No agent app is connected yet')
     // The step to do now is connecting one, and it says why
     expect(host.querySelector('.hello-step[data-state="now"] .hello-step-said')!.textContent).toBe(
-      'None of the agent apps It connects to was found on this machine. It connects to Claude Code, Codex, Hermes Agent, OpenCode and Pi.',
+      'None of the agent apps It connects to was found on studio. It connects to Claude Code, Codex, Hermes Agent, OpenCode and Pi.',
     )
     expect(host.querySelector('.hello-say .hello-label')!.textContent).toBe('Install one, then run this in a terminal')
     expect(host.querySelector('.hello-say .copyable-text')!.textContent).toBe('it setup')
@@ -267,20 +276,78 @@ describe('the first screen, where no agent app is connected', () => {
     history.replaceState(null, '', '/')
   })
 
-  test('where one that It can connect is too old or held back, it is spoken of as where none was found', async () => {
+  test('where the only one found is too old, says which version It needs and what to do, and offers neither to connect it nor to install what is there', async () => {
+    const detail = 'It needs Codex 0.160.0 or newer, and this one is 0.90.0. Update Codex, then run `it setup` again.'
+    const said = 'It needs Codex 0.160.0 or newer, and this one is 0.90.0. Update Codex, then run it setup again.'
+    // Turned on for It before it was found too old, and never turned on: it is the same to the person
+    for (const wanted of [[], ['codex']]) {
+      machines = [{ harnesses: [{ id: 'codex', addon: 'too_old', detail }], wanted, lastSeenAt: NOW, connectorVersion: '0.1.22' }]
+      await shown()
+      const step = host.querySelector('.hello-step[data-state="now"]')!
+      expect(step.querySelector('.hello-step-title')!.textContent).toBe('Connect an agent app')
+      expect([...step.querySelectorAll('.hello-step-said')].map((p) => p.textContent)).toEqual([said])
+      // What there is to press is the command that connects it once it is updated
+      expect(step.querySelector('.hello-label')!.textContent).toBe('Once that is done, run this in a terminal')
+      expect(step.querySelector('.copyable-text')!.textContent).toBe('it setup')
+      expect(step.querySelector('a')).toBeNull()
+      expect(host.textContent).not.toContain('None of the agent apps')
+      expect(host.textContent).not.toContain('Install one')
+      expect(asksForAnAgent()).toBe(false)
+      await act(async () => root.unmount())
+      host.remove()
+    }
+    // The tour's dialog says the same
+    const { TourDialog } = await import('./welcome')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(TourDialog, { owner: true, onClose: () => {} })))
+    const dialog = document.querySelector('[role="dialog"]')!
+    expect(dialog.querySelector('.hello-hint')!.textContent).toBe(said)
+    expect(dialog.querySelector('.copyable-text')!.textContent).toBe('it setup')
+    expect(dialog.textContent).not.toContain('None of the agent apps')
+  })
+
+  test('where the only one found is one It cannot connect yet, says why, and names those it can', async () => {
+    const detail = 'The OpenClaw add-on has not yet been tried in a chat channel, so it is not switched on.'
+    machines = [{ harnesses: [{ id: 'openclaw', addon: 'unavailable', detail }], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
+    await shown()
+    expect([...host.querySelectorAll('.hello-step[data-state="now"] .hello-step-said')].map((p) => p.textContent)).toEqual([
+      detail,
+      'None of the agent apps It connects to was found on studio. It connects to Claude Code, Codex, Hermes Agent, OpenCode and Pi.',
+    ])
+    expect(host.querySelector('.hello-say .copyable-text')!.textContent).toBe('it setup')
+    expect(host.textContent).not.toContain('Connect OpenClaw')
+    expect(host.querySelector('a.hello-go')).toBeNull()
+  })
+
+  test('where one is turned on and turned off inside its own app, or is still being connected, leads to Machines and does not offer to connect it again', async () => {
+    machines = [{ harnesses: [{ id: 'codex', addon: 'disabled' }], wanted: ['codex'], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
+    await shown()
+    const step = () => host.querySelector('.hello-step[data-state="now"]')!
+    expect(step().querySelector('.hello-step-said')!.textContent).toBe('It’s add-on is turned off in Codex on studio. Machines says how to turn it back on.')
+    expect([...step().querySelectorAll('a')].map((a) => [a.textContent, a.getAttribute('href')])).toEqual([['Open Machines', '/machines']])
+    await act(async () => root.unmount())
+    host.remove()
+    machines = [{ harnesses: [{ id: 'codex', addon: 'not_connected' }], wanted: ['codex'], lastSeenAt: NOW, connectorVersion: '0.1.22' }]
+    await shown()
+    expect(step().querySelector('.hello-step-said')!.textContent).toBe('Codex is turned on for It, and is not connected on studio yet.')
+    expect(step().querySelector('a')!.textContent).toBe('Open Machines')
+  })
+
+  test('where one can be connected and another is too old, offers the one that can', async () => {
     machines = [
       {
         harnesses: [
-          { id: 'pi', addon: 'too_old' },
+          { id: 'codex', addon: 'too_old' },
           { id: 'openclaw', addon: 'unavailable' },
+          { id: 'pi', addon: 'not_connected' },
         ],
         lastSeenAt: NOW,
         connectorVersion: '0.1.22',
       },
     ]
     await shown()
-    expect(host.querySelector('.hello-say .copyable-text')!.textContent).toBe('it setup')
-    expect(asksForAnAgent()).toBe(false)
+    expect(host.querySelector('.hello-say a.hello-go')!.textContent).toBe('Connect Pi')
   })
 
   test('where apps were found and not connected, leads to connecting them, as the main thing on the screen', async () => {
@@ -398,7 +465,7 @@ describe('the first screen, where no agent app is connected', () => {
     await shown()
     expect(host.querySelector('.starters-h')!.textContent).toBe('Connect an agent app to start')
     expect(host.querySelector('.starters-connect')!.textContent).toContain(
-      'None of the agent apps It connects to was found on this machine. It connects to Claude Code, Codex, Hermes Agent, OpenCode and Pi.',
+      'None of the agent apps It connects to was found on studio. It connects to Claude Code, Codex, Hermes Agent, OpenCode and Pi.',
     )
     expect(host.querySelector('.starters-label')!.textContent).toBe('Once one is connected, ask it for things like these')
     expect(host.querySelector('.hello-say .copyable-text')!.textContent).toBe('it setup')

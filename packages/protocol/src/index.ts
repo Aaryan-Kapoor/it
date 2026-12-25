@@ -622,6 +622,17 @@ export function newer(version: string | null | undefined, than: string | null | 
 
 export const HARNESSES = ['claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'pi'] as const
 export type Harness = (typeof HARNESSES)[number]
+/** Names as a sentence has them: "Codex", "Claude Code and Codex", "Pi, Claude Code and Codex". */
+export const listed = (names: readonly string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? ''))
+/**
+ * What is said where no agent app is connected, in the one sentence that the end of `it setup` and
+ * every place on the site have for it: that none was found, and that some were found and are not
+ * connected. The third way it can be, one that is too old, is said by the machine it is on, in the
+ * words of its status, and is repeated as it came. `where` is the machine.
+ */
+export const noAppFound = (where: string): string => `None of the agent apps It connects to was found on ${where}.`
+export const appsNotConnected = (names: readonly string[], where: string): string =>
+  `${listed(names)} ${names.length > 1 ? 'are' : 'is'} on ${where} and not connected to It.`
 /**
  * The first Codex that reports which conversations are open, so a click can tell whether its
  * queue will take it. Setup and the page's queue capability use this same minimum.
