@@ -535,7 +535,9 @@ export function Lock({ display, page, here }: { display: LockableDisplay; page: 
           onClick={() => void orWaits(unlock({ displayId: display.id as Id<'displays'> })).catch(failed)}
         >
           <IconLock />
-          <span>Locked here</span>
+          <span className="lock-mark-said">
+            Locked<span className="lock-mark-here"> here</span>
+          </span>
           <span className="lock-mark-how">Unlock</span>
         </button>
         <button type="button" className="nav-action" title="This display’s settings" aria-label="This display’s settings" onClick={() => navigate('/settings')}>

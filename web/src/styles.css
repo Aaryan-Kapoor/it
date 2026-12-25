@@ -2633,8 +2633,19 @@ input.card-title::selection {
   font: inherit;
 }
 
+/* A display locked to its page has no More to hold the bar's buttons, which all stay in it: on a phone
+   the mark, which leads nowhere there, makes room for them, and the lock says less */
 @media (max-width: 520px) {
-  .lock-mark-how {
+  .lock-mark-how,
+  .lock-mark-here,
+  .page-nav:has(.lock-mark) .page-nav-mark,
+  .page-nav:has(.media-live) .lock-mark-said {
+    display: none;
+  }
+}
+/* On the narrowest the count of other pages takes the mark's room too, so that the bar keeps its one row */
+@media (max-width: 340px) {
+  .page-nav:has(.need-others) .page-nav-mark {
     display: none;
   }
 }
@@ -6426,24 +6437,45 @@ fieldset.media-bar {
   border-radius: calc(var(--r-md) - 3px);
   background: #000;
 }
-/* On a phone the bar's own buttons and the mark step aside while It asks or a photo is taken, so that the question fits on the bar's one row */
-@media (max-width: 520px) {
-  .page-nav:has(.media-ask, .media-waiting, .media-photo, .media-takeback) .page-nav-mark,
-  .page-nav:has(.media-ask, .media-waiting, .media-photo) .page-nav-actions {
-    display: none;
-  }
-  .page-nav:has(.media-takeback) .page-nav-titlewrap,
+/* A phone's bar is one row with room for about four things, and what gives way in it, for as long as
+   something of the microphone or the camera shows there, goes in one order: the mark; then the count
+   of other pages, a press on which leaves the page and ends what is live to it; then the page's name
+   with what is said of the last thing done, which take what is left; and then, where It asks something
+   or a photo is taken, all of those and the bar's own buttons. The way back, what is live with its
+   Stop, and a question's own words and buttons never do: a question that has no room beside what is
+   live goes onto a row of its own, whole */
+@media (max-width: 720px) {
+  .page-nav:has(.media-ask, .media-waiting, .media-photo, .media-takeback, .media-live) :is(.page-nav-mark, .need-others),
+  .page-nav:has(.media-ask, .media-waiting, .media-photo, .media-takeback) .page-nav-mid,
+  .page-nav:has(.media-ask, .media-waiting, .media-photo) .page-nav-actions,
   .page-nav-actions:has(.media-takeback) > :not(.media-takeback) {
     display: none;
   }
-  .media-bar-btn {
-    padding: 0 9px;
+  .page-nav:has(.media-live) :is(.page-nav-mid, .page-nav-titlewrap) {
+    min-width: 0;
   }
-  /* Shrunk to the row, and never put on a row of its own: the page's name gives way first */
   .media-ask,
   .media-waiting,
   .media-photo {
     flex: 1 1 0;
+    min-width: min-content;
+    max-width: max-content;
+  }
+  /* The page's name gives way first, to a few letters and no further. It is one line that may break
+     anywhere and is cut after the first: a line that cannot break counts as needing the whole of its
+     words, which would put every question on a row of its own */
+  .media-bar-page {
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: 1;
+    min-width: 2.5em;
+    white-space: normal;
+    word-break: break-all;
+  }
+}
+@media (max-width: 520px) {
+  .media-bar-btn {
+    padding: 0 9px;
   }
   .media-bar-long {
     display: none;
