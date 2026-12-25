@@ -1296,8 +1296,14 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     await start()
     const report = { harness: 'pi', session: 'session-one', instance: 'loaded-one', addon: { api: 1, version: 'earlier-build', delivery: true, idle: true } }
     offered({ ...click(1), session: { harness: 'pi', id: 'session-one' } })
-    const first = await local<{ clicks: { id: string }[]; runtime?: unknown }>('/clicks', { method: 'POST', body: report })
-    expect(first?.clicks.map((c) => c.id)).toEqual(['click-1'])
+    // Asked again until it is there, as an add-on asks every second: where a pass is under way, as one is once the
+    // person's choice is heard, it is answered at once with what is there by then
+    let given: string[] = []
+    await until(async () => {
+      given = ((await local<{ clicks: { id: string }[] }>('/clicks', { method: 'POST', body: report }))?.clicks ?? []).map((c) => c.id)
+      return given.length > 0
+    })
+    expect(given).toEqual(['click-1'])
     const health = await local<{ sessions: string[]; addons: Record<string, { state: string; outdated?: boolean; detail: string }> }>('/health')
     expect(health?.sessions).toEqual(['pi:session-one'])
     expect(health?.addons.pi).toMatchObject({ state: 'active', outdated: true })
