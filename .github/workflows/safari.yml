@@ -2,9 +2,9 @@ name: Safari
 
 # Safari itself, which the other workflows cannot run: Playwright's WebKit is the engine Safari is
 # built on, and not Safari. On one of GitHub's Macs, the Safari that comes with it and the Safari
-# of an iPhone in Xcode's iOS Simulator are each paired with a test It, shown a page, and made to
-# press its button, through safaridriver (e2e/safari.mjs). The action is to be accepted and held
-# by It.
+# of an iPhone in Xcode's iOS Simulator are each paired with a test It, shown a page, held to
+# drawing it, and made to press its button, through safaridriver (e2e/safari.mjs). The action is
+# to be accepted and held by It.
 #
 # It is run every night and when asked for, and blocks nothing: the simulator takes from one to
 # four minutes to boot, and safaridriver does not always find its Safari at the first ask, which
@@ -31,7 +31,7 @@ env:
 jobs:
   safari:
     name: ${{ matrix.name }}
-    runs-on: macos-latest
+    runs-on: ${{ matrix.os }}
     # Enough for the simulator's slowest boot (8 minutes at most), the check's own 15 minutes and
     # the steps that stop everything afterwards
     timeout-minutes: 40
@@ -39,9 +39,13 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # Not on macos-latest: on GitHub's macOS 26 image for Apple silicon, Safari 27.2 lays
+          # pages out and draws nothing of them (https://github.com/actions/runner-images/issues/15474)
           - name: Safari on macOS
+            os: macos-15
             simulator: false
           - name: Safari on the iOS Simulator
+            os: macos-latest
             simulator: true
     steps:
       - name: Where this run keeps things
