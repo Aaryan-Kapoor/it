@@ -306,6 +306,33 @@ describe('the site’s stylesheets', () => {
     expect(tray).toMatch(/max-height: min\([^;]*100dvh - var\(--bar-h[^;]*safe-area-inset-bottom/)
   })
 
+  test('what rises from the foot of a phone’s screen has one corner, one edge and one way to come: the menus, the notifications, the open seat and the dialogs', () => {
+    /** What a stylesheet says of just that selector within its widest query for a phone that has it. */
+    const onPhone = (file: string, selector: string, query: string) => {
+      const text = sheets.find((s) => s.file === file)!.text
+      return text
+        .split(/(?=\n@media )/)
+        .filter((b) => b.startsWith(`\n@media ${query}`))
+        .flatMap((b) => [...b.slice(b.indexOf('{') + 1).matchAll(/([^{}]+)\{([^{}]*)\}/g)])
+        .filter((m) => m[1]!.split(',').some((s) => s.trim() === selector))
+        .map((m) => m[2]!)
+        .join('\n')
+    }
+    const drawn = {
+      menu: onPhone('pill.css', '.pop.pop--sheet', '(max-width: 720px) {'),
+      tray: onPhone('styles.css', '.notif-panel', '(max-width: 520px) {'),
+      seat: onPhone('workspace.css', '.ws-panel', '(max-width: 760px), (pointer: coarse)'),
+      dialog: onPhone('styles.css', '.modal-panel', '(max-width: 560px) {'),
+    }
+    for (const [which, rule] of Object.entries(drawn)) expect(rule, which).toContain('border-radius: var(--r-xl) var(--r-xl) 0 0;')
+    // The dialog comes by a transition of the same measure, since it is not put in as it opens
+    const from = /@keyframes sheet-in \{\s*from \{\s*opacity: 0;\s*transform: (translateY\([^)]*\));/.exec(sheets.find((s) => s.file === 'styles.css')!.text)![1]!
+    expect(drawn.dialog).toContain(`transform: ${from};`)
+    for (const rule of [drawn.tray, drawn.seat]) expect(rule).toMatch(/animation(?:-name)?: sheet-in/)
+    expect(sheets.find((s) => s.file === 'pill.css')!.text).toMatch(/\.pop\.pop--sheet \{\s*animation: sheet-in 0\.2s/)
+    expect(drawn.dialog).toContain('border-color: var(--line-strong);')
+  })
+
   test('the handle of a sheet is as tall as a finger', () => {
     expect(/\n\.pop-handle \{([^}]*)\}/.exec(sheets.find((s) => s.file === 'pill.css')!.text)![1]).toContain('height: 40px')
   })

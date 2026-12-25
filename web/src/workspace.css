@@ -1607,7 +1607,8 @@
     justify-content: flex-end;
     overflow: hidden;
     max-height: 78dvh;
-    border-radius: 22px 22px 0 0;
+    border-radius: var(--r-xl) var(--r-xl) 0 0;
+    animation: sheet-in 0.2s var(--ease-out) both;
     /* A keyboard under it has the home bar's place */
     padding: 0 var(--edge) max(0px, calc(env(safe-area-inset-bottom, 0px) - var(--kb, 0px)));
   }

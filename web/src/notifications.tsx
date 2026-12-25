@@ -12,6 +12,7 @@ import { ago, api, displayKey, type Id, navigate, onThatMachine, refusal, useNow
 import { useAway } from './menu'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
+import { SheetHandle } from './pop'
 import { unusedFor } from './presence'
 import { answerPush, NOT_SECURE, notSecure, OVERTAKEN, pushAsksFirst, pushDeclined, pushRefused, pushSupport, turnOnPush } from './push'
 import { Quietly } from './quietly'
@@ -774,6 +775,8 @@ function BellAndTray({ compact = false }: { compact?: boolean }) {
           aria-modal="true"
           aria-label="Notifications"
         >
+          {/* Drawn where the tray is a sheet (styles.css), as every sheet has it */}
+          <SheetHandle onClose={() => setOpen(false)} />
           <div className="tray-head notif-head">
             <span className="notif-head-title">Notifications</span>
             {(notes?.length ?? 0) > 0 && (

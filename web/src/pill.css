@@ -1327,12 +1327,6 @@
     opacity: 0;
   }
 }
-@keyframes sheet-in {
-  from {
-    opacity: 0;
-    transform: translateY(24px);
-  }
-}
 
 /* ---------- a finger's sizes, on a phone and wherever a finger presses, a tablet or a phone on its side ---------- */
 
@@ -1388,7 +1382,7 @@
   z-index: 89;
   background: var(--scrim);
 }
-/* The handle of a sheet that rises from the foot of a phone's screen: a menu's (pop.tsx), and the open seat's */
+/* The handle of a sheet that rises from the foot of a phone's screen: a menu's (pop.tsx), the notifications' and the open seat's */
 .pop-handle {
   flex: none;
   display: grid;
@@ -1529,7 +1523,7 @@
     /* A keyboard under it has the home bar's place */
     padding: 0 10px calc(8px + max(0px, env(safe-area-inset-bottom, 0px) - var(--kb, 0px)));
     border-width: 1px 1px 0;
-    border-radius: 22px 22px 0 0;
+    border-radius: var(--r-xl) var(--r-xl) 0 0;
   }
   /* While a field in it is typed in, it takes the whole height over the keyboard */
   .pop--sheet[data-typing] {

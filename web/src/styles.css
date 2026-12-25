@@ -403,6 +403,13 @@ body.is-grabbing-scrollbar {
     transform: none;
   }
 }
+/* What rises from the foot of a phone's screen: a menu, the notifications and the open seat, and by the same measure a dialog */
+@keyframes sheet-in {
+  from {
+    opacity: 0;
+    transform: translateY(24px);
+  }
+}
 @keyframes rise-in {
   from {
     opacity: 0;
@@ -4227,8 +4234,9 @@ iframe.page-frame.is-loaded {
   background: var(--panel-2);
   color: var(--fg);
 }
-/* On a desktop the tray closes as a menu does; on a phone, where it is a sheet, from its head too */
-.notif-close {
+/* On a desktop the tray closes as a menu does; on a phone, where it is a sheet, from its head too, and by its handle, which draws it down */
+.notif-close,
+.notif-panel > .pop-handle {
   display: none;
 }
 .notif-head .notif-close {
@@ -7014,10 +7022,13 @@ fieldset.media-bar {
   .modal-panel.pairing {
     --modal-pad: 20px;
     width: 100%;
-    border-radius: var(--r-xl) var(--r-xl) 0 0;
+    border-color: var(--line-strong);
     border-bottom: 0;
+    border-radius: var(--r-xl) var(--r-xl) 0 0;
     padding-bottom: calc(var(--modal-pad) + env(safe-area-inset-bottom, 0px));
-    transform: translateY(32px);
+    /* As every sheet comes (`sheet-in`) */
+    transform: translateY(24px);
+    transition-duration: 0.2s;
   }
   .modal-overlay--visible .modal-panel {
     transform: none;
@@ -7239,12 +7250,15 @@ fieldset.media-bar {
     right: 0;
     width: auto;
     max-height: 78dvh;
+    padding-top: 0;
     padding-bottom: calc(8px + env(safe-area-inset-bottom, 0px));
     border-bottom: 0;
     border-radius: var(--r-xl) var(--r-xl) 0 0;
-    box-shadow:
-      0 -1px 0 var(--line),
-      var(--shadow-pop);
+    box-shadow: var(--shadow-pop);
+    animation-name: sheet-in;
+  }
+  .notif-panel > .pop-handle {
+    display: grid;
   }
   /* What is round the sheet, dimmed, and what takes the tap that closes it */
   .notif-scrim {
