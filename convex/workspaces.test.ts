@@ -1275,6 +1275,66 @@ describe('what its agent says', () => {
     expect(await code(f.laptop.mutation(api.workspaces.doing, { ...as, text: 'x'.repeat(LIMITS.workspaceDoing + 1) }))).toBe('limit')
   })
 
+  /** A workspace in Codex on the laptop whose conversation opened a page, which is the one it shows, and made another it has not opened. */
+  const withPages = async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex' })
+    await begin(f, key, 'run-1', 'thread-say')
+    const session = { harness: 'codex', id: 'thread-say' }
+    for (const slug of ['garden-plan', 'garden-shopping'])
+      await f.t.run((ctx) =>
+        ctx.db.insert('artifacts', {
+          userId: f.ids.user,
+          slug,
+          title: slug,
+          currentVersion: 1,
+          lastVersion: 1,
+          bytes: 1,
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+          machineId: f.ids.laptop,
+          session,
+        }),
+      )
+    await f.laptop.mutation(api.displays.show, { slug: 'garden-plan', session })
+    const inWorkspace = async () => {
+      const got = await f.owner.query(api.workspaces.get, { key })
+      return { said: got.said?.text ?? null, messages: got.messages.filter((m) => m.who === 'agent').map((m) => m.text) }
+    }
+    const overPage = async (slug: string, as = f.owner) => (await as.query(api.artifacts.get, { slug })).said?.text ?? null
+    return { ...f, key, inWorkspace, overPage }
+  }
+
+  test('what it says above the page the workspace shows is said in the workspace too, and a screen that shows the page goes on having it above the page', async () => {
+    const f = await withPages()
+    expect(await f.laptop.mutation(api.artifacts.say, { slug: 'garden-plan', text: ' The beans moved to the south bed. ' })).toEqual({ said: true })
+    expect(await f.inWorkspace()).toEqual({ said: 'The beans moved to the south bed.', messages: ['The beans moved to the south bed.'] })
+    expect(await f.overPage('garden-plan', f.screen)).toBe('The beans moved to the south bed.')
+    // Taken away again, it is the latest in neither, and stays among the messages, as words said to the workspace do
+    expect(await f.laptop.mutation(api.artifacts.say, { slug: 'garden-plan', text: '' })).toEqual({ said: false })
+    expect(await f.inWorkspace()).toEqual({ said: null, messages: ['The beans moved to the south bed.'] })
+    expect(await f.overPage('garden-plan', f.screen)).toBeNull()
+  })
+
+  test('taking away what it said above its page leaves what it has said to the workspace since', async () => {
+    const f = await withPages()
+    await f.laptop.mutation(api.artifacts.say, { slug: 'garden-plan', text: 'The beans moved.' })
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.workspaces.say, { key: f.key, text: 'And the peas with them.' })
+    expect(await f.overPage('garden-plan')).toBe('The beans moved.')
+    await f.laptop.mutation(api.artifacts.say, { slug: 'garden-plan', text: '' })
+    expect((await f.inWorkspace()).said).toBe('And the peas with them.')
+  })
+
+  test('what is said above another of its pages stays with that page, and another machine’s agent speaks above the page alone', async () => {
+    const f = await withPages()
+    await f.laptop.mutation(api.artifacts.say, { slug: 'garden-shopping', text: 'Six bags of compost.' })
+    expect(await f.overPage('garden-shopping')).toBe('Six bags of compost.')
+    expect(await f.studio.mutation(api.artifacts.say, { slug: 'garden-plan', text: 'From the other machine.' })).toEqual({ said: true })
+    expect(await f.overPage('garden-plan')).toBe('From the other machine.')
+    expect(await f.inWorkspace()).toEqual({ said: null, messages: [] })
+  })
+
   test('it waits on the person’s words once it has answered since the person last typed, and is at work no longer', async () => {
     const f = await fixture()
     const { key } = await f.start({ harness: 'pi' })

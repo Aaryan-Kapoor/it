@@ -12,7 +12,7 @@ import { rateLimit } from './lib/limits'
 import { addonNotLoaded } from './lib/listening'
 import { log } from './lib/log'
 import { bump, nextSequence } from './lib/tally'
-import { faceGoes, followPage, workspaceOf, workspaceOfPage } from './lib/workspace'
+import { faceGoes, followPage, saidOverFace, workspaceOf, workspaceOfPage } from './lib/workspace'
 import { forgetPictures } from './pictures'
 import { session } from './schema'
 import { turnOf } from './turns'
@@ -259,18 +259,21 @@ export const get = query({
 /**
  * An agent says something above a page, in a line of its own words: an answer that has no
  * place on the page itself, shown where the person is looking. Each one takes the place of the
- * one before, and saying nothing takes it away.
+ * one before, and saying nothing takes it away. Said above the page a workspace shows, it is said
+ * in the workspace too (`saidOverFace`).
  */
 export const say = mutation({
   args: { slug: v.string(), text: v.string() },
   handler: async (ctx, { slug, text }) => {
-    const { user } = await requireMachine(ctx)
+    const { user, machine } = await requireMachine(ctx)
     await rateLimit(ctx, 'patchState', user._id)
     const a = await resolve(ctx, user._id, { slug })
     const said = text.trim()
     if (said.length > LIMITS.saidText)
       fail('limit', `What is said above a page is at most ${LIMITS.saidText} characters. Put anything longer on the page itself.`)
-    await ctx.db.patch(a._id, { said: said ? { text: said, at: Date.now() } : undefined })
+    const at = Date.now()
+    await ctx.db.patch(a._id, { said: said ? { text: said, at } : undefined })
+    await saidOverFace(ctx, a, machine._id, said, at)
     return { said: said !== '' }
   },
 })
