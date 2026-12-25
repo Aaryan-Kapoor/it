@@ -7777,7 +7777,11 @@ async function agents({ page }) {
     // askings here: with a new one for each, the run would hold itself back (`unhurried`)
     const owners = { token: '', until: 0 }
     const ownerToken = async () => {
-      if (Date.now() > owners.until) Object.assign(owners, { token: (await sessionOf(box.page)).token, until: Date.now() + 60_000 })
+      if (Date.now() > owners.until) {
+        // Where none is given it is asked for again: much of what follows is asked only once
+        const token = (await sessionOf(box.page)).token ?? (await until(async () => (await sessionOf(box.page)).token, 15_000, 1000))
+        Object.assign(owners, { token, until: token ? Date.now() + 60_000 : 0 })
+      }
       return owners.token
     }
     const displayKey = await box.page.evaluate(() => localStorage.getItem('it.display'))
