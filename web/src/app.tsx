@@ -1203,6 +1203,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
                   opening={takeOpening}
                   slug={slug}
                   name={listed?.find((x) => x.slug === slug)?.title}
+                  face={openFaceOf !== undefined}
                   user={user}
                   owner={owner}
                   display={display ?? null}

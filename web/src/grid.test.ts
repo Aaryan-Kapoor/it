@@ -150,6 +150,19 @@ describe('the button that opens a card’s actions', () => {
     ])
     expect(cardOf('Trains').querySelector('.card-pin')).not.toBeNull()
     expect(cardOf('Trains').querySelector('a.card-preview')!.getAttribute('href')).toBe('/p/trains')
+    // While It cannot be reached the agent is said to stand as it was last heard, as on the owner's Pages, however long that is
+    const { connectionIs } = await import('./lib')
+    try {
+      connectionIs(false, NOW)
+      vi.spyOn(Date, 'now').mockReturnValue(NOW + 600_000)
+      const again = createElement(Grid, { pages: [...pages], workspaces: [w as never], owner: false, query: '', onQuery: () => {} })
+      await act(async () => root.unmount())
+      root = createRoot(host)
+      await act(async () => root.render(again))
+      expect([cardOf('Trains').dataset.state, cardOf('Trains').querySelector('.card-state')?.textContent]).toEqual(['working', 'Checking train times'])
+    } finally {
+      connectionIs(true, NOW)
+    }
   })
 
   test('a screen’s card pressed with Ctrl, ⌘ or Shift is left to the browser, as the owner’s is, and one pressed alone opens here', async () => {

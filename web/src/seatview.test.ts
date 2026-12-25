@@ -409,7 +409,7 @@ test('files that were left out are said to be with a way to put that away, as th
     'At most 10 files go with one message, so 2 were left out.',
   ])
   const gotIt = said()!.querySelector('button')!
-  expect(gotIt.textContent).toBe('Got it')
+  expect(gotIt.textContent).toBe('OK')
   await act(async () => gotIt.click())
   expect(said()).toBeNull()
   learnTakes([])
@@ -470,6 +470,15 @@ describe('an agent that called for the person and works on', () => {
     await seat({ working: false, open: true })
     expect(stops()).toHaveLength(0)
   })
+})
+
+test('an agent that stopped with an error and gave no code says that alone in the open seat, with no dot after it', async () => {
+  const failed = { open: true, tone: 'failed', w: { ...W, call: null, waitsOn: null }, onRetry: () => {} }
+  const said = () => [host.querySelector('.ws-p-state-t')!.textContent, host.querySelector('.ws-p-fail span')!.textContent]
+  await seat({ ...failed, line: { kind: 'failed', text: 'Claude Code stopped with an error' } })
+  expect(said()).toEqual(Array(2).fill('Claude Code stopped with an error'))
+  await seat({ ...failed, line: { kind: 'failed', text: 'Claude Code stopped with an error', after: 'its turn ended with code 1' } })
+  expect(said()).toEqual(Array(2).fill('Claude Code stopped with an error · its turn ended with code 1'))
 })
 
 describe('an agent whose machine is not answering', () => {

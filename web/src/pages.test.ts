@@ -142,7 +142,7 @@ const envelope = (id: string): Sent => ({ v: 1, clientActionId: id, name: 'appro
 const tick = () => act(async () => new Promise<void>((r) => setTimeout(r, 0)))
 /** Longer than a stop is on its way before the bar says so. */
 const aWhile = () => act(async () => new Promise<void>((r) => setTimeout(r, 800)))
-async function shown(owner = true, given: { name?: string; display?: unknown } = {}) {
+async function shown(owner = true, given: { name?: string; face?: boolean; display?: unknown } = {}) {
   const { PageView } = await import('./pages')
   const outbox = await import('./outbox')
   outbox.outboxBelongsTo('user-1', 'session-1')
@@ -2145,6 +2145,13 @@ describe('the page’s More, at the end of its bar', () => {
     await tick()
     expect(changed.at(-1)).toEqual({ name: 'artifacts:remove', args: { artifactId: PAGE.id } })
     expect(location.pathname).toBe('/')
+  })
+
+  test('offers neither for the page a workspace shows, which is pinned and archived with it: the list of pages says that it is one, and the page itself does not', async () => {
+    await shown(true, { face: true })
+    await act(async () => more()!.click())
+    expect(rows()).not.toContain('Pin')
+    expect(rows()).not.toContain('Delete')
   })
 
   test('offers a paired screen neither', async () => {

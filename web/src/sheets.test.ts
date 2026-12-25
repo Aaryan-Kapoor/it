@@ -97,6 +97,10 @@ describe('the site’s stylesheets', () => {
     const footed = rules.filter((r) => /[^-]bottom: calc|bottom: \d/.test(r.rule))
     expect(footed.filter((r) => !r.rule.includes('safe-area-inset-bottom'))).toEqual([])
     expect(footed.some((r) => r.selector.includes('.page-call') && r.selector.includes('.page-view > .call-seen'))).toBe(true)
+    // Under the line of an archived workspace, whose seat or box has the foot
+    expect(
+      rules.filter((r) => r.selector.includes('.page-view > .notice')).map((r) => [r.rule.includes('var(--notices-h, 0px)'), r.rule.includes('bottom: auto')]),
+    ).toEqual([[true, true]])
     const beside = rules.filter((r) => /right: auto/.test(r.rule)).map((r) => r.selector)
     expect(beside).toHaveLength(1)
     for (const opened of ['.page-talk--open', '.ws-seat--open', '.ws-cap-call']) expect(beside[0]).toContain(opened)

@@ -13,7 +13,7 @@ import { AppMark, appName } from './appmark'
 import { changeDraft, draftOf, FilesSent } from './attach'
 import { type Call, CallCard, ForWhat, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
-import { barEdge } from './edges'
+import { barEdge, noticesEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
 import { ago, api, displayKey, heardBy, type Id, navigate, refusal, serverNow, Titled, useBackendTakes, useTitle } from './lib'
 import type { Listening } from './listening'
@@ -536,7 +536,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     <main className="page-view">
       {bar}
       {w.archivedAt !== null && (
-        <p className="notice" role="status">
+        <p ref={noticesEdge} className="notice" role="status">
           <span>This {NOUN.one} is archived.</span>
           {allowed.archive && (
             <button type="button" onClick={menu.onUnarchive}>

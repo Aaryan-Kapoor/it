@@ -1684,14 +1684,12 @@
   .cp-note button::before,
   .pl-hint-try::before,
   .pl-hint-more::before,
-  .pl-hint-x::before,
-  .pop-switch button::before {
+  .pl-hint-x::before {
     content: "";
     position: absolute;
     inset: -7px 0;
   }
-  .cp-att-x::before,
-  .pop-switch button::before {
+  .cp-att-x::before {
     inset: -9px -6px;
   }
   .pl-hint-try::before,

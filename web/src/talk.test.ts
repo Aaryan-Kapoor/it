@@ -291,6 +291,11 @@ describe('the box a person types to a page’s agent in', () => {
     await act(async () => void window.dispatchEvent(new StorageEvent('storage', { key })))
     expect(box()!.value).toBe(edited ? 'My local draft' : 'Saved in another tab')
     if (edited) expect(host.textContent).toContain('Saved in another tab')
+    // Why it was refused is said once: beside the words where they are in the box, and with them above it where they are not
+    const seen = host.cloneNode(true) as HTMLElement
+    for (const aloud of seen.querySelectorAll('.sr-only')) aloud.remove()
+    expect(seen.textContent!.split('Refused elsewhere')).toHaveLength(2)
+    expect(host.querySelector('.page-talk .error')?.textContent).toBe(edited ? undefined : 'Refused elsewhere')
     expect(send().disabled).toBe(false)
     localStorage.removeItem(key)
     await act(async () => void window.dispatchEvent(new StorageEvent('storage', { key })))

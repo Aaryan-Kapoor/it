@@ -659,7 +659,8 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
           {line.kind === 'failed' && p.allowed.retry && p.onRetry && (
             <div className="ws-p-fail">
               <span>
-                {line.text} · {line.after}
+                {line.text}
+                {line.after && ` · ${line.after}`}
               </span>
               <button type="button" className="ws-p-fail-try" disabled={p.retrying} onClick={p.onRetry}>
                 Try again
@@ -734,7 +735,13 @@ function StateStrip(p: SeatProps & { app: string }) {
       <div className="ws-p-state is-failed">
         <span className="ws-sdot" data-s="failed" />
         <span className="ws-p-state-t">
-          {line.text} · <small>{line.after}</small>
+          {line.text}
+          {line.after && (
+            <>
+              {' · '}
+              <small>{line.after}</small>
+            </>
+          )}
         </span>
       </div>
     )
@@ -1064,7 +1071,7 @@ export function TypeBox({
             <p className="ws-box-refused" role="status">
               <span>{refused}</span>
               <button type="button" className="ws-box-again" onClick={() => setRefused(null)}>
-                Got it
+                OK
               </button>
             </p>
           )}

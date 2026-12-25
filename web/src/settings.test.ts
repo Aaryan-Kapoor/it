@@ -386,7 +386,8 @@ describe('locking a display to a page from the Displays page', () => {
     ]
     watched['artifacts:list'] = [
       { id: 'page-1', slug: 'plan', title: 'Plan', version: 1 },
-      { id: 'page-2', slug: 'board', title: 'Board', version: 2 },
+      // By its own title, as where its workspace, whose name the lock has, is archived: the row has one name for it
+      { id: 'page-2', slug: 'board', title: 'A board', version: 2 },
       { id: 'page-3', slug: 'draft', title: 'Draft', version: null },
     ]
     answers['displays:lock'] = () => ({ revoked: false })
@@ -396,7 +397,7 @@ describe('locking a display to a page from the Displays page', () => {
     const picks = rows.map((li) => li.querySelector<HTMLSelectElement>('label.lock-pick select')!)
     // A page with nothing published yet is no page to lock to
     expect(picks.map((one) => [one.value, [...one.options].map((o) => o.textContent)])).toEqual([
-      ['', ['No page', 'Plan', 'Board']],
+      ['', ['No page', 'Plan', 'A board']],
       ['page-2', ['No page', 'Plan', 'Board']],
     ])
     expect(picks.map((one) => one.getAttribute('aria-label'))).toEqual(['Locked to, Chrome on Linux', 'Locked to, Kitchen TV'])
@@ -994,7 +995,7 @@ describe('the Displays page', () => {
     host.remove()
     await connectionTo(false)
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
-    expect(host.querySelector('h2')!.textContent).toBe('Displays')
+    expect(host.querySelector('h1')!.textContent).toBe('Displays')
     expect(host.textContent).toContain('Can’t reach It. Your displays are shown when It is back.')
   })
 

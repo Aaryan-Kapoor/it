@@ -304,7 +304,10 @@ function DisplayItem({
             >
               <option value="">No page</option>
               {lockChoices(
-                pages.filter((p) => p.version !== null || p.id === d.lockedTo?.id),
+                // The one it is locked to by the name the lock has, as the row says it: a workspace that is archived is in no list of names here
+                pages
+                  .filter((p) => p.version !== null || p.id === d.lockedTo?.id)
+                  .map((p) => (p.id === d.lockedTo?.id ? { ...p, title: d.lockedTo.title } : p)),
                 now,
               ).map((p) => (
                 <option key={p.id} value={p.id}>

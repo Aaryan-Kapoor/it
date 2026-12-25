@@ -147,7 +147,9 @@ export function Grid({
     document.addEventListener('keydown', fromNowhere)
     return () => document.removeEventListener('keydown', fromNowhere)
   })
-  const cards = useMemo(() => pageCards(pages ?? [], workspaces, now), [pages, workspaces, now])
+  // How an agent stands is said as it was last heard, as on the owner's Pages, for as long as It cannot be reached
+  const heard = heardBy(now)
+  const cards = useMemo(() => pageCards(pages ?? [], workspaces, heard), [pages, workspaces, heard])
   // The agent apps that made these pages, offered as a filter when there is more than one
   const agents = useMemo(() => [...new Set(cards.map((c) => c.agent).filter((a): a is string => a !== null))].sort(), [cards])
   // A card names the machine its page came from only where the pages come from more than one: the same name on every card says nothing
@@ -593,6 +595,7 @@ export const NotReached = () => <div className="page-frame-unavailable">{awaySai
 export function PageView({
   slug,
   name,
+  face = false,
   user,
   owner,
   display = null,
@@ -602,6 +605,8 @@ export function PageView({
   slug: string
   /** What the page goes by in the grid and the finder here: the workspace's own name, for the page a workspace shows. */
   name?: string
+  /** Whether it is the page a workspace shows, as the list of pages says. */
+  face?: boolean
   user: string
   owner: boolean
   display?: LockableDisplay | null
@@ -719,8 +724,8 @@ export function PageView({
     )
   const talkSaid = workspaceOnly ? `What ${agentName(page.agent) ?? 'your agent'} said` : `Type to ${agentName(page.agent) ?? 'your agent'}`
   // What a card's menu does for the page is done from the page itself too. The page a workspace shows is
-  // open here only on a screen and on a display locked to it, and is archived with its workspace
-  const face = (page as { face?: boolean }).face === true
+  // open here on a screen, on a display locked to it, and where its workspace came to show it while it
+  // was open, and is pinned and archived with its workspace
   const allowed = { ...allowedFor(owner ? 'owner' : 'screen'), ...(face ? { pin: false, archive: false } : {}) }
   const menu: MenuProps = {
     w: {
@@ -859,7 +864,7 @@ export function PageView({
             user={user}
             artifactId={page.id as Id<'artifacts'>}
             harness={page.agent}
-            atWork={Boolean(page.run) || atWorkNow(work, now)}
+            atWork={Boolean(page.run) || atWorkNow(work, heardBy(now))}
             said={page.said ?? null}
             open={talking}
             onOpen={() => setTalking(true)}
@@ -1591,7 +1596,8 @@ function Talk({
                 {tooLongSaid(text.length)}
               </span>
             )}
-            {(error || refused?.refused) && (
+            {/* Why words It refused were refused, beside them where they are in the box to be mended. Not in it, they are said above it, with why */}
+            {(error || (refused && refused.text === text)) && (
               <span className="error" role="alert">
                 {error || refused?.refused}
               </span>
@@ -2264,7 +2270,7 @@ export function NotYetHere({ className, title, comes }: { className: string; tit
       {title ? (
         <>
           <header className="list-head">
-            <h2>{title}</h2>
+            <h1>{title}</h1>
           </header>
           <div className="panel panel-pad">
             <p className="modal-lede">{awaySaid(comes)}</p>

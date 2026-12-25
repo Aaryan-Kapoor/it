@@ -3684,11 +3684,16 @@ iframe.page-frame.is-loaded {
   top: calc(var(--bar-h, calc(var(--nav-h) + env(safe-area-inset-top, 0px))) + var(--peek-h, 140px) + 16px);
 }
 /* Calls come before notices. Over a page with a call under the bar, open or as the sentence it
-   left, a notice goes to the foot of the screen, where it does not cover the call. So too over one
-   that says there that it is archived, with Bring back beside it */
-.shell[data-view="page"]:has(.page-call, .page-view > .call-seen, .page-view > .notice) .toast-stack {
+   left, a notice goes to the foot of the screen, where it does not cover the call */
+.shell[data-view="page"]:has(.page-call, .page-view > .call-seen) .toast-stack {
   top: auto;
   bottom: calc(16px + env(safe-area-inset-bottom, 0px));
+}
+/* Under the bar of an archived workspace is the line that says so, with Bring back: a notice comes under
+   that, and not to the foot of the screen, where the agent's seat is or the box to type in */
+.shell[data-view="page"]:has(.page-view > .notice) .toast-stack {
+  top: calc(var(--bar-h, calc(var(--nav-h) + env(safe-area-inset-top, 0px))) + var(--notices-h, 0px) + 18px);
+  bottom: auto;
 }
 /* The box the person opened to type to the agent, over a page or as a workspace's seat, stands at
    the right for as long as they talk, and so does a workspace's call over its closed seat: a
@@ -7158,13 +7163,18 @@ fieldset.media-bar {
   .att-chip--compact {
     height: 40px;
   }
-  .att-x {
+  .att-x,
+  .att-edit {
     position: relative;
   }
-  .att-x::before {
+  .att-x::before,
+  .att-edit::before {
     content: "";
     position: absolute;
     inset: -8px;
+  }
+  .att-edit::before {
+    inset: -8px 0;
   }
 }
 .att-bar {
