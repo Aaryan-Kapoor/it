@@ -35,7 +35,7 @@ import { flushSync } from 'react-dom'
 import { actedIn, attendance, frameSays } from './attended'
 import { askTwice } from './backend'
 import { ago, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow } from './lib'
-import { didNotLoad, NotShown, Opening, openAsked, READY_MS, SLOW_MS, useTriedAgain } from './mount'
+import { didNotLoad, faultOf, NotShown, Opening, openAsked, READY_MS, SLOW_MS, useTriedAgain } from './mount'
 import { say } from './notifications'
 import { thisSession } from './outbox'
 import { ON_ITS_WAY_MS } from './workspace-words'
@@ -224,6 +224,8 @@ export function CallFrame({
   /** Whether it has taken so long to come that it is said to be opening, and so long that where it comes from is said. */
   const [late, setLate] = useState(false)
   const [slow, setSlow] = useState(false)
+  /** What its script failed with first, where it did: said once, while the call is in view. */
+  const [fault, setFault] = useState<string | null>(null)
   /** Counted up to have the small page shown afresh, when its showing ran out or failed. */
   const [again, setAgain] = useState(0)
   const lapsedAt = useRef(0)
@@ -420,7 +422,7 @@ export function CallFrame({
       const told = (message: SiteToPage) => mine.postMessage(message)
       tell = told
       mine.onmessage = (m) => {
-        const asked = m.data as (Asked & { height?: unknown; key?: unknown }) | null
+        const asked = m.data as (Asked & { height?: unknown; key?: unknown; message?: unknown }) | null
         if (asked?.type === 'it:height') {
           const tall = frameHeight(asked.height)
           if (tall === null || tall === tallNow || !follows) return
@@ -453,6 +455,10 @@ export function CallFrame({
           const wait = Math.min(lapsedAt.current + AFRESH_EVERY_MS - Date.now(), AFRESH_EVERY_MS)
           if (wait < 0) afresh()
           else later ??= setTimeout(afresh, wait)
+          return
+        }
+        if (asked?.type === 'it:fault') {
+          setFault((was) => was ?? faultOf(asked.message))
           return
         }
         if (asked?.type === 'it:store') {
@@ -495,6 +501,11 @@ export function CallFrame({
   useEffect(() => {
     if (!quiet && (navigator as { userActivation?: { isActive: boolean } }).userActivation?.isActive) cameInView.current = Date.now()
   }, [quiet])
+
+  // As the bar says it of a page whose script failed. Its agent does not hear of it from here
+  useEffect(() => {
+    if (fault !== null && !quiet) say(`This call has an error in its small page, so it may not send your answer. Tell your agent: ${fault}`, 'error')
+  }, [fault, quiet])
 
   const given = room ?? Math.min(height ?? CALL_FRAME.minHeight, Math.max(CALL_FRAME.minHeight, limit))
   const style: CSSProperties = { height: given }

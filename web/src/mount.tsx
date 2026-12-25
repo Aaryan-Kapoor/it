@@ -208,6 +208,17 @@ export function openAsked(
     if (live() && siteTouchedAt() === noted && activation?.isActive && inFrame()) open()
   }, unsure)
 }
+/**
+ * What a document says its script failed with, as the person and its agent are told: only ever shown
+ * as text, and no more of it than fits a line. Null for what is no failing of its script: what a
+ * browser says of a script from elsewhere that it will not describe, and of a layout it could not
+ * finish in one pass.
+ */
+export function faultOf(message: unknown): string | null {
+  if (typeof message !== 'string') return null
+  const text = message.replace(/\s+/g, ' ').slice(0, 200)
+  return /^Script error\.?$/.test(text) || /ResizeObserver loop/.test(text) ? null : text
+}
 /** What a page is told when it asked for fullscreen other than on the person's own click or key in it. */
 const NOT_FROM_THE_PAGE =
   'It goes fullscreen for a page only on a click or a key in the page itself, and not just after a click on It or just after fullscreen was left. Ask again on the next click in the page.'
@@ -678,6 +689,15 @@ export function Mount({
       if (microphone && microphoneBy.owner !== owner) microphone.end('taken_over')
     }
     /**
+     * Says to the person that what was live to the page is closed, where the page went on to another
+     * document or another version of itself under it: they did nothing that ends it, and may take
+     * what they are saying to be recorded still.
+     */
+    const sayClosed = () => {
+      const kinds: MediaKind[] = [...(microphone || (camera && cameraSound) ? (['mic'] as const) : []), ...(camera ? (['camera'] as const) : [])]
+      if (kinds.length) say(`This page changed, so It closed ${kindsSaid(kinds)}. What it was recording may not be kept`)
+    }
+    /**
      * Leaves the frame in It's own place while the microphone or the camera is asked about, is live
      * or is open for a photo: a frame that fills the screen would hide It's bar, which asks, says
      * what is live, and has the buttons that stop it and take the photo.
@@ -688,15 +708,6 @@ export function Mount({
     }
     document.addEventListener('fullscreenchange', inSight)
     /**
-    /**
-     * Says to the person that what was live to the page is closed, where the page went on to another
-     * document or another version of itself under it: they did nothing that ends it, and may take
-     * what they are saying to be recorded still.
-     */
-    const sayClosed = () => {
-      const kinds: MediaKind[] = [...(microphone || (camera && cameraSound) ? (['mic'] as const) : []), ...(camera ? (['camera'] as const) : [])]
-      if (kinds.length) say(`This page changed, so It closed ${kindsSaid(kinds)}. What it was recording may not be kept`)
-    }
      * Settles whether the page may use these here, asking the person where they have not said:
      * once, in It's bar, for what this call wants that the page is not allowed yet on this
      * screen, as the conversation that has it now. Nothing but the page's own call asks, and only
@@ -1094,12 +1105,8 @@ export function Mount({
       }
       if (message.type === 'it:fault') {
         // A document that is being replaced by a newer version is sent state made for that version, which its script may fail on: that is no fault of the page's
-        if (typeof message.message !== 'string' || saidStale.current) return
-        // Only ever shown as text, and no more of it than fits a line
-        const text = message.message.replace(/\s+/g, ' ').slice(0, 200)
-        // What a browser says of a script from elsewhere that it will not describe, and of a
-        // layout it could not finish in one pass, is not the page's script failing
-        if (/^Script error\.?$/.test(text) || /ResizeObserver loop/.test(text)) return
+        const text = faultOf(message.message)
+        if (text === null || saidStale.current) return
         told.current?.(text, false)
         // And its agent is told, once for each version of the page however many times and
         // places it is opened in: the person can only carry the words over by hand, and an
@@ -1320,6 +1327,7 @@ export function Mount({
      */
     const documentGone = () => {
       const was = port.current
+      sayClosed()
       // What it opened with the microphone and the camera ends first, while the channel is still
       // open to say why to whatever holds it, and closes now, and not at a picture or a piece of
       // sound that a page which stopped taking them would never be sent.
@@ -1327,7 +1335,6 @@ export function Mount({
       camera = null
       microphone?.end('replaced')
       microphone = null
-      sayClosed()
       starting?.stop()
       // What it asked for and was not answered yet is answered now, while the channel can still carry
       // it. No other refusal of the microphone or the camera says when to ask again: this one says
@@ -1543,6 +1550,8 @@ export function Mount({
         question.cancel()
       }
       if (photo && loads > photoLoads) photo.cancel()
+      // Not where the load may be the document's own, which then opens what it had again by itself
+      if (port.current && (onItsLoad || asking?.afterHello)) sayClosed()
       if (camera && loads > cameraBy.loads) camera.end('replaced')
       if (microphone && loads > microphoneBy.loads) microphone.end('replaced')
       if (starting && loads > starting.loads) starting.stop()
@@ -1550,8 +1559,6 @@ export function Mount({
         doneAsking()
         embeds?.release()
         documentGone()
-      // Not where the load may be the document's own, which then opens what it had again by itself
-      if (port.current && (onItsLoad || asking?.afterHello)) sayClosed()
         // A document of It's that the site took to have loaded when it had not, and which loads only
         // now, asks for a channel again when it hears this; any other document lets it go by
         frame.current?.contentWindow?.postMessage({ type: 'it:gone' }, '*')
@@ -1601,6 +1608,7 @@ export function Mount({
       ownerMoved.current = null
       question?.cancel()
       photo?.cancel()
+      if (handed.current?.current) sayClosed()
       camera?.end('not_shown')
       camera = null
       microphone?.end('not_shown')
@@ -1608,7 +1616,6 @@ export function Mount({
       shown?.removeEventListener('load', frameLoaded)
       doneAsking()
       unhost?.()
-      if (handed.current?.current) sayClosed()
       embeds?.dispose()
       if (!isBehind.current) seatNow.current?.clear()
       port.current?.close()

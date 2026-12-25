@@ -160,6 +160,22 @@ describe('the frame of a call', () => {
     expect(box().dataset.shown).toBe('true')
   })
 
+  test('says once that its small page has an error in it, as the bar says it of a page, and only while the call is in view', async () => {
+    const said = vi.spyOn(await import('./notifications'), 'say').mockImplementation(() => {})
+    await framed({ quiet: true })
+    const { port } = await greeted()
+    await send(port, { type: 'it:fault', message: 'Script error.' })
+    await send(port, { type: 'it:fault', message: 'total is not\n defined' })
+    expect(said).not.toHaveBeenCalled()
+    const { CallFrame } = await import('./call')
+    await act(async () => root.render(createElement(CallFrame, { call: CALL, title: CALL.sentence } as never)))
+    await send(port, { type: 'it:fault', message: 'another one' })
+    expect(said.mock.calls).toEqual([
+      ['This call has an error in its small page, so it may not send your answer. Tell your agent: total is not defined', 'error'],
+    ])
+    vi.restoreAllMocks()
+  })
+
   test('opens a link its small page asks for as a page’s is opened, from its own window, once it has its channel and while it is in view, and only so many in a minute', async () => {
     const opened: unknown[][] = []
     vi.spyOn(window, 'open').mockImplementation((...given: unknown[]) => {
