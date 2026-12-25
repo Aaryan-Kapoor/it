@@ -1,7 +1,8 @@
 // What the person typed and chose in a page, as it stands there, for the site to keep in its tab:
-// where the page is deleted under them, they are offered their words to copy. It is never put into
-// a page that is opened afresh. A new version of an open page is given what the one before it was
-// carrying by other means (live.ts), and goes on telling from there.
+// where the page is deleted under them, or is shown afresh and has no field for them, they are
+// offered their words to copy. It is never put into a page that is opened afresh. A document that
+// takes an open one's place, as a new version does, is given what that one was carrying by other
+// means (live.ts), and goes on telling from there.
 import { type Field, fieldsOf, itemOf, NOT_CARRIED, rowOf, secret, words } from './live'
 
 interface TypedField {

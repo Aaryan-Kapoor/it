@@ -286,27 +286,27 @@ export function openFromCard(convex: ReturnType<typeof useConvex>, artifactId: I
 /**
  * What the person typed and chose in each page that was in front, as its document last said it
  * stands there (`it:carry` unasked), in this tab alone. It is there to be copied where the page is
- * deleted under them (`typedIn`), and is never put into a page. The last few pages only, and none
- * of it once the browser lets go of what it keeps for the person.
+ * deleted under them (`typedIn`), or is shown afresh and what they typed is not in it. It is never
+ * put into a page: the document that takes another's place is given what that one says itself that
+ * it carries, while it is there to be asked. The last few pages only, and none of it once the
+ * browser lets go of what it keeps for the person.
  */
 const kept = new Map<string, string>()
 const KEPT_MOST = 16
 whenLetGo(() => kept.clear())
 const keptKey = (user: string, artifactId: string) => `${user} ${artifactId}`
-/** The words the person last typed in a page's fields in this tab, one field to a paragraph, for them to take away where the page itself is gone. */
-export function typedIn(user: string, artifactId: string): string {
-  const was = kept.get(keptKey(user, artifactId))
-  if (!was) return ''
+/** The words typed in a page's fields, of what its document said it carries: those of each field by themselves. */
+function typedWords(carry: string | null | undefined): string[] {
+  if (!carry) return []
   try {
-    const fields = (JSON.parse(was) as { typed?: { fields?: unknown } }).typed?.fields
-    return (Array.isArray(fields) ? fields : [])
-      .map((f) => (f?.text === true && typeof f.now === 'string' ? f.now.trim() : ''))
-      .filter(Boolean)
-      .join('\n\n')
+    const fields = (JSON.parse(carry) as { typed?: { fields?: unknown } } | null)?.typed?.fields
+    return (Array.isArray(fields) ? fields : []).map((f) => (f?.text === true && typeof f.now === 'string' ? f.now.trim() : '')).filter(Boolean)
   } catch {
-    return ''
+    return []
   }
 }
+/** The words the person last typed in a page's fields in this tab, one field to a paragraph, for them to take away where the page itself is gone. */
+export const typedIn = (user: string, artifactId: string): string => typedWords(kept.get(keptKey(user, artifactId))).join('\n\n')
 
 /** Takes those words from what is kept of the page, where it goes from the screen with them in it, so that they are offered to be copied once and no more. */
 export function takeTyped(user: string, artifactId: string): string {
@@ -314,6 +314,30 @@ export function takeTyped(user: string, artifactId: string): string {
   kept.delete(keptKey(user, artifactId))
   return typed
 }
+/** Said where a page was shown afresh with nobody asking for it, and what the person had typed in it is not in it. */
+const LOADED_AGAIN = 'This page was loaded again.'
+/** And where that was for a new version of it. */
+const newVersionBy = (agent: string | null | undefined): string => `${agent ?? 'Another agent'} published a new version of this page.`
+/** Offers those words to be copied, where the page they were typed in goes from the screen and another document of it comes with empty fields. */
+function offerTyped(user: string, artifactId: string, why: string): void {
+  const typed = takeTyped(user, artifactId)
+  if (typed) sayWithWords(why, typed)
+}
+
+/** What outlives a showing of a page that is shown again on this screen, so that the page cannot reset it by asking to be. */
+interface Lasting {
+  /** When it was last shown again. */
+  shownAgain: number
+  /**
+   * The person said no to the page's asking for the microphone or the camera: it is not asked
+   * again until it is opened again, however often it asks or has its frame shown afresh. A page
+   * another conversation takes over is asked about for that one.
+   */
+  refused: boolean
+  /** The version of the page whose agent has been told that its script failed: it is told once for a version. */
+  faulted: number | null
+}
+const nothingYet = (): Lasting => ({ shownAgain: 0, refused: false, faulted: null })
 
 export type Opening = (id: Id<'artifacts'>) => { request: ReturnType<typeof askForPage>; timing: ReturnType<typeof pageTiming> } | undefined
 
@@ -333,6 +357,9 @@ export function Mount({
   carryFrom,
   onSettled,
   onStale,
+  onLapsed,
+  lapsed = false,
+  lasts,
   onFailed,
   handedOver,
   keyboard,
@@ -358,6 +385,12 @@ export function Mount({
   onSettled?: () => void
   /** Told that the document could not become the newest version where it stands, so that it is shown in a showing of its own. */
   onStale?: () => void
+  /** Told that the showing is over while its document is still there and in use, so that the page is shown in another that takes its place. */
+  onLapsed?: () => void
+  /** Whether that is what this showing is made ready behind another for, and not for a new version. */
+  lapsed?: boolean
+  /** What this showing keeps in common with the one it takes the place of. */
+  lasts?: Lasting
   /** Told that a showing made ready behind another could not be shown: it is then put in front as it is, so that what it says of why is seen. */
   onFailed?: () => void
   /** Set by whoever takes this showing away for another that takes its place: the page is then still shown, and nothing is said of it having gone. */
@@ -390,14 +423,7 @@ export function Mount({
   const [slow, setSlow] = useState(false)
   /** The one channel to whatever document the frame is showing now. */
   const port = useRef<MessagePort | null>(null)
-  /** These outlive a remount, so a page cannot reset them by asking to be shown again. */
-  const lastRemount = useRef(0)
-  /**
-   * The person said no to the page's asking for the microphone or the camera, in this showing:
-   * it is not asked again until it is opened again, however often it asks or has its frame shown
-   * afresh. A page another conversation takes over is asked about for that one.
-   */
-  const refused = useRef(false)
+  const lasting = useRef(lasts ?? nothingYet())
   /** Whoever is told of the page's faults now: kept apart from the channel, which is set up once for a showing. */
   const told = useRef(onFault)
   told.current = onFault
@@ -423,6 +449,10 @@ export function Mount({
   whenSettled.current = onSettled
   const stale = useRef(onStale)
   stale.current = onStale
+  const whenLapsed = useRef(onLapsed)
+  whenLapsed.current = onLapsed
+  const forLapse = useRef(lapsed)
+  forLapse.current = lapsed
   const wanted = useRef(version ?? null)
   wanted.current = version ?? null
   /** Whether the document is being asked to become a newer version, and whether it has been said that it could not. */
@@ -456,8 +486,6 @@ export function Mount({
     // The document in it puts the keyboard where it was, as its window is given it
     frame.current?.focus()
   }, [behind, keyboard])
-  /** The version of the page whose agent this showing has told that its script failed: it is told once for a version. */
-  const faulted = useRef<number | null>(null)
   /** The workspace's seat, where the page is shown in one: kept apart from the channel, as `told` is. */
   const seatNow = useRef(seat)
   seatNow.current = seat
@@ -690,7 +718,7 @@ export function Mount({
     // has to be allowed for itself.
     ownerMoved.current = (owner) => {
       // A no from the person was about the conversation before: the one that has the page now is asked for itself
-      refused.current = false
+      lasting.current.refused = false
       if (question && questionBy !== owner) question.cancel()
       if (photo && photoBy !== owner) photo.cancel()
       if (camera && cameraBy.owner !== owner) camera.end('taken_over')
@@ -742,7 +770,7 @@ export function Mount({
         usedNow(user, artifactId)
         return { owner, grant: already, doc, loads: most }
       }
-      if (refused.current) throw new Error(`The person did not allow this page to use ${kindsSaid(kinds)} on this screen.`)
+      if (lasting.current.refused) throw new Error(`The person did not allow this page to use ${kindsSaid(kinds)} on this screen.`)
       // Asked only of someone who has the page in front of them: a window behind another, shown or not, is not asked from
       if (!document.hasFocus())
         throw new Error('It asks the person only while the page is in front, in the window they are using. Ask again from something they do on the page.')
@@ -760,7 +788,7 @@ export function Mount({
       // Taken over while the person was asked: what they answered was about the conversation before
       if ((maker.current?.owner ?? '') !== owner) throw new Error(OWNER_MOVED)
       if (!yes) {
-        refused.current = true
+        lasting.current.refused = true
         throw new Error(`The person did not allow this page to use ${kindsSaid(kinds)} on this screen.`)
       }
       if (doc !== docs) throw new Error(SAID.replaced)
@@ -1057,16 +1085,27 @@ export function Mount({
         noted(id, how === undefined ? { is: 'unsure' } : 'actionId' in how ? { is: 'accepted', actionId: how.actionId } : { is: 'refused', error: how.refused })
       }
     }
-    /** Shows the page again, but not in a loop: one shown again so soon after the last time is shown again when that while has passed. */
+    /** Whether the document that is shown again is gone from the frame already, and cannot be asked what it carries. */
+    let isGone = false
+    /**
+     * Shows the page again, but not in a loop: one shown again so soon after the last time is shown
+     * again when that while has passed. Where its document is still there, it stays in front and in
+     * use until the one that takes its place is ready, and hands it what the person typed (Mounts).
+     * Where it is not, what they typed is theirs to copy.
+     */
     const showAgain = () => {
       const remount = () => {
-        lastRemount.current = Date.now()
+        lasting.current.shownAgain = Date.now()
+        if (!isGone && !isBehind.current && whenLapsed.current) return whenLapsed.current()
+        if (!isBehind.current) offerTyped(user, artifactId, LOADED_AGAIN)
         again()
       }
-      const wait = Math.min(lastRemount.current + REMOUNT_EVERY_MS - Date.now(), REMOUNT_EVERY_MS)
+      const wait = Math.min(lasting.current.shownAgain + REMOUNT_EVERY_MS - Date.now(), REMOUNT_EVERY_MS)
       if (wait < 0) remount()
       else later ??= setTimeout(remount, wait)
     }
+    /** What the document on the channel last said, unasked, that the person has typed in it, or null where it has said nothing of it. */
+    let stands: string | null = null
     const fromPage = async (from: MessagePort, message: PageToSite) => {
       // Only the channel of the document the frame shows now is heard: one whose document is gone was closed, and nothing on it is taken
       if (!message || typeof message !== 'object' || from !== port.current) return
@@ -1079,6 +1118,7 @@ export function Mount({
           const k = keptKey(user, artifactId)
           kept.delete(k)
           if (carry !== null) kept.set(k, carry)
+          stands = carry
           for (const old of kept.keys()) if (kept.size > KEPT_MOST) kept.delete(old)
           if ('still' in message || isBehind.current) return
           if (document.activeElement === frame.current) stillTyping()
@@ -1121,8 +1161,8 @@ export function Mount({
         // And its agent is told, once for each version of the page however many times and
         // places it is opened in: the person can only carry the words over by hand, and an
         // agent that is waiting for an answer waits for one that cannot come
-        if (faulted.current === versionShown.current) return
-        faulted.current = versionShown.current
+        if (lasting.current.faulted === versionShown.current) return
+        lasting.current.faulted = versionShown.current
         try {
           const was = attended()
           await submit(
@@ -1490,6 +1530,7 @@ export function Mount({
         // Its load may have reached the site before its hello did
         onItsLoad = unclaimed
         unclaimed = false
+        stands = null
         channel.port1.onmessage = (m) => void fromPage(channel.port1, m.data as PageToSite)
         // Sent to whatever document the page has put in its frame. The channel is for this one
         // showing, and gives a document there nothing the page did not already have.
@@ -1538,15 +1579,26 @@ export function Mount({
             // place, and is the person's to copy. Read before this document says that its own fields are empty
             const nothing = (carried: string | null) => carried === null || carried === 'null'
             const typed = nothing(carry) ? typedIn(user, artifactId) : ''
-            await askPage.current?.({ type: 'it:arrive', carry: carry === null ? null : JSON.parse(carry) }, SETTLE_MS)
+            const said = forLapse.current ? LOADED_AGAIN : newVersionBy(maker.current?.agent)
+            /** Offers what this document has no field for, as where the page was changed meanwhile, once it has said what it could put back. */
+            const offerRest = (given: string | null) => {
+              if (!live || stands === null) return
+              const here = typedWords(stands)
+              const rest = typedWords(given).filter((words) => !here.includes(words))
+              if (rest.length) sayWithWords(said, rest.join('\n\n'))
+            }
+            const arrive = (given: string | null, ms: number) =>
+              askPage.current?.({ type: 'it:arrive', carry: given === null ? null : JSON.parse(given) }, ms) ?? Promise.resolve(null)
+            await arrive(carry, SETTLE_MS)
             // The document in front was in use all the while this one made itself ready. What it
             // carries is asked for once more, at the very last, and this one is put in front in
             // the same breath: its document puts that back as it is seen, and nothing waits on it
             const since = live ? await take() : null
-            if (live && since !== null && since !== carry) void askPage.current?.({ type: 'it:arrive', carry: JSON.parse(since) }, SETTLE_AGAIN_MS)
+            if (live && since !== null && since !== carry) void arrive(since, SETTLE_AGAIN_MS).then((put) => put && offerRest(since))
+            else offerRest(carry)
             const words = live && nothing(carry) && nothing(since) ? takeTyped(user, artifactId) || typed : ''
             if (live) whenSettled.current?.()
-            if (words) sayWithWords(`${maker.current?.agent ?? 'Another agent'} published a new version of this page.`, words)
+            if (words) sayWithWords(said, words)
           })()
       }
     }
@@ -1596,6 +1648,7 @@ export function Mount({
       if (!ready || Math.abs(refusedAt - loadedAt) >= REFUSED_LOAD_MS) return
       refusedAt = Number.NEGATIVE_INFINITY
       loadedAt = Number.NEGATIVE_INFINITY
+      isGone = true
       showAgain()
     }
     const frameRefused = (e: Event) => {
@@ -1783,8 +1836,29 @@ export function Mount({
   )
 }
 
-/** How long a showing made ready behind another has to be ready, before it is put in front as it is. */
+/** How long a new version made ready behind another has to be ready, before it is put in front as it is. */
 const BEHIND_MS = 12_000
+
+type ShowingsProps = Omit<
+  Parameters<typeof Mount>[0],
+  'behind' | 'leaving' | 'carryFrom' | 'onSettled' | 'onStale' | 'onLapsed' | 'lapsed' | 'lasts' | 'onFailed' | 'handedOver' | 'keyboard'
+>
+/**
+ * A page on this screen, under the sign-out number this display has now, where that is known. A
+ * lock to another page ends what this display showed, as a sign-out does, and raises that number:
+ * the page it is locked to is then shown afresh. Nothing of a page shown before is handed on past
+ * that, and what was typed in it is offered to be copied.
+ */
+export function Mounts({ epoch, ...props }: ShowingsProps & { epoch?: number }) {
+  const { user, artifactId } = props
+  const was = useRef(epoch)
+  useEffect(() => {
+    const before = was.current
+    was.current = epoch
+    if (before !== undefined && epoch !== undefined && before !== epoch) offerTyped(user, artifactId, LOADED_AGAIN)
+  }, [epoch, user, artifactId])
+  return <Showings key={epoch ?? 0} {...props} />
+}
 
 /**
  * A page's showings on this screen. There is one, in front. When the page is published again
@@ -1797,12 +1871,16 @@ const BEHIND_MS = 12_000
  * A second showing that cannot be shown, or is not ready in time, is put in front as it is. The
  * person then sees what a page that will not load has always shown them, with why, and its agent
  * hears of it: an old version is never left on the screen in place of one that failed.
+ *
+ * The same is done where a showing is over with nobody having asked for it: It was updated or
+ * started again, or the tab slept for longer than a showing lasts. The page is shown afresh behind
+ * the first, which hands it what the person typed. The first is the same page then and still in
+ * use, and stays for as long as the second takes to come, tried again and again where it fails.
  */
-export function Mounts(
-  props: Omit<Parameters<typeof Mount>[0], 'behind' | 'leaving' | 'carryFrom' | 'onSettled' | 'onStale' | 'onFailed' | 'handedOver' | 'keyboard'>,
-) {
-  /** The showings, front first, each by a number of its own: a showing changes version without becoming another. */
-  const [layers, setLayers] = useState([0])
+function Showings(props: ShowingsProps) {
+  /** The showings, front first, each by a number of its own: a showing changes version without becoming another. And whether the second is there because the first is over, and not for a new version. */
+  const [{ layers, lapsed }, setShowings] = useState({ layers: [0], lapsed: false })
+  const lasts = useRef(nothingYet())
   const made = useRef(1)
   const root = useRef<HTMLDivElement>(null)
   /** How the showing in front is asked what its document is carrying. */
@@ -1819,14 +1897,23 @@ export function Mounts(
     handedOver.current = true
     const held = document.activeElement
     keyboard.current = held instanceof HTMLIFrameElement && root.current?.contains(held) === true
-    setLayers((now) => now.slice(-1))
+    setShowings((now) => ({ layers: now.layers.slice(-1), lapsed: false }))
   }, [])
+  const agent = useRef(props.madeBy?.agent)
+  agent.current = props.madeBy?.agent
+  const { user, artifactId } = props
+  /** Puts a new version in front that was not ready to be given what was typed in the one before it. */
+  const giveUp = useCallback(() => {
+    if (!isWaiting.current) return
+    promote()
+    offerTyped(user, artifactId, newVersionBy(agent.current))
+  }, [promote, user, artifactId])
   useEffect(() => {
     handedOver.current = false
-    if (!waiting) return
-    const timer = setTimeout(promote, BEHIND_MS)
+    if (!waiting || lapsed) return
+    const timer = setTimeout(giveUp, BEHIND_MS)
     return () => clearTimeout(timer)
-  }, [waiting, promote])
+  }, [waiting, lapsed, giveUp])
   // A page's own script can take the keyboard as it loads, and browsers let one in a frame behind
   // another do so, from under the person. It is given back to what had it, wherever that is
   useEffect(() => {
@@ -1844,9 +1931,12 @@ export function Mounts(
     look()
     return () => cancelAnimationFrame(next)
   }, [waiting])
-  const onStale = useCallback(() => {
-    setLayers((now) => (now.length === 1 ? [now[0] as number, made.current++] : now))
+  const another = useCallback((lapsed: boolean) => {
+    // A new version that comes while a showing that is over waits for another is what that one is then for
+    setShowings((now) => (now.layers.length === 1 ? { layers: [now.layers[0] as number, made.current++], lapsed } : lapsed ? now : { ...now, lapsed }))
   }, [])
+  const onStale = useCallback(() => another(false), [another])
+  const onLapsed = useCallback(() => another(true), [another])
   return (
     <div className="mounts" ref={root}>
       {layers.map((layer, i) => (
@@ -1855,12 +1945,14 @@ export function Mounts(
           {...props}
           behind={i > 0}
           keyboard={keyboard}
+          lasts={lasts.current}
           {...(i === 0
-            ? { leaving, handedOver, onStale }
+            ? { leaving, handedOver, onStale, onLapsed }
             : {
                 carryFrom: (to: string) => leaving.current?.(to) ?? Promise.resolve(null),
                 onSettled: promote,
-                onFailed: promote,
+                lapsed,
+                ...(lapsed ? {} : { onFailed: giveUp }),
               })}
         />
       ))}

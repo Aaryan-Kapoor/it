@@ -3281,6 +3281,10 @@ describe('a newer version of the page', () => {
     expect([next.p.w.document.querySelectorAll('input:checked').length, field.value]).toEqual([0, 'and a cake'])
     const told = () => next.port.sent.filter((m) => m.type === 'it:carry').at(-1).carry.typed.fields
     expect(told()).toMatchObject([{ name: '#a', was: '', now: 'and a cake' }])
+    // Said before it is said to be as it is to be seen: the site offers the person what of theirs is not among it by then
+    const order = next.port.sent.map((m) => m.type)
+    expect(order.indexOf('it:carry')).toBeGreaterThan(-1)
+    expect(order.indexOf('it:carry')).toBeLessThan(order.indexOf('it:settled'))
     field.value = ''
     await next.p.advance(150)
     expect(told()).toEqual([])

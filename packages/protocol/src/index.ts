@@ -2206,7 +2206,7 @@ export type PageToSite =
   | { type: 'it:store'; requestId: string; changes: [string, string][] }
   /** One value, as a site whose channel says no version takes it. */
   | { type: 'it:store'; requestId: string; key: string; value: unknown }
-  /** The page's showing is over. The site shows the page again. */
+  /** The page's showing is over. The site shows the page again, in a document that is given what this one carries (`it:leaving`). */
   | { type: 'it:lapsed' }
   /**
    * The answer to the site's `it:who`, posted to the window that framed the page and not over the channel: the value it was asked with, and this document's own name.
@@ -2319,7 +2319,9 @@ export type PageToSite =
   | { type: 'it:carry'; requestId: string; carry: unknown }
   /**
    * The same, unasked, as the person types or chooses something there, and as that no longer
-   * stands, for the site to keep in its tab for them to copy where the page is deleted.
+   * stands, for the site to keep in its tab for them to copy where the page is deleted. A document
+   * that is given what another carried says it too, before it says that it has settled, and the
+   * site offers them what of theirs it has no field for.
    * `still` says that the person has not just typed. A site from before it was said lets it go by,
    * as an answer to nothing it asked.
    */
