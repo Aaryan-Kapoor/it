@@ -8,7 +8,20 @@ import { LIMITS, TAKES } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type CSSProperties, type ReactNode, type RefObject, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
-import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, giveBack, type Picked, tooLongSaid, useAttach, useDraft, useDropped } from './attach'
+import {
+  AttachButton,
+  changeDraft,
+  DropHint,
+  FileChips,
+  FilesSent,
+  giveBack,
+  NotSent,
+  type Picked,
+  tooLongSaid,
+  useAttach,
+  useDraft,
+  useDropped,
+} from './attach'
 import { askTillAnswered } from './backend'
 import { type Call, CallCard, ForWhat, SeenCall } from './call'
 import { FIND_PAGE } from './finder'
@@ -1097,33 +1110,19 @@ export function TypeBox({
     >
       {takesFiles && <DropHint shown={dropping} text={`Drop to send with what you type to ${app}`} />}
       {failed && !compact && (
-        <div className="ws-box-failed" role="alert">
-          <span>Not sent: “{failed.text.trim() || `${failed.files.length} ${failed.files.length === 1 ? 'file' : 'files'}`}”</span>
-          <button
-            type="button"
-            className="ws-box-again"
-            disabled={going > 0}
-            onClick={() => {
-              changeDraft(draftKey, (d) => ({ ...d, failed: null }))
-              toWords()
-              void sendThese(failed.text, failed.files)
-            }}
-          >
-            Send again
-          </button>
-          <button
-            type="button"
-            className="ws-box-again"
-            aria-label="Let it go"
-            title="Let it go"
-            onClick={() => {
-              changeDraft(draftKey, (d) => ({ ...d, failed: null }))
-              toWords()
-            }}
-          >
-            {I.x(11)}
-          </button>
-        </div>
+        <NotSent
+          unsent={failed}
+          busy={going > 0}
+          onAgain={() => {
+            changeDraft(draftKey, (d) => ({ ...d, failed: null }))
+            toWords()
+            void sendThese(failed.text, failed.files)
+          }}
+          onLetGo={() => {
+            changeDraft(draftKey, (d) => ({ ...d, failed: null }))
+            toWords()
+          }}
+        />
       )}
       {!compact && ((takesFiles && (att.files.length > 0 || refused)) || tooLong) && (
         <div className="ws-box-files">

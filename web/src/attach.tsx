@@ -512,6 +512,21 @@ export function FileChips({
   )
 }
 
+/** What could not be sent from a box that has something else in it by now, beside that box: sent again from here, or let go of. */
+export function NotSent({ unsent, busy = false, onAgain, onLetGo }: { unsent: Unsent; busy?: boolean; onAgain: () => void; onLetGo: () => void }) {
+  return (
+    <div className="ws-box-failed" role="alert">
+      <span>Not sent: “{unsent.text.trim() || `${unsent.files.length} ${unsent.files.length === 1 ? 'file' : 'files'}`}”</span>
+      <button type="button" className="ws-box-again" disabled={busy} onClick={onAgain}>
+        Send again
+      </button>
+      <button type="button" className="ws-box-again" aria-label="Let it go" title="Let it go" onClick={onLetGo}>
+        <Glyph name="x" size={11} />
+      </button>
+    </div>
+  )
+}
+
 /** The files that went with a message in the conversation: each as a small tile of its own picture, where this tab still has it, or its ending. */
 export function FilesSent({ files, className = '' }: { files: FileSaid[] | null | undefined; className?: string }) {
   if (!files?.length) return null

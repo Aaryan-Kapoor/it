@@ -2704,6 +2704,21 @@ input.card-title::selection {
   box-shadow: 0 0 0 2px var(--bg);
 }
 
+/* What was typed in its box and not sent, as the closed seat on a phone shows it */
+.talk-draft {
+  position: absolute;
+  bottom: 1px;
+  right: 1px;
+  display: grid;
+  place-items: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--overlay);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--fg-muted);
+}
+
 /* The agent's line: who said it and when, over the words, and the way to put it away */
 .page-talk-said {
   position: relative;

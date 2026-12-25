@@ -58,7 +58,7 @@ vi.mock('./mount', () => ({
 
 let root: Root
 let host: HTMLElement
-const opener = () => [...host.querySelectorAll('button')].find((b) => b.getAttribute('aria-label') === 'Type to Claude Code')!
+const opener = () => [...host.querySelectorAll('button')].find((b) => b.getAttribute('aria-label')?.startsWith('Type to Claude Code'))!
 const box = () => host.querySelector<HTMLTextAreaElement>('.page-talk-form textarea')
 const send = () => host.querySelector<HTMLButtonElement>('.page-talk-send')!
 const line = () => host.querySelector('.page-talk-said .page-talk-text')?.textContent ?? null
@@ -409,6 +409,22 @@ describe('the box a person types to a page’s agent in', () => {
     const { forgetAll } = await import('./lib')
     await act(async () => forgetAll('user-1'))
     expect(mine()).toEqual([])
+  })
+
+  test('is said by the bubble to be there while it is closed, to the eye and to a screen reader, and not once it was sent', async () => {
+    const bubble = () => host.querySelector('.talk-btn')!
+    const said = () => [bubble().getAttribute('aria-label'), bubble().querySelector('.talk-draft') !== null]
+    await shown()
+    expect(said()).toEqual(['Type to Claude Code', false])
+    await act(async () => opener().click())
+    await type('Make it b')
+    expect(said()).toEqual(['Type to Claude Code', false])
+    await escapeOn(box()!)
+    expect(said()).toEqual(['Type to Claude Code, a draft is kept', true])
+    await act(async () => (bubble() as HTMLButtonElement).click())
+    await type('')
+    await escapeOn(box()!)
+    expect(said()).toEqual(['Type to Claude Code', false])
   })
 
   test('what went by itself after the tab was loaded again, or from another tab, says under it where it has got to, and goes on saying that it was sent', async () => {

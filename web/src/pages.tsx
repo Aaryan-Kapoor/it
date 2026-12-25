@@ -4,7 +4,7 @@ import { ALIVE, CODEX_INTERRUPTED, LIMITS, type MessageFate, NOUN, QUOTA, T3_CHE
 import { type ConvexReactClient, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AppMark } from './appmark'
-import { draftOf, dropDrafts, type SentFrom, tooLongSaid, useDraft } from './attach'
+import { draftOf, dropDrafts, NotSent, type SentFrom, together, tooLongSaid, useDraft } from './attach'
 import { askNow, askTillAnswered } from './backend'
 import { IconBack, IconFullscreen, IconLeaveFullscreen, IconLink, IconLock, IconPin, IconSay, IconSend, IconSettings, IconStop, IconX, Mark } from './brand'
 import { type Call, CallCard, SeenCall, useSeen } from './call'
@@ -47,7 +47,7 @@ import { useSession } from './session'
 import { StillPicture } from './stills'
 import { Starters, useTour, Welcome } from './welcome'
 import { NOTHING_TO_STOP, pinnedSaid, useConnected } from './workspace-data'
-import { type MenuProps, MoreButton, useNewest } from './workspace-seat'
+import { I, type MenuProps, MoreButton, useNewest } from './workspace-seat'
 import { allowedFor, type Delivery, deliveryOf, deliverySaid, heldDelivery, type Said, SENDING_SAID_MS } from './workspace-words'
 
 export interface Card {
@@ -664,6 +664,9 @@ export function PageView({
   const [talking, setTalking] = useState(false)
   // A line of the agent's tucked into the bubble, waiting to be read: said in the bubble's name and drawn as a dot on it
   const [talkWaiting, setTalkWaiting] = useState(false)
+  // Whether the box to its agent holds something that was not sent, which the bubble says as the pill and the closed seat do
+  const [typedTo] = useDraft(talkDraft(user, page?.id ?? ''))
+  const talkKept = typedTo.text.trim() !== '' || typedTo.failed !== null
   const talkButton = useRef<HTMLButtonElement>(null)
   // Who hears that the person has just typed in the page: the agent's line, which then goes back into the bubble
   const typers = useRef(new Set<() => void>())
@@ -867,13 +870,15 @@ export function PageView({
               type="button"
               className="nav-action talk-btn"
               data-waiting={talkWaiting || undefined}
+              data-draft={talkKept && !talking ? '' : undefined}
               aria-expanded={talking}
               aria-controls={talking ? 'page-talk' : undefined}
               title={mayTalk ? `${talkSaid} (/)` : talkSaid}
-              aria-label={`${talkSaid}${talkWaiting ? ', a new line waits' : ''}`}
+              aria-label={`${talkSaid}${talkWaiting ? ', a new line waits' : ''}${talkKept && !talking ? ', a draft is kept' : ''}`}
               onClick={() => setTalking(!talking)}
             >
               <IconSay />
+              {talkKept && !talking && <small className="talk-draft">{I.pencil(8)}</small>}
             </button>
           )}
           {!inMore && display && takesLock && page.version !== null && <Lock display={display} page={{ id: page.id }} here={lockedHere} />}
@@ -1431,7 +1436,7 @@ function Talk({
   const waits = above.filter((m) => m.delivery.is !== 'sending').at(-1)
   const last = sent.at(-1)
   const answered = (m: Said) => said !== null && said.at > m.at
-  const send = async () => {
+  const send = () => {
     // The keys go back to the words from the button they were pressed on, also where nothing is sent, as by the second click of two
     box.current?.focus({ preventScroll: true })
     const typed = text.trim()
@@ -1439,7 +1444,11 @@ function Talk({
     const held = boxHolds.current
     boxHolds.current = null
     if (refused) dismissMessage(user, artifactId, refused.id)
-    const id = held?.again && held.text === typed ? held.id : fresh()
+    // Refused words that found something else typed here are kept beside the box, and are not gone with the next that is sent
+    if (refused && held?.id !== refused.id) change((d) => ({ ...d, failed: together(d.failed, { text: refused.text, files: [] }) }))
+    void go(typed, held?.again && held.text === typed ? held.id : fresh())
+  }
+  const go = async (typed: string, id: string) => {
     setError('')
     // The box is emptied as the message goes: it is kept in this browser until It has it, and
     // said above the box meanwhile, so that what is typed next is a message of its own and not
@@ -1447,7 +1456,7 @@ function Talk({
     // after this one, as everything done on a page does (outbox.ts)
     change((d) => ({
       ...d,
-      text: '',
+      text: d.text.trim() === typed ? '' : d.text,
       sent: [...(d.sent ?? []).filter((m) => m.id !== id && m.id !== refused?.id), { id, text: typed, at: serverNow() }].slice(-SENT_MOST),
     }))
     try {
@@ -1457,10 +1466,10 @@ function Talk({
       const still = pendingMessages(user, artifactId).find((m) => m.id === id)
       // Kept, and sent again by itself: said above the box, and not put back to be sent a second time
       if (still && !still.refused) return
-      // Not sent: the words are put back to be mended, where nothing has been typed since
+      // Not sent: the words are put back to be mended, or are kept beside the box, where something has been typed since. One that It refused is still said above the box
       change((was) => {
         const d = { ...was, sent: was.sent?.filter((m) => m.id !== id) }
-        if (d.text) return d
+        if (d.text) return still ? d : { ...d, failed: together(d.failed, { text: typed, files: [] }) }
         boxHolds.current = { id, edits: edits.current, text: typed, again: !still }
         return { ...d, text: typed }
       })
@@ -1585,9 +1594,24 @@ function Talk({
             className="page-talk-form"
             onSubmit={(e) => {
               e.preventDefault()
-              void send()
+              send()
             }}
           >
+            {draft.failed && (
+              <NotSent
+                unsent={draft.failed}
+                onAgain={() => {
+                  const words = draft.failed!.text
+                  change((d) => ({ ...d, failed: null }))
+                  box.current?.focus({ preventScroll: true })
+                  void go(words, fresh())
+                }}
+                onLetGo={() => {
+                  change((d) => ({ ...d, failed: null }))
+                  box.current?.focus({ preventScroll: true })
+                }}
+              />
+            )}
             <textarea
               ref={box}
               className="page-talk-box"
@@ -1607,7 +1631,7 @@ function Talk({
                 // Enter sends, and Shift and Enter starts a new line
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
-                  void send()
+                  send()
                   return
                 }
                 // Escape closes the box, and does not leave the page as it does anywhere else on the bar
