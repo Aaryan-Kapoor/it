@@ -79,7 +79,8 @@ jobs:
       - run: npm run generate
       - name: Install the browser that presses the page's button
         # Fetching a browser fails on a runner now and then, before anything of It has run: it is tried three times
-        run: for n in 1 2 3; do npx playwright install --with-deps chromium && exit 0; sleep 20; done; exit 1
+        # The browser without a window, which is all this run starts and which a runner has everything for
+        run: for n in 1 2 3; do npx playwright install chromium --only-shell && exit 0; sleep 20; done; exit 1
       # As a person installs it, with Hermes's own installer, into a home of the job's own. Hermes
       # publishes no package of these versions anywhere else: its PyPI package ends at 0.19.0.
       - name: Install Hermes Agent with its own installer
