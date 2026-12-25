@@ -198,6 +198,19 @@ describe('the site’s stylesheets', () => {
     expect(rules('workspace.css', '.ws-panel').filter((r) => r.includes('--bar-h'))).toEqual([])
   })
 
+  test('in a low window the composer has all of its height, small and large, where the site’s bar scrolls away, and Start stays at its foot', () => {
+    const low = '@media (max-width: 1100px) and (max-height: 500px) {'
+    const block = (file: string) => {
+      const text = sheets.find((s) => s.file === file)!.text
+      const at = text.indexOf(low)
+      expect(at, file).toBeGreaterThan(-1)
+      return text.slice(at, text.indexOf('\n}\n', at))
+    }
+    expect(block('pill.css')).toMatch(/\.cp \{\s*max-height: calc\(100dvh - 16px - var\(--kb, 0px\)\)/)
+    expect(block('pill.css')).toMatch(/\.cp-row \{\s*position: sticky;[^}]*bottom: 0;/)
+    expect(block('grid.css')).toMatch(/\.pl-dock\[data-shape="room"\] \{\s*top: 8px;/)
+  })
+
   test('the composer under a sheet that is typed in can take the keyboard back as the sheet closes: it is clear, and not hidden', () => {
     const rule = /:root\[data-sheet="typing"\] \.pl-dock[^{]*\{([^}]*)\}/.exec(sheets.find((s) => s.file === 'pill.css')!.text)![1]!
     expect(rule).toContain('opacity: 0')

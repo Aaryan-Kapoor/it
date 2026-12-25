@@ -1538,6 +1538,25 @@
   }
 }
 
+/* A low window, as a phone's on its side is over its keyboard, or one zoomed in far. The site's bar
+   scrolls away there (styles.css), so nothing is kept clear over the composer, and Start and the
+   choices beside it stay in view at its foot while the files, the words and the row under them scroll */
+@media (max-width: 1100px) and (max-height: 500px) {
+  .pl-dock:not([data-shape="rest"]) {
+    bottom: calc(8px + max(env(safe-area-inset-bottom, 0px), var(--kb, 0px)));
+  }
+  .cp {
+    max-height: calc(100dvh - 16px - var(--kb, 0px));
+    scroll-padding-bottom: 60px;
+  }
+  .cp-row {
+    position: sticky;
+    z-index: 1;
+    bottom: 0;
+    background: var(--surface-2);
+  }
+}
+
 /* ---------- the pill's first word, over it at rest, to someone who has not used it yet ---------- */
 
 .pl-hint {
