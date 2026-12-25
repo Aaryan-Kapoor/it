@@ -24,6 +24,7 @@ import { Glyph, type GlyphName } from './glyphs'
 import { composing } from './keys'
 import { Pop, type PopRow, PopRows, usePhone } from './pop'
 import { effortLabel, looksLikePath, type ScreenRow, wholePathLike } from './start-data'
+import { theirs } from './theirs'
 
 /** A menu of the composer, by what it chooses. */
 export type MenuName = 'model' | 'asks' | 'machine' | 'folder' | 'show' | 'plus'
@@ -88,10 +89,16 @@ export function NoAppSaid({ machine }: { machine: Choices['machine'] }) {
 /** The line picture of a way of asking: shut where it asks first, a pen where it edits on its own, and open where it never asks. */
 export const askGlyph = (a: Asking): GlyphName => (a.never ? 'unlock' : a.name === 'Asks first' ? 'lock' : 'pen')
 
-/** The machine's control: its name, `T3` where the app runs as a thread there, and its state where no start can be made on it. */
-export function machineSaid(c: Choices, now: number): string {
-  if (!c.machine) return 'no machine'
-  return [c.machine.name, c.t3 ? 'T3' : null, machineState(c.machine, now)].filter(Boolean).join(' · ')
+/** The machine's control: its name, `T3` where the app runs as a thread there, and its state where no start can be made on it. A long name is cut before the rest is, and is whole in its title. */
+export function MachineSaid({ c, now }: { c: Choices; now: number }) {
+  if (!c.machine) return <span className="cp-cut">no machine</span>
+  const rest = [c.t3 ? 'T3' : null, machineState(c.machine, now)].filter(Boolean).map((said) => ` · ${said}`)
+  return (
+    <span className="cp-cut one-line" title={[theirs(c.machine.name), ...rest].join('')}>
+      <bdi>{c.machine.name}</bdi>
+      {rest}
+    </span>
+  )
 }
 
 // ---------- the model ----------
@@ -163,7 +170,7 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
             <>
               {!phone && <AppBox harness={r.harness} />}
               <span>{r.name}</span>
-              {(r.elsewhere || r.state) && <small>{r.elsewhere?.name ?? r.state}</small>}
+              {(r.elsewhere || r.state) && <small dir="auto">{r.elsewhere?.name ?? r.state}</small>}
             </>,
             { off: Boolean(r.state), name: r.name },
           ),
@@ -196,7 +203,9 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
               <button type="button" className="pop-row" data-row="" role="menuitemradio" aria-checked={chosen(x)} onClick={() => choose(x)}>
                 <span className="pop-tick">{chosen(x) && <Glyph name="check" size={16} />}</span>
                 {marked && <AppBox harness={x.harness} />}
-                <span className="pop-name">{x.name}</span>
+                <span className="pop-name" title={x.name}>
+                  {x.name}
+                </span>
               </button>
               <button
                 type="button"
@@ -318,7 +327,7 @@ export function FolderMenu({ c, anchor, below, onClose }: MenuProps) {
   // A long path is cut from its left, so that the folder's own name stays
   const rows: PopRow[] = [...(own ? [own] : []), ...shown].map((p) => ({
     key: p,
-    label: <bdi>{p}</bdi>,
+    label: p,
     mono: true,
     chosen: c.folder === p,
     run: () => choose(p),

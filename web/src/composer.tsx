@@ -16,7 +16,7 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, 
 import { isPasted, type Picked, Thumb, tooLongSaid, type useAttach } from './attach'
 import type { Choices } from './composer-choices'
 import { folderShort, screenChoices, startBlocked, startsInstead } from './composer-data'
-import { AsksMenu, askGlyph, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, NoAppSaid, PlusMenu, ShowMenu } from './composer-menus'
+import { AsksMenu, askGlyph, FolderMenu, MachineMenu, MachineSaid, type MenuName, ModelMenu, ModelSaid, NoAppSaid, PlusMenu, ShowMenu } from './composer-menus'
 import { Glyph } from './glyphs'
 import { composing } from './keys'
 import { displayKey, type Id, navigate, refusal, useBackendTakes, whenLetGo } from './lib'
@@ -492,7 +492,7 @@ export function Composer({
       {phone && notice && <div className="cp-note-row">{notice}</div>}
       <div className="cp-where">
         {!phone && <Glyph name="server" size={14} className="cp-wg" />}
-        {control('machine', 'cp-w', 'Machine', <span className="cp-cut">{machineSaid(c, now)}</span>, { lit: c.lit === 'machine' })}
+        {control('machine', 'cp-w', 'Machine', <MachineSaid c={c} now={now} />, { lit: c.lit === 'machine' })}
         {control(
           'folder',
           'cp-w cp-w--path',
@@ -507,7 +507,15 @@ export function Composer({
           <span className="cp-show">
             {!phone && <Glyph name="display" size={14} className="cp-wg" />}
             <span className="cp-label">Show on</span>
-            {control('show', 'cp-w', 'Show on', <span className="cp-cut">{shown?.name ?? 'this screen'}</span>, { other: showId !== null })}
+            {control(
+              'show',
+              'cp-w',
+              'Show on',
+              <span className="cp-cut" dir="auto" title={shown?.name}>
+                {shown?.name ?? 'this screen'}
+              </span>,
+              { other: showId !== null },
+            )}
           </span>
         )}
       </div>

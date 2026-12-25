@@ -652,7 +652,7 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
   const body = useRef<HTMLDivElement>(null)
   // It starts at the bottom, where the newest is, and stays there as more comes while the person is there
   useNewest(body, p.conversation)
-  const mode = modeLabel(w.harness, w.mode)
+  const where = [w.machine.name ?? '', folderSaid(w.folder), modeLabel(w.harness, w.mode) ?? ''].filter(Boolean).map(theirs).join(' · ')
   return (
     <section ref={p.box} className="ws-seat ws-seat--open" aria-label={`${p.app}, in ${theirs(w.title)}`} {...shielded(p.settling)}>
       <Shield on={p.settling} />
@@ -665,7 +665,10 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
           <div className="ws-p-title">
             <b>{appChoiceName(w.harness, w.via)}</b>
             <small>
-              <span className="ws-where">{[w.machine.name, folderSaid(w.folder), mode].filter(Boolean).join(' · ')}</span>
+              {/* Cut short where the seat has no room for all of it, and whole here */}
+              <span className="ws-where" title={where}>
+                {where}
+              </span>
             </small>
           </div>
           <button type="button" className="ws-b" title="Close (esc)" aria-label="Close" onClick={() => p.onOpen(false)}>
@@ -720,7 +723,8 @@ function StateStrip(p: SeatProps & { app: string }) {
     return (
       <div className="ws-p-state">
         <span className="ws-sdot" data-s={line.kind === 'stopping' ? p.tone : 'working'} />
-        <span className="ws-p-state-t" role="status">
+        {/* Whole in its title, as in the closed seat */}
+        <span className="ws-p-state-t" role="status" title={line.text}>
           <Line text={line.text} />
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}
@@ -1135,15 +1139,7 @@ export function TypeBox({
           className={`ws-box-count${failed || tooLong ? ' is-failed' : ''}`}
           title={tooLong ? tooLongSaid(text.length) : failed ? 'Something was not sent. Open the conversation to send it again.' : (refused ?? undefined)}
         >
-          {tooLong
-            ? 'Too long'
-            : failed
-              ? 'Not sent'
-              : refused
-                ? att.files.length
-                  ? 'Not all added'
-                  : 'Not added'
-                : `${att.files.length} ${att.files.length === 1 ? 'file' : 'files'}`}
+          {tooLong ? 'Too long' : failed ? 'Not sent' : refused ? (att.files.length ? 'Not all added' : 'Not added') : filesSaid(att.files.length)}
         </span>
       )}
       {children}

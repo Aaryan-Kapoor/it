@@ -12,7 +12,7 @@ import { type Act, handsOn, useAct, useChosen } from './asked'
 import { askNow, askTillAnswered } from './backend'
 import { useChoices } from './composer-choices'
 import { keepStay, stayKept } from './composer-data'
-import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, NoAppSaid } from './composer-menus'
+import { AsksMenu, FolderMenu, MachineMenu, MachineSaid, type MenuName, ModelMenu, ModelSaid, NoAppSaid } from './composer-menus'
 import { breakable, Copyable, Dialog, useAsk, useTaking, Why } from './dialog'
 import { Glyph } from './glyphs'
 import { byCardName, keepLiveFirst, liveFirstNow } from './grid-data'
@@ -712,7 +712,7 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
           </span>
         )}
         <span className="cp-grow" />
-        {control('machine', 'cp-w', 'Machine', <span className="cp-cut">{machineSaid(c, now)}</span>, { lit: c.lit === 'machine' })}
+        {control('machine', 'cp-w', 'Machine', <MachineSaid c={c} now={now} />, { lit: c.lit === 'machine' })}
         {control(
           'folder',
           'cp-w cp-w--path',
