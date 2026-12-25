@@ -931,7 +931,7 @@ describe('a stop asked while It cannot be reached', () => {
     await seat({ open: true, working: true, line: { kind: 'working', text: 'Migrating' }, stopAsked: true, w: { ...W, call: null, waitsOn: null } })
     const stop = host.querySelector('.ws-p-state .ws-stopb') as HTMLButtonElement
     expect(stop.textContent?.trim()).toBe('Stop')
-    expect(stop.disabled).toBe(true)
+    expect([stop.ariaDisabled, stop.disabled]).toEqual(['true', false])
     // It has it, and says the run is being stopped
     await seat({ open: true, working: true, line: { kind: 'working', text: 'Migrating' }, w: { ...W, call: null, waitsOn: null, stopping: true } })
     expect((host.querySelector('.ws-p-state .ws-stopb') as HTMLButtonElement).textContent?.trim()).toBe('Stopping…')
@@ -939,9 +939,9 @@ describe('a stop asked while It cannot be reached', () => {
     const quiet = { open: true, working: true, tone: 'idle', line: { kind: 'unreachable', text: 'studio is not answering' } }
     await seat({ ...quiet, stopAsked: true, w: { ...W, call: null, waitsOn: null } })
     const kept = () => host.querySelector('.ws-p-state .ws-stopb') as HTMLButtonElement
-    expect([kept().textContent?.trim(), kept().disabled]).toEqual(['Stop', true])
+    expect([kept().textContent?.trim(), kept().ariaDisabled]).toEqual(['Stop', 'true'])
     await seat({ ...quiet, stopAsked: false, w: { ...W, call: null, waitsOn: null, stopping: true } })
-    expect([kept().textContent?.trim(), kept().disabled]).toEqual(['Stopping…', true])
+    expect([kept().textContent?.trim(), kept().ariaDisabled]).toEqual(['Stopping…', 'true'])
   })
 
   test('once It has it, is said as Stopping in each look, with a quiet dot and nothing that moves', async () => {
@@ -954,7 +954,7 @@ describe('a stop asked while It cannot be reached', () => {
     }
     await seat({ ...stopping, open: false })
     expect(host.querySelector('.ws-cap-line')!.textContent).toBe('Stopping')
-    expect([host.querySelector('.ws-prog'), (host.querySelector('.ws-stopx') as HTMLButtonElement).disabled]).toEqual([null, true])
+    expect([host.querySelector('.ws-prog'), (host.querySelector('.ws-stopx') as HTMLButtonElement).ariaDisabled]).toEqual([null, 'true'])
     await seat({ ...stopping, open: true })
     expect(host.querySelector('.ws-p-state .ws-p-state-t')!.textContent).toBe('Stopping')
     expect(host.querySelector('.ws-p-state .ws-sdot')!.getAttribute('data-s')).toBe('idle')

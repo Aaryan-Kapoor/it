@@ -937,7 +937,7 @@ function Forming(p: FormingProps) {
                 type="button"
                 className="ws-stopb ws-dock-stop"
                 onClick={p.onStop}
-                disabled={p.stopAsked || w.stopping}
+                aria-disabled={p.stopAsked || w.stopping || undefined}
                 title={stopTitle(status === 'unreachable')}
               >
                 {I.stop()} <span>{w.stopping ? 'Stopping…' : 'Stop'}</span>
@@ -1077,7 +1077,13 @@ function FailCard(p: FormingProps) {
       {p.remedies.length > 0 && (
         <div className="ws-fail-a">
           {p.remedies.map((x, i) => (
-            <button type="button" key={x.r} data-primary={i === 0 || undefined} disabled={p.remedying} onClick={() => p.onRemedy(x.r)}>
+            <button
+              type="button"
+              key={x.r}
+              data-primary={i === 0 || undefined}
+              aria-disabled={p.remedying || undefined}
+              onClick={() => p.remedying || p.onRemedy(x.r)}
+            >
               {x.label}
             </button>
           ))}

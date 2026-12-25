@@ -196,7 +196,10 @@ test('closing and reopening the tray restores the pending choice without allowin
   expect(host.querySelector('.notif-panel')).toBeNull()
   await act(async () => bell().click())
   expect(host.querySelector('.notif-item [role="status"]')?.textContent).toContain('“Fine” is not confirmed yet')
-  expect(button('Roll back').disabled).toBe(true)
+  // Said to be off, and keeping the keyboard, which it is pressed again with where It refuses it
+  button('Roll back').focus()
+  await act(async () => button('Roll back').click())
+  expect([button('Roll back').ariaDisabled, document.activeElement === button('Roll back')]).toEqual(['true', true])
   expect(asked.filter((name) => name === 'notifications:answer')).toHaveLength(1)
   await act(async () => answer!.accept())
   expect(hasPending()).toBe(false)
@@ -615,9 +618,6 @@ describe('a notice over the screen', () => {
     }
   })
 
-  test('what is pressed is said to wait at once where there is no connection, and within a few seconds over one that says it is there and carries nothing', async () => {
-    const { connectionBy, orWaits, UNANSWERED, WAITS } = await import('./notifications')
-    const own = () => [...host.querySelectorAll('.toast--own .toast-text')].map((t) => t.textContent)
   test('what is asked for now or not at all is said to be on its way once it has not been answered for a few seconds, and never to be done later', async () => {
     const { ASKED_NOW, connectionBy, orWaits } = await import('./notifications')
     const own = () => [...host.querySelectorAll('.toast--own .toast-text')].map((t) => t.textContent)
@@ -637,6 +637,9 @@ describe('a notice over the screen', () => {
     }
   })
 
+  test('what is pressed is said to wait at once where there is no connection, and within a few seconds over one that says it is there and carries nothing', async () => {
+    const { connectionBy, orWaits, UNANSWERED, WAITS } = await import('./notifications')
+    const own = () => [...host.querySelectorAll('.toast--own .toast-text')].map((t) => t.textContent)
     const never = () => void orWaits(new Promise(() => {}))
     await toasts()
     try {

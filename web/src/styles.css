@@ -497,7 +497,7 @@ body.is-grabbing-scrollbar {
 }
 button:disabled,
 /* One whose step is on its way, which keeps the keyboard */
-:is(.modal-panel, .offer, .notice) button[aria-disabled="true"] {
+:is(.modal-panel, .list-view, .offer, .notice, .page-nav-said) button[aria-disabled="true"] {
   opacity: 0.45;
   cursor: default;
 }
@@ -3814,7 +3814,7 @@ iframe.page-frame.is-loaded {
 .toast-btn:hover:not(:disabled) {
   background: var(--control-hover);
 }
-.toast-btn:disabled {
+.toast-btn:is(:disabled, [aria-disabled="true"]) {
   cursor: default;
   opacity: 0.4;
 }
@@ -3829,7 +3829,7 @@ iframe.page-frame.is-loaded {
   background: color-mix(in oklab, var(--fg) 86%, var(--bg));
 }
 .toast-btn--chosen,
-.toast-btn--chosen:disabled {
+.toast-btn--chosen:is(:disabled, [aria-disabled="true"]) {
   opacity: 1;
   border-color: var(--fg);
   box-shadow: inset 0 0 0 1px var(--fg);

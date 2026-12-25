@@ -166,9 +166,12 @@ function Body({ n, onDone, kind }: { n: Note; onDone?: () => void; kind: 'toast'
               // Once answered, only the answer given stands out
               className={`toast-btn${i === 0 && n.answer === null ? ' toast-btn--first' : ''}${n.answer === b.action ? ' toast-btn--chosen' : ''}`}
               aria-pressed={n.answer === b.action}
-              disabled={n.answer !== null || sending !== null}
+              disabled={n.answer !== null}
+              // Not disabled while it is on its way, which would take the keyboard from it: refused, it is pressed again
+              aria-disabled={sending !== null || undefined}
               onClick={(e) => {
                 e.stopPropagation()
+                if (sending !== null) return
                 setError('')
                 setSending(b.action)
                 answerNotification(convex, n.id, b.action).then(

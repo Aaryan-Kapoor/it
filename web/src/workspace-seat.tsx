@@ -222,6 +222,7 @@ export interface SeatProps {
   /** What its box says while it is empty. */
   placeholder: string
   words: SeatWords
+  /** Neither this nor `onRetry` does anything while one is on its way. Their buttons are said to be off meanwhile and not made so, which would take the keyboard from them: refused, they are pressed again. */
   onStop: () => void
   /** Whether a stop asked here is on its way to It, which has not answered, or is still being carried out: it is not asked again meanwhile. */
   stopAsked: boolean
@@ -354,14 +355,14 @@ function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonE
             className="ws-b ws-stopx"
             title={stopTitle(kind === 'unreachable')}
             aria-label={`Stop ${p.app}`}
-            disabled={p.stopAsked}
+            aria-disabled={p.stopAsked || undefined}
             onClick={p.onStop}
           >
             {I.stop(10)}
           </button>
         )}
         {kind === 'failed' && p.allowed.retry && p.onRetry && (
-          <button type="button" className="ws-retry" disabled={p.retrying} onClick={p.onRetry}>
+          <button type="button" className="ws-retry" aria-disabled={p.retrying || undefined} onClick={p.onRetry}>
             Try again
           </button>
         )}
@@ -605,7 +606,7 @@ function SeatPlaced(p: SeatProps & { app: string; opener: RefObject<HTMLButtonEl
               className="ws-b ws-b--sm ws-stopx"
               title={stopTitle(p.line.kind === 'unreachable')}
               aria-label={`Stop ${p.app}`}
-              disabled={p.stopAsked}
+              aria-disabled={p.stopAsked || undefined}
               onClick={p.onStop}
             >
               {I.stop(9)}
@@ -664,7 +665,7 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
                 {line.text}
                 {line.after && ` · ${line.after}`}
               </span>
-              <button type="button" className="ws-p-fail-try" disabled={p.retrying} onClick={p.onRetry}>
+              <button type="button" className="ws-p-fail-try" aria-disabled={p.retrying || undefined} onClick={p.onRetry}>
                 Try again
               </button>
             </div>
@@ -706,7 +707,7 @@ function StateStrip(p: SeatProps & { app: string }) {
         </span>
         {p.clock && <span className="ws-clock">{p.clock}</span>}
         {p.allowed.stop && (
-          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title={stopTitle(false)}>
+          <button type="button" className="ws-stopb" aria-disabled={p.stopAsked || undefined} onClick={p.onStop} title={stopTitle(false)}>
             {I.stop()} {p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}
@@ -725,7 +726,7 @@ function StateStrip(p: SeatProps & { app: string }) {
         <span className="ws-ago">{ago(since, p.now)}</span>
         {/* Its agent may work on while it waits: the run is stopped from here, as while it works */}
         {p.working && p.allowed.stop && (
-          <button type="button" className="ws-stopb" disabled={p.stopAsked} onClick={p.onStop} title={stopTitle(false)}>
+          <button type="button" className="ws-stopb" aria-disabled={p.stopAsked || undefined} onClick={p.onStop} title={stopTitle(false)}>
             {I.stop()} {p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}
@@ -756,7 +757,7 @@ function StateStrip(p: SeatProps & { app: string }) {
           {line.text} · <small>{line.after}</small>
         </span>
         {p.working && p.allowed.stop && (
-          <button type="button" className="ws-stopb" disabled={p.stopAsked || p.w.stopping} onClick={p.onStop} title={stopTitle(true)}>
+          <button type="button" className="ws-stopb" aria-disabled={p.stopAsked || p.w.stopping || undefined} onClick={p.onStop} title={stopTitle(true)}>
             {I.stop()} {p.w.stopping ? 'Stopping…' : 'Stop'}
           </button>
         )}

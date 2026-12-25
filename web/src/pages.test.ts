@@ -154,6 +154,8 @@ const buttons = (words: string) => [...host.querySelectorAll('button')].filter((
 const envelope = (id: string): Sent => ({ v: 1, clientActionId: id, name: 'approve', payload: '{"n":1}', contentVersion: 1 })
 const tick = () => act(async () => new Promise<void>((r) => setTimeout(r, 0)))
 /** Longer than a stop is on its way before the bar says so. */
+/** The Stop that is there while one is on its way: said to be off, and not made so, which would take the keyboard from it. */
+const heldStops = () => stops().filter((b) => b.ariaDisabled === 'true' && !b.disabled).length
 const aWhile = () => act(async () => new Promise<void>((r) => setTimeout(r, 800)))
 async function shown(owner = true, given: { name?: string; face?: boolean; display?: unknown } = {}) {
   const { PageView } = await import('./pages')
@@ -466,7 +468,10 @@ describe('what the page’s bar says of the last thing the person did', () => {
       await act(async () => buttons('Try again')[0]!.click())
       await answer(true)
       expect(retriesAsked.map((r) => r.input)).toEqual([{ artifactId: 'page-1', expectedSession: 'session-1' }])
-      expect(buttons('Try again')).toHaveLength(0)
+      // Said to be off meanwhile, and not made so, which would take the keyboard from it: pressed, it asks for nothing
+      expect(buttons('Try again').map((b) => [b.ariaDisabled, b.disabled])).toEqual([['true', false]])
+      await act(async () => buttons('Try again')[0]!.click())
+      expect(question()).toBeNull()
       // For the moment an answer usually takes, nothing more is said
       expect(allSaid()).toHaveLength(1)
       await aWhile()
@@ -1253,13 +1258,14 @@ describe('what the page’s bar says of the last thing the person did', () => {
     // Nothing is kept anywhere yet: the machine is not said to be told, and the stop is not asked a second time.
     // For the moment an answer usually takes, nothing more is said either, so that no sentence comes and goes with it
     expect(allSaid()).toEqual(['the laptop is not answering. Whether Claude Code is still at work there is not known'])
-    expect(stops().length).toBe(0)
+    expect(heldStops()).toBe(1)
+    await act(async () => stops()[0]!.click())
     await aWhile()
     expect(allSaid()).toEqual([
       'the laptop is not answering. Whether Claude Code is still at work there is not known',
       'Sending the stop. Keep this tab open until it is sent',
     ])
-    expect(stops().length).toBe(0)
+    expect(heldStops()).toBe(1)
     expect(stopsAsked.length).toBe(1)
     await act(async () => stopsAsked[0]!.answer({ stopping: true }))
     expect(allSaid()).toEqual(['Asked to stop. the laptop is not answering, and is told when it is back'])
@@ -1283,12 +1289,13 @@ describe('what the page’s bar says of the last thing the person did', () => {
   test('a stop that It answers by saying nothing was running, or refuses, is offered again, and the agent is not said to be stopping', async () => {
     Object.assign(PAGE, { run: { stopping: false }, machineSeenAt: NOW })
     await shown()
+    stops()[0]!.focus()
     await act(async () => stops()[0]!.click())
     // On its way: the agent is at work still, for all that is known
-    expect(host.querySelector('.working')?.textContent).toBe('Working')
+    expect(host.querySelector('.working-words')?.textContent).toBe('Working')
     await aWhile()
     expect(allSaid()).toEqual(['Sending the stop. Keep this tab open until it is sent'])
-    expect(stops().length).toBe(0)
+    expect(heldStops()).toBe(1)
     // The run had ended by the time It had the stop, which the page has yet to hear
     const { Toasts } = await import('./notifications')
     const toasts = document.body.appendChild(document.createElement('div'))
@@ -1304,11 +1311,12 @@ describe('what the page’s bar says of the last thing the person did', () => {
     toasts.remove()
     // And one It refuses is no more kept than that
     await act(async () => stops()[0]!.click())
-    expect(stops().length).toBe(0)
+    expect(heldStops()).toBe(1)
     await act(async () => stopsAsked[1]!.refuse(new Error('It could not take it')))
     expect(host.querySelector('.working')?.textContent).not.toContain('Stopping')
     expect(allSaid()).toEqual([])
-    expect(stops().length).toBe(1)
+    // With the keyboard on it still, to be pressed again
+    expect([stops().length, heldStops(), document.activeElement === stops()[0]]).toEqual([1, 0, true])
     Object.assign(PAGE, { run: null })
   })
 

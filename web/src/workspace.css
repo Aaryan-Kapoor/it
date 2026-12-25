@@ -581,8 +581,14 @@
 .ws-stopb:hover {
   color: var(--danger);
 }
-.ws-stopb:disabled {
+/* Asked for and not answered yet: said to be off, and not made so, which would take the keyboard from it */
+.ws-stopb[aria-disabled="true"] {
   opacity: 0.6;
+  cursor: default;
+}
+:is(.ws-stopx, .ws-retry, .ws-p-fail-try, .ws-fail-a button)[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
 }
 .ws-dock-stop {
   margin-bottom: 1px;
