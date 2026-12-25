@@ -24,7 +24,8 @@ const card = (id: string, title: string, pinned = false) => ({
 const asked: { name: string; args: unknown }[] = []
 vi.mock('convex/react', () => ({
   useAction: () => async () => null,
-  useConvex: () => ({}),
+  // It is there, over a connection that does not change
+  useConvex: () => ({ connectionState: () => ({ isWebSocketConnected: true }), subscribeToConnectionState: () => () => {} }),
   useMutation: (fn: unknown) => async (args: unknown) => void asked.push({ name: getFunctionName(fn as never), args }),
   useQuery: () => undefined,
 }))
