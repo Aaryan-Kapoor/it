@@ -113,7 +113,7 @@ for (const target of TARGETS) {
     ],
     { cwd: top, stdio: ['ignore', 'ignore', 'inherit'] },
   )
-  const map = path.join(out, 'main.js.map')
+  const map = path.join(out, `${name}.map`)
   let named
   try {
     named = JSON.parse(readFileSync(map, 'utf8')).sources
