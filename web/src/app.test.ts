@@ -1704,6 +1704,24 @@ describe('the owner, where It has workspaces', () => {
       expect(host.querySelector('.ws-seat a, .ws-seat .notif-btn, .ws-seat [aria-label="More"]')).toBeNull()
     })
 
+    test('stays at the Escape that answers It’s question in the bar, which is Not now, as a page does', async () => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = NOTES
+      watched['workspaces:get'] = opened({ face: { slug: 'notes', title: 'Release notes', version: 1 } })
+      await start('/')
+      await go('/w/wotheraaaaaaaaaaaaa')
+      await settle()
+      const { askPerson } = await import('./media')
+      const asked = askPerson({ page: NOTES.id, title: 'Release notes', agent: null, machine: null, kinds: ['camera'] })
+      const pressEscape = () => act(async () => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+      await pressEscape()
+      expect(await asked.answer).toBe(false)
+      expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
+      await pressEscape()
+      expect(location.pathname).toBe('/')
+    })
+
     test('is left with one Escape, as a page is, and with two where its seat is open', async () => {
       cookie = CODES.ownercode00000000001!
       watched['artifacts:list'] = LIST

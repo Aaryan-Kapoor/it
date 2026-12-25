@@ -17,7 +17,7 @@ import { barEdge, noticesEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
 import { ago, api, displayKey, heardBy, type Id, navigate, refusal, serverNow, Titled, useBackendTakes, useTitle } from './lib'
 import type { Listening } from './listening'
-import { ownerOf } from './media'
+import { escapeInBar, ownerOf } from './media'
 import { useMenu } from './menu'
 import { Mounts } from './mount'
 import { Bell, copyAndSay, orWaits, putAwayToasts, say } from './notifications'
@@ -357,7 +357,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
           if (!e.isComposing) t?.blur()
           return
         }
-        if (!putAwayToasts()) navigate('/')
+        if (!escapeInBar() && !putAwayToasts()) navigate('/')
         return
       }
       if (e.key === '.' && (e.metaKey || e.ctrlKey)) {

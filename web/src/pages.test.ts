@@ -1927,6 +1927,27 @@ describe('Escape on a page', () => {
     await pressed()
     expect(location.pathname).toBe('/')
   })
+
+  test('is Not now where It asks for the microphone or the camera in the bar, and stays on the page, on a display locked to it too', async () => {
+    history.replaceState(null, '', '/p/plan')
+    await shown(true, { display: { id: 'd1', epoch: 1, lockedTo: { id: 'page-1', slug: 'plan', title: 'Plan' } } })
+    const { askPerson, currentQuestion } = await import('./media')
+    const ask = () => askPerson({ page: 'page-1', title: 'Plan', agent: null, machine: null, kinds: ['mic'] })
+    let asked = ask()
+    await pressed()
+    expect(await asked.answer).toBe(false)
+    expect(currentQuestion()).toBeNull()
+    expect(location.pathname).toBe('/p/plan')
+    await act(async () => root.unmount())
+    host.remove()
+    await shown()
+    asked = ask()
+    await pressed()
+    expect(await asked.answer).toBe(false)
+    expect(location.pathname).toBe('/p/plan')
+    await pressed()
+    expect(location.pathname).toBe('/')
+  })
 })
 
 describe('fullscreen from the bar', () => {

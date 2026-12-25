@@ -17,7 +17,7 @@ import { Card as GridCard } from './grid'
 import { found, type PageCardRow, pageCards, SORTS, type Sort, sorted, stepFrom, type WorkspaceCardRow } from './grid-data'
 import { agentName, ago, api, dayOf, heardBy, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, useBackendTakes, useNow, useTitle } from './lib'
 import type { Listening } from './listening'
-import { ownerOf } from './media'
+import { escapeInBar, ownerOf } from './media'
 import { useAway } from './menu'
 import { Mounts, type Opening, typedIn } from './mount'
 import { Bell, copyAndSay, orWaits, putAwayToasts, say } from './notifications'
@@ -712,7 +712,8 @@ export function PageView({
   const takesLock = useBackendTakes(TAKES.displayLock)
   // Escape goes back, from wherever on the site's own part of the screen the keyboard is. With
   // something open over the page, the notifications among them, it closes that and no more, and
-  // in fullscreen it leaves fullscreen and no more. A line of its agent's out over the page goes
+  // in fullscreen it leaves fullscreen and no more. At It's question in the bar it is Not now, and
+  // with the camera open for a photo it is Cancel. A line of its agent's out over the page goes
   // back into the bubble (Talk), and notifications shown over it are put away, and no more
   // A slash opens the box to type to the page's agent in, and F goes fullscreen, as over a workspace
   const mayTalk = page != null && page.version !== null && !workspaceOnly
@@ -720,13 +721,8 @@ export function PageView({
     const key = (e: KeyboardEvent) => {
       if (e.defaultPrevented) return
       if (e.key === 'Escape') {
-        if (
-          !lockedHere &&
-          !escapeLeavesFullscreen() &&
-          !document.querySelector('.modal-overlay, .finder-overlay, .notif-panel, .page-talk--open, .page-talk--peek') &&
-          !putAwayToasts()
-        )
-          navigate('/')
+        if (escapeLeavesFullscreen() || document.querySelector('.modal-overlay, .finder-overlay, .notif-panel, .page-talk--open, .page-talk--peek')) return
+        if (!escapeInBar() && !lockedHere && !putAwayToasts()) navigate('/')
         return
       }
       const t = e.target as HTMLElement | null
