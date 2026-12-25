@@ -3958,7 +3958,8 @@ iframe.page-frame.is-loaded {
   top: calc(var(--bar-h, calc(var(--header-h) + env(safe-area-inset-top, 0px))) + 6px);
   right: var(--gutter);
   width: min(400px, calc(100vw - 32px));
-  max-height: min(72vh, 640px);
+  /* It ends over the window's foot, also on a phone held sideways, where the bar has a third of the height */
+  max-height: min(72vh, 640px, calc(100dvh - var(--bar-h, calc(var(--header-h) + env(safe-area-inset-top, 0px))) - 14px - env(safe-area-inset-bottom, 0px)));
   overflow-y: auto;
   background: var(--surface-2);
   border: 1px solid var(--line-strong);

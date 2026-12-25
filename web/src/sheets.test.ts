@@ -182,6 +182,11 @@ describe('the site’s stylesheets', () => {
     expect(list).toMatch(/max-height: min\(46vh, calc\([^;]*var\(--kb, 0px\)\)\)/)
   })
 
+  test('the notifications end over the foot of a phone held sideways, measured from where the bar ends', () => {
+    const tray = /\n\.notif-panel \{([^}]*)\}/.exec(sheets.find((s) => s.file === 'styles.css')!.text)![1]
+    expect(tray).toMatch(/max-height: min\([^;]*100dvh - var\(--bar-h[^;]*safe-area-inset-bottom/)
+  })
+
   test('the handle of a sheet is as tall as a finger', () => {
     expect(/\n\.pop-handle \{([^}]*)\}/.exec(sheets.find((s) => s.file === 'pill.css')!.text)![1]).toContain('height: 40px')
   })
