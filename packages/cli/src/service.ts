@@ -705,16 +705,37 @@ export class LaunchdRefused extends Error {
 }
 
 /**
- * What is said where the person has no login at the Mac's own screen. It is no refusal: nothing
- * could be loaded, and the definition waits for the next login there, which starts It unless the
- * label is switched off.
+ * A load that could not be tried, because the person has no login at the Mac's own screen. It is
+ * no refusal: the definition waits for the next login there, which starts It unless the label is
+ * switched off.
  */
+class LaunchdWaits extends Error {}
+/** What is said where there is no login at the Mac's own screen. A definition no login could load is said to be that, as where launchd refused it. */
 function noLogin(): Error {
+  const wrong = notAList()
+  if (wrong) return wrong
   const now = 'macOS loads a background service only for someone who is logged in at the Mac’s own screen, and you are not.'
-  return new Error(
+  return new LaunchdWaits(
     launchdOff(launchdOwnDomain()) === true
       ? `${now} It is also switched off for your account, so it would not start by itself when you next log in there. Log in there, turn it on in System Settings, under General and then Login Items, and run \`it setup\` again.`
       : `${now} Its definition is kept, so It starts by itself when you next log in there.`,
+  )
+}
+
+/** What is said of a definition that is not a property list. Nothing where it is one, or where that could not be asked. */
+function notAList(): LaunchdRefused | undefined {
+  // `plutil -lint` ends well and says OK of a property list, and otherwise says what is wrong with it after the file's name
+  const lint = run('plutil', ['-lint', plistPath()], ASKED_MS)
+  if (lint.status !== 1 || !lint.out) return undefined
+  const wrong = lint.out
+    .split('\n')[0]!
+    .replace(plistPath(), '')
+    .replace(/^:\s*/, '')
+    .replace(/^\((.*)\)$/, '$1')
+    .trim()
+  return new LaunchdRefused(
+    `launchd would not load its definition, ${plistPath()}, which is not a valid property list${wrong ? ` (${wrong})` : ''}. \`plutil -lint\` on the file says where it is wrong. \`it setup\` writes the file from the settings of the terminal it is run in, its PATH among them, so the fault is in one of those: put it right and run \`it setup\` again.`,
+    'invalid',
   )
 }
 
@@ -736,21 +757,7 @@ function launchdRefusal(loading: Ran): Error {
       'unreadable',
     )
   }
-  // `plutil -lint` ends well and says OK of a property list, and otherwise says what is wrong with it after the file's name
-  const lint = run('plutil', ['-lint', plistPath()], ASKED_MS)
-  if (lint.status === 1 && lint.out) {
-    const wrong = lint.out
-      .split('\n')[0]!
-      .replace(plistPath(), '')
-      .replace(/^:\s*/, '')
-      .replace(/^\((.*)\)$/, '$1')
-      .trim()
-    return new LaunchdRefused(
-      `launchd would not load its definition, ${plistPath()}, which is not a valid property list${wrong ? ` (${wrong})` : ''}. \`plutil -lint\` on the file says where it is wrong. \`it setup\` writes the file from the settings of the terminal it is run in, its PATH among them, so the fault is in one of those: put it right and run \`it setup\` again.`,
-      'invalid',
-    )
-  }
-  return new LaunchdRefused(printed, 'unknown')
+  return notAList() ?? new LaunchdRefused(printed, 'unknown')
 }
 
 /** A failed question is not proof of absence. launchctl returns 113 when the job is gone. */
@@ -1137,11 +1144,12 @@ export function install(): ServiceStatus {
       if (!loading.ok) throw launchdRefusal(loading)
     } catch (err) {
       // A failed replacement gives the earlier definition back to launchd. Where no agent
-      // was loaded, as over SSH, the definition is only kept for the next login. One that
+      // was loaded, the definition is only put back. One that
       // launchd refused is kept too, where there was none before it: with its label switched
       // off, it is what the person turns on again, and `installedHere` asks launchd, so that
-      // the file alone never passes for a registration.
-      if (before !== null) {
+      // the file alone never passes for a registration. With no login at the screen launchd
+      // refused nothing, so the new one is what stays for the next login, whatever was there.
+      if (before !== null && !(err instanceof LaunchdWaits)) {
         try {
           writeDefinition(plistPath(), before)
           if (unloaded && absent) must('launchctl', ['bootstrap', launchdDomain(), plistPath()], 'restoring the earlier agent')

@@ -3007,7 +3007,8 @@ async function settingUp(a: Args, joined: boolean) {
         say(trouble)
         // Something runs It all the same: said as what it is, where that can be told, and not as stopped
         if (await answering(1500)) {
-          const registered = service.installedHereOr(undefined)
+          // With no login at the Mac's own screen launchd runs nothing, though the definition waits there
+          const registered = process.platform === 'darwin' && service.launchdHas().has === 'no login' ? false : service.installedHereOr(undefined)
           say(
             registered === false
               ? `It is running now, from an \`${itForAgent()} serve\` that was started by hand, and stops when that does.`

@@ -372,6 +372,43 @@ describe.skipIf(process.platform === 'win32' || process.getuid?.() === 0)('the b
       expect(startsByItself()).toBe(true)
     }))
 
+  test.each(['another folder’s', 'this folder’s, with another port'])(
+    'with no login at the screen and an earlier definition there, %s, the new one is kept, as what is said of the next login says',
+    (whose) =>
+      onAMac((mac) => {
+        const [here, port] = [process.env.IT_HOME, process.env.IT_PORT]
+        try {
+          if (whose.startsWith('another')) process.env.IT_HOME = path.join(mac.user, 'another')
+          const earlier = launchdPlist(command(), { IT_PORT: '4800' })
+          process.env.IT_HOME = here
+          process.env.IT_PORT = '4900'
+          mkdirSync(path.dirname(mac.definition), { recursive: true })
+          writeFileSync(mac.definition, earlier)
+          mac.set('no-login')
+          expect(refusal()!.message).toBe(NO_LOGIN)
+          expect(stands()).toEqual({ installed: true, registered: true, state: 'not loaded', defined: 'this folder' })
+          expect(kept()).toMatchObject({ IT_PORT: '4900' })
+          expect(mac.asked()).not.toContain('bootstrap')
+        } finally {
+          if (port === undefined) delete process.env.IT_PORT
+          else process.env.IT_PORT = port
+        }
+      }),
+  )
+
+  test('with no login at the screen, a definition that is not a property list is not promised to start: that is said, and the earlier one is put back', () =>
+    onAMac((mac) => {
+      const earlier = launchdPlist(command(), { IT_PORT: '4800' })
+      mkdirSync(path.dirname(mac.definition), { recursive: true })
+      writeFileSync(mac.definition, earlier)
+      mac.set('no-login')
+      mac.set('invalid')
+      const err = refusal()
+      expect(err).toBeInstanceOf(LaunchdRefused)
+      expect(err!.message).toContain('which is not a valid property list')
+      expect(readFileSync(mac.definition, 'utf8')).toBe(earlier)
+    }))
+
   test('with no login at the screen and the label switched off, the kept definition is no registration: launchd will not load it at the next login', () =>
     onAMac((mac) => {
       mac.set('no-login')

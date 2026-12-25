@@ -6142,6 +6142,26 @@ esac
     }
   }, 60_000)
 
+  test('with no login at the screen, an It that answers is said to be an `it serve` started by hand, and never a background service from before', async () => {
+    const m = machine()
+    launchd(m, 'no-login')
+    const b = await backend(m)
+    const answers = http.createServer((_req, res) => res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}'))
+    try {
+      // Something that answers as a connector does, where this folder's connector would
+      const socket = path.join(m.it, 'connector.sock')
+      await new Promise<void>((r) => answers.listen(socket, r))
+      writeFileSync(path.join(m.it, 'connector.json'), JSON.stringify({ socket, token: 'ef'.repeat(24), pid: process.pid, version: 'x', startedAt: 0 }))
+      const ran = await run(m, ['setup', '--yes'], b.env, process.execPath, asMac(m))
+      expect(ran.code).toBe(1)
+      expect(ran.err).not.toContain('from the background service that was registered before')
+      expect(ran.err.split('\n')).toContain('It is running now, from an `it serve` that was started by hand, and stops when that does.')
+    } finally {
+      await new Promise((r) => answers.close(r))
+      await b.close()
+    }
+  }, 60_000)
+
   test.skipIf(!python)(
     'with no login at the screen, a setup a person leads says when It starts by itself, and not that nothing starts it',
     async () => {
