@@ -50,7 +50,7 @@ afterEach(async () => {
 describe('how It stands on the computer it runs on', () => {
   test('the owner is shown four facts, as the service said them, each with the command that changes it', async () => {
     const said = await shown()
-    expect(host.querySelector('h3')!.textContent).toBe('Where It runs')
+    expect(host.querySelector('h2')!.textContent).toBe('Where It runs')
     expect(said).toEqual({
       'Starts by itself': { value: 'On', change: 'it service uninstall' },
       'Usage counts': { value: 'Sent', change: 'it telemetry off' },

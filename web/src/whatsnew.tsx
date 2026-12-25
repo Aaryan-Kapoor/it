@@ -2,8 +2,11 @@
 // with the very styles the site draws it with, one headline and one sentence. It is opened from the
 // bar's More menu, and from the pill's first word to someone who has not used it yet (pillhint.tsx),
 // and never by itself. Another change adds its own panel to NEWS, in the place it should be read.
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { Aloud } from './aloud'
 import { AppMark } from './appmark'
+import { handsOn } from './asked'
+import { IconSend } from './brand'
 import { Dialog } from './dialog'
 import { Glyph } from './glyphs'
 import { used } from './used'
@@ -45,7 +48,7 @@ function ComposerPicture() {
           </span>
           <span className="cp-grow" />
           <span className="cp-send" data-ready="">
-            <Glyph name="up" size={18} />
+            <IconSend />
           </span>
         </div>
         <div className="cp-where">
@@ -356,7 +359,7 @@ export const NEWS: News[] = [
   {
     id: 'speed',
     headline: 'Smoother scrolling',
-    sentence: 'Cards show a still picture of each page, opened or not; a page drawn by its scripts needs a browser on the computer It runs on.',
+    sentence: 'Cards show a still picture of each page, opened or not; a page drawn by its scripts needs a browser on the machine It runs on.',
     picture: GridPicture,
   },
   {
@@ -402,10 +405,23 @@ export function WhatsNew({ onClose: close, news: all = NEWS, owner = true }: { o
     })
   }
   const [at, setAt] = useState(0)
+  /** Whether the person has gone from the first thing, which is read as the dialog opens: each after it is said aloud as it comes, since the keyboard stays where it is. */
+  const [moved, setMoved] = useState(false)
+  // Each thing begins at its top, as the dialog itself opens (dialog.tsx): on a phone on its side Next is
+  // at the foot, and the next headline and its picture came up out of sight above it
+  const inner = useRef<HTMLDivElement>(null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: set anew each time another thing is shown
+  useLayoutEffect(() => {
+    const panel = inner.current?.closest('.modal-panel')
+    if (panel) panel.scrollTop = 0
+  }, [at])
   const item = news[Math.min(at, news.length - 1)]
   const last = at >= news.length - 1
   if (!item) return null
-  const to = (n: number) => setAt(Math.max(0, Math.min(news.length - 1, n)))
+  const to = (n: number) => {
+    setMoved(true)
+    setAt(Math.max(0, Math.min(news.length - 1, n)))
+  }
   const Picture = item.picture
   /** The next thing, or on the last, Done: What's new read to its end, which is counted (used.ts). */
   const next = () => {
@@ -417,6 +433,7 @@ export function WhatsNew({ onClose: close, news: all = NEWS, owner = true }: { o
     <Dialog eyebrow="What’s new" title={item.headline} onClose={onClose} className="wn">
       {/* biome-ignore lint/a11y/noStaticElementInteractions: the arrows go from one to the next wherever the keyboard is in it */}
       <div
+        ref={inner}
         onKeyDown={(e) => {
           // The arrows in something of the picture's own, as its scrubber, are that thing's
           if ((e.target as HTMLElement).closest('.wn-stage')) return
@@ -434,6 +451,7 @@ export function WhatsNew({ onClose: close, news: all = NEWS, owner = true }: { o
           </div>
         )}
         <p className="wn-line">{item.sentence}</p>
+        <Aloud>{moved ? `${item.headline}. ${item.sentence}` : ''}</Aloud>
         <div className="wn-foot">
           <span className="wn-dots">
             {news.map((n, i) => (
@@ -448,7 +466,8 @@ export function WhatsNew({ onClose: close, news: all = NEWS, owner = true }: { o
             ))}
           </span>
           {at > 0 && (
-            <button type="button" className="wn-back" onClick={() => to(at - 1)}>
+            // Gone back to the first thing, it goes with the keyboard on it, which Next beside it is then given
+            <button ref={handsOn} type="button" className="wn-back" onClick={() => to(at - 1)}>
               Back
             </button>
           )}

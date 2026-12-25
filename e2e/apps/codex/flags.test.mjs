@@ -8,7 +8,7 @@
 // --message=<text>` (`codexQueue` in packages/cli/src/connector.ts), which builds those words
 // where it runs them and gives them nowhere else, so they are copied here: e2e/apps/codex.mjs is
 // what runs the connector's own call against the real Codex. A flag that Codex has
-// renamed or dropped would show on the page as "Couldn’t wake", or leave the click waiting.
+// renamed or dropped would show on the page as "Couldn’t reopen", or leave the click waiting.
 import { spawnSync } from 'node:child_process'
 import { mkdtempSync, rmSync } from 'node:fs'
 import os from 'node:os'

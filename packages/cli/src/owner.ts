@@ -8,9 +8,10 @@
 // commands runs. Whatever is in the folder and takes its permissions from it is open to them with
 // it. So each of It's files and folders is given permissions of its own, which name the person
 // and the system alone, and is closed to what is added to the folder above it.
-import { execFile } from 'node:child_process'
+import { execFile, spawnSync } from 'node:child_process'
 import path from 'node:path'
-import { printed, runSync } from './child'
+import { printed } from './child'
+import { accountHere, keptTo } from './win32'
 
 /** One of the system's own programs, by where the system keeps it: one of the same name on PATH (Git's `whoami`, say) is not it. */
 const system = (...parts: string[]) => path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', ...parts)
@@ -22,9 +23,11 @@ let me: string | null | undefined
 /** The id of the account this program runs as, once for each run of it. Null where it could not be asked. */
 export function ownSid(): string | null {
   if (me !== undefined) return me
+  me = accountHere()
+  if (me) return me
   try {
     const said = printed(
-      runSync(system('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], {
+      spawnSync(system('whoami.exe'), ['/user', '/fo', 'csv', '/nh'], {
         encoding: 'utf8',
         windowsHide: true,
         timeout: 15_000,
@@ -52,17 +55,22 @@ export const ownerOnly = (target: string, sid: string, folder: boolean): string[
   '/q',
 ]
 
+/** Does what `ownerOnly` tells `icacls` without it. False where this program cannot, and `icacls` is then to be told. */
+const keptHere = (target: string, sid: string, folder: boolean): boolean => keptTo(target, [sid, SYSTEM, ADMINISTRATORS], folder)
+
 /**
  * Keeps a file or a folder this program has just made to the person, before anything is written
- * into it. False where that could not be done: on a disk that keeps no permissions, and in a
- * sandbox that lets no other program be started, where what is written is as private as the
- * folder it is in, as it always was.
+ * into it. The standalone program has Windows do it, in a fraction of a millisecond. Under Node,
+ * and where Windows did not, `icacls` is run, for which everything else waits. False where that
+ * did not do it either: on a disk that keeps no permissions, and in a sandbox that lets no other
+ * program be started, where what is written is as private as the folder it is in, as it always was.
  */
 export function keepToOwner(target: string, folder = false): boolean {
   if (process.platform !== 'win32') return true
   const sid = ownSid()
   if (!sid) return false
-  const ran = runSync(system('icacls.exe'), ownerOnly(target, sid, folder), { windowsHide: true, timeout: 15_000, stdio: 'ignore' })
+  if (keptHere(target, sid, folder)) return true
+  const ran = spawnSync(system('icacls.exe'), ownerOnly(target, sid, folder), { windowsHide: true, timeout: 15_000, stdio: 'ignore' })
   return !ran.error && ran.status === 0
 }
 /** The same, for a writer that must not hold everything else up while it is done. */
@@ -70,6 +78,7 @@ export function keepToOwnerAsync(target: string, folder = false): Promise<boolea
   if (process.platform !== 'win32') return Promise.resolve(true)
   const sid = ownSid()
   if (!sid) return Promise.resolve(false)
+  if (keptHere(target, sid, folder)) return Promise.resolve(true)
   return new Promise((resolve) =>
     execFile(system('icacls.exe'), ownerOnly(target, sid, folder), { windowsHide: true, timeout: 15_000 }, (err) => resolve(!err)),
   )

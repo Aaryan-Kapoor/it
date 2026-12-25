@@ -2,6 +2,7 @@
 // machine the conversation is open on. This is the one place the site reads it: the notice that
 // asks the person to type /reload-plugins goes by it, and so does anything else on the site that
 // says whether a conversation hears its pages, so that the two never say different things.
+import { theirs } from './theirs'
 
 /** As the page says it: `not_loaded` where its conversation is open and has not loaded It's add-on, null where It cannot say. */
 export type Listening = 'yes' | 'no' | 'not_loaded' | null
@@ -29,8 +30,11 @@ export const standing = (conversations: readonly NotLoaded[], now: number, withi
 /** What the notice says, on a page whose conversation has not loaded the add-on, or elsewhere on the site, of those that have not. */
 export function reloadWords(conversations: readonly NotLoaded[], slug?: string): string | null {
   if (slug !== undefined)
-    return conversations.some((c) => c.slugs.includes(slug)) ? 'Your Claude Code chat can’t hear this page yet. Type /reload-plugins in that chat.' : null
+    return conversations.some((c) => c.slugs.includes(slug))
+      ? 'Your Claude Code conversation cannot hear this page yet. Type /reload-plugins in that conversation.'
+      : null
   if (conversations.length === 0) return null
-  if (conversations.length === 1) return `Your Claude Code chat can’t hear “${conversations[0]!.title}” yet. Type /reload-plugins in that chat.`
-  return `${conversations.length} of your Claude Code chats can’t hear their pages yet. Type /reload-plugins in each of them.`
+  if (conversations.length === 1)
+    return `Your Claude Code conversation cannot hear “${theirs(conversations[0]!.title)}” yet. Type /reload-plugins in that conversation.`
+  return `${conversations.length} of your Claude Code conversations cannot hear their pages yet. Type /reload-plugins in each of them.`
 }

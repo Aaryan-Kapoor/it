@@ -5,12 +5,12 @@ name: It
 # nothing here needs an account anywhere, so a pull request from a fork runs
 # exactly what a branch of this repository runs.
 on:
-  # On every pull request and push to master, by hand, and every night on
-  # master, so that a change from outside the repository (a runner's image, a
-  # browser, a dependency, the newest Claude Code) shows itself without a commit.
+  # On every pull request, by hand, and every night on master, so that a change
+  # from outside the repository (a runner's image, a browser, a dependency, the
+  # newest Claude Code) shows itself without a commit. A push to master calls it
+  # (master.yml), unless a pull request has passed with the very same files.
   pull_request:
-  push:
-    branches: [master]
+  workflow_call:
   workflow_dispatch:
   schedule:
     - cron: '7 4 * * *'
@@ -36,7 +36,7 @@ env:
   NODE_VERSION: 24
   # The Bun inside the standalone programs, which is the one the third-party
   # notices describe. The programs are built with it and with no other.
-  BUN_VERSION: 1.3.11
+  BUN_VERSION: 1.4.5
 
 jobs:
   # Lint, types and a build of everything the program carries: the in-page
@@ -158,7 +158,9 @@ jobs:
       - name: Install the browsers that pages are run in
         if: ${{ !cancelled() }}
         # Fetching a browser fails on a runner now and then, before anything of It has run: it is tried three times
-        run: for n in 1 2 3; do npx playwright install --with-deps chromium firefox && exit 0; sleep 20; done; exit 1
+        # On Windows --with-deps would first add Media Foundation to the system, which takes three
+        # minutes and which the browsers do without
+        run: for n in 1 2 3; do npx playwright install $([ "$RUNNER_OS" = Windows ] || echo --with-deps) chromium firefox && exit 0; sleep 20; done; exit 1
       # The Claude Code add-on loaded by a real Claude Code, headless and with no account
       # (addons/claude-code/loads.test.ts): the oldest that It's add-on is installed into, and
       # the newest there is when the job runs, so that a Claude Code that refuses the add-on
@@ -182,7 +184,11 @@ jobs:
       - name: Say so where the tests that start the backend program will be skipped
         if: ${{ !cancelled() && env.IT_BACKEND_BIN == '' }}
         run: echo "::warning::The first run left no backend program on this system, so the tests that start it are skipped in what follows, and the job fails for the first run all the same"
+      # Vitest runs as many files at a time as the machine has processors, less one: two on a Mac runner,
+      # which has three. The tests wait far more than they compute, so a Mac runs a third beside them
       - if: ${{ !cancelled() }}
+        env:
+          VITEST_MAX_WORKERS: ${{ runner.os == 'macOS' && '3' || '' }}
         run: npm test -- --shard=${{ matrix.shard }}/2
       # Separate processes, so that a failure in one suite does not prevent the others from
       # running, and each reports its own result. Each is run once for its system, in the
@@ -239,9 +245,9 @@ jobs:
           sha256sum -c SHA256SUMS
           ./it-linux-x64 --version
           ./it-linux-x64 --help > /dev/null
-      # A program Bun builds reads a .env and a bunfig.toml from the folder it is started in, and
-      # in a folder it may not list it starts with no environment at all, unless it is built not
-      # to (release.mjs). Started in It's own folder, closed to it, as an account kept out of that
+      # A program Bun builds reads a .env and a bunfig.toml from the folder it is started in,
+      # unless it is built not to (release.mjs), and one an older Bun built could start with no
+      # environment at all in a folder it may not list. Started in It's own folder, closed to it, as an account kept out of that
       # folder starts it, it says it is kept out, which it knows only from the IT_HOME it is given.
       # And started in a project whose bunfig.toml names a script to load first, it runs none.
       - name: The Linux program keeps its environment, and runs no script of the folder it is in
@@ -264,6 +270,25 @@ jobs:
           said=$(cd "$project" && "$program" --version)
           echo "$said"
           ! grep -q 'loaded from the project' <<< "$said"
+      # `ws` looks for optional native code in the folder the program was built in and in the one
+      # it is run from, unless it is told not to, and what it finds is run (no-native.ts). With
+      # the lookup turned back on the program loads the library put beside it here, which shows
+      # that the library is where it would be found, and as it is it does not.
+      - name: The Linux program loads no native code from the folder it is in
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          beside="$RUNNER_TEMP/beside"
+          mkdir -p "$beside/prebuilds/linux-x64"
+          cp packages/cli/dist/bin/it-linux-x64 "$beside/it"
+          echo '#include <stdio.h>
+          __attribute__((constructor)) static void loaded(void) { fputs("loaded from beside it\n", stderr); }' |
+            cc -shared -fPIC -x c - -o "$beside/prebuilds/linux-x64/node.napi.node"
+          said=$(WS_NO_BUFFER_UTIL= "$beside/it" --version 2>&1)
+          grep -q 'loaded from beside it' <<< "$said"
+          said=$("$beside/it" --version 2>&1)
+          echo "$said"
+          ! grep -q 'loaded from beside it' <<< "$said"
       - name: The install script installs it, from a stand-in for the releases on this machine
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node e2e/install.mjs
@@ -376,22 +401,29 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
       # A child waited for after a quiet stretch longer than its limit, under the same Bun. On
-      # Windows that Bun can count the limit from when it last waited for a child, and so end
-      # such a child at once; every timed child It waits for goes through `runSync`, which runs
-      # one cut short once more, unless its caller says a second run is not safe. It needs
-      # nothing installed, and so is run before anything is.
+      # Windows a Bun before 1.4.0 ended such a child at once. It needs nothing installed, and
+      # so is run before anything is.
       - name: A child waited for after a quiet stretch is given its whole limit, under Bun
         if: runner.os == 'Windows'
         run: bun test ./packages/cli/child.test.ts
-      - name: A reopened run on Windows says how it went, under Bun
+      # The priority the service runs at, asked of Windows itself, as only the program Bun runs can
+      - name: The service runs at the usual priority, and the browser for pictures out of the way, under Bun
         if: runner.os == 'Windows'
-        run: npm ci && npm run generate && bun test ./packages/cli/wake-windows.test.ts
+        run: bun test ./packages/cli/priority.test.ts
+      - name: A reopened run on Windows says how it went, and a file made once can be replaced, under Bun
+        if: runner.os == 'Windows'
+        run: npm ci && npm run generate && bun test ./packages/cli/wake-windows.test.ts ./packages/cli/two-names.test.ts
+      - name: What the standalone program asks Windows itself, under Bun
+        if: runner.os == 'Windows'
+        run: bun test ./packages/cli/win32.test.ts
 
   # Everything together on the runner, as a person has it: It running as one
   # service, which starts the backend program, opens the door and runs the
   # connector; the `it` command; and a real browser, paired with it. Run once
   # with the command as the Node bundle (the whole suite) and once as the
-  # standalone program people install (the quick suite).
+  # standalone program people install (the quick suite). Each is run in parts
+  # that need nothing of one another, side by side, each on a runner and an It
+  # of its own (PARTS in e2e/run.mjs).
   #
   # e2e/stack.mjs starts It in a folder of its own, with a first run and then
   # `it serve`, and stops it when it is asked to. The first start fetches the
@@ -400,18 +432,18 @@ jobs:
   # which are uploaded. The stack runs the command it is given, IT_CLI for a
   # bundle or IT_BIN for a standalone program, and builds none of its own.
   #
-  # The whole suite takes about eleven and a quarter minutes, and the quick one
-  # four and a half to five. On a runner, where CI is set, the suite also turns
-  # the network on for the It it started and reaches it by the runner's own
-  # address.
+  # On a runner, where CI is set, the suite also turns the network on for the It
+  # it started and reaches it by the runner's own address.
   e2e:
-    name: End to end (${{ matrix.cli }})
+    name: End to end (${{ matrix.cli }}, ${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 35
     needs: programs
     strategy:
       fail-fast: false
       matrix:
+        cli: [node bundle, standalone program]
+        part: [pages, pairing, agents]
         include:
           - cli: node bundle
             suite: ""
@@ -471,11 +503,12 @@ jobs:
       - name: The whole product, in a browser
         env:
           SUITE: ${{ matrix.suite }}
-        run: node e2e/run.mjs $SUITE
+          PART: ${{ matrix.part }}
+        run: node e2e/run.mjs $SUITE --part=$PART
       # Run whatever became of the suite before it, where It was started: it needs the stack
       # and nothing the suite did
       - name: Notifications, as a browser with the site closed gets them
-        if: ${{ !cancelled() && matrix.cli == 'node bundle' && steps.stack.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.cli == 'node bundle' && matrix.part == 'agents' && steps.stack.outcome == 'success' }}
         run: node e2e/push.mjs
       # It as it answers its tailnet over https with `it https on`: a stand-in for Tailscale's own
       # server hands each request to the door over plain http, saying that it came over https,
@@ -486,7 +519,7 @@ jobs:
       # Node's does, and no test that calls the door's own function sees that listener. Run
       # whatever became of the suite, where It was started.
       - name: Over https, as Tailscale hands a request to the door
-        if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'agents' && steps.stack.outcome == 'success' }}
         run: node e2e/https.mjs
       # Nothing is read while it can still be written to. The stack is asked to stop and waited
       # for, and it asks the service in its turn: the service stops its connector, closes its
@@ -527,7 +560,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         if: always() && steps.scan.outcome == 'success'
         with:
-          name: it-e2e-logs-${{ matrix.cli == 'node bundle' && 'bundle' || 'program' }}
+          name: it-e2e-logs-${{ matrix.cli == 'node bundle' && 'bundle' || 'program' }}-${{ matrix.part }}
           path: ${{ runner.temp }}/it-kept/
           retention-days: 7
           if-no-files-found: warn
@@ -580,3 +613,26 @@ jobs:
             passed=$((passed + 1))
           done
           [ "$passed" -eq "$WAITED_FOR" ] || { echo "::error::there are results for $passed of the $WAITED_FOR jobs this one waits for"; exit 1; }
+      # For the push to master that follows (master.yml): a merge that gives master these very
+      # files is not tested again. The note is named for the git tree that the jobs above were
+      # run on, and says nothing else. Not being able to leave one fails nothing: master is
+      # then tested as a whole.
+      - name: Say which files passed
+        id: files
+        if: github.event_name == 'pull_request'
+        continue-on-error: true
+        working-directory: ${{ runner.temp }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          echo "$tree" > passed
+          echo "tree=$tree" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
+        if: steps.files.outputs.tree != ''
+        continue-on-error: true
+        with:
+          name: passed-${{ steps.files.outputs.tree }}
+          path: ${{ runner.temp }}/passed
+          retention-days: 7
+          overwrite: true
