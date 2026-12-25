@@ -1588,7 +1588,7 @@ describe('players and maps the site hosts over a page', () => {
       await act(() => pause(50))
       submitBusy = true
       held.answer()
-      await act(() => pause(200))
+      await arrived(() => heard.some((m) => m.type === 'it:result'))
       expect(heard.find((m) => m.type === 'it:result')).toMatchObject({ requestId: 'r-trans-0001', ok: false, error: 'It is busy. Try again in a moment.' })
       // Lost again, and sent again: what became of it is not known here, and it is not said to be refused
       await held.gone()

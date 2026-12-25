@@ -490,7 +490,7 @@ describe('answering', () => {
     await arrived(() => win()!.querySelector('.cw-wait') !== null)
     expect(win()!.querySelector('.cw-wait')!.textContent).toBe('Not sent: Too many answers at once.')
     refuse = null
-    await after(700)
+    await settled()
     await act(async () => [...win()!.querySelectorAll('button')].find((b) => b.textContent === 'Send again')!.click())
     await arrived(() => win()?.dataset.sent === 'true')
     expect(sentAnswers().map((a) => a.args.envelope.clientActionId)).toEqual([answer().envelope.clientActionId, answer().envelope.clientActionId])

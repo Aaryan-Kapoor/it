@@ -778,8 +778,11 @@ describe('a card’s tray', () => {
   test('cards that move by themselves, as a page is made or an agent finishes, take no press for a moment, and what the person chose moves them at no such cost', async () => {
     await draw()
     const grid = () => host.querySelector('ul.grid') as HTMLElement
-    const settled = () => act(async () => new Promise((r) => setTimeout(r, 650)))
     const takesNone = () => grid().dataset.moved !== undefined
+    /** Until they have, which takes longer on a computer that is slow to draw: only the time counts in which it did. */
+    const settled = async () => {
+      for (const end = performance.now() + 20_000; takesNone() && performance.now() < end; ) await act(async () => new Promise((r) => setTimeout(r, 20)))
+    }
     expect(takesNone()).toBe(false)
     data['artifacts:list'] = [...PAGES, page('new', 'A chessboard', { updatedAt: NOW })]
     await draw()

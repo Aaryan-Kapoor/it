@@ -917,7 +917,7 @@ describe('a call that ended from elsewhere', () => {
 
   test('is not said to have where the person put it away or answered it themselves with words in it, which are kept no longer', async () => {
     const { draw, said } = await page()
-    const { takeTypedInCall, CALL_STILL_MS } = await import('./call')
+    const { takeTypedInCall } = await import('./call')
     const first = await greeted()
     await send(first.port, typed('Only the ones from 2019'))
     await send(first.port, action('delete'))
@@ -927,7 +927,7 @@ describe('a call that ended from elsewhere', () => {
     await arrived(() => frame() !== null)
     const second = await greeted('doc-2')
     await send(second.port, typed('No, wait'))
-    await act(() => new Promise<void>((r) => realTimeout(r, CALL_STILL_MS + 50)))
+    await settled()
     await act(async () => host.querySelector<HTMLButtonElement>('.call-put-away')!.click())
     await draw(null)
     expect([said(), takeTypedInCall('call2')]).toEqual([null, ''])
