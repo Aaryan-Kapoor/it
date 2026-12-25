@@ -119,7 +119,8 @@ export default defineSchema({
     since: v.number(),
     endedAt: v.optional(v.number()),
     // Where the turn was running when the machine's connector started again knowing nothing of
-    // it: It had stopped there, and the turn is taken to have ended then (`forgetTurns`)
+    // it: It had stopped there, and the turn is taken to have ended then (`forgetTurns`). Or where
+    // the connector said itself that a run It made was cut off so, as of an app that tells no turns
     cut: v.optional(v.boolean()),
   })
     .index('by_conversation', ['machineId', 'harness', 'sessionId'])

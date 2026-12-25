@@ -95,6 +95,13 @@ export const TAKES = {
   takeUnowned: 'artifacts.take.unowned',
   /** Machine reports of conversation turns, sent only when advertised by the backend. */
   turnReports: 'turns.say',
+  /**
+   * A machine saying that a run of a conversation was cut off as It stopped there (`cut` on
+   * `turns.say`), which it knows of the runs It made whether or not the agent app tells it of its
+   * turns. Sent only where it is named, since an older backend refuses the call: the workspace of
+   * an app that tells nothing is then said to have finished, as it was.
+   */
+  turnCut: 'turns.say.cut',
   /** Machine reports of open conversations missing the add-on. */
   notLoadedReports: 'machines.notLoaded',
   /**

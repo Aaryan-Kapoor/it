@@ -1722,6 +1722,49 @@ describe('what is kept, and what goes', () => {
     expect((await f.owner.query(api.workspaces.get, { key })).status).toBe('idle')
   })
 
+  test('one whose app tells nothing of its turns says that it was cut off too, by its machine’s own word, until it runs again or its agent speaks', async () => {
+    const f = await fixture()
+    const status = async (key: string) => (await f.owner.query(api.workspaces.get, { key })).status
+    const { key } = await f.start({ harness: 'pi' })
+    await begin(f, key, 'run-1', 'pi-1')
+    await f.laptop.mutation(api.workspaces.say, { key, text: 'Checking train times' })
+    vi.advanceTimersByTime(1000)
+    const session = { harness: 'pi', id: 'pi-1' }
+    await f.laptop.mutation(api.turns.say, { for: session, cut: true })
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'ok' })
+    expect(await f.owner.query(api.workspaces.get, { key })).toMatchObject({ status: 'cut', waitsOn: null })
+    // The connector that starts next knows of no turn, and takes nothing back
+    await f.laptop.mutation(api.turns.say, {})
+    expect(await status(key)).toBe('cut')
+    // Reopened, and that run ends well
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.machines.runBegan, { for: session, run: 'run-2' })
+    expect(await status(key)).toBe('working')
+    await f.laptop.mutation(api.machines.runEnded, { for: session, run: 'run-2', ok: true })
+    expect(await status(key)).toBe('idle')
+    // Cut off again, named by its workspace, and carried on in the app's own window
+    await f.laptop.mutation(api.turns.say, { for: { harness: 'pi', id: key }, cut: true })
+    expect(await status(key)).toBe('cut')
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.workspaces.say, { key, text: 'The 9:14 is the cheapest' })
+    expect(await status(key)).toBe('idle')
+    // One that the person stopped while its machine was away was stopped, and is not said to have been cut off
+    await f.laptop.mutation(api.machines.runBegan, { for: session, run: 'run-3' })
+    vi.advanceTimersByTime(1000)
+    await f.owner.mutation(api.workspaces.stop, { key })
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.turns.say, { for: session, cut: true })
+    await f.laptop.mutation(api.machines.runEnded, { for: session, run: 'run-3', ok: true })
+    expect(await status(key)).toBe('stopped')
+    // A turn that is known to have ended was not cut off
+    vi.advanceTimersByTime(1000)
+    await f.laptop.mutation(api.turns.say, { for: session })
+    await f.laptop.mutation(api.turns.say, { for: session, running: true })
+    await f.laptop.mutation(api.turns.say, { for: session, running: false })
+    await f.laptop.mutation(api.turns.say, { for: session, cut: true })
+    expect(await status(key)).toBe('idle')
+  })
+
   test('a workspace whose machine could not reopen its conversation has failed so, with the machine’s words, until it runs again', async () => {
     const f = await fixture()
     const key = await idle(f, 'thread-w')
