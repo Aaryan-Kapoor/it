@@ -5,7 +5,7 @@
 // something else. A browser also scrolls by itself, to hold its place as another card comes into
 // the grid: nobody asked for that, and it closes nothing. How it takes the keyboard and how it closes
 // are every menu's of the site, wherever it is drawn (`useMenu`).
-import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { useBack } from './back'
 import { Glyph } from './glyphs'
 import { composing } from './keys'
@@ -155,6 +155,12 @@ export interface MenuRow {
   danger?: boolean
 }
 
+/** What is said of a row of a menu at its right end, before its tick: that a screen is asleep, or what a machine lacks. */
+export const RowSaid = ({ children }: { children: ReactNode }) => <small className="menu-said">{children}</small>
+
+/** The tick at the right end of a row that is one of a choice, whose place is kept where it is not the one chosen, so that what is said before it stands in one line. */
+export const RowTick = ({ on }: { on: boolean }) => <span className="menu-tick">{on && <Glyph name="check" size={16} />}</span>
+
 /** Where a menu opens: with its corner at a point, its right corner where `right` says so. */
 export interface MenuAt {
   x: number
@@ -218,7 +224,7 @@ export function Menu({
         return choice ? (
           <button key={r.label} type="button" role="menuitemradio" aria-checked={r.chosen === true} onClick={choose}>
             <span>{r.label}</span>
-            {r.chosen && <Glyph name="check" size={15} />}
+            <RowTick on={r.chosen === true} />
           </button>
         ) : (
           <button key={r.label} type="button" role="menuitem" data-danger={r.danger ? '' : undefined} onClick={choose}>

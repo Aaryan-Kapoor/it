@@ -485,6 +485,23 @@ body.is-grabbing-scrollbar {
   text-align: left;
   cursor: pointer;
 }
+/* The right end of a row: what is said of it, and then the tick of the one that is chosen. A long name gives way to both */
+.menu-said {
+  flex: none;
+  max-width: 150px;
+  overflow: hidden;
+  color: var(--fg-faint);
+  font-size: var(--t-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.menu-tick {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  color: var(--fg);
+}
 /* The row under the pointer, and the one that has the keys, which has an edge as well (below) */
 .menu-list button:hover,
 .menu-list button:focus-visible,

@@ -23,7 +23,7 @@ import { composing, DIALOG_OR_MENU, openInSight, slashToType } from './keys'
 import { ago, api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, serverNow, stopMade, useBackendTakes, useTitle } from './lib'
 import type { Listening } from './listening'
 import { escapeInBar, ownerOf } from './media'
-import { useMenu } from './menu'
+import { RowSaid, RowTick, useMenu } from './menu'
 import { Mounts } from './mount'
 import { Bell, copyAndSay, orWaits, putAwayToasts, say } from './notifications'
 import { thisSession } from './outbox'
@@ -1081,7 +1081,9 @@ export function OpensOn({ w }: { w: Workspace }) {
           <button type="button" role="menuitemradio" aria-checked={!chosen} className="ws-mi" onClick={() => pick(null)}>
             {I.screen()}
             <span>Here only</span>
-            <span className="ws-mi-k">{chosen ? null : I.check()}</span>
+            <span className="ws-mi-k">
+              <RowTick on={!chosen} />
+            </span>
           </button>
           {others.map((d) => (
             <button
@@ -1095,11 +1097,14 @@ export function OpensOn({ w }: { w: Workspace }) {
               onClick={() => pick(d.id)}
             >
               {I.screen()}
-              <span>
-                <bdi>{d.name}</bdi>
-                {d.lockedTo ? <small> · locked</small> : awake(d, serverNow()) ? null : <small> · asleep</small>}
+              {/* A name too long for the row is cut short, and is whole in its title */}
+              <span className="pop-name" dir="auto" title={d.lockedTo ? undefined : d.name}>
+                {d.name}
               </span>
-              <span className="ws-mi-k">{chosen?.id === d.id ? I.check() : null}</span>
+              <span className="ws-mi-k">
+                {d.lockedTo ? <RowSaid>locked</RowSaid> : awake(d, serverNow()) ? null : <RowSaid>asleep</RowSaid>}
+                <RowTick on={chosen?.id === d.id} />
+              </span>
             </button>
           ))}
         </span>

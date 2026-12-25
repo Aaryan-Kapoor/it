@@ -44,7 +44,7 @@ import { FIND_PAGE } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { composing } from './keys'
 import { ago, api, displayKey, FIND_KEY, headed, type Id, NOT_YET_REVOKED, refusal, serverNow, useBackendTakes } from './lib'
-import { useMenu } from './menu'
+import { RowSaid, useMenu } from './menu'
 import { stillPlease } from './morph'
 import { copyAndSay, copyLink, orWaits, say } from './notifications'
 import { SheetHandle } from './pop'
@@ -1574,14 +1574,16 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                         )}
                       </span>
                       <span>
-                        <b dir="auto">{d.name}</b>
+                        <b className="ws-scr-name" dir="auto">
+                          {d.name}
+                        </b>
                         <small>
                           {here
                             ? 'Showing it now'
                             : barred
-                              ? `Locked to “${theirs(barred.title)}”; unlock it under Displays`
+                              ? `Kept to “${theirs(barred.title)}”; unlock it under Displays`
                               : !wakes
-                                ? 'Asleep; it shows the next time it wakes'
+                                ? 'It shows the next time it wakes'
                                 : d.shows
                                   ? `Showing “${theirs(d.shows.title)}”`
                                   : d.asked
@@ -1589,6 +1591,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                                     : 'Showing nothing'}
                         </small>
                       </span>
+                      {here ? null : barred ? <RowSaid>locked</RowSaid> : wakes ? null : <RowSaid>asleep</RowSaid>}
                     </button>
                   )
                 })}
