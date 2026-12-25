@@ -20,6 +20,7 @@ import { TAKES } from '@it/protocol'
 import { type KeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { appName } from './appmark'
 import { changeDraft, draftOf, useAttach, useDraft, useDropped } from './attach'
+import { useBack } from './back'
 import { CallCount, CallWindow, useQueue } from './calls'
 import { Composer, type Sent, useStarting } from './composer'
 import { useChoices } from './composer-choices'
@@ -161,6 +162,8 @@ export function Pill({
     keysBack.current = keys && 'count'
     setHolds((was) => (was === 'calls' ? 'rest' : was))
   }
+  // On a phone Back closes either, as Escape does, and Pages stays
+  useBack(holds !== 'rest', () => (holds === 'calls' ? closeCalls(true) : close()))
   // The keys go back to the pill, which is where the composer or the window was, as soon as it is drawn: before the next key is pressed
   useLayoutEffect(() => {
     if (holds !== 'rest' || !keysBack.current) return

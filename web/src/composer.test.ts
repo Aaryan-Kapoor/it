@@ -1836,6 +1836,27 @@ describe('on a phone', () => {
     expect(document.activeElement).toBe(area())
   })
 
+  test('Back closes the sheet, and then the composer with what is written in it kept, and only then leaves Pages', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: /720px|pointer: coarse/.test(q), addEventListener() {}, removeEventListener() {} }))
+    history.replaceState(null, '', '/machines')
+    history.pushState(null, '', '/')
+    const back = () =>
+      act(async () => {
+        history.back()
+        await new Promise((r) => setTimeout(r, 40))
+      })
+    await shown()
+    await open()
+    await type('Plan the week')
+    await click(control('folder'))
+    await back()
+    expect([pop(), area()?.value, location.pathname]).toEqual([null, 'Plan the week', '/'])
+    await back()
+    expect([composer(), restName(), location.pathname]).toEqual([null, 'Draft: Plan the week', '/'])
+    await back()
+    expect(location.pathname).toBe('/machines')
+  })
+
   test('a sheet whose field is typed in takes the whole height, and the window’s change of size closes nothing', async () => {
     await shown()
     await open()

@@ -2312,6 +2312,29 @@ describe('the owner, where It has workspaces', () => {
       expect(location.pathname).toBe('/')
     })
 
+    test('where a finger is used, Back closes its open seat and stays, and the next Back leaves it', async () => {
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(pointer: coarse)', addEventListener() {}, removeEventListener() {} }))
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = NOTES
+      watched['workspaces:get'] = opened({ face: { slug: 'notes', title: 'Release notes', version: 1 } })
+      const back = () =>
+        act(async () => {
+          history.back()
+          await new Promise((r) => setTimeout(r, 40))
+        })
+      await start('/')
+      await go('/w/wotheraaaaaaaaaaaaa')
+      await settle()
+      await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+      await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Open the conversation"]')!.click())
+      expect(host.querySelector('.ws-seat--open')).not.toBeNull()
+      await back()
+      expect([host.querySelector('.ws-seat--open'), location.pathname]).toEqual([null, '/w/wotheraaaaaaaaaaaaa'])
+      await back()
+      expect(location.pathname).toBe('/')
+    })
+
     test('on a phone, the page under the seat’s sheet is out of reach of Tab and of a screen reader for as long as the sheet is open', async () => {
       cookie = CODES.ownercode00000000001!
       watched['artifacts:list'] = LIST

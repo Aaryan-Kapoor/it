@@ -12,6 +12,7 @@ import { Component, type ReactNode, type RefObject, useCallback, useEffect, useL
 import { Aloud, ChangedAloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark, appName } from './appmark'
 import { changeDraft, draftOf, FilesSent, together } from './attach'
+import { useBack } from './back'
 import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { barEdge, noticesEdge } from './edges'
@@ -193,6 +194,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   // ══ Which of its views it is in: the conversation, the change into the page, or the page ══
   const [phase, setPhase] = useState<Phase | null>(null)
   const [seatOpen, setSeatOpen] = useState(false)
+  // On a phone Back closes the open seat, as Escape does, and the workspace stays
+  useBack(seatOpen, () => setSeatOpen(false))
   const [focusDock, setFocusDock] = useState(0)
   const hasFace = Boolean(w?.face)
   useEffect(() => {

@@ -6,6 +6,7 @@ import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, 
 import { Aloud, ChangedAloud, needsYouSaid, wordsSaid } from './aloud'
 import { AppMark } from './appmark'
 import { draftOf, dropDrafts, NotSent, pastedFiles, type SentFrom, together, tooLongSaid, useDraft, useDropped } from './attach'
+import { useBack } from './back'
 import { askNow, askTillAnswered } from './backend'
 import {
   IconBack,
@@ -749,6 +750,12 @@ export function PageView({
   const [typedTo] = useDraft(talkDraft(user, page?.id ?? ''))
   const talkKept = typedTo.text.trim() !== '' || typedTo.failed !== null
   const talkButton = useRef<HTMLButtonElement>(null)
+  const closeTalk = () => {
+    setTalking(false)
+    talkButton.current?.focus()
+  }
+  // On a phone Back closes the box, as Escape does, and the page stays
+  useBack(talking, closeTalk)
   // Who hears that the person has just typed in the page: the agent's line, which then goes back into the bubble
   const typers = useRef(new Set<() => void>())
   const typed = useCallback(() => {
@@ -990,10 +997,7 @@ export function PageView({
             calling={called !== null || over !== null}
             mayType={!workspaceOnly}
             // Closed from the box, with Escape: the keyboard goes back to the button that opened it
-            onClose={() => {
-              setTalking(false)
-              talkButton.current?.focus()
-            }}
+            onClose={closeTalk}
           />
         )}
       </header>

@@ -9,6 +9,7 @@
 // height, and the window's change of size when a keyboard comes or goes closes nothing.
 import { type KeyboardEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { createPortal } from 'react-dom'
+import { useBack } from './back'
 import { keyboardOver } from './edges'
 import { Glyph, type GlyphName } from './glyphs'
 import { composing } from './keys'
@@ -202,6 +203,9 @@ export function Pop({ anchor, below, right, label, describedBy, dialog, classNam
     document.addEventListener('pointerdown', away, true)
     return () => document.removeEventListener('pointerdown', away, true)
   }, [phone, anchor])
+
+  // On a phone Back closes it, as Escape does
+  useBack(true, () => onClose(true))
 
   // It closes before the finder opens over it, as every menu does
   useEffect(() => noteMenu(() => close.current(true)), [])

@@ -597,6 +597,28 @@ describe('the box a person types to a page’s agent in', () => {
     expect(messageMutation.mock.calls.map((c) => c[1].text)).toEqual([log.slice(-3000)])
   })
 
+  test('where a finger is used, closes on Back, which leaves the page only once it is closed', async () => {
+    vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(pointer: coarse)', addEventListener() {}, removeEventListener() {} }))
+    const back = () =>
+      act(async () => {
+        history.back()
+        await new Promise((r) => setTimeout(r, 40))
+      })
+    try {
+      history.replaceState(null, '', '/')
+      history.pushState(null, '', '/p/plan')
+      await shown()
+      await act(async () => opener().click())
+      expect(box()).not.toBeNull()
+      await back()
+      expect([box(), location.pathname]).toEqual([null, '/p/plan'])
+      await back()
+      expect(location.pathname).toBe('/')
+    } finally {
+      vi.unstubAllGlobals()
+    }
+  })
+
   test('what was sent stays above the answer the agent says next, one under the other', async () => {
     await shown()
     await act(async () => opener().click())

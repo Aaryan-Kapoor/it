@@ -6,6 +6,7 @@
 // the grid: nobody asked for that, and it closes nothing. How it takes the keyboard and how it closes
 // are every menu's of the site, wherever it is drawn (`useMenu`).
 import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
+import { useBack } from './back'
 import { Glyph } from './glyphs'
 import { composing } from './keys'
 import { hearLeft } from './lib'
@@ -14,12 +15,14 @@ import { hearLeft } from './lib'
  * What the person opened over the screen, and may turn from without closing, as a menu and the
  * notifications are, closes the same way wherever it is, while it is `open`: on a press anywhere but
  * in what is `its` own; on a press in the page under it, which the page's frame has for itself, so
- * that all the site hears is its window losing the keyboard to the frame; and as another address is
- * gone to, where it would be left open out of sight, and be there still on coming back.
+ * that all the site hears is its window losing the keyboard to the frame; as another address is
+ * gone to, where it would be left open out of sight, and be there still on coming back; and on a
+ * phone with Back, which then goes nowhere (back.ts).
  */
 export function useAway(open: boolean, its: (at: Element) => boolean, away: () => void): void {
   const now = useRef({ its, away })
   now.current = { its, away }
+  useBack(open, away)
   useEffect(() => {
     if (!open) return
     const pressed = (e: Event) => !(e.target instanceof Element && now.current.its(e.target)) && now.current.away()
