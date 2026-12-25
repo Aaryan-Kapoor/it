@@ -10,7 +10,7 @@ import { useStill } from './call'
 import { openInSight, outOfSight } from './keys'
 import { ago, api, displayKey, type Id, navigate, onThatMachine, refusal, useBackendTakes, useNow, usePath } from './lib'
 import { useAway } from './menu'
-import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
+import { answerNotification, outboxChanges, pendingAnswer, watchOutbox, whenOtherStands } from './outbox'
 import { useDialogKeys } from './overlay'
 import { unusedFor } from './presence'
 import { answerPush, NOT_SECURE, notSecure, OVERTAKEN, pushAsksFirst, pushDeclined, pushRefused, pushSupport, turnOnPush } from './push'
@@ -106,6 +106,14 @@ export const COPY_TYPED = 'Copy what you typed'
 /** Says something that took away what the person had typed, with those words there to be copied where there were any. */
 export const sayWithWords = (text: string, typed: string, tone: Said['tone'] = 'info'): void =>
   say(text, tone, typed ? { label: COPY_TYPED, run: () => void copyAndSay(typed, 'Copied') } : undefined)
+// An answer given where It could not be reached was said to be sent once it could. Where another was
+// given meanwhile that one stands, and the notice goes as one that was answered does: so it is said,
+// as it is of a call. An older backend says only that there is an answer, which may be this very one
+whenOtherStands((stands) =>
+  stands
+    ? say(`Your answer was not sent: “${theirs(stands.label)}” was given elsewhere first.`, 'error')
+    : say('That was answered already. Its answer is under Notifications.'),
+)
 /** What a press that It is not there to take is said to do. The connection sends it, from this tab's memory alone, once It is back. */
 export const WAITS = 'Can’t reach It. This waits, and is done when It is back. Keep this tab open.'
 /** And one that It has not answered over a connection that says it is there, which may carry nothing. */

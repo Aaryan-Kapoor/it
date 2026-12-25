@@ -388,7 +388,10 @@ export const answer = mutation({
     // This comes before anything is said of the notification: one that is for another display
     // is, to this one, no notification, whatever has become of it.
     if (!isFor(n, display)) fail('not_found', 'No such notification.')
-    if (n.answeredAt) return { actionId: null }
+    // Answered before: with which answer, so that whoever gave another is told that theirs was not
+    // sent. The same one again is a request that was sent twice, its first answer from here being lost
+    if (n.answeredAt)
+      return { actionId: null, stands: n.answer ? { action: n.answer, label: n.buttons?.find((b) => b.action === n.answer)?.label ?? n.answer } : null }
     if (expectedSession === undefined)
       fail('conflict', 'Reload It before answering this notification, so the request belongs to your current pairing.', { reload: true })
     // A notification has buttons only where it was sent about a page, and it then says which version and state of the page it was sent about

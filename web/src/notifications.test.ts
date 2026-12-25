@@ -10,7 +10,7 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 /** What the backend says of the notifications, which a test changes as the backend would. */
 let notes: Record<string, unknown>[]
 /** What the backend answers a choice with: nothing, until the test lets it. */
-let answer: { accept: () => void; refuse: (why: unknown) => void } | null
+let answer: { accept: (said?: unknown) => void; refuse: (why: unknown) => void } | null
 const asked: string[] = []
 /** What each mutation the site asked for was given. */
 const given: { name: string; args: unknown }[] = []
@@ -25,7 +25,7 @@ vi.mock('convex/react', () => ({
     mutation: (fn: unknown) => {
       asked.push(getFunctionName(fn as never))
       return new Promise((accept, refuse) => {
-        answer = { accept: () => accept({ actionId: null }), refuse }
+        answer = { accept: (said = { actionId: 'action-1' }) => accept(said), refuse }
       })
     },
     connectionState: () => ({ isWebSocketConnected: true }),
@@ -240,6 +240,39 @@ test('closing and reopening the tray restores the pending choice without allowin
   notes = [{ ...notes[0], answer: 'ok' }]
   await drawn()
   expect(host.querySelector('.notif-item [role="status"]')?.textContent).toBe('Sent to your agent: Fine')
+})
+
+test('an answer that another given elsewhere came before is said not to have been sent, with the one that stands, and one sent twice is not', async () => {
+  const { putAwayToasts, Toasts } = await import('./notifications')
+  const over = document.body.appendChild(document.createElement('div'))
+  const words = createRoot(over)
+  notes = []
+  await act(async () => words.render(createElement(Toasts)))
+  const said = () => [...over.querySelectorAll('.toast-text')].map((t) => t.textContent)
+  const { answerNotification } = await import('./outbox')
+  const client = {
+    mutation: () => new Promise((accept) => (answer = { accept: (said) => accept(said), refuse: () => {} })),
+    connectionState: () => ({ isWebSocketConnected: true }),
+  }
+  const give = async (id: string, back: unknown) => {
+    await act(async () => {
+      const given = answerNotification(client as never, id, 'no')
+      await new Promise((r) => setTimeout(r, 5))
+      answer!.accept(back)
+      await given
+    })
+  }
+  await give('note-1', { actionId: 'action-1' })
+  await give('note-2', { actionId: null, stands: { action: 'no', label: 'No' } })
+  expect(said()).toEqual([])
+  await give('note-3', { actionId: null, stands: { action: 'yes', label: 'Yes' } })
+  expect(said()).toEqual(['Your answer was not sent: “Yes” was given elsewhere first.'])
+  // An older It says that it was answered, and not with what
+  await give('note-4', { actionId: null })
+  expect(said()[1]).toBe('That was answered already. Its answer is under Notifications.')
+  await act(async () => void putAwayToasts())
+  await act(async () => words.unmount())
+  over.remove()
 })
 
 test('an answer It does not take yet is said to go again by itself, and not in red that it was refused', async () => {
