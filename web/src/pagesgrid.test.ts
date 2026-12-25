@@ -1476,6 +1476,30 @@ describe('the archived pages', () => {
     expect(document.activeElement).toBe(back('The menu'))
   })
 
+  test('a search asks for as many at once as It gives, and for nothing anew of what is there already, as it is begun and as it is let go of', async () => {
+    const asks = new Set<string>()
+    const old = (key: string) => ws(key, `Page ${key}`, { archivedAt: NOW - MIN })
+    const answers = [
+      { count: 3, workspaces: [old('w1')], next: 'a' },
+      { count: 3, workspaces: [old('w2')], next: 'b' },
+      { count: 3, workspaces: [old('w3')], next: null },
+    ]
+    data['workspaces:archived'] = ({ cursor, numItems }: { cursor?: string | null; numItems: number }) => {
+      if (numItems > 0) asks.add(`${cursor}: ${numItems}`)
+      return answers[cursor === 'b' ? 2 : cursor === 'a' ? 1 : 0]
+    }
+    await draw()
+    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
+    await click(host.querySelector('.grid-more button') as HTMLButtonElement)
+    expect([...asks]).toEqual(['null: 24', 'a: 24'])
+    query = 'page'
+    await draw()
+    expect([names().length, [...asks]]).toEqual([3, ['null: 24', 'a: 24', 'b: 50']])
+    query = ''
+    await draw()
+    expect([names().length, asks.size]).toEqual([2, 3])
+  })
+
   test('take the arrows as every other card does', async () => {
     twoPages()
     await draw()

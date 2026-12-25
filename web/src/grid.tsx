@@ -78,8 +78,9 @@ export function noteOpen(open: { workspace?: string; slug?: string }): void {
 const isOpen = (c: GridCard, open: { workspace?: string; slug?: string }): boolean =>
   open.workspace !== undefined ? c.workspace?.key === open.workspace : c.page?.slug === open.slug || c.workspace?.face?.slug === open.slug
 
-/** How many archived pages one asking brings. */
+/** How many archived pages one asking brings; and while all of them are looked through, the most It gives at once, so that they are there sooner. */
 const ARCHIVED_PAGE = 24
+const ARCHIVED_MOST = 50
 /** A card changed this lately is marked as live. */
 const LIVE_MS = 60_000
 
@@ -1073,7 +1074,9 @@ function ArchivedPage({
   /** Told the first card of those after `cursor`, once they are drawn. */
   onCome: (first: string) => void
 }) {
-  const said = useQuery(api.workspaces.archived, { cursor, numItems: ARCHIVED_PAGE }) as { workspaces: WorkspaceCardRow[]; next: string | null } | undefined
+  // As many as it was first asked for: begun or let go of, a search asks for nothing anew that is there already
+  const [numItems] = useState(cursor !== null && of.query.trim() ? ARCHIVED_MOST : ARCHIVED_PAGE)
+  const said = useQuery(api.workspaces.archived, { cursor, numItems }) as { workspaces: WorkspaceCardRow[]; next: string | null } | undefined
   // One brought back moves where the next few begin, and they are asked for again: until they are given, those that were there stay
   const had = useRef(said)
   if (said) had.current = said
