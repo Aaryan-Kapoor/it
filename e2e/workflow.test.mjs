@@ -252,14 +252,20 @@ describe('what the jobs are held to running', () => {
     expect(hermes[0]).toMatch(/if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 && runner\.os == 'Linux' \}\}$/m)
   })
 
-  test('no step is allowed to fail without failing its job, except the audit of what only the build and the tests use', () => {
+  test('no step is allowed to fail without failing its job, except the audit of what only the build and the tests use, and the note of which files passed', () => {
     // A step may run whatever became of the one before it. That is not the same: its own failure still fails the job.
     const allowed = Object.keys(jobs).flatMap((id) =>
       steps(id)
         .filter((step) => /continue-on-error/.test(step))
         .map((step) => `${id}: ${step.trim().split('\n')[0]}`),
     )
-    expect(allowed).toEqual(["audit: - name: Everything, the build's and the tests' tools included"])
+    expect(allowed).toEqual([
+      "audit: - name: Everything, the build's and the tests' tools included",
+      'ok: - name: Say which files passed',
+      expect.stringMatching(/^ok: - uses: actions\/upload-artifact@/),
+    ])
+    // Both come after the step that decides, which nothing excuses
+    expect(stepWith(GATE, 'RESULTS:')).toBe(0)
   })
 
   test('the end-to-end suite runs in full with the Node bundle and in its quick form with the standalone program', () => {
@@ -282,6 +288,42 @@ describe('what the jobs are held to running', () => {
     expect(bundle).toMatch(/npm run generate\n\s+echo "IT_CLI=\$GITHUB_WORKSPACE\/packages\/cli\/dist\/it\.mjs" >> "\$GITHUB_ENV"/)
     expect(steps('e2e')[stepWith('e2e', 'IT_BIN=')]).toMatch(/if: matrix\.cli == 'standalone program'/)
     expect(stepWith('e2e', 'node e2e/stack.mjs')).toBeGreaterThan(Math.max(stepWith('e2e', 'IT_CLI='), stepWith('e2e', 'IT_BIN=')))
+  })
+
+  test('every part of the end-to-end run is made by a job of its own, with each command, and no section of it is in no part', () => {
+    const run = readFileSync(path.join(root, 'e2e', 'run.mjs'), 'utf8')
+    const parts = /^const PARTS = \{ (.+) \}$/m.exec(run)?.[1].split(', ')
+    expect(parts?.length).toBeGreaterThan(1)
+    // The whole of what the job is run for is held to, so that nothing takes a part away from either command
+    const own = jobs.e2e.filter((line) => !/^\s*#/.test(line))
+    expect(own.slice(own.indexOf('    strategy:'), own.indexOf('    steps:'))).toEqual([
+      '    strategy:',
+      '      fail-fast: false',
+      '      matrix:',
+      '        cli: [node bundle, standalone program]',
+      `        part: [${parts.join(', ')}]`,
+      '        include:',
+      '          - cli: node bundle',
+      '            suite: ""',
+      '          - cli: standalone program',
+      '            suite: --quick',
+    ])
+    const step = steps('e2e')[stepWith('e2e', 'node e2e/run.mjs')]
+    expect(step).toMatch(/PART: \$\{\{ matrix\.part \}\}\n\s+run: node e2e\/run\.mjs \$SUITE --part=\$PART$/m)
+    expect(step).not.toMatch(/^ {8}if:/m)
+    // Each section is in what every run makes, or in one of the parts
+    const inside = new Set()
+    let at
+    for (const line of run.split('\n')) {
+      at = /^async function (\w+)\(/.exec(line)?.[1] ?? (line === '}' ? undefined : at)
+      if (/^\s*section\('/.test(line)) inside.add(at)
+    }
+    expect([...inside]).toEqual(['begin', ...parts, 'writtenDown'])
+    // What is checked beside the run is checked in one part's job, and that is a part there is
+    for (const text of ['node e2e/push.mjs', 'node e2e/https.mjs']) {
+      const only = /matrix\.part == '(\w+)'/.exec(steps('e2e')[stepWith('e2e', text)])?.[1]
+      expect(parts, text).toContain(only)
+    }
   })
 
   test('It is asked to stop and waited for, and no step of the workflow ends a program by force or looks for one by name', () => {
@@ -329,6 +371,7 @@ describe('what the jobs are held to running', () => {
     for (const text of [
       'node packages/cli/release.mjs',
       'sha256sum -c SHA256SUMS',
+      '$beside/prebuilds/linux-x64',
       'node e2e/install.mjs',
       'node scripts/notices.mjs --check --bun',
       'actions/upload-artifact@',
@@ -367,10 +410,10 @@ describe('what the jobs are held to running', () => {
     const build = steps('programs')[stepWith('programs', 'node packages/cli/release.mjs')]
     expect(build).toMatch(/id: build/)
     expect(build).not.toMatch(/^ {6}(?:- | {2})if:/m)
-    // The first of them follows the build, and so is run when the build passed. The two after it say so themselves.
+    // The first of them follows the build, and so is run when the build passed. The ones after it say so themselves.
     expect(stepWith('programs', 'sha256sum -c SHA256SUMS')).toBe(stepWith('programs', 'node packages/cli/release.mjs') + 1)
     expect(steps('programs')[stepWith('programs', 'sha256sum -c SHA256SUMS')]).not.toMatch(/^ {6}(?:- | {2})if:/m)
-    for (const text of ['node e2e/install.mjs', 'node scripts/notices.mjs --check --bun'])
+    for (const text of ['$beside/prebuilds/linux-x64', 'node e2e/install.mjs', 'node scripts/notices.mjs --check --bun'])
       expect(steps('programs')[stepWith('programs', text)], text).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && steps\.build\.outcome == 'success' \}\}$/m)
     const kept = steps('programs')[stepWith('programs', 'actions/upload-artifact@')]
     expect(kept).not.toMatch(/^ {6}(?:- | {2})if:/m)
@@ -379,7 +422,9 @@ describe('what the jobs are held to running', () => {
 
   test('the notifications are checked whatever became of the suite before them, where It was started', () => {
     const push = steps('e2e')[stepWith('e2e', 'node e2e/push.mjs')]
-    expect(push).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && matrix\.cli == 'node bundle' && steps\.stack\.outcome == 'success' \}\}$/m)
+    expect(push).toMatch(
+      /^ {8}if: \$\{\{ !cancelled\(\) && matrix\.cli == 'node bundle' && matrix\.part == 'agents' && steps\.stack\.outcome == 'success' \}\}$/m,
+    )
     expect(push).not.toMatch(/continue-on-error/)
   })
 
