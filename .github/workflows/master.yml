@@ -1,0 +1,55 @@
+name: It on master
+
+# Every push to master is held to the whole of the main workflow (it.yml), unless a pull request
+# has just passed it with the very same files. A merge gives master the files its pull request
+# was tested with, as long as master had not moved in between, and testing them again says
+# nothing new and keeps the few Macs there are from the pull requests that wait for one.
+#
+# What passed is known by the files themselves: a pull request's run that passed leaves a note
+# named for the git tree it was run on, and the tree of the commit on master is looked up among
+# them. Where there is no such note, or it cannot be read, everything is run.
+on:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  passed:
+    name: Have these files passed already
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.look.outputs.run }}
+    steps:
+      # A note counts only from a run of the main workflow, for a pull request from a branch of
+      # this repository, that passed as a whole. One from a fork could say anything.
+      - name: Look for a pull request that passed with them
+        id: look
+        # Not being able to tell is no failure: nothing is said, and everything is run
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tree=$(gh api "repos/$GITHUB_REPOSITORY/git/commits/$GITHUB_SHA" --jq .tree.sha)
+          runs=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=passed-$tree" --jq '.artifacts[] | select(.expired == false) | .workflow_run | select(.head_repository_id == .repository_id) | .id')
+          for run in $runs; do
+            url=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$run" --jq 'select(.path == ".github/workflows/it.yml" and .event == "pull_request" and .conclusion == "success") | .html_url')
+            [ -n "$url" ] || continue
+            echo "run=$url" >> "$GITHUB_OUTPUT"
+            echo "These files, tree $tree, passed in $url" | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          done
+          echo "No pull request passed with tree $tree, so everything is run" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  it:
+    name: It
+    needs: passed
+    # Left out only for a run that was found, and never because the look for one went wrong
+    if: ${{ !cancelled() && needs.passed.outputs.run == '' }}
+    uses: ./.github/workflows/it.yml
