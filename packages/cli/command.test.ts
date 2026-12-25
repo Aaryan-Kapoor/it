@@ -6811,6 +6811,20 @@ describe.skipIf(process.platform === 'win32' || !python)('what a person at a ter
         expect.stringMatching(/^This is It /),
         '',
       ])
+      // Where the service has noted that Windows will not let its connector have its lock, that is said with what clears it, and no file is named
+      const refused = path.join(m.it, 'connector-refused.json')
+      writeFileSync(refused, JSON.stringify({ pid: process.pid }))
+      const RESTART =
+        'What is done on a page does not reach the agents on this computer, because Windows will not let It change one of its own files. Restart the computer to clear this. Choose Restart and not Shut down, which may leave it as it is.'
+      expect((await atTerminal(m, ['status'])).shown.split('\n')).toEqual(
+        running.shown.split('\n').map((line) => (line.startsWith('It is not handing') ? RESTART : line)),
+      )
+      expect((await atTerminal(m, ['service', 'status'])).shown).toContain(RESTART)
+      expect(JSON.parse((await run(m, ['service', 'status'])).out).connector).toEqual({ running: false, refused: RESTART })
+      // A note that a service left which is gone says nothing
+      writeFileSync(refused, JSON.stringify({ pid: 2 ** 30 }))
+      expect((await atTerminal(m, ['status'])).shown).toBe(running.shown)
+      rmSync(refused)
       // An app whose add-on is held back, asked for by its name alone, is refused in words, and nothing is changed for the apps that were not named
       b.asked.length = 0
       const held = await run(m, ['setup', '--only', 'openclaw', '--no-service'])
@@ -7001,6 +7015,17 @@ describe.skipIf(process.platform === 'win32' || !python)('what a person at a ter
       '',
     ])
     expect(JSON.parse((await atTerminal(m, ['service', 'status', '--json'])).shown)).toMatchObject({ registered: true, running: false })
+    // Where Windows will not let it have its lock, that is why it is not running, and the one thing to do is said before anything else
+    writeFileSync(path.join(m.it, 'startup.json'), JSON.stringify({ key: 'a'.repeat(64), failures: 4, code: 'lock_refused', retryAt: Date.now() + 600_000 }))
+    const NOT_LET =
+      'It is not running, because Windows will not let it change one of its own files. Restart the computer to clear this. Choose Restart and not Shut down, which may leave it as it is. It then starts by itself. If it says this again after the restart, `it service logs` names the file.'
+    expect((await atTerminal(m, ['service', 'status'])).shown.split('\n')).toEqual([
+      NOT_LET,
+      `It is registered with the system to start by itself (${RUNS}).`,
+      '',
+    ])
+    expect((await atTerminal(m, ['status'])).shown.split('\n')[0]).toBe(NOT_LET)
+    rmSync(path.join(m.it, 'startup.json'))
     // Inside WSL, where Windows stops this Linux and It with it once its last window closes, that is said beside the service
     if (process.platform === 'linux') {
       const wsl = { WSL_DISTRO_NAME: 'Ubuntu' }

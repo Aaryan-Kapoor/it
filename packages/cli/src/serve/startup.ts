@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto'
 import { readFileSync, rmSync, statSync } from 'node:fs'
 import { rename } from 'node:fs/promises'
+import os from 'node:os'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { inHome, Problem, VERSION, writePrivate } from '../lib'
+import { LOCK_REFUSED, lockRefused, STARTS_AFTER } from '../refused'
 import { RELEASE } from './config'
 
 /**
@@ -10,13 +12,18 @@ import { RELEASE } from './config'
  * does not keep fetching or filling its log. That last wait repeats until it can start.
  */
 export const STARTUP_WAITS = [30_000, 120_000, 600_000] as const
+/** How long is waited after that many failed starts. */
+const waitAfter = (failures: number): number => STARTUP_WAITS[Math.min(failures, STARTUP_WAITS.length) - 1]!
 const file = () => inHome('startup.json')
 const recovery = 'Run `it serve` in a terminal to read why. After fixing it, run `it service install` to retry in the background.'
 /**
  * What to do after a failed start whose fix is known without reading why in a terminal. Sent to
  * `it serve` there, a service that was never set up only says to run `it setup`.
  */
-const RECOVERY = new Map([['not_set_up', 'Run `it setup`, which sets It up and starts it again in the background.']])
+const RECOVERY = new Map([
+  ['not_set_up', 'Run `it setup`, which sets It up and starts it again in the background.'],
+  [LOCK_REFUSED, STARTS_AFTER],
+])
 interface Attempt {
   key: string
   failures: number
@@ -149,12 +156,15 @@ export async function recoverStartup(
     signal,
     say,
     failure,
+    uptime = os.uptime,
   }: {
     supervised: boolean
     signal: AbortSignal
     say: (line: string) => void
     /** Told of a start that failed, and how many in a row have: whether or not another is tried, which is not said to whoever called. */
     failure?: (err: unknown, failures: number) => void | Promise<void>
+    /** How many seconds ago the system was started. */
+    uptime?: () => number
   },
 ): Promise<boolean> {
   if (!supervised) {
@@ -178,7 +188,11 @@ export async function recoverStartup(
     say(`automatic startup stopped (${before.code}); ${recovery}`)
     return false
   }
-  const wait = before ? Math.min(STARTUP_WAITS.at(-1)!, Math.max(0, before.retryAt! - Date.now())) : 0
+  // The wait is for a computer that stays as it is. One that was started anew since the last try
+  // failed may be rid of what was in the way, and whoever started it is there to see It come up
+  const anew = before !== null && before.retryAt! - waitAfter(before.failures) < Date.now() - uptime() * 1000
+  const wait = before && !anew ? Math.min(STARTUP_WAITS.at(-1)!, Math.max(0, before.retryAt! - Date.now())) : 0
+  if (anew) say(`the computer was started since the last failed start (${before!.code}); trying at once`)
   if (before && wait) {
     say(`startup retry waits ${Math.ceil(wait / 1000)} seconds (${before.code})`)
     await sleep(wait, undefined, { signal }).catch((err) => {
@@ -219,13 +233,13 @@ export async function recoverStartup(
     return failed
   } catch (err) {
     if (ready || (signal.aborted && !endedBeforeReady) || (err instanceof Problem && err.code === 'stopped')) throw err
-    const code = codeOf(err)
+    const code = lockRefused(err) ? LOCK_REFUSED : codeOf(err)
     const failures = (before?.failures ?? 0) + 1
     // Counting it stops nothing: whatever that does, the start is tried again as it would have been
     try {
       await failure?.(err, failures)
     } catch {}
-    const delay = needsChange.has(code) ? undefined : STARTUP_WAITS[Math.min(failures, STARTUP_WAITS.length) - 1]
+    const delay = needsChange.has(code) ? undefined : waitAfter(failures)
     try {
       writePrivate(file(), { key, failures, code, retryAt: delay === undefined ? null : Date.now() + delay } satisfies Attempt)
     } catch {

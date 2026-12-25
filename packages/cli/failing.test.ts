@@ -387,6 +387,32 @@ describe('a connector that cannot start', () => {
       await close()
     }
   })
+  test('one that Windows refused its lock is noted for as long as that is why it does not run', async () => {
+    process.env.DO_NOT_TRACK = '1'
+    const { connectorRefused, refusedLock } = await import('./src/refused')
+    // As a service before this one left it, under a number that a program has again
+    writeFileSync(path.join(home, 'connector-refused.json'), JSON.stringify({ pid: process.pid }))
+    expect(connectorRefused()).toBe(true)
+    const windows = () => {
+      const platform = Object.getOwnPropertyDescriptor(process, 'platform')!
+      Object.defineProperty(process, 'platform', { value: 'win32' })
+      try {
+        return refusedLock(Object.assign(new Error('EPERM: operation not permitted'), { code: 'EPERM' }), path.join(home, 'connector.lock'))
+      } finally {
+        Object.defineProperty(process, 'platform', platform)
+      }
+    }
+    // Refused once, it finds the claim it made itself at its next tries, and is told that another has the lock
+    const held = new Problem('A connector is already running for this folder.', 'already_running')
+    const errors = [windows(), held, held, new Problem('It’s folder has a name too long for this system.', 'home_unfit'), held]
+    const noted: boolean[] = []
+    await failing(errors.length, () => {
+      noted.push(connectorRefused())
+      return errors[noted.length - 1]
+    })
+    expect(noted).toEqual([false, true, true, true, false])
+    expect(connectorRefused()).toBe(false)
+  })
   test('sends nothing and leaves nothing where reporting is turned off', async () => {
     usage.begin()
     process.env.DO_NOT_TRACK = '1'

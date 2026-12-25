@@ -535,6 +535,9 @@ describe('what docs/troubleshooting.md says a service that could not start write
   // Made in those files, and never what a start ends with: a service asked to stop while it starts has stopped, which is no failure, and only setup and joining wait their turn for the folder
   const NOT_A_START = ['stopped', 'busy']
 
+  /** The word where Windows refuses a lock: no Problem's code as it comes up, but put in the place of the system's own as the start ends. */
+  const LOCK_REFUSED = readFileSync(path.join(root, 'packages/cli/src/refused.ts'), 'utf8').match(/^export const LOCK_REFUSED = '([a-z_]+)'$/m)?.[1]
+
   test('names every code of It’s own that a start can end with', () => {
     expect(named.length).toBeGreaterThan(20)
     const made = [...new Set(START.flatMap(problemsOf))].filter((code) => !NOT_A_START.includes(code))
@@ -546,17 +549,20 @@ describe('what docs/troubleshooting.md says a service that could not start write
       expect(shared, code).toContain(code)
       expect(named, code).toContain(code)
     }
+    expect(named).toContain(LOCK_REFUSED)
   })
 
   test('names the one word a start ends with where what stopped it has no code', () => {
     const main = readFileSync(path.join(root, 'packages/cli/src/main.ts'), 'utf8')
-    expect(main).toMatch(/const code = own \?\? \(\/\^E\[A-Z0-9_\]\{2,30\}\$\/\.test\(system\) \? system : 'error'\)\n\s+line\(`could not start: \$\{code\}`\)/)
+    expect(main).toMatch(/const code = own \?\? \(\/\^E\[A-Z0-9_\]\{2,30\}\$\/\.test\(system\) \? system : 'error'\)\n/)
+    // The word for a lock that Windows refused stands in its place, and nothing else does
+    expect(main).toMatch(/const refused = lockRefused\(err\)\n\s+line\(`could not start: \$\{refused \? LOCK_REFUSED : code\}`\)/)
     expect(named).toContain('error')
     expect(said).toMatch(/or the system's own code for what a file or a socket refused/)
   })
 
   test('names no code that the service does not make', () => {
-    const made = [...START.flatMap(problemsOf), ...problemsOf('packages/cli/src/lib.ts'), 'error']
+    const made = [...START.flatMap(problemsOf), ...problemsOf('packages/cli/src/lib.ts'), 'error', LOCK_REFUSED]
     expect(named.filter((code) => !made.includes(code))).toEqual([])
     expect(new Set(named).size).toBe(named.length)
   })

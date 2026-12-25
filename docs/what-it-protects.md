@@ -159,7 +159,7 @@ A publication has thirty minutes to upload and finish, including retries. The pe
 
 ### Logs name things by id
 
-What It writes down carries ids, counts, fixed codes and reasons. It never carries a credential, a title, a file's path, a name a person typed, an address on your network, an error's own words, what you asked an agent you started, the folder it runs in, what an agent said, or anything a page or a person sent.
+What It writes down carries ids, counts, fixed codes and reasons. It never carries a credential, a title, the path of a file of yours, a name a person typed, an address on your network, an error's own words, what you asked an agent you started, the folder it runs in, what an agent said, or anything a page or a person sent. A file of It's own can be named by its place in It's folder, such as `startup.json` or `backend/lock`, where It could not read or change it. Where the browser that draws the pictures of your pages does not start, the line has up to 300 characters of what that browser said, with every folder taken out.
 
 One file beside the log is not like it. While a conversation that It reopened (Auto-wake) or started from a workspace is running, everything its agent app prints is kept in a file of yours alone in `logs/`, so that the app's last line can be shown on the page if it ends with an error. That can be anything an agent says. The file is removed when the run ends, and the next time It starts if It was ended first.
 

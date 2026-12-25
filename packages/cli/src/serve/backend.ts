@@ -35,6 +35,7 @@ import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate'
 import { backendEnded, step } from '../failing'
 import { FUNCTIONS_HASH, functions } from '../functions.generated'
 import { ask, awaited, backendAt, direct, inHome, Problem, plainWord, psQuote, readJson, tookSaid, VERSION } from '../lib'
+import { refusedLock } from '../refused'
 import { startedAt } from '../win32'
 import {
   backendFolder,
@@ -585,7 +586,11 @@ function make(file: string, lock: Lock): boolean {
 function put(file: string, lock: Lock): void {
   const whole = `${file}.${lock.holder}.tmp`
   writeFlushed(whole, JSON.stringify(lock))
-  rename(whole, file)
+  try {
+    rename(whole, file)
+  } catch (err) {
+    throw refusedLock(err, file)
+  }
 }
 
 /**

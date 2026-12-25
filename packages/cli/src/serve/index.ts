@@ -11,6 +11,7 @@ import { beginRun, endRun, serviceCrashed, serviceNow, step, systemCodeOf } from
 import { direct, elsewhere, inHome, type Machine, machine, machineFile, notSetUp, Problem, readJson, stallsSaid, tookSaid, why, writePrivate } from '../lib'
 import { atUsualPriority } from '../priority'
 import { conversationsFile } from '../publish'
+import { lockRefused, noteConnectorRefused } from '../refused'
 import { launcherLooked, RESTART_CODE, startsByItself, stopFile, supervised } from '../service'
 import { standalone, sweepOldPrograms } from '../upgrade'
 import {
@@ -980,6 +981,8 @@ export async function connector(
   let heldSaidAt = 0
   /** How many times in a row the connector could not start, or ended with an error. */
   let notStarted = 0
+  // What a service before this one noted was of its own tries
+  noteConnectorRefused(false)
   while (!asked.aborted) {
     try {
       // A previous connector or service may have stopped with cleanup still pending. Do this
@@ -1021,6 +1024,7 @@ export async function connector(
     try {
       try {
         notOurs = await runConnector(say)
+        noteConnectorRefused(false)
       } finally {
         // A connector can write its old notes as it stops, whether it returns or throws.
         // Keep cleanup pending until every note is gone, before another connector starts.
@@ -1028,6 +1032,11 @@ export async function connector(
       }
     } catch (err) {
       say(`connector: could not start: ${why(err)}`)
+      const refused = lockRefused(err)
+      if (refused) say(`connector: ${refused}`)
+      // Refused once, this same program is told at its next try that another has the lock, by the claim it
+      // made itself: why it does not run is still what it was, and stays noted
+      if (refused || !(err instanceof Problem && err.code === 'already_running')) noteConnectorRefused(refused !== undefined)
       if (relaunchWhenFree && err instanceof Problem && err.code === 'already_running') {
         say('another It already runs the connector for this folder; this service waits for it to stop, and then starts again')
         heldTimes = 1

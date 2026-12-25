@@ -165,6 +165,42 @@ describe('a background service that cannot start', () => {
     }
   })
 
+  test('does not wait on a computer that was started since the last start failed, and waits again where that one fails as well', async () => {
+    for (let n = 0; n < 3; n++) {
+      await expect(fail()).rejects.toMatchObject({ code: 'offline' })
+      if (n < 2) vi.setSystemTime(record().retryAt)
+    }
+    // Ten minutes are left to wait, and two have gone by
+    vi.setSystemTime(Date.now() + 120_000)
+    const run = vi.fn(async () => {
+      throw new Problem('private explanation', 'offline')
+    })
+    // Started before the last try: the wait goes on
+    const controller = new AbortController()
+    const waiting = recoverStartup(run, { ...options(), signal: controller.signal, uptime: () => 121 })
+    controller.abort()
+    expect(await waiting).toBe(false)
+    expect(run).not.toHaveBeenCalled()
+    expect(said.at(-1)).toBe('startup retry waits 480 seconds (offline)')
+    // Started since
+    await expect(recoverStartup(run, { ...options(), uptime: () => 60 })).rejects.toMatchObject({ code: 'offline' })
+    expect(run).toHaveBeenCalledOnce()
+    expect(said).toContain('the computer was started since the last failed start (offline); trying at once')
+    expect(startupStatus()).toMatchObject({ failures: 4, retryAt: Date.now() + 600_000 })
+    const again = new AbortController()
+    const later = recoverStartup(run, { ...options(), signal: again.signal, uptime: () => 60 })
+    again.abort()
+    expect(await later).toBe(false)
+    expect(run).toHaveBeenCalledOnce()
+  })
+
+  test('does not wait less where only a person can put it right, whenever the computer was started', async () => {
+    expect(await fail('checksum')).toBe(false)
+    const run = vi.fn(async () => false)
+    expect(await recoverStartup(run, { ...options(), uptime: () => 0 })).toBe(false)
+    expect(run).not.toHaveBeenCalled()
+  })
+
   test('does not start again while waiting, and can be stopped during the wait', async () => {
     await expect(fail()).rejects.toMatchObject({ code: 'offline' })
     const controller = new AbortController()

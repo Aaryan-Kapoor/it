@@ -165,12 +165,14 @@ import { lenientAboutServiceMarks, nodeTooOld, quietAboutItsDatabase } from './n
 import { failure, foldRepeats, forPerson } from './output'
 import { keepToOwner } from './owner'
 import { conversationFolder, gather, noteConversation, publish, sendSmallPage, unlinkedNote } from './publish'
+import { CONNECTOR_REFUSED, cannotDo, cannotStart, connectorRefused, LOCK_REFUSED, lockRefused, notRunningForIt } from './refused'
 import { alone, asAdmin, nothingLeft, standing, startBackend } from './serve/backend'
 import { HTTPS_NAME, noteHttps, noteNetwork, readConfig } from './serve/config'
 import { failure as endedSaying } from './serve/ended'
 import { begin } from './serve/firstrun'
 import { serve } from './serve/index'
 import { onTheInternet, reachable } from './serve/network'
+import { startupStatus } from './serve/startup'
 import { funnelSaid, funnelWarning, inspectFunnel, servedAs, tailnetAddresses, tailnetName } from './serve/tailnet'
 import * as service from './service'
 import {
@@ -356,6 +358,8 @@ function appsSaid(found: LoadedStatus[], advise = true, withCodex = true, codexR
 /** What is said, to an agent as to a person, where some conversations are held back because a turn of theirs from before may still be running. */
 const HELD_SAID =
   'Some conversations are not reopened for now, since a turn of theirs from before may still be running here and could not be checked on or ended. `it runs` says which, and what lets them be reopened: once you have looked that nothing of them is running, `it runs clear` does.'
+/** What is said of a connector that does not answer, with why where the service has noted that Windows will not let it have its lock. */
+const noConnector = (): Record<string, unknown> => ({ running: false, ...(connectorRefused() ? { refused: CONNECTOR_REFUSED } : {}) })
 /** What a person is told of the background service, and of whether what is done on a page is being handed to the conversations on this machine, which is the connector's doing. */
 function serviceSaid(
   background: { registered: boolean; state: string; startup?: service.ServiceStatus['startup']; note?: string },
@@ -363,7 +367,8 @@ function serviceSaid(
   running: boolean,
 ): string[] {
   return [
-    ...(background.startup
+    // Where Windows will not let It have its lock, that is said as why It is not running, before anything else (`notRunning`)
+    ...(background.startup && background.startup.code !== LOCK_REFUSED
       ? [
           background.startup.paused
             ? `Automatic startup stopped after ${background.startup.failures} failed starts (${background.startup.code}). ${background.startup.hint}`
@@ -385,11 +390,13 @@ function serviceSaid(
         ]
       : []),
     ...(typeof connector.heldRuns === 'number' && connector.heldRuns > 0 ? [HELD_SAID] : []),
-    ...(running && connector.ok !== true
-      ? [
-          'It is not handing what is done on a page to the conversations on this machine, so nothing done there reaches an agent here by itself. `it service logs` says what it met.',
-        ]
-      : []),
+    ...(running && connector.ok !== true && typeof connector.refused === 'string'
+      ? [connector.refused]
+      : running && connector.ok !== true
+        ? [
+            'It is not handing what is done on a page to the conversations on this machine, so nothing done there reaches an agent here by itself. `it service logs` says what it met.',
+          ]
+        : []),
   ]
 }
 
@@ -1677,6 +1684,7 @@ async function notRunning(found: Answers): Promise<Problem> {
       'offline',
       `Stop whatever is using that port, or choose another first port for It by setting IT_PORT. ${notRunningHint()}`,
     )
+  if (startupStatus()?.code === LOCK_REFUSED) return notRunningForIt()
   return port !== undefined && (await healthy(backendAt(port).site))
     ? new Problem(
         'It is not running on this machine: only its backend program is, as it is while `it setup` is at work.',
@@ -3557,7 +3565,7 @@ async function status(a: Args) {
   const blocked = found === 'not let ask'
   const learned = (machine as { latest?: unknown } | null | undefined)?.latest
   const newerOut = typeof learned === 'string' && newer(learned, VERSION) ? learned : null
-  const connector = blocked ? { running: null } : ((await connectorHealth()) ?? { running: false })
+  const connector = blocked ? { running: null } : ((await connectorHealth()) ?? noConnector())
   const runtimes = connector.addons as Record<string, HarnessStatus['runtime']> | undefined
   // Where the add-ons reach the connector at a port, as on Windows, a proxy that this
   // environment names for this machine's own address keeps Claude Code's add-on from asking
@@ -3744,7 +3752,12 @@ async function keepRunning(a: Args, named: string, command: string, run: (line: 
     const own = err instanceof Problem && /^[a-z_]{1,40}$/.test(err.code) ? err.code : undefined
     const system = String((err as { code?: unknown })?.code ?? '')
     const code = own ?? (/^E[A-Z0-9_]{2,30}$/.test(system) ? system : 'error')
-    line(`could not start: ${code}`)
+    const refused = lockRefused(err)
+    line(`could not start: ${refused ? LOCK_REFUSED : code}`)
+    if (refused) {
+      line(refused)
+      throw cannotStart(service.supervised() || service.installedHereOr(false))
+    }
     if (process.stderr.isTTY) throw err
     const fixed = err instanceof Problem ? SAID_WITHOUT_A_TERMINAL.get(err.code) : undefined
     throw fixed ? fixed() : new Problem(`${named} could not start.`, code, `Run \`${command}\` in a terminal to read why.`)
@@ -3766,7 +3779,7 @@ async function serviceCommand(a: Args) {
     // Where It was never set up there is no It to speak of, here or joined: a person is told that, as `it status` tells it
     if (forPerson(a) && !enrolledHere() && !here) return tell(['It is not set up on this machine. Run `it setup`.'])
     const found = await answers()
-    const stands = { ...service.status(), running: found === 'it', connector: (await connectorHealth()) ?? { running: false } }
+    const stands = { ...service.status(), running: found === 'it', connector: (await connectorHealth()) ?? noConnector() }
     if (!forPerson(a)) return out(stands)
     return tell([
       stands.running
@@ -4991,7 +5004,8 @@ main(words).then(
     const p = err instanceof Problem ? err : writeRefused(err) ? readOnlyHere() : new Problem(String((err as Error)?.message ?? err))
     counted(p.code)
     crashed(err)
-    failure(p, outputArgs(words.slice(1)))
+    // Counted as it was, and said as what it is: Windows refusing one of It's locks is no sandbox's doing
+    failure(lockRefused(err) ? cannotDo() : p, outputArgs(words.slice(1)))
     return end(p.code === 'invalid' ? 2 : 1)
   },
 )
