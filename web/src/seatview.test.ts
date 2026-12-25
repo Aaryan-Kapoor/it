@@ -209,7 +209,7 @@ test('a display locked to another page cannot be chosen to show this one, and sa
   }
   try {
     deskLockedTo = { slug: 'map', title: 'Street map' }
-    expect([(await row()).disabled, (await row()).querySelector('small')!.textContent]).toEqual([true, 'Kept to “Street map”; unlock it under Displays'])
+    expect([(await row()).disabled, (await row()).querySelector('small')!.textContent]).toEqual([true, 'Locked to “Street map”. Unlock it under Displays.'])
     expect(host.querySelector('.ws-scr > .menu-said:last-child')!.textContent).toBe('locked')
     deskLockedTo = { slug: w.face.slug, title: w.title }
     expect((await row()).disabled).toBe(false)

@@ -1581,7 +1581,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                           {here
                             ? 'Showing it now'
                             : barred
-                              ? `Kept to “${theirs(barred.title)}”; unlock it under Displays`
+                              ? `Locked to “${theirs(barred.title)}”. Unlock it under Displays.`
                               : !wakes
                                 ? 'It shows the next time it wakes'
                                 : d.shows
