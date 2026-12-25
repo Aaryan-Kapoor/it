@@ -258,35 +258,41 @@ describe('what the jobs are held to running', () => {
     expect(stepWith('test', 'uses: oven-sh/setup-bun@')).toBeGreaterThan(-1)
   })
 
-  test('each system’s unit tests are cut into halves that together run every test file, and what is run beside them is run once, in the first half', () => {
+  test('each system’s unit tests are cut into parts that together run every test file, and what is run beside them is run once, in the first part', () => {
     const job = jobs.test.filter((line) => !/^\s*#/.test(line)).join('\n')
-    // Every system has both halves, and the job's name says which half it is. The whole of what
-    // the job is run for is held to, so that nothing takes a half of a system away again
+    // Every system has as many parts as it says it is cut into, and the job's name says which part it
+    // is. The whole of what the job is run for is held to, so that nothing takes a part of a system away
     const own = job.split('\n')
     expect(own.slice(own.indexOf('    strategy:'), own.indexOf('    steps:'))).toEqual([
       '    strategy:',
       '      fail-fast: false',
       '      matrix:',
       '        os: [ubuntu-latest, macos-latest, windows-latest]',
-      '        shard: [1, 2]',
+      '        shard: [1, 2, 3]',
+      '        exclude:',
+      '          - os: macos-latest',
+      '            shard: 3',
       '        include:',
       '          - os: ubuntu-latest',
       '            experimental: false',
+      '            of: 3',
       '          - os: macos-latest',
       '            experimental: false',
+      '            of: 2',
       '          - os: windows-latest',
       '            experimental: true',
+      '            of: 3',
     ])
-    expect(job).toMatch(/^ {4}name: Unit tests \(\$\{\{ matrix\.os \}\}, \$\{\{ matrix\.shard \}\} of 2\)$/m)
-    // The one run of vitest is told which half it is, of as many as there are
+    expect(job).toMatch(/^ {4}name: Unit tests \(\$\{\{ matrix\.os \}\}, \$\{\{ matrix\.shard \}\} of \$\{\{ matrix\.of \}\}\)$/m)
+    // The one run of vitest is told which part it is, of as many as there are
     const tests = steps('test').filter((step) => /run: npm test\b/.test(step))
     expect(tests).toHaveLength(1)
-    expect(tests[0]).toMatch(/run: npm test -- --shard=\$\{\{ matrix\.shard \}\}\/2$/m)
+    expect(tests[0]).toMatch(/run: npm test -- --shard=\$\{\{ matrix\.shard \}\}\/\$\{\{ matrix\.of \}\}$/m)
     expect(tests[0]).toMatch(/if: \$\{\{ !cancelled\(\) \}\}$/m)
-    // What the tests need is come by in each half, before the tests run
+    // What the tests need is come by in each part, before the tests run
     const at = stepWith('test', 'run: npm test')
     for (const step of steps('test').slice(0, at)) expect(step).not.toMatch(/matrix\.shard/)
-    // What is run beside them under Bun, in the first half alone
+    // What is run beside them under Bun, in the first part alone
     const beside = steps('test').slice(at + 1)
     expect(beside.length).toBeGreaterThan(0)
     for (const step of beside) expect(step).toMatch(/if: \$\{\{ !cancelled\(\) && matrix\.shard == 1\b/)

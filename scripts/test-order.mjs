@@ -1,48 +1,52 @@
 // The order the unit tests' files are run in, and how they are shared out where they are cut in
 // parts: by how long each takes, the longest first. Vitest goes by the project's name, then by a
 // file's size, and cuts by a hash of its name, so the longest file began late and ran on alone.
+import { statSync } from 'node:fs'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { BaseSequencer } from 'vitest/node'
 
-/**
- * The seconds of the files that take long on GitHub's runners: on Linux and macOS, and on Windows.
- * They need not be exact, and a file that is not here is run all the same, as a short one. A new
- * file that takes more than half a minute belongs here.
- */
-const SECONDS = {
-  'packages/cli/connector.test.ts': [623, 79],
-  'packages/cli/backend.test.ts': [380, 103],
-  'packages/cli/command.test.ts': [387, 69],
-  'packages/cli/offline.test.ts': [351, 294],
-  'web/src/callshield.test.ts': [325, 338],
-  'packages/cli/serve.test.ts': [151, 262],
-  'web/src/press.browser.test.ts': [75, 62],
-  'convex/bulk.test.ts': [68, 1],
-  'packages/cli/network.test.ts': [58, 1],
-  'web/src/app.test.ts': [54, 51],
-  'web/src/mount.test.ts': [53, 57],
-  'packages/cli/t3.test.ts': [47, 39],
-  'web/src/sitebar.test.ts': [45, 47],
-  'packages/cli/held.test.ts': [44, 109],
-  'packages/content/content.test.ts': [40, 71],
-  'packages/cli/wake.test.ts': [39, 15],
-  'packages/content/seat.test.ts': [38, 30],
-  'packages/content/page.test.ts': [37, 40],
-  'packages/cli/two-services.test.ts': [36, 1],
-  'web/src/call.test.ts': [34, 35],
-  'packages/cli/restore.test.ts': [34, 1],
-  'packages/cli/door.test.ts': [31, 41],
-  'packages/content/scrolled.test.ts': [30, 31],
-  'addons/opencode/addon.test.ts': [28, 1],
-  'packages/content/links.test.ts': [28, 21],
-  'packages/content/rewritten.test.ts': [27, 26],
-  'convex/backend.test.ts': [26, 18],
-  'packages/cli/setup.test.ts': [24, 207],
-  'packages/cli/windows.test.ts': [1, 32],
-}
-const SHORT = 4
+const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 
-/** About how many files run at a time: what runs alone at the end of a part counts for as many. */
+/**
+ * The seconds of the files that take long on GitHub's runners: on Linux, on macOS and on Windows.
+ * They need not be exact. A file that is not here is counted by its size, and a run on GitHub
+ * warns of each that takes far from what it is counted as (see `Aged`).
+ */
+export const SECONDS = {
+  'packages/cli/connector.test.ts': [607, 637, 93],
+  'packages/cli/command.test.ts': [417, 475, 67],
+  'packages/cli/offline.test.ts': [292, 411, 269],
+  'web/src/callshield.test.ts': [311, 371, 336],
+  'packages/cli/backend.test.ts': [332, 351, 112],
+  'packages/cli/serve.test.ts': [179, 153, 212],
+  'packages/cli/setup.test.ts': [11, 39, 185],
+  'web/src/press.browser.test.ts': [49, 118, 55],
+  'convex/bulk.test.ts': [77, 83, 1],
+  'packages/cli/network.test.ts': [72, 61, 1],
+  'packages/content/content.test.ts': [32, 71, 64],
+  'web/src/app.test.ts': [47, 59, 50],
+  'web/src/mount.test.ts': [51, 57, 58],
+  'packages/cli/restore.test.ts': [28, 49, 1],
+  'packages/cli/t3.test.ts': [45, 47, 39],
+  'web/src/sitebar.test.ts': [44, 45, 43],
+  'packages/content/seat.test.ts': [32, 45, 30],
+  'packages/content/page.test.ts': [35, 39, 43],
+  'packages/cli/wake.test.ts': [35, 42, 19],
+  'web/src/call.test.ts': [34, 35, 39],
+  'packages/cli/door.test.ts': [26, 30, 37],
+  'web/src/mounts.test.ts': [16, 35, 18],
+  'packages/content/links.test.ts': [14, 33, 19],
+  'packages/cli/tour/parts/board.test.ts': [22, 25, 23],
+  'packages/content/fullscreen.test.ts': [14, 24, 16],
+  'packages/content/still.test.ts': [13, 17, 23],
+  'packages/cli/wake-windows.test.ts': [1, 1, 22],
+  'convex/backend.test.ts': [17, 17, 17],
+  'packages/runtime/runtime.test.ts': [4, 5, 4],
+  'convex/workspaces.test.ts': [2, 3, 1],
+}
+
+/** About how many files run at a time. */
 const AT_ONCE = 3
 /**
  * The seconds of what the first part runs once vitest has ended, under Bun (.github/workflows/it.yml).
@@ -50,7 +54,15 @@ const AT_ONCE = 3
  */
 const BESIDE = { linux: 0, darwin: 50, win32: 50 }
 
-export const seconds = (file, platform = process.platform) => SECONDS[file]?.[platform === 'win32' ? 1 : 0] ?? SHORT
+/** About what a file takes that nobody has timed: most take a tenth of a second for each kilobyte, and the long ones more. */
+function bySize(file) {
+  try {
+    return Math.max(1, (0.15 * statSync(path.join(root, file)).size) / 1024)
+  } catch {
+    return 4
+  }
+}
+export const seconds = (file, platform = process.platform) => SECONDS[file]?.[platform === 'win32' ? 2 : platform === 'darwin' ? 1 : 0] ?? bySize(file)
 
 /**
  * What is to be run, the longest first. Each is `{ file, project, order }`, and a file that several
@@ -66,25 +78,31 @@ export function longestFirst(runs, platform) {
 }
 
 /**
- * The same in `count` parts: each, the longest first, goes to the part that has the least so far.
- * What has a later `order` runs at the end of its part, all at once and with nothing beside it. So
- * it is kept together, for one part to wait for it and not each of them, and that part is given
- * less of the rest: the longest of them ends after about half as long again as its share.
+ * The same in `count` parts: each, the longest first, goes where it would begin soonest, counting
+ * what comes after a part's files as well, with `AT_ONCE` of them run at a time. What has a later
+ * `order` runs at the end of its part, all at once and with nothing beside it. So it is kept
+ * together, for one part to wait for it and not each of them. The longest of them ends after about
+ * half as long again as its share.
  */
 export function parts(runs, count, platform = process.platform) {
-  const all = Array.from({ length: count }, (_, at) => ({ total: at === 0 ? AT_ONCE * (BESIDE[platform] ?? 0) : 0, runs: [] }))
-  const give = (some, total) => {
-    const least = all.reduce((a, b) => (b.total < a.total ? b : a))
-    least.runs.push(...some)
-    least.total += total
-  }
+  // Until when each of the files run at a time keeps its part busy, and what comes after them all
+  const all = Array.from({ length: count }, (_, at) => ({ busy: Array(AT_ONCE).fill(0), after: at === 0 ? (BESIDE[platform] ?? 0) : 0, runs: [] }))
+  const soonest = (when) => all.reduce((a, b) => (when(b) < when(a) ? b : a))
   const ordered = longestFirst(runs, platform)
-  for (const later of Map.groupBy(
+  const later = Map.groupBy(
     ordered.filter((run) => run.order > 0),
     (run) => run.order,
-  ).values())
-    give(later, AT_ONCE * 1.5 * later[0].seconds)
-  for (const run of ordered) if (!(run.order > 0)) give([run], run.seconds)
+  )
+  for (const some of later.values()) {
+    const part = soonest((one) => one.after)
+    part.runs.push(...some)
+    part.after += 1.5 * some[0].seconds
+  }
+  for (const run of ordered.filter((run) => !(run.order > 0))) {
+    const part = soonest((one) => Math.min(...one.busy) + one.after)
+    part.runs.push(run)
+    part.busy[part.busy.indexOf(Math.min(...part.busy))] += run.seconds
+  }
   return all.map((part) => part.runs)
 }
 
@@ -104,5 +122,28 @@ export class ByTime extends BaseSequencer {
 
   async sort(specs) {
     return longestFirst(this.#runs(specs)).map((run) => run.spec)
+  }
+}
+
+/** The files that took more than a minute more or less than they are counted as, and half as long again or two thirds of it, in words. */
+export const aged = (took, platform) =>
+  Object.entries(took)
+    .map(([file, took]) => ({ file, took: Math.round(took), counted: Math.round(seconds(file, platform)) }))
+    .filter(({ took, counted }) => Math.abs(took - counted) > 60 && Math.max(took, counted) > 1.5 * Math.min(took, counted))
+    .map(
+      ({ file, took, counted }) =>
+        `${file} took ${took} seconds and is counted as ${counted}. Give it its time in scripts/test-order.mjs, so that the jobs stay even.`,
+    )
+
+/** Says, on the page of a run on GitHub, which files' times have grown old. It fails nothing. */
+export class Aged {
+  onTestRunEnd(modules) {
+    const took = {}
+    for (const one of modules) {
+      const file = path.relative(root, one.moduleId).replaceAll('\\', '/')
+      // A file that several projects run between them took what it took in all of them
+      took[file] = (took[file] ?? 0) + one.diagnostic().duration / 1000
+    }
+    for (const line of aged(took)) console.log(`::warning file=scripts/test-order.mjs::${line}`)
   }
 }
