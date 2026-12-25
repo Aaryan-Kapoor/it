@@ -31,7 +31,7 @@ import {
 } from '@it/protocol'
 import { useConvex } from 'convex/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { attendance, SITE_TOUCH_MS, siteTouchedAt } from './attended'
+import { type Attendance, actedIn, attendance, SITE_TOUCH_MS, siteTouchedAt } from './attended'
 import { askTwice } from './backend'
 import { EmbedLayer } from './embeds'
 import {
@@ -170,6 +170,43 @@ export function useTriedAgain(is: 'loading' | 'shown' | 'failed', again: () => v
   }, [again])
 }
 /** What a page is told when it asked for fullscreen other than on the person's own click or key in it. */
+/**
+ * An address that the document in `frame` asks to have opened in a tab of its own: a link to an
+ * address only the person's system can open, which a sandboxed frame cannot hand to it, or It.open.
+ * It is opened only from the person's own click or key in that document: the frame holds the
+ * keyboard, which a click or a key in it gives it, and the browser says that the person has just
+ * acted. It is opened while this message is being handled, which is when WebKit still counts the
+ * person's gesture, and with no hold either way and no referrer: the window has no opener, and the
+ * site no handle on it.
+ */
+export function openAsked(
+  e: MessageEvent,
+  frame: HTMLIFrameElement | null,
+  { activation, inFrame, lastElsewhere }: Attendance,
+  allowed: () => boolean,
+  live: () => boolean,
+): void {
+  const url = openedForAPage((e.data as { url?: unknown }).url)
+  if (!url || !inFrame() || (activation && !activation.isActive) || !allowed()) return
+  const open = () => {
+    window.open(url, '_blank', 'noopener,noreferrer')
+  }
+  // Where the browser says with the message that they acted in the document that sent it, that is all there is to know
+  const unsure = activation && !actedIn(e, frame) ? lastElsewhere() + SITE_TOUCH_MS - Date.now() : 0
+  if (unsure <= 0) {
+    open()
+    return
+  }
+  // The browser says the person has just acted, but so soon after a click on the site itself that
+  // it cannot yet be told which click it means, and a page could take the site's for its own. Once
+  // the site's has worn off, a click in the page is still being reported, and the address is opened
+  // then. Another click on the site meanwhile makes it impossible to tell, and then it is not
+  // opened at all.
+  const noted = siteTouchedAt()
+  setTimeout(() => {
+    if (live() && siteTouchedAt() === noted && activation?.isActive && inFrame()) open()
+  }, unsure)
+}
 const NOT_FROM_THE_PAGE =
   'It goes fullscreen for a page only on a click or a key in the page itself, and not just after a click on It or just after fullscreen was left. Ask again on the next click in the page.'
 /** What a page is told of It's fullscreen. */
@@ -519,7 +556,7 @@ export function Mount({
       () => frame.current,
       () => cameInFront.current,
     )
-    const { activation, inFrame, lastElsewhere, attended } = presence
+    const { activation, inFrame, attended } = presence
     const toPage = (to: MessagePort, message: SiteToPage) => to.postMessage(message)
     // The players and maps of the document the frame shows now, which go when it does
     const embeds = layer.current
@@ -1332,27 +1369,7 @@ export function Mount({
       if (!live || e.source !== frame.current?.contentWindow) return
       const type = (e.data as { type?: unknown } | null)?.type
       if (type === 'it:open') {
-        // An address the page asks to have opened in a tab of its own: a link to an address only
-        // the person's system can open, which a sandboxed frame cannot hand to it, or It.open.
-        // It is opened only from the person's own click or key in the page: the frame holds the
-        // keyboard, which a click or a key in it gives it, and the browser says that the person
-        // has just acted. It is opened while this message is being handled, which is when WebKit
-        // still counts the person's gesture, and with no hold either way and no referrer: the
-        // window has no opener, and the site no handle on it.
-        const url = openedForAPage((e.data as { url?: unknown }).url)
-        if (!url || !inFrame() || (activation && !activation.isActive) || !allowed()) return
-        const open = () => void window.open(url, '_blank', 'noopener,noreferrer')
-        const unsure = activation ? lastElsewhere() + SITE_TOUCH_MS - Date.now() : 0
-        if (unsure <= 0) return open()
-        // The browser says the person has just acted, but so soon after a click on the site
-        // itself that it cannot yet be told which click it means, and a page could take the
-        // site's for its own. Once the site's has worn off, a click in the page is still being
-        // reported, and the address is opened then. Another click on the site meanwhile makes
-        // it impossible to tell, and then it is not opened at all.
-        const noted = siteTouchedAt()
-        setTimeout(() => {
-          if (live && siteTouchedAt() === noted && activation?.isActive && inFrame()) open()
-        }, unsure)
+        openAsked(e, frame.current, presence, allowed, () => live)
         return
       }
       if (type === 'it:fullscreen') {
@@ -1385,9 +1402,11 @@ export function Mount({
         // seconds later while the browser still reports the click that opened it: a click in the
         // page after that one has worn off counts. Nor may this showing have been put in front
         // of another so recently that the click was in the document before it, which is not this
-        // one's to act on. Leaving needs none of this
+        // one's to act on. Where the browser says with the message itself that the click was in this
+        // document, only the end of fullscreen is waited out. Leaving needs none of this
         const elsewhere = Math.max(siteTouchedAt(), cameInFront.current)
-        if (asked.on && (!inFrame() || (activation && !activation.isActive) || Date.now() - elsewhere <= SITE_TOUCH_MS || fullscreenJustLeft()))
+        const own = actedIn(e, frame.current) && !fullscreenJustLeft(SITE_TOUCH_MS)
+        if (asked.on && (!inFrame() || (activation && !activation.isActive) || (!own && Date.now() - elsewhere <= SITE_TOUCH_MS) || fullscreenJustLeft()))
           return refuse(NOT_FROM_THE_PAGE)
         ;(asked.on ? enterFullscreen() : leaveFullscreen()).then(
           () => toPage(to, { type: 'it:result', requestId, ok: true }),

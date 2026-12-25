@@ -109,7 +109,7 @@ describe('the script inside a page', () => {
     const ask = (origin: string, source: unknown, data: unknown) =>
       p.w.dispatchEvent(Object.assign(new p.w.Event('message'), { origin, source, data, ports: [] }))
     ask(APP, p.w.parent, { type: 'it:who', nonce: 'asked-1' })
-    expect(p.hellos.filter((m) => m.type === 'it:here')).toEqual([{ type: 'it:here', nonce: 'asked-1', doc: named }])
+    expect(p.hellos.filter((m) => m.type === 'it:here')).toEqual([{ type: 'it:here', nonce: 'asked-1', doc: named, acted: false }])
     // Asked from another window, or by the window above with something other than the site in it, it says nothing
     const elsewhere = new JSDOM('', { url: APP }).window
     ask(APP, elsewhere, { type: 'it:who', nonce: 'asked-2' })

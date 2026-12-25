@@ -629,6 +629,39 @@ describe('the frame around a page', () => {
     elsewhere.remove()
   })
 
+  test('where the browser says with the message itself that the person had just acted in the page, what the page asks to have opened is opened at once, however lately the site was pressed', async () => {
+    await renderHeld()
+    vi.setSystemTime(Date.now() + 3_600_000)
+    const page = framed()
+    const proto = MessageEvent.prototype as { userActivation?: unknown }
+    Object.defineProperty(proto, 'userActivation', { configurable: true, get: () => null })
+    const opened: unknown[] = []
+    vi.spyOn(window, 'open').mockImplementation((url) => {
+      opened.push(url)
+      return null
+    })
+    const asks = (url: string, isActive: boolean) =>
+      act(async () => {
+        const e = new MessageEvent('message', { data: { type: 'it:open', url }, origin: 'null', source: page.frame.contentWindow })
+        Object.defineProperty(e, 'userActivation', { value: { isActive } })
+        window.dispatchEvent(e)
+        await vi.advanceTimersByTimeAsync(1)
+      })
+    try {
+      // The press on the card that opened the page, and one in the page a moment later
+      window.dispatchEvent(new Event('pointerdown'))
+      page.frame.setAttribute('tabindex', '0')
+      page.frame.focus()
+      active = true
+      await asks('https://elsewhere.test/a', false)
+      expect(opened).toEqual([])
+      await asks('https://elsewhere.test/b', true)
+      expect(opened).toEqual(['https://elsewhere.test/b'])
+    } finally {
+      delete proto.userActivation
+    }
+  })
+
   test('a small message that would write out as an enormous one is refused before it is written out', async () => {
     const page = await show()
     await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })

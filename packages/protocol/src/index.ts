@@ -2185,8 +2185,12 @@ export type PageToSite =
   | { type: 'it:store'; requestId: string; key: string; value: unknown }
   /** The page's showing is over. The site shows the page again. */
   | { type: 'it:lapsed' }
-  /** The answer to the site's `it:who`, posted to the window that framed the page and not over the channel: the value it was asked with, and this document's own name. */
-  | { type: 'it:here'; nonce: string; doc: string }
+  /**
+   * The answer to the site's `it:who`, posted to the window that framed the page and not over the channel: the value it was asked with, and this document's own name.
+   * `acted` is whether the person has just pressed or typed in this document, as its script heard them, and is left out where it cannot tell. It is the page's word
+   * alone, which the site goes by only for whose the keyboard is (web/src/keyboard.ts).
+   */
+  | { type: 'it:here'; nonce: string; doc: string; acted?: boolean }
   /** The page's own script failed with this. The site says so above the page: left unsaid, a button that does nothing looks like an agent that does not answer. */
   | { type: 'it:fault'; message: string }
   /**

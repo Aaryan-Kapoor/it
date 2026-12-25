@@ -250,8 +250,7 @@ function emit(): void {
  */
 function post(to: MessagePort, message: PageToSite): void {
   try {
-    if (message.type === 'it:action' && answersOnWindow())
-      window.parent.postMessage(message, { targetOrigin: config.app, includeUserActivation: true } as WindowPostMessageOptions)
+    if (message.type === 'it:action' && answersOnWindow()) tellSite(message)
     else to.postMessage(message)
   } catch {
     if (!('requestId' in message)) return
@@ -280,6 +279,11 @@ function send(message: PageToSite): void {
 // frames a call, and what the site says of it comes back over that channel, as for any action.
 // Everywhere else, and in any other page, an action goes over the channel.
 const STAMPS: boolean = typeof MessageEvent === 'function' && 'userActivation' in MessageEvent.prototype
+/** Posts to the site on this window, with the browser's own word, where it gives one, on whether the person had just acted in this document. */
+function tellSite(message: PageToSite): void {
+  if (STAMPS) window.parent.postMessage(message, { targetOrigin: config.app, includeUserActivation: true } as WindowPostMessageOptions)
+  else window.parent.postMessage(message, config.app)
+}
 /** Whether the site frames this document as the small page of a call, as the channel in use says. */
 let framesCall = false
 const answersOnWindow = () => STAMPS && framesCall
@@ -808,7 +812,7 @@ window.addEventListener('message', (e) => {
   if (e.source !== window.parent || e.origin !== config.app) return
   const type = e.data?.type
   if (type === 'it:who') {
-    if (typeof e.data.nonce === 'string') window.parent.postMessage({ type: 'it:here', nonce: e.data.nonce.slice(0, 64), doc } satisfies PageToSite, config.app)
+    if (typeof e.data.nonce === 'string') tellSite({ type: 'it:here', nonce: e.data.nonce.slice(0, 64), doc, ...acted() })
     return
   }
   if (type === 'it:gone') return lost()
@@ -847,6 +851,18 @@ window.addEventListener('message', (e) => {
   sendHeld()
   flush()
 })
+// Whether the person has just pressed or typed in this document, told with that answer, so that the
+// site gives the keyboard back to someone typing in its own box where a script here took it, and
+// leaves it here where they came for it. Heard here and not asked of the browser, since Firefox says
+// it of the whole tab. A press in a frame inside the page is not heard, and nothing is said then
+const ACTED_MS = 1000
+let actedAt = Number.NEGATIVE_INFINITY
+const heardActing = (e: Event) => {
+  if (e.isTrusted) actedAt = performance.now()
+}
+window.addEventListener('pointerdown', heardActing, true)
+window.addEventListener('keydown', heardActing, true)
+const acted = (): { acted?: boolean } => (document.activeElement?.localName === 'iframe' ? {} : { acted: performance.now() - actedAt < ACTED_MS })
 // This document's own name. The site answers each document once, however often it asks. It is
 // named afresh only when the site has taken it to be gone, and it asks for a channel again.
 let doc = id()
@@ -1208,9 +1224,9 @@ afterSetting(TOKENS, 'value', (it) => ownersOf.get(it) ?? null)
 for (const name of ['target', 'href']) noteOwner(kinds.SVGAElement?.prototype, name)
 afterSetting(kinds.SVGAnimatedString?.prototype, 'baseVal', (it) => ownersOf.get(it) ?? null)
 
-/** Asks the site to open an address in a tab of its own. Sent on the window, so that the browser still counts the person's click when the site opens it. */
+/** Asks the site to open an address in a tab of its own. Sent on the window, so that the browser still counts the person's click when the site opens it, and says, where it can, that the click was in this page. */
 function openedBySite(href: string): void {
-  window.parent.postMessage({ type: 'it:open', url: href } satisfies PageToSite, config.app)
+  tellSite({ type: 'it:open', url: href })
 }
 /** The link a click or a key followed, which is the nearest one around what was clicked. */
 const linkIn = (path: EventTarget[]) => path.find((el): el is Element => el instanceof Element && isLink(el))
@@ -2516,7 +2532,7 @@ function askFullscreen(on: boolean, el: Element): Promise<void> {
       fullscreenEvent(el, 'error')
       reject(new TypeError(result.error))
     })
-    window.parent.postMessage({ type: 'it:fullscreen', requestId, on } satisfies PageToSite, config.app)
+    tellSite({ type: 'it:fullscreen', requestId, on })
   })
 }
 

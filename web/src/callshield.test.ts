@@ -413,7 +413,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       60_000,
     )
 
-  for (const place of ['window', 'card', 'seat'] as const)
+  for (const place of ['window', 'card', 'seat', 'page'] as const)
     test.skipIf(!installed(type) || !saysWhose)(
       `a press on a small page ${PLACE[place]} a moment after a press on the site's own is the person's answer at once`,
       async () => {
