@@ -6,6 +6,7 @@ import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef,
 import { Aloud } from './aloud'
 import { AppMark } from './appmark'
 import { handsOn } from './asked'
+import { IconSend } from './brand'
 import { Dialog } from './dialog'
 import { Glyph } from './glyphs'
 import { used } from './used'
@@ -47,7 +48,7 @@ function ComposerPicture() {
           </span>
           <span className="cp-grow" />
           <span className="cp-send" data-ready="">
-            <Glyph name="up" size={18} />
+            <IconSend />
           </span>
         </div>
         <div className="cp-where">

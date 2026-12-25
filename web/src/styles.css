@@ -594,7 +594,7 @@ button.primary:hover:not(:disabled),
 .page-talk-reply:hover,
 .page-talk-send:hover:not([aria-disabled="true"]),
 .ws-send:hover:not([aria-disabled="true"]),
-.cp-send[data-ready]:hover,
+.cp-send:hover:not([aria-disabled="true"]),
 .ws-retry:hover:not([aria-disabled="true"]),
 .ws-p-fail-try:hover:not([aria-disabled="true"]),
 .ws-fail-a button[data-primary]:hover:not([aria-disabled="true"]) {
@@ -3080,7 +3080,11 @@ input.card-title::selection {
   border-color: var(--ring);
   box-shadow: 0 0 0 2px var(--ring);
 }
-.page-talk-send {
+/* Send is one button wherever an agent is typed to, over a page and in a workspace, and Start in the
+   composer is the same one: as tall as the box beside it, by a pointer as by a finger, and faint while there is nothing to send */
+.page-talk-send,
+.ws-send,
+.cp-send {
   flex: none;
   display: grid;
   place-items: center;
@@ -3092,7 +3096,18 @@ input.card-title::selection {
   color: var(--bg);
   cursor: pointer;
 }
-.page-talk-send[aria-disabled="true"] {
+@media (prefers-reduced-motion: no-preference) {
+  .page-talk-send,
+  .ws-send,
+  .cp-send {
+    transition:
+      background 0.15s var(--ease-swift),
+      opacity 0.15s var(--ease-swift);
+  }
+}
+.page-talk-send[aria-disabled="true"],
+.ws-send[aria-disabled="true"],
+.cp-send[aria-disabled="true"] {
   opacity: 0.3;
   cursor: default;
 }

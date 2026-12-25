@@ -544,14 +544,15 @@
 .ws-dock-in textarea {
   flex: 1;
   min-width: 0;
-  min-height: 36px;
+  /* As high as Send beside it (styles.css) */
+  min-height: 40px;
   max-height: 140px;
-  padding: 7px 0;
+  padding: 9px 0;
   border: 0;
   outline: none;
   resize: none;
   background: none;
-  font-size: 15px;
+  font-size: var(--t-body);
   line-height: 1.45;
 }
 .ws-dock-in textarea::placeholder,
@@ -588,21 +589,7 @@
   cursor: default;
 }
 .ws-dock-stop {
-  margin-bottom: 1px;
-}
-.ws-send {
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
-  background: var(--fg);
-  color: var(--bg);
-  display: grid;
-  place-items: center;
-  flex: none;
-  transition: opacity 0.14s var(--ease-swift);
-}
-.ws-send[aria-disabled="true"] {
-  opacity: 0.35;
+  margin-bottom: 3px;
 }
 .ws-dock-note {
   width: min(760px, 100%);
@@ -942,7 +929,7 @@
   padding: 9px 13px;
   border-radius: 15px 15px 5px 15px;
   background: var(--panel-2);
-  font-size: var(--t-base);
+  font-size: var(--t-body);
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -950,7 +937,7 @@
 .ws-m-you small,
 .ws-m-agent small {
   display: block;
-  font-size: calc(10.5px + var(--t-up));
+  font-size: var(--t-xs);
   color: var(--fg-faint);
   margin-top: 3px;
   white-space: normal;
@@ -961,7 +948,7 @@
 }
 .ws-m-agent {
   max-width: 94%;
-  font-size: var(--t-base);
+  font-size: var(--t-body);
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1045,20 +1032,15 @@
 .ws-p-box textarea {
   flex: 1;
   min-width: 0;
-  min-height: 36px;
+  min-height: 40px;
   max-height: 140px;
-  padding: 8px 0;
+  padding: 9px 0;
   border: 0;
   outline: none;
   resize: none;
   background: none;
-  font-size: var(--t-base);
+  font-size: var(--t-body);
   line-height: 1.45;
-}
-.ws-p-box .ws-send {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
 }
 .ws-p-box--compact {
   margin-top: auto;
@@ -1070,10 +1052,11 @@
   padding: 6px 0;
   font-size: calc(13px + var(--t-up));
 }
+/* In the room a page gave the seat, which may be little, Send is smaller */
 .ws-p-box--compact .ws-send {
   width: 30px;
   height: 30px;
-  border-radius: 9px;
+  border-radius: var(--r-sm);
 }
 .ws-p-hint {
   padding: 6px 4px 0;
@@ -1666,7 +1649,7 @@
   flex: none;
   width: 34px;
   height: 34px;
-  margin-bottom: 1px;
+  margin-bottom: 3px;
   display: grid;
   place-items: center;
   border-radius: var(--r-sm);
@@ -1685,7 +1668,7 @@
 .ws-p-box .ws-tool {
   width: 30px;
   height: 30px;
-  margin-left: -6px;
+  margin: 0 0 5px -6px;
 }
 .ws-m-files {
   margin-top: 6px;
@@ -1813,15 +1796,14 @@
 @media (pointer: coarse) {
   .ws-b:not(.ws-b--sm),
   .ws-p-head .ws-b,
-  .ws-dock-in :is(.ws-tool, .ws-send),
-  .ws-p-box:not(.ws-p-box--compact) :is(.ws-tool, .ws-send) {
+  .ws-dock-in .ws-tool,
+  .ws-p-box .ws-tool {
     width: 40px;
     height: 40px;
     margin-bottom: 0;
   }
   .ws-dock-in textarea,
   .ws-p-box:not(.ws-p-box--compact) textarea {
-    min-height: 40px;
     padding: 8px 0;
   }
   .ws-stopb,

@@ -38,6 +38,7 @@ import {
   useDropped,
 } from './attach'
 import { askTillAnswered } from './backend'
+import { IconSend } from './brand'
 import { type Call, CallCard, type GoesOn, SeenCall } from './call'
 import { FIND_PAGE } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
@@ -107,14 +108,6 @@ export const I = {
       <rect x="4" y="4" width="16" height="16" rx="3" fill="currentColor" />
     </svg>
   ),
-  send: (w = 15) =>
-    stroke(
-      w,
-      <>
-        <path d="M12 19V5" />
-        <path d="m6 11 6-6 6 6" />
-      </>,
-    ),
   expand: (w = 14) => stroke(w, <path d="m7 14 5-5 5 5" />),
   collapse: (w = 14) => stroke(w, <path d="m7 10 5 5 5-5" />),
   check: (w = 12) => stroke(w, <path d="m5 12.5 4.5 4.5L19 7.5" />),
@@ -1280,7 +1273,7 @@ export function TypeBox({
       {children}
       {/* Not turned off with nothing to send, which would let the press that finds it so take the keyboard to nothing */}
       <button type="submit" className="ws-send" aria-disabled={ahead > 0 || !something || tooLong || undefined} aria-label="Send" title="Send (enter)">
-        {I.send(compact ? 13 : 15)}
+        <IconSend />
       </button>
     </form>
   )

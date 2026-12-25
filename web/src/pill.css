@@ -496,23 +496,6 @@
   flex: 1;
   min-width: 8px;
 }
-.cp-send {
-  flex: none;
-  display: grid;
-  place-items: center;
-  width: 40px;
-  height: 40px;
-  border: 0;
-  border-radius: 50%;
-  background: var(--fg);
-  color: var(--bg);
-  opacity: 0.3;
-  cursor: default;
-}
-.cp-send[data-ready] {
-  opacity: 1;
-  cursor: pointer;
-}
 .cp[data-busy] .cp-send {
   opacity: 0.55;
 }
@@ -1288,8 +1271,7 @@
       opacity 0.45s var(--ease-out);
   }
   .pl-add,
-  .cp-b,
-  .cp-send {
+  .cp-b {
     transition:
       background 0.15s var(--ease-swift),
       color 0.15s var(--ease-swift),
@@ -1312,8 +1294,7 @@
    draw one frame of the pill's old size around what it holds now: it changes in one frame instead */
 @media (prefers-reduced-motion: reduce) {
   .pl,
-  .cp-b,
-  .cp-send {
+  .cp-b {
     transition-property: none;
   }
 }
@@ -1352,8 +1333,7 @@
     right: 4px;
   }
   .cp-mark,
-  .cp-plus,
-  .cp-send {
+  .cp-plus {
     width: 44px;
     height: 44px;
   }

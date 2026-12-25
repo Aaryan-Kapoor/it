@@ -247,16 +247,28 @@ describe('the site’s stylesheets', () => {
     }
     for (const smaller of ['.ws-p-head .ws-b', '.ws-p-state .ws-stopb']) expect(corners(smaller), smaller).toEqual([])
     const lit = /([^{}]*button\.primary:hover[^{}]*)\{[^{}]*\}/.exec(sheets.find((s) => s.file === 'styles.css')!.text)![1]!
-    for (const main of [
-      '.page-talk-reply',
-      '.page-talk-send',
-      '.ws-send',
-      '.cp-send[data-ready]',
-      '.ws-retry',
-      '.ws-p-fail-try',
-      '.ws-fail-a button[data-primary]',
-    ])
+    for (const main of ['.page-talk-reply', '.page-talk-send', '.ws-send', '.cp-send', '.ws-retry', '.ws-p-fail-try', '.ws-fail-a button[data-primary]'])
       expect(lit).toContain(`${main}:hover`)
+  })
+
+  test('a talk with an agent has one size over a page and in the open seat, and one Send wherever it is, Start in the composer among them', () => {
+    const text = (file: string) => sheets.find((s) => s.file === file)!.text
+    const size = (file: string, selector: string) =>
+      new RegExp(`\\n${selector.replaceAll('.', '\\.')} \\{[^}]*?font-size: ([^;]*);`).exec(text(file))?.[1] ?? null
+    const words = size('styles.css', '.page-talk')
+    expect(words).toBe('var(--t-body)')
+    expect(size('styles.css', '.page-talk-box')).toBe(words)
+    for (const said of ['.ws-m-you', '.ws-m-agent', '.ws-p-box textarea', '.ws-dock-in textarea']) expect(size('workspace.css', said), said).toBe(words)
+    expect(size('workspace.css', '.ws-m-you small,\n.ws-m-agent small')).toBe(size('styles.css', '.page-talk-when'))
+    // Its size and its corner are said once, for all three, but where a page gave the seat little room
+    const sends = sheets.flatMap((s) =>
+      [...s.text.matchAll(/([^{}]+)\{([^{}]*)\}/g)]
+        .filter((m) => /(?:page-talk|ws|cp)-send$/m.test(m[1]!.trim()) && /(?:^|\s)(?:width|height|border-radius|background|opacity):/.test(m[2]!))
+        .map((m) => m[1]!.trim().split(/,\s*/).join(' ')),
+    )
+    expect(sends.sort()).toEqual(['.cp[data-busy] .cp-send', '.page-talk-send .ws-send .cp-send', '.ws-p-box--compact .ws-send'])
+    for (const file of ['pages.tsx', 'workspace-seat.tsx', 'composer.tsx'])
+      expect(readFileSync(path.join(here, file), 'utf8'), file).toMatch(/className="(?:page-talk|ws|cp)-send"[^<]*<IconSend \/>/)
   })
 
   test('paper has the colours of the light scheme, whatever scheme the screen has', () => {
@@ -349,7 +361,9 @@ describe('the site’s stylesheets', () => {
     }
     for (const [which, rule] of Object.entries(drawn)) expect(rule, which).toContain('border-radius: var(--r-xl) var(--r-xl) 0 0;')
     // The dialog comes by a transition of the same measure, since it is not put in as it opens
-    const from = /@keyframes sheet-in \{\s*from \{\s*opacity: 0;\s*transform: (translateY\([^)]*\));/.exec(sheets.find((s) => s.file === 'styles.css')!.text)![1]!
+    const from = /@keyframes sheet-in \{\s*from \{\s*opacity: 0;\s*transform: (translateY\([^)]*\));/.exec(
+      sheets.find((s) => s.file === 'styles.css')!.text,
+    )![1]!
     expect(drawn.dialog).toContain(`transform: ${from};`)
     for (const rule of [drawn.tray, drawn.seat]) expect(rule).toMatch(/animation(?:-name)?: sheet-in/)
     expect(sheets.find((s) => s.file === 'pill.css')!.text).toMatch(/\.pop\.pop--sheet \{\s*animation: sheet-in 0\.2s/)
@@ -418,7 +432,7 @@ describe('the site’s stylesheets', () => {
       for (const selector of selectors) {
         const text = sheets.find((s) => s.file === file)!.text
         const size = new RegExp(`(?:^|\\n)${selector.replaceAll('.', '\\.')} \\{[^}]*?font-size: ([^;]*);`).exec(text)?.[1]
-        expect(size, `${file} ${selector}`).toMatch(/^(?:var\(--t-(?:xs|sm|base)\)|calc\([\d.]+px \+ var\(--t-up\)\))$/)
+        expect(size, `${file} ${selector}`).toMatch(/^(?:var\(--t-(?:xs|sm|base|body)\)|calc\([\d.]+px \+ var\(--t-up\)\))$/)
       }
   })
 
