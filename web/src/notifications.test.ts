@@ -261,11 +261,19 @@ test('one whose workspace has no page yet leads to the workspace, from the tray 
   const asks = { ...base, id: 'n-asks', text: 'Which week suits you?', at: Date.now(), workspace: 'wboardaaaaaaaaaaaaa', name: 'Trip to Lisbon' }
   history.replaceState(null, '', '/settings')
   // Two agents ask the same thing, and one that tells of no page or an older backend names nothing
-  notes = [asks, { ...asks, id: 'n-other', workspace: 'wbooksaaaaaaaaaaaaa', name: 'Book club' }, { ...base, id: 'n-plain', text: 'Done for today', at: Date.now() }]
+  notes = [
+    asks,
+    { ...asks, id: 'n-other', workspace: 'wbooksaaaaaaaaaaaaa', name: 'Book club' },
+    { ...base, id: 'n-plain', text: 'Done for today', at: Date.now() },
+  ]
   await drawn()
   await act(async () => bell().click())
   const rows = () => [...host.querySelectorAll('.notif-item')]
-  expect(rows().map((r) => r.querySelector('.notif-item-meta')!.textContent)).toEqual(['Trip to Lisbon\u00a0· just now', 'Book club\u00a0· just now', 'just now'])
+  expect(rows().map((r) => r.querySelector('.notif-item-meta')!.textContent)).toEqual([
+    'Trip to Lisbon\u00a0· just now',
+    'Book club\u00a0· just now',
+    'just now',
+  ])
   expect(rows().map((r) => r.querySelector('.notif-open') !== null)).toEqual([true, true, false])
   await act(async () => rows()[1]!.querySelector<HTMLButtonElement>('.notif-open')!.click())
   expect(location.pathname).toBe('/w/wbooksaaaaaaaaaaaaa')
