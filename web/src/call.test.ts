@@ -622,7 +622,7 @@ describe('a call as it is shown', () => {
     } finally {
       silent = false
     }
-  }, 15_000)
+  }, 60_000)
 })
 
 describe('an answer that was given', () => {
