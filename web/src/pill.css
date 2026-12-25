@@ -1404,8 +1404,9 @@
   :root[data-sheet="open"] .pl-dock:not([data-shape="rest"]) {
     bottom: calc(8px + var(--sheet-h, 0px));
   }
+  /* Clear and not hidden: the keyboard goes back to its words as the sheet closes, and nothing hidden can take it */
   :root[data-sheet="typing"] .pl-dock:not([data-shape="rest"]) {
-    visibility: hidden;
+    opacity: 0;
   }
   /* At rest: the plus, the words and the counts, each a dot and its number */
   .pl-who,
@@ -1489,13 +1490,15 @@
     min-width: 0;
     max-width: none;
     max-height: 72dvh;
-    padding: 0 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    /* A keyboard under it has the home bar's place */
+    padding: 0 10px calc(8px + max(0px, env(safe-area-inset-bottom, 0px) - var(--kb, 0px)));
     border-width: 1px 1px 0;
     border-radius: 22px 22px 0 0;
   }
-  /* While a field in it is typed in, it takes the whole height */
+  /* While a field in it is typed in, it takes the whole height over the keyboard */
   .pop--sheet[data-typing] {
     top: 8px;
+    bottom: var(--kb, 0px);
     max-height: none;
   }
   .pop--sheet .pop-row,
@@ -1505,7 +1508,7 @@
   .pop--sheet.pop--model {
     display: flex;
     flex-direction: column;
-    padding: 0 0 calc(8px + env(safe-area-inset-bottom, 0px));
+    padding: 0 0 calc(8px + max(0px, env(safe-area-inset-bottom, 0px) - var(--kb, 0px)));
   }
   .pop--sheet .pop-side {
     flex: none;

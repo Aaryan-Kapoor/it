@@ -151,6 +151,12 @@ describe('the site’s stylesheets', () => {
     expect(block.slice(0, block.indexOf('\n}\n'))).toMatch(/\.ws-seat--open \{\s*left: 0;\s*right: 0;/)
   })
 
+  test('the composer under a sheet that is typed in can take the keyboard back as the sheet closes: it is clear, and not hidden', () => {
+    const rule = /:root\[data-sheet="typing"\] \.pl-dock[^{]*\{([^}]*)\}/.exec(sheets.find((s) => s.file === 'pill.css')!.text)![1]!
+    expect(rule).toContain('opacity: 0')
+    expect(rule).not.toMatch(/visibility|display/)
+  })
+
   test('nothing is measured by 100vh, which on a phone is taller than what is in view', () => {
     expect(sheets.filter((s) => /\b100vh\b/.test(s.text)).map((s) => s.file)).toEqual([])
   })
