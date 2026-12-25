@@ -151,7 +151,8 @@
   }
 }
 
-@media (prefers-color-scheme: light) {
+/* On paper too, which is white whatever the screen is */
+@media (prefers-color-scheme: light), print {
   :root {
     color-scheme: light;
     /* The light round the tour's card ends in green, where the colour of the words would be a dark smudge */
@@ -2163,7 +2164,7 @@ input.card-title::selection {
   font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Helvetica Neue", Helvetica, Arial, sans-serif;
   letter-spacing: normal;
 }
-@media (prefers-color-scheme: light) {
+@media (prefers-color-scheme: light), print {
   .page-nav {
     --interactive: #ffffff;
     --line: rgba(0, 0, 0, 0.1);
@@ -3205,9 +3206,11 @@ input.card-title::selection {
 .need-others span {
   margin-left: -3px;
 }
-/* In the site's bar it stands a little apart from the buttons after it */
+/* In the site's bar, which is taller than a page's, it is as tall as the buttons there, and stands a little apart from those after it */
 .grid-actions .need-others {
+  height: var(--ctl-h);
   margin-right: 8px;
+  border-radius: var(--r-sm);
 }
 /* On a phone it is the dot and the number, and of an update what to do about it, with why to the pointer */
 @media (max-width: 720px) {
@@ -3685,6 +3688,13 @@ iframe.page-frame.is-loaded {
 /* Where the arrow keys are: a fill, and an edge that can be seen whatever the fill is drawn on, as anything chosen has */
 .finder-result--active {
   background: var(--panel-2);
+}
+/* The row of a menu that has the keys has the same edge, over the fill its own menu gives it */
+.finder-result--active,
+.menu-pop button:focus-visible,
+.pop-row:focus-visible,
+.ws-mi:focus-visible,
+.ws-scr:focus-visible {
   box-shadow: inset 0 0 0 1px var(--seg-on-line);
 }
 
@@ -7121,6 +7131,12 @@ fieldset.media-bar {
     color: var(--fg-muted);
     background: transparent;
   }
+  /* But the press itself is answered, for as long as it is held */
+  .grid-chip:not(.grid-chip--active, [aria-current="page"]):active,
+  .pair-way:not([aria-selected="true"]):active {
+    color: var(--fg);
+    background: var(--panel-2);
+  }
   button.link:hover:not(:disabled) {
     background: none;
   }
@@ -7217,7 +7233,7 @@ fieldset.media-bar {
   text-overflow: ellipsis;
 }
 .att-text small {
-  color: var(--fg-faint);
+  color: var(--fg-muted);
   font-size: 11px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;
@@ -7336,8 +7352,21 @@ fieldset.media-bar {
    is not drawn at all: the choices, the switches and the chosen segment are drawn as the system
    draws them, a panel is given its edge, and a focus that has no outline of its own is given one */
 @media (forced-colors: active) {
-  .panel {
+  .panel,
+  .call,
+  .call-seen,
+  .need-others {
     border: 1px solid CanvasText;
+  }
+  /* So that the bar is told from the page under it, or from the call between them */
+  .page-nav {
+    border-bottom: 1px solid CanvasText;
+  }
+  .call-dot,
+  .need-others i {
+    forced-color-adjust: none;
+    background: CanvasText;
+    box-shadow: none;
   }
   .net-radio,
   .list-view input[type="radio"],
@@ -7375,6 +7404,43 @@ fieldset.media-bar {
   .hello-thing.on,
   .hello-step[data-state="now"] .hello-step-n {
     border: 2px solid CanvasText;
+  }
+}
+
+/* That a page is printed as far as one sheet goes, which is said on the paper and in the preview of it */
+.paper-note {
+  display: none;
+}
+/* On paper a list is as long as all it holds, over as many sheets as that takes, without what floats
+   over it. A page of an agent's is a window of its own, which the site cannot make as tall as what is
+   in it: it is printed as far as one sheet goes, with a line over it that says so */
+@media print {
+  .pl-dock,
+  .toast-stack {
+    display: none;
+  }
+  :root:has(.shell[data-view="site"]),
+  :root:has(.shell[data-view="site"]) :is(body, #root, .shell, .site) {
+    position: static;
+    height: auto;
+    overflow: visible;
+  }
+  .grid-header {
+    position: static;
+  }
+  .page-container:has(.mount) {
+    display: flex;
+    flex-direction: column;
+  }
+  .page-container:has(.mount) > .paper-note {
+    display: block;
+    padding: 8px 12px;
+    font-size: var(--t-sm);
+  }
+  .page-container > .page-view {
+    position: relative;
+    flex: 1;
+    min-height: 0;
   }
 }
 

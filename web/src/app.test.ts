@@ -1739,6 +1739,8 @@ describe('the owner, where It has workspaces', () => {
     expect(host.querySelector('header.bar.grid-header')).toBeNull()
     expect(host.querySelector('.hm-side')).toBeNull()
     expect(host.querySelector('.shell')!.getAttribute('data-view')).toBe('page')
+    // Over the page on paper alone, where only a sheet of it fits
+    expect(host.querySelector('.page-container > .paper-note')!.textContent).toContain('Only what fits on one sheet is printed from here.')
   })
 
   test('a card is noted as seen while its page is open, and the white dot it had is gone when the grid is back', async () => {

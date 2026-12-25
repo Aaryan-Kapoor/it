@@ -6,7 +6,7 @@
 // typed since.
 import { SANDBOX, TAKES, type WorkspaceFacts } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
-import { act, createElement, Fragment, type FunctionComponent, useState } from 'react'
+import { act, createElement, Fragment, type FunctionComponent, useRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -1342,6 +1342,74 @@ describe('on a phone', () => {
     await seat({ ...idle, seenCall: { ...CALL, framed: false }, words: { out: 'Both trains are sold out', waiting: false, putAway } })
     expect(host.querySelector('.ws-rest-sentence')!.textContent).toBe(CALL.sentence)
     expect(host.querySelector('.ws-rest-said')!.hasAttribute('data-calls')).toBe(true)
+  })
+
+  test('that the agent failed is said in words beside the button and not only by its red ring, until it is put away, and a failure that comes after it is said again', async () => {
+    const failed = { ...idle, line: { kind: 'failed' as const, text: 'Claude Code stopped with an error', after: 'its turn ended with code 1' } }
+    const beside = () => host.querySelector('.ws-rest-sentence')?.textContent ?? null
+    const away = () => act(async () => (host.querySelector('.ws-rest-away') as HTMLButtonElement).click())
+    const opened: boolean[] = []
+    await seat({ ...failed, onOpen: (o: boolean) => void opened.push(o) })
+    expect([rest().getAttribute('data-s'), beside()]).toEqual(['failed', 'Claude Code stopped with an error'])
+    expect(host.querySelector('.ws-rest-said')!.hasAttribute('data-calls')).toBe(false)
+    // Pressed, it opens the seat, where the rest of it and Try again are
+    await act(async () => (host.querySelector('.ws-rest-sentence') as HTMLButtonElement).click())
+    expect(opened).toEqual([true])
+    // It comes before the agent's newest words, and after a call that is kept until it is put away
+    const words = { out: 'Both trains are sold out', waiting: false, putAway: () => {} }
+    await seat({ ...failed, words })
+    expect(beside()).toBe('Claude Code stopped with an error')
+    await seat({ ...failed, seenCall: { ...CALL, framed: false } })
+    expect(beside()).toBe(CALL.sentence)
+    await seat({ ...failed, words })
+    await away()
+    expect(beside()).toBe('Both trains are sold out')
+    // Put away, it stays so as the seat is opened and closed
+    await seat({ ...failed, open: true })
+    await seat(failed)
+    expect([rest().getAttribute('data-s'), beside()]).toEqual(['failed', null])
+    // The agent was started again, and failed again
+    await seat({ ...idle, line: { kind: 'working', text: 'Checking train times' } })
+    expect(beside()).toBeNull()
+    await seat(failed)
+    expect(beside()).toBe('Claude Code stopped with an error')
+  })
+
+  test('the conversation before a page glides to what is new, and is there at once where less motion is asked for', async () => {
+    const { useNewest } = await import('./workspace-seat')
+    const Probe = ({ n }: { n: number }) => {
+      const box = useRef<HTMLDivElement>(null)
+      const said = Array.from({ length: n }, (_, i) => ({ id: `m${i}`, who: 'agent' as const, text: 'Done', at: NOW }))
+      useNewest(box, said as never, true)
+      return createElement('div', { ref: box, className: 'probe' })
+    }
+    const tall = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(900)
+    const glides: unknown[] = []
+    // The stand-in browser has none of its own
+    const box = HTMLElement.prototype as { scrollTo?: unknown }
+    box.scrollTo = (to: unknown) => void glides.push(to)
+    const asked = (still: boolean) => {
+      window.matchMedia = ((query: string) => ({
+        matches: still && query.includes('reduced-motion'),
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })) as never
+    }
+    const at = () => (host.querySelector('.probe') as HTMLElement).scrollTop
+    try {
+      asked(false)
+      await act(async () => root.render(createElement(Probe, { n: 1 })))
+      ;(host.querySelector('.probe') as HTMLElement).scrollTop = 0
+      await act(async () => root.render(createElement(Probe, { n: 2 })))
+      expect([glides, at()]).toEqual([[{ top: 900, behavior: 'smooth' }], 0])
+      asked(true)
+      await act(async () => root.render(createElement(Probe, { n: 3 })))
+      expect([glides.length, at()]).toEqual([1, 900])
+    } finally {
+      tall.mockRestore()
+      delete box.scrollTo
+    }
   })
 
   test('new words are out for a while, then wait to be read, and are read once they were in view, for as long as the tab is open', async () => {

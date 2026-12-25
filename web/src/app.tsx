@@ -1279,6 +1279,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
         <>
           {notices}
           <div className="page-container">
+            <p className="paper-note">
+              Only what fits on one sheet is printed from here. To print all of a longer page, ask its agent for a button that prints the page.
+            </p>
             <Guard key={path} shown={slug}>
               {workspace && isWorkspaceId(workspace) ? (
                 <WorkspaceView workspaceKey={workspace} />
