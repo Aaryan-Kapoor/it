@@ -25,6 +25,7 @@ import {
   CALL_WAITS,
   CallFrame,
   endedElsewhere,
+  hold,
   NOT_SENT,
   onItsWay,
   PUT_AWAY_SAYS,
@@ -214,9 +215,6 @@ function useViewHeight(): number {
     () => window.innerHeight,
   )
 }
-
-/** What the window's cover does with a press: nothing, and the keyboard stays where it was. */
-const hold = (e: { preventDefault(): void }) => e.preventDefault()
 
 const typingIn = (el: Element | null): boolean => el?.closest('input, textarea, select, [contenteditable="true"]') != null
 

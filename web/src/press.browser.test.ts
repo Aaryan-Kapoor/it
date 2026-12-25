@@ -3,7 +3,7 @@
 // pointer, in which order a press is told and what a frame keeps to itself are the browser's own,
 // which no stand-in for one does. The site's module is loaded here as it is written, in a document
 // that stands in for the site.
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { fileURLToPath } from 'node:url'
@@ -32,12 +32,7 @@ for (const [name, type] of BROWSERS) {
   if (!here(type)) console.log(`  skip  what becomes of the second of two presses in ${name}: ${why}`)
 }
 
-/** What the site's styles say of its shields while it looks at what lies under each, as it is written there. */
-const AS_SEEN = /:root\[data-as-seen\][^}]*\}/.exec(readFileSync(fileURLToPath(new URL('./styles.css', import.meta.url)), 'utf8'))?.[0]
-/** And what they say of the cards of Pages as those move. */
-const CARDS_MOVED = /[^}/]*\.grid\[data-moved\] \.page-card,[^}]*\}/.exec(readFileSync(fileURLToPath(new URL('./grid.css', import.meta.url)), 'utf8'))?.[0]
 const SITE = `<!doctype html><html><head><style>
-  ${AS_SEEN}
   body { margin: 0 }
   .press-cover { position: fixed; z-index: 3000 }
   #view > *, #over > * { position: absolute; box-sizing: border-box }
@@ -49,11 +44,16 @@ const SITE = `<!doctype html><html><head><style>
   .player { left: 100px; top: 300px; width: 200px; height: 44px }
   .player > * { position: absolute; inset: 0; width: 100%; height: 100%; border: 0 }
   .embed-shield[hidden] { display: none }
-  /* Cards of Pages, one upon the other here, which take no press for a moment as they move by themselves (grid.css) */
-  .grid { left: 100px; top: 300px; width: 200px; height: 44px }
+  /* Cards of Pages, the first where the button is, with the shield over them while they settle (grid.css) */
+  .grid { left: 100px; top: 300px; width: 200px; height: 44px; isolation: isolate }
   .page-card { position: absolute; inset: 0; width: 100% }
   .page-card + .page-card { left: 220px }
-  ${CARDS_MOVED}
+  .grid-shield { display: none }
+  .grid[data-moved] > .grid-shield { display: block; position: absolute; inset: 0; z-index: 4 }
+  /* A notification, with the shield over it while it settles */
+  .toast { left: 100px; top: 300px; width: 200px; height: 44px; isolation: isolate }
+  .toast > * { position: absolute; inset: 0; width: 100% }
+  .note-shield { z-index: 2 }
 </style></head><body><div id="view"></div><div id="over"></div><script src="/press.js"></script><script>
   window.got = []
   // When each press was made, noted before the guard hears it, and when something was drawn last
@@ -375,7 +375,7 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
     'does not answer a question that comes up over cards that are settling, whose ground took the first, nor open a card that the first has moved there',
     async () => {
       const cards = (moved: string, names: string[]) =>
-        `<div class="grid"${moved}>${names.map((n) => `<button class="page-card">${n}</button>`).join('')}</div>`
+        `<div class="grid"${moved}>${names.map((n) => `<button class="page-card">${n}</button>`).join('')}<i class="grid-shield"></i></div>`
       const question = async (tries = 10): Promise<void> => {
         const { tab, press, got } = await come()
         await tab.evaluate((html) => (window as unknown as Site).draw('view', html), cards(' data-moved', ['Plan', 'Notes']))
@@ -415,6 +415,127 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
     },
     60_000,
   )
+
+  // A notification settles, and is pressed as it does, and then goes by itself: what lay under it has
+  // been seen no more than what the first press brought up, however long after the first it is pressed
+  for (const what of ['under a notification that goes', 'after a press that brought the notification up', 'over the notification'] as const)
+    test.skipIf(!here(type))(
+      `does not answer a question that is there all at once ${what}, where the second press fell on the shield and this is the third`,
+      async () => {
+        for (let tries = 10; ; tries--) {
+          const { tab, press, got } = await come()
+          await tab.evaluate(
+            ([what, question]) => {
+              const site = window as unknown as Site
+              const toast = '<div class="toast"><button>Reply</button><i class="note-shield"></i></div>'
+              const over = what === 'over the notification'
+              const settles = () => {
+                site.draw('view', over ? toast : question)
+                site.draw('over', over ? '' : toast)
+              }
+              if (what.startsWith('after')) site.does('Forget', settles)
+              else settles()
+              // From the first press on: later than what the first brings up is kept from the next
+              const begun = () => {
+                removeEventListener('pointerup', begun, true)
+                setTimeout(() => site.draw('over', over ? question : ''), 760)
+              }
+              addEventListener('pointerup', begun, true)
+            },
+            [what, QUESTION] as const,
+          )
+          await press()
+          await tab.waitForTimeout(400)
+          await press()
+          await tab.evaluate(
+            () =>
+              new Promise<void>((go) => {
+                const look = () => (document.elementFromPoint(200, 322)?.textContent === 'Yes, forget it' ? setTimeout(go, 60) : requestAnimationFrame(look))
+                look()
+              }),
+          )
+          await press()
+          const [second, third, came] = await tab.evaluate(() => {
+            const site = window as unknown as Site
+            return [site.made[1]! - site.made[0]!, site.made[2]! - site.made[1]!, site.made[2]! - site.came] as const
+          })
+          // Each has to follow the one before within a moment, the third well after the first
+          if ((second >= CALL_STILL_MS - 50 || third >= CALL_STILL_MS || came >= CALL_STILL_MS) && tries > 1) continue
+          expect([second < CALL_STILL_MS - 50, third < CALL_STILL_MS, came < CALL_STILL_MS]).toEqual([true, true, true])
+          const before = what.startsWith('after') ? ['Forget'] : []
+          expect(await got()).toEqual(before)
+          await rested(tab)
+          await press()
+          expect(await got()).toEqual([...before, 'Yes, forget it'])
+          return
+        }
+      },
+      60_000,
+    )
+
+  test.skipIf(!here(type))(
+    'reaches the page of a call that came up by itself after the first and has settled, however often its shield was pressed meanwhile',
+    async () => {
+      for (let tries = 10; ; tries--) {
+        const { tab, press, got } = await come()
+        await tab.evaluate((player) => {
+          const site = window as unknown as Site
+          site.does('Forget', () =>
+            setTimeout(() => {
+              site.draw('over', player)
+              setTimeout(() => document.querySelector('.embed-shield')!.setAttribute('hidden', ''), 640)
+            }, 100),
+          )
+        }, PLAYER)
+        await press()
+        await tab.frameLocator('iframe').locator('button').waitFor()
+        const pressed: number[] = []
+        while (await tab.evaluate(() => !document.querySelector('.embed-shield')!.hasAttribute('hidden'))) {
+          await press()
+          pressed.push(1)
+          await tab.waitForTimeout(150)
+        }
+        await press()
+        await tab.waitForTimeout(150)
+        // The last press on the shield is to be less than a moment before the one that is to reach the page
+        const apart = await tab.evaluate(() => {
+          const { made } = window as unknown as Site
+          return made.at(-1)! - made.at(-2)!
+        })
+        if ((pressed.length < 2 || apart >= CALL_STILL_MS) && tries > 1) continue
+        expect(pressed.length).toBeGreaterThan(1)
+        expect(await got()).toEqual(['Forget'])
+        expect(await reached(tab)).toBe(1)
+        return
+      }
+    },
+    60_000,
+  )
+
+  // Only Chromium can be told to hold a finger down
+  for (const often of ['once', 'twice'] as const)
+    test.skipIf(!here(type) || type !== chromium)(
+      `is not made by a finger that came down on a shield and lifts once it has gone, having touched ${often}`,
+      async () => {
+        const { tab, press, got } = await come(true)
+        const cdp = await tab.context().newCDPSession(tab)
+        const touch = (kind: 'touchStart' | 'touchEnd') =>
+          cdp.send('Input.dispatchTouchEvent', { type: kind, touchPoints: kind === 'touchStart' ? [{ x: 200, y: 322 }] : [] })
+        await tab.evaluate(() => (window as unknown as Site).draw('view', '<div class="toast"><button>Reply</button><i class="note-shield"></i></div>'))
+        if (often === 'twice') await press()
+        await touch('touchStart')
+        await tab.waitForTimeout(200)
+        await tab.evaluate(() => document.querySelector('.note-shield')!.remove())
+        await tab.waitForTimeout(100)
+        await touch('touchEnd')
+        await tab.waitForTimeout(300)
+        expect(await got()).toEqual([])
+        // Lifted, it is over, and the next is a press as any
+        await press()
+        expect(await got()).toEqual(['Reply'])
+      },
+      60_000,
+    )
 
   for (const shield of ['up', 'down'] as const) {
     test.skipIf(!here(type))(

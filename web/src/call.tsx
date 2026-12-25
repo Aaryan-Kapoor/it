@@ -176,6 +176,9 @@ function fewer(times: number[]): boolean {
  */
 export const CALL_HEIGHTS = { most: 12, withinMs: 10_000 } as const
 
+/** Has a press on a shield of the site's leave the keyboard where it was. */
+export const hold = (e: { preventDefault(): void }): void => e.preventDefault()
+
 /**
  * Whether what `box` holds has stayed where it is on the screen and as large as it is, and has
  * been drawn as `look` says for as long, for `CALL_STILL_MS`. `of` says what of its box is looked
@@ -295,6 +298,7 @@ export function CallFrame({
   most,
   room,
   quiet = false,
+  settling = false,
   onAnswered,
   onHeight,
   onWord,
@@ -308,6 +312,8 @@ export function CallFrame({
   most?: number
   room?: number
   quiet?: boolean
+  /** Whether it has only just come or moved where it is drawn, and takes no press yet. */
+  settling?: boolean
   onAnswered?: () => void
   onHeight?: (height: number) => void
   onWord?: (height: number) => void
@@ -715,6 +721,7 @@ export function CallFrame({
           scrolling={unfollowed || (height !== null && (room !== undefined ? height > room : height >= limit)) ? 'auto' : 'no'}
         />
       )}
+      {settling && <div className="call-shield" aria-hidden="true" onPointerDown={hold} onMouseDown={hold} />}
     </div>
   )
 }
@@ -929,7 +936,9 @@ export function CallCard({
           )}
         </p>
       )}
-      {call.framed && shows && <CallFrame call={call} title={call.sentence} most={most} onAnswered={() => setAnswered(true)} onHeight={setTall} />}
+      {call.framed && shows && (
+        <CallFrame call={call} title={call.sentence} most={most} settling={fresh} onAnswered={() => setAnswered(true)} onHeight={setTall} />
+      )}
       {/* Said to a screen, which may itself be a phone: where it is answered, and not that it is answered on a phone */}
       {!shows && <p className="call-elsewhere">{elsewhere}</p>}
     </section>
