@@ -359,13 +359,15 @@ function NewerOut({ m, host, online, act }: { m: Machine; host: string | null; o
   const again = is === 'failed' || is === 'cut-short' || is === 'not-heard'
   return (
     <p className="panel-note newer" data-tone={again ? 'bad' : undefined}>
-      {is === 'failed'
-        ? `The update to It ${to} did not finish: ${(m.upgrade?.why ?? 'it is not known why').replace(/\.$/, '')}. `
-        : is === 'not-heard'
-          ? `It ${to} is in place, and has not been heard from since it was started. Run it service logs on that machine to read why. `
-          : is === 'cut-short'
-            ? `The update to It ${to} did not finish. This machine still runs ${m.connectorVersion}. `
-            : `It ${to} is out. This machine runs ${m.connectorVersion}. `}
+      {withCode(
+        is === 'failed'
+          ? `The update to It ${to} did not finish: ${(m.upgrade?.why ?? 'it is not known why').replace(/\.$/, '')}. `
+          : is === 'not-heard'
+            ? `It ${to} is in place, and has not been heard from since it was started. Run \`it service logs\` on that machine to read why. `
+            : is === 'cut-short'
+              ? `The update to It ${to} did not finish. This machine still runs ${m.connectorVersion}. `
+              : `It ${to} is out. This machine runs ${m.connectorVersion}. `,
+      )}
       {first ? (
         'Update the machine It runs on first.'
       ) : (
@@ -450,7 +452,7 @@ function TurnBackOn({ m, h, online, act }: { m: Machine; h: Harness; online: boo
 export const pausedFor = (why: string, machine: string): string =>
   why === 'unchecked'
     ? `${machine} has not yet been able to ask It whether the two are of versions that work together. Until it has, nothing done on a page is handed to an agent there. It asks again every minute.`
-    : `${machine} and It are of versions that do not work together. Until It is updated on the one that is behind, nothing done on a page is handed to an agent there, and no conversation is reopened. Run it status on ${machine} to see which to update.`
+    : `${machine} and It are of versions that do not work together. Until It is updated on the one that is behind, nothing done on a page is handed to an agent there, and no conversation is reopened. Run \`it status\` on ${machine} to see which to update.`
 
 function MachineCard({ m, now, host }: { m: Machine; now: number; host: string | null }) {
   const toggle = useMutation(api.machines.toggle)
@@ -525,7 +527,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
       </header>
       <NewerOut m={m} host={host} online={online} act={act} />
       {/* There, and handing nothing to an agent for now: said with why, since everything else about it looks ready */}
-      {online && m.paused && <p className="panel-note">{pausedFor(m.paused, m.name)}</p>}
+      {online && m.paused && <p className="panel-note">{withCode(pausedFor(m.paused, m.name))}</p>}
       {known.length === 0 ? (
         <p className="panel-note">
           {m.connectorVersion === null ? (

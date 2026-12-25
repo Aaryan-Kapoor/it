@@ -502,6 +502,7 @@ describe('what is said of an agent app on a machine', () => {
     expect(said()).toEqual([
       'It 0.1.1 is in place, and has not been heard from since it was started. Run it service logs on that machine to read why. Try again',
     ])
+    expect([...host.querySelectorAll('.newer code')].map((c) => c.textContent)).toEqual(['it service logs'])
     await showing([{ ...desk, latest: '0.1.1', upgrade: { at: 1, state: 'failed', why: 'The newest release of It could not be fetched (it-linux-x64).' } }])
     expect(said()).toEqual(['The update to It 0.1.1 did not finish: The newest release of It could not be fetched (it-linux-x64). Try again'])
     await showing([
@@ -680,6 +681,8 @@ describe('revoking a machine', () => {
     expect(question()).toBe(
       'Revoke “the desk”? Its agents can ask nothing more of It from this moment, though an upload already begun may still finish. To use it again, run it logout on it and add it again with “Add a machine”.',
     )
+    // A command is drawn as one, since "run it" reads as words
+    expect([...document.querySelectorAll('.modal-panel.asking code')].map((c) => c.textContent)).toEqual(['it logout'])
     // Not confirmed, nothing is asked of the backend
     await answer(false)
     expect(calls).toEqual([])

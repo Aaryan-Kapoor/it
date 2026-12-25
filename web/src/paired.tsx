@@ -5,6 +5,7 @@ import { useMutation, useQuery } from 'convex/react'
 import { type Act, handsOn, useAct } from './asked'
 import { useAsk } from './dialog'
 import { ago, api, type Id, useNow } from './lib'
+import { withCode } from './update'
 
 export interface Paired {
   id: string
@@ -161,7 +162,7 @@ interface Revocable {
   descendants?: { browsers: number; mine: boolean; machines: number }
 }
 
-/** What the person is told before a machine is revoked: what ends at once, what goes with it, and how it is used again. */
+/** What the person is told before a machine is revoked: what ends at once, what goes with it, and how it is used again, each command in backticks. */
 function revoking(m: Revocable): string {
   const { browsers = 0, mine = false, machines = 0 } = m.descendants ?? {}
   const said = ['Its agents can ask nothing more of It from this moment, though an upload already begun may still finish.']
@@ -170,11 +171,11 @@ function revoking(m: Revocable): string {
   if (m.runsIt) {
     if (browsers) said.push(`This is the machine It runs on, so that is every browser you have paired${mine ? ', this one too' : ''}.`)
     said.push(
-      'To use It again, run it setup on that machine, which enrols it anew and gives it back the pages it made, and then it site, which pairs a browser.',
+      'To use It again, run `it setup` on that machine, which enrols it anew and gives it back the pages it made, and then `it site`, which pairs a browser.',
     )
   } else {
     if (mine) said.push(browsers === 1 ? 'This browser is that one.' : 'This browser is one of them.')
-    said.push('To use it again, run it logout on it and add it again with “Add a machine”.')
+    said.push('To use it again, run `it logout` on it and add it again with “Add a machine”.')
   }
   return said.join(' ')
 }
@@ -190,7 +191,7 @@ export function RevokeMachine({ m, act }: { m: Revocable; act: Act }) {
         className="link danger"
         aria-label={`Revoke ${m.name}`}
         onClick={async () => {
-          if (await ask({ title: `Revoke “${m.name}”?`, said: revoking(m), act: 'Revoke', danger: true }))
+          if (await ask({ title: `Revoke “${m.name}”?`, said: withCode(revoking(m)), act: 'Revoke', danger: true }))
             void act(revoke({ machineId: m.id as Id<'machines'> }))
         }}
       >
