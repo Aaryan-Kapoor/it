@@ -13,27 +13,27 @@ This is the one to check first, and it takes a minute. What you did is kept mean
 
 ## A start that came to nothing
 
-A workspace whose agent app could not be started, or ended before its agent joined, says so in the workspace, by one of these codes, and its card on Pages says so in a few words: "Could not start" for most of them. The service's log says the same code for the start, by the workspace's id, and `it service logs` on that machine prints it. It shows nothing of what an agent app prints, so where the app itself went wrong, the reason is in the app: start it yourself in that folder, at a terminal on that machine, and it says why.
+A workspace whose agent app could not be started, or ended before its agent joined, says so in the workspace, in sentences that say what happened and what to do, and its card on Pages says so in a few words: "Could not start" for most of them. The service's log on that machine has one of these codes for the start, by the workspace's id, and `it service logs` there prints it. It shows nothing of what an agent app prints, so where the app itself went wrong, the reason is in the app: start it yourself in that folder, at a terminal on that machine, and it says why.
 
-| Code | What it means | What to do |
-|---|---|---|
-| `unsupported` | That machine cannot start that agent app that way | Update It on that machine. OpenClaw is not started from It at all |
-| `invalid` | What the start carried is not one the machine can make, as where the folder is not a whole path, such as `notes` or `~/notes` | Give the folder as a whole path, such as `/home/ana/notes`, or `C:\Users\Ana\notes` on Windows |
-| `too_long` | What the agent was to be given is longer than It gives one | Ask in fewer words, and put the rest in a file in the folder for the agent to read |
-| `folder_gone` | Something that is not a folder is at that path on that machine, or the folder was not there and could not be made | Choose another folder, or one that your user on that machine may make |
-| `not_found` | The agent app's program was not found on that machine, where It looks for it as it does for a conversation it reopens | Check the app on the Machines page, and that it starts at a terminal there |
-| `too_old` | The agent app is older than the oldest It starts | Update the agent app on that machine |
-| `t3_unreachable` | T3 Code's server on that machine could not be reached, or speaks another version of its protocol than It does | Open T3 Code there, or update it, and try again |
-| `t3_no_project` | The folder is not a project of T3 Code's, nor a thread's worktree in one, and T3 Code would not make it one | Add the folder as a project in T3 Code, or choose one that is |
-| `t3_no_model` | T3 Code has no model chosen for that agent app yet | Start a thread of that app in T3 Code once, which chooses one |
-| `t3_mode` | T3 Code has no mode that allows as little as the one chosen | Choose a mode that allows more |
-| `t3_refused` | T3 Code refused to launch the thread, as where it runs no conversation of that agent app | Start a thread of that app in T3 Code's own window to see why, or start the app with its own command instead |
-| `exited` | The agent app ended with an error. Where its agent had said something through `it` first, it had begun, and the workspace says that it stopped with an error, and what you type carries its conversation on | Start the app yourself in that folder to see what it says. Its sign-in, its settings and its approvals are the usual causes |
-| `timed_out` | The run went on for longer than It lets one: an hour with nothing heard of it through `it`, or eight hours in all | Look at the conversation in the app's own window to see where it stopped, and try again |
-| `never_joined` | The agent app ended well, and its agent never ran `it` in that conversation, or, in Claude Code, whose conversation It names before it begins, never said anything through `it` nor opened a page | Run `it status` on that machine. An agent that could not reach It, as in Codex's sandbox without It's rule, or that did not load the agent skill, never joins |
-| `cut_off` | It stopped on that machine after the start was handed over and before the agent app was begun, and for that app It cannot tell whether it ever began. Nothing more is run for it | Start it again. Where the app did begin, its conversation is in the app, and you can open it there |
-| `machine_gone` | The machine was removed from It. A start that had failed before keeps its own code | Start the workspace on another machine |
-| `unknown` | Anything else | Read the service's log on that machine |
+| The workspace says | Code | What it means | What to do |
+|---|---|---|---|
+| … could not make that start. Its It may be older than this one | `unsupported` | That machine cannot start that agent app that way | Update It on that machine. OpenClaw is not started from It at all |
+| … could not make that start as it was given | `invalid` | What the start carried is not one the machine can make, as where the folder is not a whole path, such as `notes` or `~/notes` | Give the folder as a whole path, such as `/home/ana/notes`, or `C:\Users\Ana\notes` on Windows |
+| What you asked is longer than …’s command can be given | `too_long` | What the agent was to be given is longer than It gives one | Ask in fewer words, and put the rest in a file in the folder for the agent to read |
+| Something that is not a folder is at … on …, or It could not make the folder there | `folder_gone` | Something that is not a folder is at that path on that machine, or the folder was not there and could not be made | Choose another folder, or one that your user on that machine may make |
+| It could not find … on … | `not_found` | The agent app's program was not found on that machine, where It looks for it as it does for a conversation it reopens | Check the app on the Machines page, and that it starts at a terminal there |
+| … on … is older than It can start | `too_old` | The agent app is older than the oldest It starts | Update the agent app on that machine |
+| T3 Code’s server could not be reached on … | `t3_unreachable` | T3 Code's server on that machine could not be reached, or speaks another version of its protocol than It does | Open T3 Code there, or update it, and try again |
+| T3 Code has no project for …, and could not make one | `t3_no_project` | The folder is not a project of T3 Code's, nor a thread's worktree in one, and T3 Code would not make it one | Add the folder as a project in T3 Code, or choose one that is |
+| T3 Code on … has no model chosen for … | `t3_no_model` | T3 Code has no model chosen for that agent app yet | Start a thread of that app in T3 Code once, which chooses one |
+| T3 Code would not run the thread in "…" | `t3_mode` | T3 Code has no mode that allows as little as the one chosen | Choose a mode that allows more |
+| T3 Code on … refused to open a thread for … | `t3_refused` | T3 Code refused to launch the thread, as where it runs no conversation of that agent app | Start a thread of that app in T3 Code's own window to see why, or start the app with its own command instead |
+| … started on … and stopped, before it said anything through It. Or: … stopped with an error | `exited` | The agent app ended with an error. Where its agent had said something through `it` first, it had begun, and the workspace says that it stopped with an error, and what you type carries its conversation on | Start the app yourself in that folder to see what it says. Its sign-in, its settings and its approvals are the usual causes |
+| … ran too long | `timed_out` | The run went on for longer than It lets one: an hour with nothing heard of it through `it`, or eight hours in all | Look at the conversation in the app's own window to see where it stopped, and try again |
+| … finished without using It | `never_joined` | The agent app ended well, and its agent never ran `it` in that conversation, or, in Claude Code, whose conversation It names before it begins, never said anything through `it` nor opened a page | Run `it status` on that machine. An agent that could not reach It, as in Codex's sandbox without It's rule, or that did not load the agent skill, never joins |
+| It stopped on … just as it was starting … | `cut_off` | It stopped on that machine after the start was handed over and before the agent app was begun, and for that app It cannot tell whether it ever began. Nothing more is run for it | Start it again. Where the app did begin, its conversation is in the app, and you can open it there |
+| … was removed from It | `machine_gone` | The machine was removed from It. A start that had failed before keeps its own code | Start the workspace on another machine |
+| … could not start, and It does not know why | `unknown` | Anything else | Read the service's log on that machine |
 
 A start for a machine that went off after you asked waits, and the workspace says so and its card says "Waiting to start", until the machine is back. Try again on another machine where you would rather not wait. A machine starts three agent apps for workspaces at a time, and a start that comes while three are still on their first turn waits for one of them to end: the workspace says so, and its card says "Waiting to start".
 
@@ -43,7 +43,7 @@ A workspace whose machine went quiet while its agent was working says that the m
 
 ## A started agent that says nothing
 
-A workspace shows what its agent says through `it`, and nothing else, so an agent that is working without saying so looks the same as one that is stuck. Where the workspace says its agent app has started and nothing has come since, look at the conversation itself: open it in the app's own window, or, for one T3 Code holds, in its thread there. An agent that runs commands but never `it` has not loaded the agent skill, or cannot reach It: `it status` on that machine says which. It ends a first run that has said nothing through `it` for an hour, and the workspace then says `timed_out`.
+A workspace shows what its agent says through `it`, and nothing else, so an agent that is working without saying so looks the same as one that is stuck. Where the workspace says its agent app has started and nothing has come since, look at the conversation itself: open it in the app's own window, or, for one T3 Code holds, in its thread there. An agent that runs commands but never `it` has not loaded the agent skill, or cannot reach It: `it status` on that machine says which. It ends a first run that has said nothing through `it` for an hour, and the workspace then says that the agent app ran too long.
 
 ## Where the log is
 
