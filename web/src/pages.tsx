@@ -29,7 +29,7 @@ import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { Go } from './go'
 import { Card as GridCard, usePlaces, useSettled } from './grid'
-import { found, type PageCardRow, pageCards, SORTS, type Sort, stepFrom, type WorkspaceCardRow } from './grid-data'
+import { found, type PageCardRow, pageCards, SORTS, type Sort, standsSaidOver, stepFrom, type WorkspaceCardRow } from './grid-data'
 import { composing, openInSight } from './keys'
 import {
   agentName,
@@ -768,7 +768,8 @@ export function PageView({
   // The call its agent made for the workspace that shows this page. A screen and a display locked to
   // the page open it as itself, with no seat over it: the call is said here then, as the card says
   // it, and answered in the workspace. Elsewhere the bar leads to the workspace (OthersNeed)
-  const over = !owner || lockedHere ? ((page as { workspaceCall?: Call | null } | null | undefined)?.workspaceCall ?? null) : null
+  const itself = !owner || lockedHere
+  const over = itself ? ((page as { workspaceCall?: Call | null } | null | undefined)?.workspaceCall ?? null) : null
   // Whether something done here is with the page's agent, or on its way to it, and not yet
   // answered: shown as a line that moves under the bar, which is seen where the few words
   // beside the title are not
@@ -843,8 +844,8 @@ export function PageView({
   // open here on a screen, on a display locked to it, and where its workspace came to show it while it
   // was open, and is pinned and archived with its workspace
   const allowed = { ...allowedFor(owner ? 'owner' : 'screen'), ...(face ? { pin: false, archive: false } : {}) }
-  const menu: MenuProps = {
   const about = [agentName(page.agent), page.machine, ago(page.updatedAt, now)]
+  const menu: MenuProps = {
     w: {
       title: page.title,
       face: { slug, title: page.title, version: page.version ?? 0 },
@@ -871,8 +872,8 @@ export function PageView({
     display: display ? { id: display.id, lockedTo: display.lockedTo } : null,
     system: null,
     conversation: null,
-  }
     about,
+  }
   // How the agent of the workspace that shows this page stands, as the card says it. With no seat over
   // the page to say it, one that broke looked as if all were well. A call is said under the bar, and
   // on the card in the place of all but a failure
@@ -946,6 +947,7 @@ export function PageView({
                 slug={page.slug}
                 // Backends from before they said a page's conversation say none of any page, and are taken to have one
                 conversation={!('session' in page) || page.session !== null}
+                stands={stands}
               />
             )}
           </span>
@@ -1922,18 +1924,26 @@ function OutOfReach({ saved }: { saved: boolean }) {
  * question asked before that is held here, beside whatever is said: that changes as the agent takes
  * the click or the connection is lost, and the question stays until it is answered.
  */
-export function ActionStatus(of: Omit<Parameters<typeof StatusSaid>[0], 'ask'>) {
+export function ActionStatus({ stands = null, ...of }: Omit<Parameters<typeof useStatusSaid>[0], 'ask'> & { stands?: ReturnType<typeof standsSaidOver> }) {
   const [ask, asking] = useAsk()
+  // Where nothing is to be said of what was done here: how the page's agent stands, where its card says that and nothing else over the page does
+  const said =
+    useStatusSaid({ ...of, ask }) ??
+    (stands && (
+      <span className="status" data-tone={stands.failed ? 'bad' : undefined}>
+        {stands.mark}
+      </span>
+    ))
   return (
     <>
-      <StatusSaid {...of} ask={ask} />
+      {said}
       {asking}
     </>
   )
 }
 
-/** Where the last thing the person did has got to: saved here, accepted, or with the agent. */
-function StatusSaid({
+/** Where the last thing the person did has got to: saved here, accepted, or with the agent. Null where there is nothing to say of it. */
+function useStatusSaid({
   ask,
   artifactId,
   user,

@@ -29,6 +29,13 @@ export async function faceOf(ctx: QueryCtx, ws: Doc<'workspaces'>): Promise<Doc<
   return face.session?.harness === ws.harness && face.session.id === ws.conversation ? face : null
 }
 
+/** The workspace that shows a page, and has a card on Pages by which it goes: none that is archived, or whose start waits for its files. */
+export async function shownOver(ctx: QueryCtx, page: Doc<'artifacts'>): Promise<Doc<'workspaces'> | null> {
+  if (!page.machineId || !page.session) return null
+  const ws = await workspaceOf(ctx, page.machineId, page.session.harness, page.session.id)
+  return ws && !ws.held && ws.archivedAt === undefined && ws.face === page._id ? ws : null
+}
+
 /** The workspace a conversation on a machine is bound to, where it is one's. */
 export async function workspaceOf(ctx: QueryCtx, machineId: Id<'machines'>, harness: string, conversation: string): Promise<Doc<'workspaces'> | null> {
   return ctx.db

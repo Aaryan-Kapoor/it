@@ -981,6 +981,25 @@ describe('what a call tells the person', () => {
     vi.clearAllTimers()
   })
 
+  test('the page a workspace shows says how the workspace’s agent stands, as its card says it to every browser, and nothing of what it said or was asked', async () => {
+    const f = await fixture()
+    const stands = async (slug: string, as: typeof f.owner = f.screen) => (await as.query(api.artifacts.get, { slug })).workspaceStands
+    expect(await stands('plan')).toBeNull()
+    await f.t.run(async (ctx) => {
+      const [ws] = await ctx.db.query('workspaces').collect()
+      await ctx.db.patch(ws!._id, { face: f.ids.plan, ended: { at: Date.now(), outcome: 'failed', failure: 'exited', code: 1 } })
+    })
+    const card = (await f.screen.query(api.workspaces.list, {})).find((w) => w.key === f.key)!
+    expect(card.status).toBe('failed')
+    expect(await stands('plan')).toEqual({ harness: 'codex', via: null, facts: card.facts, milestones: card.milestones })
+    // Another page is no workspace's, and a machine is not told
+    expect([await stands('bills'), await stands('plan', f.laptop)]).toEqual([null, null])
+    // An archived workspace has no card, and its page says nothing of it
+    await f.owner.mutation(api.workspaces.archive, { key: f.key })
+    expect(await stands('plan')).toBeNull()
+    vi.clearAllTimers()
+  })
+
   test('a screen, and a display locked to the page a workspace shows, are told that the workspace’s call is in front of them there', async () => {
     const f = await fixture()
     await f.t.run(async (ctx) => {
