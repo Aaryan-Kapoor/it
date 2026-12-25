@@ -103,6 +103,8 @@ for step in spec['steps']:
         seen[step['as']] = found.group(0) if found else None
         if not found and step.get('stop'):
             break
+        if found and step.get('over') and re.search(step['over'], found.group(0)):
+            break
 # The terminal is closed, which hangs up on the shell and whatever runs in it
 os.close(fd)
 for _ in range(50):
@@ -208,11 +210,12 @@ try {
     check(`in ${name}, nothing was set up`, !readdirSync(path.join(home, '.it')).some((f) => ['settings.json', 'service.json', 'backend'].includes(f)))
 
     // Setup started by hand with its input from /dev/tty: it hears the keys, or says that it
-    // cannot and ends, and never waits there deaf
+    // cannot and ends, and never waits there deaf. Once it has ended there is nothing to press
+    // and nothing more to wait for
     const byHand = await inAShell(shell, home, [
       { wait: 2 },
       { send: '"$HOME/.it/bin/it" setup < /dev/tty; echo "ended:$?"\r' },
-      { expect: `${QUESTION}|ended:\\d+`, timeout: 60, as: 'first', stop: true },
+      { expect: `${QUESTION}|ended:\\d+`, timeout: 60, as: 'first', stop: true, over: '^ended:' },
       { wait: 1.5 },
       { send: '\x1b[B' },
       { expect: '❯ ?On another computer|ended:\\d+', timeout: 10, as: 'moved' },

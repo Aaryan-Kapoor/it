@@ -54,6 +54,7 @@ describe('watching the scheduled task (#405)', () => {
   const watching = (answers: Found[], running = new Set([100, 200])) => {
     const ended: string[] = []
     const said: string[] = []
+    const raised: number[] = []
     let asked = 0
     const stop = watchTask(
       (why) => ended.push(why),
@@ -61,12 +62,13 @@ describe('watching the scheduled task (#405)', () => {
       {
         find: async () => answers[Math.min(asked++, answers.length - 1)]!,
         alive: (pid) => running.has(pid),
+        raise: async (pid) => void raised.push(pid),
         look: 5,
         again: 40,
         retry: 20,
       },
     )
-    return { ended, said, running, stop, asked: () => asked }
+    return { ended, said, raised, running, stop, asked: () => asked }
   }
 
   test('once the task’s console has gone, it is told once that the task has ended', async () => {
@@ -79,6 +81,18 @@ describe('watching the scheduled task (#405)', () => {
     expect(w.ended).toEqual(['the scheduled task it runs under has ended'])
     await settle(100)
     expect(w.ended).toHaveLength(1)
+  })
+
+  test('the launcher it found and its console are given the usual priority, once, and nothing is where it found none', async () => {
+    const w = watching([{ launcher }])
+    await settle(100)
+    w.stop()
+    expect([w.raised, w.asked() > 1]).toEqual([[200, 100], true])
+    for (const other of [{ none: 'it was not started by the launcher of a scheduled task' }, { ended: 'the scheduled task it runs under has ended' }]) {
+      const without = watching([other])
+      await settle(20)
+      expect(without.raised).toEqual([])
+    }
   })
 
   test('once its launcher has gone, it is told so', async () => {

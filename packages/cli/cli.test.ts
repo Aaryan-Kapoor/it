@@ -2080,6 +2080,9 @@ describe('background service definitions', () => {
     const script = windowsScript("C:\\it's & mine\\.it\\bin", 'it-service.cmd')
     expect(script).toContain("-Argument '--headless cmd.exe /d /c .\\it-service.cmd' -WorkingDirectory 'C:\\it''s & mine\\.it\\bin'\n")
   })
+  test('windows: the task is registered at the priority of a program a person starts, and not as the background work a task is that says nothing of it', () => {
+    expect(windowsScript('C:\\it\\bin', 'it-service.cmd')).toMatch(/^\$settings = New-ScheduledTaskSettingsSet -Priority 4 /m)
+  })
   test('windows: every mark PowerShell reads as an apostrophe is doubled in a folder’s name, the curled ones too', () => {
     const script = windowsScript('C:\\Users\\O’Neil ‘x‚ ‛y\\.it\\bin', 'it-service.cmd')
     expect(script).toContain("-WorkingDirectory 'C:\\Users\\O’’Neil ‘‘x‚‚ ‛‛y\\.it\\bin'\n")

@@ -104,6 +104,26 @@ describe('the site’s fullscreen', () => {
     expect(browser.asked).toEqual([])
   })
 
+  test('leaving right after the browser granted fullscreen leaves it, though the browser has not yet said so by its event', async () => {
+    Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, value: true })
+    Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => browser.element })
+    // As Chromium does: the promise is settled a frame before the event
+    root.requestFullscreen = async () => {
+      browser.element = document.documentElement
+    }
+    doc.exitFullscreen = async () => {
+      browser.asked.push('exitFullscreen')
+      browser.element = null
+    }
+    const { enterFullscreen, fullscreenOn, leaveFullscreen } = await import('./fullscreen')
+    await enterFullscreen()
+    expect(fullscreenOn()).toBe(false)
+    await leaveFullscreen()
+    expect([browser.asked, browser.element]).toEqual([['exitFullscreen'], null])
+    said('fullscreenchange')
+    expect(fullscreenOn()).toBe(false)
+  })
+
   test('leaving goes on through a film made fullscreen above It, and is done only once nothing is fullscreen', async () => {
     // The browser's fullscreen as a stack, of which leaving takes off the top alone
     const stack: Element[] = []

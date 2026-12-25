@@ -36,6 +36,9 @@ beforeEach(async () => {
   process.env.IT_HOME = home
   for (const name of ['IT_TELEMETRY_ENABLED', 'DO_NOT_TRACK', 'CI']) delete process.env[name]
   process.env.IT_TELEMETRY_URL = 'http://127.0.0.1:9/usage'
+  // Deciding whether to send is given up on after a quarter of a second, and a disk that is slow
+  // to write takes that long by itself. This clock stands still but where a test moves it.
+  vi.useFakeTimers({ toFake: ['performance'] })
   vi.resetModules()
   usage = await import('./src/usage')
   failing = await import('./src/failing')
@@ -319,7 +322,7 @@ describe('a connector that cannot start', () => {
       },
     }))
     writeFileSync(path.join(home, 'machine.json'), JSON.stringify({ id: 'machine-1' }))
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] })
     const { connector } = await import('./src/serve/index')
     const asked = new AbortController()
     const ran = connector(
