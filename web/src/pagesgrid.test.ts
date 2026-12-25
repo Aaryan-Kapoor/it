@@ -942,7 +942,7 @@ describe('the keys', () => {
 describe('a card’s menu', () => {
   const ask = (el: Element) =>
     act(async () => {
-      el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 300 }))
+      el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2, clientX: 200, clientY: 300 }))
     })
 
   test('for a workspace it renames, copies the link, pins and archives, and archiving can be undone for a moment', async () => {
@@ -1084,6 +1084,31 @@ describe('a card’s menu', () => {
     expect(document.activeElement).toBe(card('This morning’s brief'))
   })
 
+  /** Asks for a card's menu with the menu key, or Shift and F10, which a browser gives the middle of the card for its place and says of the mouse. */
+  const withKeys = (title: string) =>
+    act(async () => {
+      const asked = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: -1, clientX: 795, clientY: 373 })
+      Object.defineProperty(asked, 'pointerType', { value: 'mouse' })
+      card(title).dispatchEvent(asked)
+    })
+
+  test('asked for with the keys it opens at the card, and with the mouse, or Control and a press on a Mac, where the pointer is', async () => {
+    await draw()
+    const title = 'Three days in Lisbon'
+    card(title).getBoundingClientRect = () => ({ left: 40, top: 120, width: 320, height: 250 }) as DOMRect
+    const at = () => [menu()!.style.left, menu()!.style.top]
+    await withKeys(title)
+    expect([at(), document.activeElement?.textContent]).toEqual([['52px', '132px'], 'Rename'])
+    await key(document.activeElement!, 'Escape')
+    for (const by of [{ button: 2 }, { button: 0, ctrlKey: true }]) {
+      await act(
+        async () => void card(title).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 200, clientY: 300, ...by })),
+      )
+      expect(at()).toEqual(['200px', '300px'])
+      await key(document.activeElement!, 'Escape')
+    }
+  })
+
   test('a card deleted or archived with the keys hands them to the card that comes into its place, or else the one before it', async () => {
     await draw()
     const order = names()
@@ -1091,7 +1116,7 @@ describe('a card’s menu', () => {
     // From its menu, asked for with the keys
     const outage = after('Outage note to customers')!
     card('Outage note to customers').focus()
-    await act(async () => void card('Outage note to customers').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    await withKeys('Outage note to customers')
     await click(row('Delete'))
     await answer(true)
     expect(calls('artifacts:remove')).toEqual([{ artifactId: 'id-outage' }])
@@ -1100,7 +1125,7 @@ describe('a card’s menu', () => {
     let say!: () => void
     answered = new Promise((r) => (say = r))
     const brief = names()[names().indexOf('This morning’s brief') + 1]!
-    await act(async () => void card('This morning’s brief').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true })))
+    await withKeys('This morning’s brief')
     await click(row('Delete'))
     await answer(true)
     data['artifacts:list'] = PAGES.filter((p) => p.title !== 'This morning’s brief')
@@ -1111,6 +1136,11 @@ describe('a card’s menu', () => {
     expect(titleOf(document.activeElement!)?.textContent).toBe(brief)
     data['artifacts:list'] = PAGES
     await draw()
+    // Archived from its menu too
+    const pull = names()[names().indexOf('Pull request 557') + 1]!
+    await withKeys('Pull request 557')
+    await click(row('Archive'))
+    expect(titleOf(document.activeElement!)?.textContent).toBe(pull)
     // From its tray, with the keys
     const last = order.at(-1)!
     action(last, 'Archive').focus()

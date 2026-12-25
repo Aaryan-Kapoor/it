@@ -716,9 +716,12 @@ export function Card({
             onMenu &&
             ((e) => {
               e.preventDefault()
-              // Asked for with the keys, it opens at the card
+              // Asked for with the keys, it opens at the card. A browser gives that a place too, the middle
+              // of the card, and may say it of the mouse: what tells the two apart is the button, the right
+              // one, or on a Mac the left one with Control. A finger or a pen that rests presses none either
               const r = e.currentTarget.getBoundingClientRect()
-              const keys = !e.clientX && !e.clientY
+              const { pointerType } = e.nativeEvent as PointerEvent
+              const keys = e.button !== 2 && !e.ctrlKey && pointerType !== 'touch' && pointerType !== 'pen'
               onMenu(keys ? { x: r.left + 12, y: r.top + 12 } : { x: e.clientX, y: e.clientY }, keys)
             })
           }
