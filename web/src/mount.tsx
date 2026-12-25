@@ -31,7 +31,7 @@ import {
 } from '@it/protocol'
 import { useConvex } from 'convex/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { type Attendance, actedIn, attendance, SITE_TOUCH_MS, siteTouchedAt } from './attended'
+import { type Attendance, actedIn, attendance, frameSays, SITE_TOUCH_MS, siteTouchedAt } from './attended'
 import { askTwice } from './backend'
 import { EmbedLayer } from './embeds'
 import {
@@ -173,7 +173,7 @@ export function useTriedAgain(is: 'loading' | 'shown' | 'failed', again: () => v
   }, [again])
 }
 /**
- * An address that the document in `frame` asks to have opened in a tab of its own: a link to an
+ * An address that the document in a frame asks, by `e`, to have opened in a tab of its own: a link to an
  * address only the person's system can open, which a sandboxed frame cannot hand to it, or It.open.
  * It is opened only from the person's own click or key in that document: the frame holds the
  * keyboard, which a click or a key in it gives it, and the browser says that the person has just
@@ -181,33 +181,23 @@ export function useTriedAgain(is: 'loading' | 'shown' | 'failed', again: () => v
  * person's gesture, and with no hold either way and no referrer: the window has no opener, and the
  * site no handle on it.
  */
-export function openAsked(
-  e: MessageEvent,
-  frame: HTMLIFrameElement | null,
-  { activation, inFrame, lastElsewhere }: Attendance,
-  allowed: () => boolean,
-  live: () => boolean,
-): void {
+export function openAsked(e: MessageEvent, { activation, inFrame, lastElsewhere }: Attendance, allowed: () => boolean): void {
   const url = openedForAPage((e.data as { url?: unknown }).url)
   if (!url || !inFrame() || (activation && !activation.isActive) || !allowed()) return
   const open = () => {
     window.open(url, '_blank', 'noopener,noreferrer')
   }
-  // Where the browser says with the message that they acted in the document that sent it, that is all there is to know
-  const unsure = activation && !actedIn(e, frame) ? lastElsewhere() + SITE_TOUCH_MS - Date.now() : 0
-  if (unsure <= 0) {
-    open()
-    return
-  }
+  // Where the browser says with the message whether they acted in the document that sent it, that is all there is to know
+  const word = frameSays() ? (e as { userActivation?: { isActive: boolean } | null }).userActivation : null
+  if (word ? word.isActive : !activation || lastElsewhere() + SITE_TOUCH_MS <= Date.now()) open()
+  if (word || !activation || lastElsewhere() + SITE_TOUCH_MS <= Date.now()) return
   // The browser says the person has just acted, but so soon after a click on the site itself that
-  // it cannot yet be told which click it means, and a page could take the site's for its own. Once
-  // the site's has worn off, a click in the page is still being reported, and the address is opened
-  // then. Another click on the site meanwhile makes it impossible to tell, and then it is not
-  // opened at all.
-  const noted = siteTouchedAt()
-  setTimeout(() => {
-    if (live() && siteTouchedAt() === noted && activation?.isActive && inFrame()) open()
-  }, unsure)
+  // it cannot be told which click it means, and a page could take the site's for its own. It would
+  // be known in a few seconds, by when Safari opens nothing for a press that is over: so the person
+  // is asked at once, and their press on that opens it
+  const to = new URL(url)
+  const what = { 'mailto:': 'a mail link', 'tel:': 'a phone link', 'sms:': 'a message' }[to.protocol] ?? to.host.slice(0, 80)
+  say(`This page asks to open ${what}`, 'info', { label: 'Open', run: open })
 }
 /**
  * What a document says its script failed with, as the person and its agent are told: only ever shown
@@ -1398,7 +1388,7 @@ export function Mount({
       if (!live || e.source !== frame.current?.contentWindow) return
       const type = (e.data as { type?: unknown } | null)?.type
       if (type === 'it:open') {
-        openAsked(e, frame.current, presence, allowed, () => live)
+        openAsked(e, presence, allowed)
         return
       }
       if (type === 'it:fullscreen') {

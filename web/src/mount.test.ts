@@ -589,32 +589,23 @@ describe('the frame around a page', () => {
     expect(opened.length).toBe(5)
     // A click on the site itself (the card that opened the page, say), which the browser reports
     // for a few seconds as it reports one in the page. Nothing is opened while it cannot be told
-    // whose click it was, and the browser is asked again once the site's has worn off
+    // whose click it was: the person is asked, at once, and opens it with a press of their own
+    const said = vi.spyOn(await import('./notifications'), 'say').mockImplementation(() => {})
     const passes = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
     window.dispatchEvent(new Event('pointerdown'))
     await asks('https://elsewhere.test/f')
-    await passes(4000)
-    expect(opened.length).toBe(5)
-    // Nobody clicked in the page: once the site's click has worn off the browser says nobody has just acted, and nothing is opened
-    active = false
-    await passes(1600)
-    expect(opened.length).toBe(5)
-    // The person really does click in the page a moment after a click on the site: the browser is
-    // still reporting that once the site's has worn off, and the address is opened then
-    window.dispatchEvent(new Event('pointerdown'))
-    active = true
-    await asks('https://elsewhere.test/g')
-    await passes(4000)
-    expect(opened.length).toBe(5)
-    await passes(1600)
-    expect(opened.at(-1)).toEqual(['https://elsewhere.test/g', '_blank', 'noopener,noreferrer'])
-    // Another click on the site meanwhile makes it impossible to tell, and nothing is opened
     await passes(6000)
+    expect(opened.length).toBe(5)
+    expect(said.mock.calls.map(([words, , action]) => [words, action?.label])).toEqual([['This page asks to open elsewhere.test', 'Open']])
+    said.mock.calls[0]![2]!.run()
+    expect(opened.at(-1)).toEqual(['https://elsewhere.test/f', '_blank', 'noopener,noreferrer'])
     window.dispatchEvent(new Event('pointerdown'))
-    await asks('https://elsewhere.test/h')
-    await passes(2000)
-    window.dispatchEvent(new Event('pointerdown'))
-    await passes(4100)
+    for (const url of ['mailto:ana@example.com', 'tel:+15551234567', 'sms:+15551234567']) await asks(url)
+    expect(said.mock.calls.slice(1).map(([words]) => words)).toEqual([
+      'This page asks to open a mail link',
+      'This page asks to open a phone link',
+      'This page asks to open a message',
+    ])
     expect(opened.length).toBe(6)
     // Long after any click on the site, a click in the page opens the address at once
     await passes(7000)
@@ -655,6 +646,8 @@ describe('the frame around a page', () => {
       active = true
       await asks('https://elsewhere.test/a', false)
       expect(opened).toEqual([])
+      // And nobody is asked about one the browser says they did not press for
+      expect(document.querySelector('.toast')).toBeNull()
       await asks('https://elsewhere.test/b', true)
       expect(opened).toEqual(['https://elsewhere.test/b'])
     } finally {
