@@ -48,6 +48,8 @@ let content: {
   calls: { url: string; op: string; body: any; token: string }[]
   verifyOk: boolean
   stageOk: boolean
+  /** What the content service says it has already of a version that is declared, where it says anything. */
+  have?: unknown
   /** Whether the disk has no room for what is declared. */
   full?: boolean
   failNext: number
@@ -120,7 +122,7 @@ beforeEach(() => {
       }
       if (op === 'delete') return new Response(JSON.stringify({ removed: 1, more: false }))
       if (op === 'revoke') return new Response(JSON.stringify({ epoch: body.epoch }))
-      return new Response(JSON.stringify({ ok: true }))
+      return new Response(JSON.stringify({ ok: true, have: content.have }))
     }),
   )
 })
@@ -1269,6 +1271,20 @@ describe('publishing', () => {
     expect(payload.p).toBe(stage.body.prefix)
     expect(payload.exp! - payload.iat!).toBe(PUBLICATION.grantSeconds)
     await expect(jwtVerify(begun.upload.grant, jwks, { issuer: SITE, audience: 'it-content' })).rejects.toThrow()
+  })
+
+  test('a machine that publishes is told which files the content service has already, as it begins and as it goes on', async () => {
+    const t = backend()
+    await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    // An older content service says nothing of them
+    expect((await m.as.action(api.publish.begin, { slug: 'plan', title: 'Plan', files: page })).have).toEqual([])
+    content.have = [0]
+    const operation = crypto.randomUUID()
+    expect((await m.as.action(api.publish.begin, { slug: 'plan', title: 'Plan', files: page, operation })).have).toEqual([0])
+    expect((await m.as.action(api.publish.resume, { operation })).have).toEqual([0])
+    content.have = 'nonsense'
+    expect((await m.as.action(api.publish.resume, { operation })).have).toEqual([])
   })
 
   test('every message to the content service is signed for that operation and for that exact body', async () => {

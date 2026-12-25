@@ -195,6 +195,14 @@ describe.each(BROWSERS)('a still copy of a page, as %s draws it', (_name, type) 
     }
     pagesAt = `http://localhost:${base + 1}`
     browser = await type.launch({ timeout: 0 })
+    // The first page a browser shows can take Firefox on Windows most of the time a test is
+    // given, so one is shown here, where there is time for it
+    const first = await browser.newPage()
+    try {
+      await first.goto(site, { timeout: 0 })
+    } finally {
+      await first.close()
+    }
   }, 300_000)
   afterAll(async () => {
     try {
