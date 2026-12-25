@@ -170,10 +170,21 @@ export async function faceGoes(ctx: MutationCtx, page: Doc<'artifacts'>) {
 export async function showOnDisplay(ctx: MutationCtx, d: Doc<'displays'>, page: Doc<'artifacts'>): Promise<'shown' | 'notPaired' | 'locked'> {
   if (!(await stillPaired(ctx, d))) return 'notPaired'
   if (d.lockedTo && d.lockedTo.artifactId !== page._id) return 'locked'
-  // The time of a showing never goes back, so that the display takes it for a new one (`displays.show`)
-  await ctx.db.patch(d._id, { showing: { artifactId: page._id, at: Math.max(Date.now(), (d.showing?.at ?? 0) + 1) } })
+  await ctx.db.patch(d._id, askedOnto(d, page))
   return 'shown'
 }
+
+/**
+ * What a display keeps of a page that is asked onto it, by an agent or by the person. The time of
+ * a showing is what a display goes by to tell a new asking from one it has seen, and so it never
+ * goes back: a clock that was set back would otherwise have every display ignore what it is asked
+ * to show until the clock had caught up again. That the lock it had ended with its page is said no
+ * more from then on: on a wall nobody puts that away, and it would lie over every page after it.
+ */
+export const askedOnto = (d: Doc<'displays'>, page: Doc<'artifacts'>) => ({
+  showing: { artifactId: page._id, at: Math.max(Date.now(), (d.showing?.at ?? 0) + 1) },
+  lockEnded: undefined,
+})
 
 /** The workspace a page belongs to, by its conversation, as `artifacts.list` and `artifacts.get` say it. */
 export async function workspaceOfPage(ctx: QueryCtx, page: Doc<'artifacts'>): Promise<string | null> {

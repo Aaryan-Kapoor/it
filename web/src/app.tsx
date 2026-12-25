@@ -504,7 +504,7 @@ function Paired() {
   )
 }
 
-/** Said on a display whose lock ended because the page it was locked to was deleted, until it is read. */
+/** Said on a display whose lock ended because the page it was locked to was deleted, until it is read or another page is opened there. */
 function LockEnded({ onSeen }: { onSeen: () => void }) {
   return (
     <p className="notice" role="status">
@@ -856,6 +856,21 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     if (path !== page && path !== '/settings') navigate(page, true)
   }, [lockedTo, path])
 
+  // That its lock ended with its page is said until it is read, or whoever is at the display opens
+  // another page, which it would else lie over. An agent's page that comes up there puts it away as
+  // it is asked for (`askedOnto` in the backend)
+  const lockEnded = display?.lockEnded === true
+  const lockEndedSeen = useCallback(() => void convex.mutation(api.displays.lockEndedSeen, { key }).catch(() => {}), [convex, key])
+  const endedAt = useRef<string | null>(null)
+  useEffect(() => {
+    if (!lockEnded) {
+      endedAt.current = null
+      return
+    }
+    endedAt.current ??= path
+    if (path !== endedAt.current && /^\/[pw]\//.test(path)) lockEndedSeen()
+  }, [lockEnded, path, lockEndedSeen])
+
   // This display was forgotten from somewhere else: it is signed out here too
   const wasRegistered = useRef(false)
   /** Whether this part of the site is still on screen: what was started for it stops when it is not. */
@@ -1185,7 +1200,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const notices = (
     <>
       <ServiceNotice />
-      {display?.lockEnded && <LockEnded onSeen={() => void convex.mutation(api.displays.lockEndedSeen, { key }).catch(() => {})} />}
+      {lockEnded && <LockEnded onSeen={lockEndedSeen} />}
       {/* Over what is open, only of that: a page, or the page a workspace shows, and nothing over a workspace that has none */}
       {(!openWorkspace || openFace) && <ReloadNotice slug={slug ?? openFace} />}
       <GivenUp user={user} />

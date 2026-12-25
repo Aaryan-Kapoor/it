@@ -2305,6 +2305,20 @@ describe('a display locked to a page', () => {
     await press('OK')
     expect(names()).toContain('displays:lockEndedSeen')
   })
+
+  test('and says it no more once whoever is there opens another page, but not for going about the site', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:get'] = PAGE
+    watched['displays:mine'] = { ...DISPLAY, lockedTo: null, lockEnded: true }
+    await start('/p/gone')
+    const { navigate } = await import('./lib')
+    await act(async () => navigate('/displays'))
+    await settle()
+    expect(names()).not.toContain('displays:lockEndedSeen')
+    await act(async () => navigate('/p/plan'))
+    await settle()
+    expect(names().filter((what) => what === 'displays:lockEndedSeen')).toHaveLength(1)
+  })
 })
 
 describe('finding a page with the keyboard', () => {

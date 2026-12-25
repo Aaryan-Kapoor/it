@@ -446,6 +446,22 @@ describe('locking a display to a page from the Displays page', () => {
     learnTakes([])
   })
 
+  test('a display whose lock ended as its page was deleted says so to the owner, who can lock it anew, and not beside what this display says itself', async () => {
+    const { learnTakes } = await import('./lib')
+    learnTakes(['displays.lock'])
+    watched['displays:list'] = [
+      { ...DISPLAYS[0]!, lockedTo: null, lockEnded: true },
+      { ...DISPLAYS[1]!, lockedTo: null, lockEnded: true },
+    ]
+    watched['artifacts:list'] = []
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    const subs = [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll('.row-sub')].map((el) => el.textContent)
+    expect(subs[0]).toBe('Open now')
+    expect(subs[1]).toMatch(/^Last open .+ · Its page was deleted, so it is not locked any more$/)
+    learnTakes([])
+  })
+
   test('the page chosen is shown from the choosing, as on its way until It has answered, and what locking does is said in words', async () => {
     const { learnTakes } = await import('./lib')
     learnTakes(['displays.lock'])

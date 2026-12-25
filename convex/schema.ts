@@ -214,7 +214,7 @@ export default defineSchema({
      * another up here. Every display of one browser's pairing has the same lock.
      */
     lockedTo: v.optional(v.object({ artifactId: v.id('artifacts'), at: v.number() })),
-    /** When the page this display was locked to was deleted, which ended the lock, until the display has said so to whoever is at it. */
+    /** When the page this display was locked to was deleted, which ended the lock, until whoever is at the display has read that, or another page is asked onto it. */
     lockEnded: v.optional(v.number()),
     /** The session of the browser that registered it: forgetting the display ends that session, and that session ending signs the display out. */
     sessionId: v.id('sessions'),
