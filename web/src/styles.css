@@ -131,7 +131,9 @@
   --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
   --ease-swift: cubic-bezier(0.4, 0, 0.2, 1);
 
-  --gutter: 32px;
+  /* How far in from its sides a phone held sideways may have its camera, the same at both, so that what is centred stays so */
+  --edge: max(env(safe-area-inset-left, 0px), env(safe-area-inset-right, 0px));
+  --gutter: max(32px, var(--edge));
   --header-h: 56px;
   --nav-h: 36px;
   --card-min: 250px;
@@ -894,7 +896,7 @@ input[role="switch"]:disabled {
   display: flex;
   align-items: center;
   gap: 14px;
-  height: var(--header-h);
+  height: calc(var(--header-h) + env(safe-area-inset-top, 0px));
   padding: 0 var(--gutter);
   padding-top: env(safe-area-inset-top, 0px);
   background: color-mix(in srgb, var(--bg) 95%, transparent);
@@ -2123,8 +2125,8 @@ input.card-title::selection {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
-  padding: 0 8px;
-  padding-top: env(safe-area-inset-top, 0px);
+  /* The site is drawn to the edges of the screen, and a phone held sideways may have its camera where the bar's ends are */
+  padding: env(safe-area-inset-top, 0px) max(8px, env(safe-area-inset-right, 0px)) 0 max(8px, env(safe-area-inset-left, 0px));
   min-height: calc(var(--nav-h) + env(safe-area-inset-top, 0px));
   row-gap: 0;
   flex-shrink: 0;
@@ -2133,12 +2135,6 @@ input.card-title::selection {
   -webkit-backdrop-filter: saturate(180%) blur(20px);
   box-shadow: inset 0 -1px 0 var(--line);
   color: var(--fg);
-}
-
-/* In fullscreen the browser's own bars are gone, and a phone held sideways may have its camera where the bar's ends are */
-:root:fullscreen .page-nav {
-  padding-left: max(8px, env(safe-area-inset-left, 0px));
-  padding-right: max(8px, env(safe-area-inset-right, 0px));
 }
 
 .back-btn {
@@ -2618,7 +2614,7 @@ input.card-title::selection {
 .page-talk {
   position: absolute;
   top: calc(100% + 6px);
-  right: 8px;
+  right: max(8px, env(safe-area-inset-right, 0px));
   z-index: 5;
   width: min(380px, calc(100vw - 16px));
   color: var(--fg);
@@ -3062,6 +3058,12 @@ input.card-title::selection {
     height: 40px;
     margin: -13px -13px -13px -8px;
   }
+  /* And on one that is over, which keeps its height too */
+  .call-seen .call-away {
+    width: 40px;
+    height: 40px;
+    margin: -7px;
+  }
 }
 /* Put away here, until It says it is over: its small page takes no more presses */
 .call[data-away] .call-frame {
@@ -3121,7 +3123,7 @@ input.card-title::selection {
 /* Under the bar above a page */
 .page-call,
 .page-view > .call-seen {
-  margin: 8px 12px;
+  margin: 8px max(12px, var(--edge));
   flex: none;
 }
 
@@ -3623,7 +3625,7 @@ main:has(.modal-overlay) {
    of the screen, where it does not cover the call */
 .shell[data-view="page"]:has(.page-call) .toast-stack {
   top: auto;
-  bottom: 16px;
+  bottom: calc(16px + env(safe-area-inset-bottom, 0px));
 }
 /* What the person has just opened comes before notices too: while the window of calls, a menu, the
    tray, the finder, a dialog or the large composer is open, notices wait behind it, and their time
@@ -5009,7 +5011,7 @@ form.row-main {
   grid-template-columns: minmax(0, 0.8fr) minmax(0, 1fr);
   align-items: center;
   gap: clamp(28px, 5vw, 84px);
-  padding: calc(var(--bar-h, var(--header-h)) + var(--notices-h, 0px) + 18px) clamp(24px, 5vw, 72px) 26px;
+  padding: calc(var(--bar-h, var(--header-h)) + var(--notices-h, 0px) + 18px) max(clamp(24px, 5vw, 72px), var(--edge)) 26px;
   background: var(--bg);
   /* In a window too short for the words, they are scrolled to: cut off, the way to skip the
      tour and what is said of usage data could not be reached with a mouse */
@@ -5584,7 +5586,7 @@ a.hello-go {
   position: absolute;
   inset: 0;
   overflow-y: auto;
-  padding: calc(var(--bar-h, var(--header-h)) + var(--notices-h, 0px) + 34px) clamp(16px, 5vw, 72px) 48px;
+  padding: calc(var(--bar-h, var(--header-h)) + var(--notices-h, 0px) + 34px) max(clamp(16px, 5vw, 72px), var(--edge)) 48px;
   background: var(--bg);
   scroll-padding-top: var(--bar-h, var(--header-h));
 }
@@ -6409,14 +6411,14 @@ fieldset.media-bar {
 
 @media (max-width: 940px) {
   :root {
-    --gutter: 24px;
+    --gutter: max(24px, var(--edge));
     --card-min: 215px;
   }
 }
 
 @media (max-width: 760px) {
   :root {
-    --gutter: 16px;
+    --gutter: max(16px, var(--edge));
     --header-h: 54px;
   }
 
@@ -6485,14 +6487,15 @@ fieldset.media-bar {
     font-size: 22px;
   }
   .toast-stack {
-    left: 12px;
-    right: 12px;
+    left: max(12px, var(--edge));
+    right: max(12px, var(--edge));
     width: auto;
+    margin-right: 0;
     align-items: stretch;
   }
   .notif-panel {
-    left: 12px;
-    right: 12px;
+    left: max(12px, var(--edge));
+    right: max(12px, var(--edge));
     width: auto;
   }
   .page-nav-meta > span:not(.page-nav-live) {
@@ -6704,15 +6707,6 @@ fieldset.media-bar {
     justify-content: center;
     height: 34px;
   }
-  /* Three rows of bar would hold a fifth of a phone's screen: they scroll away with the page.
-     Nothing passes under it then, so it has no blur, which would also hold what is fixed inside it
-     (the tray) to the bar instead of to the screen */
-  .grid-header {
-    position: relative;
-    background: var(--bg);
-    backdrop-filter: none;
-    -webkit-backdrop-filter: none;
-  }
   /* What arrives, and the tray of what has, rise from the foot of the screen, clear of the bar */
   .toast-stack,
   .shell[data-view="page"] .toast-stack {
@@ -6758,6 +6752,18 @@ fieldset.media-bar {
   /* Nothing passes under the bar over a page, so its blur shows nothing; without it, the tray and
      what dims the screen round it are placed on the screen, and not in the bar */
   .page-nav {
+    backdrop-filter: none;
+    -webkit-backdrop-filter: none;
+  }
+}
+
+/* Three rows of bar would hold a fifth of a phone's screen, and the two it has on a phone held
+   sideways a quarter: they scroll away with the page. Nothing passes under it then, so it has no
+   blur, which would also hold what is fixed inside it (the tray) to the bar instead of to the screen */
+@media (max-width: 520px), (max-width: 1100px) and (max-height: 500px) {
+  .grid-header {
+    position: relative;
+    background: var(--bg);
     backdrop-filter: none;
     -webkit-backdrop-filter: none;
   }
@@ -6842,9 +6848,15 @@ fieldset.media-bar {
     margin-bottom: -10px;
   }
   .copyable-btn,
+  .hello-say:not(.hello-say--quiet) .copyable-btn,
   .card-action,
-  .page-talk-reply {
+  .page-talk-reply,
+  .reminders .inline input,
+  .reminders .inline button {
     height: 40px;
+  }
+  .switch-row {
+    min-height: 40px;
   }
   .page-talk-x,
   .page-talk-close,
@@ -6856,15 +6868,26 @@ fieldset.media-bar {
   }
   /* The bar over a page keeps its look, and what is pressed in it is reached from a finger's width around it */
   .nav-action,
-  .back-btn {
+  .back-btn,
+  .page-nav .need-others,
+  .page-nav-mark {
     position: relative;
   }
   /* Taller where a finger presses, and no wider: wider, each would lie over its neighbour, and lower, over the page */
   .nav-action::before,
-  .back-btn::before {
+  .back-btn::before,
+  .page-nav .need-others::before,
+  .page-nav-mark::before {
     content: "";
     position: absolute;
     inset: -5px -1px;
+  }
+  /* The count and the mark are not as tall as the bar's icons, and are reached over the same height */
+  .page-nav .need-others::before {
+    inset: -4px -1px;
+  }
+  .page-nav-mark::before {
+    inset: -10px -1px;
   }
   /* A field takes the size a phone does not zoom into as it is typed in. Named as elements and not
      under :where(), whose selectors count for nothing: there the size every field inherits beat it */
@@ -6900,8 +6923,12 @@ fieldset.media-bar {
   button.link:hover:not(:disabled) {
     background: none;
   }
-  .finder-footer {
+  .finder-footer,
+  .grid-kbd {
     display: none;
+  }
+  .grid-search {
+    padding-right: 12px;
   }
 }
 
@@ -7007,6 +7034,20 @@ fieldset.media-bar {
 .att-x:hover {
   color: var(--fg);
   background: var(--interactive);
+}
+/* Where a finger presses it, the cross is reached over the whole height of its chip */
+@media (pointer: coarse) {
+  .att-chip--compact {
+    height: 40px;
+  }
+  .att-x {
+    position: relative;
+  }
+  .att-x::before {
+    content: "";
+    position: absolute;
+    inset: -8px;
+  }
 }
 .att-bar {
   position: absolute;

@@ -30,12 +30,16 @@
   z-index: 60;
   left: 0;
   right: 0;
-  bottom: 22px;
+  bottom: max(22px, calc(8px + env(safe-area-inset-bottom, 0px)));
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 0 14px;
+  padding: 0 max(14px, var(--edge));
   pointer-events: none;
+}
+/* Where a keyboard lies over the window, as a phone's and a tablet's may, the composer sits on it (edges.ts) */
+.pl-dock:not([data-shape="rest"]) {
+  bottom: max(22px, calc(8px + max(env(safe-area-inset-bottom, 0px), var(--kb, 0px))));
 }
 .pl-dock[data-shape="room"] {
   top: 32px;
@@ -272,7 +276,7 @@
   position: relative;
   display: flex;
   flex-direction: column;
-  max-height: calc(100dvh - 110px);
+  max-height: calc(100dvh - max(110px, var(--kb, 0px) + 16px));
   color: var(--fg);
 }
 .cp-marks {
@@ -1323,12 +1327,87 @@
   }
 }
 
+/* ---------- a finger's sizes, on a phone and wherever a finger presses, a tablet or a phone on its side ---------- */
+
+@media (max-width: 720px), (pointer: coarse) {
+  .pl-n {
+    height: 44px;
+  }
+  /* The head of the window of calls, with arrows a finger finds, and the page's name pressed over all its height */
+  .cw-head {
+    height: 53px;
+  }
+  .cw-name {
+    align-self: stretch;
+  }
+  .cw-pager button,
+  .cw-later,
+  .cw-open {
+    min-width: 44px;
+    height: 44px;
+  }
+  .cp-marks {
+    top: 4px;
+    right: 4px;
+  }
+  .cp-mark,
+  .cp-plus,
+  .cp-send {
+    width: 44px;
+    height: 44px;
+  }
+  .cp-b,
+  .cp-w,
+  .starts-row .cp-w {
+    height: 44px;
+  }
+  .cp-where {
+    padding-top: 2px;
+    padding-bottom: 2px;
+  }
+  .pop-side-b,
+  .pop-star {
+    min-width: 44px;
+    height: 44px;
+  }
+}
+/* The words, and the files over them, keep clear of the two marks of a wider window */
+@media (min-width: 721px) and (pointer: coarse) {
+  .cp-atts,
+  .cp-words {
+    padding-right: 108px;
+  }
+}
+
+/* What dims the screen behind a sheet, and takes the press that closes it */
+.pop-ground {
+  position: fixed;
+  inset: 0;
+  z-index: 89;
+  background: rgba(0, 0, 0, 0.45);
+}
+/* The handle of a sheet that rises from the foot of a phone's screen: a menu's (pop.tsx), and the open seat's */
+.pop-handle {
+  flex: none;
+  display: grid;
+  place-items: center;
+  height: 24px;
+  touch-action: none;
+}
+.pop-handle::before {
+  content: "";
+  width: 38px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+
 /* ---------- a phone ---------- */
 
 @media (max-width: 720px) {
   .pl-dock {
     bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-    padding: 0 10px;
+    padding: 0 max(10px, var(--edge));
   }
   /* The composer sits on the keyboard, and where a sheet has taken the keyboard's place, a little over the sheet */
   .pl-dock:not([data-shape="rest"]) {
@@ -1350,23 +1429,15 @@
     gap: 0;
   }
   .pl-n {
-    height: 44px;
     padding: 0 10px;
   }
-  /* The window's head in one row: the name, the place in the queue with arrows a finger finds, and Later */
+  /* The window's head in one row: the name, the place in the queue with its arrows, and Later */
   .cw-head {
     gap: 4px;
-    height: 53px;
     padding: 0 4px 0 12px;
   }
   .cw-place {
     padding: 0;
-  }
-  .cw-pager button,
-  .cw-later,
-  .cw-open {
-    min-width: 44px;
-    height: 44px;
   }
   .cw-later {
     padding: 0 5px;
@@ -1376,16 +1447,6 @@
   }
   .cp {
     max-height: calc(100dvh - 16px - var(--kb, 0px));
-  }
-  .cp-marks {
-    top: 4px;
-    right: 4px;
-  }
-  .cp-mark,
-  .cp-plus,
-  .cp-send {
-    width: 44px;
-    height: 44px;
   }
   .cp-atts {
     padding: 14px 56px 0 12px;
@@ -1399,7 +1460,6 @@
   }
   .cp-b {
     gap: 5px;
-    height: 44px;
     padding: 0 8px;
   }
   .cp-said {
@@ -1414,7 +1474,6 @@
     padding: 2px 6px 2px 4px;
   }
   .cp-w {
-    height: 44px;
     font-size: 14px;
   }
   .cp-w--path {
@@ -1425,12 +1484,6 @@
   }
 
   /* A sheet, from the foot of the screen, with its handle */
-  .pop-ground {
-    position: fixed;
-    inset: 0;
-    z-index: 89;
-    background: rgba(0, 0, 0, 0.45);
-  }
   .pop--sheet {
     top: auto;
     left: 0;
@@ -1448,19 +1501,6 @@
   .pop--sheet[data-typing] {
     top: 8px;
     max-height: none;
-  }
-  .pop-handle {
-    display: grid;
-    place-items: center;
-    height: 24px;
-    touch-action: none;
-  }
-  .pop-handle::before {
-    content: "";
-    width: 38px;
-    height: 4px;
-    border-radius: 2px;
-    background: var(--line-strong);
   }
   .pop--sheet .pop-row,
   .pop--sheet .pop-seg button {
@@ -1481,11 +1521,6 @@
     background: none;
     overflow-x: auto;
     scrollbar-width: none;
-  }
-  .pop--sheet .pop-side-b,
-  .pop--sheet .pop-star {
-    min-width: 44px;
-    height: 44px;
   }
   .pop--sheet .pop-side-b small {
     margin-left: 6px;
@@ -1622,13 +1657,62 @@
     gap: 4px;
   }
   .pl-hint-x {
-    position: static;
+    position: relative;
+    top: 0;
+    right: 0;
     width: 32px;
     height: 32px;
     border-radius: 16px;
   }
 }
 
+/* A screen with no keys names none in the pill */
+@media (hover: none) and (pointer: coarse) {
+  .pl-key {
+    display: none;
+  }
+}
+/* What is small beside words keeps its look, and is reached from a finger's height around it */
+@media (pointer: coarse) {
+  .pl-add {
+    width: 40px;
+    height: 40px;
+  }
+  .cp-att {
+    height: 40px;
+  }
+  .cp-att-x,
+  .cp-att-edit,
+  .cp-said button,
+  .cp-note button,
+  .pl-hint-try,
+  .pl-hint-more {
+    position: relative;
+  }
+  .cp-att-x::before,
+  .cp-att-edit::before,
+  .cp-said button::before,
+  .cp-note button::before,
+  .pl-hint-try::before,
+  .pl-hint-more::before,
+  .pl-hint-x::before,
+  .pop-switch button::before {
+    content: "";
+    position: absolute;
+    inset: -7px 0;
+  }
+  .cp-att-x::before,
+  .pop-switch button::before {
+    inset: -9px -6px;
+  }
+  .pl-hint-try::before,
+  .pl-hint-more::before {
+    inset: -4px 0;
+  }
+  .pl-hint-x::before {
+    inset: -6px;
+  }
+}
 /* Where a finger types, a field's words are the size a phone does not zoom into */
 @media (pointer: coarse) {
   .pop-field,

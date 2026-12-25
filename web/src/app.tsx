@@ -20,7 +20,7 @@ import { askTwice } from './backend'
 import { IconGuide, IconMore, Mark } from './brand'
 import { stayedOn } from './composer-data'
 import { Copyable } from './dialog'
-import { barEdge, noticesEdge } from './edges'
+import { barEdge, keepKeyboardEdge, noticesEdge } from './edges'
 import { Finder } from './finder'
 import { leaveFullscreen } from './fullscreen'
 import { noteOpen, PagesGrid } from './grid'
@@ -560,6 +560,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const display = useQuery(api.displays.mine, { key })
   // The site's own controls say they were used under what this display was told of the counts (used.ts)
   useUsedSender(convex, display?.counting)
+  useEffect(keepKeyboardEdge, [])
   const pages = useQuery(api.artifacts.list, {})
   useEffect(() => {
     if (pages) dropGoneDrafts(user, pages)

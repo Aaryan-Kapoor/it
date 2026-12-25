@@ -806,7 +806,7 @@ function Card({
             {c.screen && (
               <span className="card-screen">
                 <Glyph name="display" size={12} />
-                {c.screen}
+                <span>{c.screen}</span>
               </span>
             )}
           </span>
