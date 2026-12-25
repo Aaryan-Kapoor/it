@@ -700,6 +700,8 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  /* A keyboard that lies over the window takes room from the small page, and never from the head */
+  max-height: calc(100dvh - var(--kb, 0px) - 16px);
   color: var(--fg);
 }
 .cw:focus-visible {
@@ -822,7 +824,8 @@
    drawn never says how tall it is */
 .cw-body {
   position: relative;
-  flex: none;
+  flex: 0 1 auto;
+  min-height: 0;
   overflow: hidden;
 }
 .cw-page {
