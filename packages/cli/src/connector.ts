@@ -4924,6 +4924,12 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     if (typeof how === 'string') return { outcome: 'failed', failure: how }
     let overtime = false
     let uncertain = false
+    /** Its conversation, where It knows it, is told when it is next reopened that this turn was cut off in the middle. */
+    const cutShort = () => {
+      if (!entry.conversation) return
+      cutOff.add(follow(entry.conversation))
+      keepCutOff()
+    }
     const noticed = harness === 'codex' ? (printed: string) => (CODEX_CHANGED_SAID.test(printed) ? CODEX_MODE_REFUSED : undefined) : undefined
     const go = (how: Starting | Carrying) =>
       carryOn(
@@ -4941,15 +4947,12 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
             const run = running.get(entry.key)
             if (run) unsettled.set(entry.key, { ...run, unsure: true })
           },
+          // Ended in the middle of its turn, by its limit or badly by itself
           overtime: () => {
             overtime = true
+            cutShort()
           },
-          // Ended in the middle of its turn, by its limit or badly by itself: its conversation, where It knows it, is told so when it is next reopened
-          brokeOff: () => {
-            if (!entry.conversation) return
-            cutOff.add(follow(entry.conversation))
-            keepCutOff()
-          },
+          brokeOff: cutShort,
           // Written down before it is given anything to do, or it is not to run, as a reopened run is
           began: (pid, since, cgroup) => {
             if (since === undefined) throw new Error('which process it is could not be told')

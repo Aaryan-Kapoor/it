@@ -58,6 +58,8 @@ const stand = vi.hoisted(() => ({
   /** The newest version the releases name, where a test says. Undefined leaves it to the real look. */
   latest: undefined as undefined | string | null | Promise<string>,
   restartWay: undefined as undefined | 'setup' | 'launcher' | 'by hand',
+  /** How long a run started for a workspace may say nothing before it is ended, where a test says. */
+  startQuiet: null as number | null,
   /** Every time Codex's own command was started, and how the test ends it. */
   codex: [] as { args: string[]; env?: NodeJS.ProcessEnv; end: (err?: unknown) => void }[],
   /** The Codex conversations that no Codex has open. Every other one is open somewhere, as it is in a window. */
@@ -326,6 +328,17 @@ vi.mock('./src/setup', async (original) => {
     reconcile: async (chosen: readonly string[] | (() => readonly string[])) => {
       stand.reconciled.push([...(typeof chosen === 'function' ? chosen() : chosen)])
       return []
+    },
+  }
+})
+// A run started for a workspace is ended once it has been quiet for an hour, and here for as long as a test says
+vi.mock('./src/start', async (original) => {
+  const real = await original<typeof import('./src/start')>()
+  return {
+    ...real,
+    startedPatience: (heard: () => number) => {
+      const usual = real.startedPatience(heard)
+      return stand.startQuiet === null ? usual : { ...usual, quiet: { ...usual.quiet, ms: stand.startQuiet } }
     },
   }
 })
@@ -614,6 +627,7 @@ afterEach(async () => {
   stand.fetchHeld = null
   stand.latest = undefined
   stand.restartWay = undefined
+  stand.startQuiet = null
   // A lookup a test left unanswered is answered, so that nothing of it outlasts the test
   for (const asked of stand.t3.asked) asked.answer(null)
   Object.assign(stand.t3, {
@@ -9959,6 +9973,22 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(calls('workspaces:bind')[0]).toEqual({ key: KEY, harness: 'claude-code', conversation: session })
     expect(app.read('args')).toContain(`--print --session-id ${session}`)
     expect(app.read('env').trim()).toBe(`workspace=${KEY} for=claude-code session=${session} it=${session}`)
+  }, 30_000)
+
+  const CLAUDE_ONLY = { wanted: ['claude-code'], found: [{ id: 'claude-code', version: '2.1.400', addon: 'connected' }] }
+
+  test('that its time limit ends is noted as cut off, so that its conversation is told so when it is next reopened', async () => {
+    stand.startQuiet = 300
+    standInApp('claude', 30)
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    const { claudeSessionFor } = await import('./src/start')
+    await start('socket', CLAUDE_ONLY)
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { harness: 'claude-code' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(calls('workspaces:ended')[0]).toMatchObject({ outcome: 'failed', failure: 'timed_out' })
+    expect(readJson(path.join(home, 'cut-off.json'))).toEqual([`claude-code:${claudeSessionFor(KEY)}`])
   }, 30_000)
 
   test('in a folder that is not there yet is started there, the folder made with every folder above it that was missing', async () => {
