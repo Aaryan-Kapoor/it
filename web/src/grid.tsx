@@ -364,7 +364,8 @@ export function PagesGrid({
     return () => document.removeEventListener('keydown', key)
   }, [])
 
-  // What was just started is the first card, and the keys are on it as soon as the grid has it
+  // What was just started is the first card, and the keys are on it as soon as the grid has it, but
+  // where the person is typing or has opened something meanwhile, which keeps them
   const freshThere = fresh !== null && shown.some((c) => c.key === fresh)
   useLayoutEffect(() => {
     if (!fresh || !freshThere) return
@@ -372,7 +373,8 @@ export function PagesGrid({
     const card = cardEl(grid.current, fresh)
     // The glass the start left where its composer was flies to the card, which then comes in
     if (card && fresh.startsWith('w:')) flightFor(fresh.slice(2))?.land(card)
-    card?.focus({ preventScroll: true })
+    const typing = document.activeElement?.closest('input, textarea, select, [contenteditable="true"]')
+    if (!typing && !openInSight(DIALOG_OR_MENU)) card?.focus({ preventScroll: true })
     setFresh(null)
   }, [fresh, freshThere])
 

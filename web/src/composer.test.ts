@@ -1634,8 +1634,9 @@ describe('a start', () => {
     await settle()
     expect(starts()).toHaveLength(1)
     expect(started).toEqual([['wabcdefghijklmnop', false]])
-    expect(restName()).toBe('Draft: And then the November detail')
-    await open()
+    // Its composer stays, where the next letter goes
+    expect(document.activeElement).toBe(area())
+    expect(area().value).toBe('And then the November detail')
     expect(chips()).toEqual(['november.csv'])
   })
 

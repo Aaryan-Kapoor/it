@@ -171,10 +171,9 @@ export function Pill({
 
   /**
    * A start was made. What it sent is let go of, from the draft as it stands now: words written
-   * since, and files added since, stay. The composer closes where it is the one that sent the
-   * start, or where nothing else has been written; one opened since, with other words in it, is
-   * left as it is. The start may be answered long after the composer that sent it was drawn, so
-   * everything here is read as it is now.
+   * since, and files added since, stay, and so does the composer they are in, where the person may
+   * still be typing. Else it closes, but for one opened since, with other words in it. The start may
+   * be answered long after the composer that sent it was drawn, so everything here is read as it is now.
    */
   const startedNow = useRef(onStarted)
   startedNow.current = onStarted
@@ -190,11 +189,12 @@ export function Pill({
     // Put aside as it was on its way, it went all the same
     for (const key of [DRAFT, ASIDE])
       changeDraft(key, (d) => ({ ...d, text: d.text === sent.text ? '' : d.text, files: d.files.filter((p) => !sent.files.includes(p.id)) }))
-    if (!holdsWords(DRAFT)) bringBack()
+    const more = holdsWords(DRAFT)
+    if (!more) bringBack()
     // The screen it is shown on is chosen for one start, and goes back to this one
     setShow(null)
     if (!here.current) return
-    if ((sent.here || untouched) && holdsNow.current === 'composer') {
+    if (!more && (sent.here || untouched) && holdsNow.current === 'composer') {
       // The composer is gone at once, and its glass flies to the card the start made, where the person stays on Pages for it
       const box = shell.current?.getBoundingClientRect()
       if (box && !open && stayKept()) takeOff(key, box)
