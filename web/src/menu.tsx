@@ -8,6 +8,7 @@
 import { type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useRef } from 'react'
 import { useBack } from './back'
 import { Glyph } from './glyphs'
+import { hearFrame } from './keyboard'
 import { composing } from './keys'
 import { hearLeft } from './lib'
 
@@ -42,7 +43,7 @@ function takeTap(): void {
  * What the person opened over the screen, and may turn from without closing, as a menu and the
  * notifications are, closes the same way wherever it is, while it is `open`: on a press anywhere but
  * in what is `its` own; on a press in the page under it, which the page's frame has for itself, so
- * that all the site hears is its window losing the keyboard to the frame; as another address is
+ * that all the site can tell is that the frame has taken the keyboard (keyboard.ts); as another address is
  * gone to, where it would be left open out of sight, and be there still on coming back; and on a
  * phone with Back, which then goes nowhere (back.ts). The tap of a finger that closes it does that and
  * no more, as beside the tray and the composer: nearly all there is to tap beside a menu on a phone
@@ -59,18 +60,12 @@ export function useAway(open: boolean, its: (at: Element) => boolean, away: () =
       if (e.pointerType === 'touch') takeTap()
       now.current.away()
     }
-    // In some browsers the window is left for the frame a moment before the frame has the keyboard
-    let soon: ReturnType<typeof setTimeout> | undefined
-    const left = () => {
-      soon = setTimeout(() => document.activeElement?.tagName === 'IFRAME' && now.current.away())
-    }
     document.addEventListener('pointerdown', pressed, true)
-    window.addEventListener('blur', left)
+    const unhear = hearFrame(() => now.current.away())
     const deaf = hearLeft(() => now.current.away())
     return () => {
-      clearTimeout(soon)
       document.removeEventListener('pointerdown', pressed, true)
-      window.removeEventListener('blur', left)
+      unhear()
       deaf()
     }
   }, [open])

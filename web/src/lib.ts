@@ -13,7 +13,23 @@ export type { Id } from '../../convex/_generated/dataModel'
 
 // ---------- this display ----------
 
+/**
+ * Keeps something under a name in one of the browser's two stores, and answers whether the browser
+ * took it. One whose store for the site is full does not, and what is not kept is only not there
+ * the next time: nothing that is on the screen may go for it.
+ */
+export function keepIn(store: Storage, name: string, value: string): boolean {
+  try {
+    store.setItem(name, value)
+    return true
+  } catch {
+    return false
+  }
+}
+
 const DISPLAY = 'it.display'
+/** The key of a browser that had no room to keep it yet, which this tab goes by until it has. */
+let unkept: string | null = null
 const REGISTERED = 'it.display.session'
 /**
  * What tells one registered browser from another. It is a selector, not a credential: every
@@ -21,14 +37,15 @@ const REGISTERED = 'it.display.session'
  * the display is the person's own.
  */
 export function displayKey(): string {
-  let key = localStorage.getItem(DISPLAY)
+  let key = localStorage.getItem(DISPLAY) ?? unkept
   if (!key || !/^[A-Za-z0-9_-]{16,128}$/.test(key)) {
     key = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24))))
       .replace(/\+/g, '-')
       .replace(/\//g, '_')
       .replace(/=+$/, '')
-    localStorage.setItem(DISPLAY, key)
+    unkept = key
   }
+  if (key === unkept && keepIn(localStorage, DISPLAY, key)) unkept = null
   return key
 }
 
@@ -38,6 +55,7 @@ export function displayKey(): string {
  * display's and is no new one's.
  */
 export const forgetDisplayKey = () => {
+  unkept = null
   localStorage.removeItem(DISPLAY)
   localStorage.removeItem(REGISTERED)
   const allowed: string[] = []
@@ -46,7 +64,7 @@ export const forgetDisplayKey = () => {
 }
 
 /** Notes the session under which this browser last registered as the display it is. */
-export const noteRegistered = (session: string) => localStorage.setItem(REGISTERED, session)
+export const noteRegistered = (session: string) => void keepIn(localStorage, REGISTERED, session)
 /**
  * Whether this browser has been paired again since it last registered as the display it is. A
  * display the person forgot does not come back by itself, under the session it had. Pairing the
@@ -291,7 +309,7 @@ const SIGN_OUT = 'it.signout'
 const PENDING = 'it.signout.pending.'
 /** The token that signs this display out, kept while the browser is paired, with whose it is. One that arrives for a person whose things were let go of is not kept. */
 export const keepSignOutToken = (token: string, user: string, raisesTo: number, display: string) => {
-  if (!letGoOf(user)) localStorage.setItem(SIGN_OUT, JSON.stringify({ user, token, raisesTo, display }))
+  if (!letGoOf(user)) keepIn(localStorage, SIGN_OUT, JSON.stringify({ user, token, raisesTo, display }))
 }
 function keptSignOutToken(): { user: string; token: string; raisesTo: number; display: string } | null {
   try {
@@ -327,7 +345,7 @@ export function hasSignOutToken(user: string, display: { id: string; epoch: numb
  * Signing out went ahead without the backend's confirmation: the token is put where the next
  * visit will present it. Each sign-out that is owed is kept by itself, so that one person's
  * never replaces, or is cleared away with, another's on the same browser. False when there was
- * no token to leave behind.
+ * no token to leave behind, or no room for it.
  */
 export function signOutLater(): boolean {
   const kept = keptSignOutToken()
@@ -336,8 +354,7 @@ export function signOutLater(): boolean {
   // Named by random bytes and not by `randomUUID`, which a browser offers only to a site it
   // counts as secure: signing out has to work wherever the site is being shown
   const name = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
-  localStorage.setItem(`${PENDING}${name}`, kept.token)
-  return true
+  return keepIn(localStorage, `${PENDING}${name}`, kept.token)
 }
 export const signOutConfirmed = () => localStorage.removeItem(SIGN_OUT)
 /**

@@ -64,6 +64,7 @@ import { flightFor } from './morph'
 import { copyLink, orWaits, say } from './notifications'
 import { agentName, awaySaid, DeletionStatus, deletedSaid, NoneAloud, NoneFound, NotYetHere, PageCover, StandIn, useAskDelete, useUnreachable } from './pages'
 import { openPill, Pill } from './pill'
+import { byFinger } from './pointer'
 import { useKept } from './quietly'
 import type { MachineRow, ScreenRow } from './start-data'
 import { theirs } from './theirs'
@@ -187,7 +188,7 @@ export function useKeysBack(grid: RefObject<HTMLElement | null>, shown: readonly
 }
 
 /** A press on a button of a card, as far as what comes under the pointer after it goes. */
-type Press = { detail: number; clientX: number; clientY: number; nativeEvent: Event }
+type Press = { detail: number; clientX: number; clientY: number }
 
 /**
  * Where the cards of a grid lie, so that a press takes the card it was meant for, or none.
@@ -224,7 +225,7 @@ export function usePlaces(
   now.current = { shown, drawnFor }
   const keepPlace = useCallback((c: GridCard, e: Press, asked = false) => {
     // Neither the keys nor a finger rest on what comes next
-    if (e.detail === 0 || (e.nativeEvent as PointerEvent).pointerType === 'touch') return
+    if (e.detail === 0 || byFinger(e)) return
     const { shown, drawnFor } = now.current
     setGap({ key: c.key, pinned: c.pinned, at: shown.findIndex((s) => s.key === c.key), from: asked ? null : [e.clientX, e.clientY], for: drawnFor })
   }, [])

@@ -1565,6 +1565,15 @@ describe('on a phone', () => {
       expect(got).toEqual({ out: null, waiting: true })
       await draw({ said: third })
       expect(got).toEqual({ out: null, waiting: true })
+      // Read where the browser has no room to note it, they are read for as long as they are drawn
+      afresh()
+      const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+        throw new DOMException('full', 'QuotaExceededError')
+      })
+      await draw({ of: 'w3', said: second, inView: true })
+      await draw({ of: 'w3', said: second })
+      expect(got).toEqual({ out: null, waiting: false })
+      full.mockRestore()
       // Said long ago, they are not brought up
       afresh()
       await draw({ of: 'w2', said: { text: 'Long ago', at: NOW - SAID_FOR_MS - 1 } })

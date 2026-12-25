@@ -75,3 +75,46 @@ document.addEventListener(
   },
   true,
 )
+
+// ---------- a frame taking the keyboard, for whatever goes by it ----------
+
+// All that the site can tell of a press in a page is that the page's frame has the keyboard from
+// then on. Most browsers say that the window lost it, some of them a moment before the frame has
+// it, and Firefox says nothing: so while anything goes by it, what has the keyboard is looked at on
+// each frame the browser draws as well.
+const hearers = new Set<() => void>()
+let holder: Element | null = null
+let drawn = 0
+const framed = (at: Element | null) => at?.tagName === 'IFRAME'
+const taken = () => {
+  holder = document.activeElement
+  for (const hear of [...hearers]) hear()
+}
+const left = () => {
+  if (framed(document.activeElement)) taken()
+  else setTimeout(watch)
+}
+function watch(): void {
+  const at = document.activeElement
+  if (at !== holder && framed(at)) taken()
+  holder = at
+}
+const onEachDrawn = () => {
+  watch()
+  drawn = hearers.size ? requestAnimationFrame(onEachDrawn) : 0
+}
+/** Calls `hear` each time a frame takes the keyboard, as it does at a press in it, until what is returned is called. One that has it already takes it only once it has been elsewhere. */
+export function hearFrame(hear: () => void): () => void {
+  if (!hearers.size) {
+    holder = document.activeElement
+    window.addEventListener('blur', left)
+    drawn = requestAnimationFrame(onEachDrawn)
+  }
+  hearers.add(hear)
+  return () => {
+    hearers.delete(hear)
+    if (hearers.size) return
+    window.removeEventListener('blur', left)
+    cancelAnimationFrame(drawn)
+  }
+}

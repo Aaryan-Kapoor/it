@@ -716,9 +716,13 @@ describe('a card’s tray', () => {
   /** What is in each place of the grid: a card, by its name, or the place that one has just left. */
   const items = () =>
     [...host.querySelectorAll('.grid > li')].map((li) => (li.classList.contains('grid-gap') ? 'gap' : li.querySelector('.card-title')?.textContent))
-  /** Presses a button of a card with a pointer that rests there after it. */
-  const restOn = (el: Element) =>
-    act(async () => void el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: 300, clientY: 200 })))
+  /** Presses a button of a card with a pointer, which a mouse rests there after it. Safari says of the click of a tap that a mouse made it. */
+  const pressAt = (el: Element, x: number, y: number, pointerType = 'mouse') =>
+    act(async () => {
+      el.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType }))
+      el.dispatchEvent(new PointerEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y, pointerType: 'mouse' }))
+    })
+  const restOn = (el: Element) => pressAt(el, 300, 200)
   const moveOn = () => act(async () => void document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: 330, clientY: 200 })))
 
   test('so does a pinned card, and one that is pinned, unpinned or brought back: its place is empty, and no other card comes under the pointer', async () => {
@@ -795,11 +799,9 @@ describe('a card’s tray', () => {
     await draw()
     const before = items()
     const at = before.indexOf('Three days in Lisbon')
-    const press = (el: Element, x: number, y: number) =>
-      act(async () => void el.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1, clientX: x, clientY: y })))
     const point = (x: number, y: number) =>
       act(async () => void document.dispatchEvent(new MouseEvent('pointermove', { bubbles: true, clientX: x, clientY: y })))
-    await press(action('Three days in Lisbon', 'Archive'), 300, 200)
+    await pressAt(action('Three days in Lisbon', 'Archive'), 300, 200)
     expect(calls('workspaces:archive')).toEqual([{ key: LISBON.key }])
     data['workspaces:list'] = [NOTES, PR, RUNS]
     await draw()
@@ -813,7 +815,7 @@ describe('a card’s tray', () => {
     expect(items()).toEqual(before.filter((name) => name !== 'Three days in Lisbon'))
     // Deleted the same way, once the person has said yes
     const outage = items().indexOf('Outage note to customers')
-    await press(action('Outage note to customers', 'Delete'), 500, 400)
+    await pressAt(action('Outage note to customers', 'Delete'), 500, 400)
     await answer(true)
     data['artifacts:list'] = PAGES.filter((p) => p.slug !== 'outage')
     await draw()
@@ -830,6 +832,12 @@ describe('a card’s tray', () => {
     data['workspaces:list'] = [PR, RUNS]
     await draw()
     expect(items()).not.toContain('gap')
+    // And under a finger, which rests nowhere once it is lifted, whatever the browser says of the click its tap makes
+    await pressAt(action('Pull request 557', 'Archive'), 300, 200, 'touch')
+    data['workspaces:list'] = [RUNS]
+    await draw()
+    expect(items()).not.toContain('gap')
+    expect(items()).not.toContain('Pull request 557')
   })
 })
 

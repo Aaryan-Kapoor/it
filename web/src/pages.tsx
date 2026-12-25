@@ -45,6 +45,7 @@ import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFull
 import { Go } from './go'
 import { Card as GridCard, useKeysBack, usePlaces, useSettled } from './grid'
 import { asLeft, found, newsOf, type PageCardRow, SORTS, type Sort, screenCards, standsSaidOver, stepFrom, type WorkspaceCardRow } from './grid-data'
+import { hearFrame } from './keyboard'
 import { composing, DIALOG_OR_MENU, openInSight, slashToType } from './keys'
 import {
   agentName,
@@ -54,6 +55,7 @@ import {
   headed,
   heardBy,
   type Id,
+  keepIn,
   NOT_YET_REVOKED,
   navigate,
   refusal,
@@ -88,6 +90,7 @@ import {
   watchOutbox,
 } from './outbox'
 import { holdPending } from './pending'
+import { byFinger } from './pointer'
 import { usePhone } from './pop'
 import { progressFor } from './progress'
 import { CODEX_TRUST, NOTHING_IN_T3, type PageConnection, reportedConnection } from './readiness'
@@ -387,7 +390,7 @@ export function NoneFound({
   const typed = query.trim()
   // The button goes with what it does, and the keyboard goes back to the search, where the person was typing. Not for a finger, for which a phone would bring its keyboard up
   const toSearch = (e: ReactMouseEvent) => {
-    if ((e.nativeEvent as PointerEvent).pointerType !== 'touch') document.querySelector<HTMLElement>('.grid-search')?.focus()
+    if (!byFinger(e)) document.querySelector<HTMLElement>('.grid-search')?.focus()
   }
   return (
     <li className="grid-empty">
@@ -1530,12 +1533,9 @@ function Talk({
   }, [calling])
   useEffect(() => {
     if (open || lineAt === null) return
-    const turned = () => {
-      // The page's frame takes the focus as the person clicks or types in the page
-      if (document.activeElement?.tagName === 'IFRAME') setTucked(true)
-    }
-    window.addEventListener('blur', turned)
-    // The page may hold the keyboard already as the line comes, when no blur is to come: what is typed or chosen in it says the same
+    // The page's frame takes the keyboard as the person clicks or types in the page
+    const deaf = hearFrame(() => setTucked(true))
+    // The page may hold the keyboard already as the line comes, when it is not to take it: what is typed or chosen in it says the same
     const unhear = hearTyping?.(() => setTucked(true))
     // On a screen a finger is used on, a tap in the page need not move the focus, so the line
     // goes back into the bubble by itself after a while
@@ -1551,7 +1551,7 @@ function Talk({
     const later = touch ? setTimeout(() => !held.now && !card?.contains(document.activeElement) && setTucked(true), TUCK_MS) : undefined
     return () => {
       unhear?.()
-      window.removeEventListener('blur', turned)
+      deaf()
       card?.removeEventListener('pointerdown', hold)
       card?.removeEventListener('focusin', hold)
       clearTimeout(later)
@@ -1695,7 +1695,7 @@ function Talk({
             aria-label="Put this away"
             title="Put this away"
             onClick={() => {
-              sessionStorage.setItem(closedKey, String(line.at))
+              keepIn(sessionStorage, closedKey, String(line.at))
               setClosed(line.at)
               onAway()
             }}
