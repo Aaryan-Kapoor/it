@@ -48,7 +48,9 @@ const client = {
 const state = { revision: 3, whole: true, state: '{"n":1}', kept: [] as [string, string | null][] }
 vi.mock('convex/react', () => ({
   useConvex: () => client,
-  useQuery: (_fn: unknown, args: { since?: number }) => (args.since === undefined ? state : { revision: args.since }),
+  // Only the page's state is there to be asked for: no picture is kept or drawn here
+  useQuery: (fn: unknown, args: { since?: number }) =>
+    getFunctionName(fn as never) !== 'state:live' ? null : args.since === undefined ? state : { revision: args.since },
 }))
 const reported: [string, string | undefined][] = []
 /** What was said over the screen with words of the person's to copy, and those words. */
