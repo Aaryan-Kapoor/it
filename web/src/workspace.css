@@ -1860,7 +1860,8 @@
 
 /* With the system's own colours forced, as Windows High Contrast does, no shadow is drawn, and every
    edge here is one: what floats over the page, the cards, the boxes to type in and the buttons with
-   words are given a border, and the row of a menu that has the keys an outline */
+   words are given a border, and the row of a menu that has the keys an outline. The seat at rest on a
+   phone has a thicker border where its agent needs the person or failed, and its ring while it works */
 @media (forced-colors: active) {
   .ws-rename,
   .ws-agent-face,
@@ -1887,6 +1888,13 @@
   .ws-rest-draft,
   .ws-rest-said {
     border: 1px solid CanvasText;
+  }
+  .ws-rest-b:is([data-s="needs"], [data-s="failed"]) {
+    border-width: 3px;
+  }
+  .ws-rest-b[data-s="working"]::before {
+    forced-color-adjust: none;
+    background: conic-gradient(from 0deg, transparent 0 50%, CanvasText);
   }
   /* Laid in the menu and not beside it, the list of screens has no edge of its own */
   .ws-menu[data-scrolls] .ws-sub-screens {

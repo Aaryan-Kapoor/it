@@ -137,6 +137,37 @@ describe('the site’s stylesheets', () => {
     expect(edged.filter((name) => !name || !forced.has(name))).toEqual([])
   })
 
+  test('what is told by an amber or a red edge has a thicker one in High Contrast, which draws neither, and a call has an edge of its own there', () => {
+    const forced = (file: string) => {
+      const sheet = sheets.find((s) => s.file === file)!.text
+      return sheet.slice(sheet.indexOf('@media (forced-colors: active)'))
+    }
+    expect(forced('grid.css')).toMatch(/\.page-card\[data-state="needs"\] \.card-preview::after \{\s*border-width: 3px;/)
+    expect(forced('workspace.css')).toMatch(/\.ws-rest-b:is\(\[data-s="needs"\], \[data-s="failed"\]\) \{\s*border-width: 3px;/)
+    expect(forced('workspace.css')).toMatch(/\.ws-rest-b\[data-s="working"\]::before \{\s*forced-color-adjust: none;/)
+    expect(
+      /([^{}]*)\{\s*border: 1px solid CanvasText;/
+        .exec(forced('styles.css').replace(/^[^{]*\{/, ''))![1]!
+        .split(',')
+        .map((s) => s.trim()),
+    ).toEqual(expect.arrayContaining(['.call', '.call-seen']))
+  })
+
+  test('the row of a menu that has the keys has an edge wherever its ring is taken away for a tint, which alone can hardly be seen', () => {
+    const rules = sheets
+      .flatMap((s) => [...s.text.matchAll(/([^{}]+)\{([^{}]*)\}/g)])
+      .map(([, selector, rule]) => ({ of: selector!.split(',').map((s) => s.trim()), rule: rule! }))
+    const keyed = (r: { of: string[] }) => r.of.filter((s) => s.endsWith(':focus-visible'))
+    const tinted = rules.filter((r) => /outline: (0|none)/.test(r.rule) && /background: var\(--panel-2\)/.test(r.rule)).flatMap(keyed)
+    const edged = new Set(rules.filter((r) => r.rule.includes('box-shadow: inset 0 0 0 1px var(--seg-on-line)')).flatMap(keyed))
+    expect(tinted.length).toBeGreaterThan(3)
+    expect(tinted.filter((s) => !edged.has(s))).toEqual([])
+  })
+
+  test('paper has the colours of the light scheme, whatever scheme the screen has', () => {
+    expect(sheets.find((s) => s.file === 'styles.css')!.text).toMatch(/@media \(prefers-color-scheme: light\), print \{\s*:root \{\s*color-scheme: light;/)
+  })
+
   test('that a message is too long is said in one colour above a page and in a workspace: it waits for the person, and nothing failed', () => {
     const says = (file: string, selector: RegExp) => /color: ([^;]*);/.exec(selector.exec(sheets.find((s) => s.file === file)!.text)?.[1] ?? '')?.[1]
     expect(says('styles.css', /\n\.page-talk-form \.page-talk-long \{([^}]*)\}/)).toBe('var(--wait)')

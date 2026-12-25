@@ -7243,8 +7243,21 @@ fieldset.media-bar {
    is not drawn at all: the choices, the switches and the chosen segment are drawn as the system
    draws them, a panel is given its edge, and a focus that has no outline of its own is given one */
 @media (forced-colors: active) {
-  .panel {
+  .panel,
+  .call,
+  .call-seen,
+  .need-others {
     border: 1px solid CanvasText;
+  }
+  /* So that the bar is told from the page under it, or from the call between them */
+  .page-nav {
+    border-bottom: 1px solid CanvasText;
+  }
+  .call-dot,
+  .need-others i {
+    forced-color-adjust: none;
+    background: CanvasText;
+    box-shadow: none;
   }
   .net-radio,
   .list-view input[type="radio"],

@@ -404,8 +404,9 @@
 
 /* With the system's own colours forced, as Windows High Contrast does, what is said only in a fill
    or a shadow is not drawn: the row of a card's menu that has the keys is given an outline, a
-   card and Archived while it is pressed their edge, and the dots that say a state, and that a card
-   finished unseen, are drawn in the system's colour of text */
+   card and Archived while it is pressed their edge, a card that needs the person a thicker one,
+   where its amber is not drawn, and the dots that say a state, and that a card finished unseen, are
+   drawn in the system's colour of text */
 @media (forced-colors: active) {
   .grid-archived[aria-pressed="true"] {
     border: 2px solid CanvasText;
@@ -417,6 +418,11 @@
   .card-preview::after {
     border: 1px solid CanvasText;
   }
+  .page-card[data-state="needs"] .card-preview::after {
+    border-width: 3px;
+  }
+  .page-card .card-state i,
+  .page-card[data-state="needs"] .card-state i,
   .grid-dot,
   .card-unseen {
     forced-color-adjust: none;
