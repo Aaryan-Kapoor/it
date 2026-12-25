@@ -945,8 +945,15 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(() => {
     if (lockedTo === undefined) return
     const page = `/p/${encodeURIComponent(lockedTo)}`
-    if (path !== page && path !== '/settings') navigate(page, true)
-  }, [lockedTo, path])
+    if (path === page || path === '/settings') return
+    // Locked from another screen while the person was typing in another page: as where an agent brings one up over it
+    const had = pageAt(path, pages)
+    if (had && had !== lockedTo) {
+      stillTyping()
+      sayBroughtOver(had)
+    }
+    navigate(page, true)
+  }, [lockedTo, path, pages])
 
   // That its lock ended with its page is said until it is read, or whoever is at the display opens
   // another page, which it would else lie over. An agent's page that comes up there puts it away as
@@ -1074,15 +1081,13 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     stillTyping()
     // The page a workspace shows is shown as that workspace, with its agent's seat, and the workspace
     // already open stays as it is. Another of the workspace's pages is shown as itself
-    const faces = (pages as { slug: string; workspace?: string | null; face?: boolean }[]).filter((p) => p.face)
-    const asked = faces.find((p) => p.slug === showing.slug)
-    const workspace = asked?.workspace
+    const workspace = facesOf(pages).find((p) => p.slug === showing.slug)?.workspace
     if (workspace) {
       // One the person started here and stayed on Pages for takes them nowhere while they are on Pages or a view beside it: its card shows the page
       if (stayedOn(workspace) && BESIDE_PAGES.includes(location.pathname)) return
       if (location.pathname === `/w/${workspace}`) return
     }
-    const had = safeDecode(/^\/p\/([^/]+)$/.exec(location.pathname)?.[1]) ?? faces.find((p) => location.pathname === `/w/${p.workspace}`)?.slug
+    const had = pageAt(location.pathname, pages)
     if (had) sayBroughtOver(had)
     navigate(workspace ? `/w/${workspace}` : `/p/${encodeURIComponent(showing.slug)}`)
   }, [display, shownKey, pages, inView])
@@ -1598,6 +1603,13 @@ function TopBar({
     </header>
   )
 }
+
+/** The pages that workspaces show, of the pages there are, each with its workspace. */
+const facesOf = (pages: readonly unknown[] | undefined) =>
+  ((pages ?? []) as { slug: string; workspace?: string | null; face?: boolean }[]).filter((p) => p.face)
+/** The page open at an address of the site, by itself or as the page its workspace shows. */
+const pageAt = (path: string, pages: readonly unknown[] | undefined): string | undefined =>
+  safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1]) ?? facesOf(pages).find((p) => path === `/w/${p.workspace}`)?.slug
 
 /** The small asks that live in the top bar: a name for this display, and permission to notify. */
 function Reminders({ display }: { display: DisplayView }) {
