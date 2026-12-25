@@ -59,7 +59,7 @@ import { composing, DIALOG_OR_MENU, openInSight } from './keys'
 import { ago, api, displayKey, heardBy, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { Menu, type MenuAt, type MenuRow, useAway } from './menu'
 import { flightFor } from './morph'
-import { copyAndSay, orWaits, say } from './notifications'
+import { copyLink, orWaits, say } from './notifications'
 import { agentName, awaySaid, DeletionStatus, deleteAsked, NoneFound, NotYetHere, PageCover, StandIn, useUnreachable } from './pages'
 import { openPill, Pill } from './pill'
 import type { MachineRow, ScreenRow } from './start-data'
@@ -358,7 +358,6 @@ export function PagesGrid({
           : pin({ key: c.workspace.key })
         : organize({ artifactId: c.page!.id as Id<'artifacts'>, pinned: !c.pinned }),
     ).then(() => say(pinnedSaid(!c.pinned)), failed)
-  const copyLink = (c: GridCard) => copyAndSay(`${location.origin}${c.href}`, 'Link copied')
   const archiveIt = (c: GridCard) => {
     const { key, title } = c.workspace!
     orWaits(archive({ key })).then(() => sayArchived(title, () => unarchive({ key })), failed)
@@ -399,7 +398,7 @@ export function PagesGrid({
       label: 'Copy link',
       run: () => {
         backTo(c.key)
-        void copyLink(c)
+        void copyLink(c.href)
       },
     },
     ...(canPin(c)
@@ -583,7 +582,7 @@ export function PagesGrid({
                             aria-label="Copy link"
                             onClick={(e) => {
                               closeTray(e.currentTarget)
-                              void copyLink(c)
+                              void copyLink(c.href)
                             }}
                           >
                             <IconLink />
