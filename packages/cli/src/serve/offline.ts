@@ -44,6 +44,7 @@ import type { Readable, Writable } from 'node:stream'
 import { inflateSync } from 'node:zlib'
 import { RUNTIME, withTags } from '@it/content'
 import { contentType, isSafePath, PICTURE } from '@it/protocol'
+import { outOfTheWay } from '../priority'
 import { OSASCRIPT, WebKit } from './webkit'
 import { stepOf, windowsPictures } from './windows-pictures'
 
@@ -575,16 +576,28 @@ export async function listening(): Promise<{ tcp: number; udp: number; came(): b
 /** How long a browser has to start, and its walls to show that they stand: long, as a slow or busy machine takes long. */
 export const START_MS = 90_000
 const PROVE_MS = 15_000
+/** How long WebRTC is given to say what it offers, the first time it is asked, and twice as long each time it has said nothing. */
+const SAYS_MS = 3000
+
+/**
+ * Whether this computer is on a network: whether it has an address that is neither its own name
+ * for itself nor good for one link alone. A browser that finds no such address may say nothing of
+ * WebRTC.
+ */
+const onNetwork = (): boolean =>
+  Object.values(os.networkInterfaces())
+    .flat()
+    .some((a) => a && !a.internal && !/^fe[89ab]/i.test(a.address))
 
 /**
  * Tries the browser's walls in a blank page of It's own, and throws where one does not stand or
  * could not be tried. A request to a port of this machine's has to end at the proxy that is nowhere.
  * And WebRTC, given a server on another such port to ask for its address, has to offer no address
  * and send that server nothing. It is asked until it says so, as Edge on Windows and macOS takes up
- * what it was told of WebRTC a moment after a page is opened. With no network to send on it says
- * nothing at all, which is no reason to refuse the browser: no page is given WebRTC. But one that
- * was seen to do otherwise has to say so, as a busy machine too may leave it silent for a while.
- * Nor is it asked in bubblewrap, where there is no network ever.
+ * what it was told of WebRTC a moment after a page is opened. Silence says only that the browser is
+ * slow, so it is asked again, for as long as there is, and is not used where it has still not said.
+ * With no network to send on it may never say, and there two silences are no reason to refuse it: no
+ * page is given WebRTC. Nor is it asked in bubblewrap, where there is no network ever.
  */
 async function prove(browser: Browser): Promise<void> {
   const ports = await listening()
@@ -595,23 +608,29 @@ async function prove(browser: Browser): Promise<void> {
   const tried = async (): Promise<void> => {
     const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' })
     const { sessionId } = (await browser.send('Target.attachToTarget', { targetId, flatten: true })) as { sessionId: string }
-    const expression = `new Promise((done) => {
+    const expression = (ms: number) => `new Promise((done) => {
       const pc = new RTCPeerConnection({ iceServers: [{ urls: 'stun:127.0.0.1:${ports.udp}' }] })
       const say = (offered) => setTimeout(() => (pc.close(), done(offered)), 100)
       pc.onicecandidate = (e) => e.candidate && say(true)
       pc.onicegatheringstatechange = () => pc.iceGatheringState === 'complete' && say(false)
       pc.createDataChannel('')
       pc.setLocalDescription()
-      setTimeout(say, 3000, null)
+      setTimeout(say, ${ms}, null)
     })`
+    let patience = SAYS_MS
     while (browser.numbered && !over) {
-      const said = (await browser.send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true }, sessionId)) as {
+      const said = (await browser.send('Runtime.evaluate', { expression: expression(patience), awaitPromise: true, returnByValue: true }, sessionId)) as {
         result?: { value?: unknown }
       }
+      // What had come to the port by now is heard first, where this program was busy too
+      await new Promise((resolve) => setImmediate(resolve))
       const sent = ports.came()
       const offered = said.result?.value
-      if (!sent && (offered === false || (offered === null && !why))) break
-      why = offered === true ? 'WebRTC offered an address' : sent ? 'WebRTC sent something past the proxy that is nowhere' : 'WebRTC did not say what it offers'
+      if (!sent && (offered === false || (offered === null && !why && patience > SAYS_MS && !onNetwork()))) break
+      if (offered === true) why = 'WebRTC offered an address'
+      else if (sent) why = 'WebRTC sent something past the proxy that is nowhere'
+      else if (offered === undefined) why ||= 'WebRTC could not be asked what it offers'
+      if (offered === null) patience *= 2
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
     const { errorText } = await browser.send('Page.navigate', { url: `http://127.0.0.1:${ports.tcp}/` }, sessionId)
@@ -709,6 +728,7 @@ export async function launch(
   try {
     if (child.pid !== undefined && !mark) os.setPriority(child.pid, os.constants.priority.PRIORITY_BELOW_NORMAL)
   } catch {}
+  if (child.pid !== undefined && mark) void outOfTheWay(child.pid)
   // Emptied all along, so that it never fills; only the latest is kept, and nothing once the browser has come up and is
   // known by its number where it has one: what a page writes may come here too, and nothing is taken from that
   let told = ''
@@ -802,13 +822,14 @@ export const HOLDER = '__it/page'
 const AT_WORK = '__it/at-work'
 const DONE = '__it/done'
 /**
- * Put first in a page being drawn, before anything of its own: says when the page is still at work a
- * moment after it loaded, and when it no longer is. It is at work while its text or elements change,
+ * Put first in a page being drawn, before anything of its own: says a moment after the page loaded
+ * whether it is still at work, and when it no longer is. It is at work while its text or elements change,
  * and while it has set a timer that is to go off, once, within the time it could be given, as one that
  * shows "Loading…" until then has. What never ends is not waited for: a timer that sets itself again
  * counts once, and one that repeats does not. What fades or slides in as the page opens is not waited
  * for either, and is put where it comes to rest, once, as a still copy puts it
- * (packages/runtime/src/still.ts); what comes in after that is waited for where it is short. What is
+ * (packages/runtime/src/still.ts): by how long it takes itself, since on a slow computer it begins
+ * well after the page has loaded; what comes in after that is waited for where it is short. What is
  * paused, or goes on for longer, is left as it stands, as nobody would see it at its end so soon. A
  * page that keeps this from being said is drawn as it was a moment after it loaded.
  */
@@ -816,7 +837,7 @@ const WATCH = `(() => {
   if (parent !== top) return
   const set = window.setTimeout, clear = window.clearTimeout, ask = window.fetch, now = () => performance.now()
   const due = new Map(), ran = new WeakSet()
-  let changed = 0, said = false, end = Infinity
+  let changed = 0, said, end = Infinity
   window.setTimeout = function setTimeout(run, ms, ...rest) {
     if (typeof run !== 'function' || ran.has(run)) return set(run, ms, ...rest)
     const id = set(function (...given) {
@@ -835,7 +856,8 @@ const WATCH = `(() => {
   const comes = (at) => at < end && at > now() - 500
   const moving = () => document.getAnimations().filter((one) => one.playState === 'running' && one.timeline === document.timeline)
   const left = (one) => (one.effect.getComputedTiming().endTime - one.currentTime) / one.playbackRate
-  const short = (one) => one.effect.getComputedTiming().endTime / one.playbackRate <= ${COMES_LATER_MS}
+  const whole = (one) => one.effect.getComputedTiming().endTime / one.playbackRate
+  const short = (one) => whole(one) <= ${COMES_LATER_MS}
   const atWork = () => now() - changed < ${STEP_MS} || [...due.values()].some(comes) || moving().some((one) => short(one) && comes(now() + left(one)))
   const look = () => {
     const still = now() < end && atWork()
@@ -846,7 +868,7 @@ const WATCH = `(() => {
     end = now() + ${SETTLE_MS + MORE_MS - STEP_MS}
     const loaded = now()
     set(() => {
-      for (const one of moving()) if (now() + left(one) <= loaded + ${PICTURE.comesInMs}) one.finish()
+      for (const one of moving()) if (whole(one) <= ${PICTURE.comesInMs} || now() + left(one) <= loaded + ${PICTURE.comesInMs}) one.finish()
       look()
     }, ${SETTLE_MS / 2})
   })
@@ -940,12 +962,15 @@ export async function draw(
   // By a clock that is never set back, as nothing else ends the wait
   const began = performance.now()
   let working = false
+  /** Whether the page has said how it is at all, which it does once what comes in has been put at its end. */
+  let told = false
   let reading = 0
   let read = 0
   const heard: PageToDraw = {
     ...page,
     heard: (atWork) => {
       working = atWork
+      told = true
     },
     read: async (file, most) => {
       reading += 1
@@ -961,6 +986,9 @@ export async function draw(
   const open = browser instanceof WebKit ? await browser.open(heard, scheme) : await openIn(browser, heard, scheme)
   try {
     await open.wait(SETTLE_MS)
+    // Well within that time, but for a computer that is slow, on which what comes in would not be there yet. One that
+    // cannot say so is not waited for any longer than one that is still blank
+    for (const until = Math.min(performance.now() + AGAIN_MS, began + ENOUGH_MS); !told && performance.now() < until; ) await open.wait(STEP_MS)
     for (const until = Math.min(performance.now() + MORE_MS, began + ENOUGH_MS); atWork() && performance.now() < until; ) await open.wait(STEP_MS)
     /** Whether the page shows anything yet: more than a few points of it differ from the first, at a quarter of its size. */
     const shows = async () => differing(await open.glance()) >= SHOWN_POINTS

@@ -400,10 +400,7 @@ export const abandon = mutation({
 /** Step one: declare the files. Returns where to upload them and a grant that allows it. */
 export const begin = action({
   args: beginArgs,
-  handler: async (
-    ctx,
-    args,
-  ): Promise<{ artifactId: Id<'artifacts'>; slug: string; version: number; operation: string; deadline: number; upload: { url: string; grant: string } }> => {
+  handler: async (ctx, args): Promise<Prepared> => {
     const until = askingUntil()
     const requestHash = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(args)))), (b) =>
       b.toString(16).padStart(2, '0'),
@@ -451,7 +448,16 @@ export const resume = action({
     return prepared(ctx, until, r, r.files)
   },
 })
-type Prepared = { artifactId: Id<'artifacts'>; slug: string; version: number; operation: string; deadline: number; upload: { url: string; grant: string } }
+type Prepared = {
+  artifactId: Id<'artifacts'>
+  slug: string
+  version: number
+  operation: string
+  deadline: number
+  upload: { url: string; grant: string }
+  /** The places, among the files that were declared, of those that need not be uploaded. */
+  have?: number[]
+}
 async function prepared(
   ctx: ActionCtx,
   /** When its caller's steps are asked for no longer (see `askingUntil`). */
@@ -479,9 +485,10 @@ async function prepared(
       upload: { url: `${door()}/upload/`, grant: '' },
     }
 
+  let have: number[]
   try {
     // The content service is told exactly which files to expect, so the grant allows those and nothing else
-    await ctx.runAction(internal.content.stage, { prefix: r.prefix, files })
+    have = await ctx.runAction(internal.content.stage, { prefix: r.prefix, files })
   } catch (err) {
     // No room on the disk is no failure of the moment: the publish is given up, whoever began it,
     // and its share of the quota comes back at once
@@ -503,7 +510,15 @@ async function prepared(
     Math.max(1, Math.ceil((r.deadline - Date.now()) / 1000) + UPLOAD_SECONDS - PUBLICATION.budgetMs / 1000),
     until,
   )
-  return { artifactId: r.artifactId, slug: r.slug, version: r.n, operation: r.operation, deadline: r.deadline, upload: { url: `${door()}/upload/`, grant } }
+  return {
+    artifactId: r.artifactId,
+    slug: r.slug,
+    version: r.n,
+    operation: r.operation,
+    deadline: r.deadline,
+    upload: { url: `${door()}/upload/`, grant },
+    have,
+  }
 }
 
 function ownerMatches(a: Doc<'artifacts'>, expected: { machineId: Id<'machines'>; session: { harness: string; id: string } }): boolean {

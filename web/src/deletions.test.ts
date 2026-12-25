@@ -9,7 +9,8 @@ let unavailable = false
 let tourDone = false
 const asked = vi.fn()
 vi.mock('convex/react', () => ({
-  useAction: () => async () => ({ revoked: true }),
+  // It is there, over a connection that does not change
+  useConvex: () => ({ connectionState: () => ({ isWebSocketConnected: true }), subscribeToConnectionState: () => () => {} }),
   // A query asked to be skipped asks nothing of the backend, as Convex's own does
   useQuery: (fn: unknown, args?: unknown) => {
     if (args === 'skip') return undefined
@@ -106,7 +107,7 @@ test('an older backend without the receipt query leaves ordinary pages usable an
     { id: 'page-1', slug: 'trip-plan', title: 'Trip plan', version: 1, updatedAt: Date.now(), agent: null, machine: null, pending: 0, pinned: false },
   ])
   expect(host.querySelector('a[href="/p/trip-plan"]')).not.toBeNull()
-  expect(host.querySelector('button[aria-label="Delete"]')).not.toBeNull()
+  expect(host.querySelector('button[aria-label="Delete Trip plan"]')).not.toBeNull()
   expect(host.querySelector('[aria-label="Page deletions"]')).toBeNull()
   expect(host.textContent).not.toContain('deletion confirmed')
 })

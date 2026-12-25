@@ -14,6 +14,7 @@ import {
   closeSync,
   copyFileSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -52,55 +53,48 @@ const LINUX_PENRYN =
   'fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush dts acpi mmx fxsr sse sse2 ht tm pbe syscall nx lm constant_tsc arch_perfmon pebs bts rep_good nopl cpuid aperfmperf pni dtes64 monitor ds_cpl vmx smx est tm2 ssse3 cx16 xtpr pdcm sse4_1 xsave lahf_lm pti tpr_shadow vnmi flexpriority vpid dtherm'
 const LINUX_K10 =
   'fpu vme de pse tsc msr pae mce cx8 apic sep mtrr pge mca cmov pat pse36 clflush mmx fxsr sse sse2 ht syscall nx mmxext fxsr_opt pdpe1gb rdtscp lm 3dnowext 3dnow constant_tsc rep_good nopl nonstop_tsc cpuid extd_apicid aperfmperf pni monitor cx16 popcnt lahf_lm cmp_legacy svm extapic cr8_legacy abm sse4a misalignsse 3dnowprefetch osvw ibs skinit wdt hw_pstate vmmcall npt lbrv svm_lock nrip_save'
-// What an Intel Mac says of its processor, in its two lists, with an eighth-generation Core
-// (Coffee Lake), which has what the program for an Intel Mac needs, with a third-generation one
-// (Ivy Bridge), which has AVX and no AVX2, and with a Core 2 (Penryn), which has neither
-const MAC_COFFEE_LAKE = {
-  features:
-    'FPU VME DE PSE TSC MSR PAE MCE CX8 APIC SEP MTRR PGE MCA CMOV PAT PSE36 CLFSH DS ACPI MMX FXSR SSE SSE2 SS HTT TM PBE SSE3 PCLMULQDQ DTES64 MON DSCPL VMX SMX EST TM2 SSSE3 FMA CX16 TPR PDCM SSE4.1 SSE4.2 x2APIC MOVBE POPCNT AES PCID XSAVE OSXSAVE SEGLIM64 TSCTMR AVX1.0 RDRAND F16C',
-  leaf7:
-    'RDWRFSGS TSC_THREAD_OFFSET SGX BMI1 HLE AVX2 SMEP BMI2 ERMS INVPCID RTM FPU_CSDS MPX RDSEED ADX SMAP CLFSOPT IPT SGXLC MDCLEAR TSXFA IBRS STIBP L1DF SSBD',
-}
-const MAC_IVY_BRIDGE = {
-  features:
-    'FPU VME DE PSE TSC MSR PAE MCE CX8 APIC SEP MTRR PGE MCA CMOV PAT PSE36 CLFSH DS ACPI MMX FXSR SSE SSE2 SS HTT TM PBE SSE3 PCLMULQDQ DTES64 MON DSCPL VMX EST TM2 SSSE3 CX16 TPR PDCM SSE4.1 SSE4.2 x2APIC POPCNT AES PCID XSAVE OSXSAVE TSCTMR AVX1.0 RDRAND F16C',
-  leaf7: 'RDWRFSGS SMEP ERMS',
-}
-const MAC_PENRYN = {
-  features:
-    'FPU VME DE PSE TSC MSR PAE MCE CX8 APIC SEP MTRR PGE MCA CMOV PAT PSE36 CLFSH DS ACPI MMX FXSR SSE SSE2 SS HTT TM PBE SSE3 DTES64 MON DSCPL VMX SMX EST TM2 SSSE3 CX16 TPR PDCM SSE4.1 XSAVE',
-  leaf7: '',
-}
+// What an Intel Mac says of its processor, with a third-generation Core (Ivy Bridge), which has
+// what the program for an Intel Mac needs and has no AVX2, and with a Core 2 (Penryn), which has
+// neither SSE4.2 nor POPCNT
+const MAC_IVY_BRIDGE =
+  'FPU VME DE PSE TSC MSR PAE MCE CX8 APIC SEP MTRR PGE MCA CMOV PAT PSE36 CLFSH DS ACPI MMX FXSR SSE SSE2 SS HTT TM PBE SSE3 PCLMULQDQ DTES64 MON DSCPL VMX EST TM2 SSSE3 CX16 TPR PDCM SSE4.1 SSE4.2 x2APIC POPCNT AES PCID XSAVE OSXSAVE TSCTMR AVX1.0 RDRAND F16C'
+const MAC_PENRYN =
+  'FPU VME DE PSE TSC MSR PAE MCE CX8 APIC SEP MTRR PGE MCA CMOV PAT PSE36 CLFSH DS ACPI MMX FXSR SSE SSE2 SS HTT TM PBE SSE3 DTES64 MON DSCPL VMX SMX EST TM2 SSSE3 CX16 TPR PDCM SSE4.1 XSAVE'
 const program = windows ? 'it-windows-x64.exe' : `it-${process.platform === 'darwin' ? 'darwin' : 'linux'}-${process.arch === 'arm64' ? 'arm64' : 'x64'}`
 if (!existsSync(path.join(built, program)) || !existsSync(path.join(built, 'SHA256SUMS'))) {
   console.error(`no ${program} in ${built}: build the programs first with node packages/cli/release.mjs`)
   process.exit(2)
 }
 
-// The releases as GitHub lays them out: <base>/latest/download/<file> and <base>/download/<tag>/<file>
+// The releases as GitHub lays them out: <base>/latest/download/<file> and <base>/download/<tag>/<file>.
+// The programs for every system are some 500 MB together, so the latest release is a copy of what
+// was built, and the others link to its files, but for those that a release has of its own
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'it-install-'))
 const releases = path.join(tmp, 'releases')
-const lay = (dir) => {
+const latest = path.join(releases, 'latest', 'download')
+const lay = (dir, own = {}) => {
   mkdirSync(dir, { recursive: true })
-  for (const name of readdirSync(built)) copyFileSync(path.join(built, name), path.join(dir, name))
+  for (const name of readdirSync(built)) {
+    if (dir === latest) copyFileSync(path.join(built, name), path.join(dir, name))
+    else if (!(name in own)) linkSync(path.join(latest, name), path.join(dir, name))
+  }
+  for (const [name, holds] of Object.entries(own)) writeFileSync(path.join(dir, name), holds)
   return dir
 }
-lay(path.join(releases, 'latest', 'download'))
+lay(latest)
 lay(path.join(releases, 'download', 'v0.0.1'))
 // A release whose program is not the one its checksums were made for, and one whose license is not
-const tampered = lay(path.join(releases, 'download', 'tampered'))
-writeFileSync(path.join(tampered, program), `${readFileSync(path.join(built, program)).subarray(0, 4096).toString('latin1')}not the program`)
-const relicensed = lay(path.join(releases, 'download', 'relicensed'))
-writeFileSync(path.join(relicensed, 'LICENSE.md'), 'Do as you like.\n')
+lay(path.join(releases, 'download', 'tampered'), {
+  [program]: `${readFileSync(path.join(built, program)).subarray(0, 4096).toString('latin1')}not the program`,
+})
+lay(path.join(releases, 'download', 'relicensed'), { 'LICENSE.md': 'Do as you like.\n' })
 // One whose checksums were written on Windows, with its line endings
-const crlf = lay(path.join(releases, 'download', 'crlf'))
-writeFileSync(path.join(crlf, 'SHA256SUMS'), readFileSync(path.join(built, 'SHA256SUMS'), 'utf8').replace(/\n/g, '\r\n'))
+const sums = readFileSync(path.join(built, 'SHA256SUMS'), 'utf8')
+lay(path.join(releases, 'download', 'crlf'), { SHA256SUMS: sums.replace(/\n/g, '\r\n') })
 // And one whose checksums name a file that only looks like the license's name to a pattern
-const lookalike = lay(path.join(releases, 'download', 'lookalike'))
-writeFileSync(path.join(lookalike, 'SHA256SUMS'), readFileSync(path.join(built, 'SHA256SUMS'), 'utf8').replace('  LICENSE.md', '  LICENSEXmd'))
+lay(path.join(releases, 'download', 'lookalike'), { SHA256SUMS: sums.replace('  LICENSE.md', '  LICENSEXmd') })
 // And another release whole: a different program, license and notices, with checksums that are
 // right for them, so that it can be told which release each installed file came from
-const latest = path.join(releases, 'latest', 'download')
 const other = path.join(releases, 'download', 'other')
 mkdirSync(other, { recursive: true })
 const otherHolds = {
@@ -1236,14 +1230,14 @@ try {
     // ---------- a Mac whose shell is run for the other kind of chip ----------
     // A shell started under translation on an Apple chip says the chip is Intel's. Stand-ins
     // for the two commands that are asked say what they say there, and sysctl says of the
-    // processor what a Mac with an eighth-generation Core says, unless it is given another
-    const mac = (name, translated, processor = MAC_COFFEE_LAKE) => {
+    // processor what a Mac with a third-generation Core says, unless it is given another
+    const mac = (name, translated, processor = MAC_IVY_BRIDGE) => {
       const dir = path.join(tmp, name)
       mkdirSync(dir)
       writeFileSync(path.join(dir, 'uname'), '#!/bin/sh\ncase "$1" in -s) echo Darwin ;; -m) echo x86_64 ;; esac\n', { mode: 0o755 })
       writeFileSync(
         path.join(dir, 'sysctl'),
-        `#!/bin/sh\ncase "$2" in\n  sysctl.proc_translated) echo ${translated} ;;\n  machdep.cpu.features) echo '${processor.features}' ;;\n  machdep.cpu.leaf7_features) echo '${processor.leaf7}' ;;\nesac\n`,
+        `#!/bin/sh\ncase "$2" in\n  sysctl.proc_translated) echo ${translated} ;;\n  machdep.cpu.features) echo '${processor}' ;;\nesac\n`,
         { mode: 0o755 },
       )
       return { PATH: `${dir}${path.delimiter}${process.env.PATH}` }
@@ -1356,14 +1350,11 @@ try {
       `${nehalem.said}\n${unreadable.said}`,
     )
     const oldMac = await askingFor('cpu-mac-penryn', mac('a-mac-with-a-penryn', 0, MAC_PENRYN))
-    const avxMac = await askingFor('cpu-mac-ivy-bridge', mac('a-mac-with-an-ivy-bridge', 0, MAC_IVY_BRIDGE))
-    const translatedOld = await askingFor('cpu-translated', mac('a-translated-shell-told-of-no-avx', 1, MAC_PENRYN))
+    const avxMac = await askingFor('cpu-mac-ivy-bridge', mac('a-mac-with-an-ivy-bridge', 0))
+    const translatedOld = await askingFor('cpu-translated', mac('a-translated-shell-told-of-no-sse', 1, MAC_PENRYN))
     check(
-      'on an Intel Mac whose processor lacks AVX, or has AVX and not AVX2, it says which it lacks and makes nothing, and a shell run under translation is given the program for its own chip whatever it is told',
-      refused(oldMac, 'AVX and AVX2') &&
-        /On an Intel Mac It needs AVX and AVX2/.test(oldMac.said) &&
-        refused(avxMac, 'AVX2') &&
-        wentOn(translatedOld, 'it-darwin-arm64'),
+      'on an Intel Mac whose processor lacks SSE4.2 and POPCNT it says so and makes nothing, on one that has both and no AVX2 it goes on, and a shell run under translation is given the program for its own chip whatever it is told',
+      refused(oldMac, 'SSE4.2 and POPCNT') && wentOn(avxMac, 'it-darwin-x64') && wentOn(translatedOld, 'it-darwin-arm64'),
       `${oldMac.said}\n${avxMac.said}\n${translatedOld.said}`,
     )
 

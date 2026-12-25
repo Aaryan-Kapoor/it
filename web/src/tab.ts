@@ -1,9 +1,10 @@
 // What a tab keeps for the person for as long as it is open, through a reload of it: what was
-// typed to an agent and not sent, and which starts the person stayed on Pages after. It is in the
-// tab's memory as the site goes, and in the browser's store for that tab (`sessionStorage`) for
-// when the site is loaded anew in it, named for the person, with the pairing it was kept under.
-// It is taken up only by the same pairing, and goes when that ends, as when the browser is signed
-// out, and when the browser lets go of what it keeps for the person, as when everything is erased.
+// typed to an agent and not sent, the last things sent from the box above a page, and which starts
+// the person stayed on Pages after. It is in the tab's memory as the site goes, and in the
+// browser's store for that tab (`sessionStorage`) for when the site is loaded anew in it, named
+// for the person, with the pairing it was kept under. It is taken up only by the same pairing, and
+// goes when that ends, as when the browser is signed out, and when the browser lets go of what it
+// keeps for the person, as when everything is erased.
 import { letGoOf, whenLetGo } from './lib'
 
 const PREFIX = 'it.tab.'

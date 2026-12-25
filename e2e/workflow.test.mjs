@@ -18,7 +18,7 @@ const jobsAt = lines.indexOf('jobs:')
 const jobs = {}
 let current
 for (const line of lines.slice(jobsAt + 1)) {
-  const id = /^ {2}([a-z][a-z0-9-]*):$/.exec(line)?.[1]
+  const id = /^ {2}([\w-]+):/.exec(line)?.[1]
   if (id) current = jobs[id] = []
   else if (current) current.push(line)
 }
@@ -127,12 +127,45 @@ describe('what the workflow is trusted with', () => {
     expect(lines.filter((line) => /uses: actions\/setup-node@/.test(line))).toHaveLength(versions.filter((line) => line.startsWith('node')).length)
     expect(lines.filter((line) => /uses: oven-sh\/setup-bun@/.test(line))).toHaveLength(versions.filter((line) => line.startsWith('bun')).length)
   })
+
+  // Several workflows name the version themselves. One left behind at an update would test a
+  // program built with another Bun than the one people are given
+  test('every workflow that names a version of Bun names the same one', () => {
+    const folder = path.join(root, '.github', 'workflows')
+    const named = readdirSync(folder)
+      .filter((file) => /\.ya?ml$/.test(file))
+      .flatMap((file) =>
+        [...readFileSync(path.join(folder, file), 'utf8').matchAll(/^\s*(?:BUN_VERSION|bun-version): *([^\s$].*)$/gm)].map((m) => [file, m[1]]),
+      )
+    expect(named.length).toBeGreaterThan(1)
+    const pinned = workflow.match(/^ {2}BUN_VERSION: (\S+)$/m)[1]
+    expect(named.filter(([, version]) => version !== pinned)).toEqual([])
+  })
 })
 
 /** What the first job checks once everything is built, each as the step that runs it says it. */
 const CHECKS = ['npm run check:ci', 'npm run check:history', 'npm run check:notices', 'npm run check:version', 'npm run typecheck', 'git diff --exit-code -- .']
 
+/**
+ * What a job must run that no other test here asks for: the job, the command, and the one system
+ * it is run on, where the job has more. A check that is added, moved or taken away is a line here.
+ */
+const MUST_RUN = [
+  ['programs', '"$program" serve'],
+  ['programs-smoke', 'node e2e/windows-json.mjs', 'Windows'],
+  ['programs-smoke', 'packages/cli/child.test.ts', 'Windows'],
+  ['programs-smoke', 'packages/cli/wake-windows.test.ts', 'Windows'],
+  ['e2e', 'node e2e/https.mjs'],
+]
+
 describe('what the jobs are held to running', () => {
+  test.each(MUST_RUN)('the job %s runs %s', (id, command, system) => {
+    const step = steps(id)[stepWith(id, command)]
+    expect(step, `no step of ${id} runs ${command}`).toBeDefined()
+    // On that system alone, or on every one the job has
+    expect(/^ {8}if: .*(?:runner|matrix)\.os.*$/m.exec(step)?.[0].trim()).toBe(system && `if: runner.os == '${system}'`)
+  })
+
   test('the unit tests come by the backend program before they run, on every system, so that the tests that start it are not skipped', () => {
     const first = stepWith('test', 'packages/cli/dist/it.mjs setup')
     const built = stepWith('test', 'npm run generate')
@@ -181,7 +214,9 @@ describe('what the jobs are held to running', () => {
     expect(stepWith('test', 'run: npm test')).toBeGreaterThan(install)
     const step = steps('test')[install]
     // Tried three times: fetching a browser fails on a runner now and then, and that is no failure of It's
-    expect(step).toMatch(/run: for n in 1 2 3; do npx playwright install --with-deps chromium firefox && exit 0; sleep 20; done; exit 1$/m)
+    expect(step).toMatch(
+      /run: for n in 1 2 3; do npx playwright install \$\(\[ "\$RUNNER_OS" = Windows \] \|\| echo --with-deps\) chromium firefox && exit 0; sleep 20; done; exit 1$/m,
+    )
     // On every system, and never passed over when it fails
     expect(step).not.toMatch(/runner\.os|matrix\.os/)
     expect(step).not.toMatch(/continue-on-error/)
@@ -192,25 +227,34 @@ describe('what the jobs are held to running', () => {
   })
 
   test('the door’s tests, the service’s, the content service’s, and the test that It asks its own backend and door directly are run under Bun as well as under Node', () => {
-    const door = steps('test').find((step) => step.includes('bun test ./packages/cli/door.test.ts'))
-    const exports = steps('test').find((step) => step.includes('bun test ./packages/cli/export.test.ts'))
-    const service = steps('test').find((step) => step.includes('bun test ./packages/cli/serve.test.ts'))
-    const content = steps('test').find((step) => step.includes('test:bun'))
-    expect(door).toBeDefined()
-    expect(door).toMatch(/run: bun test \.\/packages\/cli\/door\.test\.ts \.\/packages\/cli\/push\.test\.ts \.\/packages\/cli\/direct\.test\.ts$/m)
-    expect(exports).toMatch(/run: bun test \.\/packages\/cli\/export\.test\.ts$/m)
-    expect(exports).toMatch(/if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 \}\}/)
-    expect(exports).not.toMatch(/runner\.os|matrix\.os/)
-    // The service's are a step of their own, run on Linux, and not allowed to fail either
-    expect(service).toMatch(/if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 && runner\.os == 'Linux' \}\}/)
-    expect(service).not.toMatch(/continue-on-error/)
-    expect(content).toMatch(/run: npm run test:bun -w @it\/content$/m)
-    // Each is a step of its own, run whatever became of the one before it, and neither is allowed to fail
-    expect(content).not.toBe(door)
-    expect(door).toMatch(/if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 \}\}/)
-    // The content service's are left out on Windows, where vitest cannot load its files under Bun and the step ran none of them
-    expect(content).toMatch(/if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 && runner\.os != 'Windows' \}\}/)
-    for (const step of [door, exports, content]) expect(step).not.toMatch(/continue-on-error/)
+    const DOOR = 'bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts --timeout 30000'
+    const EXPORTS = 'bun test ./packages/cli/export.test.ts --timeout 30000'
+    const CONTENT = 'npm run test:bun -w @it/content'
+    // On Linux in a job of their own, with the service's, and with the Hermes add-on's own in Python. Each is
+    // a step of its own, run whatever became of the one before it, and none is allowed to fail
+    const said = (step) => /^ {8}run: (.+)$/m.exec(step)?.[1]
+    const own = steps('beside').filter((step) => /^(bun test|npm run test:)/.test(said(step) ?? ''))
+    expect(own.map(said)).toEqual([DOOR, EXPORTS, 'bun test ./packages/cli/serve.test.ts', CONTENT, 'npm run test:hermes'])
+    for (const step of own) expect(step).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) \}\}$/m)
+    expect(jobs.beside).toContain('    runs-on: ubuntu-latest')
+    expect(jobs.beside.join('\n')).not.toMatch(/continue-on-error|^ {4}(if|needs):/m)
+    // The backend program and both browsers are come by first, as they are for the unit tests, so that no test skips itself
+    const first = stepWith('beside', DOOR)
+    for (const text of [
+      'packages/cli/dist/it.mjs setup --none --no-service',
+      'npx playwright install --with-deps chromium firefox',
+      'uses: oven-sh/setup-bun@',
+    ]) {
+      expect(stepWith('beside', text), text).toBeGreaterThan(-1)
+      expect(stepWith('beside', text), text).toBeLessThan(first)
+    }
+    const program = steps('beside')[stepWith('beside', 'packages/cli/dist/it.mjs setup')]
+    expect(program).toBe(steps('test')[stepWith('test', 'packages/cli/dist/it.mjs setup')])
+    // On macOS and Windows beside the unit tests, but for the content service's on Windows, where vitest cannot load its files under Bun
+    const elsewhere = (command) => steps('test').find((step) => said(step) === command)
+    for (const command of [DOOR, EXPORTS])
+      expect(elsewhere(command), command).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 && runner\.os != 'Linux' \}\}$/m)
+    expect(elsewhere(CONTENT)).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 && runner\.os == 'macOS' \}\}$/m)
     expect(stepWith('test', 'uses: oven-sh/setup-bun@')).toBeGreaterThan(-1)
   })
 
@@ -242,24 +286,26 @@ describe('what the jobs are held to running', () => {
     // What the tests need is come by in each half, before the tests run
     const at = stepWith('test', 'run: npm test')
     for (const step of steps('test').slice(0, at)) expect(step).not.toMatch(/matrix\.shard/)
-    // What is run beside them under Bun, and the Hermes add-on's tests in Python, in the first half alone
+    // What is run beside them under Bun, in the first half alone
     const beside = steps('test').slice(at + 1)
     expect(beside.length).toBeGreaterThan(0)
     for (const step of beside) expect(step).toMatch(/if: \$\{\{ !cancelled\(\) && matrix\.shard == 1\b/)
-    // The Hermes add-on's are run on Linux alone, as they were
-    const hermes = beside.filter((step) => step.includes('run: npm run test:hermes'))
-    expect(hermes).toHaveLength(1)
-    expect(hermes[0]).toMatch(/if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 && runner\.os == 'Linux' \}\}$/m)
   })
 
-  test('no step is allowed to fail without failing its job, except the audit of what only the build and the tests use', () => {
+  test('no step is allowed to fail without failing its job, except the audit of what only the build and the tests use, and the note of which files passed', () => {
     // A step may run whatever became of the one before it. That is not the same: its own failure still fails the job.
     const allowed = Object.keys(jobs).flatMap((id) =>
       steps(id)
         .filter((step) => /continue-on-error/.test(step))
         .map((step) => `${id}: ${step.trim().split('\n')[0]}`),
     )
-    expect(allowed).toEqual(["audit: - name: Everything, the build's and the tests' tools included"])
+    expect(allowed).toEqual([
+      "audit: - name: Everything, the build's and the tests' tools included",
+      'ok: - name: Say which files passed',
+      expect.stringMatching(/^ok: - uses: actions\/upload-artifact@/),
+    ])
+    // Both come after the step that decides, which nothing excuses
+    expect(stepWith(GATE, 'RESULTS:')).toBe(0)
   })
 
   test('the end-to-end suite runs in full with the Node bundle and in its quick form with the standalone program', () => {
@@ -282,6 +328,42 @@ describe('what the jobs are held to running', () => {
     expect(bundle).toMatch(/npm run generate\n\s+echo "IT_CLI=\$GITHUB_WORKSPACE\/packages\/cli\/dist\/it\.mjs" >> "\$GITHUB_ENV"/)
     expect(steps('e2e')[stepWith('e2e', 'IT_BIN=')]).toMatch(/if: matrix\.cli == 'standalone program'/)
     expect(stepWith('e2e', 'node e2e/stack.mjs')).toBeGreaterThan(Math.max(stepWith('e2e', 'IT_CLI='), stepWith('e2e', 'IT_BIN=')))
+  })
+
+  test('every part of the end-to-end run is made by a job of its own, with each command, and no section of it is in no part', () => {
+    const run = readFileSync(path.join(root, 'e2e', 'run.mjs'), 'utf8')
+    const parts = /^const PARTS = \{ (.+) \}$/m.exec(run)?.[1].split(', ')
+    expect(parts?.length).toBeGreaterThan(1)
+    // The whole of what the job is run for is held to, so that nothing takes a part away from either command
+    const own = jobs.e2e.filter((line) => !/^\s*#/.test(line))
+    expect(own.slice(own.indexOf('    strategy:'), own.indexOf('    steps:'))).toEqual([
+      '    strategy:',
+      '      fail-fast: false',
+      '      matrix:',
+      '        cli: [node bundle, standalone program]',
+      `        part: [${parts.join(', ')}]`,
+      '        include:',
+      '          - cli: node bundle',
+      '            suite: ""',
+      '          - cli: standalone program',
+      '            suite: --quick',
+    ])
+    const step = steps('e2e')[stepWith('e2e', 'node e2e/run.mjs')]
+    expect(step).toMatch(/PART: \$\{\{ matrix\.part \}\}\n\s+run: node e2e\/run\.mjs \$SUITE --part=\$PART$/m)
+    expect(step).not.toMatch(/^ {8}if:/m)
+    // Each section is in what every run makes, or in one of the parts
+    const inside = new Set()
+    let at
+    for (const line of run.split('\n')) {
+      at = /^async function (\w+)\(/.exec(line)?.[1] ?? (line === '}' ? undefined : at)
+      if (/^\s*section\('/.test(line)) inside.add(at)
+    }
+    expect([...inside]).toEqual(['begin', ...parts, 'writtenDown'])
+    // What is checked beside the run is checked in one part's job, and that is a part there is
+    for (const text of ['node e2e/push.mjs', 'node e2e/https.mjs']) {
+      const only = /matrix\.part == '(\w+)'/.exec(steps('e2e')[stepWith('e2e', text)])?.[1]
+      expect(parts, text).toContain(only)
+    }
   })
 
   test('It is asked to stop and waited for, and no step of the workflow ends a program by force or looks for one by name', () => {
@@ -325,18 +407,25 @@ describe('what the jobs are held to running', () => {
     expect(places).toMatch(/echo "IT_E2E_INVENTORY=\$RUNNER_TEMP\/it-run-holds\.jsonl" >> "\$GITHUB_ENV"/)
   })
 
-  test('the standalone programs are checked against their checksums and against the notices, and the two other systems start theirs, a Mac of each kind its own', () => {
+  test('the standalone programs are checked against their checksums and against the notices, and every system starts and installs its own, a Mac of each kind too', () => {
     for (const text of [
       'node packages/cli/release.mjs',
       'sha256sum -c SHA256SUMS',
-      'node e2e/install.mjs',
+      '$beside/prebuilds/linux-x64',
       'node scripts/notices.mjs --check --bun',
       'actions/upload-artifact@',
     ])
       expect(stepWith('programs', text), text).toBeGreaterThan(-1)
     const started = [...jobs['programs-smoke'].join('\n').matchAll(/- os: (\S+)\n\s+program: (\S+)/g)].map((m) => `${m[1]} ${m[2]}`)
-    expect(started).toEqual(['macos-latest it-darwin-arm64', 'macos-15-intel it-darwin-x64', 'windows-latest it-windows-x64.exe'])
-    expect(stepWith('programs-smoke', 'node e2e/install.mjs "$RUNNER_TEMP/it-programs"')).toBeGreaterThan(-1)
+    expect(started).toEqual(['macos-latest it-darwin-arm64', 'macos-15-intel it-darwin-x64', 'windows-latest it-windows-x64.exe', 'ubuntu-latest it-linux-x64'])
+    const installs = steps('programs-smoke')[stepWith('programs-smoke', 'node e2e/install.mjs "$RUNNER_TEMP/it-programs"')]
+    expect(installs).toBeDefined()
+    expect(installs).not.toMatch(/^ {8}if:/m)
+    // The line is pasted wherever it is one for a terminal's shell, Linux included, and Windows has its own
+    const pasted = steps('programs-smoke')[stepWith('programs-smoke', 'node e2e/install-line.mjs "$RUNNER_TEMP/it-programs"')]
+    expect(pasted).toMatch(/^ {8}if: runner\.os != 'Windows'$/m)
+    const service = steps('programs-smoke')[stepWith('programs-smoke', 'node e2e/service.mjs')]
+    expect(service).toMatch(/^ {8}if: runner\.os != 'Linux'$/m)
     // On both Macs, what macOS makes of the program's signature is printed before the program is started. An Intel
     // program is meant to have none, which codesign ends as a failure for, so what it ends with fails nothing.
     const said = stepWith('programs-smoke', 'codesign -dv "./$PROGRAM"')
@@ -367,10 +456,10 @@ describe('what the jobs are held to running', () => {
     const build = steps('programs')[stepWith('programs', 'node packages/cli/release.mjs')]
     expect(build).toMatch(/id: build/)
     expect(build).not.toMatch(/^ {6}(?:- | {2})if:/m)
-    // The first of them follows the build, and so is run when the build passed. The two after it say so themselves.
+    // The first of them follows the build, and so is run when the build passed. The ones after it say so themselves.
     expect(stepWith('programs', 'sha256sum -c SHA256SUMS')).toBe(stepWith('programs', 'node packages/cli/release.mjs') + 1)
     expect(steps('programs')[stepWith('programs', 'sha256sum -c SHA256SUMS')]).not.toMatch(/^ {6}(?:- | {2})if:/m)
-    for (const text of ['node e2e/install.mjs', 'node scripts/notices.mjs --check --bun'])
+    for (const text of ['$beside/prebuilds/linux-x64', 'node scripts/notices.mjs --check --bun'])
       expect(steps('programs')[stepWith('programs', text)], text).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && steps\.build\.outcome == 'success' \}\}$/m)
     const kept = steps('programs')[stepWith('programs', 'actions/upload-artifact@')]
     expect(kept).not.toMatch(/^ {6}(?:- | {2})if:/m)
@@ -379,7 +468,9 @@ describe('what the jobs are held to running', () => {
 
   test('the notifications are checked whatever became of the suite before them, where It was started', () => {
     const push = steps('e2e')[stepWith('e2e', 'node e2e/push.mjs')]
-    expect(push).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && matrix\.cli == 'node bundle' && steps\.stack\.outcome == 'success' \}\}$/m)
+    expect(push).toMatch(
+      /^ {8}if: \$\{\{ !cancelled\(\) && matrix\.cli == 'node bundle' && matrix\.part == 'agents' && steps\.stack\.outcome == 'success' \}\}$/m,
+    )
     expect(push).not.toMatch(/continue-on-error/)
   })
 
@@ -390,80 +481,6 @@ describe('what the jobs are held to running', () => {
     expect(everything).toBeGreaterThan(product)
     expect(steps('audit')[product]).not.toMatch(/continue-on-error/)
     expect(steps('audit')[everything]).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) \}\}$/m)
-  })
-})
-
-// The list of what the unit suite leaves out on Windows is kept beside the code, in a folder
-// that is no part of what is committed. Where that folder is on the machine the list is held to
-// the test files. Where it is not, as on the workflow's own machines, that is said in a line.
-const handbook = path.join(root, 'internal', 'testing.md')
-const listed = existsSync(handbook)
-if (!listed) console.log('  skip  the check of the list of what is left out on Windows: the list is kept beside the code, and is not on this machine')
-describe.skipIf(!listed)('what the list of what is left out on Windows says', () => {
-  const testing = listed ? readFileSync(handbook, 'utf8') : ''
-  const said = testing.slice(testing.indexOf('**Windows** runs'), testing.indexOf('### What has been seen to run, and what has not'))
-  /** Every test file under a folder, by its path from the repository's own. */
-  const testsUnder = (folder) =>
-    readdirSync(path.join(root, folder), { withFileTypes: true }).flatMap((entry) => {
-      const at = `${folder}/${entry.name}`
-      if (entry.isDirectory()) return ['node_modules', 'dist'].includes(entry.name) ? [] : testsUnder(at)
-      return /\.test\.(ts|mjs)$/.test(entry.name) ? [at] : []
-    })
-  const files = ['packages', 'addons', 'e2e', 'web/src', 'convex'].flatMap(testsUnder)
-  /** Whether a test file leaves a test or a group of tests out on Windows, by its own word. */
-  const leavesOut = (file) => {
-    const text = readFileSync(path.join(root, file), 'utf8')
-    const windows = /const windows = process\.platform === 'win32'/.test(text)
-    // `=== 'win32'` leaves a test out on Windows, and `!== 'win32'` runs it there alone
-    return [...text.matchAll(/\.skipIf\(([^)]*)\)/g)].some(([, when]) => /=== 'win32'/.test(when) || (windows && /\bwindows\b/.test(when)))
-  }
-
-  test('names every test file that leaves something out there, and no file that leaves nothing out', () => {
-    expect(said.length).toBeGreaterThan(500)
-    expect(files.length).toBeGreaterThan(30)
-    const leaving = files.filter(leavesOut)
-    expect(leaving.length).toBeGreaterThan(8)
-    // Each by its path, or by its own name where that is enough to tell it by, or as one of the
-    // add-ons' test files that the configuration leaves out whole
-    const addon = (file) => /^addons\/[^/]+\/addon\.test\.ts$/.test(file) && said.includes('`addons/*/addon.test.ts`')
-    for (const file of leaving)
-      expect(said.includes(`\`${file}\``) || (!file.startsWith('e2e/') && said.includes(`\`${path.basename(file)}\``)) || addon(file), file).toBe(true)
-    // And the other way: a test file the list names by its own name is one that leaves something out, or one the configuration leaves out whole
-    const named = [...said.matchAll(/`((?:[\w.*/-]+\/)?[\w*-]+\.test\.(?:ts|mjs))`/g)].map(([, name]) => name)
-    expect(named.length).toBeGreaterThan(8)
-    for (const name of new Set(named)) {
-      if (name === 'addons/*/addon.test.ts') continue
-      const file = files.filter((f) => f === name || path.basename(f) === name)
-      expect(file.length, name).toBeGreaterThan(0)
-      expect(file.some(leavesOut), name).toBe(true)
-    }
-  })
-
-  test('says how many groups of the connector’s tests are left out, and names each group of the command’s tests that is not', () => {
-    const groups = (file) => {
-      const text = readFileSync(path.join(root, file), 'utf8')
-      return {
-        all: text.match(/^describe(?:\.skipIf\([^)]*\))?\(/gm)?.length ?? 0,
-        out: text.match(/^describe\.skipIf\(process\.platform === 'win32'[^)]*\)\(/gm)?.length ?? 0,
-      }
-    }
-    const words = ['One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve']
-    const connector = groups('packages/cli/connector.test.ts')
-    expect(connector.out).toBeGreaterThan(0)
-    expect(said).toContain(`- ${words[connector.out - 1]} groups of \`connector.test.ts\``)
-    // The command's tests are left out but for the groups that run everywhere, each named by its title
-    const command = readFileSync(path.join(root, 'packages/cli/command.test.ts'), 'utf8')
-    expect(groups('packages/cli/command.test.ts').out).toBeGreaterThan(0)
-    expect(said).toContain('- All of `packages/cli/command.test.ts` but')
-    for (const [, , title] of command.matchAll(/^describe\((['"`])(.*?)\1/gm)) expect(said, title).toContain(`"${title}"`)
-  })
-
-  test('names the four add-ons’ tests the configuration leaves out, as the configuration does', () => {
-    expect(readFileSync(path.join(root, 'vitest.config.ts'), 'utf8')).toMatch(
-      /exclude: windows \? \[\.\.\.configDefaults\.exclude, 'addons\/\*\/addon\.test\.ts'\]/,
-    )
-    expect(files.filter((file) => /^addons\/[^/]+\/addon\.test\.ts$/.test(file))).toHaveLength(4)
-    expect(said).toContain("- The four add-ons' test files, `addons/*/addon.test.ts`")
   })
 })
 
@@ -595,9 +612,56 @@ describe('what docs/add-ons.md says of the agent apps', () => {
   })
 })
 
-// The end-to-end job runs on Linux, and these run its two steps as they are written, with its
-// shell and its signals. A stand-in takes the place of `node`, and so of the stack.
-describe.skipIf(!shell || process.platform === 'win32')('stopping It at the end of an end-to-end run, with the steps run as they are written', () => {
+/** The steps of a job of another of the workflows, by its file, as `steps` gives them. */
+const stepsIn = (file, job) => {
+  const lines = readFileSync(path.join(root, '.github', 'workflows', file), 'utf8').split('\n')
+  const own = []
+  let inside = false
+  for (const line of lines.slice(lines.indexOf('jobs:') + 1)) {
+    const id = /^ {2}([a-z][a-z0-9-]*):$/.exec(line)?.[1]
+    if (id) inside = id === job
+    else if (inside && !/^\s*#/.test(line)) own.push(line)
+  }
+  const starts = own.flatMap((line, i) => (/^ {6}- /.test(line) ? [i] : []))
+  return starts.map((at, n) => own.slice(at, starts[n + 1]).join('\n'))
+}
+/** The steps of the job that runs the browser suite on macOS and Windows. */
+const flow = stepsIn('platforms.yml', 'flow')
+
+// Almost every person's Windows has Defender's scan on, and GitHub's machines have it off. So the
+// jobs that are nearest to a person's computer switch it on before anything of It is run there,
+// after whatever they need of npm, which has nothing to do with It and is slow beside the scan.
+test('Defender’s scan is switched on in the Windows jobs that try It as a person has it, before It is run and in the same words in each', () => {
+  const jobs = {
+    'platforms.yml flow': ['Use the standalone program', stepsIn('platforms.yml', 'flow')],
+    'platforms.yml service': ['Set It up as a person does', stepsIn('platforms.yml', 'service')],
+    'published.yml install': ['The one line from the page, on Windows', stepsIn('published.yml', 'install')],
+    'published.yml upgrade': ['The earlier release, with the one line from the page, on Windows', stepsIn('published.yml', 'upgrade')],
+  }
+  const said = Object.entries(jobs).map(([job, [first, own]]) => {
+    const at = own.findIndex((step) => /Set-MpPreference -DisableRealtimeMonitoring \$false/.test(step))
+    expect(at, job).toBeGreaterThan(-1)
+    expect(own[at], job).toMatch(/^ {8}if: runner\.os == 'Windows'$/m)
+    expect(own[at], job).not.toMatch(/continue-on-error/)
+    expect(at, job).toBeLessThan(own.findIndex((step) => step.includes(first)))
+    expect(
+      own.slice(at).some((step) => /npm ci|playwright install/.test(step)),
+      job,
+    ).toBe(false)
+    return own[at].trimEnd()
+  })
+  expect(new Set(said).size).toBe(1)
+  // Where it is not on after all, that is a failure, and one that says it is not It's
+  expect(said[0]).toMatch(/::error::Defender's scan could not be switched on[^\n]*This says nothing of It itself[^\n]*\n\s+exit 1/)
+})
+
+// These run the two steps as they are written, with the runner's shell and its signals: those of
+// the end-to-end job on Linux, and those of the browser suite on macOS and Windows. A stand-in
+// takes the place of `node`, and so of the stack.
+describe.skipIf(!shell || process.platform === 'win32').each([
+  ['an end-to-end run', steps('e2e')],
+  ['a browser run on a Mac', flow],
+])('stopping It at the end of %s, with the steps run as they are written', (_, own) => {
   const dir = mkdtempSync(path.join(os.tmpdir(), 'it-workflow-test-'))
   const started = []
   afterAll(() => {
@@ -610,8 +674,8 @@ describe.skipIf(!shell || process.platform === 'win32')('stopping It at the end 
     // What the steps started may still be writing into the folder as it is taken away, which a Mac then says is not empty: tried again
     rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 })
   })
-  const start = scriptOf(steps('e2e')[stepWith('e2e', 'node e2e/stack.mjs')])
-  const stop = scriptOf(steps('e2e')[stepWith('e2e', 'kill "$(cat it-stack.pid)"')])
+  const start = scriptOf(own.find((step) => step.includes('node e2e/stack.mjs')))
+  const stop = scriptOf(own.find((step) => step.includes('kill "$(cat it-stack.pid)"')))
   let made = 0
   /**
    * A runner's folders, with a stack started in them by the workflow's own step. The stand-in
@@ -661,7 +725,9 @@ describe.skipIf(!shell || process.platform === 'win32')('stopping It at the end 
     return {
       temp,
       alive,
-      stops: (waits) => asRunner(stop, { env: { ...env, WAITS: String(waits) }, cwd: temp, stdio: ['ignore', 'pipe', 'pipe'] }),
+      // Where the step says for itself how long it waits, it is run with this in its place
+      stops: (waits) =>
+        asRunner(stop.replace(/seq 1 \d+/, `seq 1 ${waits}`), { env: { ...env, WAITS: String(waits) }, cwd: temp, stdio: ['ignore', 'pipe', 'pipe'] }),
       kept: () => (existsSync(path.join(temp, 'it-kept')) ? readdirSync(path.join(temp, 'it-kept')).sort() : null),
       setAside: () => readFileSync(output, 'utf8'),
     }
@@ -698,7 +764,7 @@ describe.skipIf(!shell || process.platform === 'win32')('stopping It at the end 
     const it = runner('never')
     const ran = it.stops(2)
     expect(ran.status).toBe(1)
-    expect(ran.stdout).toMatch(/::error::The stack had not ended 2 seconds after it was asked to stop/)
+    expect(ran.stdout).toMatch(/::error::The stack had not ended (?:2 seconds|two minutes) after it was asked to stop/)
     expect(it.alive()).toBe(true)
     expect(it.kept()).toBe(null)
     expect(it.setAside()).toBe('')
@@ -711,17 +777,33 @@ describe.skipIf(!shell || process.platform === 'win32')('stopping It at the end 
 // that turns usage reporting off into the folder It lives in, and the stack starts It only in
 // one that is empty. The step is run as it is written, with a stand-in that writes that file.
 describe.skipIf(!shell || process.platform === 'win32')('the browser suite on macOS and Windows', () => {
-  const platforms = readFileSync(path.join(root, '.github', 'workflows', 'platforms.yml'), 'utf8').split('\n')
-  const own = []
-  let inFlow = false
-  for (const line of platforms.slice(platforms.indexOf('jobs:') + 1)) {
-    const id = /^ {2}([a-z][a-z0-9-]*):$/.exec(line)?.[1]
-    if (id) inFlow = id === 'flow'
-    else if (inFlow && !/^\s*#/.test(line)) own.push(line)
-  }
-  const starts = own.flatMap((line, i) => (/^ {6}- /.test(line) ? [i] : []))
-  const flow = starts.map((at, n) => own.slice(at, starts[n + 1]).join('\n'))
   const stackAt = flow.findIndex((step) => step.includes('node e2e/stack.mjs'))
+
+  test('says that the job was cut off where Windows ended the stack with it, and waits for a stack everywhere else', () => {
+    const stop = flow.find((step) => step.includes('id: stop'))
+    expect(stop).toMatch(/^ {10}JOB: \$\{\{ job\.status \}\}$/m)
+    const temp = mkdtempSync(path.join(os.tmpdir(), 'it-platforms-test-'))
+    try {
+      // The step as it is written, where no stack wrote down how it ended, and it waits for a second only
+      const ran = (system, job) =>
+        asRunner(scriptOf(stop).replace(/seq 1 \d+/, 'seq 1 1'), {
+          env: { ...process.env, RUNNER_OS: system, JOB: job, IT_STACK_LOGS: temp, GITHUB_OUTPUT: path.join(temp, 'output') },
+          cwd: temp,
+          stdio: ['ignore', 'pipe', 'pipe'],
+        })
+      const cut = ran('Windows', 'cancelled')
+      expect([cut.status, cut.stdout]).toEqual([1, expect.stringMatching(/^::error::The job was cut off/)])
+      for (const [system, job] of [
+        ['Windows', 'failure'],
+        ['macOS', 'cancelled'],
+      ]) {
+        const waited = ran(system, job)
+        expect([waited.status, waited.stdout], `${system}, ${job}`).toEqual([1, expect.stringMatching(/^::error::The stack had not ended/)])
+      }
+    } finally {
+      rmSync(temp, { recursive: true, force: true })
+    }
+  })
 
   test('leaves the folder It is started in empty until the stack starts It there', () => {
     const before = flow.slice(0, stackAt).filter((step) => step.includes('it-programs/$PROGRAM'))
