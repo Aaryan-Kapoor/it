@@ -4,27 +4,17 @@
 // said, and it goes once the add-on is heard from there.
 import { ALIVE, TAKES } from '@it/protocol'
 import { useQuery } from 'convex/react'
-import { Component, type ReactNode } from 'react'
 import { api, heardBy, useBackendTakes, useNow } from './lib'
 import { type NotLoaded, reloadWords, standing } from './listening'
+import { Quietly } from './quietly'
 
+/** An optional notice must never take the site down when its query fails: it is asked for again a little later. */
 export function ReloadNotice({ slug }: { slug?: string }) {
   return (
-    <ReloadBoundary>
+    <Quietly>
       <ReloadReport slug={slug} />
-    </ReloadBoundary>
+    </Quietly>
   )
-}
-
-/** An optional notice must never take the site down when its query fails. */
-class ReloadBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
-  override state = { failed: false }
-  static getDerivedStateFromError() {
-    return { failed: true }
-  }
-  override render() {
-    return this.state.failed ? null : this.props.children
-  }
 }
 
 function ReloadReport({ slug }: { slug?: string }) {
