@@ -21,6 +21,7 @@ import {
   STORE_EVERY_MS,
   STORE_KEY,
 } from '@it/protocol'
+import { pressedEarly } from './early'
 import { embeds } from './embeds'
 import { tallness } from './height'
 import { keysLeft } from './keys'
@@ -2684,4 +2685,8 @@ const api = {
 
 Object.defineProperty(window, 'It', { value: api, writable: false })
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', applyBindings)
+// What listens from here on is the page's. Not in the small page of a call, whose site has no such words
+pressedEarly(() => {
+  if (port && !framesCall) post(port, { type: 'it:early' })
+})
 hello()

@@ -64,6 +64,7 @@ import {
   usedNow,
   whileTheBrowserAsks,
 } from './media'
+import { say } from './notifications'
 import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
 import { reportPage } from './presence'
 import type { SeatSpot } from './seat'
@@ -88,6 +89,9 @@ const HANDS_ON_MS = 3000
 const ADVANCE_TRIES = 3
 /** The most that is kept of what a document asks of the site while its showing is behind another. */
 const HELD_BEHIND_MOST = 1000
+/** Said where a button of a page was pressed before the page could hear it, and how soon it may be said again. */
+export const STILL_LOADING = 'This page is still loading. Press again in a moment.'
+const EARLY_SAID_MS = 3000
 const ADVANCE_WAIT_MS = 5000
 /** The most a document may hand to the one that takes its place, written out. */
 const CARRIED_MOST = 512 * 1024
@@ -341,6 +345,8 @@ export function Mount({
   const comeInFront = useRef<(() => void) | null>(null)
   /** When this showing came in front of another while the browser was still reporting something the person did: it was done in the other. */
   const cameInFront = useRef(0)
+  /** When the person was last told that the page was still loading as they pressed. */
+  const early = useRef(Number.NEGATIVE_INFINITY)
   const wasBehind = useRef(behind)
   useEffect(() => {
     if (behind) return
@@ -979,6 +985,7 @@ export function Mount({
       // player is laid over the page and no microphone or camera is opened for a document the
       // person cannot see, while the one they can see may be doing the same
       if (isBehind.current && message.type !== 'it:lapsed') {
+        if (message.type === 'it:early') return
         if (heldBehind.length < HELD_BEHIND_MOST) heldBehind.push([from, message])
         return
       }
@@ -987,6 +994,15 @@ export function Mount({
       // showing with no seat said nothing of one, and what a page says of it anyway goes nowhere
       if (message.type === 'it:seat') {
         seatNow.current?.take(message)
+        return
+      }
+      // A button of the page was pressed before the page could hear it. The person is told, in the site's own
+      // words, and nobody else. A page can send this as it likes, so it is said only where the person is in
+      // the page, and not again while it may still be on the screen
+      if (message.type === 'it:early') {
+        if (!inFrame() || Date.now() - early.current < EARLY_SAID_MS) return
+        early.current = Date.now()
+        say(STILL_LOADING)
         return
       }
       // The finder's key, pressed in the page and not used by it: the finder opens as from anywhere on the site

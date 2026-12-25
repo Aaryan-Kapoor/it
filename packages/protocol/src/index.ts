@@ -2280,6 +2280,11 @@ export type PageToSite =
    */
   | { type: 'it:find' }
   /**
+   * The person pressed a button of the page that nothing hears yet, while the page was still being
+   * read. Nothing of it is told but that, and a site that does not know it lets it go by.
+   */
+  | { type: 'it:early' }
+  /**
    * The answer to `it:version`: whether this document now has that version's styles. Where it
    * does not, `why` says in a few words of the script's own what stood in the way, and the site
    * shows the new version in a document of its own instead. It is the page's word, as everything
