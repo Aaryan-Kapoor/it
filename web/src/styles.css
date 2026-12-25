@@ -7131,7 +7131,7 @@ fieldset.media-bar {
   text-overflow: ellipsis;
 }
 .att-text small {
-  color: var(--fg-faint);
+  color: var(--fg-muted);
   font-size: 11px;
   white-space: nowrap;
   font-variant-numeric: tabular-nums;

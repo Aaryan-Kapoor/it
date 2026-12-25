@@ -951,6 +951,10 @@
   margin-top: 3px;
   white-space: normal;
 }
+/* On the bubble's own grey the faint one is too near it to be read in the dark, as on a file's chip */
+.ws-m-you small {
+  color: var(--fg-muted);
+}
 .ws-m-agent {
   max-width: 94%;
   font-size: 13.5px;
