@@ -350,11 +350,49 @@ describe('the outbox', () => {
     expect(refusedLately('alice', 'page-rules')).toMatchObject({ fast: 0, other: 1, why: 'That is not an action this page can send.' })
   })
 
-  test('a click refused for what it carried is said no more once a later click on the page goes, whatever becomes of that one', async () => {
+  test('a click refused for what it carried is said no more once a later click on the page has been taken, and stays, with how many there were, while each later one is refused too', async () => {
     await expect(submit(backend([]).client, 'alice', 'page-again', envelope('short'))).rejects.toThrow()
     expect(refusedLately('alice', 'page-again')).toMatchObject({ other: 1 })
     expect(await submit(backend([{ actionId: 'later' }]).client, 'alice', 'page-again', envelope('click-0080'))).toEqual({ actionId: 'later' })
     expect(refusedLately('alice', 'page-again')).toBeNull()
+    // A page that goes on sending by itself what It does not take: what is said does not go and come with each
+    for (let n = 1; n <= 3; n++) {
+      let refuseIt!: (err: unknown) => void
+      const client = {
+        connectionState: () => ({ isWebSocketConnected: true }),
+        mutation: vi.fn((fn: unknown) =>
+          getFunctionName(fn as never) === 'actions:replayGrant'
+            ? Promise.resolve({ until: Date.now() + 6 * 86400_000 })
+            : new Promise((_, no) => {
+                refuseIt = no
+              }),
+        ),
+      } as never
+      const sent = submit(client, 'alice', 'page-again', envelope(`click-009${n}`)).catch(() => {})
+      await vi.waitFor(() => expect(refuseIt).toBeDefined())
+      expect(refusedLately('alice', 'page-again')?.other).toBe(n === 1 ? undefined : n - 1)
+      refuseIt(refuse('invalid'))
+      await sent
+      expect(refusedLately('alice', 'page-again')?.other).toBe(n)
+    }
+    // Nor does one that set out before the last refusal take that away as it is taken
+    let take!: (said: unknown) => void
+    const slow = {
+      connectionState: () => ({ isWebSocketConnected: true }),
+      mutation: vi.fn((fn: unknown) =>
+        getFunctionName(fn as never) === 'actions:replayGrant'
+          ? Promise.resolve({ until: Date.now() + 6 * 86400_000 })
+          : new Promise((yes) => {
+              take = yes
+            }),
+      ),
+    } as never
+    const going = submit(slow, 'alice', 'page-again', envelope('click-0095'))
+    await vi.waitFor(() => expect(take).toBeDefined())
+    await expect(submit(backend([]).client, 'alice', 'page-again', envelope('short'))).rejects.toThrow()
+    take({ actionId: 'first' })
+    await going
+    expect(refusedLately('alice', 'page-again')?.other).toBe(4)
   })
 
   test('clicks waiting their turn stop waiting the moment the pairing ends, and are neither sent nor said to have been refused', async () => {
