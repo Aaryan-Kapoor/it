@@ -217,6 +217,13 @@ export const TAKES = {
    * the others as the notifications are opened, since such a one would count every one of them as put away.
    */
   notificationsOpened: 'notifications.seen.opened',
+  /**
+   * When each machine was last heard from, told by itself (`machines.heard`), and the list of
+   * machines asked for without it (`heard` false), so that it is not read and sent again each time
+   * a machine says that it is there. The site asks so only where the backend names this, since an
+   * older one refuses the whole query.
+   */
+  heard: 'machines.heard',
 } as const
 
 /** Whether a notification waits for the person, as one that asks something or was marked to stay does, where any other goes by itself. */

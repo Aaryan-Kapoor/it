@@ -17,6 +17,7 @@ import { leaveFullscreen } from './fullscreen'
 import { Go } from './go'
 import { noteOpen, PagesGrid } from './grid'
 import { findable, noteSeen, type PageCardRow, pageCard, type WorkspaceCardRow, workspaceCard } from './grid-data'
+import { keepAskingMachines } from './heard'
 import { composing, guardTyping, openInSight, scrollByKeys, stillTyping } from './keys'
 import {
   api,
@@ -625,10 +626,11 @@ function useKeptAsked(on: boolean): void {
   const archived = useBackendTakes(TAKES.archived)
   const calls = useBackendTakes(TAKES.attention)
   const reloads = useBackendTakes(TAKES.reloadReport)
+  const heard = useBackendTakes(TAKES.heard)
   useEffect(() => {
     if (!on) return
     const stops = [
-      keepAsking(convex, api.machines.list, {}),
+      keepAskingMachines(convex, heard),
       keepAsking(convex, api.deletions.list, {}),
       ...(screens ? [keepAsking(convex, api.displays.screens, { key: displayKey() })] : []),
       ...(archived ? [keepAsking(convex, api.workspaces.archived, { numItems: 0 })] : []),
@@ -638,7 +640,7 @@ function useKeptAsked(on: boolean): void {
     return () => {
       for (const stop of stops) stop()
     }
-  }, [convex, on, screens, archived, calls, reloads])
+  }, [convex, on, screens, archived, calls, reloads, heard])
 }
 
 /** Everything a paired browser shows. A screen is shown what a screen may use, and the owner the rest as well. */

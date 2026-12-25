@@ -8,6 +8,7 @@ import { removeLater } from './content'
 import { artifactBySlug, ownArtifact, requireBrowser, requireCaller, requireMachine, requireMachineOrOwner, requireOwner } from './lib/authz'
 import { callOver, callSaid, endCallOn, MOST_OPEN, openCall } from './lib/calls'
 import { fail } from './lib/errors'
+import { heardFrom, withHeard } from './lib/heard'
 import { rateLimit } from './lib/limits'
 import { addonNotLoaded } from './lib/listening'
 import { log } from './lib/log'
@@ -45,8 +46,8 @@ const stoppedAt = (a: Doc<'artifacts'>, machine: Doc<'machines'> | null): number
   ) || null
 
 /** When a page's machine was last heard from, or null when it has no connector, its connector said it was stopping, or it was revoked. */
-const machineSeenAt = (machine: Doc<'machines'> | null): number | null =>
-  machine !== null && !machine.revoked && machine.connectorVersion !== undefined && machine.offAt === undefined ? machine.lastSeenAt : null
+const machineSeenAt = async (ctx: QueryCtx, machine: Doc<'machines'> | null): Promise<number | null> =>
+  machine !== null && !machine.revoked && machine.connectorVersion !== undefined && machine.offAt === undefined ? heardFrom(ctx, machine) : null
 
 async function resolve(ctx: QueryCtx, userId: Id<'users'>, ref: { slug?: string; artifactId?: Id<'artifacts'> }) {
   if (ref.artifactId) return ownArtifact(ctx, userId, ref.artifactId)
@@ -104,10 +105,11 @@ export const list = query({
         // bar does: the turn of its conversation, when its machine was last heard from, and when a
         // person last stopped it. A machine is heard from twice a minute, and what changes in one
         // card has the whole list sent again to every open tab: so when it was is said only while a
-        // turn is running, which is all it is asked for, and a list with no agent at work rests
+        // turn is running, which is all it is asked for, and a list with no agent at work rests:
+        // it is not so much as looked up then, and the list is not read again as a machine says that it is there
         work: {
           turn,
-          machineSeenAt: turn && turn.endedAt === null ? machineSeenAt(machine) : null,
+          machineSeenAt: turn && turn.endedAt === null ? await machineSeenAt(ctx, machine) : null,
           stoppedAt: stoppedAt(a, machine),
         },
         // When its agent last said something above the page, which is no change to the page itself
@@ -142,8 +144,10 @@ export const notLoaded = query({
       .withIndex('by_user', (q) => q.eq('userId', user._id).eq('revoked', false))
       .take(QUOTA.machines)
     const found: { harness: string; slugs: string[]; title: string; seenAt: number }[] = []
-    for (const machine of machines)
-      for (const c of machine.notLoaded ?? []) {
+    for (const said of machines) {
+      if (!said.notLoaded?.length) continue
+      const machine = await withHeard(ctx, said)
+      for (const c of said.notLoaded) {
         if (!addonNotLoaded(machine, { harness: c.harness, id: c.sessionId })) continue
         const pages = (
           await ctx.db
@@ -156,6 +160,7 @@ export const notLoaded = query({
         // With when its machine was last heard from, for the site to let it go once the machine is quiet
         found.push({ harness: c.harness, slugs: pages.map((a) => a.slug), title: pages[0]!.title, seenAt: machine.lastSeenAt })
       }
+    }
     return found
   },
 })
@@ -200,7 +205,7 @@ export const get = query({
         : read || noted
           ? { revision: Math.max(noted?.revision ?? 0, read?.revision ?? 0), agentAt: read?.agentAt }
           : null
-    const machine = a.machineId ? await ctx.db.get(a.machineId) : null
+    const machine = a.machineId ? await withHeard(ctx, await ctx.db.get(a.machineId)) : null
     /** The workspace that shows this page, for a browser, which may open the page as itself; and the same where it has a card. */
     const shows = caller.kind === 'browser' ? await showing(ctx, a) : null
     const over = shows && hasCard(shows) ? shows : null
@@ -252,7 +257,7 @@ export const get = query({
       // When the machine whose agent made this page was last heard from, for the site to judge
       // whether it is there to hear a click. Null when it has no connector, its connector said
       // it was stopping, or it was revoked.
-      machineSeenAt: machineSeenAt(machine),
+      machineSeenAt: await machineSeenAt(ctx, machine),
       // Its machine is there and hands nothing to an agent for now, and why: what is done on the
       // page waits for that to change, and neither opening the conversation nor reopening it helps
       addonRuntime: a.session && machine && !machine.revoked ? (machine.harnesses?.find((h) => h.id === a.session?.harness)?.runtime ?? null) : null,

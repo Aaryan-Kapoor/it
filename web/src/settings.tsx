@@ -17,6 +17,7 @@ import { AsksMenu, FolderMenu, MachineMenu, MachineSaid, type MenuName, ModelMen
 import { breakable, Copyable, Dialog, useAsk, useTaking, Why } from './dialog'
 import { Glyph } from './glyphs'
 import { byCardName, keepLiveFirst, liveFirstNow } from './grid-data'
+import { useMachineList } from './heard'
 import { composing } from './keys'
 import {
   agentName,
@@ -793,7 +794,7 @@ export function Settings({
   starting?: boolean
 }) {
   const convex = useConvex()
-  const machines = useQuery(api.machines.list, starting && owner ? {} : 'skip') as MachineRow[] | undefined
+  const machines = useMachineList(false, starting && owner)
   const now = useNow()
   const { act, refused } = useAct()
   /** Whether the download is being made ready. Nothing else waits for it. */

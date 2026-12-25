@@ -4,11 +4,12 @@
 // is ready finds it. Both are drawn only in the owner's browser, which alone may ask for an update.
 // Where an update stands is worked out here once, for these and for the note on the Machines page.
 import { ALIVE, newer, UPGRADE_MS } from '@it/protocol'
-import { type ConvexReactClient, useConvex, useQuery } from 'convex/react'
+import { type ConvexReactClient, useConvex } from 'convex/react'
 import { type ReactNode, useRef, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
 import { askNow, notDone, type Step } from './backend'
 import { Glyph } from './glyphs'
+import { useMachineList } from './heard'
 import { api, heardBy, type Id, navigate, useNow } from './lib'
 import { orWaits, say } from './notifications'
 import { Quietly } from './quietly'
@@ -199,7 +200,7 @@ export const updating = (name: string): Step => ({ what: name, was: 'updated' })
 const PRESSED: ReadonlySet<Standing> = new Set(['out', 'failed', 'cut-short', 'not-heard'])
 
 function useOffer(empty = false) {
-  const machines = useQuery(api.machines.list, {}) as Updatable[] | undefined
+  const machines = useMachineList() as Updatable[] | undefined
   const now = useNow(15_000)
   const convex = useConvex()
   const kept = useSyncExternalStore(listen, readLater, () => '')
