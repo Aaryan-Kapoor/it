@@ -514,14 +514,17 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
 
   for (const first of ['a button', 'a shield'] as const)
     test.skipIf(!here(type))(
-      `does not answer a question that has come up where ${first} was pressed, though something else was pressed in between`,
+      `does not answer a question that has come up where ${first} was pressed, though a shield further off took a press in between`,
       async () => {
         for (let tries = 10; ; tries--) {
           const { tab, press, got } = await come()
           await tab.evaluate((what) => {
             const site = window as unknown as Site
             const toast = '<div class="toast"><button>Reply</button><i class="note-shield"></i></div>'
-            site.draw('view', `${what === 'a shield' ? toast : '<button class="ask">Forget</button>'}<button class="far">Elsewhere</button>`)
+            site.draw(
+              'view',
+              `${what === 'a shield' ? toast : '<button class="ask">Forget</button>'}${toast.replace('class="toast"', 'class="toast" style="top: 200px"')}`,
+            )
           }, first)
           await press()
           await press(200, 222)
@@ -534,7 +537,7 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
           })
           if (((await later(tab)) >= CALL_STILL_MS || since >= CALL_STILL_MS) && tries > 1) continue
           expect(since).toBeLessThan(CALL_STILL_MS)
-          const before = first === 'a shield' ? ['Elsewhere'] : ['Forget', 'Elsewhere']
+          const before = first === 'a shield' ? [] : ['Forget']
           expect(await got()).toEqual(before)
           await rested(tab)
           await press()
@@ -809,6 +812,102 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
     },
     60_000,
   )
+
+  // Three presses one after the other, each meant: the third is on what the person has just had there
+  const MEANT: Record<string, { draw: string; does: [string, string][]; presses: [number, number][]; got: string[] }> = {
+    'a question asked again once it was put away': {
+      draw: '<button class="ask">Delete</button>',
+      does: [
+        ['Delete', '<div class="ground"></div><button class="far">Cancel</button>'],
+        ['Cancel', ''],
+      ],
+      presses: [
+        [200, 322],
+        [200, 222],
+        [200, 322],
+      ],
+      got: ['Delete', 'Cancel', 'Delete'],
+    },
+    'a menu that lay over what opened it, opened again once a row of it was chosen': {
+      draw: '<button class="ask">Sort</button>',
+      does: [
+        ['Sort', '<div class="ground"></div><div class="ask">By name</div><button class="far">Newest</button>'],
+        ['Newest', ''],
+      ],
+      presses: [
+        [200, 322],
+        [200, 222],
+        [200, 322],
+      ],
+      got: ['Sort', 'Newest', 'Sort'],
+    },
+    'the row of a menu that was in sight as something else was pressed': {
+      draw: '<button class="ask">Options</button>',
+      does: [
+        ['Options', '<button class="ask">Rename</button><button class="far">More</button>'],
+        ['More', '<button class="ask">Rename</button><button class="far">Less</button>'],
+      ],
+      presses: [
+        [200, 322],
+        [200, 222],
+        [200, 322],
+      ],
+      got: ['Options', 'More', 'Rename'],
+    },
+  }
+  for (const [what, { draw, does, presses, got: expected }] of Object.entries(MEANT))
+    test.skipIf(!here(type))(
+      `lets a third press through at once that is meant for ${what}`,
+      async () => {
+        for (let tries = 10; ; tries--) {
+          const { tab, press, got } = await come()
+          await tab.evaluate(
+            ([draw, does]) => {
+              const site = window as unknown as Site
+              site.draw('view', draw)
+              for (const [words, then] of does) site.does(words, () => site.draw('over', then))
+            },
+            [draw, does] as const,
+          )
+          for (const [x, y] of presses) {
+            await press(x, y)
+            await tab.waitForTimeout(150)
+          }
+          const all = await tab.evaluate(() => {
+            const { made } = window as unknown as Site
+            return made.at(-1)! - made[0]!
+          })
+          // Within a moment of the first, or there is nothing to be held up by
+          if (all >= CALL_STILL_MS && tries > 1) continue
+          expect(all).toBeLessThan(CALL_STILL_MS)
+          expect(await got()).toEqual(expected)
+          return
+        }
+      },
+      60_000,
+    )
+
+  for (const ms of [250, 500, 900])
+    test.skipIf(!here(type) || type !== chromium)(
+      `does not reach a page in a frame as a finger lifts that came down on its shield ${ms} ms before, and the next does`,
+      async () => {
+        const { tab, press } = await player(true)
+        const cdp = await tab.context().newCDPSession(tab)
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x: 200, y: 322 }] })
+        await tab.waitForTimeout(ms - 100)
+        await lower(tab)
+        await tab.waitForTimeout(100)
+        await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+        await tab.waitForTimeout(200)
+        expect(await reached(tab)).toBe(0)
+        // For as long as a click of it may come yet, and no longer
+        await expect.poll(() => tab.locator('.press-cover').count(), { timeout: 5000 }).toBe(0)
+        expect(await reached(tab)).toBe(0)
+        await press()
+        await expect.poll(() => reached(tab)).toBe(1)
+      },
+      60_000,
+    )
 
   test.skipIf(!here(type))(
     'is taken at once where it holds nobody up: on what was there all along, further off, or with the keys',
