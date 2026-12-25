@@ -43,6 +43,11 @@ const LAYOUTS: Record<string, string> = {
     '<!doctype html><style>html, body { height: 100%; overflow: auto } MORE</style><body>LONG</body>',
   'its body, where that and the document each cut what is too wide':
     '<!doctype html><style>html, body { height: 100%; overflow-x: hidden } MORE</style><body>LONG</body>',
+  'its body, where that scrolls smoothly':
+    '<!doctype html><style>html, body { height: 100%; overflow: auto; scroll-behavior: smooth } MORE</style><body>LONG</body>',
+  'its window, where that scrolls smoothly': '<!doctype html><style>html { scroll-behavior: smooth } MORE</style><body>LONG</body>',
+  'a box in it that scrolls smoothly':
+    '<!doctype html><style>main { height: 200px; overflow: auto; scroll-behavior: smooth } MORE</style><body><main>LONG</main></body>',
   'a box in it': '<!doctype html><style>main { height: 200px; overflow: auto } MORE</style><body><main>LONG</main></body>',
   'its window, where it says nothing of what kind of document it is': '<style>MORE</style><body>LONG</body>',
 }
@@ -136,5 +141,13 @@ describe.each(BROWSERS)('where a page was scrolled to as its agent publishes it 
     expect(await standsAt(next)).toEqual([0, 0, 0])
     await next.evaluate((carry) => window.asked({ type: 'it:arrive', carry }), carry)
     expect(await standsAt(next)).toEqual(was)
+    if (layout.startsWith('a box')) return
+    // Gone back to the top meanwhile, in the document that is still in front: that is where the new one is too
+    await tab.evaluate(() => {
+      for (const el of [document.scrollingElement, document.body]) el?.scrollTo({ top: 0, behavior: 'instant' })
+    })
+    const { carry: since } = await tab.evaluate(() => window.asked({ type: 'it:leaving' }))
+    await next.evaluate((carry) => window.asked({ type: 'it:arrive', carry }), since)
+    expect(await standsAt(next)).toEqual([0, 0, 0])
   })
 })
