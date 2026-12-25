@@ -3875,7 +3875,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       v.currentTime = from
       await new Promise((resolve) => v.addEventListener('seeked', resolve, { once: true }))
       await v.play()
-      await new Promise((resolve) => setTimeout(resolve, 2000))
+      // Half a second of it, which a slow machine may take a while to play
+      for (const end = Date.now() + 15_000; v.currentTime <= from + 0.5 && !v.error && Date.now() < end; )
+        await new Promise((resolve) => setTimeout(resolve, 50))
       // And a part of it read by the page itself, as a page that reads its own files does
       const asked = await fetch('film.wav', { headers: { range: 'bytes=110000000-110000099' } })
       return {
@@ -8370,19 +8372,27 @@ async function agents({ page }) {
       await tab.goto(`${APP}/p/${bslug}`)
       const shown = await pageIn(tab, { id: bslug })
       const out = () => tab.frameLocator('.mount iframe').locator('#out')
-      /** Presses one of the page's buttons, allows what It asks about where it `asks`, and says what the page then shows. */
+      /**
+       * Presses one of the page's buttons, allows what It asks about where it `asks`, and says what the page then
+       * shows. Where nothing comes of the press, the error says how things stood in the page and in its tab.
+       */
       const pressed = async (button, shows, asks = true) => {
-        await tab.frameLocator('.mount iframe').locator(button).click()
         const asked = tab.locator('.media-ask')
-        if (
-          asks &&
-          (await asked.waitFor({ timeout: 5000 }).then(
-            () => true,
-            () => false,
-          ))
-        )
-          await asked.getByRole('button', { name: 'Allow', exact: true }).click()
-        await out().filter({ hasText: shows }).waitFor({ timeout: 30_000 })
+        // What an earlier press left there is not taken for what comes of this one
+        await out().evaluate((el) => {
+          el.textContent = ''
+        })
+        await tab.frameLocator('.mount iframe').locator(button).click()
+        const answered = async () => shows.test((await out().textContent()) ?? '')
+        await until(async () => (asks && (await asked.isVisible())) || (await answered()), 30_000)
+        const wasAsked = asks && (await asked.isVisible())
+        if (wasAsked) await asked.getByRole('button', { name: 'Allow', exact: true }).click()
+        if (!(await (wasAsked ? until(answered, 30_000) : answered()))) {
+          const stands = await tab.evaluate(() => ({ focused: document.hasFocus(), visibility: document.visibilityState }))
+          throw new Error(
+            `nothing came of pressing ${button}: ${JSON.stringify({ says: await out().textContent(), wasAsked, stillAsked: await asked.isVisible(), ...stands })}`,
+          )
+        }
         return out().textContent()
       }
       const seen = () => shown.evaluate(() => window.seen)
