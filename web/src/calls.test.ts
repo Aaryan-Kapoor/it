@@ -129,6 +129,7 @@ const body = () => win()!.querySelector('.cw-body') as HTMLElement
 const frameOf = (id: string) =>
   [...host.querySelectorAll<HTMLIFrameElement>('.cw-page iframe')].find((f) => f.src.endsWith(`/open/ticket-for-mount-of-${id}`)) ?? null
 const inView = () => host.querySelector<HTMLIFrameElement>('.cw-page[data-in] iframe')
+const sentAnswers = () => asked.filter((a) => a.fn === 'attention:answer')
 async function opened() {
   await act(async () => count()!.click())
   await arrived(() => win() !== null)
@@ -449,6 +450,46 @@ describe('answering', () => {
     await arrived(() => win()?.dataset.sent === 'true')
     expect(win()!.querySelector('.cw-wait')).toBeNull()
     expect(win()!.querySelector('.cw-sent')!.textContent).toBe('Sent')
+  })
+
+  test('pressed just after a press on the site and then put off with Later, is sent all the same, and the window goes on from where the person is', async () => {
+    // A browser that says only that the person has just acted somewhere in the tab, as Safari and Firefox do
+    Object.defineProperty(navigator, 'userActivation', { value: { isActive: true }, configurable: true })
+    try {
+      await drawn()
+      await opened()
+      const port = await tall('a', 200)
+      window.dispatchEvent(new Event('pointerdown'))
+      inView()!.focus()
+      await send(port, answer())
+      expect(sentAnswers()).toEqual([])
+      expect(win()!.querySelector('.cw-wait')!.textContent).toBe('Sending…')
+      await after(700)
+      await act(async () => later()!.click())
+      expect(name()).toBe('Page b')
+      await arrived(() => sentAnswers().length === 1)
+      expect(sentAnswers()[0]!.args).toMatchObject({ call: 'a', envelope: { attended: false } })
+      // Taken, it moves nothing here: the person is at another call
+      await after(1000)
+      expect([name(), win()!.dataset.sent]).toEqual(['Page b', undefined])
+    } finally {
+      delete (navigator as { userActivation?: unknown }).userActivation
+    }
+  })
+
+  test('that It refuses says why in the head, and is sent again from there', async () => {
+    await drawn()
+    await opened()
+    const port = await tall('a', 200)
+    refuse = new ConvexError({ code: 'rate_limited', message: 'Too many answers at once.' })
+    await send(port, answer())
+    await arrived(() => win()!.querySelector('.cw-wait') !== null)
+    expect(win()!.querySelector('.cw-wait')!.textContent).toBe('Not sent: Too many answers at once.')
+    refuse = null
+    await after(700)
+    await act(async () => [...win()!.querySelectorAll('button')].find((b) => b.textContent === 'Send again')!.click())
+    await arrived(() => win()?.dataset.sent === 'true')
+    expect(sentAnswers().map((a) => a.args.envelope.clientActionId)).toEqual([answer().envelope.clientActionId, answer().envelope.clientActionId])
   })
 
   test('the call after an answer is the first of the queue, wherever in it the answered one was', async () => {

@@ -184,6 +184,8 @@ describe('the frame of a call', () => {
     })
     const word = { isActive: true }
     Object.defineProperty(navigator, 'userActivation', { value: word, configurable: true })
+    const proto = MessageEvent.prototype as { userActivation?: unknown }
+    Object.defineProperty(proto, 'userActivation', { configurable: true, get: () => null })
     try {
       await framed()
       frame().focus()
@@ -204,6 +206,7 @@ describe('the frame of a call', () => {
       for (let n = 0; n < 20; n++) await asks(`tel:+1555000${n}`)
       expect(opened).toHaveLength(12)
     } finally {
+      delete proto.userActivation
       delete (navigator as { userActivation?: unknown }).userActivation
       vi.restoreAllMocks()
     }
@@ -541,10 +544,10 @@ describe('a call as it is shown', () => {
     const { CallCard, CALL_STILL_MS } = await import('./call')
     const { ON_ITS_WAY_MS } = await import('./workspace-words')
     const since = () => host.querySelector('.call-since')!.textContent
-    const draw = async () => {
+    const draw = async (call = CALL) => {
       host = document.body.appendChild(document.createElement('div'))
       root = createRoot(host)
-      await act(async () => root.render(createElement(CallCard, { call: CALL } as never)))
+      await act(async () => root.render(createElement(CallCard, { call } as never)))
       await arrived(() => frame() !== null)
     }
     const wait = (ms: number) => act(async () => void (await new Promise((r) => setTimeout(r, ms))))
@@ -560,7 +563,7 @@ describe('a call as it is shown', () => {
       await arrived(() => since() === 'Sent')
       act(() => root.unmount())
       host.remove()
-      await draw()
+      await draw({ ...CALL, id: 'call2' })
       await wait(CALL_STILL_MS + 50)
       await act(async () => host.querySelector<HTMLButtonElement>('.call-put-away')!.click())
       expect(since()).toBe('Put away')
@@ -572,6 +575,114 @@ describe('a call as it is shown', () => {
       silent = false
     }
   }, 15_000)
+})
+
+describe('an answer that was given', () => {
+  /** What was said over the screen, each with the label of what can be pressed with it, and that. */
+  let said: { words: string; label?: string; run?: () => void }[]
+  /** A browser that says only that the person has just acted somewhere in the tab, as Safari and Firefox do. */
+  const word = { isActive: true }
+  beforeEach(async () => {
+    said = []
+    vi.spyOn(await import('./notifications'), 'say').mockImplementation((words, _tone, action) => {
+      said.push({ words, ...(action ? { label: action.label, run: action.run } : {}) })
+    })
+    Object.defineProperty(navigator, 'userActivation', { value: word, configurable: true })
+  })
+  afterEach(() => {
+    delete (navigator as { userActivation?: unknown }).userActivation
+    vi.restoreAllMocks()
+  })
+  const head = () => host.querySelector('.call-since')?.textContent
+  /** The card of a call, just after a press on the site, with an answer pressed in its small page. */
+  async function pressed(props: Record<string, unknown> = {}) {
+    const { CallCard } = await import('./call')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(CallCard, { call: CALL, ...props } as never)))
+    await arrived(() => frame() !== null)
+    const { port } = await greeted()
+    window.dispatchEvent(new Event('pointerdown'))
+    frame().focus()
+    await send(port, action('delete'))
+    return CallCard
+  }
+
+  test('is on its way from the press on, while it is held until it is known whose press it was, and cannot be put away meanwhile', async () => {
+    await pressed()
+    expect(answers()).toEqual([])
+    expect(head()).toBe('Sending…')
+    expect(host.querySelector('.call-put-away')).toBeNull()
+  })
+
+  test.each([
+    ['goes on to another view', () => act(async () => root.render(null))],
+    [
+      'puts the tab away',
+      async () => {
+        Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' })
+        await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+        Reflect.deleteProperty(document, 'visibilityState')
+      },
+    ],
+    ['closes it', () => act(async () => void window.dispatchEvent(new Event('pagehide')))],
+  ])(
+    'is sent at once where the person %s before that is known, as one that is not known to be theirs, and once',
+    async (_what, goes) => {
+      await pressed()
+      await goes()
+      await arrived(() => answers().length === 1)
+      expect(answers()[0]!.args.envelope).toMatchObject({ clientActionId: 'click-00000001', name: 'delete', attended: false })
+      await act(() => new Promise((r) => setTimeout(r, 5400)))
+      expect(answers()).toHaveLength(1)
+    },
+    15_000,
+  )
+
+  test('that the person went on from is said over the screen to have been sent, and in the head where the call is shown again', async () => {
+    const CallCard = await pressed()
+    await act(async () => root.render(null))
+    await arrived(() => said.length > 0)
+    expect(said).toEqual([{ words: 'Your answer was sent' }])
+    await act(async () => root.render(createElement(CallCard, { call: CALL } as never)))
+    expect(head()).toBe('Sent')
+  })
+
+  test('that It refuses is there to be sent again, with why, in the head of its call', async () => {
+    refuse = new ConvexError({ code: 'rate_limited', message: 'Too many answers at once. Try again in a moment.' })
+    word.isActive = false
+    await pressed()
+    word.isActive = true
+    // The browser said nobody had just acted: one the page may have made up by itself is said in the head alone
+    await arrived(() => host.querySelector('.call-refused') !== null)
+    await act(async () => root.render(null))
+    expect(said).toEqual([])
+    act(() => root.unmount())
+    host.remove()
+    const CallCard = await pressed()
+    await act(async () => root.render(null))
+    await arrived(() => said.length > 0)
+    expect(said).toMatchObject([{ words: 'Your answer was not sent: Too many answers at once. Try again in a moment.', label: 'Send again' }])
+    // Gone back to, the call says so itself, and sends the same answer again
+    await act(async () => root.render(createElement(CallCard, { call: CALL } as never)))
+    const line = () => host.querySelector('.call-refused')
+    expect(line()?.querySelector('span')?.textContent).toBe('Not sent: Too many answers at once. Try again in a moment.')
+    refuse = undefined
+    await act(async () => line()!.querySelector('button')!.click())
+    await arrived(() => head() === 'Sent')
+    expect(line()).toBeNull()
+    expect(answers().at(-1)!.args.envelope).toMatchObject({ clientActionId: 'click-00000001', name: 'delete', payload: '{}', attended: false })
+    expect(said).toHaveLength(1)
+  })
+
+  test('that cannot be sent at all is said not to be, in the head, with no way to send it again', async () => {
+    const CallCard = await pressed()
+    expect(CallCard).toBeDefined()
+    const { port } = await greeted('doc-2')
+    await send(port, action(MESSAGE, {}, 'click-00000002'))
+    expect(host.querySelector('.call-refused span')?.textContent).toMatch(/^Not sent: /)
+    expect(host.querySelector('.call-refused button')).toBeNull()
+  })
 })
 
 describe('putting a call away', () => {

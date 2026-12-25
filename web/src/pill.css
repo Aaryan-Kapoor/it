@@ -770,7 +770,11 @@
   color: var(--fg-muted);
   text-overflow: ellipsis;
 }
-/* Why a call could not be put away, whole on up to two lines: the name gives way before it */
+/* That an answer is on its way is one word, and whole */
+.cw-wait[data-short] {
+  flex: none;
+}
+/* Why a call could not be put away or its answer not sent, whole on up to two lines: the name gives way before it */
 .cw-wait[data-tone="bad"] {
   flex-shrink: 0;
   display: -webkit-box;
@@ -1432,6 +1436,11 @@
   .cw-wait[data-tone="bad"] {
     flex: 1 1 0;
     max-width: none;
+    -webkit-line-clamp: 3;
+  }
+  /* Beside why an answer was not sent, the way to send it again and Later are what there is room for */
+  .cw-head:has(> .cw-again) > .cw-away {
+    display: none;
   }
   .cw-place {
     padding: 0;

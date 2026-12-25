@@ -17,7 +17,22 @@
 import { TAKES } from '@it/protocol'
 import { useQuery } from 'convex/react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { beingEnded, CALL_OVER, CALL_WAITS, CallFrame, PUT_AWAY_SAYS, PUT_AWAY_WAITS, sayOver, usePutAway, useStill, wentFromUnder } from './call'
+import {
+  ANSWER_SENDING,
+  beingEnded,
+  CALL_OVER,
+  CALL_WAITS,
+  CallFrame,
+  NOT_SENT,
+  onItsWay,
+  PUT_AWAY_SAYS,
+  PUT_AWAY_WAITS,
+  sayOver,
+  useGiven,
+  usePutAway,
+  useStill,
+  wentFromUnder,
+} from './call'
 import {
   framedOf,
   hrefOf,
@@ -164,8 +179,6 @@ export function CallWindow({
   const [sentAway, setSentAway] = useState(false)
   /** Or its having ended from elsewhere before the person's answer to it was taken. */
   const [notSent, setNotSent] = useState(false)
-  /** The call whose answer was sent while It could not be reached, and waits for It. */
-  const [waiting, setWaiting] = useState<string | null>(null)
   const [heights, setHeights] = useState<Record<string, number>>({})
   const tell = useCallback((id: string, tall: number) => setHeights((was) => (was[id] === tall ? was : { ...was, [id]: tall })), [])
   /** How tall what is said in the place of each small page that has not come is, which the window has room for until it does, and no longer. */
@@ -186,6 +199,8 @@ export function CallWindow({
   const view = sent?.id === at ? sent : (inQueue ?? kept)
   if (view) last.current = view
   const shown = view ?? last.current
+  /** What became of the person's answer to the call in view, which the head says. */
+  const mine = useGiven(shown?.id ?? '')
 
   const now = useRef({ queue, later, onClose, onLater, at })
   now.current = { queue, later, onClose, onLater, at }
@@ -256,6 +271,11 @@ export function CallWindow({
     )
     return () => clearTimeout(then)
   }, [sent, notSent, close])
+
+  // An answer that is taken from its being sent again, or once the window was opened again on its call
+  useEffect(() => {
+    if (mine?.is === 'sent' && inQueue && !sent) setSent(inQueue)
+  }, [mine, inQueue, sent])
 
   const step = useCallback(
     (by: 1 | -1) => {
@@ -356,12 +376,26 @@ export function CallWindow({
             {sentAway ? 'Put away' : 'Sent'}
           </span>
         )}
-        {!answered && waiting === shown.id && <span className="cw-wait">{CALL_WAITS}</span>}
+        {!answered && onItsWay(mine) && (
+          <span className="cw-wait" data-short={mine?.is === 'sending' || undefined}>
+            {mine?.is === 'waiting' ? CALL_WAITS : ANSWER_SENDING}
+          </span>
+        )}
         {!answered && away.waiting && <span className="cw-wait">{PUT_AWAY_WAITS}</span>}
         {!answered && refused?.of === shown.id && (
           <span className="cw-wait" data-tone="bad" role="alert" title={refused.why}>
             {refused.why}
           </span>
+        )}
+        {!answered && mine?.is === 'refused' && (
+          <span className="cw-wait" data-tone="bad" role="alert" title={`${NOT_SENT} ${mine.why}`}>
+            {`${NOT_SENT} ${mine.why}`}
+          </span>
+        )}
+        {!answered && mine?.is === 'refused' && mine.again && (
+          <button type="button" className="cw-later cw-again" onClick={() => !fresh && mine.again?.()}>
+            Send again
+          </button>
         )}
         <span className="cw-gap" />
         {!answered && queue.length > 1 && place >= 0 && (
@@ -383,7 +417,7 @@ export function CallWindow({
             Later
           </button>
         )}
-        {!answered && !away.away && away.offered && (
+        {!answered && !onItsWay(mine) && !away.away && away.offered && (
           <button
             type="button"
             className="cw-later cw-away"
@@ -407,13 +441,13 @@ export function CallWindow({
                 title={c.sentence}
                 room={room}
                 quiet={!inView}
-                onAnswered={() => setSent(c)}
+                // One the person went on from while it was on its way is said over the screen, and moves nothing here
+                onAnswered={() => now.current.at === id && setSent(c)}
                 onOver={() => wasOver(c)}
                 // An arrow or Escape pressed in the small page, which it left alone, does what it does in the window
                 onKey={(key) => (key === 'Escape' ? close(true) : step(key === 'ArrowRight' ? 1 : -1))}
                 onHeight={(tall) => tell(id, tall)}
                 onWord={(tall) => tellWord(id, tall)}
-                onWaiting={(waits) => setWaiting((was) => (waits ? id : was === id ? null : was))}
               />
             </div>
           )
@@ -436,8 +470,10 @@ export function CallWindow({
               : 'Sent'
           : away.waiting
             ? PUT_AWAY_WAITS
-            : waiting === shown.id
-              ? CALL_WAITS
+            : onItsWay(mine)
+              ? mine?.is === 'waiting'
+                ? CALL_WAITS
+                : ANSWER_SENDING
               : `${needSaid(queue.length)}. ${place + 1} of ${queue.length}: ${shown.name}. ${shown.sentence}`}
       </span>
     </section>

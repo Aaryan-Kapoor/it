@@ -3034,6 +3034,38 @@ input.card-title::selection {
 .call[data-answered] .call-since {
   color: var(--ok);
 }
+/* Why the person's answer was refused, on a row of its own under the head, with the way to send the same answer again */
+.call-refused {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
+  margin: 0;
+  padding: 0 13px 10px 29px;
+  color: var(--danger);
+  font-size: var(--t-sm);
+  line-height: 1.4;
+}
+.call-refused span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.call-again {
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--fg);
+  font: inherit;
+  font-weight: 550;
+  cursor: pointer;
+}
+@media (hover: none) {
+  .call-again {
+    min-height: 40px;
+    margin: -11px 0;
+  }
+}
 .call-frame {
   /* A document's own ground, until the small page draws its own, with the site's line over it */
   background: #fff;

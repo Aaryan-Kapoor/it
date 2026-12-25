@@ -21,7 +21,7 @@ import type { Listening } from './listening'
 import { escapeInBar, ownerOf } from './media'
 import { useAway } from './menu'
 import { Mounts, type Opening, takeTyped, typedIn } from './mount'
-import { Bell, copyAndSay, copyLink, orWaits, putAwayToasts, say, sayWithWords } from './notifications'
+import { Bell, copyLink, orWaits, putAwayToasts, say, sayWithWords } from './notifications'
 import {
   dismissMessage,
   message,

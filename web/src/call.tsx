@@ -30,12 +30,12 @@ import {
   TAKES,
 } from '@it/protocol'
 import { type ConvexReactClient, useConvex, useMutation } from 'convex/react'
-import { type CSSProperties, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type CSSProperties, type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { flushSync } from 'react-dom'
 import { actedIn, attendance, frameSays } from './attended'
 import { askTwice } from './backend'
 import { stillTyping } from './keys'
-import { ago, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow } from './lib'
+import { ago, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow, whenLetGo } from './lib'
 import { didNotLoad, faultOf, NotShown, Opening, openAsked, READY_MS, SLOW_MS, useTriedAgain } from './mount'
 import { say } from './notifications'
 import { thisSession } from './outbox'
@@ -63,6 +63,44 @@ export const beingEnded = (id: string): boolean => endedHere.get(id) === false
  * keyboard in its small page. Asked as the view is drawn anew, while its frame is still there.
  */
 export const wentFromUnder = (id: string): boolean => !endedHere.has(id) && document.activeElement?.closest('.call-frame') != null
+/**
+ * What became of the answer the person gave a call: on its way, waiting for It, taken, or refused,
+ * with why and, where the same answer can be sent again, what sends it. It is this tab's and not the
+ * view's: an answer that was given does not go with the view it was given in, and whichever head
+ * shows the call next says it.
+ */
+export type Given = { is: 'sending' | 'waiting' | 'sent' } | { is: 'refused'; why: string; again: (() => void) | null }
+const given = new Map<string, Given>()
+/** What draws each head that shows a call now, by the call's id. Where none does, what became of the answer is said over the screen. */
+const heads = new Map<string, Set<() => void>>()
+const became = (id: string, now: Given | null): void => {
+  if (now) given.set(id, now)
+  else given.delete(id)
+  for (const drawn of heads.get(id) ?? []) drawn()
+}
+whenLetGo(() => given.clear())
+/** What became of the person's answer to a call, for the head that shows it to say. */
+export function useGiven(id: string): Given | undefined {
+  const hear = useCallback(
+    (drawn: () => void) => {
+      const of = heads.get(id) ?? new Set()
+      heads.set(id, of.add(drawn))
+      return () => {
+        of.delete(drawn)
+        if (!of.size && heads.get(id) === of) heads.delete(id)
+      }
+    },
+    [id],
+  )
+  return useSyncExternalStore(hear, () => given.get(id))
+}
+/** What is said of an answer on its way, and of one that was taken after the person went on from it. */
+export const ANSWER_SENDING = 'Sending…'
+export const ANSWER_SENT = 'Your answer was sent'
+/** What the head says before why an answer was refused. */
+export const NOT_SENT = 'Not sent:'
+/** Whether an answer was given and It has not said what becomes of it: the call is not put away meanwhile. */
+export const onItsWay = (mine: Given | undefined): boolean => mine?.is === 'sending' || mine?.is === 'waiting'
 /** What is said when the small page of a call sends its answer while it is framed out of the person's sight. */
 export const CALL_UNSEEN = 'This call is not in front of the person yet, so nothing it sends is taken for an answer.'
 /** How long the small page of a call may take before anything is said of it. It usually comes sooner, and a word that came and went with each would only flicker. */
@@ -199,9 +237,8 @@ export function answerOf(envelope: { name?: unknown; payload?: unknown }): { nam
  * come and is the one in view, and nothing once it says its own height. While `quiet`, the small page is framed and measured and nothing it
  * sends is taken for the call's answer: it is not the one the person is looking at. `onKey` is
  * told of an arrow or Escape that was pressed in the small page and that the page did not use,
- * while the keyboard is in its frame. `onWaiting` is told when an answer waits for It, which
- * could not be reached or has not taken it within a few seconds, and again when it no longer waits.
- * `onOver` is told that the person's answer was not taken, the call having ended from elsewhere
+ * while the keyboard is in its frame. What becomes of the person's answer is for the head to say
+ * (`useGiven`), and goes on becoming it once the small page is out of view or gone. `onOver` is told that the person's answer was not taken, the call having ended from elsewhere
  * first, to say so in the view's own place for it: it is said over the screen where that is left out.
  */
 export function CallFrame({
@@ -214,7 +251,6 @@ export function CallFrame({
   onHeight,
   onWord,
   onKey,
-  onWaiting,
   onOver = sayOver,
 }: {
   call: Call
@@ -226,7 +262,6 @@ export function CallFrame({
   onHeight?: (height: number) => void
   onWord?: (height: number) => void
   onKey?: (key: CallKey) => void
-  onWaiting?: (waiting: boolean) => void
   onOver?: () => void
 }) {
   const convex = useConvex()
@@ -253,10 +288,10 @@ export function CallFrame({
   hushed.current = quiet
   const keyed = useRef(onKey)
   keyed.current = onKey
-  const waits = useRef(onWaiting)
-  waits.current = onWaiting
   const over = useRef(onOver)
   over.current = onOver
+  /** Sends now what is held until it is known whose it is. */
+  const letGo = useRef<(() => void) | null>(null)
   /** When the small page last came into view while the browser said the person had just acted. */
   const cameInView = useRef(0)
   const limit = most ?? CALL_FRAME.maxHeight
@@ -352,6 +387,21 @@ export function CallFrame({
      * of the first, and never sent twice.
      */
     const answers = new Map<string, Promise<Outcome>>()
+    /**
+     * The answers held until it is known whether the person pressed them (attended.ts), each with what
+     * lets it go. The person sees the small page take their press and goes on, as they may: an answer
+     * is held for that knowledge alone, so where they go first it is sent without it, marked as one
+     * that is not known to be theirs, which is what it is.
+     */
+    const holding = new Set<() => void>()
+    const goes = () => {
+      for (const go of [...holding]) go()
+    }
+    letGo.current = goes
+    // A phone may stop a tab that is put away, and a tab that is closed has no other moment
+    const hidden = () => document.visibilityState === 'hidden' && goes()
+    document.addEventListener('visibilitychange', hidden)
+    window.addEventListener('pagehide', goes)
     // Whether the person was at the small page when it sent its answer (attended.ts). Where the
     // browser says it of the message itself, as Chromium does, that word on the answer alone; and
     // elsewhere as a page's action is judged, but for a press made before the small page came into view
@@ -374,18 +424,32 @@ export function CallFrame({
       if (before) return void before.then((outcome) => live && answering(outcome))
       // One that is framed where the person cannot see it answers nothing
       if (hushed.current) return refuse(CALL_UNSEEN)
-      if (!fewer(sent)) return refuse('This page is sending too much at once. Try again in a moment.')
+      // Whether it is the person's, or may be: what becomes of it is then said to them wherever they
+      // have gone. In the head it is said of any answer, since one that a small page took its time
+      // over is not known to be theirs either
+      const theirs = was !== false
+      const tells = (now: Given | null) => {
+        // One that was taken stays taken, whatever else its small page sends after it
+        if (!endedHere.get(call.id) || now?.is === 'sent') became(call.id, now)
+      }
+      const cannot = (error: string) => {
+        tells({ is: 'refused', why: error, again: null })
+        refuse(error)
+      }
+      if (!fewer(sent)) return cannot('This page is sending too much at once. Try again in a moment.')
       let sends: { name: string; payload: string }
       try {
         sends = answerOf(e2)
       } catch (err) {
-        return refuse(err instanceof Error ? err.message.slice(0, 500) : 'That cannot be sent.')
+        return cannot(err instanceof Error ? err.message.slice(0, 500) : 'That cannot be sent.')
       }
-      const made = backendNow()
+      /** Whether the person went on while it was held, before they saw what became of it. */
+      let left = false
       // Said by the site, not the page: whether the person was at the small page when it sent this.
-      // Sent while It cannot be reached, it waits for It in this tab, and the view says so
-      const send = (attended: boolean): Promise<Outcome> => {
-        const done = unlessAnswered(convex, (waiting) => live && waits.current?.(waiting))
+      // Sent while It cannot be reached, it waits for It in this tab, and the head says so
+      const send = (attended: boolean, made: ReturnType<typeof backendNow>): Promise<Outcome> => {
+        tells({ is: 'sending' })
+        const done = unlessAnswered(convex, (waiting) => tells({ is: waiting ? 'waiting' : 'sending' }))
         // One the call was answered with already is not undone by what its small page sends after it
         if (!endedHere.get(call.id)) endedHere.set(call.id, false)
         return convex
@@ -400,29 +464,44 @@ export function CallFrame({
             ({ actionId }) => {
               done()
               endedHere.set(call.id, true)
+              tells({ is: 'sent' })
               if (live) answered.current?.()
+              if (left && !heads.has(call.id)) say(ANSWER_SENT)
               return { ok: true as const, actionId }
             },
             (err) => {
               done()
-              const closed = (refusal(err) as { closed?: boolean }).closed
-              if (!endedHere.get(call.id)) {
-                endedHere.delete(call.id)
+              const { message: why, closed } = refusal(err) as ReturnType<typeof refusal> & { closed?: boolean }
+              if (endedHere.get(call.id)) return { ok: false as const, error: closed ? CALL_CLOSED : why }
+              endedHere.delete(call.id)
+              if (closed) {
+                tells(null)
                 // Said whether or not the call is still in view, where a person answered it: it goes as It says that it is over
-                if (closed && attended) over.current()
+                if (theirs) (live ? over.current : sayOver)()
+                return { ok: false as const, error: CALL_CLOSED }
               }
-              return { ok: false as const, error: closed ? CALL_CLOSED : refusal(err).message }
+              // It is there to be sent again, as it was given, for as long as the tab is open
+              const again = () => void send(attended, backendNow())
+              tells({ is: 'refused', why, again })
+              if (theirs && !heads.has(call.id)) say(`Your answer was not sent: ${why}`, 'error', { label: 'Send again', run: again })
+              return { ok: false as const, error: why }
             },
           )
       }
-      // So soon after a press elsewhere that it cannot yet be told whose this is: sent once it can,
-      // and only while the small page is still the one in front of the person
-      const outcome: Promise<Outcome> =
-        typeof was !== 'function'
-          ? send(was)
-          : was().then((sure) =>
-              !live ? { ok: false as const, error: CALL_CLOSED } : hushed.current ? { ok: false as const, error: CALL_UNSEEN } : send(sure),
-            )
+      const made = backendNow()
+      /** What is known of whose it is, once it is, or as soon as the person goes on. */
+      const known = (whose: () => Promise<boolean>) =>
+        new Promise<boolean>((resolve) => {
+          tells({ is: 'sending' })
+          const go = () => {
+            holding.delete(go)
+            left = true
+            resolve(false)
+          }
+          holding.add(go)
+          void whose().then((sure) => holding.delete(go) && resolve(sure))
+        })
+      const outcome: Promise<Outcome> = typeof was !== 'function' ? send(was, made) : known(was).then((sure) => send(sure, made))
       if (clientActionId) answers.set(clientActionId, outcome)
       void outcome.then((r) => live && answering(r))
     }
@@ -438,7 +517,7 @@ export function CallFrame({
       // A link in it to a mail, phone or messages app, or an address it asks It to open: opened as it is
       // from a page, and never left to the frame, where the browser's error page would take the call's place
       if (said?.type === 'it:open') {
-        if (tell && !hushed.current) openAsked(e, frame.current, presence, mayOpen, () => live)
+        if (tell && !hushed.current) openAsked(e, presence, mayOpen)
         return
       }
       if (said?.type !== 'it:hello' || typeof said.doc !== 'string' || !said.doc || said.doc === doc) return
@@ -516,6 +595,10 @@ export function CallFrame({
     shown?.addEventListener('load', loaded)
     return () => {
       live = false
+      goes()
+      if (letGo.current === goes) letGo.current = null
+      document.removeEventListener('visibilitychange', hidden)
+      window.removeEventListener('pagehide', goes)
       window.removeEventListener('message', onMessage)
       shown?.removeEventListener('load', loaded)
       clearTimeout(later)
@@ -526,6 +609,8 @@ export function CallFrame({
   // Coming into view, as the next call in the window does just after the person answered the one
   // before, while the browser still says the person had just acted: that press was not in this one
   useEffect(() => {
+    // And out of view, as the person goes on from it with Later or an arrow
+    if (quiet) letGo.current?.()
     if (!quiet && (navigator as { userActivation?: { isActive: boolean } }).userActivation?.isActive) cameInView.current = Date.now()
   }, [quiet])
 
@@ -676,17 +761,16 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
   const [answered, setAnswered] = useState(false)
   // Put away from here: it goes once It says the call is over, and says so until then
   const away = usePutAway(call, (why) => say(why, 'error'))
-  /** Whether its answer was sent while It could not be reached, and waits for It. */
-  const [waiting, setWaiting] = useState(false)
+  /** What became of the person's answer to it, given here or in another view of it in this tab. */
+  const mine = useGiven(call.id)
   /** How tall its small page last said it is, which changes the card's size as it is drawn. */
   const [tall, setTall] = useState(0)
   const box = useRef<HTMLElement>(null)
   // Another call in this one's place is a new one, not yet answered
   // biome-ignore lint/correctness/useExhaustiveDependencies: the call's id is what it is reset for
-  useEffect(() => {
-    setAnswered(false)
-    setWaiting(false)
-  }, [call.id])
+  useEffect(() => setAnswered(false), [call.id])
+  const taken = answered || mine?.is === 'sent'
+  const waiting = mine?.is === 'waiting'
   /** Whether it has only just come onto the screen, or moved or changed its size there, while which its small page takes no press. */
   // A height its small page says is applied and covered in one step, so that no frame is drawn in
   // which the card has its new size and no cover yet
@@ -696,7 +780,7 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
       ref={box}
       className={`call${className ? ` ${className}` : ''}`}
       aria-label="Needs you"
-      data-answered={answered || undefined}
+      data-answered={taken || undefined}
       data-away={away.away || undefined}
       data-fresh={fresh || undefined}
     >
@@ -704,15 +788,35 @@ export function CallCard({ call, shows = true, most, className }: { call: Call; 
         <i className="call-dot" aria-hidden="true" />
         <span className="call-sentence">{call.sentence}</span>
         {/* The head of a card is narrow: an answer that waits says so in two words, and whole to the pointer */}
-        <span className="call-since" title={away.waiting ? PUT_AWAY_WAITS : !answered && waiting ? CALL_WAITS : undefined}>
-          {away.away ? (away.waiting ? 'Waiting for It' : 'Put away') : answered ? 'Sent' : waiting ? 'Waiting for It' : ago(call.at, now)}
+        <span className="call-since" title={away.waiting ? PUT_AWAY_WAITS : !taken && waiting ? CALL_WAITS : undefined}>
+          {away.away
+            ? away.waiting
+              ? 'Waiting for It'
+              : 'Put away'
+            : taken
+              ? 'Sent'
+              : waiting
+                ? 'Waiting for It'
+                : mine?.is === 'sending'
+                  ? ANSWER_SENDING
+                  : ago(call.at, now)}
         </span>
         {/* Where this browser may answer it, and until it is answered or put away */}
-        {shows && away.offered && !answered && !away.away && <PutAwayButton onPress={away.putAway} still={!fresh} />}
+        {shows && away.offered && !taken && !onItsWay(mine) && !away.away && <PutAwayButton onPress={away.putAway} still={!fresh} />}
       </div>
+      {mine?.is === 'refused' && !taken && !away.away && (
+        <p className="call-refused" role="alert">
+          <span>{`${NOT_SENT} ${mine.why}`}</span>
+          {mine.again && (
+            <button type="button" className="call-again" onClick={mine.again}>
+              Send again
+            </button>
+          )}
+        </p>
+      )}
       {call.framed &&
         (shows ? (
-          <CallFrame call={call} title={call.sentence} most={most} onAnswered={() => setAnswered(true)} onHeight={setTall} onWaiting={setWaiting} />
+          <CallFrame call={call} title={call.sentence} most={most} onAnswered={() => setAnswered(true)} onHeight={setTall} />
         ) : (
           // Said to a screen, which may itself be a phone: where it is answered, and not that it is answered on a phone
           <p className="call-elsewhere">{ANSWERED_ELSEWHERE}</p>
