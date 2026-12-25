@@ -499,8 +499,8 @@ describe('what a screen is told about a display that is not its own', () => {
     expect((await answer(owner, THEIRS)).actionId).toBeTruthy()
     // Answered since, it is refused to the screen in the very same words
     expect(await refused()).toEqual(before)
-    // And to the display it was sent to, a second press is the first press again
-    expect(await answer(owner, THEIRS)).toEqual({ actionId: null })
+    // And to the display it was sent to, a second press is the first press again, whose answer stands
+    expect(await answer(owner, THEIRS)).toEqual({ actionId: null, stands: { action: 'yes', label: 'Yes' } })
   })
 
   test('a screen names itself, and to it another display is no display to name', async () => {

@@ -12,12 +12,12 @@ import { install, installedHere, installedHereOr, restartWay, status, windowsLau
 
 /** What stands in for PowerShell: what `spawnSync` gives of it, for as long as a test says so, and how often it was started. */
 const stand = vi.hoisted(() => ({ powershell: undefined as (() => unknown) | undefined, started: 0 }))
-vi.mock('./src/child', async (original) => {
-  const real = await original<typeof import('./src/child')>()
+vi.mock('node:child_process', async (original) => {
+  const real = await original<typeof import('node:child_process')>()
   return {
     ...real,
-    runSync: (file: string, ...rest: unknown[]) => {
-      if (!stand.powershell || file !== 'powershell.exe') return (real.runSync as (...given: unknown[]) => unknown)(file, ...rest)
+    spawnSync: (file: string, ...rest: unknown[]) => {
+      if (!stand.powershell || file !== 'powershell.exe') return (real.spawnSync as (...given: unknown[]) => unknown)(file, ...rest)
       stand.started++
       return stand.powershell()
     },
@@ -37,7 +37,7 @@ describe('how a helper ended, as the log says it', () => {
     expect(endedAs(exited(), 2812, 30_000)).toBe('exit_5')
     expect(endedAs({ status: 3221225786, signal: null }, 500)).toBe('exit_3221225786')
     expect(endedAs(atLimit() as never, 30_004, 30_000)).toBe('timed_out after 30004 ms')
-    // A limit that ended the helper before its time, as the runtime's fault on Windows does
+    // A limit that ended the helper before its time
     expect(endedAs(atLimit() as never, 41.4, 30_000)).toBe('cut_short after 41 of 30000 ms')
     expect(endedAs({ status: null, signal: 'SIGTERM' }, 120, 30_000)).toBe('ended_by SIGTERM after 120 ms')
     expect(endedAs(missing(), 3, 30_000)).toBe('not_started ENOENT')

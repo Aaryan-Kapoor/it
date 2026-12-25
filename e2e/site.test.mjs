@@ -118,6 +118,16 @@ describe('what a run foresees of its browsers', () => {
     expect(heldToAccount([one])).toEqual({ own: [`browser 1 said: ${REFUSED} (asked of ${REDEEM})`], neverSaid: [] })
   })
 
+  test('that something was sent as a connection closed is foreseen while the service is closed, and is an error at any other time', () => {
+    const { during, heldToAccount } = site.expectations()
+    const one = browser()
+    const SENT = 'WebSocket is already in CLOSING or CLOSED state.'
+    one.problems.push(says(SENT, { at: Date.now() - 60_000 }))
+    during(one, [{ says: site.SENT_AS_IT_CLOSED, may: true, times: 3, because: 'the service was stopped' }])()
+    one.problems.push(says(SENT), says(SENT, { at: Date.now() + 60_000 }))
+    expect(heldToAccount([one])).toEqual({ own: [`browser 1 said: ${SENT}, 2 times`], neverSaid: [] })
+  })
+
   test('an error a script wrote or threw is an error of the browser’s own whatever was foreseen', () => {
     const { foresee, heldToAccount } = site.expectations()
     const one = browser()

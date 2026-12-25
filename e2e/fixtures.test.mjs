@@ -49,7 +49,7 @@ describe('the end-to-end run', () => {
     expect(titles.length).toBeGreaterThanOrEqual(8)
     expect(machines).toHaveLength(9)
     expect(displays).toHaveLength(2)
-    expect(notes).toHaveLength(2)
+    expect(notes).toHaveLength(3)
     for (const title of titles) expect(title).toMatch(/^marked\('|PRIVATE_MARK/)
     for (const machine of machines) expect(machine).toMatch(/^marked\(['`]|^BOX$|^OTHER$/)
     for (const display of displays) expect(display).toMatch(/^WALL$|^SCREEN$/)
@@ -66,7 +66,7 @@ describe('the end-to-end run', () => {
 
   test('marks every text it puts in a page’s state, whether the page starts with it, is set to it or is patched with it', () => {
     const set = given(run, /\[\s*'set',\s*\w+,\s*'\w+',\s*([^\]]+)\]/g)
-    expect(set).toHaveLength(2)
+    expect(set).toHaveLength(3)
     for (const value of set) expect(value).toMatch(/^DEPLOYING$|PRIVATE_MARK/)
     expect(run).toMatch(/const DEPLOYING = `[^`]*\$\{PRIVATE_MARK\}/)
     // Each state the run writes out in full is read as the run would send it, and every text in it looked at

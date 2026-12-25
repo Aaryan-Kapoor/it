@@ -5,18 +5,24 @@
 import { ALIVE, type WorkspaceFacts } from '@it/protocol'
 import { describe, expect, test } from 'vitest'
 import {
+  agentsAtWork,
   arranged,
+  asLeft,
   type Box,
+  cardOfPage,
+  cardOfWorkspace,
   cardsOf,
   findable,
   found,
   type GridCard,
   inFilter,
   liveFirstKept,
+  newsOf,
   noteSeen,
   type PageCardRow,
   pageCard,
   type SeenKept,
+  screenCards,
   seenAt,
   seenKept,
   sorted,
@@ -134,6 +140,18 @@ describe('the cards', () => {
     expect([workspaceCard('wa'), pageCard('other')]).toEqual(['w:wa', 'p:other'])
   })
 
+  test('the first page of an agent at work is no second card in the moment before it is opened, and is a card where it is not', () => {
+    const started = ws('wa', { facts: working })
+    const first = (over: Partial<PageCardRow> = {}) => page('plan', { workspace: 'wa', updatedAt: NOW - 1000, ...over })
+    const keys = (p: PageCardRow, w: WorkspaceCardRow = started) => cards([p], [w]).map((c) => c.key)
+    expect(keys(first())).toEqual(['w:wa'])
+    expect(keys(first({ face: true }), { ...started, face: { slug: 'plan', title: 'Page plan', version: 1 } })).toEqual(['w:wa'])
+    // Left unopened, made anew, or put up by an agent that has ended since, it can be reached from its own card
+    expect(keys(first({ updatedAt: NOW - 11_000 }))).toEqual(['w:wa', 'p:plan'])
+    expect(keys(first({ version: 2 }))).toEqual(['w:wa', 'p:plan'])
+    expect(keys(first(), ws('wa'))).toEqual(['w:wa', 'p:plan'])
+  })
+
   test('a workspace with no page yet shows its agent’s latest words, the newest last', () => {
     const [c] = cards(
       [],
@@ -188,6 +206,19 @@ describe('the cards', () => {
     expect(state(undefined)).toBe('rest')
   })
 
+  test('a page whose machine went quiet with its agent at work says so as a workspace does, and has not finished', () => {
+    const turn = { since: NOW - MIN, endedAt: null }
+    const of = (over: Partial<PageCardRow>) => cards([page('p', { updatedAt: NOW - 5 * MIN, ...over })], [])[0]!
+    const quiet = of({ work: { turn, machineSeenAt: NOW - ALIVE.onlineMs - 1000, stoppedAt: null } })
+    expect(quiet).toMatchObject({ state: 'rest', mark: 'Not answering', unseen: false })
+    expect(inFilter(quiet, 'finished')).toBe(false)
+    // Stopped since, or ended before, there is nothing it is not known of
+    expect(of({ work: { turn, machineSeenAt: null, stoppedAt: NOW } })).toMatchObject({ mark: null, unseen: true })
+    expect(of({ work: { turn: { ...turn, endedAt: NOW }, machineSeenAt: null, stoppedAt: null } })).toMatchObject({ mark: null, unseen: true })
+    // And a call is said first
+    expect(of({ call, work: { turn, machineSeenAt: null, stoppedAt: null } })).toMatchObject({ state: 'needs', mark: null })
+  })
+
   test('a start that failed and a workspace that was stopped say so in the corner, and neither needs the person', () => {
     const c = byKey(
       cards(
@@ -198,8 +229,8 @@ describe('the cards', () => {
         ],
       ),
     )
-    expect(c['w:wfail']).toMatchObject({ state: 'rest', mark: 'Could not start' })
-    expect(c['w:wstop']).toMatchObject({ state: 'rest', mark: 'Stopped' })
+    expect(c['w:wfail']).toMatchObject({ state: 'rest', mark: 'Could not start', failed: true })
+    expect(c['w:wstop']).toMatchObject({ state: 'rest', mark: 'Stopped', failed: false })
   })
 
   test('each failure is said in its own words in the corner, as the workspace says it', () => {
@@ -215,6 +246,7 @@ describe('the cards', () => {
       ),
     )
     expect([c['w:werr']?.mark, c['w:wgone']?.mark, c['w:wwoke']?.mark]).toEqual(['Stopped with an error', 'Machine removed', 'Could not reopen'])
+    expect(Object.values(c).map((x) => x.failed)).toEqual([true, true, true])
   })
 
   test('a call its agent made needs the person though its run failed since: it can still be answered', () => {
@@ -222,6 +254,16 @@ describe('the cards', () => {
     const [c] = cards([], [ws('wq', { call, facts: facts({ ended: { at: NOW - 5_000, outcome: 'failed', failure: 'exited' } }) })])
     expect(c).toMatchObject({ state: 'needs', sentence: 'Which week suits you?' })
     expect(inFilter(c!, 'needs')).toBe(true)
+  })
+
+  test('one whose call the person answered or put away here asks them no more, and says that it waits where It cannot be reached', () => {
+    const call = { id: 'c1', sentence: 'Which week suits you?', at: NOW, framed: true }
+    const asking = [cardOfWorkspace(ws('a', { call }), null, [], NOW, SEEN), cardOfPage(page('b', { call: { ...call, id: 'c2' } }), [], NOW, SEEN)]
+    const looks = (cards: GridCard[]) => cards.map((c) => [c.state, c.sentence, c.mark])
+    const asks = ['needs', 'Which week suits you?', null]
+    expect(looks(asLeft(asking, new Set(), true))).toEqual([asks, asks])
+    expect(looks(asLeft(asking, new Set(['c1']), true))).toEqual([['rest', null, null], asks])
+    expect(looks(asLeft(asking, new Set(['c2']), false))).toEqual([asks, ['rest', null, 'Waiting for It']])
   })
 
   test('one whose machine is not answering is neither at work nor finished, and one cut off when It stopped says so', () => {
@@ -253,14 +295,147 @@ describe('the cards', () => {
     expect(cards([], [ws('wq', { facts: facts({ start: 'pending', bound: false, ahead: 1 }) })])[0]).toMatchObject({ state: 'working', mark: 'Working' })
   })
 
+  test('nor is one that waits for a machine that is off, or one that is being stopped, whatever its agent said last', () => {
+    const c = byKey(
+      cards(
+        [page('face')],
+        [
+          ws('woff', { facts: facts({ start: 'pending', bound: false, machine: { seenAt: NOW - HOUR, off: false, revoked: false } }) }),
+          ws('wstopping', {
+            facts: { ...working, run: { since: NOW - 3 * MIN, stopping: true } },
+            face: { slug: 'face', title: 'Face', version: 1 },
+            doing: { text: 'Comparing', at: NOW - 1000 },
+          }),
+          // As Stop in the workspace leaves it, which notes at once that it was stopped, before its machine has ended the run
+          ws('wasked', { facts: { ...working, stoppedAt: NOW, run: { since: NOW - 3 * MIN, stopping: true } } }),
+          ws('wstopped', { facts: { ...working, stoppedAt: NOW, run: null } }),
+        ],
+      ),
+    )
+    expect(c['w:wasked']).toMatchObject({ state: 'rest', mark: 'Stopping' })
+    expect(c['w:wstopped']).toMatchObject({ state: 'rest', mark: 'Stopped' })
+    expect(c['w:woff']).toMatchObject({ state: 'rest', mark: 'Waiting to start' })
+    expect(c['w:wstopping']).toMatchObject({ state: 'rest', sentence: null, mark: 'Stopping' })
+    expect(Object.values(c).filter((x) => inFilter(x, 'working'))).toEqual([])
+  })
+
+  test('on a screen a page’s card says how its agent stands as the owner’s says it, and leaves no mark of what was opened', () => {
+    const pages = [
+      page('trains', { workspace: 'wtrains', face: true, saidAt: NOW - 500 }),
+      page('hotel', { workspace: 'whotel', face: true }),
+      page('outage', { call, updatedAt: NOW - MIN }),
+      page('alone', { updatedAt: NOW - MIN }),
+    ]
+    const listed = [
+      ws('wtrains', {
+        facts: working,
+        doing: { text: 'Checking train times', at: NOW - 1000 },
+        pinned: true,
+        updatedAt: NOW - 1000,
+        title: 'Trains',
+        face: { slug: 'trains', title: 'Page trains', version: 1 },
+      }),
+      ws('whotel', {
+        face: { slug: 'hotel', title: 'Page hotel', version: 1 },
+        status: 'failed',
+        facts: facts({ ended: { at: NOW - 5 * MIN, outcome: 'failed', failure: 'exited' } }),
+      }),
+    ]
+    const drawn = screenCards(pages, listed, NOW)
+    expect(drawn.map((c) => [c.href, c.state, c.sentence ?? c.mark, c.unseen])).toEqual([
+      ['/w/wtrains', 'working', 'Checking train times', false],
+      ['/w/whotel', 'rest', 'Could not start', false],
+      ['/p/outage', 'needs', call.sentence, false],
+      ['/p/alone', 'rest', null, false],
+    ])
+    // It is the owner's own card, and opens the workspace as the owner's does
+    const { unseen: _, ...its } = cards(pages, listed).find((c) => c.key === 'w:wtrains')!
+    expect(drawn[0]).toMatchObject({ ...its, title: 'Trains', pinned: true, at: NOW - 500 })
+    // A backend from before workspaces lists none, and its pages are cards all the same
+    expect(screenCards(pages, undefined, NOW).map((c) => c.href)).toEqual(['/p/trains', '/p/hotel', '/p/outage', '/p/alone'])
+  })
+
+  test('on a screen a workspace with no page yet has a card too, which says how its agent stands and opens the workspace, and which stays the same card once it has its page', () => {
+    const listed = [
+      ws('wnone', { title: 'The capital', said: { text: 'It is Lisbon.', at: NOW - MIN } }),
+      ws('wfails', { status: 'failed', facts: facts({ ended: { at: NOW - 5 * MIN, outcome: 'failed', failure: 'exited' } }) }),
+      ws('wmaking', { facts: working }),
+      ws('wold', { archivedAt: NOW - DAY }),
+    ]
+    // The page its agent has put up and is about to open is no second card beside it
+    const coming = page('making', { workspace: 'wmaking', updatedAt: NOW - 1000 })
+    const drawn = screenCards([coming, page('mine')], listed, NOW)
+    expect(drawn.map((c) => [c.key, c.href, c.mark, c.unseen])).toEqual([
+      ['w:wnone', '/w/wnone', null, false],
+      ['w:wfails', '/w/wfails', 'Could not start', false],
+      ['w:wmaking', '/w/wmaking', 'Working', false],
+      ['p:mine', '/p/mine', null, false],
+    ])
+    expect(drawn[0]!.words).toEqual(['It is Lisbon.'])
+    // Opened, the page stands for the workspace, in the card that was there
+    const opened = [listed[0]!, listed[1]!, { ...listed[2]!, face: { slug: 'making', title: 'Page making', version: 1 } }]
+    const later = screenCards([{ ...coming, face: true }, page('mine')], opened, NOW)
+    expect(later.map((c) => [c.key, c.href])).toEqual([
+      ['w:wnone', '/w/wnone'],
+      ['w:wfails', '/w/wfails'],
+      ['w:wmaking', '/w/wmaking'],
+      ['p:mine', '/p/mine'],
+    ])
+  })
+
   test('the page an archived workspace shows is put away with it, and is no card or finding of its own', () => {
     // The backend lists no archived workspace, and says of its page that it is that workspace's face
     const pages = [page('plan', { workspace: 'wold', face: true }), page('notes', { workspace: 'wold' }), page('mine', { workspace: 'wa', face: true })]
     const listed = [ws('wa', { face: { slug: 'mine', title: 'Page mine', version: 1 } })]
     expect(cards(pages, listed).map((c) => c.key)).toEqual(['w:wa', 'p:notes'])
     expect(findable(pages, listed).map((x) => x.href)).toEqual(['/w/wa', '/p/notes'])
-    // Without the workspaces, as a screen that lists none has it, the pages are what there is
+    // Without the workspaces, as a backend from before them has it, the pages are what there is
     expect(findable(pages, undefined).map((x) => x.href)).toEqual(['/p/plan', '/p/notes', '/p/mine'])
+    // And a screen's cards leave it out as well
+    expect(screenCards(pages, listed, NOW).map((c) => c.href)).toEqual(['/w/wa', '/p/notes'])
+  })
+
+  test('a page and its workspace have one moment, by which their card, the finder and the bar go: when either changed or its agent said something', () => {
+    const at = (p: Partial<PageCardRow>, w: Partial<WorkspaceCardRow>) => {
+      const pages = [page('plan', { workspace: 'wa', face: true, ...p })]
+      const listed = [ws('wa', { face: { slug: 'plan', title: 'Page plan', version: 1 }, ...w })]
+      // The bar has the page as it is open, which holds its agent's words and not only when they came
+      const { saidAt, ...open } = pages[0]!
+      const bar = newsOf({ ...open, said: saidAt ? { at: saidAt } : null }, listed[0])
+      return [cards(pages, listed)[0]!.at, findable(pages, listed)[0]!.updatedAt, bar]
+    }
+    const old = NOW - HOUR
+    for (const [p, w] of [
+      [{ updatedAt: NOW }, { updatedAt: old }],
+      [{ updatedAt: old, saidAt: NOW }, { updatedAt: old }],
+      [{ updatedAt: old }, { updatedAt: NOW }],
+    ])
+      expect(at(p!, w!)).toEqual([NOW, NOW, NOW])
+  })
+
+  test('a page its workspace has moved on from says which workspace it is from, and the one agent of both is counted once', () => {
+    const face = { slug: 'second', title: 'Page second', version: 1 }
+    const turn = { turn: { since: NOW - MIN, endedAt: null }, machineSeenAt: NOW, stoppedAt: null }
+    const pages = [
+      page('first', { workspace: 'wa', work: turn }),
+      page('second', { workspace: 'wa', face: true, work: turn }),
+      // An agent of its own app with two pages, and one with one
+      page('one', { session: { harness: 'codex', id: 's1' }, work: turn }),
+      page('two', { session: { harness: 'codex', id: 's1' }, work: turn }),
+      page('alone', { session: { harness: 'claude-code', id: 's1' }, work: turn }),
+    ]
+    const drawn = cards(pages, [ws('wa', { title: 'A week in Lisbon', facts: working, face })])
+    expect(drawn.map((c) => [c.key, c.from])).toEqual([
+      ['w:wa', null],
+      ['p:first', 'A week in Lisbon'],
+      ['p:one', null],
+      ['p:two', null],
+      ['p:alone', null],
+    ])
+    expect(drawn.filter((c) => c.state === 'working')).toHaveLength(5)
+    expect(agentsAtWork(drawn)).toBe(3)
+    // While that agent calls for the person it is not counted as at work by the page before either
+    expect(agentsAtWork(cards(pages, [ws('wa', { call, facts: working, face })]))).toBe(2)
   })
 
   test('the line under a card names the other screen that shows it, or that it is to be shown on', () => {
@@ -320,6 +495,33 @@ describe('what came of a card since it was last opened', () => {
     expect([after['p:new']?.unseen, after['w:wsaid']?.unseen]).toEqual([false, false])
   })
 
+  test('one that failed, was stopped or was cut off did not finish, and is not among those that did', () => {
+    const said = { text: 'On it.', at: NOW - 2 * MIN }
+    const all = cards(
+      [],
+      [
+        ws('wfail', { status: 'failed', said, facts: facts({ bound: false, ended: { at: NOW - MIN, outcome: 'failed', failure: 'exited' } }) }),
+        ws('wstop', { said, facts: facts({ stoppedAt: NOW - MIN }) }),
+        ws('wcut', { said, facts: facts({ turn: { since: NOW - HOUR, endedAt: NOW - MIN, cut: true } }) }),
+        ws('wdone', { said }),
+      ],
+    )
+    expect(all.filter((c) => c.unseen).map((c) => c.key)).toEqual(['w:wdone'])
+    expect(all.filter((c) => inFilter(c, 'finished')).map((c) => c.key)).toEqual(['w:wdone'])
+  })
+
+  test('what an agent says is news of a page’s card as of a workspace’s: both are as new as the words', () => {
+    const at = NOW - 10_000
+    const pages = [page('alone', { saidAt: at }), page('face', { saidAt: at })]
+    const list = [ws('wa', { said: { text: 'Done', at }, updatedAt: at }), ws('wb', { face: { slug: 'face', title: 'Face', version: 1 } })]
+    expect(cards(pages, list).map((c) => [c.key, c.at])).toEqual([
+      ['w:wa', at],
+      ['w:wb', at],
+      ['p:alone', at],
+    ])
+    expect(findable(pages, list).map((x) => x.updatedAt)).toEqual([at, at, at])
+  })
+
   test('a card at work or one that needs the person carries its own chip, and no dot', () => {
     const c = byKey(cards([page('p', { updatedAt: NOW - MIN, call })], [ws('wa', { facts: working, said: { text: 'On it.', at: NOW - MIN } })]))
     expect([c['p:p']?.unseen, c['w:wa']?.unseen]).toEqual([false, false])
@@ -373,11 +575,21 @@ describe('the filters and the search', () => {
     expect(hits('TOWER')).toEqual(['w:wrest'])
     expect(hits('codex')).toEqual(['p:fresh', 'p:needs', 'p:pinned'])
     expect(hits('  ')).toHaveLength(5)
+    // Each word by itself, in any order, and wherever it is said of the card
+    expect(hits('page  fresh')).toEqual(['p:fresh'])
+    expect(hits('fresh codex')).toEqual(['p:fresh'])
+    expect(hits('fresh claude')).toEqual([])
     expect(hits('a chessboard')).toEqual([])
     // By its id, as a page is: its slug, or a workspace's key
     expect(hits('needs')).toEqual(['p:needs'])
     expect(hits('wrest')).toEqual(['w:wrest'])
   })
+})
+
+test('a workspace is not found by some letters of its key, which nobody is shown, and is by the whole of it, as a page is by a part of its id', () => {
+  const key = 'wgffu6dgrzbnh5pmqzafy'
+  const of = (id: string) => ({ id, title: 'Plan a week in Lisbon', app: 'Codex', machine: 'studio' })
+  expect([found(of(key), 'qz'), found(of(key), key), found(of('lisbon-qz'), 'qz')]).toEqual([false, true, true])
 })
 
 describe('the order', () => {
@@ -404,6 +616,15 @@ describe('the order', () => {
     expect(titles(sorted(all, 'oldest', false))).toEqual(['Bravo', 'Alpha', 'Delta', 'Charlie', 'Echo'])
     expect(titles(sorted(all, 'az', false))).toEqual(['Bravo', 'Alpha', 'Charlie', 'Delta', 'Echo'])
     expect(titles(sorted(all, 'za', false))).toEqual(['Bravo', 'Echo', 'Delta', 'Charlie', 'Alpha'])
+  })
+
+  test('numbers in names are in order as numbers', () => {
+    const weeks = cards(
+      ['Week 10', 'Week 2', 'Week 1', 'Version 1.10', 'Version 1.9'].map((title, i) => page(`w${i}`, { title })),
+      [],
+    )
+    expect(titles(sorted(weeks, 'az', false))).toEqual(['Version 1.9', 'Version 1.10', 'Week 1', 'Week 2', 'Week 10'])
+    expect(titles(sorted(weeks, 'za', false))).toEqual(['Week 10', 'Week 2', 'Week 1', 'Version 1.10', 'Version 1.9'])
   })
 
   test('once drawn, a card stays where it is when its agent finishes, and a new card goes first after the pinned without moving another', () => {
@@ -476,7 +697,7 @@ describe('what the finder lists and the bar counts', () => {
       ['Page other', '/p/other'],
     ])
     // A workspace is as new as its page
-    expect(listed.find((x) => x.slug === 'wa')).toMatchObject({ agent: 'claude-code', updatedAt: NOW - 2 * MIN })
+    expect(listed.find((x) => x.slug === 'wa')).toMatchObject({ app: 'Claude Code', machine: 'studio', updatedAt: NOW - 2 * MIN })
     // Without workspaces it is every page
     expect(findable([page('plan'), page('draft', { version: null })], undefined).map((x) => x.href)).toEqual(['/p/plan', '/p/draft'])
   })

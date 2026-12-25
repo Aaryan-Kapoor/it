@@ -11,6 +11,7 @@
 // The stand-in browser is at the address of a machine on the network, as such a screen is:
 // @vitest-environment-options {"url": "http://workstation.lan:4700/"}
 import { createHash } from 'node:crypto'
+import { TAKES } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
@@ -130,6 +131,8 @@ describe('this display, on plain http', () => {
     accept({ actionId: 'action-1' })
     expect(await sending).toEqual({ actionId: 'action-1' })
     expect(unsent('user-1', 'page-1')).toBe(0)
+    // Nothing is looked at again once this test is over: that would be after the browser it stands in has gone
+    outboxBelongsTo(null)
   })
 })
 
@@ -215,7 +218,7 @@ describe('notifications, on plain http', () => {
       root = createRoot(host)
       await act(async () => root.render(createElement(Bell)))
       await act(async () => (host.querySelector('button.bell') as HTMLButtonElement).click())
-      return host.querySelector('[role="dialog"]')!
+      return document.querySelector('[role="dialog"]')!
     }
     afterEach(async () => {
       await act(async () => root.unmount())
@@ -335,6 +338,8 @@ describe('the whole site, paired, on plain http', () => {
   const wrong = () =>
     [...host.querySelectorAll('[role="alert"]')]
       .map((a) => a.textContent)
+      // What is said aloud at once has its place before there is anything to say
+      .filter(Boolean)
       .concat(host.textContent?.includes('Something went wrong') ? ['Something went wrong'] : [])
 
   beforeEach(async () => {
@@ -345,7 +350,8 @@ describe('the whole site, paired, on plain http', () => {
     copied.length = 0
     Object.assign(answers, {
       'displays:register': () => DISPLAY,
-      'displays:heartbeat': () => ({ now: Date.now() }),
+      // It names what it takes, by which a question in the tray is said to be read there and not put away
+      'displays:heartbeat': () => ({ now: Date.now(), takes: [TAKES.notificationsOpened] }),
       'displays:signOutToken': () => ({ token: 'sign-out-token', raisesTo: 1, display: 'display-1' }),
       'displays:signOut': () => ({ job: 'job-1' }),
       'displays:signOutConfirmed': () => true,
@@ -487,20 +493,20 @@ describe('the whole site, paired, on plain http', () => {
     // What the tour's button offers, copied: with no agent app connected on the machine, the
     // command that connects one, since nothing said to an agent could bring the tour
     await press('Take the tour')
-    await press('Copy', host.querySelector('.modal-panel')!)
+    await press('Copy', document.querySelector('.modal-panel')!)
     expect(copied).toEqual(['it setup'])
-    expect(host.querySelector('.modal-panel .copyable-btn')?.textContent).toBe('Copied')
+    expect(document.querySelector('.modal-panel .copyable-btn')?.textContent).toBe('Copied')
     await key(document, 'Escape')
-    expect(host.querySelector('.modal-panel')).toBeNull()
+    expect(document.querySelector('.modal-panel')).toBeNull()
 
     // A card's link, copied
-    await press('Copy link')
+    await press('Copy link to Plan')
     expect(copied.at(-1)).toBe('http://workstation.lan:4700/p/plan')
     expect(host.querySelector('.toast-stack')?.textContent).toContain('Link copied')
 
     // This display, named
     await press('Name this display')
-    await type(host.querySelector('input[aria-label="Name for this display"]'), 'Kitchen TV')
+    await type(host.querySelector('input[aria-label="Display name"]'), 'Kitchen TV')
     await press('Save')
     expect(calls).toContain('displays:rename')
 
@@ -509,16 +515,16 @@ describe('the whole site, paired, on plain http', () => {
     await press('Settings')
     expect(host.textContent).toContain('Paired as yours')
     await go('Machines')
-    expect(host.querySelector('h2')?.textContent).toBe('Machines')
+    expect(host.querySelector('.list-head h1')?.textContent).toBe('Machines')
     expect(host.textContent).toContain('the laptop')
     await go('Displays')
-    expect(host.querySelector('h2')?.textContent).toBe('Displays')
+    expect(host.querySelector('.list-head h1')?.textContent).toBe('Displays')
     await press('Add a display')
     await settle()
     expect(calls).toContain('sessions:inviteScreen')
-    expect(host.querySelector('.pair-address')?.textContent).toBe('http://workstation.lan:4700/pair#screencode0000000002')
-    expect(host.querySelector('svg.qr')).not.toBeNull()
-    await press('Done')
+    expect(document.querySelector('.pair-address code')?.textContent).toBe('http://workstation.lan:4700/pair#screencode0000000002')
+    expect(document.querySelector('svg.qr')).not.toBeNull()
+    await press('Done', document.querySelector('.modal-panel')!)
     await go('Pages')
     expect(host.querySelector('.card-title')?.textContent).toBe('Plan')
     expect(wrong()).toEqual([])
@@ -608,7 +614,7 @@ describe('the whole site, paired, on plain http', () => {
       'displays:signOutConfirmed',
       '/session/end',
     ])
-    expect(host.textContent).toContain('Connect this browser')
+    expect(host.textContent).toContain('Pair this browser')
     expect(wrong()).toEqual([])
   })
 })

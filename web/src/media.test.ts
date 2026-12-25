@@ -257,7 +257,7 @@ describe('where a browser gives a site the microphone and the camera at all', ()
     expect(window.isSecureContext).not.toBe(true)
     expect(cannotOpen()).toMatch(/plain http.*it https on/)
     // A file input asks for no secure address, and a page can take a photo with it on any screen
-    expect(cannotOpen()).toMatch(/A file input in the page works here all the same, and on most phones it offers the phone's own camera for a photo\.$/)
+    expect(cannotOpen()).toMatch(/A file input in the page works here all the same, and on most phones it offers the phone’s own camera for a photo\.$/)
   })
 
   test('and not where the browser has no way to ask for either', () => {
@@ -421,10 +421,17 @@ describe('what It’s bar shows of the microphone and the camera', () => {
     const asked = askPerson({ page: 'page-1', title: 'Voice notes', agent: null, machine: null, kinds: ['mic'] })
     await act(async () => root.render(createElement(MediaBar, { page: 'page-2' })))
     expect(host.querySelector('.media-ask')).toBeNull()
+    // It is said aloud too, with where it is answered, from a region that was there before it: the keyboard is in the page
+    const region = host.querySelector('[role="status"]')!
+    expect(region.textContent).toBe('')
     await act(async () => root.render(createElement(MediaBar, { page: 'page-1' })))
     expect(host.querySelector('.media-ask')?.textContent).toContain('wants the mic')
+    expect(region.isConnected && region.textContent).toBe(
+      '“Voice notes” asks to use the microphone on this screen. Allow and Not now are in the bar over the page.',
+    )
     await act(async () => button('Not now')!.click())
     expect(await asked.answer).toBe(false)
+    expect(region.textContent).toBe('')
   })
 
   test('a photo is Take and Cancel in the bar, with the camera’s picture inside the bar’s own element, and Take waits a moment too', async () => {
@@ -469,6 +476,53 @@ describe('what It’s bar shows of the microphone and the camera', () => {
     expect(host.querySelector('.media-allowed, .media-takeback')).toBeNull()
     expect(confirm).not.toHaveBeenCalled()
     confirm.mockRestore()
+  })
+
+  test('the question whether to take it back has the keyboard on Keep, Escape is Keep and leaves the page, and the keyboard goes back to the button', async () => {
+    const { MediaAllowed } = await import('./recording')
+    allow('person-1', grant('page-1', ['mic']))
+    // As in the bar over a page, with a button after it
+    const bar = () =>
+      createElement(
+        'div',
+        null,
+        createElement(MediaAllowed, { user: 'person-1', page: 'page-1', title: 'Voice notes' }),
+        createElement('button', { type: 'button' }, 'Bell'),
+      )
+    await act(async () => root.render(bar()))
+    const asks = () => host.querySelector('.media-allowed') as HTMLButtonElement
+    const keyed = async (key: string) => {
+      const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })
+      await act(async () => void document.activeElement!.dispatchEvent(e))
+      return e.defaultPrevented
+    }
+    for (const leave of ['Escape', 'Keep']) {
+      asks().focus()
+      await act(async () => asks().click())
+      expect([leave, document.activeElement?.textContent]).toEqual([leave, 'Keep'])
+      // Taken here, so that the view under it, which goes back to Pages at an Escape nobody took, leaves it alone
+      if (leave === 'Escape') expect(await keyed('Escape')).toBe(true)
+      else await act(async () => button('Keep')!.click())
+      expect([leave, host.querySelector('.media-takeback'), document.activeElement === asks()]).toEqual([leave, null, true])
+    }
+    expect(grantFor('person-1', 'page-1', OWNER, ['mic'])).not.toBeNull()
+    // Taken back, there is no such button any more: the keyboard goes on to the one beside it
+    await act(async () => asks().click())
+    button('Take back')!.focus()
+    await act(async () => button('Take back')!.click())
+    expect([asks(), document.activeElement?.textContent]).toEqual([null, 'Bell'])
+  })
+
+  test('under Settings, what takes it back says whose it is, for whoever hears it', async () => {
+    const { MediaGrants } = await import('./recording')
+    allow('person-1', grant('page-1', ['mic']))
+    await act(async () => root.render(createElement(MediaGrants, { user: 'person-1' })))
+    const title = host.querySelector('.rows .row-name')!.textContent
+    expect(title).toBeTruthy()
+    expect(button('Take back')!.getAttribute('aria-label')).toBe(`Take back the microphone from “${title}”`)
+    // And over plain http, the command that would open them is drawn as a command
+    expect([...host.querySelectorAll('.rows code')].map((c) => c.textContent)).toEqual(['it https on'])
+    expect(host.textContent).not.toContain('`')
   })
 })
 
@@ -668,6 +722,9 @@ function standInSound(options: { rate?: number; starts?: boolean; gathers?: bool
     piece: (given: unknown = new Float32Array(960)) => nodes.at(-1)!.port.onmessage?.({ data: given }),
   }
 }
+
+/** What the bar says aloud, from regions that are there before their words. */
+const aloud = (host: Element) => [...host.querySelectorAll('[role="status"]')].map((r) => r.textContent).join('')
 
 describe('the camera, live to a page', () => {
   const camera = { user: 'person-1', page: 'page-1', owner: OWNER, title: 'Page page-1' }
@@ -1074,7 +1131,7 @@ describe('the camera, live to a page', () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     await act(async () => root.render(createElement(MediaBar, { page: 'page-1' })))
     expect(host.querySelector('.media-cam')?.textContent).toBe('Camera liveStop')
-    expect(host.querySelector('.media-cam')?.getAttribute('aria-label')).toBe('The camera is live to “Page page-1”')
+    expect(aloud(host)).toBe('The camera is live to “Page page-1”.')
     expect(host.querySelector('video, .media-rec, [role="dialog"]')).toBeNull()
     await act(async () => (host.querySelector('button[aria-label="Stop the camera"]') as HTMLButtonElement).click())
     expect(told).toHaveBeenCalledWith('ended', 'person')
@@ -1266,7 +1323,7 @@ describe('the camera, live to a page', () => {
       await act(async () => root.render(createElement(MediaBar, { page: 'page-1' })))
       expect(host.querySelectorAll('.media-live')).toHaveLength(1)
       expect(host.querySelector('.media-cam')?.textContent).toBe('Camera and mic liveStop')
-      expect(host.querySelector('.media-cam')?.getAttribute('aria-label')).toBe('The camera and the microphone are live to “Page page-1”')
+      expect(aloud(host)).toBe('The camera and the microphone are live to “Page page-1”.')
       // Marked as the wider chip, which on a phone shows only the square of its Stop
       expect(host.querySelector('.media-cam')?.hasAttribute('data-sound')).toBe(true)
       await act(async () => (host.querySelector('button[aria-label="Stop the camera and the microphone"]') as HTMLButtonElement).click())
@@ -1567,7 +1624,7 @@ describe('the microphone, live to a page', () => {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     await act(async () => root.render(createElement(MediaBar, { page: 'page-1' })))
     expect(host.querySelector('.media-mic')?.textContent).toBe('Mic liveStop')
-    expect(host.querySelector('.media-mic')?.getAttribute('aria-label')).toBe('The microphone is live to “Page page-1”')
+    expect(aloud(host)).toBe('The microphone is live to “Page page-1”.')
     expect(host.querySelector('.media-mic')?.getAttribute('title')).toBe('The microphone is live to “Page page-1”: the page hears it as it happens')
     // What it says in place of its words on a phone, beside the camera's chip or a question
     expect(host.querySelector('.media-mic .media-live-what')?.getAttribute('data-short')).toBe('Mic')
@@ -1623,6 +1680,23 @@ describe('the microphone, live to a page', () => {
     await act(async () => ([...host.querySelectorAll('button')].find((b) => b.textContent?.trim() === 'Not now') as HTMLButtonElement).click())
     expect(await asked!.answer).toBe(false)
     expect(host.querySelector('.media-allowed')).not.toBeNull()
+    await act(async () => root.unmount())
+    host.remove()
+  })
+
+  test('ends the question whether to take back what was allowed, which does not come back with the keyboard once it is stopped', async () => {
+    const { MediaAllowed } = await import('./recording')
+    allow('person-1', { page: 'page-1', title: 'Page page-1', agent: 'Claude Code', machine: 'studio', owner: OWNER, kinds: ['mic'] })
+    const host = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(host)
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    await act(async () => root.render(createElement(MediaAllowed, { user: 'person-1', page: 'page-1', title: 'Page page-1' })))
+    await act(async () => (host.querySelector('.media-allowed') as HTMLButtonElement).click())
+    expect(host.querySelector('.media-takeback')).not.toBeNull()
+    await act(async () => void (await opened()))
+    expect(host.innerHTML).toBe('')
+    await act(async () => microphoneFor('page-1')!.end('person'))
+    expect([host.querySelector('.media-takeback'), host.querySelector('.media-allowed') !== null]).toEqual([null, true])
     await act(async () => root.unmount())
     host.remove()
   })

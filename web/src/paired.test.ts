@@ -16,9 +16,24 @@ const ask = async (fn: unknown, args: unknown) => {
 }
 vi.mock('convex/react', () => ({
   useAction: () => async () => ({ revoked: true }),
+  useConvex: () => ({ connectionState: () => ({ isWebSocketConnected: online }) }),
   useMutation: (fn: unknown) => (args: unknown) => ask(fn, args),
   useQuery: (fn: unknown) => watched[getFunctionName(fn as never)],
 }))
+/** Whether It is there. Where it is not, the site's own way of asking now or not at all finds that out. */
+let online = true
+// What is asked now or not at all goes by itself, and not over the connection: to the same stand-in backend
+vi.mock('./backend', async (original) => {
+  const real = await original<typeof import('./backend')>()
+  return {
+    ...real,
+    askNow: ((client, fn, args, asker) => {
+      if (!online) return real.askNow(client, fn, args, asker)
+      asker?.gone()
+      return ask(fn, args)
+    }) as typeof real.askNow,
+  }
+})
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const NOW = Date.now()
@@ -89,6 +104,7 @@ beforeEach(() => {
   watched = { 'sessions:list': SESSIONS }
   asked = []
   agree = true
+  online = true
 })
 afterEach(async () => {
   await act(async () => root.unmount())
@@ -146,12 +162,12 @@ describe('the paired browsers on the Displays page', () => {
     expect(calls).toEqual([{ fn: 'sessions:end', args: { session: 'session-3' } }])
     // Nothing came from that one, and nothing is said to go with it
     expect(asked[1]).toBe(
-      'End this paired browser? It is signed out at once, and pages open on it stop working. It has to be paired again before it can be used.',
+      'End this paired browser? That browser is signed out, and has to be paired again before it can be used. Pages open on it stop working, usually at once.',
     )
     // Ending the browser the person is at says that it is this one, and that the screen it paired goes with it
     await press(button('End', rows()[0]))
     expect(asked[2]).toBe(
-      'End this browser’s pairing? This browser is signed out, and has to be paired again before it can be used. 1 paired browser came from it, and is ended with it.',
+      'End this browser’s pairing? This browser is signed out, and has to be paired again before it can be used. Its display stays in the list, under its name, until you forget it. 1 paired browser came from it, and is ended with it.',
     )
     expect(calls[1]).toEqual({ fn: 'sessions:end', args: { session: 'session-1' } })
   })
@@ -169,11 +185,11 @@ describe('the paired browsers on the Displays page', () => {
     await show(createElement(PairedBrowsers))
     await press(button('End', rows()[2]))
     expect(asked[0]).toBe(
-      'End this paired browser? It is signed out at once, and pages open on it stop working. It has to be paired again before it can be used. 2 paired browsers and 2 machines came from it, and are ended with it. This browser is one of them.',
+      'End this paired browser? That browser is signed out, and has to be paired again before it can be used. Pages open on it stop working, usually at once. 2 paired browsers and 2 machines came from it, and are ended with it. This browser is one of them.',
     )
     // One that is displays is named by them
     await press(button('End', rows()[1]))
-    expect(asked.at(-1)).toMatch(/^End “Kitchen TV, Safari on iPad”\? It is signed out at once/)
+    expect(asked.at(-1)).toMatch(/^End “Kitchen TV, Safari on iPad”\? That browser is signed out, and has to be paired again/)
     await press(button('End all others'))
     expect(asked[2]).toBe(
       'End all others? The 2 paired browsers besides this one are signed out at once, and each has to be paired again before it can be used. 2 machines that came from them are ended with them. This browser came from one of them, and stays paired.',
@@ -202,7 +218,53 @@ describe('the paired browsers on the Displays page', () => {
     const { PairedBrowsers } = await import('./paired')
     await show(createElement(PairedBrowsers))
     await press(button('End', rows()[1]))
-    expect(host.querySelector('[role="alert"]')!.textContent).toBe('No such paired browser.')
+    expect(asked[0]).toContain('Its displays stay in the list, under their names, until you forget them.')
+    // In the question, which is still there to be answered again, and nowhere else
+    expect([...document.querySelectorAll('[role="alert"]')].map((e) => [e.closest('.modal-panel.asking') !== null, e.textContent])).toEqual([
+      [true, 'No such paired browser.'],
+    ])
+  })
+
+  test('while It cannot be reached, ending one and ending all others are refused in the question itself, in the same words, and nothing is asked once It is back', async () => {
+    const { PairedBrowsers } = await import('./paired')
+    await show(createElement(PairedBrowsers))
+    online = false
+    for (const b of [button('End', rows()[1]), button('End', rows()[0]), button('End all others')]) {
+      await press(b)
+      expect(document.querySelector('.modal-panel.asking [role="alert"]')?.textContent).toBe('Can’t reach It, so nothing was ended. Try again when It is back.')
+      await act(async () => [...document.querySelectorAll<HTMLButtonElement>('.modal-actions button')].find((x) => x.textContent === 'Cancel')!.click())
+    }
+    online = true
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+    expect(calls).toEqual([])
+    expect(document.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  test('a browser that is ended hands the keyboard on to the next in the list, or to the one before it, and “End all others” to what is left', async () => {
+    const { PairedBrowsers } = await import('./paired')
+    await show(createElement(PairedBrowsers))
+    const now = async (list: unknown[]) => {
+      watched = { 'sessions:list': list }
+      await act(async () => root.render(createElement(PairedBrowsers)))
+      return document.activeElement?.getAttribute('aria-label')
+    }
+    button('End', rows()[1])!.focus()
+    expect(await now([SESSIONS[0], SESSIONS[2]])).toBe('End the browser paired 2 h ago, which is no display')
+    expect(await now([SESSIONS[0]])).toBe('End this browser')
+    await now(SESSIONS)
+    button('End all others')!.focus()
+    expect(await now([SESSIONS[0]])).toBe('End this browser')
+    // The list can be without it before It has answered, with the question still open: the keyboard is handed on all the same
+    await now(SESSIONS)
+    let ended!: (said: null) => void
+    answers['sessions:end'] = () => new Promise((r) => (ended = r))
+    const end = button('End', rows()[1])!
+    end.focus()
+    await press(end)
+    await now([SESSIONS[0], SESSIONS[2]])
+    await act(async () => ended(null))
+    expect(document.querySelector('.modal-panel')).toBeNull()
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('End the browser paired 2 h ago, which is no display')
   })
 })
 
@@ -210,8 +272,7 @@ describe('revoking a machine', () => {
   const MACHINE = { id: 'machine-2', name: 'the server', runsIt: false, descendants: { browsers: 0, mine: false, machines: 0 } }
   const revoking = async (m: typeof MACHINE) => {
     const { RevokeMachine } = await import('./paired')
-    const act = vi.fn(async (p: Promise<unknown>) => void (await p))
-    await show(createElement(RevokeMachine, { m, act }))
+    await show(createElement(RevokeMachine, { m }))
     await press(button('Revoke'))
     return asked[0]!
   }
@@ -245,5 +306,17 @@ describe('revoking a machine', () => {
     agree = false
     await revoking(MACHINE)
     expect(calls).toEqual([])
+  })
+
+  test('while It cannot be reached it is refused in the question, which can be answered again once It is back', async () => {
+    online = false
+    await revoking(MACHINE)
+    expect(document.querySelector('.modal-panel.asking [role="alert"]')?.textContent).toBe('Can’t reach It, so nothing was revoked. Try again when It is back.')
+    online = true
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+    expect(calls).toEqual([])
+    await act(async () => document.querySelector<HTMLButtonElement>('.modal-actions .danger')!.click())
+    expect(calls).toEqual([{ fn: 'machines:revoke', args: { machineId: 'machine-2' } }])
+    expect(document.querySelector('.modal-panel')).toBeNull()
   })
 })

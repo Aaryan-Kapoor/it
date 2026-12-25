@@ -33,7 +33,7 @@ export function recordExports(site: string, api: string, doorKey: string, now = 
   const sessions = new Map<string, AbortController>()
   const waiting = new Map<string, { session: string; start: Start; stop: AbortController; release: () => void; claimed: () => void; expires: number }>()
   const failed = (error: unknown) =>
-    error instanceof Refused ? reply(error.status, error.message) : reply(502, 'The records could not be read. Try again shortly.')
+    error instanceof Refused ? reply(error.status, error.message) : reply(502, 'The records could not be read. Try again in a moment.')
   const ask = async (url: string, headers: HeadersInit, body: unknown, signal: AbortSignal) => {
     signal.throwIfAborted()
     const response = await direct(url, {
@@ -62,14 +62,14 @@ export function recordExports(site: string, api: string, doorKey: string, now = 
       { path: `account:${name}`, args, format: 'json' },
       signal,
     )
-    if (result.status !== 'success') throw new Refused(409, 'The export could not continue. Check your pairing and try again shortly.')
+    if (result.status !== 'success') throw new Refused(409, 'The download could not go on. Check that this browser is still paired, and try again in a moment.')
     return result.value as T
   }
 
   return {
     async prepare(cookie: string, expected: string, signal?: AbortSignal): Promise<Response> {
       // This limit includes preparation, unclaimed links and slow downloads. Nothing grows with history length.
-      if (running.size >= 8) return reply(429, 'Other exports are still running. Cancel one in Downloads or try again shortly.')
+      if (running.size >= 8) return reply(429, 'Other downloads of the records are still running. Cancel one in Downloads, or try again in a moment.')
       const stop = new AbortController()
       running.add(stop)
       const abort = () => stop.abort()
@@ -91,7 +91,8 @@ export function recordExports(site: string, api: string, doorKey: string, now = 
         signal?.throwIfAborted()
         const who = await session(cookie, stop.signal)
         if (who.session !== expected) throw new Refused(409, 'This browser has been paired again. Start the download again.')
-        if (sessions.has(who.session)) throw new Refused(429, 'An export is already waiting or downloading. Check Downloads or try again in a minute.')
+        if (sessions.has(who.session))
+          throw new Refused(429, 'A download of the records is already waiting or running. Check Downloads, or try again in a minute.')
         sessions.set(who.session, stop)
         ownerSession = who.session
         const start = await call<Start>(who, 'exportStart', {}, stop.signal, true)
