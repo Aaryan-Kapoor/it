@@ -20,7 +20,7 @@ import {
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { CODEX_MIN_VERSION, CONVERSATIONS_OWN, newer, WAKE_BACK_MS, WAKE_MODES, WAKES, wakeModeBelow, wakeModeOf, wakeModeRank } from '@it/protocol'
+import { CODEX_MIN_VERSION, CONVERSATIONS_OWN, newer, START_MARK, WAKE_BACK_MS, WAKE_MODES, WAKES, wakeModeBelow, wakeModeOf, wakeModeRank } from '@it/protocol'
 import { printed } from './child'
 import { harnessEnv } from './lib'
 
@@ -2273,7 +2273,8 @@ export function claudeModeOf(
 }
 
 /**
- * The mode Claude Code began a run It reopened a conversation in, as Claude Code wrote it down
+ * The mode Claude Code began a run of It's in, one that reopened a conversation or one that
+ * started it for a workspace, as Claude Code wrote it down
  * of the run's turn: the newest turn of the conversation that has It's mark, written down as
  * `sdk-cli`, and begun no earlier than `since`. Null until Claude Code has written it, which it
  * does as the turn begins. Claude Code says nothing else of a mode it was asked for and did not
@@ -2293,7 +2294,9 @@ export function claudeRunMode(
     const at = typeof row.timestamp === 'string' ? Date.parse(row.timestamp) : Number.NaN
     // Older than the run: what it wrote is not there yet
     if (Number.isFinite(at) && at < since) return true
-    if (row.entrypoint !== 'sdk-cli' || !Number.isFinite(at) || !messageText(row).includes(WOKEN_MARK)) return false
+    if (row.entrypoint !== 'sdk-cli' || !Number.isFinite(at)) return false
+    const said = messageText(row)
+    if (!said.includes(WOKEN_MARK) && !said.includes(START_MARK)) return false
     mode = row.permissionMode as string
     return true
   })

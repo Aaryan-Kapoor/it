@@ -37,6 +37,7 @@ import {
   type StartModels,
   type StartPayload,
   startModelsOf,
+  startModes,
   startPayloadOf,
   startRoute,
   T3_CHECKING,
@@ -3361,17 +3362,16 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * The permission modes Claude Code lately started a reopened run in another mode when asked
    * for, and when, for each folder of Claude Code's settings: for an hour after, a run with the
    * same settings is asked for a lesser one (see `claudeReopening`). Another profile may offer
-   * what this one does not.
+   * what this one does not, and so may another model of Auto, which is noted by `model`: that of a
+   * start, by its name or as none chosen, and none for a reopening, whose conversation's model It does
+   * not know, so that what was seen of either is never said of the other. Every other mode is
+   * refused by who runs Claude Code or by its settings, whichever model it runs.
    */
   const claudeRefused = new Map<string, number>()
-  const refusedKey = (folder: string, mode: string) => `${folder}\0${mode}`
-  const refusedNow = (folder: string): Set<string> => {
-    const now = new Set<string>()
-    for (const [key, at] of claudeRefused) {
-      if (Date.now() - at > 60 * 60_000) claudeRefused.delete(key)
-      else if (key.startsWith(`${folder}\0`)) now.add(key.slice(folder.length + 1))
-    }
-    return now
+  const refusedKey = (folder: string, mode: string, model = '') => `${folder}\0${mode === 'auto' ? model : ''}\0${mode}`
+  const refusedNow = (folder: string, model?: string): Set<string> => {
+    for (const [key, at] of claudeRefused) if (Date.now() - at > 60 * 60_000) claudeRefused.delete(key)
+    return new Set(startModes('claude-code').flatMap(({ id }) => (claudeRefused.has(refusedKey(folder, id, model)) ? [id] : [])))
   }
   // What a reopened app printed is kept in a file only while it runs, and on Windows how its run
   // went, as its keeper says it, beside that. One that was left by a connector that was ended in
@@ -4877,7 +4877,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       ...(entry.files?.length ? { files: entry.files, action: entry.click } : {}),
     })
     const version = found.find((h) => h.id === harness)?.version ?? null
-    const refusedHere = () => refusedNow(`${claudeFolder(env)}\0${start.folder}`)
+    const model = `start:${start.model ?? ''}`
+    const refusedHere = () => refusedNow(`${claudeFolder(env)}\0${start.folder}`, model)
     const root = harness === 'claude-code' && process.platform !== 'win32' && claudeRefusesRoot(env, process.getuid?.())
     /** The command for the mode asked, or why there is none, as a code. */
     const command = (mode?: string, isFolder?: (folder: string) => boolean): Starting | Carrying | StartFailure => {
@@ -4988,18 +4989,49 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         return { outcome: 'failed', failure: 'unknown' }
       }
     }
+    /** Says that this runs in less than was chosen, by a code and the modes' names, as is said of a reopened run: the workspace has the words (`wakeNoteText`). */
+    const noted = async (why: 'refused' | 'unreviewed', mode: string, instead: string) => {
+      say(`a workspace’s run (${short(key)}) goes in a lesser permission mode than the one chosen (${why})`)
+      await call('mutation', api.machines.runNoted, { for: { harness, id: session ?? key }, run: entry.run, why, mode, instead }).catch(() => {})
+    }
+    /** Runs it, having said where it is started in less than was chosen, and says so too where Claude Code begins it in another mode than it was given, without a word. */
+    const run = async (how: Starting | Carrying) => {
+      if (how.note?.why === 'refused') await noted('refused', how.note.mode, how.note.instead)
+      let looking = harness === 'claude-code' && session !== undefined
+      const looked = (async () => {
+        while (looking) {
+          await new Promise((r) => setTimeout(r, 500))
+          const given = claudeRunMode(session!, start.folder, runFrom, claudeFolder(env))
+          if (given === null) continue
+          if (how.mode && given !== how.mode) {
+            claudeRefused.set(refusedKey(`${claudeFolder(env)}\0${start.folder}`, how.mode, model), Date.now())
+            await noted('refused', how.note?.mode ?? how.mode, given)
+          }
+          return
+        }
+      })()
+      try {
+        return await go(how)
+      } finally {
+        looking = false
+        await looked
+      }
+    }
     let ended: string | null
     try {
-      ended = await go(how)
+      if ('unreviewed' in how && how.unreviewed) await noted('unreviewed', 'approve-for-me', how.mode ?? 'ask')
+      ended = await run(how)
       // Claude Code refused Bypass Permissions as root, and started nothing: started again at once in the mode below
       if (ended === CLAUDE_REFUSED_ROOT && !entry.stop.signal.aborted && !uncertain) {
         claudeRefused.set(refusedKey(`${claudeFolder(env)}\0${start.folder}`, 'bypassPermissions'), Date.now())
         const instead = command()
         if (typeof instead !== 'string' && instead.mode !== 'bypassPermissions') {
           how = instead
-          ended = await go(how)
+          ended = await run(how)
         }
       }
+      // (Approve for me where that was chosen, and It started it in Ask for approval by itself)
+      const refused = 'unreviewed' in how && how.unreviewed ? 'approve-for-me' : how.mode
       // Codex's requirements forbid the mode: started again in the one below, which allows less, and never in one that allows more
       while (ended === CODEX_MODE_REFUSED && !entry.stop.signal.aborted && !uncertain && how.mode) {
         const below = wakeModeBelow(harness, how.mode)
@@ -5007,7 +5039,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         const instead = command(below)
         if (typeof instead === 'string') break
         how = instead
-        ended = await go(how)
+        // By the mode it was refused first, whatever was tried since
+        if (refused && how.mode) await noted('refused', refused, how.mode)
+        ended = await run(how)
       }
     } finally {
       if (ofRuns && !unsettled.has(entry.key)) ofRuns[ofRuns.length - 1]![1] = Date.now()

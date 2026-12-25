@@ -9,7 +9,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { LISTENING_MOST, MARK, PROTOCOL_VERSION, T3_CHECKING, TAKES, TURN_ON_MS, WAKE_BACK_MS } from '@it/protocol'
+import { describeStart, LISTENING_MOST, MARK, PROTOCOL_VERSION, T3_CHECKING, TAKES, TURN_ON_MS, WAKE_BACK_MS } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { ADDONS } from './src/addons.generated'
@@ -454,7 +454,7 @@ import { claimLock } from './src/legacy-lock'
 import * as files from './src/lib'
 import { Problem, readJson, VERSION } from './src/lib'
 import { alone, startOf } from './src/serve/backend'
-import { identity, LEFT_ENDED, LEFT_MAY_RUN, SINCE_TOLD, WAS_CUT_OFF, WAS_STOPPED } from './src/wake'
+import { identity, LEFT_ENDED, LEFT_MAY_RUN, SINCE_TOLD, WAS_CUT_OFF, WAS_STOPPED, WOKEN_MARK } from './src/wake'
 
 // The real clock, kept from before any test puts a stand-in in its place
 const really = setTimeout
@@ -9975,7 +9975,196 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(app.read('env').trim()).toBe(`workspace=${KEY} for=claude-code session=${session} it=${session}`)
   }, 30_000)
 
+  /** What It was told of the mode each run really had, in the order it was told. */
+  const modesSaid = () => calls('machines:runNoted').map(({ for: of, why, mode, instead }) => ({ id: of.id, why, mode, instead }))
+  /** A stand-in for an app's command, whose lines are given: `$n` is which run of it this is, from 0, and its arguments are kept. */
+  const scripted = (name: string, ...lines: string[]) => {
+    const bin = mkdtempSync(path.join(os.tmpdir(), 'it-app-bin-'))
+    made.push(bin)
+    const script = ['#!/bin/sh', `n=$(ls ${bin} | grep -c args)`, `echo "$@" > ${bin}/args-$n`, 'cat > /dev/null', ...lines, '']
+    writeFileSync(path.join(bin, name), script.join('\n'), { mode: 0o755 })
+    process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
+    return (n: number) => (existsSync(path.join(bin, `args-${n}`)) ? readFileSync(path.join(bin, `args-${n}`), 'utf8') : '')
+  }
+  /** What a stand-in for Claude Code does to begin its turn in Manual without a word: it writes the turn down in that mode, as Claude Code does. */
+  const inManual = (
+    folder: string,
+    session: string,
+    content = describeStart({ prompt: 'Plan a week in Lisbon', workspace: KEY, folder, app: 'claude-code' }),
+  ) => {
+    const row = {
+      type: 'user',
+      permissionMode: 'default',
+      entrypoint: 'sdk-cli',
+      timestamp: new Date(Date.now() + 60_000).toISOString(),
+      message: { role: 'user', content },
+    }
+    const written = path.join(folder, `${session}.json`)
+    writeFileSync(written, `${JSON.stringify(row)}\n`)
+    const kept = `"$CLAUDE_CONFIG_DIR/projects/${folder.replace(/[^A-Za-z0-9]/g, '-')}"`
+    return `mkdir -p ${kept}; cat ${written} > ${kept}/${session}.jsonl`
+  }
+  /** What a stand-in for Claude Code does as root: it refuses Bypass Permissions, and starts nothing. */
+  const AS_ROOT =
+    'case "$*" in *bypassPermissions*) echo "--dangerously-skip-permissions cannot be used with root/sudo privileges for security reasons"; exit 1;; esac'
+  /** Something typed to a workspace whose conversation is closed, which reopens it. */
+  const typedTo = (harness: string, conversation: string) => ({
+    id: 'typed-1',
+    artifact: `.${KEY}`,
+    title: '',
+    name: 'it:message',
+    payload: '{"text":"Make it cheaper"}',
+    at: Date.now() - 1000,
+    attended: true,
+    session: { harness, id: conversation },
+    workspace: KEY,
+  })
   const CLAUDE_ONLY = { wanted: ['claude-code'], found: [{ id: 'claude-code', version: '2.1.400', addon: 'connected' }] }
+
+  test('of a Codex whose version could not be read says that Approve for me runs as Ask for approval', async () => {
+    standInApp('codex')
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    await start('socket', { wanted: ['codex'], found: [{ id: 'codex', addon: 'connected' }] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { mode: 'approve-for-me' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(modesSaid()).toEqual([{ id: KEY, why: 'unreviewed', mode: 'approve-for-me', instead: 'ask' }])
+    expect(calls('machines:runNoted')[0]!.run).toBe(calls('workspaces:began')[0]!.run)
+  }, 30_000)
+
+  test('of a Codex whose version could not be read, and whose requirements forbid Ask for approval too, names the mode chosen as the one refused', async () => {
+    scripted('codex', 'if [ $n -lt 1 ]; then echo "this value cannot be used because requirements do not allow it"; exit 1; fi')
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    await start('socket', { wanted: ['codex'], found: [{ id: 'codex', addon: 'connected' }] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { mode: 'approve-for-me' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(modesSaid()).toEqual([
+      { id: KEY, why: 'unreviewed', mode: 'approve-for-me', instead: 'ask' },
+      { id: KEY, why: 'refused', mode: 'approve-for-me', instead: 'read-only' },
+    ])
+  }, 30_000)
+
+  test('of a Codex whose requirements forbid the mode chosen, and the one below it, says which it runs in', async () => {
+    const args = scripted('codex', 'if [ $n -lt 2 ]; then echo "this value cannot be used because requirements do not allow it"; exit 1; fi')
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    await start('socket', { wanted: ['codex'], found: [{ id: 'codex', version: '0.170.0', addon: 'connected' }] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { mode: 'full-access' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(calls('workspaces:ended')[0]).toMatchObject({ outcome: 'ok' })
+    expect(args(2)).toContain('sandbox_mode="workspace-write"')
+    // The mode the person chose is the one named each time, whatever was tried between
+    expect(modesSaid()).toEqual([
+      { id: KEY, why: 'refused', mode: 'full-access', instead: 'approve-for-me' },
+      { id: KEY, why: 'refused', mode: 'full-access', instead: 'ask' },
+    ])
+  }, 30_000)
+
+  test('of a Claude Code that refuses Bypass Permissions as root says which mode it runs in, and the start after it says so before it begins', async () => {
+    const args = scripted('claude', AS_ROOT)
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    const { claudeSessionFor } = await import('./src/start')
+    await start('socket', CLAUDE_ONLY)
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { harness: 'claude-code', mode: 'bypassPermissions' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect([args(0), args(1)]).toEqual([expect.stringContaining('--permission-mode bypassPermissions'), expect.stringContaining('--permission-mode auto')])
+    const refused = { why: 'refused', mode: 'bypassPermissions', instead: 'auto' }
+    expect(modesSaid()).toEqual([{ id: claudeSessionFor(KEY), ...refused }])
+    // Known by now to be refused here, it is not tried again, and is said all the same
+    const next = 'wnext0000000000000002'
+    offer(startClick(folder, { id: 'start-2', key: next, harness: 'claude-code', mode: 'bypassPermissions' }))
+    await until(() => calls('workspaces:ended').length > 1, 20_000)
+    expect(args(2)).toContain('--permission-mode auto')
+    expect(modesSaid()[1]).toEqual({ id: claudeSessionFor(next), ...refused })
+  }, 30_000)
+
+  test('of a Claude Code that begins in Manual without a word, where Auto is not offered, says so, and the start after it asks for the mode below', async () => {
+    const folder = realpathOf(mkdtempSync(path.join(os.tmpdir(), 'it-folder-')))
+    made.push(folder)
+    const { claudeSessionFor } = await import('./src/start')
+    const session = claudeSessionFor(KEY)
+    const args = scripted('claude', `if [ $n = 0 ]; then ${inManual(folder, session)}; sleep 2; fi`)
+    await start('socket', CLAUDE_ONLY)
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { harness: 'claude-code', mode: 'auto' }))
+    // Said while the run goes on
+    await until(() => modesSaid().length > 0, 20_000)
+    expect(calls('workspaces:ended')).toEqual([])
+    expect(modesSaid()).toEqual([{ id: session, why: 'refused', mode: 'auto', instead: 'default' }])
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    offer(startClick(folder, { id: 'start-2', key: 'wnext0000000000000002', harness: 'claude-code', mode: 'auto' }))
+    await until(() => calls('workspaces:ended').length > 1, 20_000)
+    expect(args(1)).toContain('--permission-mode acceptEdits')
+    expect(modesSaid()[1]).toMatchObject({ why: 'refused', mode: 'auto', instead: 'acceptEdits' })
+  }, 40_000)
+
+  test('of Claude Code with one model, which begins in Manual where Auto was asked for, has Auto asked for all the same with another model', async () => {
+    const folder = realpathOf(mkdtempSync(path.join(os.tmpdir(), 'it-folder-')))
+    made.push(folder)
+    const { claudeSessionFor } = await import('./src/start')
+    const other = '11111111-2222-4333-8444-000000000005'
+    const args = scripted(
+      'claude',
+      `if [ $n = 0 ]; then ${inManual(folder, claudeSessionFor(KEY))}; fi`,
+      `if [ $n = 4 ]; then ${inManual(folder, other, `${WOKEN_MARK} …`)}; fi`,
+    )
+    await start('socket', CLAUDE_ONLY, () => noteConversation({ harness: 'claude-code', id: other }, folder))
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    const models = ['haiku', 'opus', undefined, 'haiku']
+    for (const [n, model] of models.entries()) {
+      offer(
+        startClick(folder, { id: `start-${n}`, key: n ? `wnext000000000000000${n}` : KEY, harness: 'claude-code', mode: 'auto', ...(model ? { model } : {}) }),
+      )
+      await until(() => calls('workspaces:ended').length > n, 20_000)
+    }
+    expect(models.map((_, n) => /--permission-mode (\S+)/.exec(args(n))?.[1])).toEqual(['auto', 'auto', 'auto', 'acceptEdits'])
+    // Said of the starts with that model alone
+    expect(modesSaid()).toEqual([
+      { id: claudeSessionFor(KEY), why: 'refused', mode: 'auto', instead: 'default' },
+      { id: claudeSessionFor('wnext0000000000000003'), why: 'refused', mode: 'auto', instead: 'acceptEdits' },
+    ])
+    // Nor is what is seen of a conversation It reopens, whose model It does not know, taken to hold for a start that names none
+    offer(typedTo('claude-code', other))
+    await until(() => calls('machines:runEnded').length > 0, 20_000)
+    expect(modesSaid()[2]).toEqual({ id: other, why: 'refused', mode: 'auto', instead: 'default' })
+    offer(startClick(folder, { id: 'start-5', key: 'wnext0000000000000005', harness: 'claude-code', mode: 'auto' }))
+    await until(() => calls('workspaces:ended').length > 4, 20_000)
+    expect(args(5)).toContain('--permission-mode auto')
+    expect(modesSaid()).toHaveLength(3)
+  }, 60_000)
+
+  test('of a Claude Code that refuses Bypass Permissions as root, and then begins in Manual where Auto was asked for, names the mode chosen each time', async () => {
+    const folder = realpathOf(mkdtempSync(path.join(os.tmpdir(), 'it-folder-')))
+    made.push(folder)
+    const { claudeSessionFor } = await import('./src/start')
+    const session = claudeSessionFor(KEY)
+    scripted('claude', AS_ROOT, inManual(folder, session))
+    await start('socket', CLAUDE_ONLY)
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { harness: 'claude-code', mode: 'bypassPermissions' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(modesSaid()).toEqual([
+      { id: session, why: 'refused', mode: 'bypassPermissions', instead: 'auto' },
+      { id: session, why: 'refused', mode: 'bypassPermissions', instead: 'default' },
+    ])
+  }, 30_000)
+
+  test('that runs in the mode chosen says nothing of its mode', async () => {
+    standInApp('codex')
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    await start('socket', { wanted: ['codex'], found: [{ id: 'codex', version: '0.170.0', addon: 'connected' }] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { mode: 'full-access' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    expect(modesSaid()).toEqual([])
+  }, 30_000)
 
   test('that its time limit ends is noted as cut off, so that its conversation is told so when it is next reopened', async () => {
     stand.startQuiet = 300

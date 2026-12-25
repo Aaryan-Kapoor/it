@@ -20,7 +20,19 @@ import fs, {
 import { syncBuiltinESMExports } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
-import { describeClick, modesKnown, WAKE_MODE_LEGACY, WAKE_MODES, wakeModeBelow, wakeModeOf, wakeNoteFits, wakeNoteText } from '@it/protocol'
+import {
+  describeClick,
+  describeStart,
+  modesKnown,
+  WAKE_MODE_LEGACY,
+  WAKE_MODES,
+  wakeModeBelow,
+  wakeModeOf,
+  wakeNoteFits,
+  wakeNoteMode,
+  wakeNoteOf,
+  wakeNoteText,
+} from '@it/protocol'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import shims from './fixtures/windows-shims.json'
 import { claimLock } from './src/legacy-lock'
@@ -1409,6 +1421,18 @@ describe('the mode a Claude Code conversation is reopened in', () => {
       const note = how(over).note as { why: string; mode: string; instead: string }
       expect(wakeNoteFits('claude-code', note.why, note.mode, note.instead)).toBe(true)
     }
+    // Of a run that started a workspace, it is said that It started it, and in the names the modes were chosen by
+    expect(wakeNoteText('claude-code', wakeNoteOf('refused', 'auto', 'acceptEdits', true), (mode) => `“${mode}”`)).toBe(
+      'Claude Code would not run in “auto” here, so It started it in “acceptEdits”, which allows less.',
+    )
+    expect(wakeNoteText('codex', wakeNoteOf('unreviewed', 'approve-for-me', 'ask', true))).toMatch(
+      /^Codex was started in Ask for approval, not Approve for me, /,
+    )
+    expect([
+      wakeNoteMode('claude-code', 'refused:auto:acceptEdits:start'),
+      wakeNoteMode('claude-code', 'refused:acceptEdits:auto'),
+      wakeNoteMode('pi', null),
+    ]).toEqual(['acceptEdits', null, null])
     expect(wakeNoteText('claude-code', 'refused:auto:acceptEdits')).toBe(
       'Claude Code would not run in Auto here, so It reopened it in Accept edits, which allows less.',
     )
@@ -1617,6 +1641,10 @@ describe('the mode a Claude Code conversation is reopened in', () => {
     // This one, which Claude Code began in the mode that asks: auto mode was not offered
     writeFileSync(file, readFileSync(file, 'utf8') + row(800, { permissionMode: 'default' }))
     expect(claudeRunMode(UUID, '/home/someone/run', since, config)).toBe('default')
+    // And one that It started for a workspace, whose first turn has other words of It's
+    const asked = describeStart({ prompt: 'Plan a week', workspace: 'w', folder: '/home/someone/run', app: 'claude-code' })
+    writeFileSync(file, row(800, { permissionMode: 'acceptEdits', message: { role: 'user', content: asked } }))
+    expect(claudeRunMode(UUID, '/home/someone/run', since, config)).toBe('acceptEdits')
   })
 
   test.skipIf(process.platform === 'win32')(
