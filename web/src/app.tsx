@@ -712,9 +712,11 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   )
   // What the grid has a card for, which the bar counts and the finder lists: with workspaces, each of them and every page that is no workspace's face
   const listed = useMemo(() => gridPages && (owner ? findable : screenFindable)(gridPages as PageCardRow[], workspaceList), [gridPages, owner, workspaceList])
-  /** The address of a page or a workspace that is not there, for as long as it is open. That is said under the site's bar, as of an address that is none of the site's: there is no page to have one over it. */
-  const [noneAt, setNoneAt] = useState<string | null>(null)
-  if (noneAt !== null && noneAt !== path) setNoneAt(null)
+  /** The address of a page or a workspace that is not there, for as long as it is open. That is said under the site's bar, as of an address that is none of the site's: there is no page to have one over it. One that comes to be there is shown, as where an agent makes the page it gave the link of: `listed` says that It named one there all the while, which is asked for no second time. */
+  const [noneAt, setNoneAt] = useState<{ path: string; listed: boolean } | null>(null)
+  const slugAt = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
+  const listedAt = slugAt !== undefined ? pages?.some((p) => p.slug === slugAt) === true : workspaceList?.some((w) => path === `/w/${w.key}`) === true
+  if (noneAt !== null && (noneAt.path !== path || (listedAt && !noneAt.listed))) setNoneAt(null)
   const [leaving, setLeaving] = useState(false)
   const [stillIn, setStillIn] = useState(false)
   // What is typed into the search, the finder and the tour's dialog, which the bar opens and the shell shows
@@ -1240,7 +1242,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     )
 
   /** Whether nothing was found at the address that is open. */
-  const none = noneAt === path
+  const none = noneAt?.path === path
   // Nothing that leads anywhere is drawn before this display is known, since it may be locked to
   // a page: the grid would otherwise come up on a locked screen for a moment.
   // Nor is it drawn at an address a locked display is about to be taken from to its page
@@ -1334,7 +1336,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
             <p className="paper-note">
               Only what fits on one sheet is printed from here. To print all of a longer page, ask its agent for a button that prints the page.
             </p>
-            <Guard key={path} shown={slug} onNone={() => setNoneAt(path)}>
+            <Guard key={path} shown={slug} onNone={() => setNoneAt({ path, listed: listedAt })}>
               {workspace && isWorkspaceId(workspace) ? (
                 <WorkspaceView workspaceKey={workspace} />
               ) : slug && holding ? (

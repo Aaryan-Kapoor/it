@@ -1529,6 +1529,55 @@ describe('the owner, where It has workspaces', () => {
     expect([...host.querySelectorAll('main')].filter(seen).map((m) => m.className)).toEqual(['page-view'])
   })
 
+  test('a page and a workspace that come to be at an address where there was none are shown there', async () => {
+    cookie = CODES.ownercode00000000001!
+    const { ConvexError } = await import('convex/values')
+    let there = false
+    let looked = 0
+    const missing = (what: string) => () => {
+      looked++
+      if (there) return undefined
+      throw new ConvexError({ code: 'not_found', message: `No such ${what}.` })
+    }
+    watched['artifacts:get'] = missing('page')
+    watched['workspaces:get'] = missing('workspace')
+    const { createElement } = await import('react')
+    const again = async () => {
+      const { App } = await import('./app')
+      await act(async () => {
+        root.render(createElement(App))
+        await tick()
+      })
+    }
+    const none = () => [...host.querySelectorAll('main')].filter(seen).some((m) => m.querySelector('h1')?.textContent === 'No such page')
+    const pages = watched['artifacts:list'] as { slug: string }[]
+    const late = { ...pages[0]!, id: 'page-late', slug: 'late', title: 'Late', workspace: null, face: false }
+    await start('/p/late')
+    await settle()
+    expect(none()).toBe(true)
+    // In the list and still not to be had, it is asked for once more, and not for ever
+    looked = 0
+    watched['artifacts:list'] = [...pages, late]
+    await again()
+    expect([none(), looked > 0, looked < 10]).toEqual([true, true, true])
+    await go('/')
+    watched['artifacts:list'] = pages
+    await go('/p/late')
+    expect(none()).toBe(true)
+    there = true
+    watched['artifacts:list'] = [...pages, late]
+    await again()
+    expect(none()).toBe(false)
+    there = false
+    const key = 'wlateaaaaaaaaaaaaaaa'
+    await go(`/w/${key}`)
+    expect(none()).toBe(true)
+    there = true
+    watched['workspaces:list'] = [workspace(key, 'Late')]
+    await again()
+    expect(none()).toBe(false)
+  })
+
   test('Pages is as it was left after Machines, Displays and Settings, as it is after a page: the filter, the order, the search and where it was scrolled to', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/')
