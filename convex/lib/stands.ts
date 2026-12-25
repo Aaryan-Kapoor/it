@@ -16,7 +16,9 @@ export async function factsOf(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc
   const at = noted(ws)
   const live = machine && !machine.revoked ? machine : null
   const run = live ? (live.runs ?? []).find((r) => r.harness === at.harness && r.sessionId === at.sessionId) : undefined
-  const turn = ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }, true) : null
+  const last = ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }, true) : null
+  // Its agent spoke after its turn was cut off: the person carried it on in the app's own window, whose turns the app may tell nothing of
+  const turn = last?.cut && Math.max(now?.said?.at ?? 0, now?.doing?.at ?? 0) > (last.endedAt ?? 0) ? null : last
   // What its machine last said of not being able to reopen it: the page's bar says the same (`artifacts.list`)
   const woke = live ? (live.fails ?? []).find((f) => f.harness === at.harness && f.sessionId === at.sessionId) : undefined
   return {

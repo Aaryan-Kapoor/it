@@ -596,7 +596,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
               // A new version is not a new showing: the document on the screen becomes it where it
               // stands, or one made ready behind it takes its place (Mounts), under the same seat
               <Mounts
-                key={`${page.id}:${display?.epoch ?? 0}`}
+                key={page.id}
+                epoch={display?.epoch}
                 artifactId={page.id as Id<'artifacts'>}
                 version={page.version}
                 title={page.title}

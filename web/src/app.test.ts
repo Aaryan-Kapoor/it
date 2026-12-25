@@ -23,12 +23,17 @@ const ask = async (fn: unknown, args: unknown) => {
   asked.push({ what: name, args })
   return answers[name]?.(args) ?? null
 }
+/** Whoever is to hear how the connection to the backend stands. */
+const linkHearers = new Set<(state: { isWebSocketConnected: boolean }) => void>()
 const client = {
   mutation: vi.fn(ask),
   query: vi.fn(ask),
   action: vi.fn(ask),
   connectionState: () => ({ isWebSocketConnected: true }),
-  subscribeToConnectionState: () => () => {},
+  subscribeToConnectionState: (fn: (state: { isWebSocketConnected: boolean }) => void) => {
+    linkHearers.add(fn)
+    return () => void linkHearers.delete(fn)
+  },
   /** What is watched beside what is drawn, by function, for as long as it is. */
   watchQuery: (fn: unknown) => ({
     onUpdate: () => {
@@ -1224,6 +1229,28 @@ describe('telling the backend that this display is open', () => {
     await settle()
     expect(beats()).toBe(2)
     expect(backendTakes('actions.madeAt')).toBe(false)
+  })
+
+  test('it is told again as the connection returns, so that what an earlier It put back meanwhile does not take is not sent to it', async () => {
+    cookie = CODES.ownercode00000000001!
+    answers['displays:heartbeat'] = () => ({ now: Date.now(), takes: ['workspaces.rename.over'] })
+    await start()
+    await settle()
+    const { backendTakes } = await import('./lib')
+    expect([beats(), backendTakes('workspaces.rename.over')]).toEqual([1, true])
+    answers['displays:heartbeat'] = () => ({ now: Date.now(), takes: [] })
+    const link = (isWebSocketConnected: boolean) =>
+      act(async () => {
+        for (const fn of [...linkHearers]) fn({ isWebSocketConnected })
+      })
+    await link(false)
+    expect(beats()).toBe(1)
+    await link(true)
+    await settle()
+    expect([beats(), backendTakes('workspaces.rename.over')]).toEqual([2, false])
+    // And not for a word of the connection that says nothing new
+    await link(true)
+    expect(beats()).toBe(2)
   })
 
   test('while one telling is not yet answered no other is made, however often the tab is hidden and shown again', async () => {

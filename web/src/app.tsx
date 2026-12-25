@@ -788,8 +788,16 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     document.addEventListener('visibilitychange', beat)
     // A tab that cannot say when it said something, as after the machine slept, asks at once
     const unask = setClockAsker(beat)
+    // It may have been stopped to put another version of it back: what that one takes is asked as
+    // the connection returns, and not up to a minute later, when it would refuse what this tab sends
+    let connected = convex.connectionState().isWebSocketConnected
+    const deaf = convex.subscribeToConnectionState((s) => {
+      if (s.isWebSocketConnected && !connected) beat()
+      connected = s.isWebSocketConnected
+    })
     return () => {
       live = false
+      deaf()
       clearInterval(t)
       document.removeEventListener('visibilitychange', beat)
       unask()

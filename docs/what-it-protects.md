@@ -320,7 +320,9 @@ Where the new version differs from the one on the screen in its styles alone, th
 
 Whether a document stays is decided by It, and not by the page. The backend lets it stay only for the version published right after the one on the screen, by the same conversation, the same agent app and the same machine, and only where the files that differ are stylesheets and at most one document. It then asks the part of It that serves the files, which compares the two versions of that document itself, and moves the showing on only where they are the same but for the words of their `<style>` elements. The page is told only afterwards, and is handed those words, the names of the files that differ and the number of the new version, and nothing more. A changed script, a changed word, a publish that takes a page over, a page of the tour's put in place of an agent's or the other way round, an earlier version put back, a version more than one on from the one on the screen, and a page published again exactly as it is are all loaded afresh.
 
-Whether one document hands the next what you typed is decided by the backend too. The site asks it before it asks the old document for anything, and hands nothing on unless both showings are yours, on this display, of the same page, and the new version comes from whoever published the old one. Where the backend cannot be asked, nothing is handed on.
+Whether one document hands the next what you typed is decided by the backend too. The site asks it before it asks the old document for anything, and hands nothing on unless both showings are yours, on this display, of the same page, and the new version comes from whoever published the old one. Where the backend cannot be asked, nothing is handed on. What you typed and the new document was not given, or has no field for, is then offered to you to copy.
+
+A page is loaded afresh in the same way where its showing is over with nobody having asked for it: after It was updated or started again, or where a tab slept for longer than a showing lasts. It stays as it is until the new document is ready, which is handed what you typed under the same rules.
 
 What this does not protect:
 

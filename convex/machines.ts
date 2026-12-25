@@ -34,6 +34,7 @@ import { log } from './lib/log'
 import { byPerson, followPage, workspaceOf } from './lib/workspace'
 import { addonRuntime, session } from './schema'
 import { lineOf, pairedOf, revokeMachine } from './sessions'
+import { runsAgain } from './turns'
 
 const view = (m: Doc<'machines'>) => ({
   id: m._id,
@@ -406,6 +407,7 @@ export const runBegan = mutation({
           { harness: s.harness.slice(0, 40), sessionId: s.id.slice(0, 200), since: Date.now(), ...(run ? { run: run.slice(0, 64) } : {}) },
         ].slice(-RUNS_MOST),
       })
+      await runsAgain(ctx, machine._id, s)
       return { stopped: false, ...(mode !== null ? { mode } : {}) }
     }
     // The mode it runs in is asked here too, where the person's choice is kept, so that one changed

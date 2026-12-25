@@ -1078,9 +1078,8 @@ export function PageView({
         // stands, or one made ready behind it takes its place (Mounts)
         <Mounts
           opening={opening}
-          // A lock to another page ends what this display showed, as a sign-out does, and raises its
-          // sign-out number: the page it is locked to is then shown afresh
-          key={`${page.id}:${display?.epoch ?? 0}`}
+          key={page.id}
+          epoch={display?.epoch}
           artifactId={page.id as Id<'artifacts'>}
           version={page.version}
           title={page.title}

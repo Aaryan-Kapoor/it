@@ -5383,6 +5383,7 @@ describe('displays and machines', () => {
         'artifacts.notLoaded',
         'artifacts.take.unowned',
         'turns.say',
+        'turns.say.cut',
         'machines.notLoaded',
         'workspaces.start',
         'workspaces.pin',
