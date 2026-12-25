@@ -40,7 +40,7 @@ defaults:
 env:
   # The same two as the main workflow says once each (it.yml)
   NODE_VERSION: 24
-  BUN_VERSION: 1.3.11
+  BUN_VERSION: 1.4.5
 
 jobs:
   # The programs, built once on Linux as the main workflow builds them. What that workflow
@@ -107,7 +107,9 @@ jobs:
       - run: npm ci
       - name: Install the browser
         # Fetching a browser fails on a runner now and then, before anything of It has run: it is tried three times
-        run: for n in 1 2 3; do npx playwright install --with-deps chromium && exit 0; sleep 20; done; exit 1
+        # On Windows --with-deps would first add Media Foundation to the system, which takes three
+        # minutes and which the browsers do without
+        run: for n in 1 2 3; do npx playwright install $([ "$RUNNER_OS" = Windows ] || echo --with-deps) chromium && exit 0; sleep 20; done; exit 1
       - uses: actions/download-artifact@3e5f45b2cfb9172054b4087a40e8e0b5a5461e7c # v8
         with:
           name: it-programs
@@ -144,15 +146,29 @@ jobs:
         id: stop
         if: always() && steps.stack.outcome != 'skipped'
         working-directory: ${{ runner.temp }}
+        env:
+          # `cancelled` where a newer push ended the job, or its own time limit did
+          JOB: ${{ job.status }}
         run: |
+          # Windows ends the stack together with a job that is cut off, and nothing writes down how
+          # it ended. That says nothing of whether It stops when it is asked to
+          if [ "$RUNNER_OS" = Windows ] && [ "$JOB" = cancelled ] && [ ! -s it-stack.ended ]; then
+            echo "::error::The job was cut off, by a newer push or by its time limit, and Windows ended the stack with it. So It was not asked to stop, and nothing it wrote is read or kept"
+            exit 1
+          fi
           # Asked as each system can be asked: by a signal, and on Windows, where a signal ends a
           # program at once, by the file the stack looks for
           if [ "$RUNNER_OS" = Windows ]; then : > "$IT_STACK_LOGS/stop"; else [ -f it-stack.pid ] && kill "$(cat it-stack.pid)" 2>/dev/null || true; fi
           for _ in $(seq 1 120); do [ -s it-stack.ended ] && break; sleep 1; done
-          [ -s it-stack.ended ] && echo "the stack ended with $(cat it-stack.ended)" || echo "::warning::The stack had not ended two minutes after it was asked to stop"
+          # As in the main workflow: nothing is copied while it can still be written to, and a stack
+          # that ended with anything but 0 fails the step once the copy is made
+          [ -s it-stack.ended ] || { echo "::error::The stack had not ended two minutes after it was asked to stop, so nothing it wrote is read or kept"; exit 1; }
           rm -rf it-kept && mkdir it-kept
           [ -d it-logs ] && cp -R it-logs/. it-kept/
           echo "set-aside=yes" >> "$GITHUB_OUTPUT"
+          ended="$(cat it-stack.ended)"
+          echo "the stack ended with $ended"
+          [ "$ended" = 0 ] || { echo "::error::The stack ended with $ended: It did not stop when it was asked to, or the stack had stopped by itself"; exit 1; }
       # Nothing of what was written is shown or kept unless it is first found to hold no
       # credential, as in the main workflow: what a run prints here can be read by whoever
       # can read the repository
@@ -171,7 +187,8 @@ jobs:
         with:
           name: it-flow-logs-${{ matrix.os }}
           path: ${{ runner.temp }}/it-kept/
-          retention-days: 3
+          # Long enough that a fault that comes once in a while can be compared with the time before
+          retention-days: 30
           if-no-files-found: warn
 
   # It as the system keeps it running: a systemd unit of the person's own on Linux, a launchd

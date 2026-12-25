@@ -2,25 +2,32 @@
 // thing the site works out for itself: whether a browser has been paired again since it
 // registered as a display. Letting go of everything the site keeps in a browser, in the tab
 // that does it and in a tab that is told. And how long ago something was, said by itself.
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { Activity, type ActivityProps, act, createElement } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import {
-  ageSaid,
+  ago,
   backendTakes,
+  connectionIs,
   displayKey,
   forgetAll,
   forgetDisplayKey,
   hasSignOutToken,
+  heardBy,
   keepFor,
   keepSignOutToken,
   keptFor,
+  learnClock,
   learnTakes,
   letGoElsewhere,
   letGoOf,
   noteRegistered,
   pairedSinceRegistering,
   pairingAddress,
+  setClockAsker,
   signOutLater,
   signOutTokenSpent,
+  stillAwake,
   timesLetGo,
   watchTakes,
   whenLetGo,
@@ -276,27 +283,29 @@ describe('what the backend takes', () => {
   })
 })
 
-describe('how long ago something was, said by itself', () => {
+describe('how long ago something was', () => {
   const NOW = new Date(2026, 11, 5, 18, 42).getTime()
   const MIN = 60_000
   const HOUR = 60 * MIN
   const DAY = 24 * HOUR
 
-  test('is as few words as say it, and none of them “ago”', () => {
-    const age = (ms: number) => ageSaid(NOW - ms, NOW)
-    expect(age(30_000)).toBe('now')
-    expect(age(6 * MIN)).toBe('6 min')
-    expect(age(3 * HOUR)).toBe('3 h')
-    expect(age(DAY)).toBe('yesterday')
-    expect(age(2 * DAY)).toBe('2 days')
-    expect(age(8 * DAY)).toBe('last week')
-    expect(age(21 * DAY)).toBe('3 weeks')
-    expect(age(90 * DAY)).not.toMatch(/ago|week|day/)
+  const age = (ms: number) => ago(NOW - ms, NOW)
+
+  test('is minutes, then hours, then days, and after a month the day it was', () => {
+    expect(age(30_000)).toBe('just now')
+    expect(age(6 * MIN)).toBe('6 min ago')
+    expect(age(3 * HOUR)).toBe('3 h ago')
+    expect(age(DAY)).toBe('1 d ago')
+    expect(age(21 * DAY)).toBe('21 d ago')
+    const day = (at: number, year?: 'numeric') => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year })
+    expect(age(90 * DAY)).toBe(day(NOW - 90 * DAY))
+    // The year is said only where it is another than this one
+    expect(age(400 * DAY)).toBe(day(NOW - 400 * DAY, 'numeric'))
   })
 
-  test('a few hours past midnight are still hours, and not yesterday', () => {
-    const justPast = new Date(2026, 11, 6, 1, 30).getTime()
-    expect(ageSaid(justPast - 3 * HOUR, justPast)).toBe('3 h')
+  test('is never 60 minutes, nor 24 hours: what rounds up to them is the next unit’s', () => {
+    expect([age(59.4 * MIN), age(59.6 * MIN)]).toEqual(['59 min ago', '1 h ago'])
+    expect([age(23.4 * HOUR), age(23.6 * HOUR)]).toEqual(['23 h ago', '1 d ago'])
   })
 })
 
@@ -319,4 +328,207 @@ test('the backend’s time is not learned from a heartbeat that was asked as the
   } finally {
     vi.restoreAllMocks()
   }
+})
+
+describe('the time a machine is judged by', () => {
+  const LOST = 1_800_000_000_000
+  test('stands still from when the connection to It was lost until the machines have had the time to find It again', () => {
+    connectionIs(true, LOST - 1000)
+    expect(heardBy(LOST - 500)).toBe(LOST - 500)
+    connectionIs(false, LOST)
+    // Said again by each try that fails, it is as of the first
+    connectionIs(false, LOST + 60_000)
+    expect(heardBy(LOST + 3_600_000)).toBe(LOST)
+    connectionIs(true, LOST + 3_600_000)
+    expect(heardBy(LOST + 3_600_000 + 20_000)).toBe(LOST)
+    // Lost once more within that time, no machine was heard from meanwhile
+    connectionIs(false, LOST + 3_600_000 + 30_000)
+    expect(heardBy(LOST + 3_700_000)).toBe(LOST)
+    connectionIs(true, LOST + 3_800_000)
+    expect(heardBy(LOST + 3_800_000 + 35_000)).toBe(LOST + 3_800_000 + 35_000)
+    // And lost later, it is as of then
+    connectionIs(false, LOST + 5_000_000)
+    expect(heardBy(LOST + 6_000_000)).toBe(LOST + 5_000_000)
+    connectionIs(true, LOST + 6_000_000)
+  })
+
+  test('is as of before the tab slept, where It cannot be reached from where it wakes, and while that is not known yet', () => {
+    vi.useFakeTimers({ now: LOST + 10_000_000 })
+    const asks = vi.fn()
+    const unask = setClockAsker(asks)
+    try {
+      const asleep = (ms: number) => vi.setSystemTime(Date.now() + ms)
+      // Whatever came before is over
+      stillAwake()
+      learnClock(Date.now())
+      asleep(40_000)
+      stillAwake()
+      asks.mockClear()
+      const before = Date.now()
+      expect(heardBy(before)).toBe(before)
+      // The lid is closed for three hours. Nothing has said yet that the connection is gone
+      asleep(3 * 3_600_000)
+      stillAwake()
+      expect([heardBy(Date.now()), asks.mock.calls.length]).toEqual([before, 1])
+      connectionIs(true)
+      vi.setSystemTime(Date.now() + 60_000)
+      connectionIs(false)
+      expect(heardBy(Date.now() + 3_600_000)).toBe(before)
+      // Back, and the machines have had the time to be heard from
+      connectionIs(true)
+      asleep(40_000)
+      stillAwake()
+      const again = Date.now()
+      expect(heardBy(again)).toBe(again)
+      // Asleep once more, and It answers over the connection there was
+      asleep(3_600_000)
+      stillAwake()
+      expect(heardBy(Date.now())).toBe(again)
+      learnClock(Date.now())
+      asleep(40_000)
+      expect(heardBy(Date.now())).toBe(Date.now())
+    } finally {
+      unask()
+      vi.useRealTimers()
+      learnClock(Date.now())
+    }
+  })
+
+  describe('and after the computer slept', () => {
+    const MIN = 60_000
+    const NIGHT = 480 * MIN
+    let lib: typeof import('./lib')
+    let stop: () => void
+    beforeEach(async () => {
+      vi.resetModules()
+      vi.useFakeTimers({ now: LOST })
+      lib = await import('./lib')
+      lib.connectionIs(true)
+      stop = lib.watchSleep()
+    })
+    afterEach(() => {
+      stop()
+      vi.useRealTimers()
+    })
+    /** The computer sleeps: the time goes on, and no timer runs. */
+    const sleep = (ms: number) => vi.setSystemTime(Date.now() + ms)
+    const heard = () => lib.heardBy(lib.serverNow())
+    const answered = () => {
+      const at = lib.readClocks()
+      lib.learnClock(Date.now(), { sent: at, back: at })
+    }
+
+    test('it is as of when it fell asleep until It has answered and the machines have had the time to speak', () => {
+      const asked = vi.fn()
+      lib.setClockAsker(asked)
+      vi.advanceTimersByTime(5 * MIN)
+      expect(heard()).toBe(LOST + 5 * MIN)
+      expect(asked).not.toHaveBeenCalled()
+      sleep(NIGHT)
+      vi.advanceTimersByTime(1000)
+      const slept = LOST + 5 * MIN
+      expect(heard()).toBe(slept)
+      // Asked at once, so that no more time goes by than it takes to be answered
+      expect(asked).toHaveBeenCalledTimes(1)
+      // What the browser says of a connection that may have died in the night is no answer
+      lib.connectionIs(true)
+      vi.advanceTimersByTime(40_000)
+      expect(heard()).toBe(slept)
+      answered()
+      vi.advanceTimersByTime(30_000)
+      expect(heard()).toBe(slept)
+      vi.advanceTimersByTime(6000)
+      expect(heard()).toBe(Date.now())
+    })
+
+    test('it is still that where the connection is found to have died in the night, for as long as It is away', () => {
+      sleep(NIGHT)
+      // Found before the tab looked at the time by itself, and found a minute later
+      lib.connectionIs(false)
+      expect(heard()).toBe(LOST)
+      vi.advanceTimersByTime(3 * MIN)
+      expect(heard()).toBe(LOST)
+      lib.connectionIs(true)
+      vi.advanceTimersByTime(36_000)
+      expect(heard()).toBe(Date.now())
+      const second = Date.now()
+      sleep(NIGHT)
+      vi.advanceTimersByTime(MIN)
+      lib.connectionIs(false)
+      vi.advanceTimersByTime(60 * MIN)
+      expect(heard()).toBe(second)
+      // Asleep once more while It is away, nothing was heard in between
+      sleep(NIGHT)
+      vi.advanceTimersByTime(5 * MIN)
+      expect(heard()).toBe(second)
+    })
+
+    test('a tab out of sight, which looks at the time once a minute, has not slept', () => {
+      stop()
+      for (let n = 0; n < 5; n++) {
+        sleep(MIN + 1000)
+        lib.stillAwake()
+        expect(heard()).toBe(Date.now())
+      }
+    })
+  })
+})
+
+describe('the time that is drawn', () => {
+  let root: Root
+  let drawn: string[]
+  let now: typeof import('./lib')
+  beforeEach(async () => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    vi.resetModules()
+    vi.useFakeTimers({ now: 1_800_000_000_000 })
+    now = await import('./lib')
+    drawn = []
+    root = createRoot(document.createElement('div'))
+  })
+  afterEach(async () => {
+    await act(async () => root.unmount())
+    vi.useRealTimers()
+  })
+  const at = 1_800_000_000_000
+  function Ago() {
+    drawn.push(now.ago(at, now.useNow()))
+    return null
+  }
+
+  test('is looked at again as the computer wakes, and as the tab is shown', async () => {
+    const stop = now.watchSleep()
+    await act(async () => root.render(createElement(Ago)))
+    // Drawn once, and not again for the moment between the first look and the next
+    expect(drawn).toEqual(['just now'])
+    vi.setSystemTime(at + 8 * 3_600_000)
+    await act(async () => vi.advanceTimersByTime(1000))
+    expect(drawn.at(-1)).toBe('8 h ago')
+    stop()
+    vi.setSystemTime(at + 9 * 3_600_000)
+    await act(async () => void document.dispatchEvent(new Event('visibilitychange')))
+    expect(drawn.at(-1)).toBe('9 h ago')
+  })
+
+  test('is looked at again as the view it is in is shown again', async () => {
+    const view = (mode: 'visible' | 'hidden') => createElement(Activity, { mode } as ActivityProps, createElement(Ago))
+    await act(async () => root.render(view('visible')))
+    await act(async () => root.render(view('hidden')))
+    vi.setSystemTime(at + 3_600_000)
+    await act(async () => root.render(view('visible')))
+    expect(drawn.at(-1)).toBe('1 h ago')
+  })
+})
+
+test('a browser with no room to keep which display it is goes by one key all the same, and keeps it once it has room', () => {
+  forgetDisplayKey()
+  const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+    throw new DOMException('full', 'QuotaExceededError')
+  })
+  const key = displayKey()
+  expect([key.length, displayKey()]).toEqual([32, key])
+  full.mockRestore()
+  expect([displayKey(), localStorage.getItem('it.display')]).toEqual([key, key])
+  forgetDisplayKey()
+  expect(displayKey()).not.toBe(key)
 })

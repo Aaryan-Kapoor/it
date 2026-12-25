@@ -106,6 +106,9 @@ const until = async (what: () => boolean | Promise<boolean>, ms = 20_000) => {
   return false
 }
 
+/** How long a service that a test started is given to stop after it: Bun gives a hook five seconds, and a slow machine needs more. */
+const STOPPING = 30_000
+
 /** A line that says only how long a step of a start took, past `SLOW_MS` (lib.ts): `timing: <step> <n>ms`. */
 const TIMING = /^timing: [a-z][a-z_]* \d+ms$/
 /**
@@ -450,14 +453,34 @@ describe('what the service tells the backend of how it stands', () => {
     const report = teller(backend.tell, false, () => now)
     await report(stands)
     expect([backend.failed, backend.told]).toEqual([[stands], [{ on: false, wanted: false, addresses: [] }]])
-    // For a while it is told only what it takes, and nothing while that has not changed
+    // It is told everything at the next two looks as well, a second apart, in case it was only busy
+    for (let look = 0; look < 2; look++) {
+      now += 1000
+      await report(stands)
+    }
+    expect(backend.failed).toEqual([stands, stands, stands])
+    // Then for a while it is told only what it takes, and nothing while that has not changed
+    const { length } = backend.told
     now += 60_000
     await report(stands)
     await report({ ...stands, usage: false })
-    expect([backend.failed.length, backend.told.length]).toEqual([1, 1])
+    expect([backend.failed.length, backend.told.length]).toEqual([3, length])
     // After that it is told everything once more, and takes it this time
     takesAll = true
     now += 600_000
+    await report(stands)
+    expect(backend.told.at(-1)).toEqual(stands)
+  })
+
+  test('a backend that failed once, as a busy one may, is told everything again at the next look, and not ten minutes later', async () => {
+    let busy = true
+    const backend = backendThat((said) => busy && 'background' in said)
+    let now = 1_000_000
+    const report = teller(backend.tell, false, () => now)
+    await report(stands)
+    expect(backend.told).toEqual([{ on: false, wanted: false, addresses: [] }])
+    busy = false
+    now += 1000
     await report(stands)
     expect(backend.told.at(-1)).toEqual(stands)
   })
@@ -810,6 +833,10 @@ describe('fetching the backend program', () => {
       if (req.url === '/archive.zip') return res.writeHead(200, { 'content-type': 'application/zip' }).end(archive)
       if (req.url === '/other.zip') return res.writeHead(200, { 'content-type': 'application/zip' }).end(other)
       if (req.url === '/moved.zip') return res.writeHead(302, { location: '/archive.zip' }).end()
+      if (req.url === '/busy.zip') return res.writeHead(503).end('busy')
+      // One whose connection is broken part of the way through
+      if (req.url === '/cut.zip')
+        return res.writeHead(200, { 'content-length': archive.length }).write(archive.subarray(0, 100), () => setTimeout(() => res.destroy(), 50))
       res.writeHead(404).end('not here')
     })
     await new Promise<void>((resolve) => release.listen(0, '127.0.0.1', resolve))
@@ -843,6 +870,40 @@ describe('fetching the backend program', () => {
     const file = path.join(folder, 'backend', 'bin', 'a-release', name)
     expect(await refusal(fetchProgram({ url: `${at}/missing.zip`, sha256: sum(archive) }, file))).toBe('offline')
     expect(await refusal(fetchProgram({ url: 'http://127.0.0.1:9/archive.zip', sha256: sum(archive) }, file))).toBe('offline')
+    expect(existsSync(path.join(folder, 'backend'))).toBe(false)
+  })
+
+  test('what kept it from being fetched is said with it: the status that was answered, or the code of what became of the connection', async () => {
+    const file = path.join(folder, 'backend', 'bin', 'a-release', name)
+    const said = (url: string, plain?: boolean) =>
+      fetchProgram({ url, sha256: sum(archive), plain }, file).then(
+        () => undefined,
+        (err: Problem) => ({ code: err.code, message: err.message, online: err.hint?.includes('Check that this machine is online') }),
+      )
+    // A port that something listened at until now
+    const gone = http.createServer()
+    await new Promise<void>((resolve) => gone.listen(0, '127.0.0.1', resolve))
+    const nothingThere = `http://127.0.0.1:${(gone.address() as net.AddressInfo).port}/archive.zip`
+    await closed(gone)
+    for (const plain of [false, true]) {
+      expect(await said(`${at}/busy.zip`, plain)).toEqual({
+        code: 'offline',
+        message: 'The backend program could not be fetched: the answer was HTTP 503.',
+        // A machine that was answered is online, and is not told to see whether it is
+        online: false,
+      })
+      expect(await said(nothingThere, plain)).toEqual({
+        code: 'offline',
+        // Bun has a name of its own for it
+        message: expect.stringMatching(/^The backend program could not be fetched \((ECONNREFUSED|ConnectionRefused)\)\.$/),
+        online: true,
+      })
+      expect(await said(`${at}/cut.zip`, plain)).toEqual({
+        code: 'offline',
+        message: expect.stringMatching(/^The backend program could not be fetched \([A-Za-z][A-Za-z0-9_]+\)\.$/),
+        online: true,
+      })
+    }
     expect(existsSync(path.join(folder, 'backend'))).toBe(false)
   })
 })
@@ -1339,12 +1400,14 @@ describe.skipIf(!program || process.platform === 'win32')('the service, run as t
       }
     }
     // A service that a test had started in the background is asked to stop, and waited for
+    let left: number | undefined
     try {
       const { pid } = JSON.parse(readFileSync(path.join(folder, 'backend', 'lock'), 'utf8')) as { pid: number }
       process.kill(pid, 'SIGTERM')
-      await until(() => !alive(pid))
+      left = pid
     } catch {}
-  })
+    if (left !== undefined && !(await until(() => !alive(left)))) throw new Error('The service a test started in the background did not stop')
+  }, STOPPING)
   const health = () =>
     fetch(`${backendAt(Number(process.env.IT_PORT)).site}/health`).then(
       (r) => r.ok,
@@ -2270,7 +2333,7 @@ describe.skipIf(process.platform === 'win32')('a service that is the connector a
       it.closeAllConnections()
       await closed(it)
     }
-  })
+  }, STOPPING)
   /**
    * A machine that joined an It on another computer, whose service is the connector alone, run
    * as the program itself against a stand-in for that It: one that takes every call, answers

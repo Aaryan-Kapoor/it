@@ -6,15 +6,22 @@
 // gives the keys back, an effort as much as a model, and in the model's menu the arrows to the
 // left and right change the effort.
 import { type KeyboardEvent, type ReactNode, useId, useState } from 'react'
+import { Aloud } from './aloud'
 import { AppMark, appName } from './appmark'
 import type { Choices } from './composer-choices'
 import { type Asking, defaultName, favouriteRows, isFavourite, type ModelRow, machineState, modelRows, modelsFound, screenChoices } from './composer-data'
 import { Glyph, type GlyphName } from './glyphs'
+import { composing } from './keys'
+import { RowTick } from './menu'
 import { Pop, type PopRow, PopRows, usePhone } from './pop'
-import { effortLabel, looksLikePath, type ScreenRow, wholePathLike } from './start-data'
+import { appChoices, effortLabel, looksLikePath, noAppSaid, type ScreenRow, wholePathLike } from './start-data'
+import { theirs } from './theirs'
+import { withCode } from './update'
 
 /** A menu of the composer, by what it chooses. */
 export type MenuName = 'model' | 'asks' | 'machine' | 'folder' | 'show' | 'plus'
+/** What a control says that it opens: the menus with a field in them are dialogs. */
+export const opens = (name: MenuName): 'dialog' | 'menu' => (name === 'model' || name === 'folder' ? 'dialog' : 'menu')
 
 interface MenuProps {
   c: Choices
@@ -62,13 +69,36 @@ export function ModelSaid({ c }: { c: Choices }) {
   )
 }
 
-/** The line picture of a way of asking: shut where it asks first, a pen where it edits on its own, and open where it never asks. */
-export const askGlyph = (a: Asking): GlyphName => (a.never ? 'unlock' : a.name === 'Asks first' ? 'lock' : 'pen')
+/** That no agent app can be started, and what to do about it, in the composer and beside the same controls in Settings. */
+export function NoAppSaid({ machine }: { machine: Choices['machine'] }) {
+  const { way, names, said } = noAppSaid(machine ? [machine] : [], appChoices)
+  const then =
+    way === 'connect'
+      ? `Connect ${names.length > 1 ? 'one' : 'it'} under Machines.`
+      : way === 'install'
+        ? 'Install one and run `it setup`, or add a machine that has one.'
+        : ''
+  return withCode([...said, then].filter(Boolean).join(' '))
+}
 
-/** The machine's control: its name, `T3` where the app runs as a thread there, and its state where no start can be made on it. */
-export function machineSaid(c: Choices, now: number): string {
-  if (!c.machine) return 'no machine'
-  return [c.machine.name, c.t3 ? 'T3' : null, machineState(c.machine, now)].filter(Boolean).join(' · ')
+/**
+ * The line picture of a way of asking, which on a phone stands for its name: shut where it asks
+ * first, a command's prompt where it asks to run one, struck through where what it would ask is
+ * refused, a pen where it goes on by itself, and open where it never asks.
+ */
+export const askGlyph = (a: Asking): GlyphName => (a.never ? 'unlock' : (ASK_GLYPHS[a.name] ?? 'pen'))
+const ASK_GLYPHS: Record<string, GlyphName> = { 'Asks first': 'lock', 'Asks to run': 'prompt', 'Don’t Ask': 'refuse' }
+
+/** The machine's control: its name, `T3` where the app runs as a thread there, and its state where no start can be made on it. A long name is cut before the rest is, and is whole in its title. */
+export function MachineSaid({ c, now }: { c: Choices; now: number }) {
+  if (!c.machine) return <span className="cp-cut">no machine</span>
+  const rest = [c.t3 ? 'T3' : null, machineState(c.machine, now)].filter(Boolean).map((said) => ` · ${said}`)
+  return (
+    <span className="cp-cut one-line" title={[theirs(c.machine.name), ...rest].join('')}>
+      <bdi>{c.machine.name}</bdi>
+      {rest}
+    </span>
+  )
 }
 
 // ---------- the model ----------
@@ -113,6 +143,8 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
       {label}
     </button>
   )
+  /** Whether the arrows have changed the effort here: said aloud then, since the keyboard is not on the efforts. */
+  const [turned, setTurned] = useState(false)
   // The arrows to the left and right change the effort, from wherever the keys are in the menu but a search with words in it
   const turn = (e: KeyboardEvent) => {
     if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || !c.efforts.length || e.altKey || e.metaKey || e.ctrlKey) return
@@ -121,10 +153,12 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
     const at = c.effort ? c.efforts.indexOf(c.effort) : -1
     const to = e.key === 'ArrowRight' ? (at < 0 ? 0 : Math.min(at + 1, c.efforts.length - 1)) : at < 0 ? c.efforts.length - 1 : Math.max(at - 1, 0)
     const next = c.efforts[to]
-    if (next && next !== c.effort) c.chooseEffort(next)
+    if (!next || next === c.effort) return
+    setTurned(true)
+    c.chooseEffort(next)
   }
   return (
-    <Pop anchor={anchor} below={below} label="Model" className="pop--model" describedBy={said ? why : undefined} onClose={onClose} onKey={turn}>
+    <Pop anchor={anchor} below={below} label="Model" dialog className="pop--model" describedBy={said ? why : undefined} onClose={onClose} onKey={turn}>
       <div className="pop-side">
         {side(
           FAVOURITES,
@@ -140,7 +174,7 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
             <>
               {!phone && <AppBox harness={r.harness} />}
               <span>{r.name}</span>
-              {(r.elsewhere || r.state) && <small>{r.elsewhere?.name ?? r.state}</small>}
+              {(r.elsewhere || r.state) && <small dir="auto">{r.elsewhere?.name ?? r.state}</small>}
             </>,
             { off: Boolean(r.state), name: r.name },
           ),
@@ -160,27 +194,47 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
             enterKeyHint="search"
             onChange={(e) => setQ(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key !== 'Enter' || !typed || !rows[0]) return
+              if (e.key !== 'Enter' || composing(e) || !typed || !rows[0]) return
               e.preventDefault()
               choose(rows[0])
             }}
           />
         </label>
-        <div className="pop-list">
+        <div className="pop-list" role="radiogroup" aria-label="Model">
           {rows.length === 0 && <p className="pop-none">{typed ? 'No match' : view === FAVOURITES ? 'None yet' : ''}</p>}
           {rows.map((x) => (
             <div key={`${x.harness}:${x.id}`} className="pop-mrow">
-              <button type="button" className="pop-row" data-row="" role="menuitemradio" aria-checked={chosen(x)} onClick={() => choose(x)}>
-                <span className="pop-tick">{chosen(x) && <Glyph name="check" size={16} />}</span>
+              {/* biome-ignore lint/a11y/useSemanticElements: a press chooses it and closes the menu, where a radio of the browser's would choose each as the arrows pass it */}
+              <button type="button" className="pop-row" data-row="" role="radio" aria-checked={chosen(x)} onClick={() => choose(x)}>
                 {marked && <AppBox harness={x.harness} />}
-                <span className="pop-name">{x.name}</span>
+                <span className="pop-name" title={x.name}>
+                  {x.name}
+                </span>
+                <RowTick on={chosen(x)} />
               </button>
-              <button type="button" className="pop-star" aria-label={`Favourite: ${x.name}`} aria-pressed={isFavourite(c.starred, x)} onClick={() => c.star(x)}>
+              <button
+                type="button"
+                className="pop-star"
+                title="Favourite"
+                aria-label={`Favourite: ${x.name}`}
+                aria-pressed={isFavourite(c.starred, x)}
+                onClick={(e) => {
+                  // Taken off among the favourites, its row goes, with the keyboard on it: that goes on to the next
+                  // one's star, or the one before's, or the menu, and is not left nowhere, where Escape is the composer's
+                  if (view === FAVOURITES && !typed) {
+                    const row = e.currentTarget.parentElement
+                    const next = (row?.nextElementSibling ?? row?.previousElementSibling)?.querySelector<HTMLElement>('.pop-star')
+                    ;(next ?? row?.closest<HTMLElement>('.pop'))?.focus()
+                  }
+                  c.star(x)
+                }}
+              >
                 <Glyph name="star" size={17} />
               </button>
             </div>
           ))}
         </div>
+        <Aloud>{turned && c.effort ? `Effort: ${effortLabel(c.effort)}` : ''}</Aloud>
         {c.efforts.length > 0 && (
           <div className="pop-effort">
             {/* biome-ignore lint/a11y/useSemanticElements: one row of toggles, which a fieldset would draw a box around */}
@@ -247,10 +301,10 @@ export function MachineMenu({ c, anchor, below, said, onClose }: MenuProps) {
       {said && <MenuSaid id={why} text={said} alert />}
       <PopRows rows={rows} />
       {c.t3Offered && (
-        <div className="pop-switch">
+        <label className="switch switch--row pop-switch">
           <span>In T3 Code</span>
-          <button type="button" role="switch" aria-checked={c.t3} aria-label="In T3 Code" disabled={c.t3Only} onClick={() => c.chooseT3(!c.t3)} />
-        </div>
+          <input type="checkbox" role="switch" aria-checked={c.t3} checked={c.t3} disabled={c.t3Only} onChange={(e) => c.chooseT3(e.target.checked)} />
+        </label>
       )}
     </Pop>
   )
@@ -271,7 +325,8 @@ export function FolderMenu({ c, anchor, below, onClose }: MenuProps) {
   const want = typed.replace(/([^\\/:])[\\/]+$/, '$1')
   const whole = looksLikePath(typed, system)
   const own = whole && (want.length > 1 || want === '~') && !all.includes(want) ? want : null
-  // Where no folder is chosen yet, it says what one is for; where what is typed is no whole path and matches none, how to write one
+  // Where no folder is chosen, which is where the machine has none to choose from yet, it says what one is for and
+  // how one is written, in one that can be typed as it stands; where what is typed is no whole path and matches none, how to write that
   const app = c.app ? appName(c.app.harness) : 'the agent'
   const said =
     typed && !whole && !shown.length ? (
@@ -279,7 +334,10 @@ export function FolderMenu({ c, anchor, below, onClose }: MenuProps) {
         Type the whole path, such as <bdi className="pop-mono">{wholePathLike(typed, system)}</bdi>
       </>
     ) : !c.folder ? (
-      `Choose the folder ${app} works in, or type its whole path. It makes the folder if it is not there yet.`
+      <>
+        Type the whole path of the folder {app} is to work in, such as <bdi className="pop-mono">{system === 'win32' ? '~\\projects' : '~/projects'}</bdi>. It
+        makes the folder if it is not there yet.
+      </>
     ) : null
   const choose = (path: string) => {
     c.chooseFolder(path)
@@ -288,13 +346,13 @@ export function FolderMenu({ c, anchor, below, onClose }: MenuProps) {
   // A long path is cut from its left, so that the folder's own name stays
   const rows: PopRow[] = [...(own ? [own] : []), ...shown].map((p) => ({
     key: p,
-    label: <bdi>{p}</bdi>,
+    label: p,
     mono: true,
     chosen: c.folder === p,
     run: () => choose(p),
   }))
   return (
-    <Pop anchor={anchor} below={below} label="Folder" describedBy={hint} onClose={onClose}>
+    <Pop anchor={anchor} below={below} label="Folder" dialog describedBy={hint} onClose={onClose}>
       <input
         className="pop-field pop-mono"
         type="text"
@@ -309,13 +367,15 @@ export function FolderMenu({ c, anchor, below, onClose }: MenuProps) {
         onChange={(e) => setQ(e.target.value)}
         onKeyDown={(e) => {
           const first = own ?? (typed ? shown[0] : undefined)
-          if (e.key !== 'Enter' || !first) return
+          if (e.key !== 'Enter' || composing(e) || !first) return
           e.preventDefault()
           choose(first)
         }}
       />
       <MenuSaid id={hint} text={said} />
-      <PopRows rows={rows} />
+      <div role="radiogroup" aria-label="Folder">
+        <PopRows rows={rows} inDialog />
+      </div>
     </Pop>
   )
 }
@@ -324,19 +384,21 @@ export function FolderMenu({ c, anchor, below, onClose }: MenuProps) {
 
 export function ShowMenu({
   screens,
+  now,
   show,
   onShow,
   anchor,
   onClose,
 }: {
   screens: readonly ScreenRow[]
+  now: number
   /** The screen chosen, or nothing for this one. */
   show: string | null
   onShow: (id: string | null) => void
   anchor: HTMLElement | null
   onClose: (refocus: boolean) => void
 }) {
-  const rows: PopRow[] = screenChoices(screens).map((s) => ({
+  const rows: PopRow[] = screenChoices(screens, now).map((s) => ({
     key: s.id ?? '',
     label: s.name,
     chosen: show === s.id,

@@ -8,6 +8,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import {
   chmodSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -48,6 +49,11 @@ function createContent(settings: ContentSettings): Content {
 vi.mock('node:fs/promises', async () => {
   const real = await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')
   return { ...real, default: real, open: vi.fn(real.open), mkdir: vi.fn(real.mkdir), statfs: vi.fn(real.statfs) }
+})
+// And gives a file a second name through this, so that a test can have a disk that does not
+vi.mock('node:fs', async () => {
+  const real = await vi.importActual<typeof import('node:fs')>('node:fs')
+  return { ...real, default: real, linkSync: vi.fn(real.linkSync) }
 })
 /**
  * Holds the service up at the next folder it makes, and gives two things: a promise that the
@@ -143,7 +149,8 @@ function ownService(seed = true): void {
     began = lines.length
     content = make().content
     if (seed) await seedFiles(PREFIX, SEED)
-  })
+    // A busy Windows runner has needed more than the ten seconds a hook is given
+  }, 60_000)
   afterAll(() => content.close())
 }
 
@@ -548,6 +555,19 @@ describe('showings', () => {
       expect([named, without.status, without.buf.length]).toEqual([named, 404, 0])
       expect([named, (await show(`/s/${randomBytes(32).toString('base64url')}/v/1/asset.js`, { headers })).status]).toEqual([named, 401])
     }
+  })
+
+  test('a link in a page to a file it has not got leads to a word that says so, with the way back to the page, and what is no document is answered with nothing', async () => {
+    const { at } = await open()
+    const gone = await show(`${at}/v/1/%3Cb%3Egone.html`, { headers: DOCUMENT })
+    expect([gone.status, gone.headers.get('content-type')]).toEqual([404, 'text/html; charset=utf-8'])
+    expect(gone.text).toContain('This page has no such file.')
+    expect(gone.text).toContain(`<a href="${at}/v/1/index.html">Back to the page</a>`)
+    // Nothing of the address that was asked for is in it, and it is held to what the page is held to
+    expect(gone.text).not.toMatch(/gone\.html|<b>|<script/)
+    const page = await show(`${at}/v/1/index.html`, { headers: DOCUMENT })
+    expect(gone.headers.get('content-security-policy')).toBe(page.headers.get('content-security-policy'))
+    expect((await show(`${at}/v/1/gone.html`)).buf.length).toBe(0)
   })
 
   test('a token is good for the page and the version its ticket named, and for no other', async () => {
@@ -2433,6 +2453,230 @@ describe('the small page of a call', () => {
   })
 })
 
+describe('files a version is given from an earlier one', () => {
+  let settings: ContentSettings
+  beforeAll(() => {
+    began = lines.length
+    const made = make()
+    content = made.content
+    settings = made.settings
+  })
+  afterEach(async () => {
+    vi.mocked(linkSync).mockImplementation((await vi.importActual<typeof import('node:fs')>('node:fs')).linkSync)
+  })
+  afterAll(() => content.close())
+  let pages = 0
+  const pageOf = () => `u/${USER}/shared${++pages}`
+  const large = randomBytes(3 * 1024 * 1024)
+  /** Where a file of a version lies on the disk, and which file that is. */
+  const at = (prefix: string, file: string, on = settings) => path.join(on.dir, ...prefix.split('/').filter(Boolean), sha256(file))
+  const inode = (prefix: string, file: string, on = settings) => lstatSync(at(prefix, file, on), { bigint: true }).ino
+  const have = async (prefix: string, files: ReturnType<typeof entry>[], on?: Content) =>
+    (await control('stage', { prefix, files }, undefined, { on })).json().have
+  const verified = async (prefix: string, files: ReturnType<typeof entry>[], on?: Content) =>
+    (await control('verify', { prefix, files }, undefined, { on })).json()
+  const WHOLE = { ok: true, missing: [] }
+
+  test('are the same files, and only what is new has to be sent', async () => {
+    const page = pageOf()
+    await seedFiles(`${page}/1/`, { 'index.html': 'one', 'film.webm': large, 'app.js': 'app()' })
+    const files = [entry('index.html', 'two'), entry('film.webm', large), entry('app.js', 'app()')]
+    const next = `${page}/2/`
+    expect(await have(next, files)).toEqual([1, 2])
+    expect(inode(next, 'film.webm')).toBe(inode(`${page}/1/`, 'film.webm'))
+    expect(await verified(next, files)).toEqual({ ok: false, missing: ['index.html'] })
+    expect((await upload('index.html', 'two', { prefix: next })).status).toBe(200)
+    expect(await verified(next, files)).toEqual(WHOLE)
+    const { at: shown } = await open({ p: next, v: '2' })
+    expect((await show(`${shown}/v/2/film.webm`)).buf.equals(large)).toBe(true)
+    // The earlier version is as it was, and can go: what they share stays
+    expect((await show(`${(await open({ p: `${page}/1/`, v: '1' })).at}/v/1/index.html`)).text).toBe('one')
+    expect((await control('delete', { prefix: `${page}/1/` })).json()).toEqual({ removed: 4, more: false })
+    expect(await verified(next, files)).toEqual(WHOLE)
+    expect((await show(`${shown}/v/2/film.webm`)).buf.equals(large)).toBe(true)
+    // The version after that has them from this one, and has them when it is declared again, as a publish that is gone on with is
+    for (let i = 0; i < 2; i++) expect(await have(`${page}/3/`, files)).toEqual([0, 1, 2])
+    // A command that sends one all the same replaces it in its own version alone
+    expect((await upload('film.webm', large, { prefix: `${page}/3/` })).status).toBe(200)
+    expect(inode(`${page}/3/`, 'film.webm')).not.toBe(inode(next, 'film.webm'))
+    for (const n of [2, 3]) expect(await verified(`${page}/${n}/`, files)).toEqual(WHOLE)
+  })
+
+  test('are not looked for in another page, in another person’s, or among the files of actions', async () => {
+    const page = pageOf()
+    const words = entry('1', 'secret words')
+    await seedFiles(`${page}/1/`, { '1': 'secret words' })
+    for (const prefix of [`${pageOf()}/2/`, 'u/someone-else/shared1/2/', `${page}/fabc/`]) expect(await have(prefix, [words]), prefix).toEqual([])
+    await seedFiles(`${pageOf()}/f1/`, { '1': 'sent with an action' })
+    expect(await have(`u/${USER}/shared${pages}/2/`, [entry('1', 'sent with an action')])).toEqual([])
+  })
+
+  test('are never what was changed on the disk since, whether or not the service saw it arrive', async () => {
+    const own = make()
+    const page = pageOf()
+    try {
+      await seedFiles(`${page}/1/`, { 'index.html': 'one', 'film.webm': large }, own.content)
+      const other = Buffer.from(large)
+      other[100] = other[100]! ^ 1
+      writeFileSync(at(`${page}/1/`, 'film.webm', own.settings), other)
+      const files = [entry('index.html', 'one'), entry('film.webm', large)]
+      expect(await have(`${page}/2/`, files, own.content)).toEqual([0])
+      // A service that has only just started reads what it finds, and is held to that
+      const later = createContent(own.settings)
+      expect(await have(`${page}/3/`, files, later)).toEqual([0])
+      expect(await verified(`${page}/3/`, files, later)).toEqual({ ok: false, missing: ['film.webm'] })
+    } finally {
+      await own.content.close()
+    }
+  })
+
+  test('are copied where the disk gives no file a second name, and sent where the copy fails', async () => {
+    const page = pageOf()
+    const files = [entry('index.html', 'one'), entry('film.webm', large)]
+    await seedFiles(`${page}/1/`, { 'index.html': 'one', 'film.webm': large })
+    vi.mocked(linkSync).mockImplementation(() => {
+      throw Object.assign(new Error('not here'), { code: 'EPERM' })
+    })
+    expect(await have(`${page}/2/`, files)).toEqual([0, 1])
+    expect(inode(`${page}/2/`, 'film.webm')).not.toBe(inode(`${page}/1/`, 'film.webm'))
+    expect(await verified(`${page}/2/`, files)).toEqual(WHOLE)
+    const real = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).open
+    // The disk fills up once what the version is to have is declared
+    const declared = path.join(settings.dir, 'manifest', ...`${page}/3`.split('/'), 'files.json')
+    vi.mocked(fsp.open).mockImplementation(async (file, flags, ...rest) => {
+      if (flags === 'wx' && existsSync(declared)) throw Object.assign(new Error('full'), { code: 'ENOSPC' })
+      return real(file, flags, ...rest)
+    })
+    try {
+      expect(await have(`${page}/3/`, files)).toEqual([])
+    } finally {
+      vi.mocked(fsp.open).mockImplementation(real)
+    }
+    expect(arrivingUnder(path.join(settings.dir, 'tmp'))).toEqual([])
+  })
+
+  /** How often a stored file was opened to be read while something was done. */
+  async function readsIn(on: ContentSettings, work: () => Promise<unknown>): Promise<number> {
+    vi.mocked(fsp.open).mockClear()
+    await work()
+    return vi.mocked(fsp.open).mock.calls.filter(([file, flags]) => typeof flags === 'number' && String(file).startsWith(path.join(on.dir, 'u'))).length
+  }
+  const several = (count: number, of = 'n') => Object.fromEntries(Array.from({ length: count }, (_, i) => [`${i}.js`, `${of}(${i})`]))
+  const entries = (files: Record<string, string>) => Object.entries(files).map(([name, data]) => entry(name, data))
+
+  test('are not read again for a version after the oldest one went', async () => {
+    const page = pageOf()
+    const files = entries(several(20))
+    await seedFiles(`${page}/1/`, several(20))
+    for (const n of [2, 3]) expect(await have(`${page}/${n}/`, files)).toHaveLength(20)
+    expect((await control('delete', { prefix: `${page}/1/` })).json().more).toBe(false)
+    let last: unknown[] = []
+    expect(
+      await readsIn(settings, async () => {
+        last = await have(`${page}/4/`, files)
+        expect(await verified(`${page}/4/`, files)).toEqual(WHOLE)
+      }),
+    ).toBe(0)
+    expect(last).toHaveLength(20)
+    // What was written to since is not remembered for having lost a name
+    writeFileSync(at(`${page}/4/`, '3.js'), 'N(3)')
+    expect((await control('delete', { prefix: `${page}/2/` })).json().more).toBe(false)
+    expect(await have(`${page}/5/`, files)).toHaveLength(19)
+  })
+
+  test('are taken from an old version one after another, with others answered in between and a new version given them meanwhile', async () => {
+    const page = pageOf()
+    const files = entries(several(60))
+    await seedFiles(`${page}/1/`, several(60))
+    expect(await have(`${page}/2/`, files)).toHaveLength(60)
+    const old = path.dirname(at(`${page}/1/`, '0.js'))
+    let done = false
+    const going = control('delete', { prefix: `${page}/1/` }).finally(() => {
+      done = true
+    })
+    const given = have(`${page}/3/`, files)
+    // How many files were left each time somebody else had a turn. The folder goes at some moment
+    // too, and under Bun not in this thread, so it is looked at once and may not be there
+    const leftNow = () => {
+      try {
+        return readdirSync(old).length
+      } catch (err) {
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+        return 0
+      }
+    }
+    const left = new Set<number>()
+    while (!done) {
+      left.add(leftNow())
+      await new Promise((resolve) => setImmediate(resolve))
+    }
+    expect((await going).json()).toEqual({ removed: 61, more: false })
+    expect(left.size).toBeGreaterThan(30)
+    expect(await given).toHaveLength(60)
+    for (const n of [2, 3]) expect(await verified(`${page}/${n}/`, files)).toEqual(WHOLE)
+  })
+
+  test('are looked for no longer than a few seconds, and what was found by then is given', async () => {
+    const own = make()
+    const page = pageOf()
+    const real = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).open
+    try {
+      await seedFiles(`${page}/1/`, several(60), own.content)
+      // It is started again, so it remembers nothing, and on a disk that takes a second for each file
+      const later = createContent(own.settings)
+      clock.start()
+      vi.mocked(fsp.open).mockImplementation(async (file, flags, ...rest) => {
+        if (typeof flags === 'number' && String(file).startsWith(path.join(own.settings.dir, 'u'))) clock.pass(1)
+        return real(file, flags, ...rest)
+      })
+      let given: unknown[] = []
+      expect(await readsIn(own.settings, async () => (given = await have(`${page}/2/`, entries(several(60)), later)))).toBeLessThanOrEqual(16)
+      expect(given.length).toBeLessThan(20)
+    } finally {
+      vi.mocked(fsp.open).mockImplementation(real)
+      await own.content.close()
+    }
+  })
+
+  test('are given up on where a page of the same shape holds something else', async () => {
+    const own = make()
+    const page = pageOf()
+    const real = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).open
+    try {
+      await seedFiles(`${page}/1/`, several(60), own.content)
+      const later = createContent(own.settings)
+      clock.start()
+      vi.mocked(fsp.open).mockImplementation(async (file, flags, ...rest) => {
+        if (typeof flags === 'number' && String(file).startsWith(path.join(own.settings.dir, 'u'))) vi.setSystemTime(Date.now() + 100)
+        return real(file, flags, ...rest)
+      })
+      const other = entries(several(60, 'm'))
+      expect(await readsIn(own.settings, () => have(`${page}/2/`, other, later))).toBeLessThan(30)
+    } finally {
+      vi.mocked(fsp.open).mockImplementation(real)
+      await own.content.close()
+    }
+  })
+
+  test('are not given to a version that was deleted while they were looked for', async () => {
+    const page = pageOf()
+    await seedFiles(`${page}/1/`, { 'index.html': 'one' })
+    const files = [entry('index.html', 'one')]
+    // Declaring makes the first folder, and giving the version its files the second
+    const first = await atTheNextFolder()
+    const staging = control('stage', { prefix: `${page}/2/`, files })
+    await first.reached
+    const second = await atTheNextFolder()
+    first.goOn()
+    await second.reached
+    expect((await control('delete', { prefix: `${page}/2/` })).json().more).toBe(false)
+    second.goOn()
+    expect((await staging).json().have).toEqual([])
+    expect(existsSync(at(`${page}/2/`, 'index.html'))).toBe(false)
+    expect((await control('verify', { prefix: `${page}/1/`, files })).json()).toEqual(WHOLE)
+  })
+})
+
 describe('uploads', () => {
   ownService(false)
 
@@ -3252,12 +3496,14 @@ describe('large files', () => {
     const own = make({ keepFree: Number.MAX_SAFE_INTEGER })
     const files = [entry('index.html', 'x')]
     // What Bun 1.3.11 gives on an Intel Mac, with 111 GB free: macOS's own fields, each a place
-    // further on, and a block size of 0. Then a block size and free blocks that are no number.
+    // further on, and a block size of 0. Then a block size and free blocks that are no number,
+    // and a size and a count below nothing.
     const answers = [
       { type: 0, bsize: 0, blocks: 4096, bfree: 1048576, bavail: 85112822, files: 27933598, ffree: 27933598 },
       { bavail: 85112822 },
       { bavail: Number.NaN, bsize: 4096 },
       { bavail: 85112822, bsize: -4096 },
+      { bavail: -1046435111, bsize: 4096 },
     ]
     const before = written().length
     try {
@@ -3270,6 +3516,30 @@ describe('large files', () => {
       const since = written().slice(before)
       expect(since.some((e) => e.event === 'disk.unknown' && e.kind === 'statfs_shape')).toBe(true)
       expect(since.some((e) => e.event === 'disk.full')).toBe(false)
+    } finally {
+      vi.mocked(fsp.statfs).mockImplementation(real)
+      await own.content.close()
+    }
+  })
+
+  test('a disk with more blocks free than 32 bits hold is seen to have them, though Bun cuts a plain count to 32 bits (oven-sh/bun#31510)', async () => {
+    const real = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).statfs
+    const own = make()
+    const files = [entry('index.html', 'x')]
+    // 12.1 TB free, which Bun 1.3.11 gives as a count below nothing, and 16 TiB and a block, which it gives as one block
+    const free = [3_248_532_185n, 2n ** 32n + 1n]
+    const before = written().length
+    try {
+      for (const [n, blocks] of free.entries()) {
+        vi.mocked(fsp.statfs).mockImplementation((async (_dir: string, how?: { bigint?: boolean }) =>
+          how?.bigint ? { bavail: blocks, bsize: 4096n } : { bavail: Number(BigInt.asIntN(32, blocks)), bsize: 4096 }) as unknown as typeof real)
+        expect((await control('stage', { prefix: filmPrefix(`large-${n}`), files }, undefined, { on: own.content })).status, String(blocks)).toBe(200)
+      }
+      expect(
+        written()
+          .slice(before)
+          .filter((e) => e.event === 'disk.unknown' || e.event === 'disk.full'),
+      ).toEqual([])
     } finally {
       vi.mocked(fsp.statfs).mockImplementation(real)
       await own.content.close()

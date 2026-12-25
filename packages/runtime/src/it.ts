@@ -92,6 +92,8 @@ let channel = 0
 let siteDoes: { media: boolean; sound: boolean; opens: boolean; loaded: boolean; finds: boolean } | null = null
 /** What a page is told where the site that framed it does not do what it asked of the microphone or the camera. */
 const RELOAD_FOR_MEDIA = 'Reload It in this browser to use the microphone and camera: It was updated while it was open here.'
+/** And in the small page of a call, which is given neither by any site, however new it is. */
+const NO_MEDIA_IN_A_CALL = 'The small page of a call has no microphone and no camera. Use them on the page the call is for.'
 /** What opens the microphone or the camera, which such a site would never answer: each is refused there instead. */
 const BEGINS_MEDIA: ReadonlySet<string> = new Set(['it:photo', 'it:camera', 'it:microphone'])
 /** Whether the site, having said what it does, does not take this: anything of the microphone or the camera, or the microphone's sound alone. */
@@ -106,7 +108,7 @@ const siteOpens = () => siteDoes?.opens !== false
 function refuseMedia(requestId: string): void {
   const answer = waiting.get(requestId)
   waiting.delete(requestId)
-  answer?.({ type: 'it:result', requestId, ok: false, error: RELOAD_FOR_MEDIA })
+  answer?.({ type: 'it:result', requestId, ok: false, error: framesCall ? NO_MEDIA_IN_A_CALL : RELOAD_FOR_MEDIA })
 }
 /** The state as It last sent it. */
 let sent: State = {}
@@ -248,8 +250,7 @@ function emit(): void {
  */
 function post(to: MessagePort, message: PageToSite): void {
   try {
-    if (message.type === 'it:action' && answersOnWindow())
-      window.parent.postMessage(message, { targetOrigin: config.app, includeUserActivation: true } as WindowPostMessageOptions)
+    if (message.type === 'it:action' && answersOnWindow()) tellSite(message)
     else to.postMessage(message)
   } catch {
     if (!('requestId' in message)) return
@@ -266,6 +267,9 @@ function post(to: MessagePort, message: PageToSite): void {
   }
 }
 
+/** What the page's own script has failed with, as it was said to the site. */
+const faults: PageToSite[] = []
+
 function send(message: PageToSite): void {
   if (port) post(port, message)
   else unsent.push(message)
@@ -278,6 +282,11 @@ function send(message: PageToSite): void {
 // frames a call, and what the site says of it comes back over that channel, as for any action.
 // Everywhere else, and in any other page, an action goes over the channel.
 const STAMPS: boolean = typeof MessageEvent === 'function' && 'userActivation' in MessageEvent.prototype
+/** Posts to the site on this window, with the browser's own word, where it gives one, on whether the person had just acted in this document. */
+function tellSite(message: PageToSite): void {
+  if (STAMPS) window.parent.postMessage(message, { targetOrigin: config.app, includeUserActivation: true } as WindowPostMessageOptions)
+  else window.parent.postMessage(message, config.app)
+}
 /** Whether the site frames this document as the small page of a call, as the channel in use says. */
 let framesCall = false
 const answersOnWindow = () => STAMPS && framesCall
@@ -473,10 +482,11 @@ addEventListener('keydown', (e) => {
 
 // What the person types and chooses is told to the site at once, unasked, and again as it stands
 // no longer (typed.ts). The site keeps the last of it in its tab, for the person to copy where the
-// page is deleted under them: by then this document is gone, and cannot be asked. Not in the small
-// page of a call, which is shown afresh for each call.
+// page is deleted under them: by then this document is gone, and cannot be asked. So is the small
+// page of a call as the call ends, on whichever screen that was. A site from before it took this of a
+// call lets it go by.
 const typed = followTyped(window, (stands, typing) => {
-  if (!port || framesCall) return
+  if (!port) return
   try {
     post(port, { type: 'it:carry', carry: { typed: stands }, ...(typing ? {} : { still: true }) })
   } catch {}
@@ -784,6 +794,9 @@ function lost(): void {
     waiting.delete(requestId)
     answer({ type: 'it:result', requestId, ok: false, error: LOST, retryAfterMs: 0 })
   }
+  // What a script failed with is said again: one that fails as the document loads says so just as the
+  // site lets go of the channel for that load, as it does under the small page of a call, and was not heard
+  unsent.unshift(...faults)
   // Marked as sent again, so that the site takes each as the action it is, and never as new work
   unsent.unshift(...[...actionsOnTheirWay.values()].map((message) => ({ ...message, again: true }) as PageToSite))
   doc = id()
@@ -806,7 +819,7 @@ window.addEventListener('message', (e) => {
   if (e.source !== window.parent || e.origin !== config.app) return
   const type = e.data?.type
   if (type === 'it:who') {
-    if (typeof e.data.nonce === 'string') window.parent.postMessage({ type: 'it:here', nonce: e.data.nonce.slice(0, 64), doc } satisfies PageToSite, config.app)
+    if (typeof e.data.nonce === 'string') tellSite({ type: 'it:here', nonce: e.data.nonce.slice(0, 64), doc, ...acted() })
     return
   }
   if (type === 'it:gone') return lost()
@@ -845,6 +858,18 @@ window.addEventListener('message', (e) => {
   sendHeld()
   flush()
 })
+// Whether the person has just pressed or typed in this document, told with that answer, so that the
+// site gives the keyboard back to someone typing in its own box where a script here took it, and
+// leaves it here where they came for it. Heard here and not asked of the browser, since Firefox says
+// it of the whole tab. A press in a frame inside the page is not heard, and nothing is said then
+const ACTED_MS = 1000
+let actedAt = Number.NEGATIVE_INFINITY
+const heardActing = (e: Event) => {
+  if (e.isTrusted) actedAt = performance.now()
+}
+window.addEventListener('pointerdown', heardActing, true)
+window.addEventListener('keydown', heardActing, true)
+const acted = (): { acted?: boolean } => (document.activeElement?.localName === 'iframe' ? {} : { acted: performance.now() - actedAt < ACTED_MS })
 // This document's own name. The site answers each document once, however often it asks. It is
 // named afresh only when the site has taken it to be gone, and it asks for a channel again.
 let doc = id()
@@ -1206,9 +1231,9 @@ afterSetting(TOKENS, 'value', (it) => ownersOf.get(it) ?? null)
 for (const name of ['target', 'href']) noteOwner(kinds.SVGAElement?.prototype, name)
 afterSetting(kinds.SVGAnimatedString?.prototype, 'baseVal', (it) => ownersOf.get(it) ?? null)
 
-/** Asks the site to open an address in a tab of its own. Sent on the window, so that the browser still counts the person's click when the site opens it. */
+/** Asks the site to open an address in a tab of its own. Sent on the window, so that the browser still counts the person's click when the site opens it, and says, where it can, that the click was in this page. */
 function openedBySite(href: string): void {
-  window.parent.postMessage({ type: 'it:open', url: href } satisfies PageToSite, config.app)
+  tellSite({ type: 'it:open', url: href })
 }
 /** The link a click or a key followed, which is the nearest one around what was clicked. */
 const linkIn = (path: EventTarget[]) => path.find((el): el is Element => el instanceof Element && isLink(el))
@@ -1269,28 +1294,118 @@ function onTheWay(e: Event, capture: boolean, sends = true): void {
     e.preventDefault()
     openedBySite(to.href)
   }
-  // A link to one of the page's own files that asks for it to be downloaded: a browser takes
-  // `download` only from a link of the document's own origin, which a page's own files are not
-  // (SANDBOX), and would show the file in the page's place. So the file is fetched from here and
-  // handed to the browser to download, and the page stays as it was
-  if (to && link.hasAttribute('download') && (to.protocol === 'http:' || to.protocol === 'https:') && to.origin === home) {
-    e.preventDefault()
-    void downloaded(to, link.getAttribute('download') ?? '')
+  saves(link, e)
+}
+/**
+ * Whether the browser downloads what the page itself holds, a `blob:` or a `data:` address, from the
+ * page's own frame. Firefox and Safari hold what a link in a frame leads to, a download as well, to
+ * the addresses the site around it may show there, and refuse one of the page's making with no word
+ * to its script. Chromium alone, by any name it goes by, asks that of what is shown and not of what
+ * is downloaded.
+ */
+const DOWNLOADS_ITS_OWN = /Chrome\//.test(navigator.userAgent)
+/**
+ * A link that asks for a file to be downloaded, followed by `e`, is seen to here where the browser
+ * would not download it from the page's frame. A browser takes `download` only from a link of the
+ * document's own origin, which a page's own files are not (SANDBOX), and would show the file in the
+ * page's place: so one of those is fetched from here. And what the page itself holds goes the same
+ * way where the browser downloads nothing of that kind from this frame. The page stays as it was.
+ */
+function saves(link: Element, e: Event): void {
+  const to = leadsTo(link)
+  if (!to || !link.hasAttribute('download') || e.defaultPrevented) return
+  const itsFile = (to.protocol === 'http:' || to.protocol === 'https:') && to.origin === home
+  if (!itsFile && (DOWNLOADS_ITS_OWN || (to.protocol !== 'blob:' && to.protocol !== 'data:'))) return
+  if (e.cancelable) e.preventDefault()
+  else withhold(link)
+  void downloaded(to, link.getAttribute('download')?.trim() || (itsFile && decoded(to.pathname.split('/').pop() ?? '')) || 'download')
+}
+/**
+ * A click that a script sends without saying that it can be kept from doing what it does, as
+ * `new MouseEvent('click')` is, would be followed by the browser as well. The link leads nowhere until
+ * that click has been sent, and then where it led.
+ */
+const withheld: [link: Element, href: string][] = []
+function withhold(link: Element): void {
+  const href = link.getAttribute('href')
+  if (href === null) return
+  withheld.push([link, href])
+  link.removeAttribute('href')
+}
+/** A file's name as its address has it, or as it is written there where that is no name in letters. */
+function decoded(name: string): string {
+  try {
+    return decodeURIComponent(name)
+  } catch {
+    return name
   }
 }
-/** Downloads one of the page's own files under the name its link gives, or else the file's own. */
-async function downloaded(to: URL, named: string): Promise<void> {
+/** Downloads what an address of the page's own leads to under a name. A script may let go of a `blob:` address the moment it has followed it, so it is asked for at once. */
+async function downloaded(to: URL, name: string): Promise<void> {
   try {
     const answer = await fetch(to.href)
     if (!answer.ok) throw new Error(`the file answered ${answer.status}`)
-    const kept = URL.createObjectURL(await answer.blob())
+    const file = await answer.blob()
+    if (!DOWNLOADS_ITS_OWN) return await downloadedAside(file, name)
+    const kept = URL.createObjectURL(file)
     const a = document.createElement('a')
     a.href = kept
-    a.download = named.trim() || decodeURIComponent(to.pathname.split('/').pop() ?? '') || 'download'
+    a.download = name
     a.click()
-    setTimeout(() => URL.revokeObjectURL(kept), 60_000)
+    setTimeout(() => URL.revokeObjectURL(kept), DOWNLOADING_MS)
   } catch (err) {
-    console.warn(`[It] ${to.pathname.split('/').pop()} could not be downloaded: ${err instanceof Error ? err.message : 'it did not arrive'}`)
+    // Said above the page and to its agent, as what the page's script fails with is: the person pressed something, and nothing came of it
+    const said = `${name} could not be downloaded: ${err instanceof Error ? err.message : 'it did not arrive'}`
+    console.warn(`[It] ${said}`)
+    fault(said)
+  }
+}
+/** How long what is being downloaded is kept for the browser to read, and how long the document it is downloaded from has to take it. */
+const DOWNLOADING_MS = 60_000
+const TAKEN_MS = 5000
+/** The document a file is downloaded from: it is handed the file and its name, once, and presses a link to it. */
+const ASIDE =
+  "<script>onmessage=(e)=>{const a=document.createElement('a');a.href=URL.createObjectURL(e.data.file);a.download=e.data.name;document.body.append(a);a.click();e.ports[0].postMessage(1)}</script><body>"
+/**
+ * Downloads a file from a frame of the page's own, out of sight in it: what a frame in the page may
+ * lead to is held to the page's policy, which names no addresses, and not to the site's. So nothing
+ * is opened for it. The frame is in the sandbox the page is in, with no origin but its own, and is
+ * let do nothing that the page is not. Fails where the frame does not take the file, as where the
+ * page has a policy of its own that lets no script written into it run.
+ */
+function downloadedAside(file: Blob, name: string): Promise<void> {
+  const aside = document.createElement('iframe')
+  aside.hidden = true
+  aside.srcdoc = ASIDE
+  return new Promise<void>((done, fail) => {
+    const { port1, port2 } = new MessageChannel()
+    const late = setTimeout(() => {
+      aside.remove()
+      fail(new Error('this browser did not take it'))
+    }, TAKEN_MS)
+    port1.onmessage = () => {
+      clearTimeout(late)
+      port1.close()
+      setTimeout(() => aside.remove(), DOWNLOADING_MS)
+      done()
+    }
+    aside.addEventListener('load', () => aside.contentWindow?.postMessage({ file, name }, '*', [port2]), { once: true })
+    document.documentElement.append(aside)
+  })
+}
+/**
+ * A link that a script made and follows without having put it in the document, as most do that save
+ * a file: no event of it reaches the window, so it is heard on the link itself, after the page's own
+ * handlers there.
+ */
+function savingApart<T>(link: EventTarget, follow: () => T): T {
+  if (!(link instanceof Element) || !isLink(link) || link.isConnected || !link.hasAttribute('download')) return follow()
+  const followed = (e: Event) => saves(link, e)
+  link.addEventListener('click', followed)
+  try {
+    return follow()
+  } finally {
+    link.removeEventListener('click', followed)
   }
 }
 /** What hears links followed: in the window, before the page's handlers and after them, and in a root, after the handlers there. Each is one function, so that putting it back where it is already does nothing. */
@@ -1416,8 +1531,14 @@ function beforeFollowing(target: unknown): void {
 }
 const dispatch = EventTarget.prototype.dispatchEvent
 EventTarget.prototype.dispatchEvent = function (this: EventTarget, event: Event) {
-  if (event?.type === 'click') beforeFollowing(this)
-  return dispatch.call(this, event)
+  if (event?.type !== 'click') return dispatch.call(this, event)
+  beforeFollowing(this)
+  try {
+    // As in the browser, only a click of the mouse's kind follows a link
+    return event instanceof MouseEvent ? savingApart(this, () => dispatch.call(this, event)) : dispatch.call(this, event)
+  } finally {
+    for (const [link, href] of withheld.splice(0)) link.setAttribute('href', href)
+  }
 }
 const requestSubmit = HTMLFormElement.prototype.requestSubmit
 if (typeof requestSubmit === 'function')
@@ -1436,7 +1557,7 @@ HTMLElement.prototype.click = function (this: HTMLElement) {
       if (to && SYSTEM.has(to.protocol) && !this.hasAttribute('download') && siteOpens()) return openedBySite(to.href)
     }
   }
-  return clickElement.call(this)
+  savingApart(this, () => clickElement.call(this))
 }
 const submitForm = HTMLFormElement.prototype.submit
 HTMLFormElement.prototype.submit = function (this: HTMLFormElement) {
@@ -1506,12 +1627,12 @@ for (const name of ['write', 'writeln'] as const) {
 // person cannot see a script fail: they see a button that does nothing, and take it for an
 // agent that does not answer. Only the first few are said: a script that fails on every
 // frame would otherwise say it sixty times a second.
-let faults = 0
 function fault(message: unknown): void {
-  if (faults >= 3) return
-  faults++
+  if (faults.length >= 3) return
   const text = typeof message === 'string' && message ? message : 'a script on this page failed'
-  send({ type: 'it:fault', message: text.slice(0, 300) })
+  const said: PageToSite = { type: 'it:fault', message: text.slice(0, 300) }
+  faults.push(said)
+  send(said)
 }
 window.addEventListener('error', (e) => {
   // A picture or a stylesheet that did not load raises an event here too, with no message: that is not a script failing
@@ -2514,7 +2635,7 @@ function askFullscreen(on: boolean, el: Element): Promise<void> {
       fullscreenEvent(el, 'error')
       reject(new TypeError(result.error))
     })
-    window.parent.postMessage({ type: 'it:fullscreen', requestId, on } satisfies PageToSite, config.app)
+    tellSite({ type: 'it:fullscreen', requestId, on })
   })
 }
 

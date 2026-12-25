@@ -22,6 +22,7 @@ import {
   constants,
   type Dirent,
   fsyncSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   openSync,
@@ -85,6 +86,15 @@ export interface Files {
    * Given what was declared of the file, 0 too where what is arriving is not that file.
    */
   nextPart(prefix: string, file: string, declared?: Declared): number
+  /**
+   * Gives a version, once it is declared, the files that an earlier version of the same page has
+   * under the same path with the same bytes. Answers with the paths of all that are in place now,
+   * and so need not be sent. What a file holds is never taken from what was declared: it was
+   * checked here as it arrived, or it is read now. The looking ends after five seconds, or sooner
+   * where little comes of it, and what was not found by then is sent. A file that is found is then
+   * the same file, under a name in each version, and is copied where the disk gives it no second name.
+   */
+  reuse(prefix: string, files: ({ path: string } & Declared)[], allowed: (move: () => void) => boolean): Promise<Set<string>>
   remove(prefix: string, file: string): Promise<void>
   declare(prefix: string, files: ({ path: string } & Declared)[], allowed?: (move: () => void) => boolean): Promise<void>
   /** The files declared for a version, or null if none were. */
@@ -102,6 +112,18 @@ export interface Files {
 }
 
 const PIECE = 64 * 1024
+/** How many earlier versions of a page are looked in for files that a new one has too, the newest first: the last one may never have arrived whole. */
+const LOOKED_IN = 3
+/** For how long files are looked for in earlier versions, and copied, while a new one is declared. The backend waits 25 seconds for that, and what is not come to is sent. */
+const LOOKING_MS = 5_000
+/** How much longer the looking may take over files it does not find than over those it does. Past that it is given up, since each of them is sent all the same. */
+const LOST_MS = 1_000
+/** How many files are looked for at the same time. */
+const LOOKED_AT_ONCE = 8
+/** A file that is read to know what it holds is read in larger pieces: nobody waits for the first of them. */
+const CHECKED_PIECE = 1024 * 1024
+/** How many files are given a second name in one hold of the lock that excludes deletion, so that whatever else waits for it does not wait long. */
+const LINKED_AT_ONCE = 50
 /** The name a file is kept under: made from its path, and from nothing else. */
 export const nameOf = (file: string) => createHash('sha256').update(file).digest('hex')
 const gone = (err: unknown) => ['ENOENT', 'ENOTDIR'].includes((err as { code?: string }).code ?? '')
@@ -110,14 +132,15 @@ const READ = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0)
 /** What is thrown when something under the folder is a link where a folder should be. It says which kind of trouble, and never where. */
 const linked = () => Object.assign(new Error('a folder under the content folder is a link'), { code: 'LINKED' })
 
-/** A file's bytes from an open handle, a piece at a time. The handle is closed as soon as the last of them is read, or when the reader stops wanting them. */
-function pieces(handle: FileHandle, offset: number, length: number): ReadableStream<Uint8Array> {
+/** A file's bytes from an open handle, a piece at a time. The handle is closed as soon as the last of them is read, or when the reader stops wanting them. Past `until`, no more of them are read, and the reader is told so. */
+function pieces(handle: FileHandle, offset: number, length: number, until = Number.POSITIVE_INFINITY): ReadableStream<Uint8Array> {
   let at = offset
   const end = offset + length
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
         if (at < end) {
+          if (Date.now() >= until) throw new Error('the time to read a stored file has run out')
           const piece = new Uint8Array(Math.min(PIECE, end - at))
           const { bytesRead } = await handle.read(piece, 0, piece.length, at)
           // A file that ends before it said it would is not passed off as the whole of itself
@@ -389,25 +412,31 @@ export function createFiles(folder: string): Files {
         throw err
       }
       placed = true
-      // Its name is made to last as its bytes were: until the folder it is in has been flushed,
-      // a loss of power can leave a file that was said to have arrived with no name on the disk.
-      // A system that does not let a folder be opened or flushed (Windows, and some disks that
-      // are shared over a network) keeps its names in its own way, and says so in one of a few
-      // ways that mean exactly that. Anything else is the disk failing, and is not passed over:
-      // a file whose name may not last has not arrived.
-      try {
-        const folder = await open(path.dirname(to), 'r')
-        try {
-          await folder.sync()
-        } finally {
-          await folder.close()
-        }
-      } catch (err) {
-        if (!['EISDIR', 'EPERM', 'EACCES', 'EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'EBADF'].includes((err as NodeJS.ErrnoException)?.code ?? '')) throw err
-      }
+      await flushNames(path.dirname(to))
       return 'placed'
     } finally {
       if (!placed) await unlink(temp).catch(() => {})
+    }
+  }
+
+  /**
+   * A file's name is made to last as its bytes were: until the folder it is in has been flushed,
+   * a loss of power can leave a file that was said to have arrived with no name on the disk.
+   * A system that does not let a folder be opened or flushed (Windows, and some disks that
+   * are shared over a network) keeps its names in its own way, and says so in one of a few
+   * ways that mean exactly that. Anything else is the disk failing, and is not passed over:
+   * a file whose name may not last has not arrived.
+   */
+  async function flushNames(dir: string): Promise<void> {
+    try {
+      const folder = await open(dir, 'r')
+      try {
+        await folder.sync()
+      } finally {
+        await folder.close()
+      }
+    } catch (err) {
+      if (!['EISDIR', 'EPERM', 'EACCES', 'EINVAL', 'ENOTSUP', 'EOPNOTSUPP', 'EBADF'].includes((err as NodeJS.ErrnoException)?.code ?? '')) throw err
     }
   }
 
@@ -429,10 +458,14 @@ export function createFiles(folder: string): Files {
       }
       // A file, or a link, which is removed as the link it is: what it points to is not touched
       if (left.files <= 0) return false
-      await unlink(full).catch((err) => {
+      try {
+        unlinked(full)
+      } catch (err) {
         if (!gone(err)) throw err
-      })
+      }
       left.files -= 1
+      // Whoever else waits for the service is answered in between: a version may have hundreds of files
+      await new Promise((resolve) => setImmediate(resolve))
     }
     // An upload that is arriving at this moment may have put a file back: then the folder stays,
     // with that file in it, and there is more to remove. A folder that cannot be removed for any
@@ -501,13 +534,109 @@ export function createFiles(folder: string): Files {
   // the same file with the same size, and neither written to nor changed in any way since, holds
   // those bytes, and is not read again to be checked. Anything else is read. Nothing of this is
   // kept anywhere but in memory, so a service that was started again reads what it finds.
-  const vouched = new Map<string, { is: string; sha256: string }>()
+  //
+  // It is remembered by the file and not by its name, since a file that versions of a page share
+  // has a name in each. The system notes a name that is given or taken as a change of the file.
+  // Where it was this service that did so, what is remembered is brought up to date.
+  const vouched = new Map<string, { is: string; sha256: string; name: string }>()
+  const which = (info: BigIntStats) => `${info.dev}:${info.ino}`
+  /** `name` is where the file is found from now on: the newest name it has. */
+  function remember(name: string, info: BigIntStats, sha256: string): void {
+    // A disk that gives its files no numbers tells none of them from another
+    if (info.ino === 0n) return
+    vouched.delete(which(info))
+    vouched.set(which(info), { is: identity(info), sha256, name })
+    if (vouched.size > VOUCHED_MOST) vouched.delete(vouched.keys().next().value!)
+  }
+  /** The checksum of a file that was checked and is as it was then. */
+  const remembered = (info: BigIntStats): string | undefined => {
+    const known = vouched.get(which(info))
+    return known?.is === identity(info) ? known.sha256 : undefined
+  }
   async function vouch(file: string, sha256: string): Promise<void> {
     const info = await lstat(file, { bigint: true }).catch(() => null)
-    if (!info?.isFile()) return
-    vouched.delete(file)
-    vouched.set(file, { is: identity(info), sha256 })
-    if (vouched.size > VOUCHED_MOST) vouched.delete(vouched.keys().next().value!)
+    if (info?.isFile()) remember(file, info, sha256)
+  }
+  /** The very same file, with nothing written to it, whatever names it was given or lost in between. */
+  const sameBytes = (a: BigIntStats, b: BigIntStats) => a.dev === b.dev && a.ino === b.ino && a.size === b.size && a.mtimeNs === b.mtimeNs
+
+  /**
+   * Takes one name of a file away. Where versions that stay have the file too, it goes on being
+   * remembered: from the twelfth version of a page on, the oldest goes with every publish, and
+   * every file they share would otherwise be read again for the next. Nothing is awaited, so that
+   * no other name is given or taken in between.
+   */
+  function unlinked(file: string): void {
+    const before = lstatSync(file, { bigint: true })
+    const known = before.isFile() && before.nlink > 1n && remembered(before) !== undefined ? vouched.get(which(before)) : undefined
+    unlinkSync(file)
+    if (!known || known.name === file) return
+    try {
+      const after = lstatSync(known.name, { bigint: true })
+      if (sameBytes(before, after)) remember(known.name, after, known.sha256)
+    } catch {
+      // It is read again when it is next asked about
+    }
+  }
+
+  /**
+   * The SHA-256 of what a file holds, read from it now and remembered: null where it is no file,
+   * where it changed meanwhile, or where it cannot be read to its end by `until`, which is told
+   * from how fast it goes, long before.
+   */
+  async function readBack(file: string, until: number): Promise<string | null> {
+    const handle = await open(file, READ).catch(() => null)
+    try {
+      const info = await handle?.stat({ bigint: true })
+      if (!handle || !info?.isFile()) return null
+      const hash = createHash('sha256')
+      const size = Number(info.size)
+      const piece = new Uint8Array(Math.min(CHECKED_PIECE, size))
+      const began = Date.now()
+      for (let at = 0; at < size; ) {
+        const now = Date.now()
+        if (now >= until || (now - began > 250 && ((now - began) / at) * (size - at) > until - now)) return null
+        const { bytesRead } = await handle.read(piece, 0, piece.length, at)
+        if (bytesRead === 0) return null
+        hash.update(piece.subarray(0, bytesRead))
+        at += bytesRead
+      }
+      const after = await handle.stat({ bigint: true })
+      if (identity(after) !== identity(info)) return null
+      const sha256 = hash.digest('hex')
+      remember(file, after, sha256)
+      return sha256
+    } catch {
+      return null
+    } finally {
+      await handle?.close().catch(() => {})
+    }
+  }
+
+  /** Whether a file is there with these bytes. Trouble in finding out is a no: the file can be sent. */
+  async function holds(file: string, f: Declared, until: number): Promise<boolean> {
+    const info = await lstat(file, { bigint: true }).catch(() => null)
+    if (!info?.isFile() || info.size !== BigInt(f.size)) return false
+    return (remembered(info) ?? (await readBack(file, until))) === f.sha256
+  }
+
+  /**
+   * Gives a file that is remembered a second name, with nothing awaited, and says whether that
+   * name now has its bytes. Where it does not, whatever is under the name is replaced when the
+   * file is copied or sent.
+   */
+  function shared(from: string, to: string, sha256: string): boolean {
+    try {
+      const before = lstatSync(from, { bigint: true })
+      if (remembered(before) !== sha256) return false
+      linkSync(from, to)
+      const after = lstatSync(to, { bigint: true })
+      if (!sameBytes(before, after)) return false
+      remember(to, after, sha256)
+      return true
+    } catch {
+      return false
+    }
   }
 
   // The files arriving in parts, by version and path
@@ -684,9 +813,71 @@ export function createFiles(folder: string): Files {
       return p.received
     },
 
+    async reuse(prefix, files, allowed) {
+      const until = Date.now() + LOOKING_MS
+      const own = versionFolder(prefix)
+      const page = path.dirname(own)
+      // Only the page's own versions, by their numbers. The files of its actions are in folders beside them
+      const number = Number(path.basename(own))
+      const earlier: string[] = []
+      const numbers = (await there(page)) ? (await readdir(page)).filter((n) => /^[0-9]{1,15}$/.test(n) && Number(n) < number) : []
+      for (const n of numbers.sort((a, b) => Number(b) - Number(a)).slice(0, LOOKED_IN))
+        if (await there(path.join(page, n)).catch(() => false)) earlier.push(path.join(page, n))
+      const inPlace = new Set<string>()
+      const found: { f: { path: string } & Declared; dir: string }[] = []
+      // What arrived of a publish that is gone on with is in its own folder
+      const places = (await there(own)) ? [own, ...earlier] : earlier
+      let next = 0
+      let lost = 0
+      const look = async () => {
+        while (next < files.length && Date.now() < until && lost < LOST_MS) {
+          const f = files[next++]!
+          const from = Date.now()
+          let at: string | undefined
+          for (const dir of places)
+            if (await holds(path.join(dir, nameOf(f.path)), f, until)) {
+              at = dir
+              break
+            }
+          if (at === own) inPlace.add(f.path)
+          else if (at !== undefined) found.push({ f, dir: at })
+          lost += at === undefined ? Date.now() - from : from - Date.now()
+        }
+      }
+      if (places.length > 0) await Promise.all(Array.from({ length: LOOKED_AT_ONCE }, look))
+      if (found.length === 0 || !(await folderFor(prefix, found[0]!.f.path))) return inPlace
+      const copied: typeof found = []
+      let linked = false
+      for (let at = 0; at < found.length; at += LINKED_AT_ONCE) {
+        // Under the lock that deletion takes, and only what is still declared so: see `stillDeclared`
+        allowed(() => {
+          const current = new Map(declaredNow(prefix)?.map((f) => [f.path, f]))
+          for (const one of found.slice(at, at + LINKED_AT_ONCE)) {
+            const { path: file, size, sha256 } = one.f
+            if (current.get(file)?.size !== size || current.get(file)?.sha256 !== sha256) continue
+            if (shared(path.join(one.dir, nameOf(file)), kept(prefix, file), sha256)) {
+              inPlace.add(file)
+              linked = true
+            } else copied.push(one)
+          }
+        })
+        await new Promise((resolve) => setImmediate(resolve))
+      }
+      if (linked) await flushNames(own)
+      for (const { f, dir } of copied) {
+        if (Date.now() >= until) break
+        const handle = await opened(dir, nameOf(f.path)).catch(() => null)
+        if (!handle) continue
+        // Checked as it is written, as a file that is sent is
+        const wrote = await this.write(prefix, f.path, pieces(handle, 0, f.size, until), f, allowed).catch(() => 'cut_short')
+        await handle.close().catch(() => {})
+        if (wrote === 'ok') inPlace.add(f.path)
+      }
+      return inPlace
+    },
+
     async remove(prefix, file) {
       const at = kept(prefix, file)
-      vouched.delete(at)
       if (!(await there(path.dirname(at)))) return
       await unlink(at).catch((err) => {
         if (!gone(err)) throw err
@@ -742,10 +933,10 @@ export function createFiles(folder: string): Files {
       if (!/^[0-9a-f]{64}$/.test(name)) return null
       // A file this service checked as it arrived, and that is as it was then, is not read again
       const at = path.join(versionFolder(prefix), name)
-      const known = vouched.get(at)
-      if (known && (await there(path.dirname(at)))) {
+      if (await there(path.dirname(at))) {
         const info = await lstat(at, { bigint: true }).catch(() => null)
-        if (info?.isFile() && identity(info) === known.is) return known.sha256
+        const known = info?.isFile() ? remembered(info) : undefined
+        if (known !== undefined) return known
       }
       const handle = await opened(versionFolder(prefix), name)
       if (!handle) return null

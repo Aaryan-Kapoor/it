@@ -80,7 +80,7 @@ test('a failed inner view recovers without a press once its pending request sett
   expect(host!.textContent).toBe('The page recovered')
 })
 
-test('a persistently failing inner view stops after four increasingly spaced retries and retains manual Retry', async () => {
+test('a persistently failing inner view is tried again less and less often, never given up, and retains manual Retry', async () => {
   let attempted = 0
   await render(() => {
     attempted++
@@ -95,8 +95,13 @@ test('a persistently failing inner view stops after four increasingly spaced ret
     expect(attempted).toBeGreaterThan(before)
   }
   const stopped = attempted
-  await act(async () => vi.advanceTimersByTimeAsync(600_000))
+  await act(async () => vi.advanceTimersByTimeAsync(299_000))
   expect(attempted).toBe(stopped)
+  for (let n = 0; n < 3; n++) {
+    const before = attempted
+    await act(async () => vi.advanceTimersByTimeAsync(300_000))
+    expect(attempted).toBeGreaterThan(before)
+  }
   const retry = [...host!.querySelectorAll('button')].find((button) => button.textContent === 'Try again')!
   await act(async () => retry.click())
   expect(attempted).toBeGreaterThan(stopped)
