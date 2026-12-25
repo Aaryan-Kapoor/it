@@ -237,8 +237,10 @@ jobs:
       # Refuses a program that does not carry the backend's functions
       - id: build
         run: node packages/cli/release.mjs
-      # Each of the three checks of what was built is run whatever became of the others, and
-      # the programs are kept only when all three passed
+      # Each check here of what was built is run whatever became of the others, and the programs
+      # are kept only when all of them passed. The install script and the install line take
+      # longer than the build, and no other job needs what they find, so on Linux they are run
+      # as on the other systems, by the job that starts the programs
       - name: The checksums match and the Linux program runs
         run: |
           set -euo pipefail
@@ -290,14 +292,6 @@ jobs:
           said=$("$beside/it" --version 2>&1)
           echo "$said"
           ! grep -q 'loaded from beside it' <<< "$said"
-      - name: The install script installs it, from a stand-in for the releases on this machine
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node e2e/install.mjs
-      # The line a person pastes, typed into bash at a real terminal, and the keys they press at
-      # setup's first question, which must be heard
-      - name: The install line, pasted at a terminal, hands the keys to setup
-        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
-        run: node e2e/install-line.mjs
       - name: Bun bundles what the third-party notices say it does, and is the build of Bun they describe
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node scripts/notices.mjs --check --bun
@@ -308,10 +302,10 @@ jobs:
           retention-days: 7
           if-no-files-found: error
 
-  # The macOS and Windows programs, which are built on Linux, each started on
-  # the system it is for, and that system's own install script run there. Both
-  # are part of the gate, so that an install script that stops working on
-  # either system stops a merge.
+  # The programs, which are built on Linux, each started on the system it is
+  # for, and that system's own install script run there. All are part of the
+  # gate, so that an install script that stops working on any system stops a
+  # merge.
   #
   # There are two programs for macOS, and each is started on a Mac of its own
   # kind. A Mac with Apple silicon runs nothing unsigned, and Bun signs the
@@ -334,6 +328,8 @@ jobs:
             program: it-darwin-x64
           - os: windows-latest
             program: it-windows-x64.exe
+          - os: ubuntu-latest
+            program: it-linux-x64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -371,18 +367,20 @@ jobs:
           export IT_HOME="$RUNNER_TEMP/it-home"
           "./$PROGRAM" --version
           "./$PROGRAM" --help > /dev/null
-      # install.sh on macOS and install.ps1 on Windows, neither of which the build machine can run
+      # install.sh on macOS and Linux, and install.ps1 on Windows
       # On Windows it also lets the script put the folder on the account's PATH, and checks that
       # a bare `it` then runs It and not the `It` command of Pester, which Windows comes with
       - name: The install script for this system installs it
         run: node e2e/install.mjs "$RUNNER_TEMP/it-programs"
-      # The line a person pastes, typed into zsh and into bash at a real terminal, and the keys
+      # The line a person pastes, typed into zsh (on a Mac) and into bash at a real terminal, and the keys
       # they press at setup's first question, which must be heard: on macOS the program hears
       # nothing from /dev/tty itself, and the install hands it the terminal's own device
       - name: The install line, pasted at a terminal, hands the keys to setup
-        if: runner.os == 'macOS'
+        if: runner.os != 'Windows'
         run: node e2e/install-line.mjs "$RUNNER_TEMP/it-programs"
+      # On Linux the workflow for macOS and Windows runs it, under systemd
       - name: The native service recovers and waits for a slow stop
+        if: runner.os != 'Linux'
         env:
           PROGRAM: ${{ matrix.program }}
         run: IT_BIN="$RUNNER_TEMP/it-programs/$PROGRAM" node e2e/service.mjs
