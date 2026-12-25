@@ -99,6 +99,12 @@ const choose = (address: string) =>
     Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(select, address)
     select.dispatchEvent(new Event('change', { bubbles: true }))
   })
+/** Presses a key where the keyboard is, and says whether the site took it for itself: an arrow left to the browser chooses what it comes to. */
+const arrow = async (key: string, more: KeyboardEventInit = {}) => {
+  const e = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more })
+  await act(async () => void document.activeElement!.dispatchEvent(e))
+  return e.defaultPrevented
+}
 const text = (selector: string) => document.querySelector(selector)?.textContent ?? null
 
 beforeEach(() => {
@@ -863,6 +869,8 @@ describe('the network as a switch', () => {
   const ways = () => [...host.querySelectorAll<HTMLInputElement>('.net-way input')]
   const said = () => text('.net-said')
   const pick = (n: number) => act(async () => ways()[n]!.click())
+  /** Whether what was chosen is still being done, and nothing more can be chosen meanwhile. */
+  const turns = () => host.querySelector('.net-ways')!.getAttribute('aria-disabled') === 'true'
   const networkStands = (more: Record<string, unknown>) => networkIs(stands(more) as never)
   async function panel() {
     const { NetworkSwitch } = await import('./network')
@@ -883,13 +891,31 @@ describe('the network as a switch', () => {
     expect(asked).toEqual([{ to: 'on' }])
     // What was chosen is shown as chosen while it is being done, and nothing more can be chosen meanwhile
     expect(ways()[1]!.checked).toBe(true)
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(true)
+    expect(turns()).toBe(true)
     expect(said()).toBe('Turning the network on…')
     // The service opened its door and said so, of this very asking: the switch is as the door is, and says no more
     await networkStands({ on: true, addresses: [LAN], answered: { to: 'on', at: Date.now() + 1000, ok: true, asked: ASKED } })
     expect(ways().map((w) => w.checked)).toEqual([false, true, false])
     expect(said()).toBeNull()
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(turns()).toBe(false)
+  })
+
+  test('the arrows move among the choices and choose none, Space or Enter chooses the one they are on, and the keyboard stays there while it is done', async () => {
+    watched['network:get'] = stands({ canTailnet: true })
+    await panel()
+    ways()[0]!.focus()
+    // On the way to the tailnet It is opened to nobody
+    for (const n of [1, 2, 0]) expect([await arrow('ArrowDown'), document.activeElement === ways()[n]]).toEqual([true, true])
+    // With Shift too, which a browser chooses with all the same
+    expect([await arrow('ArrowUp', { shiftKey: true }), document.activeElement === ways()[2]]).toEqual([true, true])
+    expect([asked, ways().map((w) => w.checked)]).toEqual([[], [true, false, false]])
+    await arrow('Enter')
+    expect(asked).toEqual([{ to: 'tailscale' }])
+    expect([turns(), document.activeElement === ways()[2], ways()[2]!.matches(':disabled')]).toEqual([true, true, false])
+    // Nothing more is asked for until that is done
+    await arrow('ArrowUp')
+    await arrow('Enter')
+    expect([asked.length, ways().map((w) => w.checked)]).toEqual([1, [false, false, true]])
   })
 
   test('says why in a sentence where the service could not do what was asked, and goes back to how the door stands', async () => {
@@ -919,7 +945,7 @@ describe('the network as a switch', () => {
     // And it is over for good: what another tab is refused afterwards is not said here as this one's
     await networkStands({ on: true, addresses: [LAN], answered: { to: 'tailscale', at: Date.now() + 2000, ok: false, why: 'no_tailnet', asked: ASKED + 7 } })
     expect(said()).toBeNull()
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(turns()).toBe(false)
   })
 
   test('an asking that another took the place of before the service came to it is over, with nothing said, and the choice is as the network stands', async () => {
@@ -930,7 +956,7 @@ describe('the network as a switch', () => {
     await networkStands({ asked: { to: 'off', at: ASKED + 3 } })
     expect(said()).toBeNull()
     expect(ways().map((w) => w.checked)).toEqual([true, false, false])
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(turns()).toBe(false)
   })
 
   test('nobody is left at a choice they cannot make: an asking that nothing is heard of gives the choice back, and says so', async () => {
@@ -943,10 +969,10 @@ describe('the network as a switch', () => {
     // The command it names is shown as a command, and not between backticks
     expect(host.querySelector('.net-said code')!.textContent).toBe('it status')
     expect(said()).not.toContain('`')
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(true)
+    expect(turns()).toBe(true)
     await act(async () => void (await vi.advanceTimersByTimeAsync(GIVEN_UP)))
     expect(said()).toBe('It has not said what became of that. The choice shows how the network stands now.')
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(turns()).toBe(false)
     expect(ways().map((w) => w.checked)).toEqual([true, false, false])
   })
 
@@ -963,7 +989,7 @@ describe('the network as a switch', () => {
       expect(said()).toContain('It has not taken that yet.')
       await act(async () => void (await vi.advanceTimersByTimeAsync(GIVEN_UP)))
       expect(said()).toBe('It has not said what became of that. The choice shows how the network stands now.')
-      expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+      expect(turns()).toBe(false)
     } finally {
       learnClock(Date.now())
     }
@@ -989,11 +1015,11 @@ describe('the network as a switch', () => {
     // The first asking is refused only now
     await act(async () => refuse(new ConvexError({ code: 'busy', message: 'The first asking was refused.' })))
     expect(said()).toBe('Turning the network on…')
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(true)
+    expect(turns()).toBe(true)
     // And the second is still known by its name when the service answers it
     await networkStands({ answered: { to: 'on', at: Date.now() + 1000, ok: false, why: 'cannot_listen', asked: ASKED } })
     expect(said()).toContain('It could not listen on that machine’s network addresses, so the network is left off.')
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(turns()).toBe(false)
   })
 
   test('an asking the backend refuses is over at once, and what the backend said is shown', async () => {
@@ -1003,7 +1029,7 @@ describe('the network as a switch', () => {
     await panel()
     await pick(1)
     expect(said()).toBe('The asking was refused.')
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(turns()).toBe(false)
   })
 
   test('a choice made while It cannot be reached is refused at once and never made later, with a question asked before it and without one', async () => {
@@ -1015,7 +1041,7 @@ describe('the network as a switch', () => {
     // The choice is as the network stands, and can be made again
     expect(said()).toBe(away)
     expect(ways().map((w) => w.checked)).toEqual([true, false, false])
-    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    expect(turns()).toBe(false)
     await act(async () => root.unmount())
     host.remove()
     // From a browser that would lose It by it, in the question
@@ -1215,6 +1241,19 @@ describe('where the links agents give are', () => {
     await networkIs(stands({ on: true, addresses: [NAMED], tailnet: true, link: 'tailnet', links: { local: HERE, tailnet: NAMED } }) as never)
     expect(chosen()).toEqual([false, true])
     expect(host.querySelector('.net-said')).toBeNull()
+  })
+
+  test('the arrows move among the places and choose none, and Enter chooses the one they are on, where the keyboard stays', async () => {
+    watched['network:get'] = stands({ on: true, addresses: [NAMED], tailnet: true, links: { local: HERE, tailnet: NAMED } })
+    answers['network:link'] = () => new Promise(() => {})
+    await panel()
+    places()[0]!.focus()
+    expect([await arrow('ArrowDown'), document.activeElement === places()[1], asked]).toEqual([true, true, []])
+    await arrow('Enter')
+    expect([asked, document.activeElement === places()[1], places()[1]!.matches(':disabled')]).toEqual([[{ to: 'tailnet' }], true, false])
+    // Until It has answered, no other is asked for
+    await act(async () => places()[0]!.click())
+    expect(asked).toHaveLength(1)
   })
 
   test('chosen while It cannot be reached, it is said to wait', async () => {
