@@ -46,6 +46,8 @@ interface Said {
   text: string
   tone: 'info' | 'error'
   action?: SaidAction
+  /** What is under it can be pressed through it, and it goes in its time wherever the mouse rests. */
+  through?: true
   /** How long it is shown for, counted only while it can be seen and nobody is at it. */
   ms: number
 }
@@ -63,11 +65,13 @@ const unsay = (id: number) => {
  * Shows a few words over whatever is on screen, for a moment, with one thing to do about them
  * where there is one. Words with something to do stay long enough to be read and done.
  */
-export function say(text: string, tone: Said['tone'] = 'info', action?: SaidAction): void {
+export function say(text: string, tone: Said['tone'] = 'info', action?: SaidAction, through?: true): void {
   const id = nextId++
-  said = [...said, { id, text, tone, ...(action ? { action } : {}), ms: action ? 7000 : tone === 'error' ? 6000 : 2600 }]
+  said = [...said, { id, text, tone, ...(action ? { action } : {}), ...(through ? { through } : {}), ms: action ? 7000 : tone === 'error' ? 6000 : 2600 }]
   tell()
 }
+/** Says that a button of a page was pressed before the page could hear it. The person will press that button again, and this may lie right over it. */
+export const sayStillLoading = (): void => say('This page was still loading, so that press did nothing.', 'info', undefined, true)
 /** What a press that It is not there to take is said to do. The connection sends it, from this tab's memory alone, once It is back. */
 export const WAITS = 'Can’t reach It. This waits, and is done when It is back. Keep this tab open.'
 /** How long something asked of It may go unanswered with no connection before it is said to wait: a connection that drops for a moment comes back sooner. */
@@ -313,6 +317,7 @@ function Own({ s, waiting }: { s: Said; waiting: boolean }) {
     <div
       className={`toast toast--own${s.tone === 'error' ? ' toast--error' : ''}${s.action ? ' toast--act' : ''}`}
       role={s.tone === 'error' ? 'alert' : 'status'}
+      data-through={s.through}
       {...on}
     >
       <p className="toast-text">{s.text}</p>

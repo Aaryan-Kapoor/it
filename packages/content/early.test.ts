@@ -194,6 +194,13 @@ describe.each(BROWSERS)('a press on a page that is still being read, in %s', (_n
     expect(await presses(tab)).toEqual(own(1))
   })
 
+  it('is no reason to tell of an onkeydown written in the page that is no script, which nobody has asked for yet', async () => {
+    const { tab } = await begun(`<div onkeydown="this is no script">${GO}</div><script>window.addEventListener('error', () => did.push('error'))</script>`)
+    await tab.locator('#go').click()
+    expect(await told(tab)).toBe(0)
+    expect(await did(tab)).toEqual([])
+  })
+
   it('is not told of once the page has been read, nor by the small page of a call, nor where a script pressed', async () => {
     const after = await begun(GO)
     await after.read()

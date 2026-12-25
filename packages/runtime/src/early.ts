@@ -23,7 +23,11 @@ export function pressedEarly(tell: () => void): void {
   const listening = new WeakSet<object>()
   const hears = (on: EventTarget): boolean => {
     if (listening.has(on)) return true
-    for (const name in on) if (name.startsWith('on') && HEARD_BY.test(name.slice(2)) && (on as unknown as Record<string, unknown>)[name]) return true
+    for (const name in on)
+      if (name.startsWith('on') && HEARD_BY.test(name.slice(2)))
+        if ((on instanceof Element && on.hasAttribute(name)) || (on as unknown as Record<string, unknown>)[name])
+          // One written in the page is only looked for: read, it would be told as an error now where it is no script
+          return true
     return false
   }
   const pressed = (e: MouseEvent) => {

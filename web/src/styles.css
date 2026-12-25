@@ -3666,6 +3666,10 @@ main:has(.modal-overlay) {
   padding: 10px 15px;
   width: auto;
 }
+/* Said of a button that the person is about to press again, which may be right under it */
+.toast--own[data-through] {
+  pointer-events: none;
+}
 /* Words with one thing to do about them, such as Undo: the button sits after the words, on one line where it fits */
 .toast--act {
   flex-direction: row;

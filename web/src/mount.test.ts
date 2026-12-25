@@ -70,9 +70,9 @@ vi.mock('convex/react', () => ({
     args.since === undefined ? state : changed && args.since < (changed.revision as number) ? changed : { revision: args.since },
 }))
 
-/** What the site said to the person in its own few words. */
-const saying: string[] = []
-vi.mock('./notifications', async (real) => ({ ...(await real<typeof import('./notifications')>()), say: (text: string) => saying.push(text) }))
+/** How often the site said that a press came while its page was still loading. */
+let saying = 0
+vi.mock('./notifications', async (real) => ({ ...(await real<typeof import('./notifications')>()), sayStillLoading: () => void saying++ }))
 
 // Where pages are shown from: the name the site itself was reached by, on the port after its own
 const PAGES = `http://${location.hostname}:${Number(location.port) + 1}`
@@ -194,7 +194,7 @@ beforeEach(() => {
   window.dispatchEvent(new Event('click'))
   vi.useRealTimers()
   calls.length = 0
-  saying.length = 0
+  saying = 0
   storeRefusal = null
   changed = null
   refuseTicket = false
@@ -3893,7 +3893,6 @@ describe('how long the first page in a tab took, for the counts of how It is use
 })
 
 describe('a button pressed before the page could hear it', () => {
-  const LOADING = 'This page is still loading. Press again in a moment.'
   test('is said to the person, once while that may be on the screen, and to neither the page nor its agent', async () => {
     const page = await show()
     await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
@@ -3902,11 +3901,11 @@ describe('a button pressed before the page could hear it', () => {
     const port = page.ports()[0]!
     const heard = await page.send(port, { type: 'it:early' })
     await page.send(port, { type: 'it:early' })
-    expect(saying).toEqual([LOADING])
+    expect(saying).toBe(1)
     vi.setSystemTime(Date.now() + 60_000)
     await page.send(port, { type: 'it:early' })
     vi.useRealTimers()
-    expect(saying).toEqual([LOADING, LOADING])
+    expect(saying).toBe(2)
     expect(heard.filter((m) => m.type !== 'it:state' && m.type !== 'it:fullscreen')).toEqual([])
     expect(calls.filter((c) => c.fn.startsWith('actions:'))).toEqual([])
   })
@@ -3916,6 +3915,6 @@ describe('a button pressed before the page could hear it', () => {
     await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
     page.frame.blur()
     await page.send(page.ports()[0]!, { type: 'it:early' })
-    expect(saying).toEqual([])
+    expect(saying).toBe(0)
   })
 })

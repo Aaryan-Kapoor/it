@@ -64,7 +64,7 @@ import {
   usedNow,
   whileTheBrowserAsks,
 } from './media'
-import { say } from './notifications'
+import { sayStillLoading } from './notifications'
 import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
 import { reportPage } from './presence'
 import type { SeatSpot } from './seat'
@@ -89,8 +89,7 @@ const HANDS_ON_MS = 3000
 const ADVANCE_TRIES = 3
 /** The most that is kept of what a document asks of the site while its showing is behind another. */
 const HELD_BEHIND_MOST = 1000
-/** Said where a button of a page was pressed before the page could hear it, and how soon it may be said again. */
-export const STILL_LOADING = 'This page is still loading. Press again in a moment.'
+/** How soon it may be said again that a button was pressed before its page could hear it. */
 const EARLY_SAID_MS = 3000
 const ADVANCE_WAIT_MS = 5000
 /** The most a document may hand to the one that takes its place, written out. */
@@ -1002,7 +1001,7 @@ export function Mount({
       if (message.type === 'it:early') {
         if (!inFrame() || Date.now() - early.current < EARLY_SAID_MS) return
         early.current = Date.now()
-        say(STILL_LOADING)
+        sayStillLoading()
         return
       }
       // The finder's key, pressed in the page and not used by it: the finder opens as from anywhere on the site
