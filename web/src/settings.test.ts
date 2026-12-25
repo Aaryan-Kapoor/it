@@ -141,8 +141,11 @@ describe('what each kind of session is offered', () => {
     await answer(true)
     expect(question()).toBeNull()
     expect(calls).toEqual([{ fn: 'displays:forget', args: { displayId: 'display-2' } }])
-    // And the keyboard is back where it was
+    // And the keyboard is back where it was, until the display goes, and then on the one that is left
     expect(document.activeElement).toBe(forget)
+    watched['displays:list'] = [DISPLAYS[0]]
+    await act(async () => root.render(createElement(Displays, { thisDisplay: 'display-1' })))
+    expect(document.activeElement?.getAttribute('aria-label')).toBe('Rename Chrome on Linux')
   })
 
   test('however the field for a display’s name is left, by Escape, by Cancel or by saving, the keyboard is back on Rename', async () => {
@@ -217,8 +220,8 @@ describe('what each kind of session is offered', () => {
     await forget(1)
     await forget(0)
     expect(asked).toEqual([
-      'Forget “Kitchen TV”? It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used. 2 paired browsers and 1 machine came from it, and are ended with it. This browser is one of them.',
-      'Forget this display? This browser is signed out, and has to be paired again before it can be used.',
+      'Forget “Kitchen TV”? It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used. It leaves this list, and its name and its settings go with it. 2 paired browsers and 1 machine came from it, and are ended with it. This browser is one of them.',
+      'Forget this display? This browser is signed out, and has to be paired again before it can be used. It leaves this list, and its name and its settings go with it.',
     ])
     expect(calls).toEqual([])
   })
@@ -245,7 +248,7 @@ describe('what each kind of session is offered', () => {
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
     await act(async () => [...host.querySelectorAll('ul.rows')[0]!.querySelectorAll('li')][1]!.querySelectorAll('button')[1]!.click())
     expect(question()).toBe(
-      'Forget “Kitchen TV”? It is signed out, and pages open on it stop working, usually at once. It has to be paired again before it can be used. 1 paired browser and 1 machine came from it, and are ended with it.',
+      'Forget “Kitchen TV”? Its browser is no longer paired, so nothing is open on it. It leaves this list, and its name and its settings go with it. 1 paired browser and 1 machine came from it, and are ended with it.',
     )
     await answer(false)
     expect(calls).toEqual([])
@@ -286,6 +289,10 @@ describe('the switch that opens a display to agents or closes it', () => {
     expect(host.textContent).not.toContain('Closed to agents')
     await act(async () => learnTakes(['displays.allowAgents']))
     expect(switches().map((i) => i.checked)).toEqual([true, false])
+    // What it does is said in words, and not only to a pointer that rests on it
+    expect(switches()[0]!.closest('label')!.querySelector('.switch-sub')!.textContent).toBe(
+      'Whether agents may show pages and send notifications here. A page already open here stays as it is.',
+    )
     // Each named with its display, for whoever hears it
     expect(switches().map((i) => i.getAttribute('aria-label'))).toEqual(['Open to agents, Chrome on Linux', 'Open to agents, Kitchen TV'])
     expect(host.textContent).toContain('Closed to agents')
@@ -369,6 +376,38 @@ describe('locking a display to a page from the Displays page', () => {
     ])
     learnTakes([])
   })
+
+  test('the page chosen is shown from the choosing, as on its way until It has answered, and what locking does is said in words', async () => {
+    const { learnTakes } = await import('./lib')
+    learnTakes(['displays.lock'])
+    watched['displays:list'] = [{ ...DISPLAYS[0]!, lockedTo: null }]
+    watched['artifacts:list'] = [
+      { id: 'page-1', slug: 'plan', title: 'Plan', version: 1 },
+      { id: 'page-2', slug: 'board', title: 'Board', version: 2 },
+    ]
+    const waiting: ((said: unknown) => void)[] = []
+    answers['displays:lock'] = () => new Promise((resolve) => waiting.push(resolve))
+    const { Displays } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    const pick = host.querySelector<HTMLSelectElement>('label.lock-pick select')!
+    const stands = () => [pick.value, pick.closest('label')!.querySelector('.switch-text')!.firstChild!.textContent]
+    const choose = (value: string) =>
+      act(async () => {
+        pick.value = value
+        pick.dispatchEvent(new Event('change', { bubbles: true }))
+      })
+    expect(pick.closest('label')!.querySelector('.switch-sub')!.textContent).toBe('Keeps the display to one page, and agents show no other there.')
+    await choose('page-1')
+    expect(stands()).toEqual(['page-1', 'Locking to…'])
+    // Another chosen meanwhile is the one shown, also once the first has been answered
+    await choose('page-2')
+    await act(async () => waiting[0]!({ revoked: true }))
+    expect(stands()).toEqual(['page-2', 'Locking to…'])
+    await act(async () => waiting[1]!({ revoked: true }))
+    // Answered, it shows how the display stands, which the list says
+    expect(stands()).toEqual(['', 'Locked to'])
+    learnTakes([])
+  })
 })
 
 describe('a name another display has', () => {
@@ -401,6 +440,9 @@ describe('a name another display has', () => {
     ])
     // The field stays open, beside what was said of it
     expect(kitchen().querySelector('input[aria-label="Display name"]')).not.toBeNull()
+    // Given up, it takes what was said of it along
+    await act(async () => [...kitchen().querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click())
+    expect(host.querySelector('[role="alert"]')).toBeNull()
   })
 })
 
@@ -434,6 +476,8 @@ describe('notifications that this browser blocks for It', () => {
     pushAnswer = 'Could not turn on notifications'
     await act(async () => notify().click())
     expect(host.querySelector('[role="alert"]')!.textContent).toBe('Could not turn on notifications.')
+    // In the row of the switch that was pressed, and not under the whole group
+    expect(host.querySelector('[role="alert"]')!.closest('li')).toBe(notify().closest('li'))
   })
 })
 
@@ -477,7 +521,7 @@ describe('erasing everything', () => {
     await show(createElement(Settings, { user: 'user-1', owner: true, display: DISPLAYS[0]!, onSignOut: () => {} }))
     // The row opens a dialog, which says in two sentences what is removed and what it takes to use It again
     expect(host.querySelector('input[aria-label="Type erase everything to confirm"]')).toBeNull()
-    await press('Erase…')
+    await press('Erase')
     const said = host.querySelector('[role="dialog"]')!.textContent
     expect(said).toContain('This removes every page, its files and every record of them, and signs out every display and machine. It cannot be undone.')
     expect(said).toContain('Afterwards, run it setup to use It again.')
@@ -505,7 +549,7 @@ describe('erasing everything', () => {
     const { Settings } = await import('./settings')
     const { isLeaving } = await import('./lib')
     await show(createElement(Settings, { user: 'user-1', owner: true, display: DISPLAYS[0]!, onSignOut: () => {} }))
-    await press('Erase…')
+    await press('Erase')
     await type(host.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement, 'erase everything')
     await press('Erase everything')
     expect(host.querySelector('[role="alert"]')!.textContent).toBe('Nothing was erased.')
@@ -664,6 +708,22 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     })
     // It names no screen: that is chosen for one start alone
     expect(control('show')).toBeNull()
+  })
+
+  test('with no agent app on, says so under them, as the composer does, and leads to Machines', async () => {
+    const { Settings } = await import('./settings')
+    watched['machines:list'] = [
+      { ...studio, wanted: [], starts: ['claude-code', 'codex'], harnesses: studio.harnesses.map((h) => ({ ...h, addon: 'not_connected' })) },
+    ]
+    await show(createElement(Settings, { user: 'user-1', owner: true, display: mine, onSignOut: () => {}, starting: true }))
+    const said = host.querySelector('.starts .notice')!
+    expect(said.querySelector('span')!.textContent).toBe('Claude Code and Codex are off for It on studio. Turn one on under Machines.')
+    await act(async () => said.querySelector('button')!.click())
+    expect(location.pathname).toBe('/machines')
+    await act(async () => root.unmount())
+    host.remove()
+    await settings()
+    expect(host.querySelector('.starts .notice')).toBeNull()
   })
 
   test('then three switches, each one line by its name, of which two are kept in this browser', async () => {

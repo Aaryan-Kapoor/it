@@ -2085,7 +2085,7 @@ describe('erasing everything', () => {
     await start('/settings')
     expect(Object.keys(localStorage).filter((name) => name.startsWith('it.')).length).toBeGreaterThan(2)
     // The phrase is asked for in a dialog of its own, which the row's button opens
-    await press('Erase…')
+    await press('Erase')
     const phrase = host.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(phrase, 'erase everything')
@@ -2106,7 +2106,7 @@ describe('erasing everything', () => {
   const kept = () => [...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter((name) => name.startsWith('it.') && name !== 'it.cookies').sort()
   const confirmErasing = async () => {
     // The phrase is asked for in a dialog of its own, which the row's button opens
-    await press('Erase…')
+    await press('Erase')
     const phrase = host.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(phrase, 'erase everything')

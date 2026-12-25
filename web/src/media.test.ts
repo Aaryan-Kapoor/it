@@ -470,6 +470,15 @@ describe('what It’s bar shows of the microphone and the camera', () => {
     expect(confirm).not.toHaveBeenCalled()
     confirm.mockRestore()
   })
+
+  test('under Settings, what takes it back says whose it is, for whoever hears it', async () => {
+    const { MediaGrants } = await import('./recording')
+    allow('person-1', grant('page-1', ['mic']))
+    await act(async () => root.render(createElement(MediaGrants, { user: 'person-1' })))
+    const title = host.querySelector('.rows .row-name')!.textContent
+    expect(title).toBeTruthy()
+    expect(button('Take back')!.getAttribute('aria-label')).toBe(`Take back the microphone from “${title}”`)
+  })
 })
 
 /** What the stand-ins put in place of the browser's own, given back after each test. */

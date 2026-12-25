@@ -2,8 +2,9 @@
 // browser with a stand-in backend. What it must get right: such an app is said to be turned off
 // and never to be connecting, Turn back on asks the machine with nothing but the app's name, and
 // what the machine answers is said beside it.
-import { TAKES, WAKE_MODES } from '@it/protocol'
+import { CONVERSATIONS_OWN, TAKES, WAKE_MODES } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
+import { ConvexError } from 'convex/values'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -12,9 +13,14 @@ const NOW = Date.UTC(2026, 10, 11, 12)
 type Turn = { harness: string; at: number; state: 'asked' | 'working' | 'failed' | 'done'; why?: string }
 let machines: Record<string, unknown>[]
 const asked: { name: string; args: unknown }[] = []
+/** What the stand-in backend refuses everything with, where it does. */
+let refuses = ''
 vi.mock('convex/react', () => ({
   useConvex: () => ({}),
-  useMutation: (fn: unknown) => async (args: unknown) => void asked.push({ name: getFunctionName(fn as never), args }),
+  useMutation: (fn: unknown) => async (args: unknown) => {
+    asked.push({ name: getFunctionName(fn as never), args })
+    if (refuses) throw new ConvexError({ code: 'invalid', message: refuses })
+  },
   useQuery: (fn: unknown) => (getFunctionName(fn as never) === 'machines:list' ? machines : undefined),
 }))
 // Revoking a machine, and the addresses of the network, have tests of their own
@@ -60,6 +66,7 @@ async function shown() {
 beforeEach(() => {
   vi.spyOn(Date, 'now').mockReturnValue(NOW)
   asked.length = 0
+  refuses = ''
   machines = [machine()]
 })
 afterEach(() => {
@@ -208,6 +215,7 @@ describe('how a reopened conversation runs, chosen beside an app’s Auto-wake',
     const label = row('Codex').querySelector('.wake-modes label')!
     expect(label.textContent).toBe('How Codex is reopened')
     expect(label.getAttribute('for')).toBe(pick('Codex')!.id)
+    expect(pick('Codex')!.getAttribute('aria-label')).toBe('How Codex is reopened, the laptop')
     // One line, for the mode in force, and nothing more
     expect(row('Codex').querySelectorAll('.wake-mode-say')).toHaveLength(1)
     expect(line('Codex')).toBe('Codex’s own reviewer decides each command that would have asked you.')
@@ -291,6 +299,18 @@ describe('how a reopened conversation runs, chosen beside an app’s Auto-wake',
     expect(line('Claude Code')).toBe('This machine runs an older It, which holds to this choice only once it is updated.')
   })
 
+  test('says that new pages start in the mode as well, where the machine starts the app and a start can run in it', async () => {
+    const TOO = 'New pages start this way too, unless you choose another for them in Settings.'
+    const says = (name: string) => [...row(name).querySelectorAll('.wake-mode-say')].map((e) => e.textContent).includes(TOO)
+    machines = [connected({ starts: ['codex', 'claude-code'] })]
+    await shown()
+    expect([says('Codex'), says('Claude Code')]).toEqual([true, true])
+    // A new conversation has no mode of its own to go by, and a machine that starts nothing has no new pages
+    machines = [connected({ starts: ['claude-code'], wakeModes: [{ harness: 'claude-code', mode: CONVERSATIONS_OWN }] })]
+    await act(async () => root.render(createElement((await import('./machines')).Machines)))
+    expect([says('Codex'), says('Claude Code')]).toEqual([false, false])
+  })
+
   test('is shown for no app without an entry, and not where Auto-wake is off', async () => {
     const before = WAKE_MODES.pi
     delete WAKE_MODES.pi
@@ -319,6 +339,41 @@ describe('the Machines page', () => {
     expect(head.querySelector('button.primary')!.textContent).toBe('Add a machine')
     expect(host.querySelector('.list-view')!.firstElementChild).toBe(head)
     expect(host.textContent).toContain('Last seen 4 min ago')
+  })
+
+  test('has each app’s switch after its words, as Displays and Settings have theirs, and names every control with the machine’s name', async () => {
+    machines = [
+      machine({
+        harnesses: [{ id: 'codex', version: '0.167.2', addon: 'connected', runtime: { state: 'inactive', detail: 'why' } }],
+        wanted: ['codex'],
+        wakes: [{ harness: 'codex', since: NOW }],
+        modes: ['codex'],
+      }),
+    ]
+    await shown()
+    const switches = [...row('Codex').querySelectorAll<HTMLInputElement>('input[role="switch"]')]
+    expect(switches.map((i) => i.getAttribute('aria-label'))).toEqual(['Codex, the laptop', 'Auto-wake Codex, the laptop'])
+    const after = (a: Element, b: Element) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING)
+    expect(after(row('Codex').querySelector('.check-note')!, switches[0]!)).toBe(true)
+    expect(after(row('Codex').querySelector('.wake-row .row-sub')!, switches[1]!)).toBe(true)
+    // Its name is pressed for it still
+    expect(row('Codex').querySelector('label.switch-row')!.getAttribute('for')).toBe(switches[0]!.id)
+    await act(async () => row('Codex').querySelector<HTMLElement>('.check-name')!.click())
+    expect(asked.at(-1)).toEqual({ name: 'machines:toggle', args: { machineId: 'machine-1', harness: 'codex', on: false } })
+    expect(buttons(host, 'Rename').map((b) => b.getAttribute('aria-label'))).toEqual(['Rename the laptop'])
+  })
+
+  test('says what It refused where it was asked: of an app in the app’s row, and of a name under the name, which takes it along when it is given up', async () => {
+    refuses = 'It could not do that.'
+    await shown()
+    const said = () => [...host.querySelectorAll('[role="alert"]')].map((e) => [e.closest('li.row, .panel-head'), e.textContent])
+    await act(async () => row('Codex').querySelector<HTMLInputElement>('input[role="switch"]')!.click())
+    expect(said()).toEqual([[row('Codex'), 'It could not do that.']])
+    await act(async () => buttons(host, 'Rename')[0]!.click())
+    await act(async () => buttons(host, 'Save')[0]!.click())
+    expect(said()).toEqual([[host.querySelector('.panel-head'), 'It could not do that.']])
+    await act(async () => buttons(host, 'Cancel')[0]!.click())
+    expect(said()).toEqual([])
   })
 })
 

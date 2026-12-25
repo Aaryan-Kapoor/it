@@ -1,0 +1,64 @@
+// What a person asks of It from a list of machines, displays or paired browsers: what they chose is
+// shown as chosen until It has answered, what It refused is said where it was asked, and a row that
+// goes hands the keyboard on.
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react'
+import { refusal } from './lib'
+import { orWaits } from './notifications'
+
+/** What It refused, under what it was asked of, and brought into sight. */
+function Refused({ said }: { said: string }) {
+  const line = useRef<HTMLParagraphElement>(null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: another refusal in the same place is brought into sight as the first was
+  useEffect(() => line.current?.scrollIntoView?.({ block: 'nearest' }), [said])
+  return (
+    <p ref={line} className="error row-error" role="alert">
+      {said}
+    </p>
+  )
+}
+
+/** Something asked of It: `at` names the row it was asked in, where a list has several. */
+export type Act = (asked: Promise<unknown>, at?: string) => Promise<void>
+
+/**
+ * Says what went wrong with the last thing asked, until something asked after it works. `refused`
+ * draws that where it is put, for what was asked under the same name, and nothing anywhere else.
+ * `forget` takes it away, for what is given up, as a name is with the field it was typed in.
+ */
+export function useAct(): { act: Act; refused: (at?: string) => ReactNode; forget: () => void } {
+  const [error, setError] = useState<{ at: string; said: string } | null>(null)
+  const forget = useCallback(() => setError(null), [])
+  const act: Act = (asked, at = '') => orWaits(asked).then(forget, (err) => setError({ at, said: refusal(err).message }))
+  return { act, refused: (at = '') => error?.at === at && <Refused said={error.said} />, forget }
+}
+
+/**
+ * A choice as it is shown: the one just made, from when it is made until It has answered for it,
+ * and otherwise how it stands. A choice drawn only from how it stands jumps back to the one before
+ * for as long as that takes, which reads as a press that did nothing. `waiting` is whether It has
+ * still to answer. Where one choice is made after another, the last is shown.
+ */
+export function useChosen<T>(stands: T): { shown: T; waiting: boolean; choose: (to: T, asked: Promise<unknown>) => void } {
+  const [chosen, setChosen] = useState<{ to: T } | null>(null)
+  const choose = (to: T, asked: Promise<unknown>) => {
+    const mine = { to }
+    setChosen(mine)
+    const over = () => setChosen((was) => (was === mine ? null : was))
+    asked.then(over, over)
+  }
+  return { shown: chosen ? chosen.to : stands, waiting: chosen !== null, choose }
+}
+
+/**
+ * For a row, or a button, that can go with the keyboard on it, as a display's row does once it is
+ * forgotten, which left the keyboard on nothing: given as its `ref`, it hands the keyboard to what
+ * comes into its place, or else to the one before it, as Pages does for a card, or else to the
+ * first button there is beside it.
+ */
+export const handsOn = (el: HTMLElement | null) => () => {
+  if (!el?.contains(document.activeElement)) return
+  for (const beside of [el.nextElementSibling, el.previousElementSibling, el.closest('section')]) {
+    const next = [...(beside?.querySelectorAll('button') ?? [])].find((b) => !el.contains(b) && !b.disabled)
+    if (next) return next.focus()
+  }
+}

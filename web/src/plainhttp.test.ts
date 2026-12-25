@@ -516,7 +516,7 @@ describe('the whole site, paired, on plain http', () => {
     await press('Add a display')
     await settle()
     expect(calls).toContain('sessions:inviteScreen')
-    expect(host.querySelector('.pair-address')?.textContent).toBe('http://workstation.lan:4700/pair#screencode0000000002')
+    expect(host.querySelector('.pair-address code')?.textContent).toBe('http://workstation.lan:4700/pair#screencode0000000002')
     expect(host.querySelector('svg.qr')).not.toBeNull()
     await press('Done')
     await go('Pages')

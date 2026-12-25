@@ -7,7 +7,7 @@
 import { useMutation, useQuery } from 'convex/react'
 import { useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Copyable, useAsk } from './dialog'
-import { api, pairingAddress, refusal, useNow } from './lib'
+import { api, pairingAddress, refusal, serverNow, useNow } from './lib'
 
 export interface Where {
   /**
@@ -422,5 +422,82 @@ export function LinkChoice() {
         </p>
       )}
     </div>
+  )
+}
+
+/** How long a code to pair or to join with lasts when the backend does not say. */
+const CODE_MS = 10 * 60_000
+
+/**
+ * The code that "Add a display" and "Add a machine" give, asked for with `invite`. It is made as
+ * the dialog opens, since opening it is the asking. `there` are the displays or the machines there
+ * are: one that was not there when the code was made is what the code let in, and the code, which
+ * works once, is shown no longer. (Or another let in by another code meanwhile, which the person
+ * would be as glad to hear of.)
+ */
+export function useCode<T extends { id: string }>(invite: () => Promise<{ code: string; expiresAt?: number }>, there: T[]) {
+  const [made, setMade] = useState<{ code: string; expiresAt: number } | null>(null)
+  const before = useRef<Set<string> | null>(null)
+  if (made && before.current === null) before.current = new Set(there.map((x) => x.id))
+  const [error, setError] = useState('')
+  const now = useNow(5_000)
+  const asking = useRef(invite)
+  asking.current = invite
+  const make = useCallback(async () => {
+    try {
+      const r = await asking.current()
+      setMade({ code: r.code, expiresAt: typeof r.expiresAt === 'number' ? r.expiresAt : serverNow() + CODE_MS })
+      setError('')
+    } catch (err) {
+      setError(refusal(err).message)
+    }
+  }, [])
+  const asked = useRef(false)
+  useEffect(() => {
+    if (asked.current) return
+    asked.current = true
+    void make()
+  }, [make])
+  const letIn = before.current ? there.find((x) => !before.current!.has(x.id)) : undefined
+  const ranOut = made !== null && made.expiresAt <= now
+  return {
+    /** The code, while it can still be used. */
+    code: made && !ranOut && !letIn ? made.code : null,
+    /** The display or the machine it let in, once it has. */
+    letIn,
+    ranOut,
+    /** Whether any code was made: what closes the dialog is then Done, and before then Close. */
+    any: made !== null,
+    error,
+    make,
+  }
+}
+
+/** Said where a code is given while It has as many as it keeps of what the code lets in: what is let in with it is refused until one of them goes. */
+export function Full({ children }: { children: string }) {
+  return (
+    <p className="modal-lede error" role="status">
+      {children}
+    </p>
+  )
+}
+
+/** What stands in a code's place while there is none to use: that it is being made, or that it has run out or was refused, with the button that asks for another. */
+export function NoCode({ of }: { of: Pick<ReturnType<typeof useCode>, 'ranOut' | 'error' | 'make'> }) {
+  if (of.ranOut)
+    return (
+      <>
+        <p className="modal-lede">That code has run out.</p>
+        <button type="button" className="primary" onClick={() => void of.make()}>
+          Make another
+        </button>
+      </>
+    )
+  if (!of.error) return <p className="modal-lede">Making a code…</p>
+  // Refused, it can be asked for again from here, and the dialog is not left with nothing to do in it
+  return (
+    <button type="button" className="primary" onClick={() => void of.make()}>
+      Try again
+    </button>
   )
 }
