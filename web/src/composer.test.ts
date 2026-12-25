@@ -499,6 +499,36 @@ describe('how it moves', () => {
       Object.defineProperty(HTMLElement.prototype, 'offsetWidth', wide)
     }
   })
+
+  test('where a tablet’s keyboard lies over the window, a menu is in what is left in view, and goes with its control as the keyboard does', async () => {
+    drawn()
+    const tall = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetHeight')!
+    Object.defineProperty(HTMLElement.prototype, 'offsetHeight', { configurable: true, get: () => 200 })
+    vi.stubGlobal('innerHeight', 768)
+    // A keyboard 400 tall, which leaves 368 of the window in view
+    const view = Object.assign(new EventTarget(), { height: 368, scale: 1, offsetTop: 0 })
+    vi.stubGlobal('visualViewport', view)
+    try {
+      await shown()
+      await open()
+      const at = (y: number) => vi.spyOn(control('asks') as HTMLElement, 'getBoundingClientRect').mockReturnValue(new DOMRect(500, y, 120, 36))
+      // With no room over its control or under it, it ends over the keyboard and not behind it
+      at(150)
+      await click(control('asks'))
+      expect(pop()!.style.top).toBe(`${368 - 200 - 8}px`)
+      // The keys went to one of its rows, so the keyboard goes, which changes what is in view and not the window
+      at(650)
+      view.height = 768
+      await act(async () => void view.dispatchEvent(new Event('resize')))
+      expect(pop()!.style.top).toBe(`${650 - 200 - 8}px`)
+      // Its control was not scrolled away by that, and a scroll that moves nothing closes nothing
+      await act(async () => void document.body.dispatchEvent(new Event('scroll')))
+      expect(pop()).not.toBeNull()
+    } finally {
+      Object.defineProperty(HTMLElement.prototype, 'offsetHeight', tall)
+      vi.unstubAllGlobals()
+    }
+  })
 })
 
 describe('the composer’s keys', () => {

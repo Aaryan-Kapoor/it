@@ -898,7 +898,7 @@
   z-index: 90;
   min-width: 280px;
   max-width: min(380px, calc(100vw - 20px));
-  max-height: min(440px, 62vh);
+  max-height: min(440px, 62vh, calc(100dvh - var(--kb, 0px) - 16px));
   padding: 8px;
   border: 1px solid var(--line-strong);
   border-radius: 16px;
