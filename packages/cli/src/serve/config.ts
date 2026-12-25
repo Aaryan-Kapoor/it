@@ -44,7 +44,7 @@ export interface ServiceConfig {
 }
 
 /** The release of Convex's backend program that this version of It runs. */
-export const RELEASE = 'precompiled-2026-09-28-5c7cb5b'
+export const RELEASE = 'precompiled-2026-12-21-26984c6'
 /** Where the backend keeps its database and its files, and where the program itself is kept. */
 export const backendFolder = () => inHome('backend')
 /**

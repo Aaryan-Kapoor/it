@@ -6426,7 +6426,7 @@ WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## The backend program, which is fetched and not included
 
-It runs Convex's backend program, `convex-local-backend`, on the person's own machine. That program is in nothing It gives out. The `it` program fetches it the first time It is set up on a machine, from the release `precompiled-2026-09-28-5c7cb5b` at <https://github.com/get-convex/convex-backend/releases>, or from a mirror of those releases where the person names one with `IT_BACKEND_RELEASES`, and keeps what it fetched only if it matches a SHA-256 checksum written in It's own source.
+It runs Convex's backend program, `convex-local-backend`, on the person's own machine. That program is in nothing It gives out. The `it` program fetches it the first time It is set up on a machine, from the release `precompiled-2026-12-21-26984c6` at <https://github.com/get-convex/convex-backend/releases>, or from a mirror of those releases where the person names one with `IT_BACKEND_RELEASES`, and keeps what it fetched only if it matches a SHA-256 checksum written in It's own source.
 
 The program is Convex's work and stays under Convex's terms. In the description of its own API, which it carries, it names its license as `LicenseRef-FSL-1.1-Apache-2.0`. The terms themselves are in its repository, <https://github.com/get-convex/convex-backend>.
 

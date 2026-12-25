@@ -106,11 +106,11 @@ const alive = (pid: number) => {
  * and the SHA-256 each must have. Every archive holds the program alone.
  */
 const ARCHIVES: Record<string, { name: string; sha256: string }> = {
-  'linux-x64': { name: 'convex-local-backend-x86_64-unknown-linux-gnu.zip', sha256: '5b4adbe9fc2f9985c66eb12b19dadedf2700d8796c839ddba09802196099f241' },
-  'linux-arm64': { name: 'convex-local-backend-aarch64-unknown-linux-gnu.zip', sha256: 'd13679e5abb77637218547b8109ec903ae5e9a276addb2bec438d54457a6772c' },
-  'darwin-x64': { name: 'convex-local-backend-x86_64-apple-darwin.zip', sha256: '8ca9b573069b504ce533394bb126ba2c88529f260138f54171d8f4b39b9ebe3b' },
-  'darwin-arm64': { name: 'convex-local-backend-aarch64-apple-darwin.zip', sha256: 'c1613bb4a3ac884871184020662c865a045cde95ad781fff002a6bd25f2f2890' },
-  'win32-x64': { name: 'convex-local-backend-x86_64-pc-windows-msvc.zip', sha256: 'fdf30fa67a8b5709ce21ec35dbe7c17ab0e1918495b4f02661a68137f391fe56' },
+  'linux-x64': { name: 'convex-local-backend-x86_64-unknown-linux-gnu.zip', sha256: '8020335d94d53b349d02deacf1e1e40e8789609f8daf8454822f5e5cfd61773e' },
+  'linux-arm64': { name: 'convex-local-backend-aarch64-unknown-linux-gnu.zip', sha256: 'bb228c5c4645cc82b5ef0a59edb7ff3fd3649f23c8cbf0d18a27093f2bbd6b24' },
+  'darwin-x64': { name: 'convex-local-backend-x86_64-apple-darwin.zip', sha256: '4935aa60628ed4dbb14456b1921f56589eb70adfe1e8c332c92ad74e27c52caf' },
+  'darwin-arm64': { name: 'convex-local-backend-aarch64-apple-darwin.zip', sha256: '8cd3d17bde397cea7fdd1e44e9ddba552c361b54491cdbd87f546044a6009f0a' },
+  'win32-x64': { name: 'convex-local-backend-x86_64-pc-windows-msvc.zip', sha256: '55c839ec489c659d23d3daec8805803600783503729241d098fe9030da6e974c' },
 }
 const RELEASES = 'https://github.com/get-convex/convex-backend/releases/download'
 /**

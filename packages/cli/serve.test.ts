@@ -1183,10 +1183,12 @@ describe.skipIf(!program)('the backend program, started by the service', () => {
         const calls = ['/api/query', '/api/mutation', '/api/action']
         let refused = 0
         for (const [method, route] of routes) {
-          // The program has such a route: asked itself, it does not say that there is no such thing
+          // The program has such a route: asked itself, it does not say that there is no such thing.
+          // It says that with nothing else, where a route that found no import `x` says what it did not find
           const itself = await asked(backend.api, method, route)
-          await itself.body?.cancel()
-          expect([method, route, itself.status === 404]).toEqual([method, route, false])
+          const nothing = itself.status === 404 && (await itself.text()) === ''
+          if (!itself.bodyUsed) await itself.body?.cancel()
+          expect([method, route, nothing]).toEqual([method, route, false])
           if (method === 'POST' && calls.includes(route)) continue
           // Through the door it is refused, to whoever holds the administrator's key as to anyone
           for (const key of [false, true]) {
