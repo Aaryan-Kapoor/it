@@ -88,8 +88,10 @@
 }
 
 /* The grid stays where it is scrolled to as its cards change places. A browser that is left to it
-   scrolls after one of them, which is any of them, and after a pin that is to the grid's top */
-.grid {
+   scrolls after one of them, which is any of them, and after a pin that is to the grid's top. Nor
+   may it hold on to what stands above the grid: Safari does as Pages comes back from a page, and
+   scrolls away from where it was left */
+.grid-view {
   overflow-anchor: none;
 }
 /* Cards that have just gone to other places by themselves take no press (`usePlaces` in grid.tsx) */
