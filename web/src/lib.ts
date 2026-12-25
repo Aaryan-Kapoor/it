@@ -593,6 +593,14 @@ export function refusal(err: unknown): Refusal {
 }
 
 /**
+ * The words of what went wrong, for the person: a refusal's own, or those of an error that the site
+ * itself made, which are plain sentences. The backend's client puts the name of the function and a
+ * number for the request before what it says of trouble, which is said as any trouble is.
+ */
+export const wordsOf = (err: unknown): string =>
+  err instanceof Error && !('data' in err) && !err.message.startsWith('[CONVEX') ? err.message : refusal(err).message
+
+/**
  * Renaming a display, refused with the name in the person's own words where another display
  * already has it. The backend says that without the name, since a refusal is kept in its own
  * record of what failed, and the name is the person's.

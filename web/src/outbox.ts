@@ -17,7 +17,7 @@ import { type ActionEnvelope, type ClockReading, fileName, fileType, LIMITS, MES
 import type { ConvexReactClient } from 'convex/react'
 import { ConvexError } from 'convex/values'
 import { kept as kept_ } from './kept'
-import { api, backendNow, backendTakes, displayKey, type Id, letGoOf, note, readClocks, refusal, timesLetGo, whenLetGo } from './lib'
+import { api, backendNow, backendTakes, displayKey, type Id, letGoOf, note, readClocks, refusal, timesLetGo, whenLetGo, wordsOf } from './lib'
 import { discardPending, hasPending, holdPending, watchPending } from './pending'
 import { heldToken } from './session'
 import { sha256Of } from './sha256'
@@ -1099,7 +1099,7 @@ export function noteLost(user: string, artifactId: string, err: unknown): void {
     if (counted.has(err)) return
     counted.add(err)
   }
-  const message = err instanceof Error && !('data' in err) ? err.message : refusal(err).message
+  const message = wordsOf(err)
   const fast = refusal(err).code === 'rate_limited' || message === TOO_MANY_WAITING || message === SENDING_TOO_MUCH
   noteRefused(user, artifactId, fast ? 'fast' : message)
 }
