@@ -210,6 +210,8 @@ describe.skipIf(!program || process.platform === 'win32')('the largest changes t
 
   test('a page fills what it may keep itself, its agent changes all of that at once, and the page goes on changing it', async () => {
     await made('own')
+    // What the test before this one left to be removed is gone before anything is counted, also where that test failed
+    await until(async () => (await records('leftBehind')) === 0, 120_000)
     const before = await records()
     // A browser paired as the owner's, which is what a page's own writes are made as
     const code = new URL(((await ran(['site', '--no-open', '--json'])).said as { url: string }).url).hash.slice(1)

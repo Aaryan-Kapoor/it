@@ -18,7 +18,7 @@ export const SECONDS = {
   'packages/cli/command.test.ts': [417, 475, 67],
   'packages/cli/offline.test.ts': [292, 411, 269],
   'web/src/callshield.test.ts': [311, 371, 336],
-  'packages/cli/backend.test.ts': [332, 351, 112],
+  'packages/cli/backend.test.ts': [382, 361, 112],
   'packages/cli/serve.test.ts': [179, 153, 212],
   'packages/cli/setup.test.ts': [11, 39, 185],
   'web/src/press.browser.test.ts': [49, 118, 55],
@@ -62,6 +62,13 @@ function bySize(file) {
     return 4
   }
 }
+/**
+ * What does not go into a part with what. These three work a real backend program and its database.
+ * Beside the other two on a Mac, the largest changes that bulk.test.ts makes were not answered in
+ * time, and it took more than twice as long as it does beside anything else.
+ */
+export const APART = { 'convex/bulk.test.ts': ['packages/cli/backend.test.ts', 'packages/cli/serve.test.ts'] }
+
 export const seconds = (file, platform = process.platform) => SECONDS[file]?.[platform === 'win32' ? 2 : platform === 'darwin' ? 1 : 0] ?? bySize(file)
 
 /**
@@ -87,7 +94,7 @@ export function longestFirst(runs, platform) {
 export function parts(runs, count, platform = process.platform) {
   // Until when each of the files run at a time keeps its part busy, and what comes after them all
   const all = Array.from({ length: count }, (_, at) => ({ busy: Array(AT_ONCE).fill(0), after: at === 0 ? (BESIDE[platform] ?? 0) : 0, runs: [] }))
-  const soonest = (when) => all.reduce((a, b) => (when(b) < when(a) ? b : a))
+  const soonest = (when, some = all) => some.reduce((a, b) => (when(b) < when(a) ? b : a))
   const ordered = longestFirst(runs, platform)
   const later = Map.groupBy(
     ordered.filter((run) => run.order > 0),
@@ -99,7 +106,9 @@ export function parts(runs, count, platform = process.platform) {
     part.after += 1.5 * some[0].seconds
   }
   for (const run of ordered.filter((run) => !(run.order > 0))) {
-    const part = soonest((one) => Math.min(...one.busy) + one.after)
+    // The longer ones have their parts by now. Where every part has one of those it is to be apart from, it goes where it would go anyway
+    const free = all.filter((one) => !one.runs.some(({ file }) => APART[run.file]?.includes(file)))
+    const part = soonest((one) => Math.min(...one.busy) + one.after, free.length ? free : all)
     part.runs.push(run)
     part.busy[part.busy.indexOf(Math.min(...part.busy))] += run.seconds
   }

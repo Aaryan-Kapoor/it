@@ -4,7 +4,7 @@ import { existsSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
-import { aged, longestFirst, parts, SECONDS, seconds } from '../scripts/test-order.mjs'
+import { APART, aged, longestFirst, parts, SECONDS, seconds } from '../scripts/test-order.mjs'
 
 const root = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
 const files = execFileSync('git', ['ls-files', '*.test.ts', '*.test.mjs'], { cwd: root, encoding: 'utf8' }).trim().split('\n')
@@ -72,6 +72,25 @@ test('the three parts of Linux and of Windows end at about the same time', () =>
   for (const platform of ['linux', 'win32']) {
     const all = parts(runs, 3, platform).map(ends)
     expect(Math.max(...all) - Math.min(...all), platform).toBeLessThan(90)
+  }
+})
+
+test('files that would keep each other waiting for the backend program are in different parts, in as many as each system has', () => {
+  for (const [platform, count] of [
+    ['linux', 3],
+    ['darwin', 2],
+  ]) {
+    const cut = parts(
+      files.flatMap((file) => (file.endsWith('/connector.test.ts') ? ['a', 'b', 'c', 'd', 'e', 'f'].map((project) => run(file, project, 1)) : [run(file)])),
+      count,
+      platform,
+    ).map((part) => part.map((one) => one.file))
+    for (const [file, others] of Object.entries(APART))
+      for (const other of others)
+        expect(
+          cut.filter((part) => part.includes(file) && part.includes(other)),
+          `${file} and ${other} on ${platform}`,
+        ).toEqual([])
   }
 })
 
