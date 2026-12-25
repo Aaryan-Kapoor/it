@@ -395,7 +395,9 @@ jobs:
   # service, which starts the backend program, opens the door and runs the
   # connector; the `it` command; and a real browser, paired with it. Run once
   # with the command as the Node bundle (the whole suite) and once as the
-  # standalone program people install (the quick suite).
+  # standalone program people install (the quick suite). Each is run in parts
+  # that need nothing of one another, side by side, each on a runner and an It
+  # of its own (PARTS in e2e/run.mjs).
   #
   # e2e/stack.mjs starts It in a folder of its own, with a first run and then
   # `it serve`, and stops it when it is asked to. The first start fetches the
@@ -404,10 +406,8 @@ jobs:
   # which are uploaded. The stack runs the command it is given, IT_CLI for a
   # bundle or IT_BIN for a standalone program, and builds none of its own.
   #
-  # The whole suite takes about eleven and a quarter minutes, and the quick one
-  # four and a half to five. On a runner, where CI is set, the suite also turns
-  # the network on for the It it started and reaches it by the runner's own
-  # address.
+  # On a runner, where CI is set, the suite also turns the network on for the It
+  # it started and reaches it by the runner's own address.
   e2e:
     name: End to end (${{ matrix.cli }}, ${{ matrix.part }})
     runs-on: ubuntu-latest
