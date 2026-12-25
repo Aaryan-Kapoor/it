@@ -113,14 +113,19 @@ import {
   wholePath,
 } from './start'
 import {
+  refusedBefore,
   type T3,
+  T3_ENDED,
   T3_HELD_MOST,
+  T3_NOT_YET,
   type T3LaunchFailure,
   type T3Now,
   type T3Search,
   t3Counted,
+  t3HasMessage,
   t3Held,
   t3Launch,
+  t3LetsIn,
   t3NearRead,
   t3Offers,
   t3Refusal,
@@ -135,7 +140,9 @@ import {
   t3Tells,
   t3ThreadConversation,
   t3ThreadOf,
+  t3TookSince,
   t3TurnRunning,
+  timesRefused,
   wentUnanswered,
 } from './t3'
 import { keepPictureFor } from './tour-answer'
@@ -330,6 +337,8 @@ const heardFile = () => inHome('heard.json')
 const t3ThreadsFile = () => inHome('t3-threads.json')
 /** Since when the clicks of each of those conversations have been asked for whether or not its add-on is there: only what was done after is asked for that way. */
 const t3AskedFile = () => inHome('t3-asked.json')
+/** The messages put to threads of T3 Code that it has not been heard to answer, each by the ids of the clicks in it. */
+const t3UnansweredFile = () => inHome('t3-unanswered.json')
 /** Where a connector that is stopping writes down which conversations it cut off in the middle of a turn. */
 const cutOffFile = () => inHome('cut-off.json')
 /** The conversations this connector has reopened and that are running now, each with the process that is it: read by the connector that starts next, if this one dies. */
@@ -1528,19 +1537,163 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   const t3Retries = new Map<string, { at: number; delay: number }>()
   const t3Refused = new Map<string, number>()
   /**
-   * A message put to a thread that T3 Code did not answer, by each click it carried: those clicks,
-   * and the name it was sent under. T3 Code may have it, so it is sent again under that name, with
-   * those clicks and no others, and T3 Code takes it for the same message; a click that came
-   * meanwhile goes in a message of its own. Where some of its clicks can no longer go with it, the
-   * rest still go under that name, and once T3 Code has taken it, the ones that could not go are
-   * sent under names of their own: T3 Code may not have had them, and never loses one that way.
+   * Of those, the ones whose message was not sent at all: with when T3 Code was found to have
+   * ended (`T3_ENDED`), by the clock its looking for T3 Code goes by, or with nothing where it
+   * ran and did not let It in yet (`T3_NOT_YET`). T3 Code cannot have such a message, so the
+   * conversation need not wait the whole of `T3_REFUSED_MS`: it goes once T3 Code has been seen
+   * to take connections again, or to let It in. This only ever ends that wait sooner. Whatever is
+   * made of T3 Code here, rightly or not, each try the wait by itself allows is made at its time.
    */
-  const t3Unanswered = new Map<string, { ids: string[]; name: string }>()
+  const t3Unsent = new Map<string, { ended?: number }>()
+  /**
+   * T3 Code runs and does not let It in, as while it starts, or while it brings its own database
+   * up to date: at which address, how often in a row it was seen, when it is asked again, whether
+   * it is being asked, and whether it has said yes since. It is asked by itself (`t3LetsIn`), once
+   * for all the conversations that wait for that (`t3Unsent`) and only while one does, a little
+   * later each time (`T3_SHUT_MS`).
+   */
+  let t3Shut: { origin: string; tries: number; next: number; asking: boolean; letIn: boolean } | undefined
+  /**
+   * A message put to a thread that T3 Code has not been heard to answer, by each click it carried:
+   * those clicks, the name it was sent under, and how many times T3 Code had refused that name,
+   * which its number is made from (`sendIds`). T3 Code may have it, so it is sent again under that
+   * name, with those clicks and no others, and T3 Code takes it for the same message; a click that
+   * came meanwhile goes in a message of its own. Where some of its clicks can no longer go with it,
+   * after `T3_WHOLE_MS`, its thread is read for it (`t3HasMessage`). Where it stands there, all its
+   * clicks are done with, those too that come on offer again only later (`had`), and none is sent.
+   * Where that cannot be said, the rest still go under that name, and once T3 Code has taken it, the
+   * ones that could not go are sent under names of their own: T3 Code may not have had them, and
+   * never loses one that way.
+   *
+   * Written down before the message is sent, so that a connector that starts after this one was
+   * ended with it in hand, or before T3 Code was asked again, still knows: under another name the
+   * clicks would stand in the thread twice, and be done twice. Taken away once T3 Code has taken
+   * the message and that is written down too (`recovery.accept`), or has refused it, or where
+   * nothing of it was ever sent. It holds ids and no more.
+   */
+  type Unanswered = { ids: string[]; name: string; refused: number; at: number; had?: boolean }
+  const t3Unanswered = new Map<string, Unanswered>()
+  /** How long a click that is not on offer yet is waited for, where the message it was in is to be sent again: as long as a connector that was ended without a word holds its clicks, and some. */
+  const T3_WHOLE_MS = LEASE_MS + 15_000
+  const T3_UNANSWERED_KEPT_MS = 30 * 24 * 3_600_000
+  /** When this connector began: a hold of the one before it is over so long after. */
+  const t3Began = Date.now()
+  {
+    const read = readJson<Record<string, { ids?: unknown; name?: unknown; refused?: unknown; at?: unknown; had?: unknown } | null>>(t3UnansweredFile())
+    if (read && typeof read === 'object' && !Array.isArray(read))
+      for (const [id, u] of Object.entries(read))
+        if (
+          u &&
+          Array.isArray(u.ids) &&
+          u.ids.every((i) => typeof i === 'string') &&
+          u.ids.includes(id) &&
+          typeof u.name === 'string' &&
+          Number.isInteger(u.refused) &&
+          typeof u.at === 'number' &&
+          Math.abs(Date.now() - u.at) < T3_UNANSWERED_KEPT_MS
+        ) {
+          t3Unanswered.set(id, { ids: u.ids as string[], name: u.name, refused: u.refused as number, at: u.at, ...(u.had === true ? { had: true } : {}) })
+          refusedBefore(u.name, u.refused as number)
+        }
+  }
+  const keepUnanswered = () => {
+    if (over || recovery.erased) return
+    try {
+      if (t3Unanswered.size) writePrivate(t3UnansweredFile(), Object.fromEntries(t3Unanswered))
+      else rmSync(t3UnansweredFile(), { force: true })
+    } catch (err) {
+      seldom('t3-unanswered', `the note of the messages T3 Code has not answered could not be written (${why(err)})`)
+    }
+  }
+  /** Notes a message as one T3 Code may have, before it is sent. */
+  const t3MayHave = (ids: string[], name: string) => {
+    const message = { ids, name, refused: timesRefused(name), at: Date.now() }
+    for (const id of ids) t3Unanswered.set(id, message)
+    while (t3Unanswered.size > 1000) t3Unanswered.delete(t3Unanswered.keys().next().value!)
+    keepUnanswered()
+  }
+  /** Lets go of that: T3 Code has it for certain, or cannot have it. */
+  const t3Has = (ids: string[]) => {
+    let changed = false
+    for (const id of ids) {
+      if (t3Unanswered.delete(id)) changed = true
+    }
+    if (changed) keepUnanswered()
+  }
+  /** Whether all the clicks of such a message are among these. */
+  const t3Whole = (message: Unanswered, clicks: { id: string }[]) => message.ids.every((id) => clicks.some((c) => c.id === id))
+  /** Whether the rest of it may still come on offer again: a hold that was not given back runs out. */
+  const t3RestComes = (message: Unanswered) => {
+    const since = Date.now() - Math.max(message.at, t3Began)
+    // Less than none: the clock was put back since, which is no reason to wait until it is there again
+    return since >= 0 && since < T3_WHOLE_MS
+  }
   let t3Seen: { at: number; server: T3 | undefined } | undefined
   /** How long before another search, after one that read every thread found none that holds the conversation. */
   const T3_AGAIN_MS = 6 * 3_600_000
   /** How long a conversation is kept from T3 Code after it could not take a message for it. */
   const T3_REFUSED_MS = 10 * 60_000
+  /** How long after each asking that T3 Code has not let It in at it is asked again, the last for all that follow. */
+  const T3_SHUT_MS = [5_000, 15_000, 30_000, 60_000]
+  /** Notes that T3 Code did not let It in, and when it is asked again. The log says so as it begins, and as it is over, and not with each asking. */
+  const shutOut = (origin: string, asked = false) => {
+    const was = t3Shut?.origin === origin ? t3Shut : undefined
+    // Several were on their way when it was first noted: they are one asking, and what is being asked by itself meanwhile is still heard
+    if (was && !was.letIn && !asked) return
+    const tries = (was?.tries ?? 0) + 1
+    t3Shut = { origin, tries, next: steady() + T3_SHUT_MS[Math.min(tries, T3_SHUT_MS.length) - 1]!, asking: false, letIn: false }
+    if (!was)
+      say(
+        'T3 Code is running here and has not let It in: what is done on the pages of its threads waits, and T3 Code is asked again, a little later each time (t3_not_yet)',
+      )
+  }
+  /** T3 Code has let It in, or is gone, so that whatever is there next is another matter. */
+  const shutOver = (letIn: boolean) => {
+    if (t3Shut && letIn) say('T3 Code lets It in again (t3_let_in)')
+    t3Shut = undefined
+  }
+  /** Whether this T3 Code is known not to let It in. It is asked where that is due. */
+  const isShut = (server: T3): boolean => {
+    if (t3Shut && t3Shut.origin !== server.origin) shutOver(false)
+    const shut = t3Shut
+    if (!shut || shut.letIn) return false
+    if (!shut.asking && steady() >= shut.next) {
+      shut.asking = true
+      void t3LetsIn(server)
+        .catch(() => T3_NOT_YET)
+        .then((why) => {
+          if (t3Shut !== shut || closing || over) return
+          if (why === T3_NOT_YET) return shutOut(server.origin, true)
+          if (why === T3_ENDED) shutOver(false)
+          else Object.assign(shut, { letIn: true, asking: false })
+          soon(10)
+        })
+    }
+    return true
+  }
+  /** The wait of a conversation (`t3Refused`) is over: its time is, or T3 Code took a message for it. */
+  const t3Taken = (key: string) => {
+    t3Refused.delete(key)
+    t3Unsent.delete(key)
+  }
+  /** Whether a conversation is kept from T3 Code for `T3_REFUSED_MS`, since it did not take the last message for it. */
+  const t3KeptBack = (key: string): boolean => {
+    const refused = t3Refused.get(key)
+    if (refused === undefined) return false
+    if (Date.now() - refused < T3_REFUSED_MS) return true
+    t3Taken(key)
+    return false
+  }
+  /** Whether one that waits so may go before the time is over: nothing of its last message was sent, and T3 Code is there again, or lets It in. */
+  const t3Sooner = (key: string, server: T3): boolean => {
+    const unsent = t3Unsent.get(key)
+    if (!unsent) return false
+    try {
+      return unsent.ended === undefined ? !isShut(server) : t3TookSince(server, unsent.ended)
+    } catch {
+      return false
+    }
+  }
   /**
    * How long a click waits, from when it first asks, for T3 Code to say which thread holds its
    * conversation, before it goes the way it would without T3 Code. T3 Code says so in a fifth of
@@ -1829,15 +1982,16 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       seldom(`t3-held:${why}`, `a click for a conversation held in a thread of T3 Code waits, since ${why}`)
       return 'held'
     }
-    const refused = t3Refused.get(key)
-    if (refused !== undefined) {
-      if (now - refused < T3_REFUSED_MS) return otherwise('T3 Code did not take the last one')
-      t3Refused.delete(key)
-    }
+    const keptBack = t3KeptBack(key)
+    if (keptBack && !t3Unsent.has(key)) return otherwise('T3 Code did not take the last one')
     // Whether it is running is asked of a small file and of the system, and no oftener than every few seconds
     if (!t3Seen || now - t3Seen.at > 5000) t3Seen = { at: now, server: t3Server() }
     const server = t3Seen.server
-    if (!server) return otherwise('T3 Code is not running here')
+    if (!server) {
+      shutOver(false)
+      return otherwise('T3 Code is not running here')
+    }
+    if (keptBack && !t3Sooner(key, server)) return otherwise('T3 Code had ended, or did not let It in, as the last one was to be put to it')
     const known = t3Known.get(key)
     if (known !== undefined && known !== 'asking' && known.thread) return { server, thread: known.thread }
     const absent = known !== undefined && known !== 'asking' && known.thread === null && now - known.at < T3_AGAIN_MS
@@ -4064,7 +4218,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     const key = follow(keyOf(harness, line))
     /** The other clicks waiting for the same conversation, which go with this one in the same message. */
     let withIt: Offered[] = []
-    /** Whether a reopening was counted against the conversation (`room`), and for clicks someone was at the page for. */
+    /** Whether a turn that is started was counted against the conversation (`room`), by a reopening or in its thread, and for clicks someone was at the page for. */
     let counted: { attended: boolean } | undefined
     /** Whether the reopening was not started because T3 Code may yet name a thread that holds the conversation. */
     let forT3 = false
@@ -4099,6 +4253,13 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // a search that went on, or the conversation being heard from, may find, nor while T3 Code
       // may yet name one: the click is looked at afresh on the next pass
       if (reopening && t3Unsure(click, key)) return
+      // Nor one that was to go before its wait was over, since T3 Code let It in, once that has been found not to be so while this one
+      // stood in line: it is not claimed for nothing. The later clicks of its conversation that stand in line go on waiting behind it
+      if (t3 && t3Shut?.origin === t3.server.origin && !t3Shut.letIn && t3Only(key) && t3KeptBack(key)) {
+        stalled.set(line, click.id)
+        stalledAt.set(click.id, Date.now())
+        return
+      }
       // Codex's queue is for a conversation some Codex has open. One that was closed while this
       // click stood in line is not given it: the click is looked at afresh on the next pass.
       if (!reopening && !t3 && codexOpen(key) !== true) return
@@ -4110,6 +4271,16 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // hands while the click stood in line here
       // The hold is counted from before it was asked for: It starts counting when it gives it,
       // which may be long before its answer is here
+      // Nor is a message that T3 Code may have sent again without a click it was in, while that one may still come on offer
+      // again, as after a connector that was ended without a word: T3 Code would answer that it has the message, and the
+      // click left out would go by itself, and be done twice. The later clicks of its conversation wait behind it (`owed`:
+      // that message, from an earlier try)
+      const owed = t3 ? t3Unanswered.get(click.id) : undefined
+      if (owed && !owed.had && !t3Whole(owed, [click, ...offered]) && t3RestComes(owed)) {
+        stalled.set(line, click.id)
+        stalledAt.set(click.id, Date.now())
+        return
+      }
       if (!reopening && waiterRoom(key) === 0) return
       if (recovery.accepted.size + queueReceipts.size >= ACCEPTED_MOST) return
       queueReceipts.set(click.id, key)
@@ -4180,6 +4351,20 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           ).catch(() => [] as string[])
           withIt = more.filter((c) => got.includes(c.id))
         }
+        if (t3 && owed && !owed.had && !t3Whole(owed, [click, ...withIt])) {
+          if (t3RestComes(owed)) {
+            await giveBack()
+            journal('released', click.id)
+            await release(click.id).catch(() => {})
+            stalled.set(line, click.id)
+            stalledAt.set(click.id, Date.now())
+            return
+          }
+          if (await t3HasMessage(t3.server, t3.thread, owed.name, owed.refused).catch(() => undefined)) {
+            for (const id of owed.ids) t3Unanswered.set(id, { ...owed, had: true })
+            keepUnanswered()
+          }
+        }
         // Taken now, and only now: several conversations may have been found to have room at the
         // same moment, while each was asking for its click, and the last place goes to one of
         // them. The others give back what they were given, which goes with a later reopening.
@@ -4195,7 +4380,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           await release(click.id).catch(() => {})
           return
         }
-        if (reopening) counted = { attended: [click, ...withIt].some((c) => c.attended !== false) }
+        counted = { attended: [click, ...withIt].some((c) => c.attended !== false) }
       }
       // Getting this far may have taken most of the time the hold is good for (a slow answer,
       // twice over). Then it is made good again before anything is started on the strength of
@@ -4313,6 +4498,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       const named = (asMark: boolean) => (t3 && t3Unanswered.get(click.id)?.name) || `${asMark ? 'mark' : 'line'} ${carried().join(' ')}`
       const put = (text: string) => {
         if (!t3) return codexPut(threadOf(follow(key)), text)
+        // Its thread shows that T3 Code has it: nothing is sent
+        if (t3Unanswered.get(click.id)?.had) return Promise.resolve(null)
+        if (!owed) t3MayHave(carried(), named(text === MARK))
         // What T3 Code said of the thread's turn is not gone by again: this may start one (`t3Idle`)
         t3Turns.set(t3.thread, { asked: Date.now(), running: undefined })
         return t3Send(t3.server, t3.thread, text, named(text === MARK))
@@ -4373,18 +4561,19 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
             // on this machine alone. In Codex's queue it does not: that one is put on a
             // command line.
             await put(mark ? MARK : lines())
+      /** Nothing of it was sent, so that T3 Code cannot have it from this try. */
+      const unsent = refused === T3_ENDED || refused === T3_NOT_YET
+      // So no turn was started either, and nothing is counted for it. The machine has few places for that, which come back one at
+      // a time: used up by tries that sent nothing, most clicks would wait for a place once T3 Code is back
+      if (unsent && counted) unroom(key, counted.attended)
+      if (t3 && !reopening && refused !== NOT_STARTED) {
+        if (refused === T3_NOT_YET) shutOut(t3.server.origin)
+        else shutOver(refused !== T3_ENDED)
+      }
       // A message T3 Code did not answer is sent again as it was, under the name it went under (see `t3Unanswered`)
       if (t3 && !reopening && refused !== NOT_STARTED) {
-        const ids = carried()
-        const before = t3Unanswered.get(click.id)
-        const name = named(Boolean(mark))
-        if (refused !== null && wentUnanswered(name)) {
-          if (!before) for (const id of ids) t3Unanswered.set(id, { ids, name })
-        } else for (const id of new Set([...ids, ...(before?.ids ?? [])])) t3Unanswered.delete(id)
-        for (const old of t3Unanswered.keys()) {
-          if (t3Unanswered.size <= 1000) break
-          t3Unanswered.delete(old)
-        }
+        // It cannot have it where it said no, or where nothing was sent, now or before. One it has taken is let go of below, once that is written down
+        if (refused !== null && !wentUnanswered(named(Boolean(mark))) && !(unsent && owed)) t3Has([...carried(), ...(owed?.ids ?? [])])
       }
       // A mark that was not taken stands for nothing. One that was is waited on: a hook asks
       if (mark && refused !== null) await mark.takeAway()
@@ -4421,6 +4610,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         return
       }
       const handed = refused === null || refused === STOPPED
+      if (t3 && refused === null) t3Taken(key)
       if (!handed) {
         await recovery.dropWaiters([click, ...withIt].map((c) => c.id))
         await giveBack()
@@ -4441,6 +4631,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
               { id: click.id, printed: sent.printed, given: sent.given },
               !reopening && turnRunning(follow(key), Date.now()) ? { clicks: [click, ...withIt], key: follow(key) } : undefined,
             )
+            // One that did not go now, of a message T3 Code is known to have, is still to be known by that when it comes
+            if (t3) t3Has(t3Unanswered.get(click.id)?.had ? carried() : [...carried(), ...(owed?.ids ?? [])])
           } catch (err) {
             seldom('recovery', `could not keep the delivery receipt (${why(err)}); confirming the accepted clicks`)
           }
@@ -4462,22 +4654,35 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         if (stalled.get(line) === click.id) stalled.delete(line)
         await confirmAll()
       } else {
-        const n = (queueTries.get(tag(click))?.n ?? 0) + 1
-        queueTries.set(tag(click), { n, at: Date.now(), reopening, retry: click.retriedAt ?? 0 })
-        stalled.set(line, click.id)
-        stalledAt.set(click.id, Date.now())
         // Its thread of T3 Code is the only way it may go: it is tried there for as long as it waits, and never given up on
         const forThread = t3 !== undefined && t3Only(key)
+        // T3 Code cannot have it, now or from an earlier try that it was not heard to answer: that is no try, and it goes once
+        // T3 Code is back. Where T3 Code may have it, it is left alone for a while, since one given twice is worse than one that is late
+        const spared = unsent && forThread && !owed
+        const n = (queueTries.get(tag(click))?.n ?? 0) + 1
+        if (!spared) queueTries.set(tag(click), { n, at: Date.now(), reopening, retry: click.retriedAt ?? 0 })
+        // The later clicks of its conversation wait behind it either way
+        stalled.set(line, click.id)
+        stalledAt.set(click.id, Date.now())
         // Why, as one of a few fixed words made from the refusal: its own words stay on this machine
         record('agent.woken', { result: n >= QUEUE_WAITS.length && !forThread ? 'failed' : 'declined', agent: agentOf(harness), why: wakeWhy(refused ?? '') })
         if (reopening) await notReopened(click.session!, refused)
         // T3 Code could not take it, and is not asked again for a while (see `t3For`). A conversation that may go
         // other ways goes as any other meanwhile, which is tried at once; one held in a thread waits for it
-        if (t3) {
-          t3Refused.set(key, Date.now())
+        if (spared) {
+          // Tried before its wait was over, it goes on waiting no longer than it would have
+          if (!t3KeptBack(key)) t3Refused.set(key, Date.now())
+          t3Unsent.set(key, refused === T3_ENDED ? { ended: performance.now() } : {})
+        } else if (t3) {
+          // Nor does one that was cut off in such an early try, but for a minute in which T3 Code may still be at it: sent again, it is the same message
+          t3Refused.set(key, t3KeptBack(key) ? Math.max(t3Refused.get(key)!, Date.now() - T3_REFUSED_MS + 60_000) : Date.now())
+          t3Unsent.delete(key)
           soon(10)
         }
-        if (n >= QUEUE_WAITS.length && forThread) {
+        if (spared) {
+          if (refused === T3_ENDED) say(`click ${click.id} was not put to ${route}, since T3 Code had ended; it goes there once T3 Code is back`)
+          await release(click.id).catch(() => {})
+        } else if (n >= QUEUE_WAITS.length && forThread) {
           seldom(`t3-tries:${click.id}`, `click ${click.id} was not taken by ${route} after ${n} tries (${refused}); it waits for T3 Code, and is tried again`)
           await release(click.id).catch(() => {})
         } else if (n >= QUEUE_WAITS.length) {

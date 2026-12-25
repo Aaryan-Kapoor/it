@@ -112,6 +112,28 @@ const stand = vi.hoisted(() => ({
     whats: [] as (string | undefined)[],
     /** Whether T3 Code takes what it is given and its answer is lost on the way, and what it took that way. */
     losing: false,
+    /** T3 Code has ended, and its note still names it: nothing that is put to a thread is sent. */
+    gone: false,
+    /** T3 Code runs and does not let It in. */
+    shut: false,
+    /** How many times it was asked by itself whether it does. */
+    letsInAsked: 0,
+    /** It says yes when it is asked by itself, and takes no connection for a message all the same. */
+    noConnection: false,
+    /** Where it is set, what the question whether T3 Code lets It in comes to, whatever T3 Code does with a message. */
+    letsIn: null as null | (() => Promise<unknown>),
+    /** Whether T3 Code is never seen to take connections again, though it does. */
+    unseen: false,
+    /** How many times T3 Code has refused each message, by its name, as this program knows it. */
+    refusals: new Map<string, number>(),
+    /** The messages that a look at their thread shows, by name. */
+    stands: new Set<string>(),
+    /** Where it is set, a message is sent only once it has settled. */
+    sendAfter: null as Promise<void> | null,
+    /** Where T3 Code is. */
+    origin: 'http://127.0.0.1:1',
+    /** When it was last seen to take a connection, by the clock that only goes forward. */
+    tookAt: 0,
     lost: new Set<string>(),
     /** By each thread, the conversation it runs now and those it ran before, and every time it was asked which thread runs one. */
     runs: new Map<string, { now: { harness: string; id: string }; before: { harness: string; id: string }[] }>(),
@@ -151,7 +173,16 @@ const stand = vi.hoisted(() => ({
 // them). Here it is a stand-in, so that the way a click goes can be tried with T3 Code running.
 vi.mock('./src/t3', async (original) => ({
   T3_HELD_MOST: (await original<typeof import('./src/t3')>()).T3_HELD_MOST,
-  t3Server: () => (stand.t3.running ? { origin: 'http://127.0.0.1:1', home: '/no-t3-code', command: ['t3'] } : undefined),
+  T3_ENDED: (await original<typeof import('./src/t3')>()).T3_ENDED,
+  T3_NOT_YET: (await original<typeof import('./src/t3')>()).T3_NOT_YET,
+  t3LetsIn: async () => {
+    const real = await original<typeof import('./src/t3')>()
+    stand.t3.letsInAsked++
+    if (stand.t3.letsIn) return stand.t3.letsIn()
+    return stand.t3.gone ? real.T3_ENDED : stand.t3.shut ? real.T3_NOT_YET : null
+  },
+  t3TookSince: (_t3: unknown, moment: number) => !stand.t3.unseen && stand.t3.tookAt > moment,
+  t3Server: () => (stand.t3.running ? { origin: stand.t3.origin, home: '/no-t3-code', command: ['t3'] } : undefined),
   t3Refusal: () => stand.t3.refusal ?? undefined,
   // T3 Code offers no model of its own here, so a thread offers what its app does
   t3Offers: async () => undefined,
@@ -197,6 +228,11 @@ vi.mock('./src/t3', async (original) => ({
   },
   t3Send: async (_t3: unknown, thread: string, text: string, what?: string) => {
     stand.t3.whats.push(what)
+    await stand.t3.sendAfter
+    if (stand.t3.gone || stand.t3.shut || stand.t3.noConnection) {
+      const real = await original<typeof import('./src/t3')>()
+      return stand.t3.gone ? real.T3_ENDED : real.T3_NOT_YET
+    }
     // T3 Code took this message before, and its answer was lost: it answers as it did, and adds nothing
     if (what !== undefined && stand.t3.lost.delete(what)) return null
     if (stand.t3.refusing !== null) {
@@ -211,6 +247,9 @@ vi.mock('./src/t3', async (original) => ({
     return null
   },
   wentUnanswered: (what: string) => stand.t3.lost.has(what),
+  t3HasMessage: async (_t3: unknown, _thread: string, what: string) => (stand.t3.stands.has(what) ? true : undefined),
+  timesRefused: (what: string) => stand.t3.refusals.get(what) ?? 0,
+  refusedBefore: (what: string, times: number) => void stand.t3.refusals.set(what, times),
   t3Launch: async (_t3: unknown, start: Record<string, unknown>) => {
     stand.t3.launches.push(start)
     await stand.t3.launchAfter
@@ -443,6 +482,7 @@ import { claimLock } from './src/legacy-lock'
 import * as files from './src/lib'
 import { Problem, readJson, VERSION } from './src/lib'
 import { alone, startOf } from './src/serve/backend'
+import { T3_ENDED, T3_NOT_YET } from './src/t3'
 import { identity, LEFT_ENDED, LEFT_MAY_RUN, SINCE_TOLD, WAS_CUT_OFF, WAS_STOPPED } from './src/wake'
 
 // Each part of this file runs the tests that are its own (test-parts.ts)
@@ -658,6 +698,17 @@ afterEach(async () => {
   stand.t3.sent.length = 0
   stand.t3.whats.length = 0
   stand.t3.losing = false
+  stand.t3.gone = false
+  stand.t3.shut = false
+  stand.t3.letsInAsked = 0
+  stand.t3.noConnection = false
+  stand.t3.letsIn = null
+  stand.t3.unseen = false
+  stand.t3.refusals.clear()
+  stand.t3.stands.clear()
+  stand.t3.sendAfter = null
+  stand.t3.origin = 'http://127.0.0.1:1'
+  stand.t3.tookAt = 0
   stand.t3.lost.clear()
   stand.t3.refused.length = 0
   stand.t3.runs.clear()
@@ -5731,6 +5782,486 @@ describe.skipIf(process.platform === 'win32')('a click for a Codex conversation,
     offered(timers[7]!)
     await pass(2)
     expect(stand.t3.sent).toHaveLength(4)
+  })
+
+  test('clicks that were to be put to a thread of a T3 Code that had just ended are not tried again until it is back, and then go at once, each once and in their order', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    stand.t3.threads.set('thread-1', 't3-thread-a')
+    await start()
+    stand.t3.gone = true
+    offered(click(1))
+    for (let i = 0; i < 5 && stand.t3.whats.length < 1; i++) await pass()
+    // A later one for the same conversation comes meanwhile
+    offered(click(1), { ...click(2), session: click(1).session })
+    await pass(120)
+    expect(stand.t3.whats).toEqual(['line click-1'])
+    expect(called('delivery:handedOff')).toEqual([])
+    // T3 Code is back, which its address says before anything is put to it
+    stand.t3.gone = false
+    await pass(5)
+    expect(stand.t3.whats).toHaveLength(1)
+    stand.t3.tookAt = performance.now()
+    await pass(3)
+    await until(() => called('delivery:handedOff').includes('click-1') && called('delivery:handedOff').includes('click-2'))
+    const put = stand.t3.sent.flatMap((s) => [...s.text.matchAll(/\[action ([^\]]+)\]/g)].map((m) => m[1]))
+    expect(put).toEqual(['click-1', 'click-2'])
+    expect(stand.t3.sent.every((s) => s.thread === 't3-thread-a')).toBe(true)
+  })
+
+  /** How often the log says a thing by its code. */
+  const saidOften = (code: string) => said.filter((line) => line.includes(`(${code})`)).length
+
+  test('a T3 Code that does not let It in yet is asked once for all that wait, a little later each time, and their clicks go as soon as it does, each once and in order', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    for (const n of [1, 2, 3]) stand.t3.threads.set(`thread-${n}`, `t3-thread-${n}`)
+    await start()
+    stand.t3.shut = true
+    const all = [click(1), click(2), click(3), { ...click(4), session: click(1).session }]
+    offered(...all)
+    for (let i = 0; i < 5 && !saidOften('t3_not_yet'); i++) await pass()
+    await pass(2)
+    const tried = stand.t3.whats.length
+    // After 5, 15, 30 and 60 seconds, and after 60 more
+    await pass(115)
+    expect(stand.t3.letsInAsked).toBeGreaterThanOrEqual(3)
+    expect(stand.t3.letsInAsked).toBeLessThanOrEqual(4)
+    // The question alone is asked again, and none of the clicks
+    expect(stand.t3.whats).toHaveLength(tried)
+    expect([saidOften('t3_not_yet'), saidOften('t3_let_in')]).toEqual([1, 0])
+    stand.t3.shut = false
+    for (let i = 0; i < 70 && called('delivery:handedOff').length < 4; i++) await pass()
+    const put = stand.t3.sent.flatMap((s) => [...s.text.matchAll(/\[action ([^\]]+)\]/g)].map((m) => m[1]))
+    expect([...put].sort()).toEqual(['click-1', 'click-2', 'click-3', 'click-4'])
+    expect(put.indexOf('click-1')).toBeLessThan(put.indexOf('click-4'))
+    expect([saidOften('t3_not_yet'), saidOften('t3_let_in')]).toEqual([1, 1])
+    // With nothing waiting, nothing is asked
+    const asked = stand.t3.letsInAsked
+    offered()
+    await pass(200)
+    expect(stand.t3.letsInAsked).toBe(asked)
+  }, 60_000)
+
+  test('a T3 Code that never lets It in is asked once a minute for as long as something waits, the log says so once, and each conversation is tried every ten minutes all the same', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    for (const n of [1, 2, 3]) stand.t3.threads.set(`thread-${n}`, `t3-thread-${n}`)
+    await start()
+    stand.t3.shut = true
+    offered(click(1), click(2), click(3))
+    for (let i = 0; i < 5 && !saidOften('t3_not_yet'); i++) await pass()
+    await pass(120)
+    for (let tenMinutes = 0; tenMinutes < 3; tenMinutes++) {
+      const before = stand.t3.letsInAsked
+      await pass(600)
+      // What is asked takes a pass or more to be heard, and the minute runs from then
+      expect(stand.t3.letsInAsked - before).toBeGreaterThanOrEqual(7)
+      expect(stand.t3.letsInAsked - before).toBeLessThanOrEqual(10)
+    }
+    expect(stand.t3.whats.length).toBeGreaterThanOrEqual(9)
+    expect(stand.t3.whats.length).toBeLessThanOrEqual(15)
+    expect([saidOften('t3_not_yet'), saidOften('t3_let_in')]).toEqual([1, 0])
+    // However long that was, what waits goes with the next asking. A pass here is shorter than an answer takes, so a few more go by than a minute has
+    stand.t3.shut = false
+    const handed = () => new Set(called('delivery:handedOff')).size
+    for (let i = 0; i < 90 && handed() < 3; i++) {
+      await pass()
+      await pause(2)
+    }
+    expect(handed()).toBe(3)
+  }, 120_000)
+
+  test('a click for a conversation that has not been tried is tried at once, whatever is thought of T3 Code, and once it is taken those that wait go too', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    for (const n of [1, 2]) stand.t3.threads.set(`thread-${n}`, `t3-thread-${n}`)
+    await start()
+    stand.t3.shut = true
+    offered(click(1))
+    for (let i = 0; i < 5 && !saidOften('t3_not_yet'); i++) await pass()
+    // Until an asking has just been answered, with a minute to go to the next
+    await pass(130)
+    const asked = stand.t3.letsInAsked
+    for (let i = 0; i < 90 && stand.t3.letsInAsked === asked; i++) await pass()
+    await pass(15)
+    expect(stand.t3.letsInAsked).toBe(asked + 1)
+    stand.t3.shut = false
+    offered(click(1), click(2))
+    for (let i = 0; i < 10 && new Set(called('delivery:handedOff')).size < 2; i++) {
+      await pass()
+      await pause(5)
+    }
+    expect(new Set(called('delivery:handedOff')).size).toBe(2)
+  }, 60_000)
+
+  /** What can be wrong with finding out that T3 Code is there again: how it failed to take the first click, and what is then made of it. */
+  const never = () => new Promise<never>(() => {})
+  const MISTAKEN: [string, 'gone' | 'shut', () => void][] = [
+    [
+      'T3 Code is never seen to be back',
+      'gone',
+      () => {
+        stand.t3.unseen = true
+      },
+    ],
+    [
+      'the question whether it lets It in is answered no for ever',
+      'shut',
+      () => {
+        stand.t3.letsIn = async () => T3_NOT_YET
+      },
+    ],
+    [
+      'that question is never answered',
+      'shut',
+      () => {
+        stand.t3.letsIn = never
+      },
+    ],
+    [
+      'that question fails',
+      'shut',
+      () => {
+        stand.t3.letsIn = () => Promise.reject(new Error('no'))
+      },
+    ],
+    [
+      'it is answered with nonsense',
+      'shut',
+      () => {
+        stand.t3.letsIn = async () => ({ yes: 'no' })
+      },
+    ],
+    [
+      'it is answered that T3 Code has ended, though it runs',
+      'shut',
+      () => {
+        stand.t3.letsIn = async () => T3_ENDED
+      },
+    ],
+    [
+      'it is answered yes long before T3 Code takes a message',
+      'shut',
+      () => {
+        stand.t3.letsIn = async () => null
+      },
+    ],
+    [
+      'T3 Code is updated meanwhile, and is at another address',
+      'shut',
+      () => {
+        stand.t3.letsIn = never
+        stand.t3.origin = 'http://127.0.0.1:2'
+      },
+    ],
+  ]
+  /** The first click has failed, something is mistaken, and T3 Code takes messages again half a minute later. */
+  const failedAndBack = async (how: 'gone' | 'shut', mistake: () => void) => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    for (const n of [1, 2]) stand.t3.threads.set(`thread-${n}`, `t3-thread-${n}`)
+    await start()
+    stand.t3[how] = true
+    offered(click(1))
+    for (let i = 0; i < 5 && stand.t3.whats.length < 1; i++) await pass()
+    mistake()
+    await pass(30)
+    expect(called('delivery:handedOff')).toEqual([])
+    stand.t3[how] = false
+    stand.t3.tookAt = performance.now()
+  }
+  /** After how many seconds more a click has been handed over. */
+  const secondsTo = async (id: string, most: number) => {
+    let seconds = 0
+    for (; seconds < most && !called('delivery:handedOff').includes(id); seconds++) await pass()
+    return seconds
+  }
+
+  test.each(MISTAKEN)(
+    'where %s, a click that was not sent goes after the ten minutes, as one always has',
+    async (_, how, mistake) => {
+      await failedAndBack(how, mistake)
+      // The thirty seconds before count as well. A pass is shorter than an answer takes, so a few more go by
+      expect(await secondsTo('click-1', 700)).toBeLessThan(600)
+      expect(called('delivery:handedOff')).toEqual(['click-1'])
+      expect(stand.t3.sent).toHaveLength(1)
+    },
+    60_000,
+  )
+
+  test.each(MISTAKEN)(
+    'and where %s, a click for another conversation goes at once, as it always has',
+    async (_, how, mistake) => {
+      await failedAndBack(how, mistake)
+      offered(click(1), click(2))
+      expect(await secondsTo('click-2', 60)).toBeLessThan(10)
+    },
+    60_000,
+  )
+
+  test('a click that was cut off as it was tried early waits no longer than the ten minutes it was waiting already, and at least a minute', async () => {
+    await failedAndBack('gone', () => {
+      stand.t3.losing = true
+    })
+    // It goes at once, and T3 Code takes it, but its answer is lost
+    for (let i = 0; i < 15 && !stand.t3.sent.length; i++) await pass()
+    expect(stand.t3.sent).toHaveLength(1)
+    stand.t3.losing = false
+    const seconds = await secondsTo('click-1', 700)
+    expect(seconds).toBeGreaterThan(300)
+    expect(seconds).toBeLessThan(600)
+    // The same message, which stands there once
+    expect(new Set(stand.t3.whats)).toEqual(new Set(['line click-1']))
+    expect(stand.t3.sent).toHaveLength(1)
+  }, 60_000)
+
+  /** What is written down of the messages T3 Code has not been heard to answer. */
+  const unansweredNote = () => readJson<Record<string, { ids: string[]; name: string; refused: number }>>(path.join(home, 't3-unanswered.json'))
+  const again = async () => {
+    const folder = home
+    await stop?.()
+    stop = null
+    stand.t3.lost.clear()
+    stand.t3.refusals.clear()
+    await start('socket', {}, undefined, folder)
+  }
+
+  test('a message is written down before it is sent, and no longer than until T3 Code has answered', async () => {
+    withT3Code()
+    stand.t3.threads.set('thread-1', 't3-thread-1')
+    stand.t3.refusals.set('line click-1', 2)
+    await start()
+    let send = () => {}
+    stand.t3.sendAfter = new Promise<void>((resolve) => {
+      send = resolve
+    })
+    offered(click(1))
+    await until(() => stand.t3.whats.length === 1)
+    expect(unansweredNote()).toEqual({ 'click-1': { ids: ['click-1'], name: 'line click-1', refused: 2, at: expect.any(Number) } })
+    send()
+    await until(() => called('delivery:handedOff').includes('click-1'))
+    expect(unansweredNote()).toBeNull()
+    // Nor where T3 Code refuses it, or nothing was sent
+    stand.t3.threads.set('thread-2', 't3-thread-2')
+    stand.t3.threads.set('thread-3', 't3-thread-3')
+    stand.t3.refusing = 'T3 Code refused the message'
+    offered(click(2))
+    await until(() => stand.t3.refused.length === 1)
+    await until(() => unansweredNote() === null)
+    stand.t3.refusing = null
+    stand.t3.gone = true
+    offered(click(3))
+    await until(() => stand.t3.whats.length === 3)
+    await until(() => unansweredNote() === null)
+  })
+
+  test('a connector started again sends a message T3 Code may have as the same one, with the same clicks, also where T3 Code had ended at its first try, and what came meanwhile by itself', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    stand.t3.threads.set('thread-1', 't3-thread-1')
+    const [a, b, c] = [click(1), click(2, 1), click(3, 1)]
+    await start()
+    stand.t3.refusals.set('line click-1 click-2', 1)
+    stand.t3.losing = true
+    offered(a, b)
+    for (let i = 0; i < 10 && !stand.t3.sent.length; i++) await pass()
+    const name = stand.t3.whats[0]!
+    const took = stand.t3.sent.length
+    expect(unansweredNote()).toMatchObject({ 'click-1': { ids: ['click-1', 'click-2'], name, refused: 1 }, 'click-2': { name } })
+    stand.t3.losing = false
+    stand.t3.gone = true
+    await again()
+    expect(stand.t3.refusals.get(name)).toBe(1)
+    offered(a, b, c)
+    for (let i = 0; i < 10 && stand.t3.whats.length < 2; i++) await pass()
+    expect(unansweredNote()).toMatchObject({ 'click-1': { name } })
+    // T3 Code is back, and knows the message it took
+    stand.t3.lost.add(name)
+    stand.t3.gone = false
+    stand.t3.tookAt = performance.now()
+    for (let i = 0; i < 700 && called('delivery:handedOff').length < 3; i++) {
+      await pass()
+      offered(...[a, b, c].filter((x) => !called('delivery:handedOff').includes(x.id)))
+    }
+    expect(new Set(stand.t3.whats)).toEqual(new Set([name, 'line click-3']))
+    // What stands in the thread: the first message once, and the later click after it
+    expect(stand.t3.sent).toHaveLength(took + 1)
+    expect(stand.t3.sent.at(-1)!.text).toContain('[action click-3]')
+    expect(stand.t3.sent.at(-1)!.text).not.toContain('click-1')
+    expect(unansweredNote()).toBeNull()
+  }, 60_000)
+
+  test('nor does it send such a message without a click that was in it while that one may still come on offer', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    stand.t3.threads.set('thread-1', 't3-thread-1')
+    const [a, b] = [click(1), click(2, 1)]
+    const message = { ids: ['click-1', 'click-2'], name: 'line click-1 click-2', refused: 0, at: Date.now() }
+    await start('socket', {}, (folder) => writeFileSync(path.join(folder, 't3-unanswered.json'), JSON.stringify({ 'click-1': message, 'click-2': message })))
+    // The connector before it held both a moment ago, and the hold on the second ends later
+    offered(a)
+    await pass(20)
+    expect(stand.t3.whats).toEqual([])
+    offered(a, b)
+    for (let i = 0; i < 10 && !stand.t3.sent.length; i++) await pass()
+    expect(stand.t3.whats).toEqual(['line click-1 click-2'])
+    expect(stand.t3.sent[0]!.text).toContain('[action click-2]')
+  }, 60_000)
+
+  test('nor longer where the clock was ahead as it was sent, and has been put right since', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    stand.t3.threads.set('thread-1', 't3-thread-1')
+    const message = { ids: ['click-1', 'click-2'], name: 'line click-1 click-2', refused: 0, at: Date.now() + 2 * 3_600_000 }
+    await start('socket', {}, (folder) => writeFileSync(path.join(folder, 't3-unanswered.json'), JSON.stringify({ 'click-1': message, 'click-2': message })))
+    offered(click(1))
+    for (let i = 0; i < 60 && !stand.t3.sent.length; i++) await pass()
+    expect(stand.t3.whats).toEqual(['line click-1 click-2'])
+  }, 60_000)
+
+  test('and in the end its thread is read for it: where it stands there, nothing is sent again, also not the click that comes later, and where that cannot be said it goes under its name', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    for (const n of [1, 3]) stand.t3.threads.set(`thread-${n}`, `t3-thread-${n}`)
+    const note = (a: number, b: number) => ({ ids: [`click-${a}`, `click-${b}`], name: `line click-${a} click-${b}`, refused: 0, at: Date.now() })
+    await start('socket', {}, (folder) =>
+      writeFileSync(
+        path.join(folder, 't3-unanswered.json'),
+        JSON.stringify({ 'click-1': note(1, 2), 'click-2': note(1, 2), 'click-3': note(3, 4), 'click-4': note(3, 4), 'click-5': { ids: 7 }, 'click-6': null }),
+      ),
+    )
+    stand.t3.stands.add('line click-1 click-2')
+    offered(click(1), click(3))
+    await pass(35)
+    expect(stand.t3.whats).toEqual([])
+    for (let i = 0; i < 40 && called('delivery:handedOff').length < 2; i++) await pass()
+    expect([...called('delivery:handedOff')].sort()).toEqual(['click-1', 'click-3'])
+    expect(stand.t3.whats).toEqual(['line click-3 click-4'])
+    // The one that comes later was in the message that stands there
+    await again()
+    offered(click(2, 1), click(4, 3))
+    for (let i = 0; i < 40 && called('delivery:handedOff').length < 4; i++) await pass()
+    expect([...called('delivery:handedOff')].sort()).toEqual(['click-1', 'click-2', 'click-3', 'click-4'])
+    expect(stand.t3.whats).toEqual(['line click-3 click-4', 'line click-4'])
+    expect(unansweredNote()).toBeNull()
+  }, 60_000)
+
+  test('a clock set back an hour while a click waits does not have it wait an hour more', async () => {
+    await failedAndBack('gone', () => vi.setSystemTime(Date.now() - 3_600_000))
+    expect(await secondsTo('click-1', 60)).toBeLessThan(15)
+  }, 60_000)
+
+  test('a T3 Code that says yes and then takes no connection, as one of another protocol version does, is tried with no more than three clicks a minute, however many wait', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    const all = Array.from({ length: 12 }, (_, n) => click(n + 1))
+    for (const c of all) stand.t3.threads.set(c.session!.id, `t3-${c.session!.id}`)
+    await start()
+    stand.t3.noConnection = true
+    offered(...all)
+    await pass(180)
+    for (let tenMinutes = 0; tenMinutes < 2; tenMinutes++) {
+      const before = stand.t3.whats.length
+      const claims = called('delivery:claim').length
+      await pass(600)
+      // As many as are put to threads at the same time, each minute, and each of the twelve once in ten minutes: the others wait for
+      // what becomes of those, and are not claimed for nothing
+      expect(stand.t3.whats.length - before).toBeLessThanOrEqual(33 + 12)
+      expect(called('delivery:claim').length - claims).toBeLessThanOrEqual(33 + 12)
+    }
+    expect([saidOften('t3_not_yet'), saidOften('t3_let_in')]).toEqual([1, 0])
+    stand.t3.noConnection = false
+    await pass(70)
+    expect(new Set(called('delivery:handedOff')).size).toBe(12)
+    expect(stand.t3.sent).toHaveLength(12)
+  }, 300_000)
+
+  test('tries that sent nothing use up none of the turns that may be started: every conversation’s click goes within seconds of T3 Code’s return, where as many had been tried in vain as may be started at once', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    const all = Array.from({ length: 26 }, (_, n) => click(n + 1))
+    for (const c of all) stand.t3.threads.set(c.session!.id, `t3-${c.session!.id}`)
+    await start()
+    stand.t3.gone = true
+    offered(...all)
+    for (let i = 0; i < 40 && stand.t3.whats.length < 26; i++) await pass()
+    expect(new Set(stand.t3.whats).size).toBe(26)
+    // The last of them has been noted as well before T3 Code is seen to be back
+    await until(() => said.filter((line) => line.includes('was not put to')).length === 26)
+    stand.t3.gone = false
+    stand.t3.tookAt = performance.now()
+    await pass(25)
+    expect(new Set(called('delivery:handedOff')).size).toBe(26)
+    expect(stand.t3.sent).toHaveLength(26)
+    expect(said.filter((line) => line.includes('as often as it may be'))).toEqual([])
+  }, 120_000)
+
+  test('nor of the few that may be started for what a page did by itself, which T3 Code ending four times would otherwise have used up', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    stand.t3.threads.set('thread-1', 't3-thread-a')
+    await start()
+    stand.t3.gone = true
+    offered({ ...click(1), attended: false })
+    for (let times = 1; times <= 4; times++) {
+      for (let i = 0; i < 15 && stand.t3.whats.length < times; i++) await pass()
+      expect(stand.t3.whats).toHaveLength(times)
+      await until(() => said.filter((line) => line.includes('was not put to')).length === times)
+      // It took a connection, and had ended again by the time the click was put to it
+      stand.t3.tookAt = performance.now()
+    }
+    stand.t3.gone = false
+    await pass(5)
+    expect(stand.t3.sent).toHaveLength(1)
+  }, 120_000)
+
+  test('a click that T3 Code may have had already is left alone for as long as ever where T3 Code has ended by its next try', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    stand.t3.threads.set('thread-1', 't3-thread-a')
+    await start()
+    // T3 Code takes it, and is cut off before it answers
+    stand.t3.losing = true
+    offered(click(1))
+    for (let i = 0; i < 5 && stand.t3.lost.size < 1; i++) await pass()
+    stand.t3.losing = false
+    // By the next try T3 Code has ended, so this time nothing is sent
+    stand.t3.gone = true
+    await pass(601)
+    await until(() => stand.t3.whats.length === 2)
+    // Whatever it makes of that try it has made by now: T3 Code is seen to be back only after it
+    await until(() => said.some((line) => /click-1 was (not taken by .* try 2 of|not put to)/.test(line)))
+    stand.t3.gone = false
+    stand.t3.tookAt = performance.now()
+    await pass(300)
+    expect(stand.t3.whats).toHaveLength(2)
+    await pass(290)
+    for (let i = 0; i < 30 && stand.t3.whats.length < 3; i++) await pass()
+    await until(() => called('delivery:handedOff').includes('click-1'))
+    // Under the name it had, which T3 Code takes for the message it has
+    expect(stand.t3.whats).toEqual(['line click-1', 'line click-1', 'line click-1'])
+    expect(stand.t3.sent).toHaveLength(1)
+  })
+
+  test('a T3 Code that is back and refuses the click, as another one that has no such thread does, is asked again only after as long as ever', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    withT3Code()
+    stand.t3.threads.set('thread-1', 't3-thread-a')
+    await start()
+    stand.t3.gone = true
+    offered(click(1))
+    for (let i = 0; i < 5 && stand.t3.whats.length < 1; i++) await pass()
+    await until(() => said.some((line) => line.includes('click-1 was not put to')))
+    stand.t3.gone = false
+    stand.t3.refusing = 'T3 Code refused the message'
+    stand.t3.tookAt = performance.now()
+    await pass(3)
+    await until(() => stand.t3.refused.length === 1)
+    stand.t3.tookAt = performance.now()
+    await pass(300)
+    expect(stand.t3.refused).toHaveLength(1)
+    expect(stand.codex).toEqual([])
   })
 
   test('a message T3 Code took but did not answer is sent again with the clicks it carried and no others, so it lands once, and a click that came meanwhile goes on its own', async () => {
