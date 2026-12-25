@@ -9,7 +9,8 @@
 // after another, it also takes from the small page that an arrow or Escape was pressed in it and
 // left alone, while the keyboard is in its frame, and does with the key what it does with its
 // own. A mail, phone or messages link in it, and an address its script asks for, is opened as one in
-// a page is, and what its script failed with is said to the person. Nothing else is taken from it: it
+// a page is, and what its script failed with is said to the person. What the person typed in it is
+// kept in this tab, for them to copy where the call goes with it. Nothing else is taken from it: it
 // keeps nothing, opens no device and hosts no player.
 //
 // A call with no small page is its sentence alone, and ends when the person opens its page in a
@@ -39,7 +40,21 @@ import { actedIn, attendance, frameSays } from './attended'
 import { askTwice, unlessAnswered } from './backend'
 import { stillTyping } from './keys'
 import { ago, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow, whenLetGo } from './lib'
-import { type AskToOpen, didNotLoad, faultOf, NotShown, Opening, openAsked, READY_MS, SLOW_MS, useTriedAgain, whyNotShown } from './mount'
+import {
+  type AskToOpen,
+  CARRIED_MOST,
+  didNotLoad,
+  faultOf,
+  KEPT_MOST,
+  NotShown,
+  Opening,
+  openAsked,
+  READY_MS,
+  SLOW_MS,
+  typedWords,
+  useTriedAgain,
+  whyNotShown,
+} from './mount'
 import { say } from './notifications'
 import { onWay, useOnWay } from './onway'
 import { thisSession } from './outbox'
@@ -58,6 +73,23 @@ export const CALL_CLOSED = 'That call is no longer open.'
 export const CALL_WAITS = 'Can’t reach It. Sent when It is back. Keep this tab open'
 /** What is said where a call ended from elsewhere before the person's own answer to it was taken: what the bar then says was sent is another's. */
 export const CALL_OVER = 'Your answer was not sent: the call was answered, put away or taken back elsewhere first.'
+/**
+ * What the person typed in the small page of each call, by the call's id, as its document last said
+ * it stands there (`it:carry`), in this tab alone: the last few calls only, and none of it once the
+ * browser lets go of what it keeps for the person. It is never put into a small page.
+ */
+const typedIn = new Map<string, string>()
+whenLetGo(() => typedIn.clear())
+/**
+ * The words typed in the small page of a call, one field to a paragraph, and nothing where there are
+ * none. They are taken from what is kept, where the call goes from the screen with them in it, so that
+ * they are offered to be copied once and no more.
+ */
+export function takeTypedInCall(id: string): string {
+  const typed = typedWords(typedIn.get(id)).join('\n\n')
+  typedIn.delete(id)
+  return typed
+}
 /** The calls the person answered or put away in this tab, each with whether It has taken that. */
 const endedHere = onWay<boolean>()
 /** Those calls, as whatever counts or shows calls goes by them: one of them needs the person no more, though it is open until It has taken what they did. */
@@ -545,7 +577,7 @@ export function CallFrame({
       const told = (message: SiteToPage) => mine.postMessage(message)
       tell = told
       mine.onmessage = (m) => {
-        const asked = m.data as (Asked & { height?: unknown; key?: unknown; message?: unknown }) | null
+        const asked = m.data as (Asked & { height?: unknown; key?: unknown; message?: unknown; carry?: unknown }) | null
         if (asked?.type === 'it:height') {
           const tall = frameHeight(asked.height)
           if (tall === null || tall === tallNow || !follows) return
@@ -578,6 +610,20 @@ export function CallFrame({
           const wait = Math.min(lapsedAt.current + AFRESH_EVERY_MS - Date.now(), AFRESH_EVERY_MS)
           if (wait < 0) afresh()
           else later ??= setTimeout(afresh, wait)
+          return
+        }
+        if (asked?.type === 'it:carry') {
+          // Of one the person cannot see, only that what they typed while they could is otherwise now
+          if (hushed.current && !typedIn.has(call.id)) return
+          let carry: string
+          try {
+            carry = jsonText(asked.carry ?? null, CARRIED_MOST)
+          } catch {
+            return
+          }
+          typedIn.delete(call.id)
+          if (typedWords(carry).length) typedIn.set(call.id, carry)
+          for (const old of typedIn.keys()) if (typedIn.size > KEPT_MOST) typedIn.delete(old)
           return
         }
         if (asked?.type === 'it:fault') {

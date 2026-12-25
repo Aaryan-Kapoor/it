@@ -2336,7 +2336,8 @@ export type PageToSite =
   | { type: 'it:carry'; requestId: string; carry: unknown }
   /**
    * The same, unasked, as the person types or chooses something there, and as that no longer
-   * stands, for the site to keep in its tab for them to copy where the page is deleted. A document
+   * stands, for the site to keep in its tab for them to copy where the page is deleted, or, of the
+   * small page of a call, where the call ends. A document
    * that is given what another carried says it too, before it says that it has settled, and the
    * site offers them what of theirs it has no field for.
    * `still` says that the person has not just typed. A site from before it was said lets it go by,

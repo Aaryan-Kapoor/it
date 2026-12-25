@@ -36,7 +36,7 @@ import {
   Mark,
   PagesHeading,
 } from './brand'
-import { ANSWERED_ELSEWHERE, ANSWERED_UNLOCKED, type Call, CallCard, SeenCall, useEndedHere, useSeen, useStill } from './call'
+import { ANSWERED_ELSEWHERE, ANSWERED_UNLOCKED, type Call, CallCard, SeenCall, takeTypedInCall, useEndedHere, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { type Asked, useAsk } from './dialog'
 import { barEdge } from './edges'
@@ -534,6 +534,8 @@ interface Shown {
   tour?: string | null
   /** The name of the workspace that showed it, where one did: the person has seen no other. */
   workspace?: string
+  /** The call that is open for it, by its id, whose small page the person may have typed in. */
+  call?: string
 }
 /** That a page was deleted, by its name. */
 export const deletedSaid = (title: string): string => `“${theirs(title)}” was deleted.`
@@ -547,11 +549,11 @@ export function dropGoneDrafts(user: string, pages: readonly { id: string }[]): 
 }
 /**
  * A page that was on this screen was deleted while it was: said in a word as the screen goes
- * back to the pages, with what the person had typed in it and to its agent, to copy, where they
- * had typed anything. What they had sent its agent and It has not taken is among that, since it
- * is sent to nobody now. Not of a page of the tour, which goes because the person is done with it:
- * that it was deleted would be the first thing It says to someone who has just met it. Only words of
- * theirs in it are worth a notice then.
+ * back to the pages, with what the person had typed in it, in the small page of its call and to its
+ * agent, to copy, where they had typed anything. What they had sent its agent and It has not taken is
+ * among that, since it is sent to nobody now. Not of a page of the tour, which goes because the
+ * person is done with it: that it was deleted would be the first thing It says to someone who has
+ * just met it. Only words of theirs in it are worth a notice then.
  */
 export function sayDeleted(slug: string): void {
   const was = wasShown.get(slug)
@@ -561,7 +563,8 @@ export function sayDeleted(slug: string): void {
   const unsent = pendingMessages(was.user, was.id)
   // What could not be sent is among it, also where it was kept beside the box. Put back in the box to be mended, it is there twice, and is offered once
   const { text, failed } = draftOf(key)
-  const typed = [...new Set([typedIn(was.user, was.id), ...unsent.map((m) => m.text), failed?.text.trim(), text.trim()])].filter(Boolean).join('\n\n')
+  const inCall = was.call === undefined ? '' : takeTypedInCall(was.call)
+  const typed = [...new Set([typedIn(was.user, was.id), inCall, ...unsent.map((m) => m.text), failed?.text.trim(), text.trim()])].filter(Boolean).join('\n\n')
   for (const m of unsent) dismissMessage(was.user, was.id, m.id)
   dropDrafts((k) => k === key)
   if (takenAway.has(was.id) || (was.tour && !typed)) return
@@ -769,7 +772,16 @@ export function PageView({
   const now = useNow()
   useEffect(() => {
     // The page a workspace shows is known here by the workspace's name alone, as it is where the workspace itself is open
-    if (page) wasShown.set(slug, { id: page.id, title: page.title, user, tour: page.tour, ...(face && title ? { workspace: title } : {}) })
+    if (!page) return
+    const call = (page as { call?: Call | null }).call
+    wasShown.set(slug, {
+      id: page.id,
+      title: page.title,
+      user,
+      tour: page.tour,
+      ...(face && title ? { workspace: title } : {}),
+      ...(call ? { call: call.id } : {}),
+    })
   }, [page, slug, user, face, title])
   const pageId = page?.id
   useEffect(() => {

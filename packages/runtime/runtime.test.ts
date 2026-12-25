@@ -3178,7 +3178,7 @@ describe('a newer version of the page', () => {
     expect(next.port.sent.filter((m) => m.type === 'it:settled').length).toBe(2)
   })
 
-  test('what the person types and chooses is said to the site at once, unasked, and again as it stands no longer, and not by the small page of a call', async () => {
+  test('what the person types and chooses is said to the site at once, unasked, and again as it stands no longer, and by the small page of a call too', async () => {
     const { p, port } = shown(FIRST)
     const field = p.w.document.querySelector('#name')
     const told = () => port.sent.filter((m) => m.type === 'it:carry')
@@ -3199,7 +3199,7 @@ describe('a newer version of the page', () => {
     const framed = call.answer(APP, call.w.parent, CHANNEL_VERSION, { call: true })
     typeIn(call, call.w.document.querySelector('#name'), 'Bo')
     await call.advance(200)
-    expect(framed.sent.filter((m) => m.type === 'it:carry')).toEqual([])
+    expect(framed.sent.filter((m) => m.type === 'it:carry')).toMatchObject([{ carry: { typed: { fields: [{ name: '#name', now: 'Bo', text: true }] } } }])
   })
 
   test('brought a second time once it is to be seen, what the old document carried by then is put back at once, in place of the first', async () => {

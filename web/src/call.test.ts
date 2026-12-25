@@ -818,6 +818,62 @@ describe('putting a call away', () => {
   })
 })
 
+/** What the small page of a call says that the person has typed in its fields, each a field of its own. */
+const typed = (...words: string[]) => ({
+  type: 'it:carry',
+  carry: { typed: { fields: words.map((now, n) => ({ name: `#f${n}`, at: null, was: '', now, text: true })) } },
+})
+
+describe('what the person typed in the small page of a call', () => {
+  test('is kept in the tab as it stands there, is taken once, and goes as the browser lets go of what it keeps', async () => {
+    const { takeTypedInCall } = await import('./call')
+    await framed()
+    const { port } = await greeted()
+    await send(port, typed('Only the ones from 2019', ' And ask Ana '))
+    await send(port, { type: 'it:carry', carry: 'nonsense' })
+    expect(takeTypedInCall(CALL.id)).toBe('')
+    await send(port, typed('Only the ones from 2019', ' And ask Ana '))
+    expect([takeTypedInCall(CALL.id), takeTypedInCall(CALL.id)]).toEqual(['Only the ones from 2019\n\nAnd ask Ana', ''])
+    // It has cleared its fields: there is nothing of theirs in it
+    await send(port, typed('Only the ones from 2019'))
+    await send(port, { ...typed(), still: true })
+    expect(takeTypedInCall(CALL.id)).toBe('')
+    await send(port, typed('Only the ones from 2019'))
+    const { forgetAll } = await import('./lib')
+    await act(async () => forgetAll('user-1'))
+    expect(takeTypedInCall(CALL.id)).toBe('')
+    expect(answers()).toEqual([])
+  })
+
+  test('is taken of none that is framed where the person cannot see it', async () => {
+    const { takeTypedInCall } = await import('./call')
+    await framed({ quiet: true })
+    const { port } = await greeted()
+    await send(port, typed('Words of its own'))
+    expect(takeTypedInCall(CALL.id)).toBe('')
+  })
+
+  test('is offered to copy with the rest as the page the call is for is deleted', async () => {
+    const { sayDeleted, wasShown } = await import('./pages')
+    const { Toasts } = await import('./notifications')
+    await framed()
+    const { port } = await greeted()
+    await send(port, typed('Only the ones from 2019'))
+    wasShown.set('plan', { id: 'page-1', title: 'Plan', user: 'user-1', call: CALL.id })
+    const over = document.body.appendChild(document.createElement('div'))
+    const words = createRoot(over)
+    await act(async () => words.render(createElement(Toasts)))
+    const written: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void written.push(t) }, configurable: true })
+    await act(async () => sayDeleted('plan'))
+    expect(over.querySelector('.toast-text')?.textContent).toBe('“Plan” was deleted.')
+    await act(async () => over.querySelector<HTMLButtonElement>('.toast-own-act')!.click())
+    expect(written).toEqual(['Only the ones from 2019'])
+    act(() => words.unmount())
+    over.remove()
+  })
+})
+
 describe('a call that ended from elsewhere', () => {
   const CLOSED = { code: 'conflict', message: 'That call is no longer open.', closed: true }
   /** A page with a call under its bar, and what is said over the screen. */
