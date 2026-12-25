@@ -130,6 +130,8 @@ describe('this display, on plain http', () => {
     accept({ actionId: 'action-1' })
     expect(await sending).toEqual({ actionId: 'action-1' })
     expect(unsent('user-1', 'page-1')).toBe(0)
+    // Nothing is looked at again once this test is over: that would be after the browser it stands in has gone
+    outboxBelongsTo(null)
   })
 })
 
