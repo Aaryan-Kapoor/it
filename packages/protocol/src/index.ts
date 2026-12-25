@@ -224,6 +224,13 @@ export const TAKES = {
    * older one refuses the whole query.
    */
   heard: 'machines.heard',
+  /**
+   * Which pages' agents are at work (`artifacts.atWork`) and which said something since their page
+   * changed (`artifacts.spoken`), told by themselves, and the list of pages asked for without either
+   * (`lately` false), so that a turn or a line does not have every page sent again. The site asks so
+   * only where the backend names this, since an older one refuses the whole query.
+   */
+  lately: 'artifacts.lately',
 } as const
 
 /** Whether a notification waits for the person, as one that asks something or was marked to stay does, where any other goes by itself. */

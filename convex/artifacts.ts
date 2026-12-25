@@ -57,27 +57,36 @@ async function resolve(ctx: QueryCtx, userId: Id<'users'>, ref: { slug?: string;
 export const ref = { slug: v.optional(v.string()), artifactId: v.optional(v.id('artifacts')) }
 export { resolve as resolveArtifact }
 
-/** Every page the caller has, newest first, each with how many clicks are waiting. */
+/** Every record of a person's pages, newest first: as many as there may be of both pages and workspaces' own records, which are read with them and are no pages. */
+const pagesOf = async (ctx: QueryCtx, userId: Id<'users'>): Promise<Doc<'artifacts'>[]> =>
+  (
+    await ctx.db
+      .query('artifacts')
+      // A workspace's own record has a slug that begins with a dot, and no page's does: every page comes after them
+      .withIndex('by_user_slug', (q) => q.eq('userId', userId).gte('slug', '/'))
+      .take(QUOTA.artifacts + LIMITS.workspaces)
+  )
+    .filter((a) => a.currentVersion !== undefined && a.workspace === undefined)
+    .sort((a, b) => b.updatedAt - a.updatedAt || b._creationTime - a._creationTime)
+
+/**
+ * Every page the caller has, newest first, each with how many clicks are waiting. With `lately`
+ * false it says neither whether a page's agent is at work nor when it last said something above
+ * the page, which `atWork` and `spoken` tell by themselves: an agent's turns and words come far
+ * oftener than a page changes, and each had every page sent again to every open tab, as had its
+ * machine, twice a minute, for as long as it was at work.
+ */
 export const list = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { lately: v.optional(v.boolean()) },
+  handler: async (ctx, { lately }) => {
     const { user } = await requireCaller(ctx)
-    // As many as there may be of both pages and workspaces' own records, which are read with them and are no pages
-    const all = (
-      await ctx.db
-        .query('artifacts')
-        // A workspace's own record has a slug that begins with a dot, and no page's does: every page comes after them
-        .withIndex('by_user_slug', (q) => q.eq('userId', user._id).gte('slug', '/'))
-        .take(QUOTA.artifacts + LIMITS.workspaces)
-    )
-      .filter((a) => a.currentVersion !== undefined && a.workspace === undefined)
-      .sort((a, b) => b.updatedAt - a.updatedAt || b._creationTime - a._creationTime)
+    const all = await pagesOf(ctx, user._id)
     // The machine each page's conversation runs on, read once for each, for whether a turn of it is running
-    const machines = new Map<string, Doc<'machines'> | null>()
+    const machines = new Map<string, Promise<Doc<'machines'> | null>>()
     // The turn of each page's conversation, as its machine says of it, read once for each conversation
-    const turns = new Map<string, { since: number; endedAt: number | null } | null>()
+    const turns = new Map<string, ReturnType<typeof turnOf>>()
     // The workspace each page's conversation runs, by the conversation, read once for each
-    const workspaces = new Map<string, Doc<'workspaces'> | null>()
+    const workspaces = new Map<string, Promise<Doc<'workspaces'> | null>>()
     // The calls that are open, every one of them, read once: each page says the one made for it (attention.ts)
     const calls = new Map<string, Doc<'calls'>>()
     for (const c of await ctx.db
@@ -85,38 +94,99 @@ export const list = query({
       .withIndex('by_user_open', (q) => q.eq('userId', user._id).eq('open', true))
       .take(MOST_OPEN))
       calls.set(c.artifactId, c)
-    const cards = []
-    for (const a of all) {
-      if (a.machineId && !machines.has(a.machineId)) machines.set(a.machineId, await ctx.db.get(a.machineId))
-      const machine = a.machineId ? (machines.get(a.machineId) ?? null) : null
-      const conversation = a.machineId && a.session ? JSON.stringify([a.machineId, a.session.harness, a.session.id]) : null
-      if (conversation && !workspaces.has(conversation)) workspaces.set(conversation, await workspaceOf(ctx, a.machineId!, a.session!.harness, a.session!.id))
-      const workspace = conversation ? (workspaces.get(conversation) ?? null) : null
-      if (conversation && !turns.has(conversation)) turns.set(conversation, await turnOf(ctx, machine, a.session))
-      const turn = conversation ? (turns.get(conversation) ?? null) : null
-      cards.push({
-        ...card(a, a.waiting ?? 0, machine?.name ?? null),
-        workspace: workspace?.key ?? null,
-        // Whether it is the page its workspace shows, and then the name it goes by on the site, which
-        // is the workspace's (`nameOfPage`): another of its pages is shown as itself
-        ...(workspace?.face === a._id ? { face: true, shownAs: workspace.title } : {}),
-        call: calls.has(a._id) ? callSaid(calls.get(a._id)!) : null,
-        // What the grid's card goes by to say that the page's agent is at work, as the page's own
-        // bar does: the turn of its conversation, when its machine was last heard from, and when a
-        // person last stopped it. A machine is heard from twice a minute, and what changes in one
-        // card has the whole list sent again to every open tab: so when it was is said only while a
-        // turn is running, which is all it is asked for, and a list with no agent at work rests:
-        // it is not so much as looked up then, and the list is not read again as a machine says that it is there
-        work: {
-          turn,
-          machineSeenAt: turn && turn.endedAt === null ? await machineSeenAt(ctx, machine) : null,
-          stoppedAt: stoppedAt(a, machine),
-        },
-        // When its agent last said something above the page, which is no change to the page itself
-        saidAt: a.said?.at ?? null,
-      })
-    }
-    return cards
+    // All of it is asked for at once: one after another, each reading waits for the one before it
+    return Promise.all(
+      all.map(async (a) => {
+        if (a.machineId && !machines.has(a.machineId)) machines.set(a.machineId, ctx.db.get(a.machineId))
+        const its = a.machineId ? machines.get(a.machineId)! : null
+        const conversation = a.machineId && a.session ? JSON.stringify([a.machineId, a.session.harness, a.session.id]) : null
+        if (conversation && !workspaces.has(conversation)) workspaces.set(conversation, workspaceOf(ctx, a.machineId!, a.session!.harness, a.session!.id))
+        if (conversation && lately !== false && !turns.has(conversation))
+          turns.set(
+            conversation,
+            Promise.resolve(its).then((m) => turnOf(ctx, m, a.session)),
+          )
+        const machine = await its
+        const workspace = conversation ? await workspaces.get(conversation)! : null
+        const turn = (conversation && (await turns.get(conversation))) || null
+        return {
+          ...card(a, a.waiting ?? 0, machine?.name ?? null),
+          workspace: workspace?.key ?? null,
+          // Whether it is the page its workspace shows, and then the name it goes by on the site, which
+          // is the workspace's (`nameOfPage`): another of its pages is shown as itself
+          ...(workspace?.face === a._id ? { face: true, shownAs: workspace.title } : {}),
+          call: calls.has(a._id) ? callSaid(calls.get(a._id)!) : null,
+          // What the grid's card goes by to say that the page's agent is at work, as the page's own
+          // bar does: the turn of its conversation, when its machine was last heard from, and when a
+          // person last stopped it. A machine is heard from twice a minute, and what changes in one
+          // card has the whole list sent again to every open tab: so when it was is said only while a
+          // turn is running, which is all it is asked for, and a list with no agent at work rests:
+          // it is not so much as looked up then, and the list is not read again as a machine says that it is there
+          work: {
+            turn,
+            machineSeenAt: turn && turn.endedAt === null ? await machineSeenAt(ctx, machine) : null,
+            stoppedAt: stoppedAt(a, machine),
+          },
+          // When its agent last said something above the page, which is no change to the page itself
+          saidAt: lately === false ? null : (a.said?.at ?? null),
+        }
+      }),
+    )
+  },
+})
+
+/**
+ * The pages whose agent is at work, by their ids: those of a conversation of which a turn is
+ * running, as its machine last said. Each with since when, and with when that machine was last heard
+ * from, null where it is off: what `list` says of such a page. Whether the machine is still there to
+ * say so is judged where it is read.
+ */
+export const atWork = query({
+  args: {},
+  handler: async (ctx) => {
+    const { user } = await requireBrowser(ctx)
+    // The newest of them: a machine keeps at most 200 turns, and far more running at once than are read here would have the query refused
+    const running = await ctx.db
+      .query('turns')
+      .withIndex('by_ended', (q) => q.eq('endedAt', undefined))
+      .filter((q) => q.eq(q.field('userId'), user._id))
+      .order('desc')
+      .take(1_000)
+    const seen = new Map(
+      await Promise.all(
+        [...new Set(running.map((t) => t.machineId))].map(async (id) => {
+          const machine = await ctx.db.get(id)
+          // Of one that was removed no turn is known any more (`turnOf`)
+          return [id, !machine || machine.revoked ? undefined : await machineSeenAt(ctx, machine)] as const
+        }),
+      ),
+    )
+    const out: Record<string, { since: number; machineSeenAt: number | null }> = {}
+    await Promise.all(
+      running.map(async (t) => {
+        const at = seen.get(t.machineId)
+        if (at === undefined) return
+        const pages = await ctx.db
+          .query('artifacts')
+          .withIndex('by_user_conversation', (q) => q.eq('userId', user._id).eq('session.harness', t.harness).eq('session.id', t.sessionId))
+          .take(QUOTA.artifacts)
+        for (const a of pages)
+          if (a.machineId === t.machineId && a.currentVersion !== undefined && a.workspace === undefined) out[a._id] = { since: t.since, machineSeenAt: at }
+      }),
+    )
+    return out
+  },
+})
+
+/** The pages whose agent said something above them after they last changed, by their ids, each with when: of any other, when it changed says as much. */
+export const spoken = query({
+  args: {},
+  handler: async (ctx) => {
+    const { user } = await requireBrowser(ctx)
+    return Object.fromEntries((await pagesOf(ctx, user._id)).flatMap((a) => (a.said && a.said.at > a.updatedAt ? [[a._id, a.said.at]] : []))) as Record<
+      string,
+      number
+    >
   },
 })
 

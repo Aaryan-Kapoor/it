@@ -19,6 +19,7 @@ import { noteOpen, PagesGrid } from './grid'
 import { findable, noteSeen, type PageCardRow, pageCard, type WorkspaceCardRow, workspaceCard } from './grid-data'
 import { keepAskingMachines } from './heard'
 import { composing, guardTyping, openInSight, scrollByKeys, stillTyping } from './keys'
+import { usePageList } from './lately'
 import {
   api,
   backendTakes,
@@ -661,7 +662,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(guardPresses, [])
   useEffect(guardTyping, [])
   useEffect(scrollByKeys, [])
-  const pages = useKept(api.artifacts.list, {}, !onPages)
+  const pages = usePageList(!onPages)
   useEffect(() => {
     if (pages) dropGoneDrafts(user, pages)
   }, [pages, user])
