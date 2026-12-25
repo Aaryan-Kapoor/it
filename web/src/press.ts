@@ -177,9 +177,9 @@ export function guardPresses(): () => void {
   }
   /**
    * The cover over a frame that has come free under a press that a shield took, for as long as that is
-   * held, and then until its click has come or can come no more. As a finger or a pen lifts, the browser
-   * would press what lies there. A mouse presses only what it both went down and up on, but the site has
-   * to hear that it was let go of, and what falls on a frame is heard by that alone.
+   * held, and then until its click has come or can come no more. As a pen lifts, the browser would press
+   * what lies there. A finger's lift makes no click (`makesNoClick`), and a mouse presses only what it both
+   * went down and up on, but the site has to hear of either, and what falls on a frame is heard by that alone.
    */
   let rests: HTMLElement | null = null
   const lifted = () => {
@@ -280,6 +280,7 @@ export function guardPresses(): () => void {
       // It reaches nothing, whatever this says, and holds up nothing that was in sight as it was made
       shield = { el: target, until: Number.POSITIVE_INFINITY }
       add(note(e, now, seenAt(e.clientX, e.clientY) ?? target), (p) => made < p.until)
+      if (e.pointerType !== 'mouse') makesNoClick(target, shield)
       return watch()
     }
     // What is pressed on a cover is neither a first press nor one on what is under it
@@ -299,13 +300,17 @@ export function guardPresses(): () => void {
     take(e)
     watch()
   }
-  const up = (e: PointerEvent) => {
-    if (!e.isPrimary) return
-    const now = performance.now()
+  /** What may be followed by a second counts from when it is let go of. */
+  const renew = (now: number) => {
     counted(now)
     // Held for long on a shield, it asked for no menu: that has gone, or is still there, as after any other
     for (const p of its) if (shield || now - p.at < HELD_MS) p.until = Math.max(p.until, now + CALL_STILL_MS)
     watch()
+  }
+  const up = (e: PointerEvent) => {
+    if (!e.isPrimary) return
+    const now = performance.now()
+    renew(now)
     const took = shield
     if (took) {
       took.until = now + CLICK_COMES_MS
@@ -317,6 +322,21 @@ export function guardPresses(): () => void {
     if (!taking && !fromUnder(e)) return
     if (taking) taking = now + CLICK_COMES_MS
     if (e.type === 'pointerup') take(e)
+  }
+  /**
+   * Has the browser make no click of a finger's press that a shield took, as it lifts. It would fall on
+   * whatever lies there by then, in the frame of a page too, and there would be no knowing when: Safari
+   * sends none where nothing under a finger takes one. Said to the shield itself, which hears the finger
+   * lift even where it has gone by then. A finger that scrolled makes none anyway.
+   */
+  const makesNoClick = (el: Element, took: NonNullable<typeof shield>) => {
+    const lifts = (e: Event) => {
+      if (e.cancelable) e.preventDefault()
+      if (shield !== took) return
+      renew(performance.now())
+      isOver()
+    }
+    el.addEventListener('touchend', lifts, { once: true })
   }
   /** A mouse that moves with its button up was let go of where the site did not hear it, as outside the window. */
   const moved = (e: PointerEvent) => {

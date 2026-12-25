@@ -66,8 +66,8 @@ const state = { revision: 3, whole: true, state: '{"n":1}', kept: [] as [string,
 let changed: Record<string, unknown> | null = null
 vi.mock('convex/react', () => ({
   useConvex: () => client,
-  useQuery: (_fn: unknown, args: { since?: number }) =>
-    args.since === undefined ? state : changed && args.since < (changed.revision as number) ? changed : { revision: args.since },
+  useQuery: (_fn: unknown, args: { since?: number } | 'skip') =>
+    args === 'skip' ? undefined : args.since === undefined ? state : changed && args.since < (changed.revision as number) ? changed : { revision: args.since },
 }))
 
 // Where pages are shown from: the name the site itself was reached by, on the port after its own

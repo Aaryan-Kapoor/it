@@ -26,6 +26,11 @@ const here = dirname(fileURLToPath(import.meta.url))
 /** How long a call that has moved takes no press, as `CALL_STILL_MS` in call.tsx says, which cannot be imported where there is no window. */
 const CALL_STILL_MS = 600
 
+/**
+ * How long to wait before a press that is to follow within a moment: half as long with each try that
+ * came too late, of the ten there are, since on some computers the press itself takes long.
+ */
+const soon = (ms: number, tries: number): number => Math.round(ms / 2 ** (10 - tries))
 /** Whether Playwright has this browser on the machine, and can run it here. */
 const installed = (type: BrowserType): boolean => {
   if ('Bun' in globalThis) return false
@@ -77,7 +82,7 @@ const client = {
   // And where it asks for a tall call and then a late one, the small page of each
   action: async (fn, args) => ({
     ticket: new URLSearchParams(location.search).has('talllate')
-      ? args.mountId === 'mount-c1' ? 'ticket-tall' : 'later'
+      ? args.mountId === 'mount-c1' ? 'ticket-tall' : 'late'
       : new URLSearchParams(location.search).get('doc') ?? 'ticket-' + args.mountId,
   }),
 }
@@ -291,6 +296,8 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
   let browser: Browser
   const servers: http.Server[] = []
   let origin = ''
+  /** The late small pages that were asked for, each to be let come. */
+  const waiting: (() => void)[] = []
   beforeAll(async () => {
     if (!installed(type)) return
     const built = await build({
@@ -329,12 +336,9 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       // A document of the page's own that says nothing to It: no script of It's is in it
       if (req.url === '/silent')
         return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end('<!doctype html><p>Nothing here says anything.</p>')
-      // One that comes so late that the call has settled long before
-      if (/\/later?$/.test(req.url ?? ''))
-        return void setTimeout(
-          () => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(SMALL.replace('SITE', origin)),
-          req.url?.endsWith('/later') ? 6000 : 3000,
-        )
+      // One that comes only as the test lets it, long after its call has settled
+      if (req.url?.endsWith('/late'))
+        return void waiting.push(() => res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(SMALL.replace('SITE', origin)))
       // A small page that is tall from the start
       if (req.url?.endsWith('-tall'))
         return res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }).end(SMALL.replace('SITE', origin).replace('height:36px', 'height:480px'))
@@ -852,12 +856,13 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
         await page.waitForSelector(settling, { state: 'attached' })
         const { x, y } = await at()
         // The last of them well before it has settled, and less than a moment before the one that is to reach it
-        if (often === 1) await page.waitForTimeout(300)
+        if (often === 1) await page.waitForTimeout(soon(300, tries))
         for (let n = 0; n < often; n++) {
           await page.mouse.click(x, y)
-          if (n < often - 1) await page.waitForTimeout(120)
+          if (n < often - 1) await page.waitForTimeout(soon(120, tries))
         }
-        const soon = (await page.locator(settling).count()) > 0
+        // All of them too soon: it has not settled yet, and none has reached it
+        const early = (await page.locator(settling).count()) > 0 && (await came(page)) === 0
         // As soon as it has settled, and not when Playwright comes to look
         const gone = page.evaluate(
           (sel) =>
@@ -870,8 +875,8 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
         const since = await gone
         await page.mouse.click(x, y)
         const late = (await page.evaluate(() => performance.now())) - since
-        if ((!soon || late > CALL_STILL_MS - 100) && tries > 1) continue
-        expect([soon, late <= CALL_STILL_MS - 100]).toEqual([true, true])
+        if ((!early || late > CALL_STILL_MS - 100) && tries > 1) continue
+        expect([early, late <= CALL_STILL_MS - 100]).toEqual([true, true])
         await page.waitForTimeout(400)
         expect(await came(page)).toBe(1)
         return
@@ -1029,7 +1034,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
           const r = (await page.locator(frame).first().boundingBox())!
           return { x: Math.round(r.x + r.width / 2), y: Math.round(r.y + 18) }
         }
-        for (let tries = 5; ; tries--) {
+        for (let tries = 10; ; tries--) {
           const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
           try {
             // Not until all of it has loaded, which the late page is part of
@@ -1043,17 +1048,18 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
               await page.waitForTimeout(CALL_STILL_MS)
               const first = await button(page)
               await page.mouse.click(first.x, first.y)
-              // The next is in view, its page there or not: on a slow computer it may have come by now, and this begins anew
-              await page.waitForFunction(() => document.querySelector<HTMLIFrameElement>('.cw-page[data-in] iframe')?.src.endsWith('/later'))
+              await page.waitForFunction(() => document.querySelector<HTMLIFrameElement>('.cw-page[data-in] iframe')?.src.endsWith('/late'))
             }
             const shields = '.cw-shield, .ws-shield, .call-shield'
-            await page.waitForSelector(frame, { state: 'attached' })
+            // The word that it is on its way has its own room, by which the call settles once more
+            await page.waitForFunction((f) => document.querySelector(f)?.closest('.call-frame')?.querySelector('.call-word')?.textContent, frame)
+            await page.waitForTimeout(100)
             await page.waitForSelector(shields, { state: 'detached' })
             // Settled, with no page there yet
-            const early = await page.evaluate((f) => (document.querySelector(f)!.closest('.call-frame') as HTMLElement).dataset.shown !== 'true', frame)
+            expect(await page.evaluate((f) => (document.querySelector(f)!.closest('.call-frame') as HTMLElement).dataset.shown, frame)).not.toBe('true')
             const at = await button(page)
             await page.mouse.move(at.x, at.y)
-            const came = await page.evaluate(
+            const comes = page.evaluate(
               (f) =>
                 new Promise<number>((go) => {
                   const look = () =>
@@ -1064,12 +1070,14 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
                 }),
               frame,
             )
-            await page.waitForTimeout(50)
+            for (const letCome of waiting.splice(0)) letCome()
+            const came = await comes
+            await page.waitForTimeout(soon(50, tries))
             const now = await button(page)
             await page.mouse.click(now.x, now.y)
             const since = (await page.evaluate(() => performance.now())) - came
-            if ((!early || since >= CALL_STILL_MS - 150) && tries > 1) continue
-            expect([early, since < CALL_STILL_MS - 150]).toEqual([true, true])
+            if (since >= CALL_STILL_MS - 150 && tries > 1) continue
+            expect(since).toBeLessThan(CALL_STILL_MS - 150)
             await page.waitForTimeout(300)
             const yes = page.frameLocator(frame).locator('#yes')
             expect(await yes.textContent()).toBe('Yes')
@@ -1113,8 +1121,9 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
             await page.waitForFunction(() => (window as unknown as { drawnAt?: number }).drawnAt)
             const now = await middle(page, FRAME.window)
             await page.mouse.click(now.x, now.y)
-            await page.waitForTimeout(120)
-            await page.mouse.click(now.x, now.y)
+            await page.waitForTimeout(soon(120, tries))
+            // On a computer where each takes long there is time for one
+            if (tries > 5) await page.mouse.click(now.x, now.y)
             const since = await page.evaluate(() => performance.now() - (window as unknown as { drawnAt: number }).drawnAt)
             if (since >= CALL_STILL_MS - 150 && tries > 1) continue
             expect(since).toBeLessThan(CALL_STILL_MS - 150)

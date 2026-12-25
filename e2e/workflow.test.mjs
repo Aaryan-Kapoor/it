@@ -227,25 +227,34 @@ describe('what the jobs are held to running', () => {
   })
 
   test('the door’s tests, the service’s, the content service’s, and the test that It asks its own backend and door directly are run under Bun as well as under Node', () => {
-    const door = steps('test').find((step) => step.includes('bun test ./packages/cli/door.test.ts'))
-    const exports = steps('test').find((step) => step.includes('bun test ./packages/cli/export.test.ts'))
-    const service = steps('test').find((step) => step.includes('bun test ./packages/cli/serve.test.ts'))
-    const content = steps('test').find((step) => step.includes('test:bun'))
-    expect(door).toBeDefined()
-    expect(door).toMatch(/run: bun test \.\/packages\/cli\/door\.test\.ts \.\/packages\/cli\/push\.test\.ts \.\/packages\/cli\/direct\.test\.ts$/m)
-    expect(exports).toMatch(/run: bun test \.\/packages\/cli\/export\.test\.ts$/m)
-    expect(exports).toMatch(/if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 \}\}/)
-    expect(exports).not.toMatch(/runner\.os|matrix\.os/)
-    // The service's are a step of their own, run on Linux, and not allowed to fail either
-    expect(service).toMatch(/if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 && runner\.os == 'Linux' \}\}/)
-    expect(service).not.toMatch(/continue-on-error/)
-    expect(content).toMatch(/run: npm run test:bun -w @it\/content$/m)
-    // Each is a step of its own, run whatever became of the one before it, and neither is allowed to fail
-    expect(content).not.toBe(door)
-    expect(door).toMatch(/if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 \}\}/)
-    // The content service's are left out on Windows, where vitest cannot load its files under Bun and the step ran none of them
-    expect(content).toMatch(/if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 && runner\.os != 'Windows' \}\}/)
-    for (const step of [door, exports, content]) expect(step).not.toMatch(/continue-on-error/)
+    const DOOR = 'bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts'
+    const EXPORTS = 'bun test ./packages/cli/export.test.ts'
+    const CONTENT = 'npm run test:bun -w @it/content'
+    // On Linux in a job of their own, with the service's, and with the Hermes add-on's own in Python. Each is
+    // a step of its own, run whatever became of the one before it, and none is allowed to fail
+    const said = (step) => /^ {8}run: (.+)$/m.exec(step)?.[1]
+    const own = steps('beside').filter((step) => /^(bun test|npm run test:)/.test(said(step) ?? ''))
+    expect(own.map(said)).toEqual([DOOR, EXPORTS, 'bun test ./packages/cli/serve.test.ts', CONTENT, 'npm run test:hermes'])
+    for (const step of own) expect(step).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) \}\}$/m)
+    expect(jobs.beside).toContain('    runs-on: ubuntu-latest')
+    expect(jobs.beside.join('\n')).not.toMatch(/continue-on-error|^ {4}(if|needs):/m)
+    // The backend program and both browsers are come by first, as they are for the unit tests, so that no test skips itself
+    const first = stepWith('beside', DOOR)
+    for (const text of [
+      'packages/cli/dist/it.mjs setup --none --no-service',
+      'npx playwright install --with-deps chromium firefox',
+      'uses: oven-sh/setup-bun@',
+    ]) {
+      expect(stepWith('beside', text), text).toBeGreaterThan(-1)
+      expect(stepWith('beside', text), text).toBeLessThan(first)
+    }
+    const program = steps('beside')[stepWith('beside', 'packages/cli/dist/it.mjs setup')]
+    expect(program).toBe(steps('test')[stepWith('test', 'packages/cli/dist/it.mjs setup')])
+    // On macOS and Windows beside the unit tests, but for the content service's on Windows, where vitest cannot load its files under Bun
+    const elsewhere = (command) => steps('test').find((step) => said(step) === command)
+    for (const command of [DOOR, EXPORTS])
+      expect(elsewhere(command), command).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 && runner\.os != 'Linux' \}\}$/m)
+    expect(elsewhere(CONTENT)).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 && runner\.os == 'macOS' \}\}$/m)
     expect(stepWith('test', 'uses: oven-sh/setup-bun@')).toBeGreaterThan(-1)
   })
 
@@ -277,14 +286,10 @@ describe('what the jobs are held to running', () => {
     // What the tests need is come by in each half, before the tests run
     const at = stepWith('test', 'run: npm test')
     for (const step of steps('test').slice(0, at)) expect(step).not.toMatch(/matrix\.shard/)
-    // What is run beside them under Bun, and the Hermes add-on's tests in Python, in the first half alone
+    // What is run beside them under Bun, in the first half alone
     const beside = steps('test').slice(at + 1)
     expect(beside.length).toBeGreaterThan(0)
     for (const step of beside) expect(step).toMatch(/if: \$\{\{ !cancelled\(\) && matrix\.shard == 1\b/)
-    // The Hermes add-on's are run on Linux alone, as they were
-    const hermes = beside.filter((step) => step.includes('run: npm run test:hermes'))
-    expect(hermes).toHaveLength(1)
-    expect(hermes[0]).toMatch(/if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 && runner\.os == 'Linux' \}\}$/m)
   })
 
   test('no step is allowed to fail without failing its job, except the audit of what only the build and the tests use, and the note of which files passed', () => {
