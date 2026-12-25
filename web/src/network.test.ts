@@ -48,6 +48,18 @@ vi.mock('convex/react', () => ({
   useAction: (fn: unknown) => (args: unknown) => client.action(fn, args),
   useQuery: (fn: unknown) => watched[getFunctionName(fn as never)],
 }))
+// What is asked now or not at all goes by itself, and not over the connection: to the same stand-in backend, and to none where it is not there
+vi.mock('./backend', async (original) => {
+  const real = await original<typeof import('./backend')>()
+  return {
+    ...real,
+    askNow: ((from, fn, args, asker) => {
+      if (!online) return real.askNow(from, fn, args, asker)
+      asker?.gone()
+      return ask(fn, args)
+    }) as typeof real.askNow,
+  }
+})
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 /** The stand-in browser itself, for giving the site another address to have been reached by. */
@@ -992,6 +1004,35 @@ describe('the network as a switch', () => {
     await pick(1)
     expect(said()).toBe('The asking was refused.')
     expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+  })
+
+  test('a choice made while It cannot be reached is refused at once and never made later, with a question asked before it and without one', async () => {
+    const away = 'Can’t reach It, so nothing was changed. Try again when It is back.'
+    watched['network:get'] = stands()
+    await connectionTo(false)
+    await panel()
+    await pick(1)
+    // The choice is as the network stands, and can be made again
+    expect(said()).toBe(away)
+    expect(ways().map((w) => w.checked)).toEqual([true, false, false])
+    expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
+    await act(async () => root.unmount())
+    host.remove()
+    // From a browser that would lose It by it, in the question
+    browser.reconfigure({ url: `${LAN}/displays` })
+    watched['network:get'] = stands({ on: true, addresses: [LAN] })
+    await panel()
+    await pick(0)
+    await answer(true)
+    expect(question()).toContain('Turn the network off?')
+    expect(text('.modal-panel.asking [role="alert"]')).toBe(away)
+    await connectionTo(true)
+    await act(async () => new Promise((r) => setTimeout(r, 20)))
+    expect(calls).toEqual([])
+    // Pressed again in the same question, it is made, and followed as any other is
+    await act(async () => document.querySelector<HTMLButtonElement>('.modal-panel.asking .danger')!.click())
+    expect(asked).toEqual([{ to: 'off' }])
+    expect([question(), said()]).toEqual([null, 'Turning the network off…'])
   })
 
   test('the three choices say who each lets in, and the tailnet is offered as the one for a phone', async () => {

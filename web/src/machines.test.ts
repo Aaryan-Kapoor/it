@@ -15,14 +15,28 @@ let machines: Record<string, unknown>[]
 const asked: { name: string; args: unknown }[] = []
 /** What the stand-in backend refuses everything with, where it does. */
 let refuses = ''
+/** Whether It is there. */
+let online = true
 vi.mock('convex/react', () => ({
-  useConvex: () => ({}),
+  useConvex: () => ({ connectionState: () => ({ isWebSocketConnected: online }) }),
   useMutation: (fn: unknown) => async (args: unknown) => {
     asked.push({ name: getFunctionName(fn as never), args })
     if (refuses) throw new ConvexError({ code: 'invalid', message: refuses })
   },
   useQuery: (fn: unknown) => (getFunctionName(fn as never) === 'machines:list' ? machines : undefined),
 }))
+// What is asked now or not at all goes by itself, and not over the connection
+vi.mock('./backend', async (original) => {
+  const real = await original<typeof import('./backend')>()
+  return {
+    ...real,
+    askNow: (async (client, fn, args, asker) => {
+      if (!online) return real.askNow(client, fn, args, asker)
+      asked.push({ name: getFunctionName(fn as never), args })
+      return null
+    }) as typeof real.askNow,
+  }
+})
 // Revoking a machine, and the addresses of the network, have tests of their own
 vi.mock('./paired', () => ({ RevokeMachine: () => null }))
 vi.mock('./network', () => ({ useWhere: () => ({}), NoAddress: () => null, OtherAddresses: () => null }))
@@ -436,6 +450,20 @@ describe('the offer to update to a newer It, for the counts of how It is used', 
     expect(asked.some((a) => a.name === 'machines:upgrade')).toBe(false)
     await act(async () => button.click())
     expect(asked.filter((a) => a.name === 'machines:upgrade')).toHaveLength(1)
+  })
+
+  test('pressed while It cannot be reached, it is refused under the machine at once, and nothing is updated later', async () => {
+    machines = [machine({ latest: '0.1.40' })]
+    await shown()
+    online = false
+    try {
+      await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Update')!.click())
+      expect(host.querySelector('.panel-head [role="alert"]')!.textContent).toBe('Can’t reach It, so nothing was updated. Try again when It is back.')
+    } finally {
+      online = true
+    }
+    await act(async () => {})
+    expect(asked.some((a) => a.name === 'machines:upgrade')).toBe(false)
   })
 
   test('is counted as shown once, however often it is drawn, and as taken when Update is pressed', async () => {

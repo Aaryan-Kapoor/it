@@ -10,7 +10,7 @@
 // card moves because an agent finished, and a new card goes first. Over the grid's foot floats the
 // pill, which starts an agent.
 import { NOUN, TAKES } from '@it/protocol'
-import { useMutation, useQuery } from 'convex/react'
+import { useConvex, useMutation, useQuery } from 'convex/react'
 import {
   type KeyboardEvent as ReactKeyboardEvent,
   type ReactNode,
@@ -127,7 +127,7 @@ export function PagesGrid({
   const [gap, setGap] = useState<{ key: string; at: number; from: [number, number] | null; for: string } | null>(null)
 
   const organize = useMutation(api.artifacts.organize)
-  const remove = useMutation(api.artifacts.remove)
+  const convex = useConvex()
   const pin = useMutation(api.workspaces.pin)
   const unpin = useMutation(api.workspaces.unpin)
   const archive = useMutation(api.workspaces.archive)
@@ -275,17 +275,17 @@ export function PagesGrid({
     const { key, title } = c.workspace!
     orWaits(archive({ key })).then(() => sayArchived(title, () => unarchive({ key })), failed)
   }
-  const deleteIt = async (c: GridCard): Promise<boolean> => {
-    if (!(await ask(deleteAsked(c.title)))) return false
-    void orWaits(remove({ artifactId: c.page!.id as Id<'artifacts'> })).catch(failed)
-    return true
-  }
-  /** A card leaves the grid with the keys on it: they go to the card that comes into its place, or else the one before it. */
-  const handOn = (c: GridCard) => {
+  /** Asks, and deletes with the question still open. `leaving` is called as It is asked to, while the card is still in its place: it can be gone before It has answered. */
+  const deleteIt = (c: GridCard, leaving?: () => void): Promise<boolean> => ask(deleteAsked(convex, { id: c.page!.id, title: c.title }, leaving))
+  /** The card that comes into the place of one that leaves, or else the one before it. */
+  const besideIt = (c: GridCard): GridCard | undefined => {
     const { shown } = laidNow.current
     const at = shown.findIndex((s) => s.key === c.key)
-    const next = shown[at + 1] ?? shown[at - 1]
-    if (at >= 0 && next) cardEl(grid.current, next.key)?.focus()
+    return at < 0 ? undefined : (shown[at + 1] ?? shown[at - 1])
+  }
+  /** A card leaves the grid with the keys on it: they go to the one beside it. */
+  const handOn = (next: GridCard | undefined) => {
+    if (next) cardEl(grid.current, next.key)?.focus()
   }
   /** A card leaves the grid by a press of a pointer that can rest over the next: its place is kept until the pointer moves. */
   const keepPlace = (c: GridCard, e: { detail: number; clientX: number; clientY: number; nativeEvent: Event }, asked = false) => {
@@ -318,7 +318,7 @@ export function PagesGrid({
       ? {
           label: 'Archive',
           run: () => {
-            if (keys) handOn(c)
+            if (keys) handOn(besideIt(c))
             archiveIt(c)
           },
         }
@@ -326,8 +326,9 @@ export function PagesGrid({
           label: 'Delete',
           danger: true,
           run: async () => {
-            if (!(await deleteIt(c))) backTo(c.key)
-            else if (keys) handOn(c)
+            let next: GridCard | undefined
+            if (!(await deleteIt(c, () => (next = besideIt(c))))) backTo(c.key)
+            else if (keys) handOn(next)
           },
         },
   ]
@@ -508,7 +509,7 @@ export function PagesGrid({
                               onClick={(e) => {
                                 closeTray(e.currentTarget)
                                 keepPlace(c, e)
-                                if (e.detail === 0) handOn(c)
+                                if (e.detail === 0) handOn(besideIt(c))
                                 archiveIt(c)
                               }}
                             >
@@ -522,10 +523,12 @@ export function PagesGrid({
                               aria-label="Delete"
                               onClick={async (e) => {
                                 const from = e.currentTarget
-                                if (await deleteIt(c)) {
+                                let next: GridCard | undefined
+                                const leaving = () => {
+                                  next = besideIt(c)
                                   keepPlace(c, e, true)
-                                  if (e.detail === 0) handOn(c)
                                 }
+                                if ((await deleteIt(c, leaving)) && e.detail === 0) handOn(next)
                                 closeTray(from)
                               }}
                             >

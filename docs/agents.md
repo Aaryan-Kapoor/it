@@ -82,7 +82,7 @@ Join only computers that you would trust with everything It holds: [every machin
 
 The Machines page says of each machine whether it is online, and marks the one It runs on. A machine is online while its connector goes on saying so, every half minute. It is off from the moment It is stopped there, and otherwise once it has not been heard from for a hundred seconds.
 
-The Machines page revokes a machine, which ends everything its agents can do at once. Everything that came from that machine goes with it: the browsers that were paired with a code it asked for, the screens those browsers added, and the machines that joined with a code from any of them. The site says how many of each before you confirm.
+The Machines page revokes a machine, which ends everything its agents can do at once. Everything that came from that machine goes with it: the browsers that were paired with a code it asked for, the screens those browsers added, and the machines that joined with a code from any of them. The site says how many of each before you confirm. Where the browser cannot reach It, the site says so, and the machine is not revoked, then or later.
 
 The machine It runs on is where `it site` gets its codes, so revoking it ends every browser you have paired. To use It again after that, run `it setup` on that machine, which enrols it anew and gives it back the pages it made, and then `it site`, which pairs a browser. Auto-wake stays off there for every app you had turned it off for.
 

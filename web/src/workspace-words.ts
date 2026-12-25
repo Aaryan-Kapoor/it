@@ -625,6 +625,8 @@ export function deliverySaid(d: Delivery, named: string | null): string {
 
 /** How long after it was typed a message is said to be on its way, as a click on a page is. */
 export const ON_ITS_WAY_MS = 4_000
+/** How long a stop, or another step, has been on its way to It before that is said. */
+export const SENDING_SAID_MS = 700
 
 /** How long something typed may wait untaken before it is said to wait for the agent to be able to listen. */
 export const LISTEN_MS = 3_000

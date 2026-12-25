@@ -4,12 +4,12 @@
 // is ready finds it. Both are drawn only in the owner's browser, which alone may ask for an update.
 // Where an update stands is worked out here once, for these and for the note on the Machines page.
 import { ALIVE, newer, UPGRADE_MS } from '@it/protocol'
-import { useMutation, useQuery } from 'convex/react'
+import { type ConvexReactClient, useConvex, useQuery } from 'convex/react'
 import { useRef, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
+import { askNow, notDone, type Step } from './backend'
 import { Glyph } from './glyphs'
-import { api, heardBy, type Id, navigate, refusal, useNow } from './lib'
-import { orWaits } from './notifications'
+import { api, heardBy, type Id, navigate, useNow } from './lib'
 import { Quietly } from './quietly'
 import { STAR_URL } from './star'
 import { used, useShown } from './used'
@@ -174,13 +174,22 @@ export function offerOf(machines: readonly Updatable[], now: number, done = ''):
   return null
 }
 
+/**
+ * Has a machine update to the newest It it knows of, now or not at all: there is no way back from
+ * it here, and as It starts again it stops the agents it runs there, which done later than it was
+ * asked would be others than the person was told of.
+ */
+export const askUpdate = (convex: ConvexReactClient, machine: string) => askNow(convex, api.machines.upgrade, { machineId: machine as Id<'machines'> })
+/** And what is said to have been done, or not. */
+export const updating = (name: string): Step => ({ what: name, was: 'updated' })
+
 /** Where an update stands when there is a button to ask for it. */
 const PRESSED: ReadonlySet<Standing> = new Set(['out', 'failed', 'cut-short', 'not-heard'])
 
 function useOffer(empty = false) {
   const machines = useQuery(api.machines.list, {}) as Updatable[] | undefined
   const now = useNow(15_000)
-  const upgrade = useMutation(api.machines.upgrade)
+  const convex = useConvex()
   const kept = useSyncExternalStore(listen, readLater, () => '')
   const done = useSyncExternalStore(listen, readDone, () => '')
   const refusedNow = useSyncExternalStore(
@@ -204,8 +213,8 @@ function useOffer(empty = false) {
       refused = ''
       tell()
       const path = location.pathname
-      orWaits(upgrade({ machineId: m.id as Id<'machines'> })).catch((err: unknown) => {
-        refused = refusal(err).message
+      askUpdate(convex, m.id).catch((err: unknown) => {
+        refused = notDone(err, updating(m.name))
         tell()
         if (path === location.pathname && path !== '/' && path !== '/pages') toBar()
       })
