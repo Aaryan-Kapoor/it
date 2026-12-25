@@ -489,6 +489,44 @@ describe('locking a display to a page from the Displays page', () => {
     learnTakes([])
   })
 
+  test('what was named, locked and switched here while the same was changed elsewhere is let go of, and that is said over the screen and not as a refusal in the row', async () => {
+    const { learnTakes, learnClock, readClocks } = await import('./lib')
+    const { TAKES } = await import('@it/protocol')
+    const { Toasts } = await import('./notifications')
+    learnTakes([TAKES.displayLock, TAKES.agentsSwitch, TAKES.changeOver])
+    learnClock(Date.now(), { sent: readClocks(), back: readClocks() })
+    watched['displays:list'] = [{ ...DISPLAYS[1]!, agents: false, lockedTo: { id: 'page-1', slug: 'plan', title: 'Plan' } }]
+    watched['artifacts:list'] = [{ id: 'page-1', slug: 'plan', title: 'Plan', version: 1 }]
+    const meanwhile = (more = {}) => Promise.reject(new ConvexError({ code: 'conflict', message: 'No.', meanwhile: true, ...more }))
+    answers['displays:rename'] = answers['displays:allowAgents'] = () => meanwhile()
+    answers['displays:unlock'] = () => meanwhile({ locked: true })
+    const { Displays } = await import('./settings')
+    await show(createElement('div', null, createElement(Displays, { thisDisplay: 'display-1' }), createElement(Toasts)))
+    const last = () => [...document.querySelectorAll('.toast-text')].at(-1)?.textContent
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Rename Kitchen TV"]')!.click())
+    await type(host.querySelector<HTMLInputElement>('input[aria-label="Display name"]')!, 'Hall')
+    await press('Save')
+    expect(last()).toBe('“Kitchen TV” was named on another screen meanwhile, and keeps that name and not “Hall”.')
+    expect(host.querySelector('input[aria-label="Display name"]')).toBeNull()
+    const pick = host.querySelector<HTMLSelectElement>('label.lock-pick select')!
+    await act(async () => {
+      pick.value = ''
+      pick.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(last()).toBe('“Kitchen TV” was locked to another page on another screen meanwhile, and stays locked to it.')
+    expect(pick.value).toBe('page-1')
+    const agents = host.querySelector<HTMLInputElement>('input[aria-label^="Open to agents"]')!
+    await act(async () => agents.click())
+    expect(last()).toBe('“Kitchen TV” was closed to agents on another screen meanwhile, and stays closed.')
+    expect([agents.checked, host.querySelector('.row-error')]).toEqual([false, null])
+    expect(calls).toEqual([
+      { fn: 'displays:rename', args: { displayId: 'display-2', name: 'Hall', over: 'Kitchen TV' } },
+      { fn: 'displays:unlock', args: { displayId: 'display-2', over: 'page-1' } },
+      { fn: 'displays:allowAgents', args: { displayId: 'display-2', allowed: true, madeAt: expect.any(Number), madeWithin: expect.any(Number) } },
+    ])
+    learnTakes([])
+  })
+
   test('the page chosen is shown from the choosing, as on its way until It has answered, and what locking does is said in words', async () => {
     const { learnTakes } = await import('./lib')
     learnTakes(['displays.lock'])

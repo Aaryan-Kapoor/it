@@ -210,6 +210,8 @@ export default defineSchema({
     usedAt: v.optional(v.number()),
     /** Set where the person said that agents may not show pages or send notifications on this display. */
     agentsOff: v.optional(v.boolean()),
+    /** When the person last changed that, so that an older press of the switch, which waited in a browser, does not undo it. */
+    agentsAt: v.optional(v.number()),
     /**
      * The page this display is locked to, and when: it keeps to that page, and no agent brings
      * another up here. Every display of one browser's pairing has the same lock.
@@ -331,6 +333,8 @@ export default defineSchema({
      * they choose, from a browser of their own.
      */
     wakeModes: v.optional(v.array(v.object({ harness: v.string(), mode: v.string() }))),
+    /** When each of those choices was last changed for an app: whether it is connected, whether it is reopened, and how. An older press, which waited in a browser, does not undo it. */
+    chosenAt: v.optional(v.array(v.object({ harness: v.string(), what: v.union(v.literal('app'), v.literal('wake'), v.literal('mode')), at: v.number() }))),
     /**
      * The starts its connector can make, by their routes (`startRoute`): an app's name, or a way
      * and an app's name, as `t3:codex`. A workspace is started on a machine only for a route it

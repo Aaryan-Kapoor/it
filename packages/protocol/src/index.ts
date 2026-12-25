@@ -155,6 +155,16 @@ export const TAKES = {
    */
   renameOver: 'workspaces.rename.over',
   /**
+   * What a change of a display or a machine was made over, by which one that waited in a browser is
+   * let go of where another stands there by now: the name (`over` on `displays.rename` and
+   * `machines.rename`), the page a display was locked to, or null (`over` on `displays.lock` and
+   * `displays.unlock`), and of a switch, which stands one way or the other, when it was pressed
+   * (`madeAt` and `madeWithin` on `displays.allowAgents`, `machines.toggle`, `machines.wake` and
+   * `machines.wakeMode`). The site sends them only where it is named, since an older backend
+   * refuses the whole call.
+   */
+  changeOver: 'displays.over',
+  /**
    * The screen a workspace is to appear on, chosen with its start (`showOn` on `workspaces.start`)
    * or afterwards (`workspaces.showOn`), which is asked to show the workspace's page once it has one.
    */

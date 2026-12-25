@@ -5,6 +5,7 @@ import { useConvex, useConvexAuth, useMutation, useQuery } from 'convex/react'
 import { Activity, Component, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
 import { Aloud } from './aloud'
+import { giveName } from './asked'
 import { askTwice } from './backend'
 import { IconGuide, IconMore, Mark } from './brand'
 import { OthersNeed } from './calls'
@@ -40,7 +41,6 @@ import {
   readClocks,
   refusal,
   reloadWhenThere,
-  renaming,
   serverNow,
   setClockAsker,
   signOutConfirmed,
@@ -1621,7 +1621,7 @@ function Reminders({ display }: { display: DisplayView }) {
 
   const save = async () => {
     try {
-      await renaming(orWaits(rename({ displayId: display.id as never, name })), name)
+      await orWaits(giveName('display', display, name, (over) => rename({ displayId: display.id as never, name, ...over })))
       setEditing(false)
       setError('')
     } catch (err) {

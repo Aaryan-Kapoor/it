@@ -5206,6 +5206,99 @@ describe('displays and machines', () => {
     expect((await alice.browser.query(api.machines.list, {})).map((m) => m.name)).toEqual(['Desk'])
   })
 
+  test('a name, a lock and an unlock that waited in a browser are let go of where another stands there by now, and none of them where what they were made over still does', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const m = await machineOf(t, 'alice', 'Laptop')
+    const [plan, bus] = [await publish(m, 'plan'), await publish(m, 'bus')]
+    const displayId = alice.display.id
+    const row = async () => (await alice.browser.query(api.displays.list, {})).find((d) => d.id === displayId)!
+    const refused = async (asked: Promise<unknown>) => {
+      const err = (await asked.then(
+        () => null,
+        (e: unknown) => e,
+      )) as { data: unknown } | null
+      if (!err) return 'ok'
+      // Said through an action, as a lock is, it is written as text once more
+      let data = err.data
+      while (typeof data === 'string') data = JSON.parse(data)
+      const said = data as { code: string; meanwhile?: boolean; locked?: boolean }
+      return [said.code, said.meanwhile, said.locked]
+    }
+    const name = (name: string, over?: string) => refused(alice.browser.mutation(api.displays.rename, { displayId, name, over }))
+    // A name It made up is nobody's, and one a person gave is
+    expect(await name('Hall', 'Another made-up name')).toBe('ok')
+    expect(await name('Hall, named after', 'Hall')).toBe('ok')
+    expect(await name('Hall, typed first', 'Hall')).toEqual(['conflict', true, undefined])
+    expect(await name('Hall, named after', 'Hall')).toBe('ok')
+    expect((await row()).name).toBe('Hall, named after')
+    const called = (name: string, over?: string) => refused(alice.browser.mutation(api.machines.rename, { machineId: m.id, name, over }))
+    expect([await called('Studio', 'Laptop'), await called('Den', 'Laptop')]).toEqual(['ok', ['conflict', true, undefined]])
+    // What an earlier site sends says nothing of what it was made over, and is done as it was
+    expect([await called('Den'), await name('Hall')]).toEqual(['ok', 'ok'])
+
+    const lock = (artifactId: typeof plan.artifactId, over?: typeof plan.artifactId | null) =>
+      refused(alice.browser.action(api.displays.lock, { displayId, artifactId, over }))
+    const unlock = (over?: typeof plan.artifactId | null) => refused(alice.browser.mutation(api.displays.unlock, { displayId, over }))
+    expect(await lock(plan.artifactId, null)).toBe('ok')
+    // Locked to another page since: it stays locked to that one, and a lock made while it had none is let go of too
+    expect(await lock(bus.artifactId, plan.artifactId)).toBe('ok')
+    expect([await unlock(plan.artifactId), await lock(plan.artifactId, null)]).toEqual([
+      ['conflict', true, true],
+      ['conflict', true, true],
+    ])
+    expect((await row()).lockedTo?.id).toBe(bus.artifactId)
+    // The same lock asked for twice, as one that was sent as the connection went, is no other
+    expect(await lock(bus.artifactId, plan.artifactId)).toBe('ok')
+    // Unlocked since: a lock that was to take the place of the one before it does not bring one back
+    expect([await unlock(bus.artifactId), await unlock(bus.artifactId)]).toEqual(['ok', 'ok'])
+    expect(await lock(plan.artifactId, bus.artifactId)).toEqual(['conflict', true, false])
+    expect((await row()).lockedTo).toBeNull()
+    // But where the lock went with its page nobody unlocked it, and the other page is locked to
+    expect(await lock(bus.artifactId, null)).toBe('ok')
+    await m.as.mutation(api.artifacts.remove, { slug: 'bus' })
+    expect(await lock(plan.artifactId, bus.artifactId)).toBe('ok')
+    expect((await row()).lockedTo?.id).toBe(plan.artifactId)
+  })
+
+  test('a switch pressed on a browser that was cut off does not undo what was pressed after it elsewhere, and one pressed later does', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const m = await machineOf(t, 'alice', 'Laptop')
+    await m.as.mutation(api.machines.report, { connectorVersion: '0.1.0', harnesses: [{ id: 'codex', addon: 'connected' }], system: 'linux' })
+    await vi.advanceTimersByTimeAsync(60_000)
+    const start = Date.now()
+    /** A press as the browser says it: when it was made, by the backend's clock, and how far out that can be. */
+    const at = (s: number) => ({ madeAt: start + s * 1000, madeWithin: 20 })
+    const [machineId, harness] = [m.id, 'codex']
+    const agents = (allowed: boolean, made = {}) => code(alice.browser.mutation(api.displays.allowAgents, { displayId: alice.display.id, allowed, ...made }))
+    const app = (on: boolean, made = {}) => code(alice.browser.mutation(api.machines.toggle, { machineId, harness, on, ...made }))
+    const wake = (on: boolean, made = {}) => code(alice.browser.mutation(api.machines.wake, { machineId, harness, on, ...made }))
+    const mode = (mode: string, made = {}) => code(alice.browser.mutation(api.machines.wakeMode, { machineId, harness, mode, ...made }))
+    const stands = async () => {
+      const d = (await alice.browser.query(api.displays.list, {}))[0]!
+      const x = (await alice.browser.query(api.machines.list, {}))[0]!
+      return [d.agents, x.wanted.includes(harness), x.wakes.some((w) => w.harness === harness), x.wakeModes.find((w) => w.harness === harness)?.mode]
+    }
+    expect([await app(true), await wake(true), await mode('ask')]).toEqual(['ok', 'ok', 'ok'])
+    await vi.advanceTimersByTimeAsync(60_000)
+    // Pressed on the laptop after a minute, as each switch is turned off, and the mode chosen
+    expect([await agents(false), await wake(false), await mode('read-only')]).toEqual(['ok', 'ok', 'ok'])
+    // The phone is back: it had turned each off and on again before that
+    for (const press of [agents, wake] as const) expect([await press(false, at(30)), await press(true, at(31))]).toEqual(['ok', 'conflict'])
+    expect(await mode('full-access', at(31))).toBe('conflict')
+    expect(await stands()).toEqual([false, true, false, 'read-only'])
+    // And what it pressed after the laptop did is done
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect([await agents(true, at(90)), await wake(true, at(90)), await mode('full-access', at(90))]).toEqual(['ok', 'ok', 'ok'])
+    expect(await stands()).toEqual([true, true, true, 'full-access'])
+    // An app turned off by the setup on the machine itself since is not turned on by an older press, nor one said twice
+    await m.as.mutation(api.machines.choose, { harnesses: [] })
+    expect([await app(false, at(80)), await app(true, at(81))]).toEqual(['ok', 'conflict'])
+    expect((await stands())[1]).toBe(false)
+    expect([await app(true), (await stands())[1]]).toEqual(['ok', true])
+  })
+
   test('a new browser is registered on the spot with a generated name, once', async () => {
     const t = backend()
     const alice = await person(t, 'alice')
@@ -5395,6 +5488,7 @@ describe('displays and machines', () => {
         'workspaces.archived',
         'workspaces.prompt',
         'workspaces.rename.over',
+        'displays.over',
         'workspaces.showOn',
         'workspaces.files',
         'mounts.advance',
