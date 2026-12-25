@@ -120,6 +120,8 @@ async function shown(machines: unknown[] = [machine], screens: unknown[] = SCREE
 const settle = (ms = 30) => act(async () => new Promise((r) => setTimeout(r, ms)))
 const click = (el: Element | null | undefined) => act(async () => (el as HTMLElement).click())
 const rest = () => host.querySelector('.pl-words') as HTMLButtonElement | null
+/** What the composer says aloud, from the region of its own that is there before there is anything to say. */
+const aloud = () => host.querySelector('.cp > [role="status"]')!.textContent
 /** The words the pill says at rest, as they are drawn, and its name as the keyboard and a reader of the screen have it. */
 const restSays = () => host.querySelector('.pl-say')?.textContent ?? null
 const restName = () => rest()?.getAttribute('aria-label') ?? null
@@ -713,6 +715,18 @@ describe('the model', () => {
     expect(pop()!.querySelectorAll('.pop-star')).toHaveLength(3)
   })
 
+  test('the arrows change the effort from anywhere in the menu, and the new one is said aloud', async () => {
+    await shown()
+    await open()
+    await click(control('model'))
+    const region = pop()!.querySelector('[role="status"]')!
+    expect(region.textContent).toBe('')
+    await key(row('Claude Code’s default'), 'ArrowRight')
+    expect(region.textContent).toBe('Effort: Low')
+    await key(row('Claude Code’s default'), 'ArrowRight')
+    expect(region.textContent).toBe('Effort: High')
+  })
+
   test('a model and an effort chosen go with the start, and are remembered for that app alone', async () => {
     await shown()
     await open()
@@ -834,7 +848,7 @@ describe('the model', () => {
     expect(control('folder')!.textContent).toBe('/Users/ana/notes')
     const note = host.querySelector('.cp-note') as HTMLElement
     expect(note.querySelector('span')!.textContent).toBe('Moved to laptop')
-    expect(note.getAttribute('role')).toBe('status')
+    expect(aloud()).toBe(note.querySelector('span')!.textContent)
     expect(kept().machine).toBe('m2')
     await click(note.querySelector('button'))
     expect(note.isConnected).toBe(false)
@@ -1013,7 +1027,7 @@ describe('with no agent app', () => {
     await type('Make me a dashboard')
     await key(area(), 'Enter')
     expect(pop()).toBeNull()
-    expect(note()!.getAttribute('role')).toBe('status')
+    expect(aloud()).toBe(note()!.querySelector('span')!.textContent)
     expect(note()!.dataset.tone).toBe('wait')
     expect(note()!.querySelector('span')!.textContent).toBe(
       'No agent app is connected yet. Install one and run it setup, or add a machine that has one. What you wrote stays here.',
@@ -1526,7 +1540,7 @@ describe('a start', () => {
     await type('Sort the photos')
     await key(area(), 'Enter')
     const note = host.querySelector('.cp-said') as HTMLElement
-    expect(note.getAttribute('role')).toBe('status')
+    expect(aloud()).toBe(note.querySelector('span')!.textContent)
     expect(note.textContent).toBe('Can’t reach It. The start goes when It is back.')
     expect(starts()).toHaveLength(1)
     online = true

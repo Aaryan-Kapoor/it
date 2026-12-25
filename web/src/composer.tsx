@@ -13,6 +13,7 @@
 import { LIMITS, TAKES } from '@it/protocol'
 import { useConvex } from 'convex/react'
 import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Aloud } from './aloud'
 import { isPasted, type Picked, Thumb, tooLongSaid, type useAttach } from './attach'
 import type { Choices } from './composer-choices'
 import { folderShort, screenChoices, startBlocked, startsInstead } from './composer-data'
@@ -338,7 +339,7 @@ export function Composer({
     </>
   )
   const notice = c.notice && (
-    <span className="cp-note" role="status">
+    <span className="cp-note">
       <span>{c.notice.text}</span>
       <button type="button" onClick={c.notice.undo}>
         Undo
@@ -473,8 +474,10 @@ export function Composer({
           <Glyph name="up" size={18} />
         </button>
       </div>
+      {/* What is said under the words and beside the choices is said aloud from here, which is there before it. What went wrong is an alert of its own */}
+      <Aloud>{tooLong ? tooLongSaid(null, 'start') : note && note.tone !== 'bad' ? note.text : c.notice?.text}</Aloud>
       {note && (
-        <p className="cp-said" data-tone={note.tone} role={note.tone === 'bad' ? 'alert' : 'status'}>
+        <p className="cp-said" data-tone={note.tone} role={note.tone === 'bad' ? 'alert' : undefined}>
           <i />
           <span>{note.text}</span>
           {note.act && (

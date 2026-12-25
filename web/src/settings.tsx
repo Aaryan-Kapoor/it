@@ -8,6 +8,7 @@ import qrcode from 'qrcode-generator'
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { version } from '../package.json'
 import { About } from './about'
+import { Aloud } from './aloud'
 import { type Act, handsOn, useAct, useChosen } from './asked'
 import { askNow, Unanswered } from './backend'
 import { useChoices } from './composer-choices'
@@ -670,8 +671,9 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
       <div className="starts-row panel">
         {control('model', 'cp-b', 'Model', <ModelSaid c={c} />, { lit: c.lit === 'model' })}
         {c.asking && control('asks', 'cp-b cp-asks', 'How it asks', <span>{c.asking.name}</span>, { danger: c.asking.never })}
+        <Aloud>{c.notice?.text}</Aloud>
         {c.notice && (
-          <span className="cp-note" role="status">
+          <span className="cp-note">
             <span>{c.notice.text}</span>
             <button type="button" onClick={c.notice.undo}>
               Undo

@@ -6,6 +6,7 @@
 // gives the keys back, an effort as much as a model, and in the model's menu the arrows to the
 // left and right change the effort.
 import { type KeyboardEvent, type ReactNode, useId, useState } from 'react'
+import { Aloud } from './aloud'
 import { AppMark, appName } from './appmark'
 import type { Choices } from './composer-choices'
 import {
@@ -135,6 +136,8 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
       {label}
     </button>
   )
+  /** Whether the arrows have changed the effort here: said aloud then, since the keyboard is not on the efforts. */
+  const [turned, setTurned] = useState(false)
   // The arrows to the left and right change the effort, from wherever the keys are in the menu but a search with words in it
   const turn = (e: KeyboardEvent) => {
     if ((e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') || !c.efforts.length || e.altKey || e.metaKey || e.ctrlKey) return
@@ -143,7 +146,9 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
     const at = c.effort ? c.efforts.indexOf(c.effort) : -1
     const to = e.key === 'ArrowRight' ? (at < 0 ? 0 : Math.min(at + 1, c.efforts.length - 1)) : at < 0 ? c.efforts.length - 1 : Math.max(at - 1, 0)
     const next = c.efforts[to]
-    if (next && next !== c.effort) c.chooseEffort(next)
+    if (!next || next === c.effort) return
+    setTurned(true)
+    c.chooseEffort(next)
   }
   return (
     <Pop anchor={anchor} below={below} label="Model" className="pop--model" describedBy={said ? why : undefined} onClose={onClose} onKey={turn}>
@@ -210,6 +215,7 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
             </div>
           ))}
         </div>
+        <Aloud>{turned && c.effort ? `Effort: ${effortLabel(c.effort)}` : ''}</Aloud>
         {c.efforts.length > 0 && (
           <div className="pop-effort">
             {/* biome-ignore lint/a11y/useSemanticElements: one row of toggles, which a fieldset would draw a box around */}
