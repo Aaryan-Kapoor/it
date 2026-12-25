@@ -842,7 +842,11 @@ describe('what each kind of session is shown', () => {
     expect(host.textContent).toContain('Something went wrong.')
     expect(button('Start again')).toBeDefined()
     expect(errors.map(([error]) => (error as { data?: { code?: string } }).data?.code)).toEqual(['unauthenticated'])
-  })
+    // With nobody there to press Start again, the site starts again by itself, as it does over anything else that fails
+    expect(names()).not.toContain('/')
+    await act(() => tick(5200))
+    expect(names()).toContain('/')
+  }, 15_000)
 })
 
 describe('something that failed while the site was being shown', () => {
@@ -1039,6 +1043,28 @@ describe('something that failed while the site was being shown', () => {
       }
     },
   )
+
+  test('a display where the same trouble comes back within ten minutes of the site having started again by itself does so once more as they are over, with nobody there', async () => {
+    cookie = CODES.screencode0000000002!
+    sessionStorage.setItem('it.reloadedAt', String(Date.now() - 180_000))
+    watched['artifacts:list'] = () => {
+      throw new Error('the backend is in trouble')
+    }
+    await start('/settings')
+    vi.useFakeTimers()
+    try {
+      const toPages = [...host.querySelectorAll<HTMLElement>('nav a')].find((x) => x.textContent === 'Pages')!
+      await act(async () => toPages.click())
+      expect(host.textContent).toContain('Something went wrong.')
+      await act(async () => void (await vi.advanceTimersByTimeAsync(410_000)))
+      expect(names()).not.toContain('/')
+      await act(async () => void (await vi.advanceTimersByTimeAsync(20_000)))
+      expect(names().filter((n) => n === '/').length).toBe(1)
+      expect(Date.now() - Number(sessionStorage.getItem('it.reloadedAt'))).toBeLessThan(20_000)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
 
   test('a page opened while the lists have not been said once is shown all the same, with what is typed in it, and stays as it is once they are', async () => {
     cookie = CODES.ownercode00000000001!

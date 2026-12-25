@@ -903,6 +903,47 @@ describe('a page whose frame the browser ended, as where it had used up its memo
   }, 30_000)
 })
 
+describe('a page that is open as the site starts again by itself', () => {
+  test('has what was typed in it offered to be copied once the site is there again, once, and only by the same pairing', async () => {
+    /** The site as it is loaded anew in the tab, over what the tab kept. */
+    const loaded = async (session: string) => {
+      vi.resetModules()
+      const lib = await import('./lib')
+      const tab = await import('./tab')
+      const mount = await import('./mount')
+      lib.keepFor('alice')
+      tab.tabBelongsTo('alice', session)
+      return { ...lib, ...mount }
+    }
+    const typedAndGone = async () => {
+      const site = await loaded('session-1')
+      await render(1)
+      const doc = await documentIn(frames()[0]!)
+      await doc.send({ type: 'it:carry', carry: { typed: { fields: [{ name: '#who', at: null, was: '', now: 'Two adults', text: true }] } } })
+      site.reloadComes()
+      window.dispatchEvent(new Event('pagehide'))
+      await act(async () => root.unmount())
+      root = createRoot(host)
+    }
+    await typedAndGone()
+    const site = await loaded('session-1')
+    const seen = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+    const stop = site.offerThrough()
+    // Not while nobody can see it said
+    expect(offered).toEqual([])
+    seen.mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(offered).toEqual([['It had to start again.', 'Two adults']])
+    stop()
+    window.dispatchEvent(new Event('pagehide'))
+    ;(await loaded('session-1')).offerThrough()()
+    expect(offered.length).toBe(1)
+    await typedAndGone()
+    ;(await loaded('session-2')).offerThrough()()
+    expect(offered.length).toBe(1)
+  })
+})
+
 describe('a page shown again in the tab after another took its place', () => {
   test('is given nothing of what was typed in it before, which is there only for the person to copy, until the browser lets go of it', async () => {
     const { takeTyped, typedIn } = await import('./mount')

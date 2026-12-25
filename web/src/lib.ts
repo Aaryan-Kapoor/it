@@ -249,6 +249,14 @@ export const watchErased = (fn: () => void): (() => void) => {
 
 // ---------- starting again ----------
 
+const reloadHearers = new Set<() => void>()
+/** Tells whoever asks as the site is about to be loaded afresh with nobody having asked the browser for it, so that what would go with that is kept for the person. */
+export const beforeReload = (fn: () => void): void => void reloadHearers.add(fn)
+/** The site is about to be loaded afresh from here. */
+export const reloadComes = (): void => {
+  for (const fn of reloadHearers) fn()
+}
+
 let reloading = false
 /**
  * Loads the site afresh, once whatever serves it answers. The site and the backend come from
@@ -272,6 +280,7 @@ export function reloadWhenThere(): void {
         if (hasPending()) return
         if (r.ok) {
           unwatch()
+          reloadComes()
           location.reload()
         } else timer = setTimeout(attempt, 5000)
       },

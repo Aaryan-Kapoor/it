@@ -46,7 +46,7 @@ import {
 } from './fullscreen'
 import './keyboard'
 import { stillTyping } from './keys'
-import { api, backendTakes, displayKey, type Id, note, refusal, whenLetGo, wordsOf } from './lib'
+import { api, backendTakes, beforeReload, displayKey, type Id, note, refusal, whenLetGo, wordsOf } from './lib'
 import { useLiveState } from './live'
 import {
   allow,
@@ -71,6 +71,7 @@ import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, su
 import { reportPage } from './presence'
 import type { SeatSpot } from './seat'
 import { pages, pagesPort, useStillMaker } from './stills'
+import { keptInTab, tabChanged } from './tab'
 import { pageOpened, pageTiming } from './used'
 
 type Phase = { is: 'loading' } | { is: 'shown' } | { is: 'failed'; why: string; over?: boolean }
@@ -352,6 +353,39 @@ function offerTyped(user: string, artifactId: string, why: string): void {
   if (typed) sayWithWords(why, typed)
 }
 
+// The site loaded afresh by itself, or started again from the screen that says something went wrong,
+// takes the page that is open with it. What was typed in that page is kept for just that, in the
+// browser's store for this tab (tab.ts), and is offered to be copied once the site is there again
+/** The page that was last in front in this tab, and the address it was there at, by which it is known to be the one that is open. */
+let lastInFront: { user: string; artifactId: string; path: string } | null = null
+let through: string | null = null
+keptInTab('typed', {
+  now: () => through,
+  take: (was) => {
+    through = typeof was === 'string' ? was : null
+  },
+  drop: () => {
+    through = null
+  },
+})
+beforeReload(() => {
+  if (!lastInFront || lastInFront.path !== location.pathname) return
+  through = takeTyped(lastInFront.user, lastInFront.artifactId) || through
+  if (through) tabChanged()
+})
+/** Offers what was typed in the page that was open as the site started again by itself, once somebody can see it said. Gives what stops waiting for that. */
+export function offerThrough(): () => void {
+  const offer = () => {
+    if (through === null || document.visibilityState !== 'visible') return
+    sayWithWords('It had to start again.', through)
+    through = null
+    tabChanged()
+  }
+  offer()
+  document.addEventListener('visibilitychange', offer)
+  return () => document.removeEventListener('visibilitychange', offer)
+}
+
 /** What outlives a showing of a page that is shown again on this screen, so that the page cannot reset it by asking to be. */
 interface Lasting {
   /** When it was last shown again. */
@@ -545,6 +579,9 @@ export function Mount({
   }, [phase.is, mountId, behind])
   const inFront = useRef(!behind)
   inFront.current = !behind
+  useEffect(() => {
+    if (!behind) lastInFront = { user, artifactId, path: location.pathname }
+  }, [behind, user, artifactId])
   const handed = useRef(handedOver)
   handed.current = handedOver
   useEffect(() => () => void (inFront.current && !handed.current?.current && reportPage('none')), [])
