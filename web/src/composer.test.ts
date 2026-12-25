@@ -1587,6 +1587,26 @@ describe('a start', () => {
     expect(started).toEqual([['wabcdefghijklmnop', false]])
   })
 
+  test('not answered for a few seconds over a connection that says it is there, it says so, and once it is answered no more', async () => {
+    const held = slow()
+    await shown()
+    await open()
+    await type('Sort the photos')
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await key(area(), 'Enter')
+      await act(async () => void (await vi.advanceTimersByTimeAsync(3_000)))
+      expect(host.querySelector('.cp-said')).toBeNull()
+      await act(async () => void (await vi.advanceTimersByTimeAsync(1_500)))
+      expect(host.querySelector('.cp-said')!.textContent).toBe('It has not answered yet. The start is made once it does.')
+    } finally {
+      vi.useRealTimers()
+    }
+    await act(async () => held.make())
+    await settle()
+    expect(started).toEqual([['wabcdefghijklmnop', false]])
+  })
+
   test('answered after the composer was closed and something else written, it leaves those words and the composer as they are, and what is sent next is another start', async () => {
     const held = slow()
     await shown()

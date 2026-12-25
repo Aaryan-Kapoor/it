@@ -292,7 +292,9 @@ describe('a code that It could not be asked about for trouble', () => {
   /** The waits between one try and the next are over at once, and every other wait is as it is. */
   const triesAtOnce = () => {
     const real = setTimeout
-    vi.stubGlobal('setTimeout', (fn: () => void, ms?: number, ...rest: unknown[]) => real(fn, ms !== undefined && [1000, 2000, 4000].includes(ms) ? 0 : ms, ...rest))
+    vi.stubGlobal('setTimeout', (fn: () => void, ms?: number, ...rest: unknown[]) =>
+      real(fn, ms !== undefined && [1000, 2000, 4000].includes(ms) ? 0 : ms, ...rest),
+    )
   }
 
   test('that came in the address, it is said to be tried again by itself, with a button to do it now, which says that it is at it and keeps the keyboard', async () => {
@@ -502,6 +504,10 @@ describe('Turn on notifications, in the bar', () => {
       const { WAITS } = await import('./notifications')
       client.connectionState = () => ({ isWebSocketConnected: false })
       await press('Turn on notifications')
+      // The button says from the press that it is at it, and asks for nothing more meanwhile
+      expect(button('Turning on…')?.ariaDisabled).toBe('true')
+      await press('Turning on…')
+      expect(names().filter((n) => n === 'push:publicKey')).toHaveLength(1)
       await act(() => tick(850))
       expect([...host.querySelectorAll('.toast')].map((t) => t.textContent)).toEqual([WAITS])
     } finally {
@@ -2395,6 +2401,11 @@ describe('a display locked to a page', () => {
     expect(host.textContent).toContain('The page this display was locked to was deleted, so the display is not locked any more.')
     await press('OK')
     expect(names()).toContain('displays:lockEndedSeen')
+    // Refused, the notice stays, and it is said why
+    const { ConvexError } = await import('convex/values')
+    answers['displays:lockEndedSeen'] = () => Promise.reject(new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again shortly.' }))
+    await press('OK')
+    await vi.waitFor(() => expect(host.querySelector('.toast--error[role="alert"]')?.textContent).toBe('Too many requests. Try again shortly.'))
   })
 })
 

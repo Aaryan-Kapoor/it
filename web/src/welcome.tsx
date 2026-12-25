@@ -8,7 +8,7 @@ import { Copyable, Dialog } from './dialog'
 import type { Playing } from './film/play'
 import { Go } from './go'
 import { agentName, api, heardBy, navigate, refusal, SETUP_CONNECTS, useNow } from './lib'
-import { say as toast } from './notifications'
+import { orWaits, say as toast } from './notifications'
 import { CODEX_IN_T3, CODEX_TRUST } from './readiness'
 
 /** What the person gives their agent to be led through It. */
@@ -171,33 +171,47 @@ export function useTour() {
   const now = useNow(2_000)
   /** When the person pressed the button here, and whether an agent was waiting to hear it. */
   const [pressed, setPressed] = useState<{ at: number; heard: boolean } | null>(null)
-  /** Why the asking was refused, said by the button that asked: the site's own words over the screen wait behind the tour's dialog. */
+  /** Why the asking was refused, or that it waits, said by the button that asked: the site's own words over the screen wait behind the tour's dialog. */
   const [refused, setRefused] = useState('')
   // A reply to an older asking must not bring the tour back after the person chose Skip.
   const request = useRef(0)
+  // Pressed again before It has answered, neither asks for anything more
+  const going = useRef({ ask: false, skip: false })
   const waiting = tour !== undefined && tour.waitingUntil !== null && tour.waitingUntil > now
   const by = agentName(tour?.by ?? null) ?? 'Your agent'
   const ask = useCallback(() => {
+    if (going.current.ask) return
+    going.current.ask = true
     const mine = ++request.current
-    setRefused('')
-    asking({}).then(
+    const tell = (words: string) => {
+      if (request.current === mine) setRefused(words)
+    }
+    tell('')
+    orWaits(asking({}), { tell }).then(
       (said) => {
+        going.current.ask = false
+        tell('')
         if (request.current === mine) setPressed({ at: Date.now(), heard: (said as { waiting: boolean }).waiting })
       },
       (err) => {
-        if (request.current === mine) setRefused(refusal(err).message)
+        going.current.ask = false
+        tell(refusal(err).message)
       },
     )
   }, [asking])
   const skip = useCallback(() => {
+    if (going.current.skip) return
+    going.current.skip = true
     const mine = request.current
-    void ending({}).then(
+    void orWaits(ending({})).then(
       () => {
+        going.current.skip = false
         if (request.current !== mine) return
         request.current++
         setPressed(null)
       },
       (err) => {
+        going.current.skip = false
         if (request.current === mine) toast(refusal(err).message, 'error')
       },
     )

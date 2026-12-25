@@ -6,6 +6,7 @@
 // a second press, and goes on from where it stopped.
 import type { ConvexReactClient } from 'convex/react'
 import { api, type Id, refusal } from './lib'
+import { orWaits, UNANSWERED } from './notifications'
 import { type Carried, carried, settled, thisSession, upload } from './outbox'
 
 /** What a start is asked with, as `workspaces.start` takes it. The model and the effort, the app's own words for them, are left out for the app's own default, and the screen for the one it is started from. */
@@ -24,10 +25,11 @@ export interface StartAsk {
   clientId: string
 }
 
-/** How far a start has got, for the composer to show: its files sent so far, from 0 to 1, and whether it waits for the connection. */
+/** How far a start has got, for the composer to show: its files sent so far, from 0 to 1, and whether it waits for It, which may be `there` as far as the connection says, and not answer. */
 export interface StartGoing {
   sent: number
   waiting: boolean
+  there?: boolean
 }
 
 /** What each start's files are, by its id: read once, however often the start is sent. */
@@ -52,10 +54,22 @@ export async function startWith(
 ): Promise<{ key: string }> {
   const session = thisSession()
   const expected = session ? { expectedSession: session } : {}
+  /** What is asked of It for the start, which the composer says of in its own place where it waits, as anything pressed does (`orWaits`). */
+  const waited = async <T>(asked: Promise<T>): Promise<T> => {
+    let told = false
+    const answer = await orWaits(asked, {
+      tell: (words) => {
+        told = true
+        hear({ sent: 0, waiting: true, there: words === UNANSWERED })
+      },
+    })
+    if (told) hear({ sent: 0, waiting: false })
+    return answer
+  }
   if (!files.length) {
     // Asked while It cannot be reached, it waits for the connection, and the composer says so
     if (!convex.connectionState().isWebSocketConnected) hear({ sent: 0, waiting: true })
-    return convex.mutation(api.workspaces.start, { ...ask, ...expected })
+    return waited(convex.mutation(api.workspaces.start, { ...ask, ...expected }))
   }
   if (!described.has(ask.clientId)) described.set(ask.clientId, carried([...files]))
   const what = await described.get(ask.clientId)!
@@ -63,14 +77,14 @@ export async function startWith(
   for (let tries = 0; ; tries++) {
     try {
       // (1) The workspace, held for its files, or the start already made where it was asked for before
-      const first = await convex.mutation(api.workspaces.start, { ...ask, files: what, ...expected })
+      const first = await waited(convex.mutation(api.workspaces.start, { ...ask, files: what, ...expected }))
       if (!first.attachment) {
         described.delete(ask.clientId)
         return { key: first.key }
       }
       // (2) to (4): It takes the files, the uploads, and It finds them whole
       for (let round = 0; ; round++) {
-        const taken = await convex.action(api.files.prepare, { workspace: first.key, clientActionId: ask.clientId, files: what, ...expected })
+        const taken = await waited(convex.action(api.files.prepare, { workspace: first.key, clientActionId: ask.clientId, files: what, ...expected }))
         if (taken.stored) break
         if (round >= 2) throw Object.assign(new Error('The files were not all taken.'), { trouble: true })
         let again = false
@@ -87,7 +101,7 @@ export async function startWith(
         if (!again) hear({ sent: 1, waiting: false })
       }
       // (5) The start, made with them
-      const made = await convex.mutation(api.workspaces.start, { ...ask, attachment: first.attachment, ...expected })
+      const made = await waited(convex.mutation(api.workspaces.start, { ...ask, attachment: first.attachment, ...expected }))
       described.delete(ask.clientId)
       return { key: made.key }
     } catch (err) {

@@ -299,7 +299,11 @@ export function Composer({
   else if (going?.waiting)
     note = {
       tone: 'wait',
-      text: goingFiles ? 'Can’t reach It. The files go when It is back, and the start with them.' : 'Can’t reach It. The start goes when It is back.',
+      text: going.there
+        ? 'It has not answered yet. The start is made once it does.'
+        : goingFiles
+          ? 'Can’t reach It. The files go when It is back, and the start with them.'
+          : 'Can’t reach It. The start goes when It is back.',
     }
   else if (filled) note = { tone: 'wait', text: filled }
   else if (c.instead && c.app && c.machine)

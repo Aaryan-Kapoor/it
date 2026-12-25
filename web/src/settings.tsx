@@ -41,7 +41,7 @@ import { say } from './notifications'
 import { thisPairing } from './outbox'
 import { NotYetHere } from './pages'
 import { goesAlong, type Paired, PairedBrowsers } from './paired'
-import { NOT_SECURE, notSecure, pushSupport, turnOffPush, turnOnPush } from './push'
+import { NOT_SECURE, notSecure, pushAsksFirst, pushSupport, turnOffPush, turnOnPush } from './push'
 import { MediaGrants } from './recording'
 import type { MachineRow } from './start-data'
 import './pill.css'
@@ -275,7 +275,10 @@ function DisplayItem({
               onChange={() => {
                 // Turned off for the session that asked, and for no later one
                 const began = thisPairing()
-                push.choose(!push.shown, act(push.shown ? turnOffPush(convex, () => thisPairing() === began) : pushOn(convex), undefined, !push.shown))
+                push.choose(
+                  !push.shown,
+                  act(push.shown ? turnOffPush(convex, () => thisPairing() === began) : pushOn(convex), undefined, !push.shown && pushAsksFirst()),
+                )
               }}
             />
           </label>
@@ -636,7 +639,10 @@ function PagesChoices({ display }: { display: DisplayRow | null }) {
             onChange={() => {
               // Turned off for the session that asked, and for no later one
               const began = thisPairing()
-              push.choose(!push.shown, act(push.shown ? turnOffPush(convex, () => thisPairing() === began) : pushOn(convex), undefined, !push.shown))
+              push.choose(
+                !push.shown,
+                act(push.shown ? turnOffPush(convex, () => thisPairing() === began) : pushOn(convex), undefined, !push.shown && pushAsksFirst()),
+              )
             }}
           />
         )}

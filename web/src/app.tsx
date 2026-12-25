@@ -58,7 +58,7 @@ import { Machines } from './machines'
 import { forgetGrants } from './media'
 import { closeMenus, useMenu } from './menu'
 import { type Opening, openFromCard } from './mount'
-import { Bell, connectionBy, orWaits, Toasts } from './notifications'
+import { Bell, connectionBy, orWaits, say, Toasts } from './notifications'
 import {
   abandonOutbox,
   anyUnsaved,
@@ -76,7 +76,7 @@ import {
 import { type Card, dropGoneDrafts, Grid, PagesKept, PageView, sayDeleted, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
-import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
+import { dropPushHere, mendPush, pushAsksFirst, pushSupport, turnOffPush, turnOnPush } from './push'
 import { ReloadNotice } from './reload'
 import { ServiceNotice } from './service'
 import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, tryCodeAgain, useSession } from './session'
@@ -423,9 +423,7 @@ function NotPaired() {
           code !== 'kept' &&
           !busy && (
             <p className="error" role="alert">
-              {code === 'refused'
-                ? 'That code is wrong, has already been used, or has run out. Get a new one and try again.'
-                : CHECK_AGAIN}
+              {code === 'refused' ? 'That code is wrong, has already been used, or has run out. Get a new one and try again.' : CHECK_AGAIN}
             </p>
           )
         )}
@@ -1212,7 +1210,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const notices = (
     <>
       <ServiceNotice />
-      {display?.lockEnded && <LockEnded onSeen={() => void convex.mutation(api.displays.lockEndedSeen, { key }).catch(() => {})} />}
+      {display?.lockEnded && (
+        <LockEnded onSeen={() => void orWaits(convex.mutation(api.displays.lockEndedSeen, { key })).catch((err) => say(refusal(err).message, 'error'))} />
+      )}
       {/* Over what is open, only of that: a page, or the page a workspace shows, and nothing over a workspace that has none */}
       {(!openWorkspace || openFace) && <ReloadNotice slug={slug ?? openFace} />}
       <GivenUp user={user} />
@@ -1503,6 +1503,8 @@ function Reminders({ display }: { display: DisplayView }) {
   const [error, setError] = useState('')
   const [pushAsked, setPushAsked] = useStored('it.pushAsked')
   const [pushNote, setPushNote] = useState('')
+  /** Whether they are being turned on. The button says so from the press, and what it said of the last time goes. */
+  const [turningOn, setTurningOn] = useState(false)
   const naming = useOpener<HTMLButtonElement>(editing)
   const support = pushSupport()
 
@@ -1569,13 +1571,16 @@ function Reminders({ display }: { display: DisplayView }) {
             title={
               support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : 'Get a notification here when the site is closed'
             }
+            aria-disabled={turningOn || undefined}
             onClick={async () => {
-              const result = await orWaits(turnOnPush(convex), { asksPerson: true })
+              if (turningOn) return
+              setTurningOn(true)
+              const result = await orWaits(turnOnPush(convex), { asksPerson: pushAsksFirst() }).finally(() => setTurningOn(false))
               if (result === 'on') setPushAsked('yes')
               else setPushNote(result)
             }}
           >
-            {pushNote || 'Turn on notifications'}
+            {turningOn ? 'Turning on…' : pushNote || 'Turn on notifications'}
           </button>
           <button type="button" className="chip x" aria-label="No thanks, do not ask again" title="Do not ask again" onClick={() => setPushAsked('no')}>
             ×
