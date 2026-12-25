@@ -29,6 +29,8 @@ The program carries the other parts inside it. `npm run generate` builds the scr
 
 The program as it is built for Node runs on Node 22.13 or a later Node 22, on Node 23.4 or a later Node 23, and on any Node after that: it uses `node:sqlite`, which those have without a flag. Run under another Node, it says in a sentence which one it needs, and does nothing else. The standalone programs that people install are built with `node packages/cli/release.mjs`, which takes the build of Bun 1.3.11 that the third-party notices describe, and refuses any other.
 
+The same commit gives the same programs in whatever folder they are built, so you can build a release's commit yourself and compare the `SHA256SUMS` in `packages/cli/dist/bin` with the release's. This holds for releases after 0.1.50.
+
 ## Running It from a checkout
 
 No `it` command is on your PATH in a checkout: the program is `node packages/cli/dist/it.mjs`. Give it a folder and a port of its own first, so that it never touches an It you use.
