@@ -96,11 +96,14 @@ import { CallCard, useStill } from './call'
 import { contentPort, SANDBOX } from '@it/protocol'
 import { Mount } from './mount'
 import { outboxBelongsTo } from './outbox'
+import { guardPresses } from './press'
 import { Toasts } from './notifications'
 import { Seat } from './workspace-seat'
 import { allowedFor } from './workspace-words'
 const call = (id) => ({ id, at: Date.now() - 5000, sentence: 'May I move the files?', framed: true, name: 'The plan', page: { slug: 'plan', title: 'The plan' }, workspace: null })
 const what = new URLSearchParams(location.search).get('draw')
+// The rule of two quick presses, which the whole site is under (press.ts), where the test asks for it
+if (new URLSearchParams(location.search).has('rule')) guardPresses()
 const root = createRoot(document.getElementById('root'))
 // The tab as the browser says it is when it is behind another, which Playwright never makes it
 window.hideTab = () => {
@@ -136,6 +139,14 @@ else if (what === 'plainfirst')
         h(CallWindow, { queue: [{ ...call('c0'), framed: false }, call('tall')], later: [], onLater: () => {}, onClose: () => {} }))),
   )
 else if (what === 'toasts') root.render(h(Toasts))
+else if (what === 'cards')
+  // Cards of Pages as they have just changed places by themselves (usePlaces in grid.tsx)
+  root.render(
+    h('ul', { className: 'grid', style: { width: '640px' } },
+      ...['One', 'Two'].map((name) =>
+        h('li', { key: name, className: 'page-card' },
+          h('a', { className: 'card-preview', href: '#' + name, onClick: () => (window.opened = [...(window.opened || []), name]) }, name)))),
+  )
 else if (what === 'page') {
   // An ordinary page, shown as the site shows one (mount.tsx), whose actions the site marks by the
   // same rule as a call's answer (attended.ts): each the site's word on whether the person was at it
@@ -295,7 +306,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       ],
     })
     const script = built.outputFiles[0]!.text
-    const css = ['styles.css', 'pill.css', 'workspace.css'].map((f) => readFileSync(join(here, f), 'utf8')).join('\n')
+    const css = ['styles.css', 'grid.css', 'pill.css', 'workspace.css'].map((f) => readFileSync(join(here, f), 'utf8')).join('\n')
     const site = `<!doctype html><html><head><meta charset="utf-8"><style>${css}</style></head><body style="margin:0;height:100vh"><main style="position:relative;height:100vh"><div id="root"></div></main><script>${script.replace(/<\/script/gi, '<\\/script')}</script></body></html>`
     // The site's port, and the pages' port after it, as It's own are
     const listen = (server: http.Server, port: number) =>
@@ -346,9 +357,9 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
   }, 120_000)
 
   /** The site drawn as the test asks, with the small page of its call shown, as tall as it first says, and settled. */
-  async function drawn(draw: keyof typeof FRAME): Promise<Page> {
+  async function drawn(draw: keyof typeof FRAME, more = ''): Promise<Page> {
     const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
-    await page.goto(`${origin}/?draw=${draw}`)
+    await page.goto(`${origin}/?draw=${draw}${more}`)
     // Waited for from the site, which the small page has greeted: Chromium would take anything the
     // test ran in the small page itself for a press in it, and say so for five seconds
     await page.waitForFunction(
@@ -809,6 +820,172 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
     },
     60_000,
   )
+
+  /**
+   * Presses at `at` while what is there takes no press yet, which `settling` finds in the site for as
+   * long as that is so, and again as soon as it does. Tried anew where the computer was too slow to
+   * press before it had settled, or pressed again only after the rule of two presses was over anyway.
+   */
+  async function pressedTooSoon(
+    begin: () => Promise<{ page: Page; at: () => Promise<{ x: number; y: number }> }>,
+    settling: string,
+    came: (page: Page) => Promise<number>,
+    often = 1,
+  ) {
+    for (let tries = 10; ; tries--) {
+      const { page, at } = await begin()
+      try {
+        await page.waitForSelector(settling, { state: 'attached' })
+        const { x, y } = await at()
+        for (let n = 0; n < often; n++) {
+          await page.mouse.click(x, y)
+          if (n < often - 1) await page.waitForTimeout(120)
+        }
+        const soon = (await page.locator(settling).count()) > 0
+        // As soon as it has settled, and not when Playwright comes to look
+        const gone = page.evaluate(
+          (sel) =>
+            new Promise<number>((go) => {
+              const look = () => (document.querySelector(sel) ? requestAnimationFrame(look) : go(performance.now()))
+              look()
+            }),
+          settling,
+        )
+        const since = await gone
+        await page.mouse.click(x, y)
+        const late = (await page.evaluate(() => performance.now())) - since
+        if ((!soon || late > CALL_STILL_MS - 100) && tries > 1) continue
+        expect([soon, late <= CALL_STILL_MS - 100]).toEqual([true, true])
+        await page.waitForTimeout(400)
+        expect(await came(page)).toBe(1)
+        return
+      } finally {
+        await page.close()
+      }
+    }
+  }
+  /** Notes in the page each press that reaches a button of a notification, by the notification's words. */
+  const countPresses = (page: Page) =>
+    page.evaluate(() => {
+      const w = window as unknown as { opened?: string[] }
+      document.addEventListener(
+        'click',
+        (e) => {
+          const on = (e.target as Element).closest('.note-buttons button')?.closest('.toast')
+          if (on) w.opened = [...(w.opened ?? []), /The words of (n[0-9])/.exec(on.textContent ?? '')?.[1] ?? '']
+        },
+        true,
+      )
+    })
+  const middle = async (page: Page, sel: string) => {
+    const b = (await page.locator(sel).first().boundingBox())!
+    return { x: Math.round(b.x + b.width / 2), y: Math.round(b.y + b.height / 2) }
+  }
+
+  for (const often of [1, 3])
+    test.skipIf(!installed(type))(
+      `a button of a notification takes a press as soon as the notification has settled, after ${often === 1 ? 'a press' : 'three presses'} that came too soon`,
+      () =>
+        pressedTooSoon(
+          async () => {
+            const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
+            await page.goto(`${origin}/?draw=toasts&rule`)
+            await page.waitForFunction(() => typeof (window as unknown as { setNotes?: unknown }).setNotes === 'function')
+            const set = (notes: unknown[]) => page.evaluate((n) => (window as unknown as { setNotes: (n: unknown[]) => void }).setNotes(n), notes)
+            await set([])
+            await set([note('n1', 1000, [{ label: 'Yes', action: 'yes' }])])
+            await page.locator('.note-buttons button').waitFor()
+            await countPresses(page)
+            return { page, at: () => middle(page, '.note-buttons button') }
+          },
+          '.note-shield',
+          (page) => page.evaluate(() => (window as unknown as { opened?: string[] }).opened?.length ?? 0),
+          often,
+        ),
+      60_000,
+    )
+
+  test.skipIf(!installed(type))(
+    'the second of two presses on a button of a notification does not press the one that takes its place, which takes a press once it has settled',
+    async () => {
+      for (let tries = 10; ; tries--) {
+        const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
+        try {
+          await page.goto(`${origin}/?draw=toasts&rule`)
+          await page.waitForFunction(() => typeof (window as unknown as { setNotes?: unknown }).setNotes === 'function')
+          const set = (notes: unknown[]) => page.evaluate((n) => (window as unknown as { setNotes: (n: unknown[]) => void }).setNotes(n), notes)
+          const [first, second] = [note('n2', 2000, [{ label: 'Yes', action: 'yes' }]), note('n1', 1000, [{ label: 'Yes', action: 'yes' }])]
+          await set([])
+          await set([first, second])
+          await page.locator('.note-buttons button').nth(1).waitFor()
+          await page.waitForFunction(() => document.querySelector('.note-shield') === null)
+          await countPresses(page)
+          const { x, y } = await middle(page, '.note-buttons button')
+          await page.mouse.click(x, y)
+          const from = Date.now()
+          // It was answered, and the next comes up into its place
+          await set([second])
+          await page.waitForFunction(() => document.querySelectorAll('.note-buttons').length === 1)
+          await page.mouse.click(x, y)
+          if (Date.now() - from > CALL_STILL_MS - 100 && tries > 1) continue
+          const opened = () => page.evaluate(() => (window as unknown as { opened: string[] }).opened)
+          expect(await opened()).toEqual(['n2'])
+          await page.waitForFunction(() => document.querySelector('.note-shield') === null)
+          await page.waitForTimeout(CALL_STILL_MS + 200)
+          const now = await middle(page, '.note-buttons button')
+          await page.mouse.click(now.x, now.y)
+          expect(await opened()).toEqual(['n2', 'n1'])
+          return
+        } finally {
+          await page.close()
+        }
+      }
+    },
+    60_000,
+  )
+
+  test.skipIf(!installed(type))(
+    'a card of Pages opens at a press as soon as the cards have settled, after one that came too soon',
+    () =>
+      pressedTooSoon(
+        async () => {
+          const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
+          await page.goto(`${origin}/?draw=cards&rule`)
+          await page.locator('.card-preview').first().waitFor()
+          await page.evaluate((ms) => {
+            const grid = document.querySelector<HTMLElement>('.grid')!
+            grid.dataset.moved = ''
+            setTimeout(() => delete grid.dataset.moved, ms)
+          }, CALL_STILL_MS)
+          return { page, at: () => middle(page, '.card-preview') }
+        },
+        '.grid[data-moved]',
+        (page) => page.evaluate(() => ((window as unknown as { opened?: string[] }).opened ?? []).length),
+      ),
+    60_000,
+  )
+
+  for (const place of ['window', 'card', 'seat'] as const)
+    test.skipIf(!installed(type))(
+      `the small page of a call ${PLACE[place]} takes a press as soon as it has settled, after one that came too soon`,
+      () =>
+        pressedTooSoon(
+          async () => {
+            const page = await drawn(place, '&rule')
+            // Made a little narrower, as by a window that is, it settles anew
+            await page.setViewportSize({ width: 990, height: 890 })
+            await page.evaluate((f) => {
+              const box = document.querySelector(f)!.closest<HTMLElement>('.cw, .call, .ws-seat')!
+              box.style.marginTop = '3px'
+            }, FRAME[place])
+            return { page, at: () => middle(page, FRAME[place]) }
+          },
+          { window: '.cw[data-fresh]', card: '.call[data-fresh]', seat: '.ws-shield, .call[data-fresh]' }[place],
+          // What the small page itself says of it: whose press it was, Firefox judges only seconds later
+          async (page) => Number((await page.frameLocator(FRAME[place]).locator('#yes').textContent()) === 'Pressed'),
+        ),
+      60_000,
+    )
 
   test.skipIf(!installed(type))(
     'a notification that one above it moves by growing taller is covered in the very frame that draws it moved',
