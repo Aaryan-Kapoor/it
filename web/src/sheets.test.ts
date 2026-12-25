@@ -191,6 +191,33 @@ describe('the site’s stylesheets', () => {
     expect(wide.filter((s) => !s.includes(':not(:has(.card-back))'))).toEqual([])
   })
 
+  test('on a very wide screen, the words of a page’s bar, a call, the seat and a card’s state are a size up with the rest', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    const wide = shared.slice(shared.indexOf('@media (min-width: 1800px) {'))
+    expect(shared).toMatch(/--t-up: 0px;/)
+    expect(wide.slice(0, wide.indexOf('\n}\n'))).toMatch(/--t-up: 1px;/)
+    for (const [file, selectors] of Object.entries({
+      'styles.css': ['.page-nav-titlewrap', '.page-nav-meta', '.status', '.need-others', '.call-head', '.call-since', '.call-seen'],
+      'grid.css': ['.card-state'],
+      'workspace.css': [
+        '.ws-seat',
+        '.ws-cap-line',
+        '.ws-cap-line small',
+        '.ws-p-title b',
+        '.ws-p-title small',
+        '.ws-p-state',
+        '.ws-m-you',
+        '.ws-m-agent',
+        '.ws-p-box textarea',
+      ],
+    }))
+      for (const selector of selectors) {
+        const text = sheets.find((s) => s.file === file)!.text
+        const size = new RegExp(`(?:^|\\n)${selector.replaceAll('.', '\\.')} \\{[^}]*?font-size: ([^;]*);`).exec(text)?.[1]
+        expect(size, `${file} ${selector}`).toMatch(/^(?:var\(--t-(?:xs|sm|base)\)|calc\([\d.]+px \+ var\(--t-up\)\))$/)
+      }
+  })
+
   test('nothing is measured by 100vh, which on a phone is taller than what is in view', () => {
     expect(sheets.filter((s) => /\b100vh\b/.test(s.text)).map((s) => s.file)).toEqual([])
   })

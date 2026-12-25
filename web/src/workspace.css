@@ -660,7 +660,7 @@
   align-items: flex-end;
   gap: 8px;
   color: var(--fg);
-  font-size: 13px;
+  font-size: calc(13px + var(--t-up));
 }
 .ws-cap {
   position: relative;
@@ -707,7 +707,7 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 13px;
+  font-size: calc(13px + var(--t-up));
   font-weight: 500;
 }
 .ws-cap-line .ws-line-in {
@@ -716,7 +716,7 @@
 .ws-cap-line small {
   color: var(--fg-muted);
   font-weight: 400;
-  font-size: 11.5px;
+  font-size: var(--t-xs);
 }
 /* Something typed and not sent is in its box: said as the pill says it */
 .ws-cap-draft {
@@ -730,7 +730,7 @@
 }
 .ws-clock {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: calc(11px + var(--t-up));
   color: var(--fg-muted);
   padding: 0 6px;
   flex: none;
@@ -765,7 +765,7 @@
   height: 34px;
   padding: 0 12px;
   border-radius: 10px;
-  font-size: 12.5px;
+  font-size: var(--t-sm);
   font-weight: 600;
   background: var(--fg);
   color: var(--bg);
@@ -850,7 +850,7 @@
   flex-direction: column;
 }
 .ws-p-title b {
-  font-size: 13.5px;
+  font-size: var(--t-base);
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -861,7 +861,7 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: var(--t-xs);
   color: var(--fg-muted);
   white-space: nowrap;
   overflow: hidden;
@@ -884,7 +884,7 @@
   padding: 9px 10px 9px 12px;
   border-radius: 12px;
   background: var(--interactive);
-  font-size: 13px;
+  font-size: calc(13px + var(--t-up));
 }
 .ws-p-state-t {
   flex: 1;
@@ -905,14 +905,14 @@
 .ws-ago {
   flex: none;
   padding: 0 2px;
-  font-size: 11.5px;
+  font-size: var(--t-xs);
   color: var(--fg-muted);
 }
 .ws-p-state .ws-stopb {
   height: 26px;
   padding: 0 9px;
   border-radius: 8px;
-  font-size: 12px;
+  font-size: calc(12px + var(--t-up));
   gap: 6px;
 }
 .ws-p-state .ws-prog {
@@ -940,7 +940,7 @@
   padding: 9px 13px;
   border-radius: 15px 15px 5px 15px;
   background: var(--panel-2);
-  font-size: 13.5px;
+  font-size: var(--t-base);
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -948,14 +948,14 @@
 .ws-m-you small,
 .ws-m-agent small {
   display: block;
-  font-size: 10.5px;
+  font-size: calc(10.5px + var(--t-up));
   color: var(--fg-faint);
   margin-top: 3px;
   white-space: normal;
 }
 .ws-m-agent {
   max-width: 94%;
-  font-size: 13.5px;
+  font-size: var(--t-base);
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -967,7 +967,7 @@
   padding: 8px 10px;
   border-radius: 10px;
   box-shadow: inset 0 0 0 1px var(--line);
-  font-size: 12px;
+  font-size: calc(12px + var(--t-up));
   color: var(--fg-muted);
 }
 .ws-m-trace summary {
@@ -1004,7 +1004,7 @@
   border-radius: 12px;
   background: color-mix(in srgb, var(--danger) 7%, var(--interactive));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 38%, var(--line));
-  font-size: 12.5px;
+  font-size: var(--t-sm);
 }
 .ws-p-fail span {
   flex: 1;
@@ -1013,7 +1013,7 @@
   height: 30px;
   padding: 0 12px;
   border-radius: 9px;
-  font-size: 12.5px;
+  font-size: var(--t-sm);
   font-weight: 600;
   background: var(--fg);
   color: var(--bg);
@@ -1046,7 +1046,7 @@
   outline: none;
   resize: none;
   background: none;
-  font-size: 13.5px;
+  font-size: var(--t-base);
   line-height: 1.45;
 }
 .ws-p-box .ws-send {
@@ -1062,7 +1062,7 @@
 .ws-p-box--compact textarea {
   min-height: 30px;
   padding: 6px 0;
-  font-size: 13px;
+  font-size: calc(13px + var(--t-up));
 }
 .ws-p-box--compact .ws-send {
   width: 30px;
@@ -1071,7 +1071,7 @@
 }
 .ws-p-hint {
   padding: 6px 4px 0;
-  font-size: 11px;
+  font-size: calc(11px + var(--t-up));
   color: var(--fg-faint);
   display: flex;
   gap: 12px;
@@ -1085,7 +1085,7 @@
 }
 .ws-p-screen {
   padding: 10px 14px 14px;
-  font-size: 12px;
+  font-size: calc(12px + var(--t-up));
   color: var(--fg-muted);
 }
 
@@ -1308,7 +1308,7 @@
 .ws-dockbox-top b {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--t-sm);
   font-weight: 550;
   white-space: nowrap;
   overflow: hidden;
@@ -1322,7 +1322,7 @@
   padding: 0 2px;
 }
 .ws-dockbox-said {
-  font-size: 12.5px;
+  font-size: var(--t-sm);
   line-height: 1.5;
   color: var(--fg-muted);
   overflow: hidden;
