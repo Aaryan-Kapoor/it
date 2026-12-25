@@ -443,6 +443,7 @@ import { claimLock } from './src/legacy-lock'
 import * as files from './src/lib'
 import { Problem, readJson, VERSION } from './src/lib'
 import { alone, startOf } from './src/serve/backend'
+import { LOOKS_EVERY_MS } from './src/upgrade'
 import { identity, LEFT_ENDED, LEFT_MAY_RUN, SINCE_TOLD, WAS_CUT_OFF, WAS_STOPPED } from './src/wake'
 
 // Each part of this file runs the tests that are its own (test-parts.ts)
@@ -526,21 +527,26 @@ async function start(
   if (over === 'port') process.env.IT_CONNECTOR_PORT = '1'
   else delete process.env.IT_CONNECTOR_PORT
   const had = { SIGTERM: new Set(process.listeners('SIGTERM')), SIGINT: new Set(process.listeners('SIGINT')) }
-  const reports = () => stand.calls.filter((c) => c.name === 'machines:report').length
-  const reported = reports()
+  // The looks for a newer It are among the last things a connector sets going as it starts, all of them
+  // in one go. That it can be told to stop, or has told It of this machine, says nothing of that: it can be
+  // told to stop from before its first look at the agent apps, and an add-on's word has it report meanwhile
+  const setGoing = vi.spyOn(globalThis, 'setInterval')
   const running = runConnector((line) => said.push(line), apps.addonsHeardMs ?? 0)
   ran = running
-  // It is up once it answers, watches the backend, and has told it of this machine for the first time, which
-  // comes after its first look at the agent apps. It can be told to stop from before that look
+  // It is up once it answers, watches the backend, and has set going what it does by itself
   const stopper = () => process.listeners('SIGTERM').find((l) => !had.SIGTERM.has(l)) as ((signal: string) => void) | undefined
-  await until(
-    () =>
-      existsSync(infoFile()) &&
-      stand.watching.has('delivery:inboxPage') &&
-      stand.watching.has('machines:me') &&
-      stopper() !== undefined &&
-      reports() > reported,
-  )
+  try {
+    await until(
+      () =>
+        existsSync(infoFile()) &&
+        stand.watching.has('delivery:inboxPage') &&
+        stand.watching.has('machines:me') &&
+        stopper() !== undefined &&
+        setGoing.mock.calls.some(([, every]) => every === LOOKS_EVERY_MS),
+    )
+  } finally {
+    setGoing.mockRestore()
+  }
   if (!apps.deferSettings) wants(apps.wanted ?? ['codex', 'pi'])
   stop = async () => {
     stopper()!('SIGTERM')
@@ -3314,8 +3320,8 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
       // the machine has been told the new one, which is where it asks whether the two fit
       process.env.IT_URL = at
       await start('socket', {}, (home) => writeFileSync(path.join(home, 'machine.json'), JSON.stringify({ at: 'http://127.0.0.1:9' })))
-      await until(() =>
-        said.some((line) => line.includes('versions that do not work together') && line.includes('Nothing done on a page is handed to an agent')),
+      expect(said.some((line) => line.includes('versions that do not work together') && line.includes('Nothing done on a page is handed to an agent'))).toBe(
+        true,
       )
       expect((await local<{ ok: boolean; unfit?: string }>('/health'))?.unfit).toContain('versions that do not work together')
       // It is told with the machine's report, so that the site says it beside the machine and on its pages
