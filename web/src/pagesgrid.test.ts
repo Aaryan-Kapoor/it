@@ -966,6 +966,63 @@ describe('the order', () => {
     ])
   })
 
+  test('shown again after some minutes out of sight, the grid is in order as things stand now, and once more as It answers, and not after a glance elsewhere or while somebody looks', async () => {
+    const { learnClock } = await import('./lib')
+    let state: DocumentVisibilityState = 'visible'
+    const sight = vi.spyOn(document, 'visibilityState', 'get').mockImplementation(() => state)
+    const see = (is: DocumentVisibilityState) =>
+      act(async () => {
+        state = is
+        document.dispatchEvent(new Event('visibilitychange'))
+      })
+    /** Every agent is at rest, and these pages' agents spoke last, the first of them the latest. */
+    const spoke = async (...keys: string[]) => {
+      const at = (w: { key: string; updatedAt: number }) => (keys.includes(w.key) ? Date.now() - keys.indexOf(w.key) : w.updatedAt)
+      data['workspaces:list'] = [LISBON, NOTES, { ...PR, call: null }, RUNS].map((w) => ({ ...w, facts, updatedAt: at(w) }))
+      await draw()
+    }
+    const answers = () => act(async () => learnClock(Date.now()))
+    try {
+      await draw()
+      const before = names()
+      // A glance at something else, and every card is where it was. While it is looked at none moves either, however often It answers
+      await see('hidden')
+      vi.setSystemTime(NOW + 4 * MIN)
+      await spoke(LISBON.key)
+      await see('visible')
+      await answers()
+      expect(names()).toEqual(before)
+      // Some minutes away, and they are in order of what is there
+      await see('hidden')
+      vi.setSystemTime(NOW + 10 * MIN)
+      await see('visible')
+      expect(names().slice(0, 3)).toEqual(['This morning’s brief', 'Three days in Lisbon', 'Test run time'])
+      // What a tab that slept had not heard comes a moment later, and is in its place once It has answered
+      await spoke(NOTES.key, LISBON.key)
+      expect(names()[1]).toBe('Three days in Lisbon')
+      await answers()
+      expect(names().slice(0, 3)).toEqual(['This morning’s brief', 'Release notes for version 50', 'Three days in Lisbon'])
+      // And what comes after that moves nothing
+      await spoke(PR.key)
+      await answers()
+      expect(names()[1]).toBe('Release notes for version 50')
+    } finally {
+      sight.mockRestore()
+    }
+  })
+
+  test('on a screen that slept and never said so, the grid is in order again as it wakes', async () => {
+    await draw()
+    data['workspaces:list'] = [LISBON, NOTES, { ...PR, call: null }, RUNS].map((w) => ({ ...w, facts, updatedAt: w === LISBON ? NOW + MIN : w.updatedAt }))
+    await draw()
+    expect(names().at(-1)).toBe('Three days in Lisbon')
+    vi.setSystemTime(NOW + 60 * MIN)
+    await vi.waitFor(async () => {
+      await act(async () => {})
+      expect(names()[1]).toBe('Three days in Lisbon')
+    }, 3000)
+  })
+
   test('with Working and Needs you first switched off in this browser, the pinned lead and every other card is in the chosen order alone', async () => {
     localStorage.setItem('it.grid.liveFirst', 'off')
     await draw()

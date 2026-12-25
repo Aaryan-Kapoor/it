@@ -55,7 +55,7 @@ import {
   workspaceCard,
 } from './grid-data'
 import { composing, DIALOG_OR_MENU, openInSight } from './keys'
-import { ago, api, displayKey, heardBy, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
+import { ago, api, displayKey, heardBy, type Id, navigate, onAnswered, onShownAgain, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { Menu, type MenuAt, type MenuRow, useAway } from './menu'
 import { flightFor } from './morph'
 import { copyLink, orWaits, say } from './notifications'
@@ -82,6 +82,10 @@ const ARCHIVED_PAGE = 24
 const ARCHIVED_MOST = 50
 /** A card changed this lately is marked as live. */
 const LIVE_MS = 60_000
+/** Out of sight for this long, Pages is put in order again as it is shown: a person who looks at something else for a moment finds every card where it was. */
+const AWAY_MS = 5 * 60_000
+/** And for this long after it is shown, what has changed meanwhile may still be on its way. Later than that somebody is looking at the cards, and none is moved. */
+const COMES_MS = 10_000
 
 /** A filter of the grid by state, or the pages that were archived, which are the last of the filters. */
 type Showing = Filter | 'archived'
@@ -89,13 +93,13 @@ type Showing = Filter | 'archived'
 /**
  * The cards of either grid, `cards`, in an order that is settled once and held: as the grid is
  * drawn for `drawnFor`, which is its filters, its search and its order, as one of `all` its cards
- * is pinned or unpinned, and as the person comes back to Pages from another section, where nobody
- * was looking. Until then a card stays where it is, whatever its agent does, and a new one goes
- * first after the pinned. Back from a page every card is where it was, with the keys on the one
- * that was open.
+ * is pinned or unpinned, and as the person comes back to Pages after nobody was looking at it: from
+ * another section, or from a while in which the site was out of sight. Until then a card stays where
+ * it is, whatever its agent does, and a new one goes first after the pinned. Back from a page every
+ * card is where it was, with the keys on the one that was open.
  */
 export function useSettled(cards: readonly GridCard[], all: readonly GridCard[], drawnFor: string, sort: Sort, liveFirst: boolean): GridCard[] {
-  /** How often the person has come back to the grid from another section. */
+  /** How often the person has come back to the grid from another section, or to the site after a while. */
   const [back, setBack] = useState(0)
   const settledFor = `${drawnFor}\n${back}`
   const held = useRef<{ for: string; order: string[] | null }>({ for: settledFor, order: null })
@@ -110,6 +114,24 @@ export function useSettled(cards: readonly GridCard[], all: readonly GridCard[],
     if (toSection.current) setBack((n) => n + 1)
     return () => {
       toSection.current = !/^\/[pw]\//.test(location.pathname)
+    }
+  }, [])
+  useEffect(() => {
+    // A tab that slept, or was put away by the browser, heard nothing meanwhile: its cards are as they were before that until It has answered, and in order of that at first
+    let comes = 0
+    const again = () => setBack((n) => n + 1)
+    const stops = [
+      onShownAgain(AWAY_MS, () => {
+        comes = Date.now() + COMES_MS
+        again()
+      }),
+      onAnswered(() => {
+        if (Date.now() < comes) again()
+        comes = 0
+      }),
+    ]
+    return () => {
+      for (const stop of stops) stop()
     }
   }, [])
   // `settledFor` stands for what the held order is let go of with, but for a pin, with which the cards are others too
