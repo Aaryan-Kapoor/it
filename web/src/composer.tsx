@@ -10,29 +10,36 @@
 // composer stays open with the words. The start that is on its way is kept apart from the composer
 // that sent it, which is drawn afresh each time it opens: closed and opened again before the
 // answer, it is the same start still on its way, and never a second one.
-import { TAKES } from '@it/protocol'
+import { LIMITS, TAKES } from '@it/protocol'
 import { useConvex } from 'convex/react'
-import { type ClipboardEvent, type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
-import { type Picked, Thumb, type useAttach } from './attach'
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { Aloud } from './aloud'
+import { isPasted, type Picked, Thumb, tooLongSaid, type useAttach } from './attach'
+import { IconSend, IconX } from './brand'
 import type { Choices } from './composer-choices'
-import { appsOffSaid, folderShort, PASTE_AS_FILE, screenChoices, startBlocked, startsInstead } from './composer-data'
-import { AsksMenu, askGlyph, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid, machineSaid, PlusMenu, ShowMenu } from './composer-menus'
+import { anyStarts, defaultInstead, folderShort, machineInstead, screenChoices, shownHereInstead, startBlocked, startsInstead } from './composer-data'
+import {
+  AsksMenu,
+  askGlyph,
+  FolderMenu,
+  MachineMenu,
+  MachineSaid,
+  type MenuName,
+  ModelMenu,
+  ModelSaid,
+  NoAppSaid,
+  opens,
+  PlusMenu,
+  ShowMenu,
+} from './composer-menus'
 import { Glyph } from './glyphs'
+import { composing } from './keys'
 import { displayKey, type Id, navigate, refusal, useBackendTakes, whenLetGo } from './lib'
-import { usePhone } from './pop'
-import { appChoices, newClientId, type ScreenRow, startRefusal } from './start-data'
+import { POP_ID, usePhone } from './pop'
+import { newClientId, type ScreenRow, startRefusal } from './start-data'
 import { type StartGoing, startWith } from './startfiles'
+import { theirs } from './theirs'
 import { used } from './used'
-
-/** Text that was pasted and became a file of its own, which can be put back into the words. */
-const pasted = new WeakSet<File>()
-let pastes = 0
-/** A file of pasted text, named so that several can be told apart. */
-export function pastedFile(text: string): File {
-  const file = new File([text], `Pasted text${++pastes > 1 ? ` ${pastes}` : ''}.txt`, { type: 'text/plain' })
-  pasted.add(file)
-  return file
-}
 
 /**
  * The start that is on its way, and what became of the last one, kept in this tab apart from any
@@ -76,6 +83,9 @@ export interface Sent {
   here: boolean
 }
 
+/** Said where the composer was filled in from a start that failed, over something the person had written in it. */
+export const ASIDE_SAYS = 'What you had written here is kept, and is back once this has started.'
+
 /** How tall the words grow before they scroll: about eight lines. */
 const LINES_MOST = 8
 
@@ -97,6 +107,9 @@ export interface ComposerProps {
   onBig: (big: boolean) => void
   /** A menu to open as it is drawn, and why it was opened filled in, said until it starts. */
   opened: { pick?: MenuName; note?: string } | null
+  /** Whether what was written here was put aside as it was filled in, and what changes the two. */
+  aside: boolean
+  onBringBack: () => void
   onClose: () => void
   /** Told when Enter or send is pressed with nothing written, which starts nothing. */
   onNope: () => void
@@ -118,6 +131,8 @@ export function Composer({
   big,
   onBig,
   opened,
+  aside,
+  onBringBack,
   onClose,
   onNope,
   onStarted,
@@ -152,7 +167,10 @@ export function Composer({
   const textNow = useRef(text)
   textNow.current = text
   const typed = text.trim()
-  const shown = screenChoices(screens).find((s) => s.id === show && s.usable) ?? null
+  // More than a start takes is not cut to fit, and not started until it is shortened (attach.tsx)
+  const tooLong = typed.length > LIMITS.startPrompt
+  const chosenScreen = screenChoices(screens, now).find((s) => s.id === show)
+  const shown = chosenScreen?.usable ? chosenScreen : null
   const showId = shown?.id ?? null
 
   // The keyboard is in the words as the composer opens, at their end, unless it opens on a choice
@@ -181,6 +199,26 @@ export function Composer({
     f.style.height = `${Math.min(f.scrollHeight, Math.ceil(line * LINES_MOST + pad))}px`
   }, [text, big, phone])
 
+  // The keyboard may be on nothing while the composer is open, as after a press on its bare ground,
+  // or one that closed a menu. The next key is still the composer's: Escape closes it, as it closes
+  // any dialog of the site, and a letter is typed in the words, as one typed on Pages is
+  const closing = useRef(onClose)
+  closing.current = onClose
+  useEffect(() => {
+    const key = (e: globalThis.KeyboardEvent) => {
+      if (e.defaultPrevented || document.activeElement !== document.body) return
+      if (e.key === 'Escape') {
+        e.preventDefault()
+        closing.current()
+      } else if (e.key === 'Tab' || (e.key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey)) {
+        if (e.key === 'Tab') e.preventDefault()
+        field.current?.focus({ preventScroll: true })
+      }
+    }
+    document.addEventListener('keydown', key)
+    return () => document.removeEventListener('keydown', key)
+  }, [])
+
   const closeMenu = (refocus: boolean) => {
     setMenu(null)
     setBlocked(null)
@@ -191,13 +229,23 @@ export function Composer({
     setBlocked(null)
   }
 
+  /** Whether Enter or Start was pressed with nothing written, which the shake of the composer says to the eye alone. */
+  const [empty, setEmpty] = useState(false)
+  const written = Boolean(typed)
+  useEffect(() => {
+    if (written) setEmpty(false)
+  }, [written])
   // ---------- starting ----------
   const go = async (open: boolean) => {
     // One start at a time, whichever composer sent the one that is on its way
     if (sending.busy) return
-    if (!typed) return onNope()
+    if (!typed) {
+      setEmpty(true)
+      return onNope()
+    }
+    if (tooLong) return
     // With no agent app on any machine there is nothing to choose: the composer says how to connect one, and keeps the words and files
-    if (!c.app && !c.machines.some((m) => appChoices(m).some((a) => a.startable))) {
+    if (!c.app && !anyStarts(c.machines)) {
       used('start_no_app')
       return setNoApp(true)
     }
@@ -250,7 +298,7 @@ export function Composer({
         ...(forGood ? { id: null } : {}),
         said: {
           of: sentText,
-          text: r.code === 'unavailable' && r.notPaired ? r.message : r.code === 'conflict' && r.locked ? r.message : startRefusal(r, app, machine),
+          text: startRefusal(r, app, machine),
         },
       })
     } finally {
@@ -258,50 +306,59 @@ export function Composer({
     }
   }
   const onKey = (e: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing) return
+    if (e.key !== 'Enter' || e.shiftKey || composing(e)) return
     e.preventDefault()
     void go(e.ctrlKey || e.metaKey)
   }
-  /** Pasting a picture or a file adds it. Long text becomes a file of its own, which Edit puts back into the words. */
-  const onPaste = (e: ClipboardEvent<HTMLTextAreaElement>) => {
-    if (!takesFiles) return
-    if (e.clipboardData?.files?.length) return att.onPaste(e)
-    const words = e.clipboardData?.getData('text/plain') ?? ''
-    if (words.length < PASTE_AS_FILE) return
-    e.preventDefault()
-    att.add([pastedFile(words)])
-  }
   const edit = async (p: Picked) => {
-    const words = await p.file.text()
-    att.remove(p.id)
-    onText(textNow.current ? `${textNow.current.replace(/\s*$/, '\n')}${words}` : words)
+    await att.edit(p, (put) => onText(put(textNow.current)))
     field.current?.focus()
+  }
+  const bringBack = () => {
+    setFilled(null)
+    onBringBack()
+    field.current?.focus({ preventScroll: true })
   }
 
   // What the composer says in a row of its own, where something is in the way
   let note: { tone: 'bad' | 'wait'; text: ReactNode; act?: { label: string; run: () => void } } | null = null
-  if (said) note = { tone: 'bad', text: said }
+  if (tooLong) note = { tone: 'wait', text: tooLongSaid(typed.length, 'start') }
+  else if (said) note = { tone: 'bad', text: said }
   else if (noApp && !c.app)
     note = {
       tone: 'wait',
-      text: appsOffSaid(c.machine) ?? (
+      text: (
         <>
-          No agent app is connected yet. Install one and run <code>it setup</code>, or add a machine that has one. What you wrote stays here.
+          <NoAppSaid machine={c.machine} /> What you wrote stays here.
         </>
       ),
       act: { label: 'Open Machines', run: () => navigate('/machines') },
     }
-  else if (refusedFiles) note = { tone: 'wait', text: refusedFiles, act: { label: 'Got it', run: () => onRefusedFiles(null) } }
+  else if (refusedFiles) note = { tone: 'wait', text: refusedFiles, act: { label: 'OK', run: () => onRefusedFiles(null) } }
   else if (going?.waiting)
     note = {
       tone: 'wait',
-      text: goingFiles
-        ? 'It cannot be reached just now. The files go as soon as it can be, and the start with them.'
-        : 'It cannot be reached just now. The start goes as soon as it can be.',
+      text: going.there
+        ? 'It has not answered yet. The start is made once it does.'
+        : `Can’t reach It. ${goingFiles ? 'The files go when It is back, and the start with them.' : 'The start goes when It is back.'} Keep this tab open.`,
     }
-  else if (filled) note = { tone: 'wait', text: filled }
+  else if (empty && !typed) note = { tone: 'wait', text: 'Write what you need first.' }
+  else if (filled || aside || c.machineGone)
+    note = {
+      tone: 'wait',
+      text: [c.machineGone && c.machine && machineInstead(c.machineGone, c.machine.name), filled, aside && ASIDE_SAYS].filter(Boolean).join(' '),
+      ...(aside ? { act: { label: 'Bring it back', run: bringBack } } : {}),
+    }
   else if (c.instead && c.app && c.machine)
     note = { tone: 'wait', text: startsInstead(c.instead, c.app, c.machine.name), act: { label: 'Open Machines', run: () => navigate('/machines') } }
+  else {
+    // What was chosen and cannot be had is said, and not only gone from its control
+    const instead = [
+      c.modelGone && c.app && c.machine && defaultInstead(c.modelGone, c.app.harness, c.machine.name),
+      takesShow && show !== null && !shown && screens.length > 0 && shownHereInstead(chosenScreen),
+    ].filter(Boolean)
+    if (instead.length) note = { tone: 'wait', text: instead.join(' ') }
+  }
 
   const sent = going && !going.waiting ? going.sent : undefined
   // A choice is named by its kind and then by what is chosen, as its words say it: a reader of the
@@ -321,8 +378,9 @@ export function Composer({
           anchors.current[name] = el
         }}
         data-menu={name}
-        aria-haspopup="menu"
+        aria-haspopup={opens(name)}
         aria-expanded={menu === name}
+        title={name === 'plus' ? label : undefined}
         aria-label={name === 'plus' ? label : undefined}
         aria-labelledby={name === 'plus' ? undefined : `${named}${name}-kind ${named}${name}`}
         data-lit={more.lit ? '' : undefined}
@@ -336,7 +394,7 @@ export function Composer({
     </>
   )
   const notice = c.notice && (
-    <span className="cp-note" role="status">
+    <span className="cp-note">
       <span>{c.notice.text}</span>
       <button type="button" onClick={c.notice.undo}>
         Undo
@@ -352,11 +410,13 @@ export function Composer({
       role="dialog"
       aria-modal="true"
       aria-label="Make something new"
+      // Its menus are drawn outside it, and nothing outside it is there to a screen reader but what it says is its own
+      aria-owns={menu ? POP_ID : undefined}
       data-big={big ? '' : undefined}
       data-files={takesFiles && att.files.length ? '' : undefined}
       data-busy={busy ? '' : undefined}
       onKeyDown={(e) => {
-        if (e.defaultPrevented) return
+        if (e.defaultPrevented || composing(e)) return
         if (e.key === 'Escape') {
           e.preventDefault()
           onClose()
@@ -373,12 +433,18 @@ export function Composer({
     >
       <div className="cp-marks">
         {!phone && (
-          <button type="button" className="cp-mark" aria-label={big ? 'Less room' : 'More room'} aria-pressed={big} onClick={() => onBig(!big)}>
+          <button
+            type="button"
+            className="cp-mark"
+            title={big ? 'Less room' : 'More room'}
+            aria-label={big ? 'Less room' : 'More room'}
+            onClick={() => onBig(!big)}
+          >
             <Glyph name={big ? 'shrink' : 'expand'} size={15} />
           </button>
         )}
-        <button type="button" className="cp-mark" aria-label="Close" onClick={onClose}>
-          <Glyph name="x" size={15} />
+        <button type="button" className="cp-mark" title="Close (esc)" aria-label="Close" onClick={onClose}>
+          <IconX />
         </button>
       </div>
       <div className="cp-atts">
@@ -388,8 +454,10 @@ export function Composer({
               <span className="cp-att-pic" data-file={p.file.type.startsWith('image/') ? undefined : ''}>
                 {p.file.type.startsWith('image/') ? <Thumb file={p.file} label={p.file.name} /> : <Glyph name="file" size={14} />}
               </span>
-              <b title={p.file.name}>{p.file.name}</b>
-              {pasted.has(p.file) && !busy && (
+              <b dir="auto" title={p.file.name}>
+                {p.file.name}
+              </b>
+              {isPasted(p.file) && !busy && (
                 <button type="button" className="cp-att-edit" onClick={() => void edit(p)}>
                   Edit
                 </button>
@@ -398,7 +466,8 @@ export function Composer({
                 <button
                   type="button"
                   className="cp-att-x"
-                  aria-label={`Take off ${p.file.name}`}
+                  aria-label={`Take off ${theirs(p.file.name)}`}
+                  title="Take it off"
                   onClick={() => {
                     att.remove(p.id)
                     // The keys go back to the words, where they were before the file was taken off
@@ -427,13 +496,14 @@ export function Composer({
         placeholder="Make something new"
         value={text}
         spellCheck
+        dir="auto"
         enterKeyHint="send"
         onChange={(e) => {
           onText(e.target.value)
           send({ said: null })
         }}
         onKeyDown={onKey}
-        onPaste={onPaste}
+        onPaste={takesFiles ? att.onPaste : undefined}
       />
       <div className="cp-row">
         {takesFiles && control('plus', 'cp-plus', 'Add', <Glyph name="plus" size={18} />)}
@@ -446,7 +516,7 @@ export function Composer({
             'How it asks',
             <>
               <Glyph name={askGlyph(c.asking)} size={15} />
-              {!phone && <span>{c.asking.name}</span>}
+              <span>{c.asking.name}</span>
             </>,
             { danger: c.asking.never },
           )}
@@ -455,15 +525,18 @@ export function Composer({
           type="button"
           className="cp-send"
           aria-label="Start"
-          aria-disabled={!typed || busy}
-          data-ready={typed ? '' : undefined}
+          title="Start (enter)"
+          aria-disabled={!typed || tooLong || busy}
+          data-ready={typed && !tooLong ? '' : undefined}
           onClick={() => void go(false)}
         >
-          <Glyph name="up" size={18} />
+          <IconSend />
         </button>
       </div>
+      {/* What is said under the words and beside the choices is said aloud from here, which is there before it. What went wrong is an alert of its own */}
+      <Aloud>{tooLong ? tooLongSaid(null, 'start') : note && note.tone !== 'bad' ? note.text : c.notice?.text}</Aloud>
       {note && (
-        <p className="cp-said" data-tone={note.tone} role={note.tone === 'bad' ? 'alert' : 'status'}>
+        <p className="cp-said" data-tone={note.tone} role={note.tone === 'bad' ? 'alert' : undefined}>
           <i />
           <span>{note.text}</span>
           {note.act && (
@@ -476,7 +549,7 @@ export function Composer({
       {phone && notice && <div className="cp-note-row">{notice}</div>}
       <div className="cp-where">
         {!phone && <Glyph name="server" size={14} className="cp-wg" />}
-        {control('machine', 'cp-w', 'Machine', <span className="cp-cut">{machineSaid(c, now)}</span>, { lit: c.lit === 'machine' })}
+        {control('machine', 'cp-w', 'Machine', <MachineSaid c={c} now={now} />, { lit: c.lit === 'machine' })}
         {control(
           'folder',
           'cp-w cp-w--path',
@@ -491,7 +564,15 @@ export function Composer({
           <span className="cp-show">
             {!phone && <Glyph name="display" size={14} className="cp-wg" />}
             <span className="cp-label">Show on</span>
-            {control('show', 'cp-w', 'Show on', <span className="cp-cut">{shown?.name ?? 'this screen'}</span>, { other: showId !== null })}
+            {control(
+              'show',
+              'cp-w',
+              'Show on',
+              <span className="cp-cut" dir="auto" title={shown?.name}>
+                {shown?.name ?? 'this screen'}
+              </span>,
+              { other: showId !== null },
+            )}
           </span>
         )}
       </div>
@@ -499,7 +580,7 @@ export function Composer({
       {menu === 'asks' && <AsksMenu {...menuProps} />}
       {menu === 'machine' && <MachineMenu {...menuProps} />}
       {menu === 'folder' && <FolderMenu {...menuProps} />}
-      {menu === 'show' && <ShowMenu screens={screens} show={showId} onShow={onShow} anchor={menuProps.anchor} onClose={closeMenu} />}
+      {menu === 'show' && <ShowMenu screens={screens} now={now} show={showId} onShow={onShow} anchor={menuProps.anchor} onClose={closeMenu} />}
       {menu === 'plus' && <PlusMenu onFiles={att.choose} anchor={menuProps.anchor} onClose={closeMenu} />}
     </div>
   )

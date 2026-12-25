@@ -1,0 +1,2522 @@
+{
+  "bun": {
+    "repository": "https://github.com/oven-sh/bun",
+    "reports": "1.4.5+a7733435c",
+    "commit": "a7733435cf40429e3b35c36072769df2052b80f1",
+    "tag": "bun-v1.4.5",
+    "tagged": "a7733435cf40429e3b35c36072769df2052b80f1",
+    "says": "Bun itself is MIT-licensed.",
+    "note": "Bun's repository at that commit has no license file but that statement at its root, and none of `LICENSE.md`, `README.md`, `package.json` and `docs/project/license.mdx` there has the words of the MIT license or says who holds the copyright in Bun. These are the words of the MIT license as mimalloc's `LICENSE` gives them at the commit named for it below, with the line that names mimalloc's copyright holders left out.",
+    "texts": [
+      {
+        "from": null,
+        "kept": "bun-MIT.txt"
+      }
+    ]
+  },
+  "webkit": {
+    "says": "## JavaScriptCore",
+    "repository": "https://github.com/oven-sh/WebKit",
+    "commit": "d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+    "pinned": "scripts/build/deps/webkit.ts",
+    "note": "The folders of it that Bun's statement names, `Source/JavaScriptCore` and `Source/WebCore`, hold these license files.",
+    "texts": [
+      {
+        "from": "Source/JavaScriptCore/COPYING.LIB",
+        "kept": "webkit-COPYING.LIB.txt"
+      },
+      {
+        "from": "Source/WebCore/LICENSE-LGPL-2",
+        "kept": "webkit-LICENSE-LGPL-2.txt"
+      },
+      {
+        "from": "Source/WebCore/LICENSE-LGPL-2.1",
+        "kept": "webkit-LICENSE-LGPL-2.1.txt"
+      },
+      {
+        "from": "Source/WebCore/LICENSE-APPLE",
+        "kept": "webkit-LICENSE-APPLE.txt"
+      }
+    ]
+  },
+  "links": {
+    "https://boringssl.googlesource.com/boringssl/+/refs/heads/master/LICENSE": "https://github.com/oven-sh/boringssl/blob/fe703e9faa3bfd22b04eb192066856557b7e015c/LICENSE",
+    "https://github.com/libarchive/libarchive/blob/master/COPYING": "https://github.com/libarchive/libarchive/blob/27cbc7827172698143e440801fc0ba39ccb4f1f5/COPYING",
+    "https://github.com/cloudflare/lol-html/tree/master/c-api": "https://github.com/oven-sh/lol-html/tree/725ce499aa9b71e38b7a2d0a9fbb6d7294a4079e/c-api",
+    "https://github.com/litespeedtech/lsquic/blob/master/LICENSE.chrome": "https://github.com/litespeedtech/lsquic/blob/f52c00172e04f9b889ab9e28d21e5d1805133cfb/LICENSE.chrome",
+    "https://github.com/unicode-org/icu/blob/main/icu4c/LICENSE": "https://github.com/unicode-org/icu/blob/21d1eb0f306e1141c10931e914dfc038c06121da/icu4c/LICENSE",
+    "https://github.com/aklomp/base64/blob/master/LICENSE": "https://github.com/aklomp/base64/blob/bf058e571ac5002b75b03fed38e33ed4e8d45eff/LICENSE",
+    "https://github.com/libjpeg-turbo/libjpeg-turbo/blob/main/LICENSE.md": "https://github.com/libjpeg-turbo/libjpeg-turbo/blob/c85e6b905bf237038faa936dab160ebfc5da0344/LICENSE.md",
+    "https://github.com/llvm/llvm-project/blob/llvmorg-19.1.0/libcxxabi/src/cxa_thread_atexit.cpp": "https://github.com/llvm/llvm-project/blob/a4bf6cd7cfb1a1421ba92bca9d017b49936c55e4/libcxxabi/src/cxa_thread_atexit.cpp",
+    "https://github.com/eslint/js/tree/main/packages/espree": "https://github.com/eslint/js/tree/bd207086730b249a466c718aa20e201c7c3c11d4/packages/espree",
+    "https://github.com/facebook/react/tree/main/packages/eslint-plugin-react-hooks": "https://github.com/facebook/react/tree/599f5cd016e136d27f191af4312be13d20284397/packages/eslint-plugin-react-hooks",
+    "https://github.com/vercel/next.js/tree/canary/packages/eslint-plugin-next": "https://github.com/vercel/next.js/tree/7ee36b41619f4b6d094307a9421046b3fe4ab30c/packages/eslint-plugin-next",
+    "https://github.com/oxc-project/oxc/tree/main/crates/oxc_formatter": "https://github.com/oxc-project/oxc/tree/2e7880c4d95c70812fba344fb15fb976f5d0b638/crates/oxc_formatter",
+    "https://github.com/jestjs/jest/tree/main/packages/jest-docblock": "https://github.com/jestjs/jest/tree/53902826d3c89a5921e21360499de4f6d3510416/packages/jest-docblock"
+  },
+  "libraries": [
+    {
+      "named": "boringssl",
+      "repository": "https://github.com/oven-sh/boringssl",
+      "commit": "fe703e9faa3bfd22b04eb192066856557b7e015c",
+      "pinned": "scripts/build/deps/boringssl.ts",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "boringssl-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "brotli",
+      "repository": "https://github.com/google/brotli",
+      "commit": "db24a98aed38a16de78cc05ca15cdd8dc2a0d92d",
+      "pinned": "scripts/build/deps/brotli.ts",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "brotli-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "libarchive",
+      "repository": "https://github.com/libarchive/libarchive",
+      "commit": "27cbc7827172698143e440801fc0ba39ccb4f1f5",
+      "pinned": "scripts/build/deps/libarchive.ts",
+      "texts": [
+        {
+          "from": "COPYING",
+          "kept": "libarchive-COPYING.txt"
+        }
+      ]
+    },
+    {
+      "named": "lol-html",
+      "repository": "https://github.com/oven-sh/lol-html",
+      "commit": "725ce499aa9b71e38b7a2d0a9fbb6d7294a4079e",
+      "pinned": "scripts/build/deps/lolhtml.ts",
+      "note": "Bun builds it from a fork of its own.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "lol-html-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "ls-hpack",
+      "repository": "https://github.com/litespeedtech/ls-hpack",
+      "commit": "cf0f70dd10b352194c97448eb5d00b4aa484f531",
+      "pinned": "scripts/build/deps/lshpack.ts",
+      "note": "Bun's build file has it built with the xxHash it keeps under `deps/xxhash`, and on Windows with the `queue.h` it keeps under `compat/queue`. Neither has a license file of its own, and what is given for each is the comment its source file opens with.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "ls-hpack-LICENSE.txt"
+        },
+        {
+          "from": "deps/xxhash/xxhash.c",
+          "kept": "ls-hpack-xxhash.c.txt"
+        },
+        {
+          "from": "compat/queue/sys/queue.h",
+          "kept": "ls-hpack-queue.h.txt"
+        }
+      ]
+    },
+    {
+      "named": "ls-qpack",
+      "repository": "https://github.com/litespeedtech/ls-qpack",
+      "commit": "91567706c41c0d97ab8dc576873ecd472d7869fa",
+      "pinned": "scripts/build/deps/lsqpack.ts",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "ls-qpack-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "lsquic",
+      "repository": "https://github.com/litespeedtech/lsquic",
+      "commit": "f52c00172e04f9b889ab9e28d21e5d1805133cfb",
+      "pinned": "scripts/build/deps/lsquic.ts",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "lsquic-LICENSE.txt"
+        },
+        {
+          "from": "LICENSE.chrome",
+          "kept": "lsquic-LICENSE.chrome.txt"
+        }
+      ]
+    },
+    {
+      "named": "mimalloc",
+      "repository": "https://github.com/oven-sh/mimalloc",
+      "commit": "92ef6587c57b262f6e6abf513f7776a2f8d12aeb",
+      "pinned": "scripts/build/deps/mimalloc.ts",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "mimalloc-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "picohttp",
+      "repository": "https://github.com/h2o/picohttpparser",
+      "commit": "f4d94b48b31e0abae029ebeafcfd9ca0680ede58",
+      "pinned": "scripts/build/deps/picohttpparser.ts",
+      "note": "The library has no license file. This is the comment that its source file opens with.",
+      "texts": [
+        {
+          "from": "picohttpparser.c",
+          "kept": "picohttp-picohttpparser.c.txt"
+        }
+      ]
+    },
+    {
+      "named": "zstd",
+      "repository": "https://github.com/facebook/zstd",
+      "commit": "f8745da6ff1ad1e7bab384bd1f9d742439278e99",
+      "pinned": "scripts/build/deps/zstd.ts",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "zstd-LICENSE.txt"
+        },
+        {
+          "from": "COPYING",
+          "kept": "zstd-COPYING.txt"
+        }
+      ]
+    },
+    {
+      "named": "simdutf",
+      "repository": "https://github.com/oven-sh/WebKit",
+      "commit": "d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+      "pinned": "scripts/build/deps/webkit.ts",
+      "note": "Bun uses the simdutf that WebKit carries, and this is the license file WebKit keeps beside it.",
+      "texts": [
+        {
+          "from": "Source/WTF/wtf/simdutf/LICENSE-simdutf.txt",
+          "kept": "simdutf-LICENSE-simdutf.txt"
+        }
+      ]
+    },
+    {
+      "named": "tinycc",
+      "repository": "https://github.com/oven-sh/tinycc",
+      "commit": "05f0fafaa3be31e31d7b4b5c17dc60f62c991171",
+      "pinned": "scripts/build/deps/tinycc.ts",
+      "texts": [
+        {
+          "from": "COPYING",
+          "kept": "tinycc-COPYING.txt"
+        },
+        {
+          "from": "RELICENSING",
+          "kept": "tinycc-RELICENSING.txt"
+        }
+      ]
+    },
+    {
+      "named": "uSockets",
+      "repository": "https://github.com/oven-sh/bun",
+      "commit": "a7733435cf40429e3b35c36072769df2052b80f1",
+      "pinned": null,
+      "note": "Bun keeps this library in its own repository, and the text is from there.",
+      "texts": [
+        {
+          "from": "packages/bun-usockets/LICENSE",
+          "kept": "uSockets-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "zlib-ng",
+      "repository": "https://github.com/zlib-ng/zlib-ng",
+      "commit": "12731092979c6d07f42da27da673a9f6c7b13586",
+      "pinned": "scripts/build/deps/zlib.ts",
+      "texts": [
+        {
+          "from": "LICENSE.md",
+          "kept": "zlib-ng-LICENSE.md.txt"
+        }
+      ]
+    },
+    {
+      "named": "c-ares",
+      "repository": "https://github.com/c-ares/c-ares",
+      "commit": "0b88066f79ac9745d6819899f1794df91b73c873",
+      "pinned": "scripts/build/deps/cares.ts",
+      "texts": [
+        {
+          "from": "LICENSE.md",
+          "kept": "c-ares-LICENSE.md.txt"
+        }
+      ]
+    },
+    {
+      "named": "libicu",
+      "repository": "https://github.com/unicode-org/icu",
+      "commit": "21d1eb0f306e1141c10931e914dfc038c06121da",
+      "pinned": null,
+      "note": "The WebKit that Bun is built with names ICU 78.3 in its `icu/source.json`, and the text is from the tag `release-78.3` of ICU's repository, which is this commit. On macOS Bun links the system's own ICU.",
+      "texts": [
+        {
+          "from": "icu4c/LICENSE",
+          "kept": "libicu-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "libbase64",
+      "repository": "https://github.com/aklomp/base64",
+      "commit": "bf058e571ac5002b75b03fed38e33ed4e8d45eff",
+      "pinned": null,
+      "note": "Bun's build files name no commit of this library, and Bun's repository keeps no source of it. So which commit of the library is meant is not established. The text is from the commit that the library's `master` branch stood at on 2026-10-04.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "libbase64-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "libuv",
+      "repository": "https://github.com/oven-sh/libuv",
+      "commit": "8023581113b276e7c1aee3f82da57ca0893faab1",
+      "pinned": "scripts/build/deps/libuv.ts",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "libuv-LICENSE.txt"
+        },
+        {
+          "from": "LICENSE-extra",
+          "kept": "libuv-LICENSE-extra.txt"
+        }
+      ]
+    },
+    {
+      "named": "libdeflate",
+      "repository": "https://github.com/ebiggers/libdeflate",
+      "commit": "92e6a0db9fa848d742f9eb286c92afc60f2c3dda",
+      "pinned": "scripts/build/deps/libdeflate.ts",
+      "texts": [
+        {
+          "from": "COPYING",
+          "kept": "libdeflate-COPYING.txt"
+        }
+      ]
+    },
+    {
+      "named": "libjpeg-turbo",
+      "repository": "https://github.com/libjpeg-turbo/libjpeg-turbo",
+      "commit": "c85e6b905bf237038faa936dab160ebfc5da0344",
+      "pinned": "scripts/build/deps/libjpeg-turbo.ts",
+      "texts": [
+        {
+          "from": "LICENSE.md",
+          "kept": "libjpeg-turbo-LICENSE.md.txt"
+        },
+        {
+          "from": "README.ijg",
+          "kept": "libjpeg-turbo-README.ijg.txt"
+        }
+      ]
+    },
+    {
+      "named": "libspng",
+      "repository": "https://github.com/randy408/libspng",
+      "commit": "fb768002d4288590083a476af628e51c3f1d47cd",
+      "pinned": "scripts/build/deps/libspng.ts",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "libspng-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "libwebp",
+      "repository": "https://github.com/webmproject/libwebp",
+      "commit": "b7e29b9d75bd31422b00c2a446d49d7af06c328d",
+      "pinned": "scripts/build/deps/libwebp.ts",
+      "texts": [
+        {
+          "from": "COPYING",
+          "kept": "libwebp-COPYING.txt"
+        },
+        {
+          "from": "PATENTS",
+          "kept": "libwebp-PATENTS.txt"
+        }
+      ]
+    },
+    {
+      "named": "highway",
+      "repository": "https://github.com/google/highway",
+      "commit": "2607d3b5b0113992fe84d3848859eae13b3b52c1",
+      "pinned": "scripts/build/deps/highway.ts",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "highway-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "uucode",
+      "repository": "https://github.com/jacobsandlund/uucode",
+      "commit": "d35f9d03a37a6f8085bd70c2b1e714aa00322aee",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its own code is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE.md",
+          "kept": "uucode-LICENSE.md.txt"
+        }
+      ]
+    },
+    {
+      "named": "uWebsockets",
+      "repository": "https://github.com/oven-sh/bun",
+      "commit": "a7733435cf40429e3b35c36072769df2052b80f1",
+      "pinned": null,
+      "note": "Bun keeps its fork of this library in its own repository, and the text is from there.",
+      "texts": [
+        {
+          "from": "packages/bun-uws/LICENSE",
+          "kept": "uWebsockets-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "Tigerbeetle's IO code",
+      "repository": "https://github.com/tigerbeetle/tigerbeetle",
+      "commit": "532c8b70b9142c17e07737ab6d3da68d7500cbca",
+      "pinned": null,
+      "note": "Bun's statement names this commit itself.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "tigerbeetle-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "LLVM libc++abi",
+      "repository": "https://github.com/llvm/llvm-project",
+      "commit": "a4bf6cd7cfb1a1421ba92bca9d017b49936c55e4",
+      "pinned": null,
+      "note": "Bun's statement names the tag `llvmorg-19.1.0`, which is this commit.",
+      "texts": [
+        {
+          "from": "libcxxabi/LICENSE.TXT",
+          "kept": "LLVM-libc++abi-LICENSE.TXT.txt"
+        }
+      ]
+    },
+    {
+      "named": "typescript-go",
+      "repository": "https://github.com/microsoft/typescript-go",
+      "commit": "89d5d5b2849a0db0957065889ca58536fa6d2e4a",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "typescript-go-LICENSE.txt"
+        },
+        {
+          "from": "NOTICE.txt",
+          "kept": "typescript-go-NOTICE.txt"
+        }
+      ]
+    },
+    {
+      "named": "ESLint",
+      "repository": "https://github.com/eslint/eslint",
+      "commit": "a317552d1ecd184c5ec85c3feccf66235ac58cc9",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "ESLint-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "typescript-eslint",
+      "repository": "https://github.com/typescript-eslint/typescript-eslint",
+      "commit": "5b4f20efc7cfcfe421b6468d5a81723f81464652",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "typescript-eslint-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "esquery",
+      "repository": "https://github.com/estools/esquery",
+      "commit": "444da2c9b1f973555102b0e3a2c62f5d607dc6fe",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "license.txt",
+          "kept": "esquery-license.txt"
+        }
+      ]
+    },
+    {
+      "named": "@eslint-community/regexpp",
+      "repository": "https://github.com/eslint-community/regexpp",
+      "commit": "85e5eb27ed8bc11440a8553a4f51728fd191728f",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "eslint-community-regexpp-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "@eslint-community/eslint-utils",
+      "repository": "https://github.com/eslint-community/eslint-utils",
+      "commit": "3d8d9476c382318bf1a620fc1f6a1ac14dabaaf4",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "eslint-community-eslint-utils-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "levn",
+      "repository": "https://github.com/gkz/levn",
+      "commit": "bfe5bbd351804304d12adc0de70e512b5f7709f3",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "levn-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "natural-compare",
+      "repository": "https://github.com/litejs/natural-compare-lite",
+      "commit": "a8e1e32c85713ba7d079445207a808ce6f4852f9",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "natural-compare-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "ts-api-utils",
+      "repository": "https://github.com/JoshuaKGoldberg/ts-api-utils",
+      "commit": "0bf77242f323a9f42cd17beac98da63ccdb4d1a7",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE.md",
+          "kept": "ts-api-utils-LICENSE.md.txt"
+        }
+      ]
+    },
+    {
+      "named": "@eslint/eslintrc",
+      "repository": "https://github.com/eslint/eslintrc",
+      "commit": "a0910cd240666696013c27a5c81a27fec9395a35",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "eslint-eslintrc-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "ajv",
+      "repository": "https://github.com/ajv-validator/ajv",
+      "commit": "7631d52e32ab0819186e2423c1acd4fd48cc84c0",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "ajv-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "acorn",
+      "repository": "https://github.com/acornjs/acorn",
+      "commit": "9e3a9ebf2e4d94bb74dc8fcbd3804654c59c85a8",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "acorn/LICENSE",
+          "kept": "acorn-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "optionator",
+      "repository": "https://github.com/gkz/optionator",
+      "commit": "4babe25432de186943d78f8f69875d1255802f72",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "optionator-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "globals",
+      "repository": "https://github.com/sindresorhus/globals",
+      "commit": "b681e5e254b844b5080aed30e74a7d2c57be03bc",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "license",
+          "kept": "globals-license.txt"
+        }
+      ]
+    },
+    {
+      "named": "is-core-module",
+      "repository": "https://github.com/inspect-js/is-core-module",
+      "commit": "908028364f13696feca11192eddd16c8cec9f31b",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "is-core-module-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "espree",
+      "repository": "https://github.com/eslint/js",
+      "commit": "bd207086730b249a466c718aa20e201c7c3c11d4",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "packages/espree/LICENSE",
+          "kept": "espree-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "V8",
+      "repository": "https://github.com/v8/v8",
+      "commit": "0f0108ea77601fb52846c052e7fc7703cf059a02",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "V8-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "@eslint/plugin-kit, @eslint/config-array, @eslint/config-helpers and @eslint/compat",
+      "repository": "https://github.com/eslint/rewrite",
+      "commit": "b88f57245738e18bedb25ed2063d0c6630ef2b0e",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "eslint-plugin-kit-eslint-config-array-es-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "ignore",
+      "repository": "https://github.com/kaelzhang/node-ignore",
+      "commit": "8ca91bafa68566ed7d3fc89f0004297d28a2f8e6",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "ignore-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "is-glob",
+      "repository": "https://github.com/micromatch/is-glob",
+      "commit": "789e8bbc62e1fff7a2762449b3a7bac75c08916d",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "is-glob-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "is-extglob",
+      "repository": "https://github.com/jonschlinkert/is-extglob",
+      "commit": "d508f2ed92ddaf8deef6d64d2f749ca1322f883e",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "is-extglob-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "glob-parent",
+      "repository": "https://github.com/gulpjs/glob-parent",
+      "commit": "996393951cde2efb1c564c53ac2450fff4920a24",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "glob-parent-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "eslint-plugin-react-hooks",
+      "repository": "https://github.com/facebook/react",
+      "commit": "599f5cd016e136d27f191af4312be13d20284397",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "eslint-plugin-react-hooks-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "eslint-plugin-import",
+      "repository": "https://github.com/import-js/eslint-plugin-import",
+      "commit": "a60d71548b0d12b750f7a7040285774fed25975a",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "eslint-plugin-import-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "eslint-plugin-n",
+      "repository": "https://github.com/eslint-community/eslint-plugin-n",
+      "commit": "72d198cb504a38c6fe9c48b20e31c923b1aff807",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "eslint-plugin-n-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "eslint-plugin-es-x",
+      "repository": "https://github.com/eslint-community/eslint-plugin-es-x",
+      "commit": "efd7f705d418cf7e18897045a723c6f8fbba1375",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "eslint-plugin-es-x-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "eslint-plugin-react",
+      "repository": "https://github.com/jsx-eslint/eslint-plugin-react",
+      "commit": "61b91b612eed65386e1d2bda39b9afeb7c92c708",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "eslint-plugin-react-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "eslint-plugin-prettier",
+      "repository": "https://github.com/prettier/eslint-plugin-prettier",
+      "commit": "e6dd27a4e4015748b2e87c646be2c1a530789343",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE.md",
+          "kept": "eslint-plugin-prettier-LICENSE.md.txt"
+        }
+      ]
+    },
+    {
+      "named": "jsx-ast-utils",
+      "repository": "https://github.com/jsx-eslint/jsx-ast-utils",
+      "commit": "7cc40c4d2b88f221eae5ec2868754d31a85d8d71",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE.md",
+          "kept": "jsx-ast-utils-LICENSE.md.txt"
+        }
+      ]
+    },
+    {
+      "named": "prettier-linter-helpers",
+      "repository": "https://github.com/prettier/prettier-linter-helpers",
+      "commit": "f29e489a48ad57b8efd518673d1796bbf282ac03",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE.md",
+          "kept": "prettier-linter-helpers-LICENSE.md.txt"
+        }
+      ]
+    },
+    {
+      "named": "diff-match-patch",
+      "repository": "https://github.com/google/diff-match-patch",
+      "commit": "62f2e689f498f9c92dbc588c58750addec9b1654",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "diff-match-patch-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "fast-diff",
+      "repository": "https://github.com/jhchen/fast-diff",
+      "commit": "0e27223f8792083f5a49a193eb1ddbf26125fdb2",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "fast-diff-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "oxlint",
+      "repository": "https://github.com/oxc-project/oxc",
+      "commit": "2e7880c4d95c70812fba344fb15fb976f5d0b638",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "oxlint-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "tsgolint",
+      "repository": "https://github.com/oxc-project/tsgolint",
+      "commit": "c23e8a47cdec0c7b22e8d78019f923c2eb9f9ed8",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "tsgolint-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "eslint-plugin-unicorn",
+      "repository": "https://github.com/sindresorhus/eslint-plugin-unicorn",
+      "commit": "7757e30b03691a48562f3612ca111c1ad44a54d8",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "license",
+          "kept": "eslint-plugin-unicorn-license.txt"
+        }
+      ]
+    },
+    {
+      "named": "eslint-plugin-react-perf",
+      "repository": "https://github.com/cvazac/eslint-plugin-react-perf",
+      "commit": "245ba8a91d221c8312f5b2f6dc58428d8298cbd2",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "eslint-plugin-react-perf-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "eslint-plugin-jsx-a11y",
+      "repository": "https://github.com/jsx-eslint/eslint-plugin-jsx-a11y",
+      "commit": "8f75961d965e47afb88854d324bd32fafde7acfe",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE.md",
+          "kept": "eslint-plugin-jsx-a11y-LICENSE.md.txt"
+        }
+      ]
+    },
+    {
+      "named": "@next/eslint-plugin-next",
+      "repository": "https://github.com/vercel/next.js",
+      "commit": "7ee36b41619f4b6d094307a9421046b3fe4ab30c",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "license.md",
+          "kept": "next-eslint-plugin-next-license.md.txt"
+        }
+      ]
+    },
+    {
+      "named": "eslint-plugin-jest",
+      "repository": "https://github.com/jest-community/eslint-plugin-jest",
+      "commit": "4ea5b08518f878a05f2d4bb4386e2e8cf5c365d8",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "eslint-plugin-jest-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "@vitest/eslint-plugin",
+      "repository": "https://github.com/vitest-dev/eslint-plugin-vitest",
+      "commit": "0503ba2b7b7022055e1fbe952b26af0576a8d66f",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "vitest-eslint-plugin-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "eslint-plugin-promise",
+      "repository": "https://github.com/eslint-community/eslint-plugin-promise",
+      "commit": "51c6308694dacaf338c42c4a3e5031583416b877",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE.md",
+          "kept": "eslint-plugin-promise-LICENSE.md.txt"
+        }
+      ]
+    },
+    {
+      "named": "aria-query",
+      "repository": "https://github.com/A11yance/aria-query",
+      "commit": "c151dafa6ab17143479e5aeaa0826a3d657cc5be",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "aria-query-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "Prettier",
+      "repository": "https://github.com/prettier/prettier",
+      "commit": "7daf52eaa21350924c6ad5a72c614cc887edd34e",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "Prettier-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "oxc_formatter",
+      "repository": "https://github.com/oxc-project/oxc",
+      "commit": "2e7880c4d95c70812fba344fb15fb976f5d0b638",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "oxc-formatter-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "Biome",
+      "repository": "https://github.com/biomejs/biome",
+      "commit": "1d7f6a4f8d978fd8961b4d864591e61181a985e4",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "Biome-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "postcss",
+      "repository": "https://github.com/postcss/postcss",
+      "commit": "2c8e194db9fd429053ea3951e72c00eaba74df0b",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "postcss-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "postcss-scss",
+      "repository": "https://github.com/postcss/postcss-scss",
+      "commit": "028380809e01f5f40367464524b64f1101ae270f",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "postcss-scss-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "postcss-less",
+      "repository": "https://github.com/shellscape/postcss-less",
+      "commit": "965ead9dc454f61f1ded9b6f85c57281e47b7f82",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "postcss-less-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "postcss-selector-parser",
+      "repository": "https://github.com/postcss/postcss-selector-parser",
+      "commit": "794c1706f11fb78bdcecb89804c9c72d1efa1716",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "postcss-selector-parser-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "postcss-media-query-parser",
+      "without": "Its repository, <https://github.com/dryoma/postcss-media-query-parser>, has no license file. Its `package.json` names dryoma as the author and MIT as the license."
+    },
+    {
+      "named": "postcss-values-parser",
+      "repository": "https://github.com/shellscape/postcss-values-parser",
+      "commit": "17304bbe9c97e5f9c5b732e7da0646fb68d1089a",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "postcss-values-parser-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "angular-html-parser",
+      "repository": "https://github.com/prettier/angular-html-parser",
+      "commit": "0b9e1364456375554a28547c094e31afbcdf06ce",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "angular-html-parser-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "graphql-js",
+      "repository": "https://github.com/graphql/graphql-js",
+      "commit": "8a3febf159540033a2d68fc5addfd3de20ad998b",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "graphql-js-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "@glimmer/syntax",
+      "repository": "https://github.com/glimmerjs/glimmer-vm",
+      "commit": "3c206686cea0c2dafad98eb4c3a8dc65cc572318",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "glimmer-syntax-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "simple-html-tokenizer",
+      "repository": "https://github.com/tildeio/simple-html-tokenizer",
+      "commit": "bfb010dd5ba07d7bf20d222c2d58df383a14d188",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "simple-html-tokenizer-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "@angular/compiler",
+      "repository": "https://github.com/angular/angular",
+      "commit": "70ea353a47673476d46724308220a7db1747e77d",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "angular-compiler-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "yaml-unist-parser",
+      "repository": "https://github.com/prettier/yaml-unist-parser",
+      "commit": "3f2a25f5b9ced42de9cc7c026e3d555ce7069879",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "license",
+          "kept": "yaml-unist-parser-license.txt"
+        }
+      ]
+    },
+    {
+      "named": "angular-estree-parser",
+      "repository": "https://github.com/prettier/angular-estree-parser",
+      "commit": "b193d6dec8a31d8e822952def59bd076c901201c",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "angular-estree-parser-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "@handlebars/parser",
+      "without": "Its repository, <https://github.com/handlebars-lang/handlebars-parser>, has no license file. Its `package.json` names ISC as the license, and no author."
+    },
+    {
+      "named": "yaml",
+      "repository": "https://github.com/eemeli/yaml",
+      "commit": "528ef30d6ded4bd9f2c3521b670eb2b29d503c5c",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "yaml-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "@trivago/prettier-plugin-sort-imports",
+      "repository": "https://github.com/trivago/prettier-plugin-sort-imports",
+      "commit": "d28fab25027f0ada5783c011ca9a92e0d217b680",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "trivago-prettier-plugin-sort-imports-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "@ianvs/prettier-plugin-sort-imports",
+      "repository": "https://github.com/ianvs/prettier-plugin-sort-imports",
+      "commit": "26bc50bd2f9846898fa3f8f4bac82cc1f55d7480",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "ianvs-prettier-plugin-sort-imports-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "TypeScript",
+      "repository": "https://github.com/microsoft/TypeScript",
+      "commit": "89f33179f4362995cc4a9d523e49493f52127b31",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE.txt",
+          "kept": "TypeScript-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "jest-docblock",
+      "repository": "https://github.com/jestjs/jest",
+      "commit": "53902826d3c89a5921e21360499de4f6d3510416",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "jest-docblock-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "sort-package-json (crates.io)",
+      "repository": "https://github.com/oxc-project/sort-package-json",
+      "commit": "b007a414795528928e831bfd0daac6c5ca8e4eab",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "sort-package-json-crates.io--LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "oxc-toml",
+      "repository": "https://github.com/oxc-project/oxc-toml",
+      "commit": "8e99cb7e2b9241d957164cc1fb1970af0148dca0",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "oxc-toml-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "@babel/generator",
+      "repository": "https://github.com/babel/babel",
+      "commit": "f4fdeb394192d487b1485ff0f06f075b46390f5f",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "babel-generator-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "micromark",
+      "repository": "https://github.com/micromark/micromark",
+      "commit": "84cf0ee41a4ca5763dd0784c209962dbb63b18f7",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "license",
+          "kept": "micromark-license.txt"
+        }
+      ]
+    },
+    {
+      "named": "editorconfig-without-wasm",
+      "repository": "https://github.com/fisker/editorconfig-core-js-without-wasm",
+      "commit": "232403801c8857d4b25156f8b46b835e5351a21a",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "editorconfig-without-wasm-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "emoji-regex",
+      "repository": "https://github.com/mathiasbynens/emoji-regex",
+      "commit": "28a10d9e23663582faed522853d2ddae38868ca9",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE-MIT.txt",
+          "kept": "emoji-regex-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "get-east-asian-width",
+      "repository": "https://github.com/sindresorhus/get-east-asian-width",
+      "commit": "a1b1c31d2347d10667c4bcad34c58bc531db3b41",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "license",
+          "kept": "get-east-asian-width-license.txt"
+        }
+      ]
+    },
+    {
+      "named": "narrow-emojis",
+      "repository": "https://github.com/fisker/narrow-emojis",
+      "commit": "ec5e1a1fd9a6d51f8b5d63fdb5c7fee2b50401f1",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "license",
+          "kept": "narrow-emojis-license.txt"
+        }
+      ]
+    },
+    {
+      "named": "prettier-plugin-tailwindcss",
+      "repository": "https://github.com/tailwindlabs/prettier-plugin-tailwindcss",
+      "commit": "5b27f947f5d3e6de8702dc40d4054e02fbf4cdd8",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "prettier-plugin-tailwindcss-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "prettier-plugin-svelte",
+      "repository": "https://github.com/sveltejs/prettier-plugin-svelte",
+      "commit": "ae7a08a9864378c9acc096f0a0a6be046d794aa9",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "prettier-plugin-svelte-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "Svelte",
+      "repository": "https://github.com/sveltejs/svelte",
+      "commit": "2185d00b751f361ddbd42311bad75888785100e1",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE.md",
+          "kept": "Svelte-LICENSE.md.txt"
+        }
+      ]
+    },
+    {
+      "named": "sort-package-json (github.com)",
+      "repository": "https://github.com/keithamus/sort-package-json",
+      "commit": "e9297d90816905c0421ca540eb42dcce8c2957f4",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "sort-package-json-github.com--LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "git-hooks-list",
+      "repository": "https://github.com/fisker/git-hooks-list",
+      "commit": "d362de1f95a9df4c00cb4f6258b26cb34b483720",
+      "pinned": null,
+      "note": "Bun's repository names no commit of it that its port is from. The text is from the commit that the default branch of its repository stood at on 2026-12-24.",
+      "texts": [
+        {
+          "from": "license",
+          "kept": "git-hooks-list-license.txt"
+        }
+      ]
+    }
+  ],
+  "polyfills": [
+    {
+      "named": "acorn",
+      "package": "acorn",
+      "version": "8.16.0",
+      "note": "Bun keeps this package in its own repository as Node.js 26.3.0 carries it, at this version, which `src/node-fallbacks/bun.lock` does not name.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "npm-acorn-8.16.0-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "acorn-walk",
+      "package": "acorn-walk",
+      "version": "8.3.5",
+      "note": "Bun keeps this package in its own repository as Node.js 26.3.0 carries it, at this version, which `src/node-fallbacks/bun.lock` does not name.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "npm-acorn-walk-8.3.5-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "assert",
+      "package": "assert",
+      "version": "2.1.0",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "npm-assert-2.1.0-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "browserify-zlib",
+      "package": "browserify-zlib",
+      "version": "0.2.0",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "npm-browserify-zlib-0.2.0-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "buffer",
+      "package": "buffer",
+      "version": "6.0.3",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "npm-buffer-6.0.3-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "constants-browserify",
+      "package": "constants-browserify",
+      "version": "1.0.0",
+      "note": "Bun's repository names no version of this package. What it builds from is a file of its own, and the text is from this version. The package has no license file. This is what its `README.md` says under the heading \"License\".",
+      "texts": [
+        {
+          "from": "README.md",
+          "kept": "npm-constants-browserify-1.0.0-README.md.txt"
+        }
+      ]
+    },
+    {
+      "named": "crypto-browserify",
+      "package": "crypto-browserify",
+      "version": "3.12.1",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "npm-crypto-browserify-3.12.1-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "domain-browser",
+      "package": "domain-browser",
+      "version": "4.23.0",
+      "texts": [
+        {
+          "from": "LICENSE.md",
+          "kept": "npm-domain-browser-4.23.0-LICENSE.md.txt"
+        }
+      ]
+    },
+    {
+      "named": "events",
+      "package": "events",
+      "version": "3.3.0",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "npm-events-3.3.0-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "https-browserify",
+      "package": "https-browserify",
+      "version": "1.0.0",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "npm-https-browserify-1.0.0-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "os-browserify",
+      "package": "os-browserify",
+      "version": "0.3.0",
+      "note": "Bun's repository names no version of this package. What it builds from is a file of its own, and the text is from this version.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "npm-os-browserify-0.3.0-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "path-browserify",
+      "package": "path-browserify",
+      "version": "1.0.1",
+      "note": "Bun's repository names no version of this package. What it builds from is a file of its own, and the text is from this version.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "npm-path-browserify-1.0.1-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "process",
+      "package": "process",
+      "version": "0.11.10",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "npm-process-0.11.10-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "punycode",
+      "package": "punycode",
+      "version": "2.3.1",
+      "texts": [
+        {
+          "from": "LICENSE-MIT.txt",
+          "kept": "npm-punycode-2.3.1-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "querystring-es3",
+      "package": "querystring-es3",
+      "version": "1.0.0-0",
+      "texts": [
+        {
+          "from": "License.md",
+          "kept": "npm-querystring-es3-1.0.0-0-License.md.txt"
+        }
+      ]
+    },
+    {
+      "named": "stream-browserify",
+      "without": "`src/node-fallbacks/bun.lock` in Bun's repository names no version of this package at that commit, and `src/node-fallbacks/package.json` there does not ask for it, so no text of it is given. `src/node-fallbacks/stream.js` there takes the package `readable-stream` in its place, which the lock file has at 4.7.0."
+    },
+    {
+      "named": "stream-http",
+      "package": "stream-http",
+      "version": "3.2.0",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "npm-stream-http-3.2.0-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "string_decoder",
+      "package": "string_decoder",
+      "version": "1.3.0",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "npm-string_decoder-1.3.0-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "timers-browserify",
+      "package": "timers-browserify",
+      "version": "2.0.12",
+      "note": "Bun's repository names no version of this package. What it builds from is a file of its own, and the text is from this version.",
+      "texts": [
+        {
+          "from": "LICENSE.md",
+          "kept": "npm-timers-browserify-2.0.12-LICENSE.md.txt"
+        }
+      ]
+    },
+    {
+      "named": "tty-browserify",
+      "package": "tty-browserify",
+      "version": "0.0.1",
+      "note": "Bun's repository names no version of this package. What it builds from is a file of its own, and the text is from this version.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "npm-tty-browserify-0.0.1-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "url",
+      "package": "url",
+      "version": "0.11.4",
+      "note": "Bun's repository names no version of this package. What it builds from is a file of its own, and the text is from this version.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "npm-url-0.11.4-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "util",
+      "package": "util",
+      "version": "0.12.5",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "npm-util-0.12.5-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "vm-browserify",
+      "package": "vm-browserify",
+      "version": "1.1.2",
+      "note": "Bun's repository names no version of this package. What it builds from is a file of its own, and the text is from this version.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "npm-vm-browserify-1.1.2-LICENSE.txt"
+        }
+      ]
+    }
+  ],
+  "crates": [
+    {
+      "named": "allocator-api2",
+      "crate": "allocator-api2",
+      "version": "0.2.21",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-allocator-api2-0.2.21-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "arrayref",
+      "crate": "arrayref",
+      "version": "0.3.9",
+      "license": "BSD-2-Clause",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "crate-arrayref-0.3.9-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "arrayvec",
+      "crate": "arrayvec",
+      "version": "0.7.6",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-arrayvec-0.7.6-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "base64",
+      "crate": "base64",
+      "version": "0.22.1",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-base64-0.22.1-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "bcrypt",
+      "crate": "bcrypt",
+      "version": "0.19.0",
+      "license": "MIT",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "crate-bcrypt-0.19.0-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "bitflags",
+      "crate": "bitflags",
+      "version": "2.11.1",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-bitflags-2.11.1-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "blake2b_simd",
+      "crate": "blake2b_simd",
+      "version": "1.0.4",
+      "license": "MIT",
+      "note": "The crate has no license file. The text is from its repository, <https://github.com/oconnor663/blake2_simd>, at commit `6a94ae2e18985c7c35bada8a4d438bfe9ab0d0c0`, which the crate says it was made from.",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "crate-blake2b_simd-1.0.4-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "blake2",
+      "crate": "blake2",
+      "version": "0.10.6",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-blake2-0.10.6-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "block-buffer",
+      "crate": "block-buffer",
+      "version": "0.10.4",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-block-buffer-0.10.4-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "blowfish",
+      "crate": "blowfish",
+      "version": "0.9.1",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-blowfish-0.9.1-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "bstr",
+      "crate": "bstr",
+      "version": "1.12.1",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-bstr-1.12.1-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "bytemuck",
+      "crate": "bytemuck",
+      "version": "1.25.0",
+      "license": "Zlib OR Apache-2.0 OR MIT",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-bytemuck-1.25.0-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "byteorder",
+      "crate": "byteorder",
+      "version": "1.5.0",
+      "license": "Unlicense OR MIT",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-byteorder-1.5.0-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "cfg-if",
+      "crate": "cfg-if",
+      "version": "1.0.4",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-cfg-if-1.0.4-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "cipher",
+      "crate": "cipher",
+      "version": "0.4.4",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-cipher-0.4.4-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "constant_time_eq",
+      "crate": "constant_time_eq",
+      "version": "0.4.2",
+      "license": "CC0-1.0 OR MIT-0 OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT0",
+          "kept": "crate-constant_time_eq-0.4.2-LICENSE-MIT0.txt"
+        }
+      ]
+    },
+    {
+      "named": "const_format",
+      "crate": "const_format",
+      "version": "0.2.36",
+      "license": "Zlib",
+      "texts": [
+        {
+          "from": "LICENSE-ZLIB.md",
+          "kept": "crate-const_format-0.2.36-LICENSE-ZLIB.md.txt"
+        }
+      ]
+    },
+    {
+      "named": "cpufeatures",
+      "crate": "cpufeatures",
+      "version": "0.2.17",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-cpufeatures-0.2.17-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "crossbeam-utils",
+      "crate": "crossbeam-utils",
+      "version": "0.8.21",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-crossbeam-utils-0.8.21-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "crypto-common",
+      "crate": "crypto-common",
+      "version": "0.1.7",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-crypto-common-0.1.7-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "cssparser",
+      "crate": "cssparser",
+      "version": "0.36.0",
+      "license": "MPL-2.0",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "crate-cssparser-0.36.0-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "derive_more",
+      "crate": "derive_more",
+      "version": "2.1.1",
+      "license": "MIT",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "crate-derive_more-2.1.1-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "digest",
+      "crate": "digest",
+      "version": "0.10.7",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-digest-0.10.7-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "dtoa-short",
+      "crate": "dtoa-short",
+      "version": "0.3.5",
+      "license": "MPL-2.0",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "crate-dtoa-short-0.3.5-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "dtoa",
+      "crate": "dtoa",
+      "version": "1.0.11",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-dtoa-1.0.11-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "encoding_rs",
+      "crate": "encoding_rs",
+      "version": "0.8.35",
+      "license": "(Apache-2.0 OR MIT) AND BSD-3-Clause",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-encoding_rs-0.8.35-LICENSE-MIT.txt"
+        },
+        {
+          "from": "LICENSE-WHATWG",
+          "kept": "crate-encoding_rs-0.8.35-LICENSE-WHATWG.txt"
+        }
+      ]
+    },
+    {
+      "named": "enum-map",
+      "crate": "enum-map",
+      "version": "2.7.3",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSES/MIT.txt",
+          "kept": "crate-enum-map-2.7.3-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "enumset",
+      "crate": "enumset",
+      "version": "1.1.10",
+      "license": "MIT/Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-enumset-1.1.10-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "equivalent",
+      "crate": "equivalent",
+      "version": "1.0.2",
+      "license": "Apache-2.0 OR MIT",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-equivalent-1.0.2-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "foldhash",
+      "crate": "foldhash",
+      "version": "0.2.0",
+      "license": "Zlib",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "crate-foldhash-0.2.0-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "generic-array",
+      "crate": "generic-array",
+      "version": "0.14.7",
+      "license": "MIT",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "crate-generic-array-0.14.7-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "getrandom",
+      "crate": "getrandom",
+      "version": "0.4.2",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-getrandom-0.4.2-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "hashbrown",
+      "crate": "hashbrown",
+      "version": "0.15.5",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-hashbrown-0.15.5-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "hashbrown",
+      "crate": "hashbrown",
+      "version": "0.16.1",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-hashbrown-0.16.1-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "inout",
+      "crate": "inout",
+      "version": "0.1.4",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-inout-0.1.4-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "itoa",
+      "crate": "itoa",
+      "version": "1.0.18",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-itoa-1.0.18-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "keccak",
+      "crate": "keccak",
+      "version": "0.1.6",
+      "license": "Apache-2.0 OR MIT",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-keccak-0.1.6-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "konst_macro_rules",
+      "crate": "konst_macro_rules",
+      "version": "0.2.19",
+      "license": "Zlib",
+      "texts": [
+        {
+          "from": "LICENSE-ZLIB.md",
+          "kept": "crate-konst_macro_rules-0.2.19-LICENSE-ZLIB.md.txt"
+        }
+      ]
+    },
+    {
+      "named": "konst",
+      "crate": "konst",
+      "version": "0.2.20",
+      "license": "Zlib",
+      "texts": [
+        {
+          "from": "LICENSE-ZLIB.md",
+          "kept": "crate-konst-0.2.20-LICENSE-ZLIB.md.txt"
+        }
+      ]
+    },
+    {
+      "named": "libc",
+      "crate": "libc",
+      "version": "0.2.186",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-libc-0.2.186-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "linux-raw-sys",
+      "crate": "linux-raw-sys",
+      "version": "0.4.15",
+      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-linux-raw-sys-0.4.15-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "log",
+      "crate": "log",
+      "version": "0.4.29",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-log-0.4.29-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "memchr",
+      "crate": "memchr",
+      "version": "2.8.0",
+      "license": "Unlicense OR MIT",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-memchr-2.8.0-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "mime",
+      "crate": "mime",
+      "version": "0.3.17",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-mime-0.3.17-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "new_debug_unreachable",
+      "crate": "new_debug_unreachable",
+      "version": "1.0.6",
+      "license": "MIT",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-new_debug_unreachable-1.0.6-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "phf_shared",
+      "crate": "phf_shared",
+      "version": "0.13.1",
+      "license": "MIT",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "crate-phf_shared-0.13.1-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "phf",
+      "crate": "phf",
+      "version": "0.13.1",
+      "license": "MIT",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "crate-phf-0.13.1-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "precomputed-hash",
+      "crate": "precomputed-hash",
+      "version": "0.1.1",
+      "license": "MIT",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "crate-precomputed-hash-0.1.1-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "rustc-hash",
+      "crate": "rustc-hash",
+      "version": "2.1.2",
+      "license": "Apache-2.0 OR MIT",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-rustc-hash-2.1.2-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "rustix",
+      "crate": "rustix",
+      "version": "0.38.44",
+      "license": "Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-rustix-0.38.44-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "scopeguard",
+      "crate": "scopeguard",
+      "version": "1.2.0",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-scopeguard-1.2.0-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "selectors",
+      "crate": "selectors",
+      "version": "0.33.0",
+      "license": "MPL-2.0",
+      "note": "Neither the crate nor its repository has a license file, and its source files say that they are under the Mozilla Public License 2.0. These are the words of that license as the crate `cssparser` gives them.",
+      "texts": [
+        {
+          "from": null,
+          "kept": "crate-selectors-0.33.0-MPL-2.0.txt"
+        }
+      ]
+    },
+    {
+      "named": "servo_arc",
+      "crate": "servo_arc",
+      "version": "0.4.3",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-servo_arc-0.4.3-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "sha3",
+      "crate": "sha3",
+      "version": "0.10.9",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-sha3-0.10.9-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "siphasher",
+      "crate": "siphasher",
+      "version": "1.0.3",
+      "license": "MIT/Apache-2.0",
+      "note": "The crate has a notice and not the words of either license. The words of the MIT license follow the notice, as they are given for Bun above.",
+      "texts": [
+        {
+          "from": "COPYING",
+          "kept": "crate-siphasher-1.0.3-COPYING.txt"
+        },
+        {
+          "from": null,
+          "kept": "crate-siphasher-1.0.3-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "smallvec",
+      "crate": "smallvec",
+      "version": "1.15.1",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-smallvec-1.15.1-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "stable_deref_trait",
+      "crate": "stable_deref_trait",
+      "version": "1.2.1",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-stable_deref_trait-1.2.1-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "strum",
+      "crate": "strum",
+      "version": "0.26.3",
+      "license": "MIT",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "crate-strum-0.26.3-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "subtle",
+      "crate": "subtle",
+      "version": "2.6.1",
+      "license": "BSD-3-Clause",
+      "texts": [
+        {
+          "from": "LICENSE",
+          "kept": "crate-subtle-2.6.1-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "thiserror",
+      "crate": "thiserror",
+      "version": "2.0.18",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-thiserror-2.0.18-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "typenum",
+      "crate": "typenum",
+      "version": "1.20.0",
+      "license": "MIT OR Apache-2.0",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-typenum-1.20.0-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "zeroize",
+      "crate": "zeroize",
+      "version": "1.8.2",
+      "license": "Apache-2.0 OR MIT",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "crate-zeroize-1.8.2-LICENSE-MIT.txt"
+        }
+      ]
+    }
+  ],
+  "unnamed": [
+    {
+      "named": "HdrHistogram_c",
+      "repository": "https://github.com/HdrHistogram/HdrHistogram_c",
+      "commit": "18c7a324383dded1451d15621cd018b0048057d0",
+      "pinned": "scripts/build/deps/hdrhistogram.ts",
+      "texts": [
+        {
+          "from": "LICENSE.txt",
+          "kept": "HdrHistogram-c-LICENSE.txt"
+        },
+        {
+          "from": "COPYING.txt",
+          "kept": "HdrHistogram-c-COPYING.txt"
+        }
+      ]
+    },
+    {
+      "named": "SQLite",
+      "repository": "https://github.com/oven-sh/bun",
+      "commit": "a7733435cf40429e3b35c36072769df2052b80f1",
+      "pinned": null,
+      "note": "Bun keeps SQLite in its own repository as one file. Its build files build that file in on every system but macOS, where the system's own SQLite is used. The file says that it is made of the source files of SQLite version 3.54.1. SQLite has no license file there, and this is the comment that the first of those source files opens with.",
+      "texts": [
+        {
+          "from": "src/jsc/bindings/sqlite/sqlite3.c",
+          "kept": "SQLite-sqlite3.c.txt"
+        }
+      ]
+    },
+    {
+      "named": "rust-argon2",
+      "repository": "https://github.com/sru-systems/rust-argon2",
+      "commit": "ed81866f163f0c7026aa6fd8388adf37242eb32a",
+      "pinned": "scripts/build/deps/rust-argon2.ts",
+      "note": "It is offered under the MIT license or the Apache License 2.0, and is taken here under the first.",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "rust-argon2-LICENSE-MIT.txt"
+        }
+      ]
+    },
+    {
+      "named": "zig-clap",
+      "repository": "https://github.com/oven-sh/bun",
+      "commit": "a7733435cf40429e3b35c36072769df2052b80f1",
+      "pinned": null,
+      "note": "Bun's own `src/clap` is a port of this library, and Bun keeps the library's license beside it.",
+      "texts": [
+        {
+          "from": "src/clap/LICENSE",
+          "kept": "zig-clap-LICENSE.txt"
+        }
+      ]
+    },
+    {
+      "named": "What WebKit's WTF carries",
+      "repository": "https://github.com/oven-sh/WebKit",
+      "commit": "d6375c72affe0f70222cdcb45012b10f0bf3a9d5",
+      "pinned": "scripts/build/deps/webkit.ts",
+      "note": "These are the license files that WebKit keeps in `Source/WTF`, beside the code of others that it carries there.",
+      "texts": [
+        {
+          "from": "Source/WTF/LICENSE-dragonbox.txt",
+          "kept": "What-WebKit-s-WTF-carries-LICENSE-dragonbox.txt"
+        },
+        {
+          "from": "Source/WTF/LICENSE-libc++.txt",
+          "kept": "What-WebKit-s-WTF-carries-LICENSE-libc++.txt"
+        },
+        {
+          "from": "Source/WTF/LICENSE-LLVM.txt",
+          "kept": "What-WebKit-s-WTF-carries-LICENSE-LLVM.txt"
+        },
+        {
+          "from": "Source/WTF/LICENSE-simde.txt",
+          "kept": "What-WebKit-s-WTF-carries-LICENSE-simde.txt"
+        }
+      ]
+    },
+    {
+      "named": "Rust's standard library",
+      "repository": "https://github.com/rust-lang/rust",
+      "commit": "574ff7d98bd6d037e5236a8453029173b32631fd",
+      "pinned": null,
+      "note": "`rust-toolchain.toml` in Bun's repository names the toolchain `nightly-2026-09-15`, which is built from this commit. The library is offered under the MIT license or the Apache License 2.0, and is taken here under the first.",
+      "texts": [
+        {
+          "from": "LICENSE-MIT",
+          "kept": "Rust-s-standard-library-LICENSE-MIT.txt"
+        }
+      ]
+    }
+  ]
+}

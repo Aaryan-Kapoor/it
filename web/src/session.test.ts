@@ -1058,10 +1058,116 @@ describe('pairing with a code', () => {
     const never = door((a) => (a.path === '/session/code' ? { status: 503 } : refused))
     const again = await load()
     const second = again.begin()
-    await vi.advanceTimersByTimeAsync(60_000)
+    await vi.advanceTimersByTimeAsync(10_000)
     await second
-    expect(again.current()).toMatchObject({ loaded: true, paired: false, code: 'trouble' })
-    expect([never.to('/session/code').length, never.to('/session/redeem').length]).toEqual([4, 0])
+    expect(again.current()).toMatchObject({ loaded: true, paired: false, code: 'kept' })
+    // Four times over seven seconds, and once more as It answered whether the browser is paired
+    expect([never.to('/session/code').length, never.to('/session/redeem').length]).toEqual([5, 0])
+  })
+
+  test('a code in the address that met trouble is kept, as it is nowhere else: it is tried again by itself, and at once when the person asks', async () => {
+    vi.useFakeTimers()
+    history.replaceState(null, '', `/pair#${CODE}`)
+    let up = false
+    let nowPaired = false
+    const d = door((a) => {
+      if (a.path === '/session/code') return up ? isFor('owner') : { status: 500 }
+      if (a.path === '/session/redeem') {
+        nowPaired = true
+        return { status: 200 }
+      }
+      return nowPaired ? paired() : refused
+    })
+    const session = await load()
+    const beginning = session.begin()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await beginning
+    expect(session.current()).toMatchObject({ paired: false, code: 'kept' })
+    // Asked for by the person, it is tried once, and what came of it is known at once
+    await session.tryCodeAgain()
+    expect([d.to('/session/code').length, session.current().code]).toEqual([6, 'kept'])
+    // It is in no address and no storage meanwhile
+    expect([location.pathname + location.hash, JSON.stringify(localStorage) + JSON.stringify(sessionStorage)]).toEqual(['/', '{}{}'])
+    up = true
+    await vi.advanceTimersByTimeAsync(16_000)
+    expect(session.current()).toMatchObject({ paired: true, role: 'owner', code: null })
+    // And it is tried no more
+    const asked = d.to('/session/code').length
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(d.to('/session/code').length).toBe(asked)
+  })
+
+  test('the person’s own code in the address whose redeeming met trouble is kept too, and one they have done something else about is not tried again', async () => {
+    vi.useFakeTimers()
+    history.replaceState(null, '', `/pair#${CODE}`)
+    const OTHER = '9876543210jihgfedcba'
+    const d = door((a) =>
+      a.path === '/session/code' ? isFor('owner') : a.path !== '/session/redeem' ? refused : a.body?.includes(OTHER) ? refused : { status: 502 },
+    )
+    const session = await load()
+    const beginning = session.begin()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await beginning
+    expect(session.current()).toMatchObject({ paired: false, code: 'kept' })
+    await session.pair(OTHER)
+    expect(session.current().code).toBe('refused')
+    const asked = d.asked.length
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(d.asked.length).toBe(asked)
+  })
+
+  test('the person’s own code that was used up without pairing this browser does not make it one that was a screen', async () => {
+    vi.useFakeTimers()
+    history.replaceState(null, '', `/pair#${CODE}`)
+    let tries = 0
+    // It took the code, the answer was lost on the way, and put again the code is refused as used
+    door((a) => (a.path === '/session/code' ? isFor('owner') : a.path !== '/session/redeem' ? refused : ++tries === 1 ? new Error('no connection') : refused))
+    const session = await load()
+    const beginning = session.begin()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await beginning
+    expect(session.current()).toMatchObject({ paired: false, code: 'refused' })
+    expect(session.wasScreen()).toBe(false)
+  })
+
+  test('a screen’s code that It could answer for only once this browser was found to be the owner’s is left unused, and that is said', async () => {
+    vi.useFakeTimers()
+    history.replaceState(null, '', `/pair#${CODE}`)
+    let up = false
+    const d = door((a) => (a.path === '/session/code' ? (up ? isFor('screen') : { status: 500 }) : paired()))
+    const session = await load()
+    const beginning = session.begin()
+    await vi.advanceTimersByTimeAsync(10_000)
+    await beginning
+    expect(session.current()).toMatchObject({ paired: true, role: 'owner', code: 'kept' })
+    up = true
+    await vi.advanceTimersByTimeAsync(16_000)
+    expect(session.current()).toMatchObject({ paired: true, role: 'owner', code: 'owner' })
+    await session.pairAsScreen()
+    expect(d.to('/session/redeem')).toEqual([])
+  })
+
+  test('a screen’s code whose redeeming met trouble is offered still, and pairs the browser when it is pressed again', async () => {
+    vi.useFakeTimers()
+    history.replaceState(null, '', `/pair#${CODE}`)
+    let up = false
+    let nowPaired = false
+    door((a) => {
+      if (a.path === '/session/code') return isFor('screen')
+      if (a.path !== '/session/redeem') return nowPaired ? paired({ role: 'screen' }) : refused
+      nowPaired = up
+      return { status: up ? 200 : 500 }
+    })
+    const session = await load()
+    await session.begin()
+    const first = session.pairAsScreen()
+    await vi.advanceTimersByTimeAsync(10_000)
+    // Whoever asked is told that It could not be asked, to say so beside what was pressed
+    expect(await first).toBe(false)
+    expect(session.current()).toMatchObject({ paired: false, code: 'screen' })
+    up = true
+    expect(await session.pairAsScreen()).toBe(true)
+    expect(session.current()).toMatchObject({ paired: true, role: 'screen', code: null })
   })
 
   test('a code that could not be redeemed for trouble is put again a few times', async () => {
@@ -1206,7 +1312,7 @@ describe('pairing with a code', () => {
   test('told to wait only a moment, or told so by anything but the door’s own count of wrong codes, a code is taken to have met trouble', async () => {
     for (const answer of [
       tooMany(1),
-      { status: 429, body: { error: 'Too many requests. Try again shortly.' } },
+      { status: 429, body: { error: 'Too many requests. Try again in a moment.' } },
       { status: 429, body: { error: 'too_many_wrong_codes' } },
     ] as Answer[]) {
       vi.resetModules()
