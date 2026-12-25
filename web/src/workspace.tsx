@@ -901,7 +901,7 @@ function OpensOn({ w }: { w: Workspace }) {
       </button>
       {open && (
         <span className="ws-menu ws-opens-pop" role="menu" aria-label="Where its page opens" onKeyDown={menuKeys}>
-          <button type="button" role="menuitem" className={`ws-mi${chosen ? '' : ' is-on'}`} onClick={() => pick(null)}>
+          <button type="button" role="menuitem" className="ws-mi" onClick={() => pick(null)}>
             {I.screen()}
             <span>Here only</span>
             <span className="ws-mi-k">{chosen ? null : I.check()}</span>
@@ -911,7 +911,7 @@ function OpensOn({ w }: { w: Workspace }) {
               type="button"
               role="menuitem"
               key={d.id}
-              className={`ws-mi${chosen?.id === d.id ? ' is-on' : ''}`}
+              className="ws-mi"
               disabled={Boolean(d.lockedTo)}
               title={d.lockedTo ? `Locked to ${d.lockedTo.title}. Unlock it there first.` : undefined}
               onClick={() => pick(d.id)}

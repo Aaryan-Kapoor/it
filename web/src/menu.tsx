@@ -12,6 +12,8 @@ export interface MenuRow {
   run: () => void
   /** Whether this is the one that is chosen now, of rows that are a choice among themselves. */
   chosen?: boolean
+  /** Whether what it does cannot be undone, which it says in red. */
+  danger?: boolean
 }
 
 /** Where a menu opens: with its corner at a point, its right corner where `right` says so. */
@@ -90,7 +92,7 @@ export function Menu({ at, rows, onClose, label }: { at: MenuAt; rows: MenuRow[]
             {r.chosen && <Glyph name="check" size={15} />}
           </button>
         ) : (
-          <button key={r.label} type="button" role="menuitem" onClick={choose}>
+          <button key={r.label} type="button" role="menuitem" data-danger={r.danger ? '' : undefined} onClick={choose}>
             {r.label}
           </button>
         )

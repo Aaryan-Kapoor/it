@@ -320,6 +320,7 @@ export function PagesGrid({
         }
       : {
           label: 'Delete',
+          danger: true,
           run: async () => {
             if (!(await deleteIt(c))) backTo(c.key)
             else if (keys) handOn(c)
@@ -750,8 +751,8 @@ function Card({
             </span>
           ) : (
             c.mark && (
-              <span className="card-state" data-mark={c.mark}>
-                {c.mark === 'Working' && <i />}
+              <span className="card-state" data-mark={c.mark} data-failed={c.failed ? '' : undefined}>
+                {(c.mark === 'Working' || c.failed) && <i />}
                 <span>{c.mark}</span>
               </span>
             )

@@ -531,7 +531,7 @@
   background: var(--interactive);
   box-shadow:
     var(--shadow-lift),
-    inset 0 0 0 1px var(--line);
+    inset 0 0 0 1px var(--line-control);
 }
 /* Focused, its edge is the ring every focused field has, and an outline High Contrast draws */
 .ws-dock-in:focus-within {
@@ -742,7 +742,7 @@
 }
 .ws-b:hover,
 .ws-b[aria-expanded="true"] {
-  background: var(--interactive);
+  background: var(--panel-2);
   color: var(--fg);
 }
 .ws-stopx:hover {
@@ -1002,7 +1002,7 @@
   padding: 6px 6px 6px 13px;
   border-radius: 14px;
   background: var(--interactive);
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: inset 0 0 0 1px var(--line-control);
 }
 .ws-p-box:focus-within {
   outline: 2px solid transparent;
@@ -1051,6 +1051,7 @@
   gap: 12px;
 }
 .ws-p-hint .kbd {
+  display: inline-grid;
   margin-right: 3px;
 }
 .ws-p-hint-far {
@@ -1098,10 +1099,11 @@
 .ws-mi[data-danger] {
   color: var(--danger);
 }
+/* The row that would be chosen now, and one whose own menu is open. What is chosen already has its tick, as in every menu */
 .ws-mi:hover,
 .ws-mi:focus-visible,
 .ws-mi.is-on {
-  background: var(--interactive);
+  background: var(--panel-2);
   outline: none;
 }
 .ws-mi svg {
@@ -1185,7 +1187,7 @@
 }
 .ws-scr:hover,
 .ws-scr:focus-visible {
-  background: var(--interactive);
+  background: var(--panel-2);
   outline: none;
 }
 .ws-scr-mini {
@@ -1717,5 +1719,45 @@
 @media (hover: none) and (pointer: coarse) {
   .ws-mi-k .kbd {
     display: none;
+  }
+}
+
+/* With the system's own colours forced, as Windows High Contrast does, no shadow is drawn, and every
+   edge here is one: what floats over the page, the cards, the boxes to type in and the buttons with
+   words are given a border, and the row of a menu that has the keys an outline */
+@media (forced-colors: active) {
+  .ws-rename,
+  .ws-agent-face,
+  .ws-cap-call,
+  .ws-fail,
+  .ws-copy,
+  .ws-fail-a button,
+  .ws-dock-in,
+  .ws-dock-screen,
+  .ws-stopb,
+  .ws-cap,
+  .ws-retry,
+  .ws-panel,
+  .ws-m-trace,
+  .ws-p-fail,
+  .ws-p-fail-try,
+  .ws-p-box,
+  .ws-menu,
+  .ws-mi--boxed,
+  .ws-term,
+  .ws-sub-screens,
+  .ws-dockbox,
+  .ws-rest-b,
+  .ws-rest-said {
+    border: 1px solid CanvasText;
+  }
+  /* Laid in the menu and not beside it, the list of screens has no edge of its own */
+  .ws-menu[data-scrolls] .ws-sub-screens {
+    border: 0;
+  }
+  .ws-mi:focus-visible,
+  .ws-scr:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
   }
 }

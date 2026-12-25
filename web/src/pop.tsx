@@ -52,10 +52,12 @@ export interface PopProps {
   children: ReactNode
 }
 
+/** The field a menu has to type in, which a switch in it is not, though that is an input as well. */
+const FIELD = 'input:not([type="checkbox"])'
 /** The rows of a menu that can be chosen, in their order. */
 const rowsOf = (el: HTMLElement | null): HTMLElement[] => [...(el?.querySelectorAll<HTMLElement>('[data-row]:not([aria-disabled="true"])') ?? [])]
 const focusable = (el: HTMLElement | null): HTMLElement[] =>
-  [...(el?.querySelectorAll<HTMLElement>('button:not([disabled]):not([aria-disabled="true"]), input, [tabindex="0"]') ?? [])].filter(
+  [...(el?.querySelectorAll<HTMLElement>('button:not([disabled]):not([aria-disabled="true"]), input:not([disabled]), [tabindex="0"]') ?? [])].filter(
     (x) => x.tabIndex !== -1 || x.tagName === 'INPUT',
   )
 
@@ -138,7 +140,7 @@ export function Pop({ anchor, below, right, label, describedBy, className = '', 
     if (!m) return
     const to = phone
       ? m
-      : (m.querySelector<HTMLElement>('input') ??
+      : (m.querySelector<HTMLElement>(FIELD) ??
         m.querySelector<HTMLElement>('[data-row][aria-checked="true"]:not([aria-disabled="true"])') ??
         rowsOf(m)[0] ??
         m)
@@ -177,7 +179,7 @@ export function Pop({ anchor, below, right, label, describedBy, className = '', 
       return
     }
     if (e.defaultPrevented || !['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
-    const inField = (e.target as HTMLElement).tagName === 'INPUT'
+    const inField = (e.target as HTMLElement).matches(FIELD)
     if (inField && (e.key === 'Home' || e.key === 'End')) return
     const all = rowsOf(m)
     if (!all.length) return
@@ -186,7 +188,7 @@ export function Pop({ anchor, below, right, label, describedBy, className = '', 
     const to =
       e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : at < 0 ? (e.key === 'ArrowDown' ? 0 : all.length - 1) : at + (e.key === 'ArrowDown' ? 1 : -1)
     // Up from the first row is the field again, where there is one
-    if (to < 0 || to >= all.length) return void (to < 0 ? (m?.querySelector<HTMLElement>('input') ?? all[all.length - 1])?.focus() : all[0]?.focus())
+    if (to < 0 || to >= all.length) return void (to < 0 ? (m?.querySelector<HTMLElement>(FIELD) ?? all[all.length - 1])?.focus() : all[0]?.focus())
     all[to]?.focus()
   }
 
@@ -212,8 +214,8 @@ export function Pop({ anchor, below, right, label, describedBy, className = '', 
         tabIndex={-1}
         data-typing={typing ? '' : undefined}
         onKeyDown={keys}
-        onFocus={(e) => phone && setTyping((e.target as HTMLElement).tagName === 'INPUT')}
-        onBlur={(e) => phone && (e.target as HTMLElement).tagName === 'INPUT' && setTyping(false)}
+        onFocus={(e) => phone && setTyping((e.target as HTMLElement).matches(FIELD))}
+        onBlur={(e) => phone && (e.target as HTMLElement).matches(FIELD) && setTyping(false)}
       >
         {phone && (
           <div

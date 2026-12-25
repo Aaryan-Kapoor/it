@@ -2,7 +2,7 @@
    state, a workspace's words where it has no picture yet, the one chip that says a card's agent is
    at work or needs the person, the amber edge of a card that needs them, the white dot of one that
    something came of, the archived pages, and the room the pill floats in. Amber is only a card that
-   needs the person, and green only one whose agent is at work. */
+   needs the person, green only one whose agent is at work, and red only one whose agent failed. */
 
 /* The pill floats over the grid's foot (pill.css): it stays at the foot of the window as the grid
    scrolls under it, and the grid keeps room there for its last cards to scroll clear of it */
@@ -186,6 +186,9 @@
   border-radius: 50%;
   background: var(--ok);
 }
+.card-state[data-failed] i {
+  background: var(--danger);
+}
 .page-card[data-state="needs"] .card-state i {
   background: var(--wait);
 }
@@ -338,6 +341,9 @@
   outline: 0;
   background: var(--panel-2);
 }
+.menu-pop button[data-danger] {
+  color: var(--danger);
+}
 @media (prefers-color-scheme: light) {
   /* Tone cannot lift white off white: what floats has an edge and a soft shadow */
   .menu-pop {
@@ -368,9 +374,12 @@
 
 /* With the system's own colours forced, as Windows High Contrast does, what is said only in a fill
    or a shadow is not drawn: the row of a card's menu that has the keys is given an outline, a
-   card its edge, and the dots that say a state, and that a card finished unseen, are drawn in the
-   system's colour of text */
+   card and Archived while it is pressed their edge, and the dots that say a state, and that a card
+   finished unseen, are drawn in the system's colour of text */
 @media (forced-colors: active) {
+  .grid-archived[aria-pressed="true"] {
+    border: 2px solid CanvasText;
+  }
   .menu-pop button:focus-visible {
     outline: 2px solid Highlight;
     outline-offset: -2px;

@@ -680,7 +680,7 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
   return (
     <section className="starts">
       <h3 className="starts-name">New pages start with</h3>
-      <div className="starts-row">
+      <div className="starts-row panel">
         {control('model', 'cp-b', 'Model', <ModelSaid c={c} />, { lit: c.lit === 'model' })}
         {c.asking && control('asks', 'cp-b cp-asks', 'How it asks', <span>{c.asking.name}</span>, { danger: c.asking.never })}
         {c.notice && (

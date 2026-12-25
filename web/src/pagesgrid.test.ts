@@ -405,6 +405,27 @@ describe('the cards', () => {
     expect(notes.querySelector('.card-words')!.hasAttribute('data-live')).toBe(true)
   })
 
+  test('a card whose agent failed has a dot before the words that say so, told from the one of an agent at work, and one that was stopped has none', async () => {
+    data['workspaces:list'] = [
+      ws('wfailaaaaaaaaaaaaaa', 'Book the hotel', {
+        status: 'failed',
+        facts: { ...facts, bound: false, ended: { at: NOW - MIN, outcome: 'failed', failure: 'exited' } },
+      }),
+      ws('wstopaaaaaaaaaaaaaa', 'Compare trains', { status: 'stopped', facts: { ...facts, stoppedAt: NOW - MIN } }),
+      NOTES,
+    ]
+    await draw()
+    const chip = (title: string) => card(title).querySelector<HTMLElement>('.card-state')!
+    expect([chip('Book the hotel').textContent, chip('Book the hotel').querySelectorAll('i').length, 'failed' in chip('Book the hotel').dataset]).toEqual([
+      'Could not start',
+      1,
+      true,
+    ])
+    expect([chip('Compare trains').textContent, chip('Compare trains').querySelectorAll('i').length]).toEqual(['Stopped', 0])
+    const working = chip('Release notes for version 50')
+    expect([working.querySelectorAll('i').length, 'failed' in working.dataset]).toEqual([1, false])
+  })
+
   test('a white dot is before the name of a card something came of since it was last opened here, and opening it takes the dot away', async () => {
     await draw()
     const dotted = () =>
@@ -911,6 +932,8 @@ describe('a card’s menu', () => {
     await draw()
     await ask(card('Outage note to customers'))
     expect(rows()).toEqual(['Copy link', 'Pin', 'Delete'])
+    // Only what cannot be undone is said in red
+    expect([...menu()!.querySelectorAll('[data-danger]')].map((b) => b.textContent)).toEqual(['Delete'])
     await click(row('Delete'))
     expect(question()).toBe('Delete “Outage note to customers”? It will leave every display.')
     // Declined, nothing is deleted, and the keys are back on the card

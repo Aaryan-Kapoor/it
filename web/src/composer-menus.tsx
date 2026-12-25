@@ -247,10 +247,10 @@ export function MachineMenu({ c, anchor, below, said, onClose }: MenuProps) {
       {said && <MenuSaid id={why} text={said} alert />}
       <PopRows rows={rows} />
       {c.t3Offered && (
-        <div className="pop-switch">
+        <label className="switch switch--row pop-switch">
           <span>In T3 Code</span>
-          <button type="button" role="switch" aria-checked={c.t3} aria-label="In T3 Code" disabled={c.t3Only} onClick={() => c.chooseT3(!c.t3)} />
-        </div>
+          <input type="checkbox" role="switch" aria-checked={c.t3} checked={c.t3} disabled={c.t3Only} onChange={(e) => c.chooseT3(e.target.checked)} />
+        </label>
       )}
     </Pop>
   )
