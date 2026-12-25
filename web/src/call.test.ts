@@ -654,6 +654,68 @@ describe('putting a call away', () => {
   })
 })
 
+describe('a call that ended from elsewhere', () => {
+  const CLOSED = { code: 'conflict', message: 'That call is no longer open.', closed: true }
+  /** A page with a call under its bar, and what is said over the screen. */
+  async function page() {
+    const { CallCard, CALL_OVER, useSeen } = await import('./call')
+    const { Toasts } = await import('./notifications')
+    const View = ({ call }: { call: never }) => {
+      useSeen(call, true)
+      return createElement('div', null, call && createElement(CallCard, { call } as never), createElement(Toasts))
+    }
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    const draw = (call: unknown) => act(async () => root.render(createElement(View, { call: call as never })))
+    await draw(CALL)
+    await arrived(() => frame() !== null)
+    return { draw, over: CALL_OVER, said: () => host.querySelector('.toast-text')?.textContent ?? null }
+  }
+
+  test('while the person was at its small page is said to have, with their answer not sent, and nothing is said where they were not, or ended it themselves', async () => {
+    const { draw, over, said } = await page()
+    await draw(null)
+    expect(said()).toBeNull()
+    await draw(CALL)
+    await arrived(() => frame() !== null)
+    // Answered here, it goes as it was asked to, though the keyboard is in it still
+    const { port } = await greeted()
+    frame().focus()
+    await send(port, action('delete'))
+    await draw(null)
+    expect(said()).toBeNull()
+    // Another, which its agent takes back for a third while the person is writing in it
+    await draw({ ...CALL, id: 'call2' })
+    await arrived(() => frame() !== null)
+    frame().focus()
+    await draw({ ...CALL, id: 'call3' })
+    expect(said()).toBe(over)
+  })
+
+  test('before an answer that waited for It was taken is said to have, though the call has gone from the screen, and not where that very answer ended it', async () => {
+    const { draw, over, said } = await page()
+    const { port } = await greeted()
+    frame().focus()
+    await send(port, action('delete'))
+    // What its small page sends after the answer that It took is refused, and is no answer lost
+    refuse = new ConvexError(CLOSED)
+    await send(port, action('delete', {}, 'click-00000002'))
+    expect([answers().length, said()]).toEqual([2, null])
+    await draw({ ...CALL, id: 'call2' })
+    await act(turn)
+    await arrived(() => frame() !== null)
+    const second = await greeted('doc-2')
+    frame().focus()
+    online = false
+    await send(second.port, action('delete', {}, 'click-00000003'))
+    await draw(null)
+    expect(said()).toBeNull()
+    await act(async () => through?.())
+    await arrived(() => said() !== null)
+    expect(said()).toBe(over)
+  })
+})
+
 describe('a call that is its sentence alone', () => {
   const plain = { ...CALL, framed: false }
   let visibility = 'visible'

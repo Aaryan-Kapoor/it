@@ -214,8 +214,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const convex = useConvex()
   const facing = useRef<string | null>(null)
   useEffect(() => {
-    if (page) wasShown.set(page.slug, { id: page.id, title: page.title, user })
-  }, [page, user])
+    if (page) wasShown.set(page.slug, { id: page.id, title: page.title, user, workspace: w?.title })
+  }, [page, user, w?.title])
   useEffect(() => {
     const was = facing.current
     if (w) facing.current = slug ?? null

@@ -17,7 +17,7 @@
 import { TAKES } from '@it/protocol'
 import { useQuery } from 'convex/react'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { CALL_WAITS, CallFrame, PUT_AWAY_SAYS, PUT_AWAY_WAITS, usePutAway, useStill } from './call'
+import { beingEnded, CALL_OVER, CALL_WAITS, CallFrame, PUT_AWAY_SAYS, PUT_AWAY_WAITS, sayOver, usePutAway, useStill, wentFromUnder } from './call'
 import {
   framedOf,
   hrefOf,
@@ -36,7 +36,7 @@ import {
   tallestOf,
 } from './calls-data'
 import { Glyph } from './glyphs'
-import { composing, DIALOG_OR_MENU, openInSight } from './keys'
+import { composing, DIALOG_OR_MENU, openInSight, stillTyping } from './keys'
 import { api, navigate, useBackendTakes, whenLetGo } from './lib'
 import { type Look, lookOf, morph } from './morph'
 import { Quietly } from './quietly'
@@ -45,6 +45,8 @@ import { used } from './used'
 
 /** How long the head says Sent before the next call takes the place of the one that was answered. */
 export const SENT_MS = 800
+/** And how long it says that an answer was not sent, which takes longer to read. */
+export const OVER_MS = 5000
 
 /** The calls that are open, the one that has waited longest first, for the owner's own browser. Nothing until they are known, or where they are not this browser's to know. */
 export function useOpenCalls(on = true): OpenCall[] | undefined {
@@ -160,6 +162,8 @@ export function CallWindow({
   const [sent, setSent] = useState<OpenCall | null>(null)
   /** Whether that was its being put away, and not its answer. */
   const [sentAway, setSentAway] = useState(false)
+  /** Or its having ended from elsewhere before the person's answer to it was taken. */
+  const [notSent, setNotSent] = useState(false)
   /** The call whose answer was sent while It could not be reached, and waits for It. */
   const [waiting, setWaiting] = useState<string | null>(null)
   const [heights, setHeights] = useState<Record<string, number>>({})
@@ -172,14 +176,19 @@ export function CallWindow({
   const sentence = useRef<HTMLDivElement>(null)
 
   const inQueue = queue.find((c) => c.id === at) ?? null
-  const view = sent?.id === at ? sent : inQueue
   // What was in view last is drawn until the next has taken its place, so that nothing is empty in between
   const last = useRef<OpenCall | null>(null)
+  // One that is open no more stays where the person is at its small page, or ended it here and It has
+  // yet to say what became of that: the head says so first
+  const gone = !inQueue && last.current?.id === at ? last.current : null
+  const under = gone !== null && !sent && wentFromUnder(gone.id)
+  const kept = gone && (under || beingEnded(gone.id)) ? gone : null
+  const view = sent?.id === at ? sent : (inQueue ?? kept)
   if (view) last.current = view
   const shown = view ?? last.current
 
-  const now = useRef({ queue, later, onClose, onLater })
-  now.current = { queue, later, onClose, onLater }
+  const now = useRef({ queue, later, onClose, onLater, at })
+  now.current = { queue, later, onClose, onLater, at }
   const close = useCallback((keys?: boolean) => now.current.onClose(keys ?? box.current?.contains(document.activeElement) ?? false), [])
 
   // The keys go into the window as it opens
@@ -212,26 +221,41 @@ export function CallWindow({
   const fresh = !useStill(box, `${at} ${room}`)
 
   // The call in view ended from elsewhere, its agent having taken it back or another browser having
-  // answered it: the next takes its place, at the same height, or the window closes
+  // answered it: the next takes its place, at the same height, or the window closes. Where the person
+  // was at its small page, the head says first that their answer was not sent
+  const wasOver = useCallback((c: OpenCall) => {
+    // The person has gone on to another: it is said over the screen, once the window is closed
+    if (now.current.at !== c.id) return sayOver()
+    setNotSent(true)
+    setSent(c)
+  }, [])
   useEffect(() => {
-    if (sent || inQueue) return
+    if (under && kept) return wasOver(kept)
+    if (sent || view) return
     const next = nextUp(queue, later)
     if (next) setAt(next.id)
     else close()
-  }, [sent, inQueue, queue, later, close])
+  }, [sent, view, under, kept, wasOver, queue, later, close])
 
-  // Answered: the head says so for most of a second, and then the next call takes its place
+  // Answered: the head says so for most of a second, and then the next call takes its place. That an
+  // answer was not sent is there for as long as it takes to read
   useEffect(() => {
     if (!sent) return
-    const then = setTimeout(() => {
-      const next = nextUp(now.current.queue, now.current.later, sent.id)
-      setSent(null)
-      setSentAway(false)
-      if (next) setAt(next.id)
-      else close()
-    }, SENT_MS)
+    const then = setTimeout(
+      () => {
+        const next = nextUp(now.current.queue, now.current.later, sent.id)
+        // What is typed in its small page is none of the next one's
+        if (notSent) stillTyping()
+        setSent(null)
+        setSentAway(false)
+        setNotSent(false)
+        if (next) setAt(next.id)
+        else close()
+      },
+      notSent ? OVER_MS : SENT_MS,
+    )
     return () => clearTimeout(then)
-  }, [sent, close])
+  }, [sent, notSent, close])
 
   const step = useCallback(
     (by: 1 | -1) => {
@@ -288,7 +312,8 @@ export function CallWindow({
 
   // The small pages that are framed: the one in view and the first of the queue, each once, in the order they were first framed
   const framedBefore = useRef<string[]>([])
-  const framed = useMemo(() => framedOf(queue, at, framedBefore.current, sent?.id ?? null), [queue, at, sent])
+  const keep = (sent ?? kept)?.id ?? null
+  const framed = useMemo(() => framedOf(queue, at, framedBefore.current, keep), [queue, at, keep])
   framedBefore.current = framed
 
   // A call that is its sentence alone is as tall as its words
@@ -320,7 +345,12 @@ export function CallWindow({
         <button type="button" className="cw-name" title={shown.name} onClick={() => open(shown)}>
           <span>{shown.name}</span>
         </button>
-        {answered && (
+        {answered && notSent && (
+          <span className="cw-wait" data-tone="bad" title={CALL_OVER}>
+            {CALL_OVER}
+          </span>
+        )}
+        {answered && !notSent && (
           <span className="cw-sent">
             <Glyph name="check" size={13} />
             {sentAway ? 'Put away' : 'Sent'}
@@ -367,7 +397,7 @@ export function CallWindow({
       </header>
       <div className="cw-body" style={{ height: room }}>
         {framed.map((id) => {
-          const c = sent?.id === id ? sent : queue.find((x) => x.id === id)
+          const c = keep === id ? (sent ?? kept) : queue.find((x) => x.id === id)
           if (!c) return null
           const inView = id === shown.id
           return (
@@ -378,6 +408,7 @@ export function CallWindow({
                 room={room}
                 quiet={!inView}
                 onAnswered={() => setSent(c)}
+                onOver={() => wasOver(c)}
                 // An arrow or Escape pressed in the small page, which it left alone, does what it does in the window
                 onKey={(key) => (key === 'Escape' ? close(true) : step(key === 'ArrowRight' ? 1 : -1))}
                 onHeight={(tall) => tell(id, tall)}
@@ -398,9 +429,11 @@ export function CallWindow({
       </div>
       <span className="sr-only" role="status">
         {answered
-          ? sentAway
-            ? 'Put away'
-            : 'Sent'
+          ? notSent
+            ? CALL_OVER
+            : sentAway
+              ? 'Put away'
+              : 'Sent'
           : away.waiting
             ? PUT_AWAY_WAITS
             : waiting === shown.id

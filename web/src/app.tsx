@@ -15,7 +15,7 @@ import { leaveFullscreen } from './fullscreen'
 import { Go } from './go'
 import { noteOpen, PagesGrid } from './grid'
 import { findable, noteSeen, type PageCardRow, pageCard, screenPages, type WorkspaceCardRow, workspaceCard } from './grid-data'
-import { composing, openInSight } from './keys'
+import { composing, guardTyping, openInSight, stillTyping } from './keys'
 import {
   api,
   backendTakes,
@@ -73,7 +73,7 @@ import {
   thisPairing,
   watchOutbox,
 } from './outbox'
-import { type Card, dropGoneDrafts, Grid, PagesKept, PageView, sayDeleted, wasShown } from './pages'
+import { type Card, dropGoneDrafts, Grid, PagesKept, PageView, sayBroughtOver, sayDeleted, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
@@ -558,6 +558,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // The site's own controls say they were used under what this display was told of the counts (used.ts)
   useUsedSender(convex, display?.counting)
   useEffect(keepKeyboardEdge, [])
+  useEffect(guardTyping, [])
   const pages = useQuery(api.artifacts.list, {})
   useEffect(() => {
     if (pages) dropGoneDrafts(user, pages)
@@ -898,6 +899,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const shownAt = useRef<number | null>(localStorage.getItem(shownKey) === null ? null : Number(localStorage.getItem(shownKey)))
   /** Whether what was asked onto this display before the site was opened is still to be looked at. */
   const opening = useRef(true)
+  // Only a tab in view goes to it. One out of sight stays at what it has, with what is typed there,
+  // and goes to it as it is next looked at, unless another tab has brought it up by then
+  const inView = useSyncExternalStore(watchView, () => document.visibilityState !== 'hidden')
+  const waited = useRef(false)
   useEffect(() => {
     if (display === undefined || display === null) return
     const showing = display.showing
@@ -919,8 +924,19 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       opening.current = false
       return
     }
+    if (!inView) {
+      waited.current = true
+      return
+    }
+    if (waited.current && showing.at <= Number(localStorage.getItem(shownKey) ?? 0)) {
+      waited.current = false
+      opening.current = false
+      shownAt.current = showing.at
+      return
+    }
     // Not before the pages are known, which say whether it is a workspace's page, to be shown as that
     if (pages === undefined) return
+    waited.current = false
     opening.current = false
     shownAt.current = showing.at
     taken(showing.at)
@@ -930,18 +946,22 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     // The page asked for is already in front at its own address: nothing moves, and the version
     // that comes is taken where it stands, with what the person has typed in it
     if (location.pathname === `/p/${encodeURIComponent(showing.slug)}`) return
+    // What the person is typing now was not meant for what comes up
+    stillTyping()
     // The page a workspace shows is shown as that workspace, with its agent's seat, and the workspace
     // already open stays as it is. Another of the workspace's pages is shown as itself
-    const asked = pages?.find((p) => p.slug === showing.slug) as { workspace?: string | null; face?: boolean } | undefined
-    const workspace = asked?.face ? asked.workspace : null
+    const faces = (pages as { slug: string; workspace?: string | null; face?: boolean }[]).filter((p) => p.face)
+    const asked = faces.find((p) => p.slug === showing.slug)
+    const workspace = asked?.workspace
     if (workspace) {
       // One the person started here and stayed on Pages for takes them nowhere while they are on Pages or a view beside it: its card shows the page
       if (stayedOn(workspace) && BESIDE_PAGES.includes(location.pathname)) return
-      if (location.pathname !== `/w/${workspace}`) navigate(`/w/${workspace}`)
-      return
+      if (location.pathname === `/w/${workspace}`) return
     }
-    navigate(`/p/${encodeURIComponent(showing.slug)}`)
-  }, [display, shownKey, pages])
+    const had = safeDecode(/^\/p\/([^/]+)$/.exec(location.pathname)?.[1]) ?? faces.find((p) => location.pathname === `/w/${p.workspace}`)?.slug
+    if (had) sayBroughtOver(had)
+    navigate(workspace ? `/w/${workspace}` : `/p/${encodeURIComponent(showing.slug)}`)
+  }, [display, shownKey, pages, inView])
 
   const signOut = async () => {
     // The paired view goes at once. Then, as far as each can be done: nothing more is pushed
@@ -1575,6 +1595,12 @@ function useOneAddress(
     if (to) navigate(`/w/${to}`, true)
   })
   return waits || to !== null
+}
+
+/** Hears of the tab coming into view or going out of sight. */
+const watchView = (fn: () => void): (() => void) => {
+  document.addEventListener('visibilitychange', fn)
+  return () => document.removeEventListener('visibilitychange', fn)
 }
 
 /** The owner's pages and the views beside them: a page an agent brings up for something the person started and stayed on Pages for does not take them away from any of these. */

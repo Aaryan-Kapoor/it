@@ -1,7 +1,8 @@
 // What the keys of the site ask before they do anything (keys.ts): whether something is open in
-// sight, and whether the key is an input method's own.
-import { afterEach, expect, test } from 'vitest'
-import { composing, DIALOG_OR_MENU, openInSight } from './keys'
+// sight, whether the key is an input method's own, and whether it is the rest of what was being
+// typed in a box that has gone.
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { composing, DIALOG_OR_MENU, guardTyping, openInSight, REST_MS, stillTyping } from './keys'
 
 afterEach(() => {
   document.body.innerHTML = ''
@@ -28,4 +29,62 @@ test('a key is an input method’s own while a word is composed, and so is the E
   expect(composing(key({ isComposing: true }))).toBe(true)
   expect(composing(key({ keyCode: 229 }))).toBe(true)
   expect(composing({ nativeEvent: key({ keyCode: 229 }) })).toBe(true)
+})
+
+describe('what is typed on once its box has gone', () => {
+  let stop: () => void
+  let box: HTMLInputElement
+  beforeEach(() => {
+    vi.useFakeTimers()
+    stop = guardTyping()
+    document.body.innerHTML = '<input><button></button>'
+    box = document.querySelector('input')!
+  })
+  afterEach(() => {
+    stop()
+    vi.useRealTimers()
+  })
+  /** Presses a key on what is given, or on nothing, and says whether the site's own keys may take it. */
+  const free = (key: string, on: Element = document.body, more: KeyboardEventInit = {}) =>
+    on.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }))
+  const rest = (ms = REST_MS) => vi.advanceTimersByTime(ms)
+
+  test('is nobody’s until the keyboard has rested, with the Enter that ends it, and a letter is the site’s again after that', () => {
+    expect(free('/')).toBe(true)
+    // In the box itself every key is the box's, and none is taken from it
+    expect([free('a', box), free('/', box), free('Backspace', box)]).toEqual([true, true, true])
+    box.remove()
+    // However long it goes on, for as long as no letter waits a second for the next
+    for (let n = 0; n < 5; n++) {
+      rest(REST_MS - 1)
+      expect([free('f'), free('/'), free('Shift'), free(' ', document.querySelector('button')!)]).toEqual([false, false, true, false])
+    }
+    expect(free('Enter')).toBe(false)
+    expect(free('/')).toBe(true)
+    stillTyping()
+    expect(free('f')).toBe(false)
+    rest()
+    expect(free('f')).toBe(true)
+  })
+
+  test('is no such thing where the person left the box themselves, and a shortcut is never held back', () => {
+    for (const leave of [
+      () => free('Escape', box),
+      () => free('Enter', box),
+      () => free('Tab', box),
+      () => free('ArrowDown', box),
+      () => document.body.dispatchEvent(new Event('pointerdown', { bubbles: true })),
+      () => window.dispatchEvent(new PopStateEvent('popstate')),
+    ]) {
+      free('a', box)
+      leave()
+      expect(free('/')).toBe(true)
+    }
+    free('a', box)
+    expect([free('k', document.body, { ctrlKey: true }), free('k', document.body, { metaKey: true }), free('Escape')]).toEqual([true, true, true])
+    expect(free('f')).toBe(true)
+    // A new line in the box is typing as any letter is, and AltGr types one
+    free('Enter', box, { shiftKey: true })
+    expect(free('{', document.body, { ctrlKey: true, altKey: true })).toBe(false)
+  })
 })

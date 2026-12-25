@@ -23,7 +23,7 @@ const asked: { fn: string; args: Record<string, any> }[] = []
 /** Whether It can be reached, and, while it cannot, what lets an answer through once it can. */
 let online = true
 let through: (() => void) | null = null
-/** What the backend refuses to put a call away with, where it does. */
+/** What the backend refuses to put a call away with, or an answer to it, where it does. */
 let refuse: unknown = null
 const client = {
   connectionState: () => ({ isWebSocketConnected: online }),
@@ -32,7 +32,7 @@ const client = {
     const name = getFunctionName(fn as never)
     asked.push({ fn: name, args })
     if ((name === 'attention:answer' || name === 'attention:putAway') && !online) await new Promise<void>((r) => (through = r))
-    if (name === 'attention:putAway' && refuse) throw refuse
+    if ((name === 'attention:putAway' || name === 'attention:answer') && refuse) throw refuse
     if (name === 'attention:putAway') return { putAway: true }
     if (name === 'attention:answer') return { actionId: 'action-1' }
     return { mountId: `mount-of-${args.call}`, version: 3 }
@@ -551,6 +551,54 @@ describe('a call that ends from elsewhere', () => {
     expect(body().style.height).toBe('260px')
     expect(win()!.dataset.fresh).toBe('true')
     expect(frameOf('a')).toBeNull()
+  })
+
+  test('stays while the person is at its small page, for the head to say that their answer was not sent, and gives way once that can have been read', async () => {
+    const { CALL_OVER } = await import('./call')
+    const { OVER_MS } = await import('./calls')
+    await drawn()
+    await opened()
+    await tall('a', 180)
+    await act(async () => inView()!.focus())
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await nowOpen(THREE().filter((c) => c.id !== 'a'))
+      const ms = (n: number) => act(async () => void vi.advanceTimersByTime(n))
+      await ms(OVER_MS - 100)
+      expect([name(), win()!.querySelector('.cw-wait')!.textContent, win()!.querySelector('[role="status"]')!.textContent]).toEqual([
+        'Page a',
+        CALL_OVER,
+        CALL_OVER,
+      ])
+      // Its small page is there still, and it is not said to have been sent
+      expect([frameOf('a') !== null, win()!.querySelector('.cw-sent'), later()]).toEqual([true, null, null])
+      await ms(200)
+      expect([name(), place(), win()!.querySelector('.cw-wait')]).toEqual(['Page b', '1 of 2', null])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('answered here while It could not be reached, waits for word of that answer, and says that it was not sent where another screen’s was taken first', async () => {
+    const { CALL_OVER, CALL_WAITS } = await import('./call')
+    await drawn()
+    await opened()
+    const port = await tall('a', 200)
+    await act(async () => inView()!.focus())
+    online = false
+    await send(port, answer())
+    // Back again, the site hears that the call is over before it hears what became of the answer
+    refuse = new ConvexError({ code: 'conflict', message: 'That call is no longer open.', closed: true })
+    try {
+      await nowOpen(THREE().filter((c) => c.id !== 'a'))
+      expect([name(), win()!.querySelector('.cw-wait')!.textContent]).toEqual(['Page a', CALL_WAITS])
+      online = true
+      await act(async () => through?.())
+      await arrived(() => win()!.querySelector('.cw-wait')!.textContent === CALL_OVER)
+      expect([name(), win()!.querySelector('.cw-sent')]).toEqual(['Page a', null])
+    } finally {
+      refuse = null
+    }
   })
 
   test('one that is not in view goes from the queue, and the one in view stays', async () => {
