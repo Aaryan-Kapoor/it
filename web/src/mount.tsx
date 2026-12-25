@@ -135,6 +135,16 @@ export const Opening = ({ slow }: { slow: boolean }) => (
     {slow && <p>{notReached()}</p>}
   </div>
 )
+/**
+ * Why It did not give a page, or the small page of a call, to be shown, for `NotShown`, which says
+ * itself that it is tried again. What It refuses in a word for how pages are shown, or with "Try
+ * again" in it, is said in the site's own words, and what is so of the page itself, in It's.
+ */
+export function whyNotShown(err: unknown): string {
+  const { code, message } = refusal(err)
+  if (code === 'rate_limited') return 'It is busy just now.'
+  return code === 'error' || code === 'conflict' ? 'It could not open this just now.' : message
+}
 /** What is said in place of one that cannot be shown: why, and the way to try again now. */
 export const NotShown = ({ why, onAgain }: { why: string; onAgain: () => void }) => (
   <div className="mount-note" role="alert">
@@ -505,7 +515,7 @@ export function Mount({
     const request = pending?.request ?? askForPage(convex, artifactId, () => live)
     request.then(
       (shown) => live && shown && setMount(shown),
-      (err) => live && setPhase({ is: 'failed', why: refusal(err).message }),
+      (err) => live && setPhase({ is: 'failed', why: whyNotShown(err) }),
     )
     return () => {
       live = false

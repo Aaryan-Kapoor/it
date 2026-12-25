@@ -156,6 +156,9 @@ export async function turnOffPush(convex: ConvexReactClient, still: () => boolea
   await convex.mutation(api.push.unsubscribe, { key: displayKey() })
 }
 
+/** Whether the browser asks the person before notifications are turned on, which takes as long as they take to answer it. */
+export const pushAsksFirst = (): boolean => typeof Notification === 'undefined' || Notification.permission !== 'granted'
+
 /** Drops this browser's own push subscription, if it has one. Nothing is asked of the backend. */
 export async function dropPushHere(): Promise<void> {
   const mine = ++generation

@@ -460,10 +460,10 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
   const { act, actNow, refused, forget } = useAct()
   const [name, setName] = useState<string | null>(null)
   const renaming = useOpener<HTMLButtonElement>(name !== null)
-  // A name that was refused and is given up takes what was said of it along with its field
-  useEffect(() => {
-    if (name === null) forget()
-  }, [name, forget])
+  // What was said of a name goes with its field, and is said of no other, as for a display (settings.tsx)
+  const typing = name !== null
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each time the field comes or goes
+  useEffect(forget, [typing, forget])
   const online = isOnline(m, now)
   const machineId = m.id as Id<'machines'>
   // An app turned on here that the machine no longer reports finding keeps its row, which says so: left out, it went without a word
@@ -487,7 +487,10 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
             className="inline"
             onSubmit={(e) => {
               e.preventDefault()
-              void act(rename({ machineId, name }).then(() => setName(null)))
+              void act(
+                rename({ machineId, name }).then(() => setName((now) => (now === name ? null : now))),
+                'name',
+              )
             }}
           >
             <input
@@ -522,6 +525,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
         <RevokeMachine m={m} />
         {/* What was refused of the machine itself, under its name. What was refused of one of its apps is under that app */}
         {refused()}
+        {typing && refused('name')}
       </header>
       <NewerOut m={m} host={host} online={online} act={actNow} />
       {/* There, and handing nothing to an agent for now: said with why, since everything else about it looks ready */}

@@ -296,7 +296,7 @@ export function Composer({
         ...(forGood ? { id: null } : {}),
         said: {
           of: sentText,
-          text: r.code === 'unavailable' && r.notPaired ? r.message : r.code === 'conflict' && r.locked ? r.message : startRefusal(r, app, machine),
+          text: startRefusal(r, app, machine),
         },
       })
     } finally {
@@ -336,7 +336,11 @@ export function Composer({
   else if (going?.waiting)
     note = {
       tone: 'wait',
-      text: goingFiles ? 'Can’t reach It. The files go when It is back, and the start with them.' : 'Can’t reach It. The start goes when It is back.',
+      text: going.there
+        ? 'It has not answered yet. The start is made once it does.'
+        : goingFiles
+          ? 'Can’t reach It. The files go when It is back, and the start with them.'
+          : 'Can’t reach It. The start goes when It is back.',
     }
   else if (empty && !typed) note = { tone: 'wait', text: 'Write what you need first.' }
   else if (filled || aside)

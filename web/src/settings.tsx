@@ -42,11 +42,12 @@ import { say } from './notifications'
 import { thisPairing } from './outbox'
 import { NotYetHere } from './pages'
 import { goesAlong, type Paired, PairedBrowsers } from './paired'
-import { answerPush, NOT_SECURE, notSecure, OVERTAKEN, pushRefused, pushSupport, turnOffPush, turnOnPush } from './push'
+import { answerPush, NOT_SECURE, notSecure, OVERTAKEN, pushAsksFirst, pushRefused, pushSupport, turnOffPush, turnOnPush } from './push'
 import { MediaGrants } from './recording'
 import type { MachineRow } from './start-data'
 import './pill.css'
 import { current, signOut as endSession, recheck, spaced } from './session'
+import { SENDING_SAID_MS } from './workspace-words'
 
 interface DisplayRow {
   id: string
@@ -149,10 +150,11 @@ function DisplayItem({
   const switchable = useBackendTakes(TAKES.agentsSwitch)
   const [name, setName] = useState<string | null>(null)
   const renaming = useOpener<HTMLButtonElement>(name !== null)
-  // A name that was refused and is given up takes what was said of it along with its field
-  useEffect(() => {
-    if (name === null) forgetRefusal()
-  }, [name, forgetRefusal])
+  // A name that was refused and is given up takes what was said of it along with its field. One refused
+  // only after that, as over a slow connection, is said nowhere (`refused` below), nor of the next name typed
+  const typing = name !== null
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each time the field comes or goes
+  useEffect(forgetRefusal, [typing, forgetRefusal])
   const support = pushSupport()
   const push = useChosen(d.push)
   const agents = useChosen(d.agents !== false)
@@ -166,7 +168,11 @@ function DisplayItem({
           className="inline row-main"
           onSubmit={(e) => {
             e.preventDefault()
-            void act(refusedAs(rename({ displayId: d.id as Id<'displays'>, name }), name).then(() => setName(null)))
+            // Another name that is being typed by the time It has answered stays as it is
+            void act(
+              refusedAs(rename({ displayId: d.id as Id<'displays'>, name }), name).then(() => setName((now) => (now === name ? null : now))),
+              'name',
+            )
           }}
         >
           <input
@@ -260,6 +266,7 @@ function DisplayItem({
       </span>
       {/* What was refused, under its name and before its settings, and brought into sight */}
       {refused()}
+      {typing && refused('name')}
       {/* What can be set for the display, a line each under its name, with what it does said where it can be read: a phone has no pointer to rest on a title */}
       <div className="row-settings">
         {here && support !== 'unsupported' && (
@@ -276,7 +283,7 @@ function DisplayItem({
               aria-label={`Notifications, ${d.name}`}
               aria-checked={push.shown}
               checked={push.shown}
-              onChange={() => push.choose(!push.shown, act(push.shown ? pushOff(convex) : pushOn(convex), undefined, !push.shown))}
+              onChange={() => push.choose(!push.shown, act(push.shown ? pushOff(convex) : pushOn(convex), undefined, !push.shown && pushAsksFirst()))}
             />
           </label>
         )}
@@ -640,7 +647,7 @@ function PagesChoices({ display }: { display: DisplayRow | null }) {
             on={push.shown}
             sub={support === 'needs-install' ? PUSH_NEEDS_INSTALL : support === 'denied' && !display.push ? PUSH_BLOCKED : undefined}
             refused={refused()}
-            onChange={() => push.choose(!push.shown, act(push.shown ? pushOff(convex) : pushOn(convex), undefined, !push.shown))}
+            onChange={() => push.choose(!push.shown, act(push.shown ? pushOff(convex) : pushOn(convex), undefined, !push.shown && pushAsksFirst()))}
           />
         )}
       </ul>
@@ -738,6 +745,12 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
   )
 }
 
+/** How long It is given to make a download ready: longer than that takes it, which is a moment. */
+const DOWNLOAD_MS = 30_000
+/** Said while it has not answered, and where it answered nothing a person could use. */
+const DOWNLOAD_ASKED = 'Asked of It, which has not answered yet. The download starts once it does. Keep this tab open.'
+const NO_DOWNLOAD = 'The download could not start. Try again shortly.'
+
 /** What the person types to confirm, which is also the word the backend asks for with a request of that weight. */
 const PHRASE = 'erase everything'
 
@@ -759,6 +772,7 @@ export function Settings({
   const machines = useQuery(api.machines.list, starting && owner ? {} : 'skip') as MachineRow[] | undefined
   const now = useNow()
   const { act, refused } = useAct()
+  /** Whether the download is being made ready. Nothing else waits for it. */
   const [busy, setBusy] = useState(false)
   const [typed, setTyped] = useState('')
 
@@ -774,6 +788,13 @@ export function Settings({
     setBusy(true)
     setDownloadNote('')
     setDownloadError('')
+    // An answer within a moment is not preceded by words that come and go with it, and one that never comes is given up on
+    const late = setTimeout(() => setDownloadNote(DOWNLOAD_ASKED), SENDING_SAID_MS)
+    let over = false
+    const limit = setTimeout(() => {
+      over = true
+      stop.abort()
+    }, DOWNLOAD_MS)
     try {
       const response = await fetch('/session/export/start', {
         method: 'POST',
@@ -783,28 +804,33 @@ export function Settings({
         body: JSON.stringify({ session: began }),
         signal: stop.signal,
       })
-      const answer = await response.json()
+      // What stands in front of It, as Tailscale's server does, answers for it where it is not there, and in nothing that It would say
+      const answer = (await response.json().catch(() => null)) as { error?: unknown; download?: unknown } | null
       stop.signal.throwIfAborted()
-      if (current().session !== began) return
-      if (!response.ok) throw new Error(answer.error || 'The download could not start. Try again shortly.')
-      if (typeof answer.download !== 'string' || !/^\/session\/export\/[a-f0-9]{48}$/.test(answer.download)) throw new Error('The download could not start.')
+      if (current().session !== began) return setDownloadNote('')
+      // It refuses a download in a sentence, and a request it takes for no download at all in one word, which is for a programmer
+      if (!response.ok) throw new Error(typeof answer?.error === 'string' && answer.error.includes(' ') ? answer.error : NO_DOWNLOAD)
+      if (typeof answer?.download !== 'string' || !/^\/session\/export\/[a-f0-9]{48}$/.test(answer.download)) throw new Error(NO_DOWNLOAD)
       const link = Object.assign(document.createElement('a'), { href: answer.download, download: '' })
       document.body.append(link)
       link.click()
       link.remove()
       setDownloadNote('Check Downloads in your browser for progress or to cancel. If the download fails, discard any partial file and try again.')
     } catch (err) {
+      if (stop.signal.aborted && !over) return
+      setDownloadNote('')
       // A request that never reached It is the browser's own words, as "Failed to fetch": said as what it means
-      if (!stop.signal.aborted)
-        setDownloadError(
-          err instanceof TypeError
+      setDownloadError(
+        over
+          ? 'It did not answer, so the download did not start. Try again shortly.'
+          : err instanceof TypeError
             ? 'Can’t reach It, so the download did not start. Try again when It is back.'
-            : err instanceof Error
-              ? err.message
-              : 'The download could not start. Try again shortly.',
-        )
+            : (err as Error).message,
+      )
     } finally {
-      if (!stop.signal.aborted) setBusy(false)
+      clearTimeout(late)
+      clearTimeout(limit)
+      if (!stop.signal.aborted || over) setBusy(false)
       if (preparing.current === stop) preparing.current = null
     }
   }
@@ -912,7 +938,8 @@ export function Settings({
                   <span className="row-sub">Pages, their state and what was done on them, as JSON. The files are not in it.</span>
                 </span>
                 <span className="row-actions">
-                  <button type="button" disabled={busy} onClick={() => void download()}>
+                  {/* Not disabled while it is asked, which would take the keyboard from it: it is pressed again where the download did not start */}
+                  <button type="button" aria-disabled={busy || undefined} onClick={() => busy || void download()}>
                     Download my data
                   </button>
                 </span>
@@ -964,7 +991,7 @@ export function Settings({
             className="inline"
             onSubmit={(e) => {
               e.preventDefault()
-              if (!busy && !taking && typed.trim().toLowerCase() === PHRASE) void erase()
+              if (!taking && typed.trim().toLowerCase() === PHRASE) void erase()
             }}
           >
             <input
@@ -985,7 +1012,7 @@ export function Settings({
               type="submit"
               form="erase-confirm"
               className="danger solid"
-              disabled={busy || typed.trim().toLowerCase() !== PHRASE}
+              disabled={typed.trim().toLowerCase() !== PHRASE}
               aria-disabled={taking || undefined}
             >
               Erase everything

@@ -25,15 +25,23 @@ export type Act = (asked: Promise<unknown>, at?: string, asksPerson?: boolean) =
 export type ActNow = (asked: Promise<unknown>, step: Step) => Promise<void>
 
 /**
- * Says what went wrong with the last thing asked, until something asked after it works. `refused`
- * draws that where it is put, for what was asked under the same name, and nothing anywhere else.
- * `forget` takes it away, for what is given up, as a name is with the field it was typed in.
+ * Says what went wrong with the last thing asked, until something else is asked: left there while
+ * that is on its way, being refused again in the same words looked like a press that did nothing.
+ * `refused` draws that where it is put, for what was asked under the same name, and nothing anywhere
+ * else. `forget` takes it away, for what is given up, as a name is with the field it was typed in.
  */
 export function useAct(): { act: Act; actNow: ActNow; refused: (at?: string) => ReactNode; forget: () => void } {
   const [error, setError] = useState<{ at: string; said: string } | null>(null)
   const forget = useCallback(() => setError(null), [])
-  const act: Act = (asked, at = '', asksPerson = false) => orWaits(asked, { asksPerson }).then(forget, (err) => setError({ at, said: refusal(err).message }))
-  const actNow: ActNow = (asked, step) => asked.then(forget, (err) => setError({ at: '', said: notDone(err, step) }))
+  const heard = (asked: Promise<unknown>, at: string, why: (err: unknown) => string): Promise<void> => {
+    forget()
+    return asked.then(
+      () => {},
+      (err) => setError({ at, said: why(err) }),
+    )
+  }
+  const act: Act = (asked, at = '', asksPerson = false) => heard(orWaits(asked, { asksPerson }), at, (err) => refusal(err).message)
+  const actNow: ActNow = (asked, step) => heard(asked, '', (err) => notDone(err, step))
   return { act, actNow, refused: (at = '') => error?.at === at && <Refused said={error.said} />, forget }
 }
 

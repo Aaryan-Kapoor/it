@@ -203,6 +203,28 @@ describe('a failed start, as its workspace offers to put it right', () => {
     expect(went).toEqual([])
   })
 
+  test('Try again that is refused says why as the composer does, with the app and the machine named', async () => {
+    const { ConvexError } = await import('convex/values')
+    const { refusal } = await import('./lib')
+    await shown()
+    const why = async (said: Record<string, string | boolean>) => {
+      answers['workspaces:start'] = () => Promise.reject(new ConvexError(said))
+      const message = vi.fn()
+      await act(async () =>
+        typedAgain('').then(
+          () => {},
+          (err) => message(refusal(err).message),
+        ),
+      )
+      return message.mock.calls[0]?.[0]
+    }
+    expect(await why({ code: 'invalid', message: 'That agent app is not connected to It on that machine.', notConnected: true })).toBe(
+      'Claude Code is not connected to It on studio any more. Choose another app, or connect it under Machines.',
+    )
+    expect(await why({ code: 'unavailable', message: 'That machine is off.', off: true })).toBe('studio is off. Start It there, or choose another machine.')
+    expect(await why({ code: 'limit', message: 'You have 500 workspaces.' })).toBe('You have 500 workspaces.')
+  })
+
   test('Try again pressed twice makes one start, and pressed again after a lost answer is the same start, until it is refused for good', async () => {
     const { ConvexError } = await import('convex/values')
     let answer!: { ok: (v: unknown) => void; no: (e: unknown) => void }

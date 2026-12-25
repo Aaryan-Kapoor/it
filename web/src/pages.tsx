@@ -1822,6 +1822,7 @@ function Working({
   // give it: one that has gone quiet, or said it was stopping, may have ended the run or may
   // not, and cannot be told to stop until it is back. Said as that, and not as work going on.
   const askStop = () => {
+    if (sending) return
     setSending(true)
     const release = holdPending(user)
     stop({ artifactId, expectedRun, ...stopMade(), expectedSession: thisSession() })
@@ -1866,10 +1867,12 @@ function Working({
         {reopenedSo}
         {keepOpen}
         {/* It can still be asked to stop: It keeps the asking, and the machine acts on it the moment it is back. Not a second time while one is on its way */}
-        {mayStop && !ending && !sending && (
+        {mayStop && !ending && (
           <button
             type="button"
             className="working-stop"
+            // Kept while one is on its way, with the keyboard on it: refused, it is pressed again
+            aria-disabled={sending || undefined}
             title={unreachable ? 'Stop when It is back' : 'Stop when its machine is back'}
             aria-label={named}
             onClick={askStop}
@@ -1890,8 +1893,15 @@ function Working({
           {ending ? 'Stopping' : more ? `Working, ${more} more waiting` : 'Working'}
           {notSent > 0 && `, and ${notSent} not sent yet`}
         </span>
-        {mayStop && !ending && !sending && (
-          <button type="button" className="working-stop" title={more ? `${named}. What is waiting goes with it.` : named} aria-label={named} onClick={askStop}>
+        {mayStop && !ending && (
+          <button
+            type="button"
+            className="working-stop"
+            aria-disabled={sending || undefined}
+            title={more ? `${named}. What is waiting goes with it.` : named}
+            aria-label={named}
+            onClick={askStop}
+          >
             <IconStop />
             Stop
           </button>
@@ -2298,12 +2308,16 @@ function StatusSaid({
           Asking to try again. Keep this tab open until it is sent
         </span>
       )}
-      {/* Not a second time while one is on its way */}
-      {!retrying && (
-        <button type="button" className="link" title="Try it again now, without waiting for its conversation to run" onClick={() => void askRetry()}>
-          Try again
-        </button>
-      )}
+      {/* Not a second time while one is on its way, and kept meanwhile with the keyboard on it: refused, it is pressed again */}
+      <button
+        type="button"
+        className="link"
+        aria-disabled={retrying || undefined}
+        title="Try it again now, without waiting for its conversation to run"
+        onClick={() => retrying || void askRetry()}
+      >
+        Try again
+      </button>
     </>
   )
   // Its machine will not start its conversation for it, and says why, with what to do: as for a

@@ -268,10 +268,18 @@ describe('where a page is shown', () => {
     refuseTicket = true
     await render()
     expect(host.querySelector('iframe')).toBeNull()
-    expect(host.textContent).toContain('No ticket is available for that.')
-    expect(host.textContent).toContain('It will try again by itself.')
+    // In no word for how pages are shown
+    expect(host.querySelector('.mount-note')!.textContent).toBe('It could not open this just now.It will try again by itself.Try again now')
     expect(asked('mounts:create').length).toBe(1)
     expect(asked('mounts:ticket').length).toBe(1)
+  })
+
+  test('why a page is not given is said once, before it is said to be tried again, and what is so of the page itself in It’s own words', async () => {
+    const { whyNotShown } = await import('./mount')
+    const why = (code: string, message: string) => whyNotShown(new ConvexError({ code, message }))
+    expect(why('rate_limited', 'Too many requests. Try again shortly.')).toBe('It is busy just now.')
+    expect(why('forbidden', 'This display is locked to another page.')).toBe('This display is locked to another page.')
+    expect(why('not_found', 'That page has nothing published yet.')).toBe('That page has nothing published yet.')
   })
 
   test('a showing that met trouble on its way is begun afresh by itself, once, and one the second asking got through is framed with nothing said or written', async () => {
@@ -293,8 +301,8 @@ describe('where a page is shown', () => {
     await renderHeld()
     await act(() => vi.advanceTimersByTimeAsync(2000))
     expect(host.querySelector('iframe')).toBeNull()
-    expect(host.textContent).toContain('Something went wrong. Try again.')
-    expect(host.textContent).toContain('It will try again by itself.')
+    // Not told to try again where it is tried again for them
+    expect(host.querySelector('.mount-note')!.textContent).toBe('It could not open this just now.It will try again by itself.Try again now')
     expect(asked('mounts:ticket').length).toBe(2)
     expect(written.mock.calls).toEqual([['[CONVEX A(mounts:ticket)] [Request ID: 0123456789abcdef] Server Error']])
   })

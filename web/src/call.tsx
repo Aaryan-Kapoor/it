@@ -37,7 +37,7 @@ import { actedIn, attendance, frameSays } from './attended'
 import { askTwice, unlessAnswered } from './backend'
 import { stillTyping } from './keys'
 import { ago, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow, whenLetGo } from './lib'
-import { didNotLoad, faultOf, NotShown, Opening, openAsked, READY_MS, SLOW_MS, useTriedAgain } from './mount'
+import { didNotLoad, faultOf, NotShown, Opening, openAsked, READY_MS, SLOW_MS, useTriedAgain, whyNotShown } from './mount'
 import { say } from './notifications'
 import { thisSession } from './outbox'
 
@@ -319,7 +319,7 @@ export function CallFrame({
         if (!live) return
         // One that was closed meanwhile goes from the screen by itself, as the call does: nothing is said of it
         if ((refusal(err) as { closed?: boolean }).closed) return
-        setFailed(refusal(err).message)
+        setFailed(whyNotShown(err))
       },
     )
     return () => {
