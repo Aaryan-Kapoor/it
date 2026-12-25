@@ -8073,6 +8073,9 @@ async function agents({ page }) {
       // Pressed on its words, the pill is the composer, with the keyboard in them. Its middle may be the count of what needs the person
       await pill.click({ position: { x: 90, y: 28 } })
       await onPages.locator('.cp-words').fill(prompt)
+      // The composer has come up where the pill was pressed, and what lies there takes no second press for a moment
+      // from when it is at rest, as from a finger that taps twice (web/src/press.ts). A person has not chosen anything by then
+      await onPages.waitForTimeout(1200)
       // Each choice is made in a menu, which a control of the composer opens over it
       const menu = (name) => onPages.locator(`.cp [data-menu="${name}"]`)
       const row = (text) =>
