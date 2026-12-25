@@ -217,6 +217,13 @@ describe('the site’s stylesheets', () => {
     expect(rule).not.toMatch(/visibility|display/)
   })
 
+  test('a call over the closed seat is held to what is under the bar and scrolls, and so do more files than the open seat has room for', () => {
+    const seat = sheets.find((s) => s.file === 'workspace.css')!.text
+    expect(seat).toMatch(/\.ws-seat--button \.ws-cap-call \{[^}]*min-height: 0;\s*overflow-y: auto;/)
+    expect(seat).toMatch(/\.ws-seat--button:has\(> \.ws-cap-call\) \{\s*max-height: calc\(100% - /)
+    expect(seat).toMatch(/\.ws-box-files (?:> )?\.att-chips \{\s*max-height: [^;]+;\s*overflow-y: auto;/)
+  })
+
   test('on a phone, the chip of an archived card gives way to its button however the card is touched', () => {
     const grid = sheets.find((s) => s.file === 'grid.css')!.text
     const phone = grid.slice(grid.indexOf('@media (max-width: 760px) {'))

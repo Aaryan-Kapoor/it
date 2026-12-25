@@ -1654,6 +1654,11 @@
   gap: 6px;
   padding: 4px 0 2px;
 }
+/* More files than there is room for scroll in a part of the box, so that the words, Send and the head over them stay in sight */
+.ws-box-files > .att-chips {
+  max-height: 26dvh;
+  overflow-y: auto;
+}
 .ws-dock-in .ws-box-files {
   margin-left: -10px;
 }
