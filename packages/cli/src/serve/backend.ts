@@ -1371,7 +1371,7 @@ async function stopLeft(pid: number, say: (line: string) => void, signal?: Abort
     }
     return true
   }
-  const unasked = interrupt(pid)
+  const unasked = await interrupt(pid)
   if (process.platform === 'win32') {
     // One that was asked, or may have been, is given a while to go before it is ended
     if ((!mayHaveHeard(unasked) || !(await gone(HEARD_MS))) && there()) {
@@ -2148,8 +2148,11 @@ const goneSaid = (pid: number, unasked: Unasked): string => `though the helper t
  * only a program that has a console, and one started with its window hidden may have been
  * given none: the helper then says `no_console`. Whoever asks on Windows therefore never
  * depends on the answer, and ends the program where it could not be asked (see `halt`).
+ *
+ * `gone` settles when the program has gone, where that can be told at once. Nothing is then
+ * left to ask, whether it went for being asked or by itself.
  */
-function interrupt(pid: number): Unasked | undefined {
+async function interrupt(pid: number, gone?: Promise<void>): Promise<Unasked | undefined> {
   // A number that is no process's own would mean every process in this program's group
   if (!Number.isInteger(pid) || pid <= 1) return { code: 'no_process', maybe: false }
   if (process.platform !== 'win32') {
@@ -2170,17 +2173,47 @@ function interrupt(pid: number): Unasked | undefined {
     'Start-Sleep -Milliseconds 500',
     'exit 0',
   ].join('\n')
-  // A helper whose limit ended it is not run again. It may have raised the event already, and
-  // the program may have stopped on it since and its number gone to another program, whose
-  // console a second helper would then reach; and nothing it printed can be counted on to say
-  // how far it got, since what a child printed is not always all read once it is ended. So it is taken for a helper that failed and may have asked: the program is given
-  // its while to go, and is then ended (see `halt`).
+  // A helper that failed is not run again. It may have raised the event already, and the program
+  // may have stopped on it since and its number gone to another program, whose console a second
+  // helper would then reach. So it is taken for a helper that failed and may have asked: the
+  // program is given its while to go, and is then ended (see `halt`). The service goes on
+  // meanwhile, and above all goes on touching its lock on the folder. So Windows may give the
+  // program's number to another as soon as the program has gone, and the helper is ended then.
   const began = performance.now()
-  const ran = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
-    windowsHide: true,
-    timeout: HELPER_MS,
+  const ran = await new Promise<Ended | undefined>((resolve) => {
+    let helper: ChildProcess
+    try {
+      helper = spawn('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+        windowsHide: true,
+        stdio: 'ignore',
+      })
+    } catch (error) {
+      // A few of the reasons a program cannot be started for are told of later, and the others are thrown here
+      return resolve({ status: null, error: error as Error })
+    }
+    const over = (how?: Ended) => {
+      clearTimeout(limit)
+      resolve(how)
+    }
+    const end = () => {
+      try {
+        helper.kill()
+      } catch {}
+      // Nothing waits for one that Windows would not end
+      helper.unref()
+    }
+    const limit = setTimeout(() => {
+      over({ status: null, signal: 'SIGTERM', error: Object.assign(new Error('the helper ran out of time'), { code: 'ETIMEDOUT' }) })
+      end()
+    }, HELPER_MS)
+    helper.on('error', (error) => over({ status: null, error }))
+    helper.once('exit', (status, signal) => over({ status, signal }))
+    void gone?.then(() => {
+      over()
+      end()
+    })
   })
-  return helped(ran, performance.now() - began, HELPER_MS)
+  return ran && helped(ran, performance.now() - began, HELPER_MS)
 }
 
 /**
@@ -2207,6 +2240,8 @@ interface Child {
   pid: number
   /** Settles when the program has ended. */
   ended: Promise<End>
+  /** Settles as soon as it has gone, which may be before everything it wrote has been read. */
+  gone: Promise<void>
   over: () => boolean
   /** The last of what the program wrote. It names folders and may quote what a page stored, so it is kept in memory only, for a person at a terminal. */
   said: () => string[]
@@ -2335,6 +2370,7 @@ function launch(file: string, config: ServiceConfig): Child {
     })
   }
   let over = false
+  const gone = new Promise<void>((resolve) => void child.once('exit', () => resolve()))
   const ended = new Promise<End>((resolve) => {
     // It has ended when it has gone and everything it wrote has been read, which is a moment
     // after it is gone. Whatever holds its output open past that is not waited for.
@@ -2358,7 +2394,7 @@ function launch(file: string, config: ServiceConfig): Child {
       resolve({ code: null, signal: null })
     })
   })
-  return { pid: child.pid ?? 0, ended, over: () => over, said: () => said, why: () => why, end: () => void child.kill() }
+  return { pid: child.pid ?? 0, ended, gone, over: () => over, said: () => said, why: () => why, end: () => void child.kill() }
 }
 
 /** Waits until a program has ended or the time given is up, whichever comes first. Nothing is left waiting once either has come. */
@@ -2407,7 +2443,7 @@ async function halt(child: Child, lock: Held, say: (line: string) => void): Prom
   if (child.over()) return true
   if (process.platform === 'win32') {
     await endedWithin(child, IN_FLIGHT_MS)
-    const unasked = child.over() ? undefined : interrupt(child.pid)
+    const unasked = child.over() ? undefined : await interrupt(child.pid, child.gone)
     // One that was asked, or may have been, is given a while to go before it is ended
     if (mayHaveHeard(unasked)) await endedWithin(child, HEARD_MS)
     if (!child.over()) {
@@ -2427,7 +2463,7 @@ async function halt(child: Child, lock: Held, say: (line: string) => void): Prom
     lock.abandon()
     return false
   }
-  const unasked = interrupt(child.pid)
+  const unasked = await interrupt(child.pid)
   if (unasked) {
     // It may have ended by itself in this very moment, which is as good
     await endedWithin(child, 5000)
