@@ -3017,6 +3017,18 @@ describe.skipIf(process.platform === 'win32' || !python)('the lists a person ask
               session: { harness: 'pi', id: 's1' },
             },
             { id: 'internal-2', slug: 'board', title: 'Tic-tac-toe', agent: 'claude-code', machine: 'the desk', pending: 0, updatedAt: now - 2 * 3_600_000 },
+            {
+              id: 'internal-3',
+              slug: 'plan',
+              title: 'Trip plan',
+              shownAs: 'Lisbon',
+              workspace: 'wtrip0000000000000000',
+              face: true,
+              agent: 'pi',
+              machine: 'the desk',
+              pending: 0,
+              updatedAt: now - 3 * 3_600_000,
+            },
           ]
         : asked.path === 'displays:list'
           ? [{ id: 'd1', name: 'Kitchen', paired: true, lastSeenAt: now - 10_000 }]
@@ -3026,9 +3038,11 @@ describe.skipIf(process.platform === 'win32' || !python)('the lists a person ask
     )
     try {
       expect((await atTerminal(m, ['list'], b.env)).shown.split('\n')).toEqual([
-        '2 pages, the newest first:',
-        '  counter  Counter      Pi on the desk           3 min ago  2 waiting',
-        '  board    Tic-tac-toe  Claude Code on the desk  2 h ago',
+        '3 pages, the newest first:',
+        '  counter  Counter      Pi on the desk                  3 min ago  2 waiting',
+        '  board    Tic-tac-toe  Claude Code on the desk         2 h ago',
+        // One that a workspace shows is named as the site names it
+        '  plan     Lisbon       Pi on the desk, in a workspace  3 h ago',
         '',
       ])
       expect((await atTerminal(m, ['displays'], b.env)).shown.split('\n')).toEqual([
@@ -3044,10 +3058,10 @@ describe.skipIf(process.platform === 'win32' || !python)('the lists a person ask
         '',
       ])
       // Read by a program, and asked for as JSON at a terminal, they are the JSON they always were
-      expect(printed(await run(m, ['list'], b.env)).map((p: { id: string }) => p.id)).toEqual(['counter', 'board'])
-      expect(JSON.parse((await atTerminal(m, ['list', '--json'], b.env)).shown).length).toBe(2)
+      expect(printed(await run(m, ['list'], b.env)).map((p: { id: string }) => p.id)).toEqual(['counter', 'board', 'plan'])
+      expect(JSON.parse((await atTerminal(m, ['list', '--json'], b.env)).shown).length).toBe(3)
       // And for an agent whose app gives its commands a terminal: the mark the app puts on them says who is reading
-      expect(JSON.parse((await atTerminal(m, ['list'], { ...b.env, PI_SESSION_ID: 'a-conversation' })).shown).length).toBe(2)
+      expect(JSON.parse((await atTerminal(m, ['list'], { ...b.env, PI_SESSION_ID: 'a-conversation' })).shown).length).toBe(3)
       expect(JSON.parse((await atTerminal(m, ['displays'], { ...b.env, CODEX_THREAD_ID: 'a-thread' })).shown)[0].name).toBe('Kitchen')
     } finally {
       await b.close()

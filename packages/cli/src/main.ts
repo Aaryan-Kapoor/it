@@ -4586,7 +4586,8 @@ async function main(given: string[]): Promise<void> {
         ...columns(
           pages.map((p) => [
             `  ${String(p.id)}`,
-            String(p.title ?? ''),
+            // By the name the person sees it under on the site, where a workspace shows it
+            String(p.shownAs ?? p.title ?? ''),
             [appName(p.agent), p.machine].filter(Boolean).join(' on ') + (p.workspace ? ', in a workspace' : ''),
             ago(p.updatedAt),
             Number(p.pending) > 0 ? `${p.pending} waiting` : '',

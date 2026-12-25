@@ -777,6 +777,11 @@ describe('the pages of a workspace', () => {
     const listed = new Map((await f.owner.query(api.artifacts.list, {})).map((a) => [a.slug, [a.workspace, a.face ?? false]]))
     expect(listed.get('garden-plan')).toEqual([key, true])
     expect(listed.get('garden-shopping')).toEqual([key, false])
+    // The one it shows goes by the workspace's name on the site, which is said beside its own title
+    await f.owner.mutation(api.workspaces.rename, { key, title: 'Our garden' })
+    const named = new Map((await f.owner.query(api.artifacts.list, {})).map((a) => [a.slug, [a.title, a.shownAs ?? null]]))
+    expect(named.get('garden-plan')).toEqual(['Garden plan', 'Our garden'])
+    expect(named.get('garden-shopping')).toEqual(['Garden shopping', null])
     // What is typed with a page there still goes to the conversation, by the workspace's own record
     await f.message(key, 'Bigger beds', 'typed-with-a-page')
     expect((await f.inbox()).clicks.map((c) => [c.name, c.workspace])).toEqual([['it:message', key]])

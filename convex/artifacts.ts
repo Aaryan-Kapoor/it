@@ -92,8 +92,9 @@ export const list = query({
       cards.push({
         ...card(a, a.waiting ?? 0, machine?.name ?? null),
         workspace: workspace?.key ?? null,
-        // Whether it is the page its workspace shows: another of its pages is shown as itself
-        ...(workspace?.face === a._id ? { face: true } : {}),
+        // Whether it is the page its workspace shows, and then the name it goes by on the site, which
+        // is the workspace's (`nameOfPage`): another of its pages is shown as itself
+        ...(workspace?.face === a._id ? { face: true, shownAs: workspace.title } : {}),
         call: calls.has(a._id) ? callSaid(calls.get(a._id)!) : null,
         // What the grid's card goes by to say that the page's agent is at work, as the page's own
         // bar does: the turn of its conversation, when its machine was last heard from, and when a
