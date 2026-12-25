@@ -497,7 +497,8 @@ export function makeDoor(config: ServiceConfig, backend: Backend, say: (line: st
     if (!asked.startsWith('/')) {
       // Inside the standalone program Bun hands the door every target written out in full, with
       // the scheme of the connection it came on, which is plain http even where Tailscale took
-      // the request over https and handed it on: so that scheme names the same place too.
+      // the request over https and handed it on: so that scheme names the same place too. The
+      // place Bun writes there is always the request's Host, whatever place its target named.
       const full = placeOf(asked, schemeOf(a)) ?? (secured(a) ? placeOf(asked, SCHEME) : null)
       if (!full || full.name !== host.name || full.port !== host.port) return null
       asked = full.rest
