@@ -386,6 +386,9 @@ jobs:
       - name: A reopened run on Windows says how it went, under Bun
         if: runner.os == 'Windows'
         run: npm ci && npm run generate && bun test ./packages/cli/wake-windows.test.ts
+      - name: What the standalone program asks Windows itself, under Bun
+        if: runner.os == 'Windows'
+        run: bun test ./packages/cli/win32.test.ts
 
   # Everything together on the runner, as a person has it: It running as one
   # service, which starts the backend program, opens the door and runs the
