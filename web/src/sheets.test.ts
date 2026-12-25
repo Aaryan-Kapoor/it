@@ -177,6 +177,10 @@ describe('the site’s stylesheets', () => {
     expect(rules('workspace.css', '.ws-panel').filter((r) => r.includes('--bar-h'))).toEqual([])
   })
 
+  test('the handle of a sheet is as tall as a finger', () => {
+    expect(/\n\.pop-handle \{([^}]*)\}/.exec(sheets.find((s) => s.file === 'pill.css')!.text)![1]).toContain('height: 40px')
+  })
+
   test('the composer under a sheet that is typed in can take the keyboard back as the sheet closes: it is clear, and not hidden', () => {
     const rule = /:root\[data-sheet="typing"\] \.pl-dock[^{]*\{([^}]*)\}/.exec(sheets.find((s) => s.file === 'pill.css')!.text)![1]!
     expect(rule).toContain('opacity: 0')

@@ -1836,6 +1836,29 @@ describe('on a phone', () => {
     expect(document.activeElement).toBe(area())
   })
 
+  test('a sheet goes down with the finger that draws it, and closes as it is let go far enough down; brought back up first, it stays', async () => {
+    await shown()
+    await open()
+    await click(control('model'))
+    const sheet = pop()!
+    const finger = (type: string, y: number) =>
+      act(async () => void sheet.querySelector('.pop-handle')!.dispatchEvent(new MouseEvent(type, { bubbles: true, clientX: 195, clientY: y })))
+    await finger('pointerdown', 500)
+    await finger('pointermove', 620)
+    // It is still there under the finger, as far down as that is
+    expect([pop(), sheet.style.translate]).toEqual([sheet, '0 120px'])
+    await finger('pointermove', 510)
+    await finger('pointerup', 510)
+    expect([pop(), sheet.style.translate]).toEqual([sheet, ''])
+    // Drawn up it goes nowhere
+    await finger('pointerdown', 500)
+    await finger('pointermove', 400)
+    expect(sheet.style.translate).toBe('0 0px')
+    await finger('pointermove', 560)
+    await finger('pointerup', 560)
+    expect(pop()).toBeNull()
+  })
+
   test('Back closes the sheet, and then the composer with what is written in it kept, and only then leaves Pages', async () => {
     vi.stubGlobal('matchMedia', (q: string) => ({ matches: /720px|pointer: coarse/.test(q), addEventListener() {}, removeEventListener() {} }))
     history.replaceState(null, '', '/machines')

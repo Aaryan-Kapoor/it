@@ -1287,6 +1287,9 @@ describe('on a phone', () => {
     expect(opened).toEqual([])
     await finger('pointerdown', 400)
     await finger('pointermove', 460)
+    // It goes down with the finger, and closes as that lets go of it
+    expect([opened, host.querySelector<HTMLElement>('.ws-panel')!.style.translate]).toEqual([[], '0 60px'])
+    await finger('pointerup', 460)
     expect(opened).toEqual([false])
     await act(async () => (host.querySelector('.ws-ground') as HTMLElement).click())
     expect(opened).toEqual([false, false])
