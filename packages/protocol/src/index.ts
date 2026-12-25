@@ -185,7 +185,17 @@ export const TAKES = {
    * the whole query.
    */
   stillsOlder: 'pictures.index.older',
+  /**
+   * The notifications being opened, told from one being put away (`opened` on `notifications.seen`):
+   * one that waits for the person (`waitsForPerson`) is counted as new, and stays over the screens,
+   * until it is answered or put away. To a backend that does not name this, the site names only
+   * the others as the notifications are opened, since such a one would count every one of them as put away.
+   */
+  notificationsOpened: 'notifications.seen.opened',
 } as const
+
+/** Whether a notification waits for the person, as one that asks something or was marked to stay does, where any other goes by itself. */
+export const waitsForPerson = (n: { sticky: boolean; buttons?: readonly unknown[] }): boolean => n.sticky || (n.buttons?.length ?? 0) > 0
 
 /**
  * The site's own controls whose use is counted, as `site.used`, each said in one word and nothing

@@ -179,7 +179,7 @@ The code pairs one browser, once, and works for ten minutes. Opening the address
 
 A screen paired this way can open every one of your pages and answer on any of them, can be named, takes notifications and can sign itself out. So pair only screens that are yours. It cannot delete a page, and your machines, your other displays and what It holds are looked after only from a browser paired with `it site`. Nor does It keep a screen lit: a tablet or a television that is to go on showing a page has to be told, in its own settings, not to turn its screen off.
 
-A notification sent to every display that is put away on such a screen, or seen in its tray, is put away or seen there alone, and stays new in your own browsers. In one of those, putting it away puts it away on every screen.
+A notification sent to every display that is put away on such a screen, or seen in its tray, is put away or seen there alone, and stays new in your own browsers. In one of those, putting it away puts it away on every screen, and opening the notifications takes the ones that go by themselves from every screen and counts them no more. One with buttons, or that its agent marked to stay, stays there and is counted until you answer it or put it away on any of them.
 
 ## The network
 
