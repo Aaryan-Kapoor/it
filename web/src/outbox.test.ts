@@ -1496,6 +1496,19 @@ describe('a click or typed message given up with nobody there to be told', () =>
     expect([givenUpFor('alice'), stored()]).toEqual([{ clicks: 0, messages: 1 }, ['it.outbox.alice.page1.typed-gone-0004']])
   })
 
+  test('a typed message It is there for and does not take yet says why while it waits, and no more once it was taken', async () => {
+    outboxBelongsTo('alice', 'session-1')
+    const why = () => pendingMessages('alice', 'page1').map((m) => m.notYet)
+    left('alice', 'session-1', 'typed-waits-0001', typed)
+    await drain(backend([new ConvexError({ code: 'limit', message: 'Too many actions on this page are waiting for its agent.' })]).client, 'alice')
+    expect(why()).toEqual(['Too many actions on this page are waiting for its agent'])
+    // Trouble in It is said to be that, and never in the words of the backend's own client
+    await drain(backend([new Error('[CONVEX M(actions:message)] [Request ID: 0123] Server Error')]).client, 'alice')
+    expect(why()).toEqual(['Something went wrong in It'])
+    await drain(backend([{ actionId: 'a1' }]).client, 'alice')
+    expect(why()).toEqual([])
+  })
+
   test('a click lost to trouble in It is said to have met that, in words for a person', () => {
     noteLost('alice', 'page1', new Error('[CONVEX M(actions:submit)] [Request ID: 0123] Server Error\n  Called by client'))
     expect(refusedLately('alice', 'page1')?.why).toBe('Something went wrong. Try again.')

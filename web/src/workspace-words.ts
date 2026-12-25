@@ -591,6 +591,7 @@ export type Delivery =
   | { is: 'sending' }
   | { is: 'uploading'; sent: number }
   | { is: 'saved' }
+  | { is: 'notYet'; why: string }
   | { is: 'refused'; why: string }
   | { is: 'sent' }
   | { is: 'busy' }
@@ -608,6 +609,8 @@ export function deliverySaid(d: Delivery, named: string | null): string {
       return d.sent >= 1 ? 'Files sent, waiting for It to take them' : `Sending the files, ${Math.floor(d.sent * 100)}%`
     case 'saved':
       return 'Saved on this browser, and sent when It is back'
+    case 'notYet':
+      return `Not sent yet. ${d.why}. It goes by itself once it can`
     case 'refused':
       return `Not sent: ${d.why.replace(/[.\s]+$/, '')}`
     case 'sent':
@@ -660,13 +663,20 @@ export function deliveryOf(fate: MessageFate | null, w: Pick<Workspace, 'bound'>
 
 /**
  * Where a message this browser still holds has got to. A connection can say it is there and carry
- * nothing, so one not taken within a few seconds is said to be kept here, until it is taken.
+ * nothing, so one not taken within a few seconds is said to be kept here, until it is taken. Where It
+ * was there and answered that it does not take it yet, why is said, and not that It is away.
  */
-export function heldDelivery(h: { at: number; refused?: string; sending: boolean; progress?: number }, now: number, connected: boolean): Delivery {
+export function heldDelivery(
+  h: { at: number; refused?: string; notYet?: string; sending: boolean; progress?: number },
+  now: number,
+  connected: boolean,
+): Delivery {
   if (h.refused) return { is: 'refused', why: h.refused }
-  if (!h.sending || !connected) return { is: 'saved' }
+  if (!connected) return { is: 'saved' }
+  const waits: Delivery = h.notYet ? { is: 'notYet', why: h.notYet } : { is: 'saved' }
+  if (!h.sending) return waits
   if (h.progress !== undefined) return { is: 'uploading', sent: h.progress }
-  return now - h.at < ON_ITS_WAY_MS ? { is: 'sending' } : { is: 'saved' }
+  return now - h.at < ON_ITS_WAY_MS ? { is: 'sending' } : waits
 }
 
 /** One message of the conversation as the view lists it, the person's own with where it has got to. */

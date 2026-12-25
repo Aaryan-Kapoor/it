@@ -394,6 +394,11 @@ describe('where what the person typed has got to', () => {
     )
     expect(said[0]!.first).toBe(true)
     expect(said.slice(1).map((m) => m.delivery)).toEqual([{ is: 'sending' }, { is: 'saved' }, { is: 'refused', why: 'A message is at most 4000 characters.' }])
+    // One that It was there for and did not take is said to wait for that, and for It only while it is away
+    const full = { id: 'x', text: 'one', at: NOW - 5000, sending: true, notYet: 'Too many actions on this page are waiting for its agent' }
+    const waits = (connected: boolean) => conversationOf(ws(), [full], 'working', NOW, connected)[1]!.delivery!
+    expect(deliverySaid(waits(true), 'Codex')).toBe('Not sent yet. Too many actions on this page are waiting for its agent. It goes by itself once it can')
+    expect(waits(false)).toEqual({ is: 'saved' })
     // Without a connection, nothing is said to be on its way, and nor is one that has not been taken after a few seconds
     expect(conversationOf(ws(), [{ id: 'x', text: 'one', at: NOW - 5000, sending: true }], 'working', NOW, true)[1]!.delivery).toEqual({ is: 'saved' })
     expect(conversationOf(ws(), [{ id: 'x', text: 'one', at: NOW, sending: true }], 'working', NOW, false)[1]!.delivery).toEqual({ is: 'saved' })

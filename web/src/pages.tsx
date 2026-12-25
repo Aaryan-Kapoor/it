@@ -1509,7 +1509,7 @@ function Talk({
   }
   /** What the person typed, as their own bubble with where it has got to, drawn as not yet gone where it waits in this browser. */
   const mine = (m: Said) => (
-    <p className={`page-talk-mine${m.delivery?.is === 'saved' || m.delivery?.is === 'refused' ? ' page-talk-mine--held' : ''}`} key={m.id}>
+    <p className={`page-talk-mine${['saved', 'notYet', 'refused'].includes(m.delivery?.is ?? '') ? ' page-talk-mine--held' : ''}`} key={m.id}>
       <span className="page-talk-text" dir="auto">
         {m.text}
       </span>

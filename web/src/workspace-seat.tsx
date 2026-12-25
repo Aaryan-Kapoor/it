@@ -815,7 +815,7 @@ export type Doing = { text: string; at: number }
 /** A message of the conversation, or a run of the agent's lines of what it was doing with no message between them. */
 export type Told = { said: Said } | { doing: Doing[] }
 /** What this browser still holds of the person's, and It has not yet: the newest of the conversation, timed by this browser's clock. */
-const HELD_HERE: ReadonlySet<string> = new Set(['sending', 'uploading', 'saved', 'refused'])
+const HELD_HERE: ReadonlySet<string> = new Set(['sending', 'uploading', 'saved', 'notYet', 'refused'])
 
 /**
  * The conversation with the agent's lines of what it was doing put among its messages, each

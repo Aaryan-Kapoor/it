@@ -173,14 +173,14 @@ describe('the box a person types to a page’s agent in', () => {
     ])
   })
 
-  test('one It is not there to take is not put back in the box, and is said to wait until it goes by itself', async () => {
+  test('one It does not take yet is not put back in the box, and is said to wait, and why, until it goes by itself', async () => {
     await shown()
     await act(async () => opener().click())
     await type('Add a soup')
     await act(async () => send().click())
     await act(async () => answer!.refuse(new ConvexError({ code: 'unavailable', message: 'Not now.' })))
     expect(box()!.value).toBe('')
-    expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('Add a soupSaved on this browser, and sent when It is back')
+    expect(host.querySelector('.page-talk-mine--held')?.textContent).toBe('Add a soupNot sent yet. Not now. It goes by itself once it can')
     expect(host.querySelector('.page-talk .error')).toBeNull()
     const id = messageMutation.mock.calls[0]![1].clientActionId
     await tick()
