@@ -835,6 +835,31 @@ describe('adding a machine', () => {
     expect(text('[role="alert"]')).toBe('Too many at once. Try again in a moment.')
   })
 
+  test('Try again for a code that was refused says that one is being made, and asks for one, however often it is pressed', async () => {
+    const { ConvexError } = await import('convex/values')
+    let answer!: { yes: (v: unknown) => void; no: (e: unknown) => void }
+    answers['sessions:inviteMachine'] = () => new Promise((yes, no) => (answer = { yes, no }))
+    watched['network:get'] = { on: true, addresses: [LAN] }
+    await machines()
+    await press('Add a machine')
+    const refuse = () => act(async () => answer.no(new ConvexError({ code: 'rate_limited', message: 'Too many at once. Try again in a moment.' })))
+    const lede = () => document.querySelector('.pairing .modal-lede')?.textContent ?? null
+    expect(lede()).toBe('Making a code…')
+    await refuse()
+    expect([lede(), text('[role="alert"]')]).toEqual([null, 'Too many at once. Try again in a moment.'])
+    const again = [...document.querySelectorAll('button')].find((b) => b.textContent === 'Try again')!
+    again.focus()
+    for (let n = 0; n < 3; n++) await press('Try again')
+    expect([lede(), document.querySelector('.pairing [role="alert"]')]).toEqual(['Making a code…', null])
+    expect(calls.filter((fn) => fn === 'sessions:inviteMachine')).toHaveLength(2)
+    // Refused again, it is said again, and the keyboard is still where it is pressed
+    await refuse()
+    expect([text('[role="alert"]'), document.activeElement === again]).toEqual(['Too many at once. Try again in a moment.', true])
+    await press('Try again')
+    await act(async () => answer.yes({ code: CODE, expiresAt: Date.now() + 60_000 }))
+    expect(document.querySelector('.pair-command')).not.toBeNull()
+  })
+
   const MACHINE = {
     id: 'machine-1',
     name: 'the desk',
