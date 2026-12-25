@@ -256,7 +256,7 @@ describe('the steps of a start', () => {
     expect(stepsOf({ ...waiting, facts: { ...FACTS, start: 'pending', ahead: 2 } }, 'waiting', NOW)[0]!.text).toBe('Waiting for studio to take the start')
     expect(stepsOf({ ...waiting, facts: { ...FACTS, start: 'pending', ahead: 3 } }, 'waiting', NOW)[0]).toEqual({
       kind: 'wait',
-      text: 'Waiting for studio, which starts three agents at a time and has three on their first turn. This one begins when one of them ends',
+      text: 'Waiting for studio, which starts three agents at a time. This one begins as soon as there is room for it',
       since: NOW - 5000,
     })
     expect(seatLine({ ...waiting, facts: { ...FACTS, start: 'pending', ahead: 3 } }, 'waiting', NOW).text).toBe(
