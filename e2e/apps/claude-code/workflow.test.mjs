@@ -27,7 +27,7 @@ describe('the workflow that runs the real Claude Code', () => {
   })
 
   test('runs on pull requests, on pushes to master, every night and by hand, and blocks nothing by its own leave', () => {
-    expect(workflow).toMatch(/^on:\n {2}pull_request:\n {2}push:\n {4}branches: \[master\]\n {2}schedule:\n {4}- cron: '[^']+'\n {2}workflow_dispatch:\n/m)
+    expect(workflow).toMatch(/^on:\n(?: {2}#.*\n)* {2}pull_request:\n {4}paths:\n {6}- '\*\*'\n(?: {6}- '[^']+'\n)+ {2}push:\n {4}branches: \[master\]\n {2}schedule:\n {4}- cron: '[^']+'\n {2}workflow_dispatch:\n/m)
     expect(workflow).not.toMatch(/continue-on-error/)
     expect(workflow).toMatch(/which: \[oldest, newest\]/)
   })

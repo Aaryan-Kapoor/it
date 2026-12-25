@@ -23,7 +23,35 @@ name: Claude Code, the real app
 # Every action is pinned to a commit, the checkout keeps no credentials, the token can only
 # read, and no job is given a secret.
 on:
+  # Not where a pull request changes only what this run neither builds nor starts: documents, tests,
+  # other agent apps' add-ons and scripts. Everything else runs it. No merge waits for this workflow, so
+  # one that is left out holds nothing up; the gate, it.yml, must never be given such a list.
   pull_request:
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!*.md'
+      - '!**/*.test.ts'
+      - '!**/*.test.mjs'
+      - '!addons/codex/**'
+      - '!addons/hermes/**'
+      - '!addons/openclaw/**'
+      - '!addons/opencode/**'
+      - '!addons/pi/**'
+      - '!e2e/apps/codex.mjs'
+      - '!e2e/apps/codex/**'
+      - '!e2e/apps/hermes.mjs'
+      - '!e2e/apps/hermes/**'
+      - '!e2e/apps/opencode.mjs'
+      - '!e2e/apps/opencode/**'
+      - '!e2e/apps/pi.mjs'
+      - '!e2e/apps/pi/**'
+      - '!e2e/apps/t3-code.mjs'
+      - '!e2e/apps/t3-code/**'
+      - '!e2e/run.mjs'
+      - '!e2e/fixtures/**'
+      - '!.github/workflows/**'
+      - '.github/workflows/app-claude-code.yml'
   push:
     branches: [master]
   schedule:
