@@ -252,14 +252,20 @@ describe('what the jobs are held to running', () => {
     expect(hermes[0]).toMatch(/if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 && runner\.os == 'Linux' \}\}$/m)
   })
 
-  test('no step is allowed to fail without failing its job, except the audit of what only the build and the tests use', () => {
+  test('no step is allowed to fail without failing its job, except the audit of what only the build and the tests use, and the note of which files passed', () => {
     // A step may run whatever became of the one before it. That is not the same: its own failure still fails the job.
     const allowed = Object.keys(jobs).flatMap((id) =>
       steps(id)
         .filter((step) => /continue-on-error/.test(step))
         .map((step) => `${id}: ${step.trim().split('\n')[0]}`),
     )
-    expect(allowed).toEqual(["audit: - name: Everything, the build's and the tests' tools included"])
+    expect(allowed).toEqual([
+      "audit: - name: Everything, the build's and the tests' tools included",
+      'ok: - name: Say which files passed',
+      expect.stringMatching(/^ok: - uses: actions\/upload-artifact@/),
+    ])
+    // Both come after the step that decides, which nothing excuses
+    expect(stepWith(GATE, 'RESULTS:')).toBe(0)
   })
 
   test('the end-to-end suite runs in full with the Node bundle and in its quick form with the standalone program', () => {
