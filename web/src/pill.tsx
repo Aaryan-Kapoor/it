@@ -19,7 +19,7 @@
 import { TAKES } from '@it/protocol'
 import { type KeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { appName } from './appmark'
-import { changeDraft, draftOf, useAttach, useDraft, useDropped } from './attach'
+import { changeDraft, draftOf, lostSaid, useAttach, useDraft, useDropped } from './attach'
 import { CallCount, CallWindow, useQueue } from './calls'
 import { Composer, type Sent, useStarting } from './composer'
 import { useChoices } from './composer-choices'
@@ -227,23 +227,23 @@ export function Pill({
   // back once this is started, emptied or changed for it
   const [aside] = useDraft(ASIDE)
   const putAside = () => {
-    const { text, files } = draftOf(DRAFT)
+    const { text, files, lost } = draftOf(DRAFT)
     // What it was filled in with and nobody has changed is nobody's words: it is in the start that failed
     if (!files.length && (!text.trim() || text === filledWith)) return
-    changeDraft(ASIDE, (d) => ({ ...d, text: [d.text, text].filter((t) => t.trim()).join('\n\n'), files: [...d.files, ...files] }))
+    changeDraft(ASIDE, (d) => ({ ...d, text: [d.text, text].filter((t) => t.trim()).join('\n\n'), files: [...d.files, ...files], lost: lost ?? d.lost }))
   }
   const bringBack = () => {
-    const { text, files } = draftOf(ASIDE)
+    const { text, files, lost } = draftOf(ASIDE)
     if (!holdsWords(ASIDE)) return
     changeDraft(ASIDE, () => ({ text: '', files: [], failed: null }))
     putAside()
-    change((d) => ({ ...d, text, files }))
+    change((d) => ({ ...d, text, files, lost }))
     filledWith = null
   }
   const fill = (f: StartFill) => {
     putAside()
     filledWith = f.prompt
-    setText(f.prompt)
+    change((d) => ({ ...d, text: f.prompt, lost: undefined }))
     att.clear()
     att.add(takeStartFiles())
     c.fill(f)
@@ -474,8 +474,11 @@ export function Pill({
               text={draft.text}
               onText={setText}
               att={att}
-              refusedFiles={refusedFiles}
-              onRefusedFiles={setRefusedFiles}
+              refusedFiles={refusedFiles ?? lostSaid(draft.lost)}
+              onRefusedFiles={(why) => {
+                setRefusedFiles(why)
+                change((d) => ({ ...d, lost: undefined }))
+              }}
               show={show}
               onShow={setShow}
               big={big && !phone}

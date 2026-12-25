@@ -16,6 +16,7 @@ import {
   FileChips,
   FilesSent,
   giveBack,
+  lostSaid,
   NotSent,
   type Picked,
   tooLongSaid,
@@ -1035,7 +1036,9 @@ export function TypeBox({
   // and what starts the agent again is one start, which the next waits for too
   const [going, setGoing] = useState(0)
   const [ahead, setAhead] = useState(0)
-  const [refused, setRefused] = useState<string | null>(null)
+  const [notAdded, setRefused] = useState<string | null>(null)
+  /** What is said of the files of this box: that some were not added, or that a reload let go of them. */
+  const refused = notAdded ?? lostSaid(draft.lost)
   const att = useAttach(setRefused, [draft.files, (fn) => change((d) => ({ ...d, files: fn(d.files) }))])
   const dropping = useDropped(takesFiles, att.add)
   const box = useRef<HTMLTextAreaElement>(null)
@@ -1143,7 +1146,14 @@ export function TypeBox({
           {takesFiles && refused && (
             <p className="ws-box-refused" role="status">
               <span>{refused}</span>
-              <button type="button" className="ws-box-again" onClick={() => setRefused(null)}>
+              <button
+                type="button"
+                className="ws-box-again"
+                onClick={() => {
+                  setRefused(null)
+                  change((d) => ({ ...d, lost: undefined }))
+                }}
+              >
                 OK
               </button>
             </p>
@@ -1179,11 +1189,13 @@ export function TypeBox({
             ? 'Too long'
             : failed
               ? 'Not sent'
-              : refused
+              : notAdded
                 ? att.files.length
                   ? 'Not all added'
                   : 'Not added'
-                : `${att.files.length} ${att.files.length === 1 ? 'file' : 'files'}`}
+                : refused
+                  ? 'File not kept'
+                  : `${att.files.length} ${att.files.length === 1 ? 'file' : 'files'}`}
         </span>
       )}
       {children}

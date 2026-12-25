@@ -1,6 +1,7 @@
 // What a person types to an agent, in every box there is for it: it is sent, once, or it is still
 // there, whatever becomes of it, whatever is typed or sent after it, and through a reload of the
 // tab. The boxes over the site's own way of sending, in a stand-in browser with a stand-in backend.
+import { TAKES } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { act, createElement, type ReactElement } from 'react'
@@ -132,6 +133,27 @@ test.each(BOXES)(
   },
   30_000,
 )
+
+test('a file added to a workspace’s box is said to be gone once the tab was reloaded, until the person has read it', async () => {
+  const draw = async () => {
+    // To an It that takes files with what is typed
+    ;(await import('./lib')).learnTakes([TAKES.workspaceFiles])
+    return BOXES[1]![2]()
+  }
+  await load(draw)
+  await type('Read this')
+  await act(async () => {
+    const { changeDraft } = await import('./attach')
+    changeDraft(KEY, (d) => ({ ...d, files: [{ id: 'f1', file: new File(['x'], 'plan.txt') }] }))
+  })
+  window.dispatchEvent(new Event('pagehide'))
+  await leave()
+  await load(draw)
+  const said = () => host.querySelector('.ws-box-refused span')?.textContent
+  expect([box().value, said()]).toEqual(['Read this', 'plan.txt was let go of as this tab was reloaded. Attach it again to send it.'])
+  await press('OK')
+  expect([box().value, said()]).toEqual(['Read this', undefined])
+})
 
 test.each(BOXES)(
   'words refused %s with nothing typed since go back into it to be mended, and are sent once mended',
