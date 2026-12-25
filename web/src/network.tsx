@@ -115,11 +115,6 @@ const onThatMachine = () => ['localhost', '127.0.0.1', '[::1]'].includes(locatio
 export function useNetwork() {
   const said = useQuery(api.network.get, {}) as Stands | undefined
   const convex = useConvex()
-  // Looked at again every second, for the two waits below. The time `useNow` gives is the
-  // backend's, and is not what they are counted by: an asking is timed from when this browser
-  // made it, by this browser's own clock, and one that is ahead of the backend's would
-  // otherwise wait as much longer as it is ahead
-  useNow(1000)
   /**
    * What was asked here and is not yet over: for which way, when by this browser's clock, and
    * the name the backend gave the asking, once it has. An answer is this asking's only if it
@@ -127,6 +122,16 @@ export function useNetwork() {
    * for the answer to this, and what the other was refused is not said here.
    */
   const [mine, setMine] = useState<{ to: Way; at: number; id: number | null } | null>(null)
+  // Looked at again every second while something asked is waited for, for the two waits below, and
+  // not otherwise: all of Displays was drawn anew each second. An asking is timed from when this
+  // browser made it, by this browser's own clock, and not by the backend's: by a clock that is
+  // ahead of the backend's, it would otherwise be waited for as much longer as it is ahead
+  const [, look] = useState(0)
+  useEffect(() => {
+    if (!mine) return
+    const t = setInterval(() => look((n) => n + 1), 1000)
+    return () => clearInterval(t)
+  }, [mine])
   /** When the last asking was made here, which is the one a refusal has to be of to be said here. */
   const last = useRef(0)
   /** Why what was last asked here did not come about, in a sentence, until something else is asked. */

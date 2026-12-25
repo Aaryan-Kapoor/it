@@ -933,6 +933,28 @@ describe('the network as a switch', () => {
     expect(host.querySelector<HTMLFieldSetElement>('.net-ways')!.disabled).toBe(false)
   })
 
+  test('nothing is drawn anew by the clock while nothing asked is waited for', async () => {
+    vi.useFakeTimers()
+    watched['network:get'] = stands()
+    const { useNetwork } = await import('./network')
+    let drawn = 0
+    let ask!: ReturnType<typeof useNetwork>['ask']
+    function Watching() {
+      drawn++
+      ask = useNetwork().ask
+      return null
+    }
+    await show(createElement(Watching))
+    drawn = 0
+    await act(async () => void (await vi.advanceTimersByTimeAsync(10_000)))
+    expect(drawn).toBe(0)
+    // And each second while it is
+    await act(async () => void (await ask('on', async () => true)))
+    drawn = 0
+    await act(async () => void (await vi.advanceTimersByTimeAsync(1000)))
+    expect(drawn).toBeGreaterThan(0)
+  })
+
   test('nobody is left at a choice they cannot make: an asking that nothing is heard of gives the choice back, and says so', async () => {
     vi.useFakeTimers()
     watched['network:get'] = stands()
