@@ -494,6 +494,42 @@ describe('a notice over the screen', () => {
     expect(shown()).toEqual([])
   })
 
+  test('waits behind the composer where that has all of the window, on a phone or as low as one on its side, and is shown beside it on a computer', async () => {
+    let phone = true
+    let turned = () => {}
+    // The media query answers for the window as it is when it is asked
+    const query = {
+      addEventListener: (_: string, fn: () => void) => {
+        turned = fn
+      },
+      removeEventListener() {},
+    }
+    vi.stubGlobal('matchMedia', (q: string) =>
+      Object.defineProperty({ ...query }, 'matches', { get: () => phone && q.includes('720px') && q.includes('max-height: 500px') }),
+    )
+    const dock = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'pl-dock' }))
+    const shape = (to: string) => act(async () => dock.setAttribute('data-shape', to))
+    try {
+      await shape('rest')
+      await toasts()
+      expect(stack().hasAttribute('data-waiting')).toBe(false)
+      await shape('composer')
+      expect(stack().hasAttribute('data-waiting')).toBe(true)
+      // Turned to a window with room for both, it is shown, and once more waits in one without
+      phone = false
+      await act(async () => turned())
+      expect(stack().hasAttribute('data-waiting')).toBe(false)
+      phone = true
+      await act(async () => turned())
+      expect(stack().hasAttribute('data-waiting')).toBe(true)
+      await shape('rest')
+      expect(stack().hasAttribute('data-waiting')).toBe(false)
+    } finally {
+      dock.remove()
+      vi.unstubAllGlobals()
+    }
+  })
+
   test('does not wait behind a dialog that was left open under a page, which is out of sight there with the view it was opened from', async () => {
     await toasts()
     const dialog = document.body.appendChild(Object.assign(document.createElement('div'), { className: 'modal-overlay' }))

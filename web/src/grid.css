@@ -12,6 +12,12 @@
 .site .pl-dock[data-shape="room"] {
   top: calc(var(--bar-h, var(--header-h)) + 32px);
 }
+/* In a low window the bar has scrolled away or is covered with the pages (styles.css): the large composer takes its room too, or it would have less than the small one */
+@media (max-width: 1100px) and (max-height: 500px) {
+  .site .pl-dock[data-shape="room"] {
+    top: 8px;
+  }
+}
 /* Wherever the pill floats, the foot of what is under it, the grid or what someone with no pages
    is shown, can be scrolled clear of it, and of its first-use note while that stands over it
    (edges.ts), and the keys bring what they move to clear of it too. A browser that cannot tell
@@ -107,8 +113,10 @@
     inset 0 0 0 4px color-mix(in oklab, var(--bg) 70%, transparent);
 }
 
-/* A workspace's agent's latest words, where it has no picture yet: the oldest go out of sight at the top first */
+/* A workspace's agent's latest words, where it has no picture yet: the oldest go out of sight at the
+   top first, fading, so that no line is cut through its letters */
 .card-words {
+  mask-image: linear-gradient(to bottom, transparent, #000 18px);
   position: absolute;
   inset: 34px 0 0;
   display: flex;

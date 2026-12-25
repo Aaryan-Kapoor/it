@@ -301,7 +301,10 @@ export function PopRows({ rows, inDialog }: { rows: readonly PopRow[]; inDialog?
       {rows.map((r) => {
         const inner = (
           <>
-            <span className={`pop-name${r.mono ? ' pop-mono' : ''}`}>{r.label}</span>
+            {/* A long name is cut short in the menu, and is whole here. A path goes by its key */}
+            <span className={`pop-name${r.mono ? ' pop-mono' : ''}`} title={typeof r.label === 'string' ? r.label : r.key}>
+              {r.label}
+            </span>
             {r.state && <small>{r.state}</small>}
           </>
         )

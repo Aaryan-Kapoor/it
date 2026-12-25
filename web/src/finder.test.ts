@@ -150,6 +150,8 @@ test('a page is found by its name, its id, its agent app or its machine, as the 
     return [...host.querySelectorAll('.finder-result-title')].map((t) => t.textContent)
   }
   expect(await hits('release')).toEqual(['Release notes'])
+  // A long name is cut short in the list, and is whole under the pointer
+  expect(host.querySelector('.finder-result-title')!.getAttribute('title')).toBe('Release notes')
   expect(await hits('lisbon')).toEqual(['Three days away'])
   expect(await hits('codex')).toEqual(['Three days away'])
   expect(await hits('Laptop')).toEqual(['Release notes'])

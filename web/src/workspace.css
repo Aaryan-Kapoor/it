@@ -1266,6 +1266,8 @@
 }
 .ws-scr b {
   display: block;
+  /* A name with no space in it breaks where it must, as on Displays */
+  overflow-wrap: anywhere;
   font-size: 13px;
   font-weight: 550;
 }
@@ -1366,13 +1368,45 @@
   top: max(var(--ws-band), calc(var(--ws-edge) + env(safe-area-inset-top)));
   flex-direction: column-reverse;
 }
+/* It begins under the bar however low the window is, and what does not fit scrolls in it */
 .ws-seat--button .ws-cap-call {
   width: min(440px, calc(100vw - 2 * var(--ws-edge) - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  min-height: 0;
+  overflow-y: auto;
+}
+.ws-seat--button .ws-cap-call > * {
+  flex: none;
+}
+.ws-seat--button:has(> .ws-cap-call) {
+  max-height: calc(100% - max(var(--ws-band), var(--ws-edge) + env(safe-area-inset-bottom)) - 8px);
 }
 .ws-rest {
+  flex: none;
   display: flex;
   align-items: flex-end;
   gap: 8px;
+}
+/* In a window with hardly any height, as over a phone's keyboard or zoomed in far, a call stands
+   beside the button, as one that is its sentence alone does, and has the height between the bar
+   and the foot: over the button there was no room for what it asks */
+@media (max-height: 320px) {
+  .ws-seat--button:has(> .ws-cap-call) {
+    --ws-band: var(--ws-edge);
+    flex-direction: row;
+    align-items: stretch;
+  }
+  .ws-seat--button[data-corner$="l"]:has(> .ws-cap-call) {
+    flex-direction: row-reverse;
+  }
+  .ws-seat--button .ws-cap-call {
+    width: min(440px, calc(100vw - 2 * var(--ws-edge) - 58px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  }
+  .ws-seat--button > .ws-rest {
+    align-self: flex-end;
+  }
+  .ws-seat--button[data-corner^="t"] > .ws-rest {
+    align-self: flex-start;
+  }
 }
 .ws-seat--button[data-corner$="l"] .ws-rest {
   flex-direction: row-reverse;

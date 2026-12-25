@@ -243,6 +243,11 @@ const OPENED = [
   '.finder-overlay',
   '.modal-overlay',
 ].join(', ')
+/**
+ * And where the window is a phone's, or as low as one on its side, the composer too: over its
+ * keyboard it has all of the window, and a notice from the top lay across what was being typed.
+ */
+const FILLED_BY_COMPOSER = '(max-width: 720px), (max-height: 500px)'
 
 /**
  * Whether something the person opened is over the screen now: looked for again as anything is
@@ -253,11 +258,16 @@ function useOpened(): boolean {
   const path = usePath()
   // biome-ignore lint/correctness/useExhaustiveDependencies: what is in sight is another at another address
   useEffect(() => {
-    const look = () => setOpened(openInSight(OPENED))
+    const filled = typeof matchMedia === 'function' ? matchMedia(FILLED_BY_COMPOSER) : null
+    const look = () => setOpened(openInSight(filled?.matches ? `${OPENED}, .pl-dock[data-shape="composer"]` : OPENED))
     look()
+    filled?.addEventListener?.('change', look)
     const watch = new MutationObserver(look)
     watch.observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ['data-shape'] })
-    return () => watch.disconnect()
+    return () => {
+      watch.disconnect()
+      filled?.removeEventListener?.('change', look)
+    }
   }, [path])
   return opened
 }

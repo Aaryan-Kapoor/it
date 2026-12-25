@@ -136,7 +136,8 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
               onClick={(e) => (opensApart(e) ? openApart(p) : open(p))}
               onAuxClick={(e) => e.button === 1 && openApart(p)}
             >
-              <div className="finder-result-title" dir="auto">
+              {/* A long name is cut short in the list, and is whole here */}
+              <div className="finder-result-title" dir="auto" title={p.title}>
                 {p.title}
               </div>
               <div className="finder-result-sub">{[p.app, ago(p.updatedAt, now)].filter(Boolean).join(' · ')}</div>

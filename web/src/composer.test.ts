@@ -941,6 +941,8 @@ describe('how it asks', () => {
     await open()
     await click(control('asks'))
     expect(rows().map((r) => r.textContent)).toEqual(['Asks first', 'Asks to run', 'Approve for me', 'Never asks'])
+    // A long name is cut short in a menu, and is whole under the pointer
+    expect(rows().map((r) => r.querySelector('.pop-name')!.getAttribute('title'))).toEqual(rows().map((r) => r.textContent))
     await click(row('Asks first'))
     await type('go')
     await key(area(), 'Enter')
@@ -1817,6 +1819,16 @@ describe('on a phone', () => {
     expect(host.querySelector('[aria-label="More room"]')).toBeNull()
     expect(control('folder')!.textContent).toBe('…/it')
     expect(control('folder')!.querySelector('.cp-path')!.getAttribute('title')).toBe('/home/ana/programming/it')
+  })
+
+  test('how it asks is told before Start is pressed: it is named to a reader of the screen, and each way has a picture of its own', async () => {
+    await shown()
+    await open()
+    expect(nameOf(control('asks')!)).toBe('How it asks: Auto')
+    const { askings } = await import('./composer-data')
+    const { askGlyph } = await import('./composer-menus')
+    const pictures = (harness: string) => askings(harness).map((a) => askGlyph(a))
+    for (const harness of ['claude-code', 'codex']) expect([harness, new Set(pictures(harness)).size]).toEqual([harness, askings(harness).length])
   })
 
   test('a menu is a sheet with a handle, which asks for no keyboard, tells the composer how tall it is, and closes on a press behind it', async () => {

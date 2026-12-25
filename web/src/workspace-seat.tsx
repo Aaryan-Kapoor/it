@@ -683,7 +683,7 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
   const body = useRef<HTMLDivElement>(null)
   // It starts at the bottom, where the newest is, and stays there as more comes while the person is there
   useNewest(body, p.conversation)
-  const mode = modeLabel(w.harness, w.mode)
+  const where = [w.machine.name, folderSaid(w.folder), modeLabel(w.harness, w.mode)].filter(Boolean).join(' · ')
   return (
     <section ref={p.box} className="ws-seat ws-seat--open" aria-label={`${p.app}, in ${w.title}`} {...shielded(p.settling)}>
       <Shield on={p.settling} />
@@ -695,8 +695,9 @@ function SeatPanel(p: SeatProps & { app: string; sheet: boolean }) {
           </span>
           <div className="ws-p-title">
             <b>{appChoiceName(w.harness, w.via)}</b>
-            <small>
-              <span className="ws-where">{[w.machine.name, folderSaid(w.folder), mode].filter(Boolean).join(' · ')}</span>
+            {/* A long machine's name pushes the folder and how it asks out of the head, and they are whole here */}
+            <small title={where}>
+              <span className="ws-where">{where}</span>
             </small>
           </div>
           <button type="button" className="ws-b" title="Close (esc)" aria-label="Close" onClick={() => p.onOpen(false)}>
