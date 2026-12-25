@@ -145,7 +145,10 @@ else if (what === 'cards')
     h('ul', { className: 'grid', style: { width: '640px' } },
       ...['One', 'Two'].map((name) =>
         h('li', { key: name, className: 'page-card' },
-          h('a', { className: 'card-preview', href: '#' + name, onClick: () => (window.opened = [...(window.opened || []), name]) }, name)))),
+          h('a', { className: 'card-preview', href: '#' + name, onClick: () => (window.opened = [...(window.opened || []), name]) }, name),
+          h('div', { className: 'card-actions' }, h('button', { type: 'button', className: 'card-action' }, 'Pin')),
+          h('button', { type: 'button', className: 'card-back' }, 'Bring back'))),
+      h('li', { className: 'grid-shield', 'aria-hidden': true })),
   )
 else if (what === 'page') {
   // An ordinary page, shown as the site shows one (mount.tsx), whose actions the site marks by the
@@ -837,6 +840,8 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       try {
         await page.waitForSelector(settling, { state: 'attached' })
         const { x, y } = await at()
+        // The last of them well before it has settled, and less than a moment before the one that is to reach it
+        if (often === 1) await page.waitForTimeout(300)
         for (let n = 0; n < often; n++) {
           await page.mouse.click(x, y)
           if (n < often - 1) await page.waitForTimeout(120)
@@ -931,7 +936,6 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
           const opened = () => page.evaluate(() => (window as unknown as { opened: string[] }).opened)
           expect(await opened()).toEqual(['n2'])
           await page.waitForFunction(() => document.querySelector('.note-shield') === null)
-          await page.waitForTimeout(CALL_STILL_MS + 200)
           const now = await middle(page, '.note-buttons button')
           await page.mouse.click(now.x, now.y)
           expect(await opened()).toEqual(['n2', 'n1'])
@@ -939,6 +943,45 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
         } finally {
           await page.close()
         }
+      }
+    },
+    60_000,
+  )
+
+  test.skipIf(!installed(type))(
+    'nothing of the cards of Pages can be pressed while they settle, the buttons of the one that has the keyboard neither, and nothing beside them is kept from a press',
+    async () => {
+      const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
+      try {
+        await page.goto(`${origin}/?draw=cards`)
+        await page.locator('.card-preview').first().focus()
+        /** What lies at points all over the grid, and just outside of it, as a press would find it. */
+        const hit = () =>
+          page.evaluate(() => {
+            const grid = document.querySelector('.grid')!
+            const { left, top, right, bottom } = grid.getBoundingClientRect()
+            const found = { cards: 0, buttons: 0, shield: 0, outside: 0 }
+            for (let x = left + 2; x < right; x += 6)
+              for (let y = top + 2; y < bottom; y += 6) {
+                const el = document.elementFromPoint(x, y)
+                if (el?.matches('.grid-shield')) found.shield++
+                else if (el?.closest('.card-action, .card-back')) found.buttons++
+                else if (el?.closest('.page-card')) found.cards++
+              }
+            if (document.elementFromPoint(right + 4, top + 4)?.matches('.grid-shield')) found.outside++
+            if (document.elementFromPoint(left + 4, bottom + 4)?.matches('.grid-shield')) found.outside++
+            return found
+          })
+        const still = await hit()
+        expect(still.shield).toBe(0)
+        expect(still.cards).toBeGreaterThan(0)
+        expect(still.buttons).toBeGreaterThan(0)
+        await page.evaluate(() => document.querySelector('.grid')!.setAttribute('data-moved', ''))
+        const settling = await hit()
+        expect(settling).toMatchObject({ cards: 0, buttons: 0, outside: 0 })
+        expect(settling.shield).toBeGreaterThan(still.cards + still.buttons - 1)
+      } finally {
+        await page.close()
       }
     },
     60_000,

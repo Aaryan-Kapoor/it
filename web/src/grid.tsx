@@ -761,6 +761,8 @@ export function PagesGrid({
                   />
                 ),
               )}
+              {/* Over the cards for a moment as they change places by themselves (`usePlaces`) */}
+              <li className="grid-shield" aria-hidden="true" />
             </ul>
           )}
         </main>
@@ -1163,6 +1165,7 @@ function Archived({ onKeyDown, ...of }: ArchivedOf & { onKeyDown: (e: ReactKeybo
     <ul className="grid" ref={list} onKeyDown={onKeyDown}>
       {/* What is looked for may be among those not asked for yet, so a search asks for them all */}
       <ArchivedPage {...of} cursor={null} left={of.query.trim() ? Number.POSITIVE_INFINITY : upTo} before={0} onMore={more} onCome={come} />
+      <li className="grid-shield" aria-hidden="true" />
     </ul>
   )
 }

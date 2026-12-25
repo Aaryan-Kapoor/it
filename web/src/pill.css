@@ -911,9 +911,8 @@
   place-content: start;
   text-align: start;
 }
-/* One that has only just come takes no press yet, and one that was answered takes none again.
-   Nor does one under files dragged over Pages, which are dropped on Pages and not into the call */
-:where(:root:not([data-as-seen])) .cw[data-fresh] .cw-page,
+/* One that was answered takes no press again. Nor does one under files dragged over Pages, which are
+   dropped on Pages and not into the call. One that has only just come is under the shield above */
 .cw[data-sent] .cw-page,
 .pl[data-drop] .cw-page {
   pointer-events: none;

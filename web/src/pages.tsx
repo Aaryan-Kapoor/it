@@ -356,6 +356,7 @@ export function Grid({
             />
           )
         })}
+        <li className="grid-shield" aria-hidden="true" />
       </ul>
       {asking}
     </main>
