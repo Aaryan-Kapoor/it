@@ -734,18 +734,25 @@ export function conversationOf(
   return out
 }
 
+/** How long something took, with its units: `42 s`, `11 min 24 s`, `2 h 5 min`. Rounded to whole seconds first, so that none is said as 60 s. */
+export function lengthSaid(ms: number): string {
+  const all = Math.max(1, Math.round(ms / 1000))
+  const h = Math.floor(all / 3600)
+  const m = Math.floor((all % 3600) / 60)
+  const parts = h > 0 ? [`${h} h`, m && `${m} min`] : [m && `${m} min`, all % 60 && `${all % 60} s`]
+  return parts.filter(Boolean).join(' ')
+}
+
 /**
  * The agent's lines of what it is doing that came between two of the person's messages, folded
- * into one row of the open seat: how many, and how long from the first to the last, in whole
- * seconds under a minute and by the clock after, as a step of the start says it.
+ * into one row of the open seat: how many, and how long from the first to the last. It stands among
+ * the times of the messages, and so has its units: `11:24` would read as one of those.
  */
 export function foldedSteps(lines: { text: string; at: number }[]): string {
   if (!lines.length) return ''
   const span = lines[lines.length - 1]!.at - lines[0]!.at
   const n = lines.length
-  const s = Math.max(1, Math.round(span / 1000))
-  const time = s < 60 ? `${s} s` : clockOf(s * 1000)
-  return `${n === 1 ? '1 step' : `${n} steps`} · ${time}`
+  return `${n === 1 ? '1 step' : `${n} steps`} · ${lengthSaid(span)}`
 }
 
 /** What the collapsed seat shows: which of its looks, and its line. */
