@@ -60,8 +60,10 @@ import { findDisplay, ownDisplay, ownMachine, requireBrowser, requireMachine, re
 import { callSaid, endCallOn, openCall } from './lib/calls'
 import { agentWord, counted } from './lib/counted'
 import { fail } from './lib/errors'
+import { withHeard } from './lib/heard'
 import { forgetCounts, rateLimit } from './lib/limits'
 import { log } from './lib/log'
+import { same } from './lib/same'
 import { bump } from './lib/tally'
 import { faceOf, faceOnBinding, pageSlugOf, showOnDisplay, UNBOUND, workspaceByKey, workspaceOf } from './lib/workspace'
 import { RUNS_MOST } from './machines'
@@ -388,7 +390,7 @@ export const start = mutation({
     // conversation's own", which a new conversation does not have, is the app's default.
     const machineMode = wakeModeOf(machine.wakeModes, args.harness)
     const mode = args.mode ?? (modes.some((m) => m.id === machineMode) ? machineMode! : (startModeOf(args.harness) ?? undefined))
-    if (!isOn(machine)) fail('unavailable', 'That machine is off. Start It there, or choose another machine.', { off: true })
+    if (!isOn(await withHeard(ctx, machine))) fail('unavailable', 'That machine is off. Start It there, or choose another machine.', { off: true })
     if (machine.paused) fail('unavailable', 'That machine hands nothing to an agent for now. Update It there.', { paused: true })
     // The app is connected there, and the machine's connector says it can start it this way
     const connected =
@@ -634,8 +636,8 @@ export const forgetMessages = internalMutation({
 
 /** Every workspace of the person's that is not archived, the one most lately active first. */
 export const list = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { heard: v.optional(v.boolean()) },
+  handler: async (ctx, { heard }) => {
     const { user } = await requireBrowser(ctx)
     const all = await ctx.db
       .query('workspaces')
@@ -647,7 +649,10 @@ export const list = query({
     for (const ws of all) {
       // Its start waits for the files sent with it, and it is nobody's to see yet
       if (ws.held) continue
-      if (!machines.has(ws.machineId)) machines.set(ws.machineId, await ctx.db.get(ws.machineId))
+      if (!machines.has(ws.machineId)) {
+        const its = await ctx.db.get(ws.machineId)
+        machines.set(ws.machineId, heard === false ? its : await withHeard(ctx, its))
+      }
       out.push(await summary(ctx, ws, machines.get(ws.machineId) ?? null))
     }
     return out.sort((a, b) => b.updatedAt - a.updatedAt)
@@ -692,7 +697,7 @@ export const archived = query({
     const machines = new Map<string, Doc<'machines'> | null>()
     const workspaces = []
     for (const ws of shown) {
-      if (!machines.has(ws.machineId)) machines.set(ws.machineId, await ctx.db.get(ws.machineId))
+      if (!machines.has(ws.machineId)) machines.set(ws.machineId, await withHeard(ctx, await ctx.db.get(ws.machineId)))
       workspaces.push(await summary(ctx, ws, machines.get(ws.machineId) ?? null))
     }
     const last = shown.at(-1)
@@ -763,7 +768,7 @@ export const get = query({
   handler: async (ctx, { key }) => {
     const { user } = await requireBrowser(ctx)
     const ws = await ownWorkspace(ctx, user._id, key)
-    const machine = await ctx.db.get(ws.machineId)
+    const machine = await withHeard(ctx, await ctx.db.get(ws.machineId))
     const messages = (
       await ctx.db
         .query('workspaceMessages')
@@ -1333,7 +1338,7 @@ export const models = mutation({
     const { machine } = await requireMachine(ctx)
     await rateLimit(ctx, 'startModels', machine._id)
     const kept = startModelsOf(said)
-    if (JSON.stringify(kept) !== JSON.stringify(machine.startModels ?? {})) await ctx.db.patch(machine._id, { startModels: kept })
+    if (!same(kept, machine.startModels ?? {})) await ctx.db.patch(machine._id, { startModels: kept })
     return { kept: Object.keys(kept).length }
   },
 })
@@ -1349,7 +1354,7 @@ export const folders = mutation({
       .filter((f) => f.path.trim() && f.path.length <= LIMITS.folderPath && !unseen(f.path) && !seen.has(f.path) && seen.add(f.path))
       .slice(0, LIMITS.machineFolders)
       .map((f) => ({ path: f.path, name: (f.name?.trim() || nameOfFolder(f.path)).slice(0, 200), at: f.at }))
-    if (JSON.stringify(kept) !== JSON.stringify(machine.folders ?? [])) await ctx.db.patch(machine._id, { folders: kept })
+    if (!same(kept, machine.folders ?? [])) await ctx.db.patch(machine._id, { folders: kept })
     return { kept: kept.length }
   },
 })

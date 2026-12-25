@@ -26,6 +26,7 @@ import { useAsk } from './dialog'
 import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { stepFrom } from './grid-data'
+import { useMachineList, usePageList, useWorkspaceList } from './heard'
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
@@ -120,7 +121,7 @@ export function Grid({
   // grid names its card: two workspaces whose pages share a title are told apart, and a
   // workspace the owner renamed goes by that name here too. Asked only of a backend that has workspaces
   const takesWorkspaces = useBackendTakes(TAKES.workspaces)
-  const workspaces = useQuery(api.workspaces.list, !owner && takesWorkspaces ? {} : 'skip') as { key: string; title: string }[] | undefined
+  const workspaces = useWorkspaceList(!owner && takesWorkspaces)
   const pages = useMemo(() => {
     const names = new Map((workspaces ?? []).filter((w) => w.title).map((w) => [w.key, w.title]))
     return listed?.map((p) => {
@@ -590,7 +591,7 @@ export function PageView({
   const { service } = useSession()
   const page = useQuery(api.artifacts.get, service?.functions === 'current' ? { slug, history: false } : { slug })
   // The pages as the grid has them, for the name of this one while it is asked for
-  const listed = useQuery(api.artifacts.list, page === undefined ? {} : 'skip') as { slug: string; title: string }[] | undefined
+  const listed = usePageList(page === undefined)
   const now = useNow()
   useEffect(() => {
     if (page) wasShown.set(slug, { id: page.id, title: page.title, user })
@@ -997,6 +998,8 @@ export interface Turn {
 export interface Work {
   turn?: Turn | null
   machineSeenAt?: number | null
+  /** Which machine that is, where that is told apart from the list (heard.ts). */
+  machineId?: string | null
   stoppedAt?: number | null
   /** Where that stop stands in the order the person's clicks and stops were written in. Nothing where the stop is from before stops had a place in it, or the backend does not say. */
   stoppedSequence?: number | null
@@ -1763,7 +1766,7 @@ export function ActionStatus({
   // New backends report the owning app to both roles. Older ones expose inventory only to
   // owners, so that fallback is asked only while something waits and the page names its app.
   const fallback = connection === undefined && mayWake && harness !== null && stillWaiting.length > 0
-  const machines = useQuery(api.machines.list, fallback ? {} : 'skip') as
+  const machines = useMachineList(fallback) as
     | { id: string; name: string; wanted: string[]; harnesses?: { id: string; addon: string; version?: string }[] }[]
     | undefined
   // Older backends give the machine's ID only with wake details. Otherwise its name must

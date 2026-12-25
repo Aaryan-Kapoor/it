@@ -15,9 +15,10 @@ import {
   wakeModeOf,
   wakesOn,
 } from '@it/protocol'
-import { useConvex, useMutation, useQuery } from 'convex/react'
+import { useConvex, useMutation } from 'convex/react'
 import { type KeyboardEvent, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { Copyable, Dialog, Why } from './dialog'
+import { useMachineList } from './heard'
 import { ago, api, type Id, refusal, serverNow, useNow, useOpener } from './lib'
 import { NoAddress, OtherAddresses, useWhere } from './network'
 import { orWaits } from './notifications'
@@ -135,7 +136,7 @@ function standing(h: Harness, wanted: boolean, online: boolean): { word: string;
 }
 
 export function Machines() {
-  const machines = useQuery(api.machines.list, {}) as Machine[] | undefined
+  const machines = useMachineList() as Machine[] | undefined
   const now = useNow(15_000)
   const [adding, setAdding] = useState(false)
   const done = useCallback(() => setAdding(false), [])

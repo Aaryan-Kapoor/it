@@ -6,6 +6,7 @@ import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Copyable, Dialog } from './dialog'
 import type { Playing } from './film/play'
+import { useMachineList } from './heard'
 import { agentName, api, navigate, refusal, SETUP_CONNECTS, useNow } from './lib'
 import { say as toast } from './notifications'
 import { CODEX_IN_T3, CODEX_TRUST } from './readiness'
@@ -347,7 +348,7 @@ export function TourDialog({ onClose, owner = false }: { onClose: () => void; ow
  * until the backend has said.
  */
 function useApps(owner: boolean): { connected: string[]; ready: string[]; approval: string[]; more: string[]; t3?: boolean } | undefined {
-  const machines = useQuery(api.machines.list, owner ? {} : 'skip') as
+  const machines = useMachineList(owner) as
     | {
         harnesses: { id: string; addon: string; detail?: string }[]
         wanted?: string[]

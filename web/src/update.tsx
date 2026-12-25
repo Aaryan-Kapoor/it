@@ -4,10 +4,11 @@
 // is ready finds it. Both are drawn only in the owner's browser, which alone may ask for an update.
 // Where an update stands is worked out here once, for these and for the note on the Machines page.
 import { ALIVE, newer, UPGRADE_MS } from '@it/protocol'
-import { useMutation, useQuery } from 'convex/react'
+import { useMutation } from 'convex/react'
 import { Component, type ReactNode, useRef, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
 import { Glyph } from './glyphs'
+import { useMachineList } from './heard'
 import { api, type Id, navigate, refusal, useNow } from './lib'
 import { STAR_URL } from './star'
 import { used, useShown } from './used'
@@ -175,7 +176,7 @@ export function offerOf(machines: readonly Updatable[], now: number, done = ''):
 const PRESSED: ReadonlySet<Standing> = new Set(['out', 'failed', 'cut-short', 'not-heard'])
 
 function useOffer(empty = false) {
-  const machines = useQuery(api.machines.list, {}) as Updatable[] | undefined
+  const machines = useMachineList() as Updatable[] | undefined
   const now = useNow(15_000)
   const upgrade = useMutation(api.machines.upgrade)
   const kept = useSyncExternalStore(listen, readLater, () => '')

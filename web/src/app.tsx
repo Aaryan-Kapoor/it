@@ -24,7 +24,8 @@ import { barEdge, noticesEdge } from './edges'
 import { Finder } from './finder'
 import { leaveFullscreen } from './fullscreen'
 import { noteOpen, PagesGrid } from './grid'
-import { findable, noteSeen, type PageCardRow, pageCard, type WorkspaceCardRow, workspaceCard } from './grid-data'
+import { findable, noteSeen, type PageCardRow, pageCard, workspaceCard } from './grid-data'
+import { usePageList, useWorkspaceList } from './heard'
 import {
   api,
   backendTakes,
@@ -560,7 +561,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const display = useQuery(api.displays.mine, { key })
   // The site's own controls say they were used under what this display was told of the counts (used.ts)
   useUsedSender(convex, display?.counting)
-  const pages = useQuery(api.artifacts.list, {})
+  const pages = usePageList()
   useEffect(() => {
     if (pages) dropGoneDrafts(user, pages)
   }, [pages, user])
@@ -612,7 +613,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // Where the backend has workspaces, the owner's front screen is the grid of their pages and workspaces, with the pill that starts an agent. A screen's is still its pages
   const workspaces = useBackendTakes(TAKES.workspaces)
   const ownersGrid = workspaces && owner
-  const workspaceList = useQuery(api.workspaces.list, ownersGrid ? {} : 'skip') as WorkspaceCardRow[] | undefined
+  const workspaceList = useWorkspaceList(ownersGrid)
   // What the grid has a card for, which the bar counts and the finder lists: with workspaces, each of them and every page that is no workspace's face
   const listed = useMemo(
     () => (pages ? findable(pages as PageCardRow[], ownersGrid ? workspaceList : undefined) : undefined),

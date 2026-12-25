@@ -35,13 +35,14 @@ import {
   stepFrom,
   type WorkspaceCardRow,
 } from './grid-data'
+import { useMachineList, useWorkspaceList } from './heard'
 import { ago, api, displayKey, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { Menu, type MenuAt, type MenuRow } from './menu'
 import { flightFor } from './morph'
 import { orWaits, say } from './notifications'
 import { agentName, DeletionStatus, PageCover } from './pages'
 import { openPill, Pill } from './pill'
-import type { MachineRow, ScreenRow } from './start-data'
+import type { ScreenRow } from './start-data'
 import { sayArchived } from './workspace-data'
 import './grid.css'
 
@@ -78,8 +79,8 @@ export function PagesGrid({
   query: string
   onQuery: (q: string) => void
 }) {
-  const list = useQuery(api.workspaces.list, {}) as WorkspaceCardRow[] | undefined
-  const machines = useQuery(api.machines.list, {}) as MachineRow[] | undefined
+  const list = useWorkspaceList()
+  const machines = useMachineList()
   const takesScreens = useBackendTakes(TAKES.screens)
   const screensSaid = useQuery(api.displays.screens, takesScreens ? { key: displayKey() } : 'skip') as ScreenRow[] | undefined
   // On Back the screen names may still be loading. Keep the cards in place so the

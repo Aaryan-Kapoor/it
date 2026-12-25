@@ -173,6 +173,13 @@ export const TAKES = {
    * the whole query.
    */
   stillsOlder: 'pictures.index.older',
+  /**
+   * When each machine was last heard from, told by itself (`machines.heard`), and the lists of
+   * pages, workspaces and machines asked for without it (`heard` false), so that none of them is
+   * read and sent again each time a machine says that it is there. The site asks so only where
+   * the backend names this, since an older one refuses the whole query.
+   */
+  heard: 'machines.heard',
 } as const
 
 /**

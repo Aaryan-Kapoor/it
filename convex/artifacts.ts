@@ -8,6 +8,7 @@ import { removeLater } from './content'
 import { artifactBySlug, ownArtifact, requireBrowser, requireCaller, requireMachine, requireMachineOrOwner, requireOwner } from './lib/authz'
 import { callSaid, endCallOn, MOST_OPEN, openCall } from './lib/calls'
 import { fail } from './lib/errors'
+import { withHeard } from './lib/heard'
 import { rateLimit } from './lib/limits'
 import { addonNotLoaded } from './lib/listening'
 import { log } from './lib/log'
@@ -55,10 +56,15 @@ async function resolve(ctx: QueryCtx, userId: Id<'users'>, ref: { slug?: string;
 export const ref = { slug: v.optional(v.string()), artifactId: v.optional(v.id('artifacts')) }
 export { resolve as resolveArtifact }
 
-/** Every page the caller has, newest first, each with how many clicks are waiting. */
+/**
+ * Every page the caller has, newest first, each with how many clicks are waiting. With `heard`
+ * false, `machineSeenAt` is what the machine's own record says, and which machine it is is said
+ * with it: when that was last heard from is asked of `machines.heard`, so that this is not read
+ * and sent again each time a machine says that it is there.
+ */
 export const list = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { heard: v.optional(v.boolean()) },
+  handler: async (ctx, { heard }) => {
     const { user } = await requireCaller(ctx)
     // As many as there may be of both pages and workspaces' own records, which are read with them and are no pages
     const all = (
@@ -83,7 +89,10 @@ export const list = query({
       calls.set(c.artifactId, c)
     const cards = []
     for (const a of all) {
-      if (a.machineId && !machines.has(a.machineId)) machines.set(a.machineId, await ctx.db.get(a.machineId))
+      if (a.machineId && !machines.has(a.machineId)) {
+        const its = await ctx.db.get(a.machineId)
+        machines.set(a.machineId, heard === false ? its : await withHeard(ctx, its))
+      }
       const machine = a.machineId ? (machines.get(a.machineId) ?? null) : null
       const conversation = a.machineId && a.session ? JSON.stringify([a.machineId, a.session.harness, a.session.id]) : null
       if (conversation && !workspaces.has(conversation)) workspaces.set(conversation, await workspaceOf(ctx, a.machineId!, a.session!.harness, a.session!.id))
@@ -101,6 +110,7 @@ export const list = query({
         work: {
           turn: conversation ? (turns.get(conversation) ?? null) : null,
           machineSeenAt: machineSeenAt(machine),
+          ...(heard === false ? { machineId: a.machineId ?? null } : {}),
           stoppedAt: stoppedAt(a, machine),
         },
         // When its agent last said something above the page, which is no change to the page itself
@@ -135,8 +145,10 @@ export const notLoaded = query({
       .withIndex('by_user', (q) => q.eq('userId', user._id).eq('revoked', false))
       .take(QUOTA.machines)
     const found: { harness: string; slugs: string[]; title: string; seenAt: number }[] = []
-    for (const machine of machines)
-      for (const c of machine.notLoaded ?? []) {
+    for (const said of machines) {
+      if (!said.notLoaded?.length) continue
+      const machine = await withHeard(ctx, said)
+      for (const c of said.notLoaded) {
         if (!addonNotLoaded(machine, { harness: c.harness, id: c.sessionId })) continue
         const pages = (
           await ctx.db
@@ -149,6 +161,7 @@ export const notLoaded = query({
         // With when its machine was last heard from, for the site to let it go once the machine is quiet
         found.push({ harness: c.harness, slugs: pages.map((a) => a.slug), title: pages[0]!.title, seenAt: machine.lastSeenAt })
       }
+    }
     return found
   },
 })
@@ -192,7 +205,7 @@ export const get = query({
         : read || noted
           ? { revision: Math.max(noted?.revision ?? 0, read?.revision ?? 0), agentAt: read?.agentAt }
           : null
-    const machine = a.machineId ? await ctx.db.get(a.machineId) : null
+    const machine = a.machineId ? await withHeard(ctx, await ctx.db.get(a.machineId)) : null
     return {
       ...card(a, a.waiting ?? 0, machine?.name ?? null),
       // Only this page's app readiness is shared with its readers, including paired screens.

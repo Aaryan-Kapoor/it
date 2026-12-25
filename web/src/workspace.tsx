@@ -15,6 +15,7 @@ import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { FIND_KEY } from './finder'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
+import { useMachineList } from './heard'
 import { api, displayKey, type Id, navigate, refusal, useBackendTakes } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
@@ -26,7 +27,6 @@ import { progressFor } from './progress'
 import type { PageConnection } from './readiness'
 import { useSeat } from './seat'
 import { useSession } from './session'
-import type { MachineRow } from './start-data'
 import { used } from './used'
 import {
   type Again,
@@ -127,7 +127,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const controls = useControls(user)
   const connected = useConnected()
   const display = useQuery(api.displays.mine, { key: displayKey() })
-  const machines = useQuery(api.machines.list, allowed.retry ? {} : 'skip') as MachineRow[] | undefined
+  const machines = useMachineList(allowed.retry)
   const machine = machines?.find((m) => m.id === w?.machine.id)
   // What can be done about a start that failed, from the words of its failure
   const failed = status === 'failed' && w ? failureOf(w, failure) : null

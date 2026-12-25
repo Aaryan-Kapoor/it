@@ -14,6 +14,7 @@ import { AsksMenu, FolderMenu, MachineMenu, type MenuName, ModelMenu, ModelSaid,
 import { breakable, Dialog, useAsk, Why } from './dialog'
 import { Glyph } from './glyphs'
 import { keepLiveFirst, liveFirstNow } from './grid-data'
+import { useMachineList, usePageList } from './heard'
 import {
   agentName,
   ago,
@@ -336,7 +337,7 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
   // And so does forgetting one whose browser signed itself out: what that browser let in stayed then, and goes now
   const left = useQuery(api.sessions.leftBehind, {}) as { display: string; along: Paired['along'] }[] | undefined
   // The pages a display can be locked to
-  const pages = useQuery(api.artifacts.list, {}) as Lockable[] | undefined
+  const pages = usePageList() as Lockable[] | undefined
   const alongWith = (display: string) =>
     goesAlong(paired?.find((s) => s.displays.some((d) => d.id === display))?.along ?? left?.find((l) => l.display === display)?.along, me)
   const now = useNow()
@@ -635,7 +636,7 @@ function PagesChoices({ display, act }: { display: DisplayRow | null; act: (p: P
  * asks, the machine and the folder. They change the same remembered choices the composer does.
  */
 function StartsWith() {
-  const machines = useQuery(api.machines.list, {}) as MachineRow[] | undefined
+  const machines = useMachineList()
   const now = useNow(5_000)
   if (!machines?.length) return null
   return <StartsRow machines={machines} now={now} />
