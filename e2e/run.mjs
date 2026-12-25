@@ -5899,7 +5899,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // The site keeps that unconfirmed app status until the delivery is acknowledged.
   check(
     'until it is acknowledged the site says the stand-in app connection has not been confirmed',
-    await until(() => page.locator('.status', { hasText: "It has not confirmed Claude Code's connection" }).isVisible()),
+    await until(() => page.locator('.status', { hasText: 'It has not confirmed Claude Code’s connection' }).isVisible()),
   )
   if (!delivered) throw new Error('no click reached the conversation that made the page, so there is nothing for its add-on to acknowledge')
   await mod.ack(delivered.clicks.map((c) => c.id))
