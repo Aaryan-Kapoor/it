@@ -13,7 +13,7 @@ afterEach(() => {
   act(() => root.unmount())
   host.remove()
 })
-const titles = () => [...host.querySelectorAll('.wn-dot')].map((d) => d.getAttribute('aria-label'))
+const titles = () => [...document.querySelectorAll('.wn-dot')].map((d) => d.getAttribute('aria-label'))
 const frame = () => act(() => new Promise((r) => requestAnimationFrame(() => r(undefined))))
 
 /** The bar's More menu and What's new beside it, as the site draws them. */
@@ -54,22 +54,48 @@ async function bar(owner = true) {
 test('closed with Escape or its own button, it gives the keys back to the More button, the menu row that opened it being gone', async () => {
   const more = await bar()
   expect(host.querySelector('[role="menu"]')).toBeNull()
-  expect(host.querySelector('[role="dialog"]')).not.toBeNull()
+  expect(document.querySelector('[role="dialog"]')).not.toBeNull()
   await act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
   await frame()
-  expect(host.querySelector('[role="dialog"]')).toBeNull()
+  expect(document.querySelector('[role="dialog"]')).toBeNull()
   expect(document.activeElement).toBe(more)
   // And again, closed with its Close
   await act(async () => more.click())
   const item = host.querySelector('[role="menuitem"]') as HTMLButtonElement
   item.focus()
   await act(async () => item.click())
-  await act(async () => (host.querySelector('.modal-close') as HTMLButtonElement).click())
+  await act(async () => (document.querySelector('.modal-close') as HTMLButtonElement).click())
   await frame()
   expect(document.activeElement).toBe(more)
+})
+
+test('each thing after the first is said aloud as it comes, since the keyboard stays on Next', async () => {
+  await bar()
+  const region = document.querySelector('.wn [role="status"]')!
+  expect(region.textContent).toBe('')
+  await act(async () => (document.querySelector('.wn-next') as HTMLButtonElement).click())
+  expect(region.isConnected && region.textContent).toBe(
+    `${document.querySelector('.modal-title, .wn h2')!.textContent}. ${document.querySelector('.wn-line')!.textContent}`,
+  )
 })
 
 test('a screen is told only what is new for it, and not of the pill or of answering an agent', async () => {
   await bar(false)
   expect(titles()).toEqual(['1 of 3: A new look', '2 of 3: Smoother scrolling', '3 of 3: More reliable clicks'])
+})
+
+test('gone back to the first thing with the keys, which has no Back, the keyboard is on Next, and the arrows go on from there', async () => {
+  await bar()
+  const first = document.querySelector('.wn-line')!.textContent
+  const press = (what: string) => {
+    const button = document.querySelector<HTMLButtonElement>(what)!
+    button.focus()
+    return act(async () => button.click())
+  }
+  await press('.wn-next')
+  await press('.wn-back')
+  expect([document.querySelector('.wn-line')!.textContent, document.querySelector('.wn-back')]).toEqual([first, null])
+  expect(document.activeElement).toBe(document.querySelector('.wn-next'))
+  await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true })))
+  expect(document.querySelector('.wn-line')!.textContent).not.toBe(first)
 })

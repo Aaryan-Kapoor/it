@@ -23,7 +23,10 @@
 // the keyboard for itself in that moment. So what the browser says within those few seconds of a
 // click on the site is not counted. A page that sends an action in that time is asked to wait
 // until they are over, and then it is looked at again: a real click in the page is still being
-// reported by the browser then, and the site's own is not.
+// reported by the browser then, and the site's own is not. In Chromium it need not wait for a click
+// of the person's own: the document is asked whether they have just acted in it, and the browser's
+// word is on its answer, as it is on a message by which a page asks for a link to be opened or for
+// It to go fullscreen.
 
 /** How long after the person last did something in a page an action from it still counts as theirs. */
 export const ATTENDED_MS = 30_000
@@ -61,6 +64,36 @@ export const frameSays = (): boolean => typeof MessageEvent === 'function' && 'u
  */
 export const actedIn = (e: MessageEvent, frame: HTMLIFrameElement | null): boolean =>
   frame !== null && e.source === frame.contentWindow && (e as { userActivation?: Activation | null }).userActivation?.isActive === true
+
+/** How long a document is given to say whether the person has just acted in it. One that is busy, or that It's script is not in, says nothing. */
+const ASKED_MS = 1000
+/**
+ * Asks the document in a frame whether the person has just acted in it, by the question It's script
+ * in every page answers (`it:who`): `sure` is the browser's own word on the answer, which no script
+ * can set, and nothing where the browser puts none there; `said` is the page's own word for whether
+ * they pressed or typed in it a moment ago, and nothing where it cannot tell or did not answer.
+ */
+export function askActed(frame: HTMLIFrameElement): Promise<{ sure?: boolean; said?: boolean }> {
+  const inside = frame.contentWindow
+  if (!inside) return Promise.resolve({})
+  const nonce = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
+  return new Promise((resolve) => {
+    const done = (answer: { sure?: boolean; said?: boolean }) => {
+      clearTimeout(timer)
+      window.removeEventListener('message', heard)
+      resolve(answer)
+    }
+    const heard = (e: MessageEvent) => {
+      const said = e.data as { type?: unknown; nonce?: unknown; acted?: unknown } | null
+      if (e.source !== inside || said?.type !== 'it:here' || said.nonce !== nonce) return
+      const stamped = frameSays() && (e as { userActivation?: Activation | null }).userActivation != null
+      done({ ...(stamped ? { sure: actedIn(e, frame) } : {}), ...(typeof said.acted === 'boolean' ? { said: said.acted } : {}) })
+    }
+    const timer = setTimeout(() => done({}), ASKED_MS)
+    window.addEventListener('message', heard)
+    inside.postMessage({ type: 'it:who', nonce }, '*')
+  })
+}
 
 /** The person's presence at one frame, as the site judges it for a page, from when it begins looking until `stop`. */
 export interface Attendance {
@@ -111,13 +144,21 @@ export function attendance(frame: () => HTMLIFrameElement | null, cameInFront: (
     // that it cannot yet be told which click it means. Once the site's own has worn off, a click
     // in the frame is still being reported. Another click on the site meanwhile makes it
     // impossible to tell, and then it is not counted.
-    return async () => {
-      // Looked at the moment the earlier click has stopped being what the browser may be
-      // reporting, and no later: a click made in the frame soon after is itself only reported
-      // for so long
-      await new Promise((r) => setTimeout(r, unsure))
-      return touched === noted && activation.isActive
-    }
+    return () =>
+      new Promise<boolean>((resolve) => {
+        // Where the browser says of the document itself that the person has just acted in it, it is told at once
+        const at = frame()
+        if (frameSays() && at)
+          void askActed(at).then(({ sure }) => {
+            if (!sure) return
+            touchedAt = Date.now()
+            resolve(true)
+          })
+        // Looked at the moment the earlier click has stopped being what the browser may be
+        // reporting, and no later: a click made in the frame soon after is itself only reported
+        // for so long
+        setTimeout(() => resolve(touched === noted && activation.isActive), unsure)
+      })
   }
   return { activation, inFrame, lastElsewhere, attended, stop: () => clearInterval(looking) }
 }

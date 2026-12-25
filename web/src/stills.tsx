@@ -20,6 +20,7 @@ import { useConvex, useQuery } from 'convex/react'
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { api, displayKey, type Id, note, useBackendTakes } from './lib'
 import type { LiveState } from './live'
+import { useKept } from './quietly'
 import { StillFiles } from './still-files'
 
 /**
@@ -61,7 +62,8 @@ const hearVisibility = (hear: () => void) => {
   document.addEventListener('visibilitychange', hear)
   return () => document.removeEventListener('visibilitychange', hear)
 }
-const useVisible = (): boolean => useSyncExternalStore(hearVisibility, () => document.visibilityState === 'visible')
+/** Whether this tab can be seen, as it is now and as that changes. */
+export const useVisible = (): boolean => useSyncExternalStore(hearVisibility, () => document.visibilityState === 'visible')
 
 /**
  * Of a page's pictures, the one of the page as it is now, drawn in the scheme this screen shows or
@@ -99,7 +101,7 @@ export function StillsProvider({ children }: { children: ReactNode }) {
   const grid = useBackendTakes(TAKES.gridStills)
   // The pictures of pages as they were too, where the backend gives them, so that a card keeps the one it has until a newer one is drawn
   const older = useBackendTakes(TAKES.stillsOlder)
-  const said = useQuery(api.pictures.index, takes ? { displayKey: displayKey(), ...(older ? { older } : {}) } : 'skip') as Kept[] | null | undefined
+  const said = useKept(api.pictures.index, takes ? { displayKey: displayKey(), ...(older ? { older } : {}) } : 'skip', true) as Kept[] | null | undefined
   const [files] = useState(
     () => new StillFiles((ids) => convex.query(api.pictures.files, { displayKey: displayKey(), files: ids as Id<'pictureFiles'>[] }), PICTURE.filesAtOnce),
   )
@@ -134,7 +136,9 @@ export function scrollerOf(el: Element): Element | null {
 /**
  * Whether a card is on the screen or within a screen of it, above or below, as the panel it
  * scrolls in shows it. The card as a whole is watched, and against that panel, so that its
- * picture is drawn a screen before it comes into view however the grid is laid out.
+ * picture is drawn a screen before it comes into view however the grid is laid out. Only the
+ * browser says that it has gone from there: a grid that is hidden, as Pages is under a page, comes
+ * back with its pictures as they were.
  */
 function useNear(el: { current: Element | null }, on: boolean): boolean {
   const [near, setNear] = useState(false)
@@ -147,10 +151,7 @@ function useNear(el: { current: Element | null }, on: boolean): boolean {
     const card = at.closest('.page-card') ?? at
     const seen = new IntersectionObserver(([entry]) => setNear(entry?.isIntersecting === true), { root: scrollerOf(card), rootMargin: '100% 0px' })
     seen.observe(card)
-    return () => {
-      seen.disconnect()
-      setNear(false)
-    }
+    return () => seen.disconnect()
   }, [el, on])
   return near
 }
@@ -233,6 +234,7 @@ export function StillPicture({ artifactId }: { artifactId: string }) {
     // Decoded once, straight to as many points as the card has on the screen, and drawn on it as it is:
     // one resampling, and none by the browser after it. Never larger than a picture is drawn
     const width = Math.max(1, Math.min(PICTURE.width, across))
+    if (drawn === blob && el.width === width) return
     const height = Math.round((width * PICTURE.height) / PICTURE.width)
     void (async () => {
       const bitmap = await createImageBitmap(blob, { resizeWidth: width, resizeHeight: height, resizeQuality: 'high' }).catch(() => null)
@@ -248,7 +250,7 @@ export function StillPicture({ artifactId }: { artifactId: string }) {
     return () => {
       current = false
     }
-  }, [file, blob, across])
+  }, [file, blob, across, drawn])
   // One of the page as it was is shown until a newer one is drawn, here too where the machine cannot
   const undrawn = grid && mode === 'on' && !(kept && isCurrent(kept)) && <Undrawn artifactId={artifactId as Id<'artifacts'>} scheme={scheme} />
   if (!kept) return undrawn || null

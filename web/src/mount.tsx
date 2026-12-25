@@ -31,7 +31,7 @@ import {
 } from '@it/protocol'
 import { useConvex } from 'convex/react'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { attendance, SITE_TOUCH_MS, siteTouchedAt } from './attended'
+import { type Attendance, actedIn, attendance, frameSays, SITE_TOUCH_MS, siteTouchedAt } from './attended'
 import { askTwice } from './backend'
 import { EmbedLayer } from './embeds'
 import {
@@ -44,7 +44,9 @@ import {
   NOT_FULLSCREEN,
   onFullscreenChange,
 } from './fullscreen'
-import { api, backendTakes, displayKey, type Id, note, refusal, whenLetGo } from './lib'
+import './keyboard'
+import { stillTyping } from './keys'
+import { api, backendTakes, beforeReload, displayKey, type Id, note, refusal, whenLetGo, wordsOf } from './lib'
 import { useLiveState } from './live'
 import {
   allow,
@@ -64,14 +66,15 @@ import {
   usedNow,
   whileTheBrowserAsks,
 } from './media'
-import { sayStillLoading } from './notifications'
+import { say, sayStillLoading, sayWithWords } from './notifications'
 import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
 import { reportPage } from './presence'
 import type { SeatSpot } from './seat'
 import { pages, pagesPort, useStillMaker } from './stills'
+import { keptInTab, tabChanged } from './tab'
 import { pageOpened, pageTiming } from './used'
 
-type Phase = { is: 'loading' } | { is: 'shown' } | { is: 'failed'; why: string }
+type Phase = { is: 'loading' } | { is: 'shown' } | { is: 'failed'; why: string; over?: boolean }
 /** What the site asks of the document in a frame and is answered, before the request is named. */
 type Asking =
   | Omit<Extract<SiteToPage, { type: 'it:version' }>, 'requestId'>
@@ -93,7 +96,7 @@ const HELD_BEHIND_MOST = 1000
 const EARLY_SAID_MS = 3000
 const ADVANCE_WAIT_MS = 5000
 /** The most a document may hand to the one that takes its place, written out. */
-const CARRIED_MOST = 512 * 1024
+export const CARRIED_MOST = 512 * 1024
 const REMOUNT_EVERY_MS = 10_000
 /** A page that asks for more than this is told to slow down, without the backend hearing of it. */
 const BURST = 20
@@ -112,9 +115,9 @@ const ACTION_PER_SECOND = 15
 const STORE_BURST = 40
 const STORE_PER_SECOND = 2 * (1000 / STORE_EVERY_MS)
 /** How long a page has to load and say hello. */
-const READY_MS = 20_000
+export const READY_MS = 20_000
 /** How long a page may take to say hello before the person is told where pages come from, which a page usually does in a second or two. */
-const SLOW_MS = 8_000
+export const SLOW_MS = 8_000
 /** How close together the browser refuses to show another site in a page's frame and the frame loads what it shows instead, the browser's error page, in either order. */
 const REFUSED_LOAD_MS = 2000
 /**
@@ -128,6 +131,126 @@ export const notReached = () =>
   `Pages are shown from port ${pagesPort()} of the machine It runs on. If this browser reaches It through a forwarded port, forward port ${pagesPort()} too, under the same number.`
 export const didNotLoad = () =>
   `The page did not load from port ${pagesPort()}. Check the connection, and if this browser reaches It through a forwarded port, forward port ${pagesPort()} too, under the same number.`
+/** What is said in place of a page, or of the small page of a call, that has not come yet: that it is opening, and, once that has taken long, where it comes from. */
+export const Opening = ({ slow }: { slow: boolean }) => (
+  <div className="mount-note" role="status">
+    Opening…
+    {slow && <p>{notReached()}</p>}
+  </div>
+)
+/**
+ * Why It did not give a page, or the small page of a call, to be shown, for `NotShown`, which says
+ * itself that it is tried again. What It refuses in a word for how pages are shown, or with "Try
+ * again" in it, is said in the site's own words, and what is so of the page itself, in It's.
+ */
+export function whyNotShown(err: unknown): string {
+  const { code, message } = refusal(err)
+  if (code === 'rate_limited') return 'It is busy just now.'
+  return code === 'error' || code === 'conflict' ? 'It could not open this just now.' : message
+}
+/** What is said in place of one that cannot be shown: why, and the way to try again now. `over` where it is no longer tried again by itself, which `why` then says. */
+export const NotShown = ({ why, over = false, onAgain }: { why: string; over?: boolean; onAgain: () => void }) => (
+  <div className="mount-note" role="alert">
+    <p className="mount-why">{why}</p>
+    {!over && <p className="muted">It will try again by itself.</p>}
+    <button type="button" onClick={onAgain}>
+      Try again now
+    </button>
+  </div>
+)
+/**
+ * How often the document in front is asked whether it is still there, while the page is in view. A
+ * browser ends the process of a page's frame, as where the page has used up its memory, and tells
+ * nobody: the frame is a grey area from then on, and the site hears nothing of it.
+ */
+const STILL_THERE_MS = 30_000
+/**
+ * How many askings in a row go unanswered before the document is taken to have ended. One that is
+ * only busy, as with a long script, has each of them waiting for it and answers as it is done.
+ */
+const SILENT_MOST = 4
+/** How much later than it was due the next asking may come and still count: on a computer that slept, or has too much to do, a page has not had its time to answer either. */
+const LATE_MS = 5_000
+/** How often in a row a page that ends is shown again by itself, and how long it has to have been there for its ending to count as the first. */
+const ENDED_MOST = 5
+const LASTED_MS = 600_000
+/** Said in the place of a page that ended, and where it did so each time it was shown again. */
+export const ENDED = 'This page stopped working.'
+export const ENDED_EACH_TIME = 'This page stopped working each time it was shown, so It does not show it again by itself until there is a new version of it.'
+/**
+ * A display nobody is standing at puts itself right: a showing that failed is tried again, less
+ * and less often, and at once when the connection or the tab comes back. `before` is how often it
+ * failed in a row after it was shown, each of which counts as one more. Gives what tries it now at
+ * the person's word, after which it is tried as often as at first.
+ */
+export function useTriedAgain(is: 'loading' | 'shown' | 'failed' | 'over', again: () => void, before = 0): () => void {
+  const failures = useRef(0)
+  useEffect(() => {
+    if (is === 'shown') failures.current = 0
+    if (is !== 'failed') return
+    failures.current += 1
+    const wait = Math.min(5000 * 2 ** (Math.max(failures.current, before) - 1), 300_000)
+    const timer = setTimeout(again, wait)
+    const now = () => document.visibilityState === 'visible' && navigator.onLine && again()
+    window.addEventListener('online', now)
+    document.addEventListener('visibilitychange', now)
+    return () => {
+      clearTimeout(timer)
+      window.removeEventListener('online', now)
+      document.removeEventListener('visibilitychange', now)
+    }
+  }, [is, again, before])
+  return useCallback(() => {
+    failures.current = 0
+    again()
+  }, [again])
+}
+/** Asks the person whether what a page asked for is to be opened, in words, with what opens it: their own press on that is what calls it. */
+export type AskToOpen = (words: string, open: () => void) => void
+/**
+ * An address that the document in a frame asks, by `e`, to have opened in a tab of its own: a link to an
+ * address only the person's system can open, which a sandboxed frame cannot hand to it, or It.open.
+ * It is opened only from the person's own click or key in that document: the frame holds the
+ * keyboard, which a click or a key in it gives it, and the browser says that the person has just
+ * acted. It is opened while this message is being handled, which is when WebKit still counts the
+ * person's gesture, and with no hold either way and no referrer: the window has no opener, and the
+ * site no handle on it. Where the person is to be asked first, `ask` has the question and what opens it:
+ * it is asked over the screen where that is left out.
+ */
+export function openAsked(
+  e: MessageEvent,
+  { activation, inFrame, lastElsewhere }: Attendance,
+  allowed: () => boolean,
+  ask: AskToOpen = (words, open) => say(words, 'info', { label: 'Open', run: open }),
+): void {
+  const url = openedForAPage((e.data as { url?: unknown }).url)
+  if (!url || !inFrame() || (activation && !activation.isActive) || !allowed()) return
+  const open = () => {
+    window.open(url, '_blank', 'noopener,noreferrer')
+  }
+  // Where the browser says with the message whether they acted in the document that sent it, that is all there is to know
+  const word = frameSays() ? (e as { userActivation?: { isActive: boolean } | null }).userActivation : null
+  if (word ? word.isActive : !activation || lastElsewhere() + SITE_TOUCH_MS <= Date.now()) open()
+  if (word || !activation || lastElsewhere() + SITE_TOUCH_MS <= Date.now()) return
+  // The browser says the person has just acted, but so soon after a click on the site itself that
+  // it cannot be told which click it means, and a page could take the site's for its own. It would
+  // be known in a few seconds, by when Safari opens nothing for a press that is over: so the person
+  // is asked at once, and their press on that opens it
+  const to = new URL(url)
+  const what = { 'mailto:': 'a mail link', 'tel:': 'a phone link', 'sms:': 'a message' }[to.protocol] ?? to.host.slice(0, 80)
+  ask(`This page asks to open ${what}`, open)
+}
+/**
+ * What a document says its script failed with, as the person and its agent are told: only ever shown
+ * as text, and no more of it than fits a line. Null for what is no failing of its script: what a
+ * browser says of a script from elsewhere that it will not describe, and of a layout it could not
+ * finish in one pass.
+ */
+export function faultOf(message: unknown): string | null {
+  if (typeof message !== 'string') return null
+  const text = message.replace(/\s+/g, ' ').slice(0, 200)
+  return /^Script error\.?$/.test(text) || /ResizeObserver loop/.test(text) ? null : text
+}
 /** What a page is told when it asked for fullscreen other than on the person's own click or key in it. */
 const NOT_FROM_THE_PAGE =
   'It goes fullscreen for a page only on a click or a key in the page itself, and not just after a click on It or just after fullscreen was left. Ask again on the next click in the page.'
@@ -194,27 +317,93 @@ export function openFromCard(convex: ReturnType<typeof useConvex>, artifactId: I
 /**
  * What the person typed and chose in each page that was in front, as its document last said it
  * stands there (`it:carry` unasked), in this tab alone. It is there to be copied where the page is
- * deleted under them (`typedIn`), and is never put into a page. The last few pages only, and none
- * of it once the browser lets go of what it keeps for the person.
+ * deleted under them (`typedIn`), or is shown afresh and what they typed is not in it. It is never
+ * put into a page: the document that takes another's place is given what that one says itself that
+ * it carries, while it is there to be asked. The last few pages only, and none of it once the
+ * browser lets go of what it keeps for the person.
  */
 const kept = new Map<string, string>()
-const KEPT_MOST = 16
+export const KEPT_MOST = 16
 whenLetGo(() => kept.clear())
 const keptKey = (user: string, artifactId: string) => `${user} ${artifactId}`
-/** The words the person last typed in a page's fields in this tab, one field to a paragraph, for them to take away where the page itself is gone. */
-export function typedIn(user: string, artifactId: string): string {
-  const was = kept.get(keptKey(user, artifactId))
-  if (!was) return ''
+/** The words typed in a page's fields, of what its document said it carries: those of each field by themselves. */
+export function typedWords(carry: string | null | undefined): string[] {
+  if (!carry) return []
   try {
-    const fields = (JSON.parse(was) as { typed?: { fields?: unknown } }).typed?.fields
-    return (Array.isArray(fields) ? fields : [])
-      .map((f) => (f?.text === true && typeof f.now === 'string' ? f.now.trim() : ''))
-      .filter(Boolean)
-      .join('\n\n')
+    const fields = (JSON.parse(carry) as { typed?: { fields?: unknown } } | null)?.typed?.fields
+    return (Array.isArray(fields) ? fields : []).map((f) => (f?.text === true && typeof f.now === 'string' ? f.now.trim() : '')).filter(Boolean)
   } catch {
-    return ''
+    return []
   }
 }
+/** The words the person last typed in a page's fields in this tab, one field to a paragraph, for them to take away where the page itself is gone. */
+export const typedIn = (user: string, artifactId: string): string => typedWords(kept.get(keptKey(user, artifactId))).join('\n\n')
+
+/** Takes those words from what is kept of the page, where it goes from the screen with them in it, so that they are offered to be copied once and no more. */
+export function takeTyped(user: string, artifactId: string): string {
+  const typed = typedIn(user, artifactId)
+  kept.delete(keptKey(user, artifactId))
+  return typed
+}
+/** Said where a page was shown afresh with nobody asking for it, and what the person had typed in it is not in it. */
+const LOADED_AGAIN = 'This page was loaded again.'
+/** And where that was for a new version of it. */
+const newVersionBy = (agent: string | null | undefined): string => `${agent ?? 'Another agent'} published a new version of this page.`
+/** Offers those words to be copied, where the page they were typed in goes from the screen and another document of it comes with empty fields. */
+function offerTyped(user: string, artifactId: string, why: string): void {
+  const typed = takeTyped(user, artifactId)
+  if (typed) sayWithWords(why, typed)
+}
+
+// The site loaded afresh by itself, or started again from the screen that says something went wrong,
+// takes the page that is open with it. What was typed in that page is kept for just that, in the
+// browser's store for this tab (tab.ts), and is offered to be copied once the site is there again
+/** The page that was last in front in this tab, and the address it was there at, by which it is known to be the one that is open. */
+let lastInFront: { user: string; artifactId: string; path: string } | null = null
+let through: string | null = null
+keptInTab('typed', {
+  now: () => through,
+  take: (was) => {
+    through = typeof was === 'string' ? was : null
+  },
+  drop: () => {
+    through = null
+  },
+})
+beforeReload(() => {
+  if (!lastInFront || lastInFront.path !== location.pathname) return
+  through = takeTyped(lastInFront.user, lastInFront.artifactId) || through
+  if (through) tabChanged()
+})
+/** Offers what was typed in the page that was open as the site started again by itself, once somebody can see it said. Gives what stops waiting for that. */
+export function offerThrough(): () => void {
+  const offer = () => {
+    if (through === null || document.visibilityState !== 'visible') return
+    sayWithWords('It had to start again.', through)
+    through = null
+    tabChanged()
+  }
+  offer()
+  document.addEventListener('visibilitychange', offer)
+  return () => document.removeEventListener('visibilitychange', offer)
+}
+
+/** What outlives a showing of a page that is shown again on this screen, so that the page cannot reset it by asking to be. */
+interface Lasting {
+  /** When it was last shown again. */
+  shownAgain: number
+  /**
+   * The person said no to the page's asking for the microphone or the camera: it is not asked
+   * again until it is opened again, however often it asks or has its frame shown afresh. A page
+   * another conversation takes over is asked about for that one.
+   */
+  refused: boolean
+  /** The version of the page whose agent has been told that its script failed: it is told once for a version. */
+  faulted: number | null
+  /** How often in a row the page ended soon after it was shown, as where its frame crashes each time. */
+  ended: number
+}
+const nothingYet = (): Lasting => ({ shownAgain: 0, refused: false, faulted: null, ended: 0 })
 
 export type Opening = (id: Id<'artifacts'>) => { request: ReturnType<typeof askForPage>; timing: ReturnType<typeof pageTiming> } | undefined
 
@@ -234,6 +423,9 @@ export function Mount({
   carryFrom,
   onSettled,
   onStale,
+  onLapsed,
+  lapsed = false,
+  lasts,
   onFailed,
   handedOver,
   keyboard,
@@ -259,6 +451,12 @@ export function Mount({
   onSettled?: () => void
   /** Told that the document could not become the newest version where it stands, so that it is shown in a showing of its own. */
   onStale?: () => void
+  /** Told that the showing is over while its document is still there and in use, so that the page is shown in another that takes its place. */
+  onLapsed?: () => void
+  /** Whether that is what this showing is made ready behind another for, and not for a new version. */
+  lapsed?: boolean
+  /** What this showing keeps in common with the one it takes the place of. */
+  lasts?: Lasting
   /** Told that a showing made ready behind another could not be shown: it is then put in front as it is, so that what it says of why is seen. */
   onFailed?: () => void
   /** Set by whoever takes this showing away for another that takes its place: the page is then still shown, and nothing is said of it having gone. */
@@ -291,15 +489,7 @@ export function Mount({
   const [slow, setSlow] = useState(false)
   /** The one channel to whatever document the frame is showing now. */
   const port = useRef<MessagePort | null>(null)
-  /** These outlive a remount, so a page cannot reset them by asking to be shown again. */
-  const lastRemount = useRef(0)
-  const failures = useRef(0)
-  /**
-   * The person said no to the page's asking for the microphone or the camera, in this showing:
-   * it is not asked again until it is opened again, however often it asks or has its frame shown
-   * afresh. A page another conversation takes over is asked about for that one.
-   */
-  const refused = useRef(false)
+  const lasting = useRef(lasts ?? nothingYet())
   /** Whoever is told of the page's faults now: kept apart from the channel, which is set up once for a showing. */
   const told = useRef(onFault)
   told.current = onFault
@@ -325,6 +515,10 @@ export function Mount({
   whenSettled.current = onSettled
   const stale = useRef(onStale)
   stale.current = onStale
+  const whenLapsed = useRef(onLapsed)
+  whenLapsed.current = onLapsed
+  const forLapse = useRef(lapsed)
+  forLapse.current = lapsed
   const wanted = useRef(version ?? null)
   wanted.current = version ?? null
   /** Whether the document is being asked to become a newer version, and whether it has been said that it could not. */
@@ -360,8 +554,6 @@ export function Mount({
     // The document in it puts the keyboard where it was, as its window is given it
     frame.current?.focus()
   }, [behind, keyboard])
-  /** The version of the page whose agent this showing has told that its script failed: it is told once for a version. */
-  const faulted = useRef<number | null>(null)
   /** The workspace's seat, where the page is shown in one: kept apart from the channel, as `told` is. */
   const seatNow = useRef(seat)
   seatNow.current = seat
@@ -391,6 +583,9 @@ export function Mount({
   }, [phase.is, mountId, behind])
   const inFront = useRef(!behind)
   inFront.current = !behind
+  useEffect(() => {
+    if (!behind) lastInFront = { user, artifactId, path: location.pathname }
+  }, [behind, user, artifactId])
   const handed = useRef(handedOver)
   handed.current = handedOver
   useEffect(() => () => void (inFront.current && !handed.current?.current && reportPage('none')), [])
@@ -419,7 +614,7 @@ export function Mount({
     const request = pending?.request ?? askForPage(convex, artifactId, () => live)
     request.then(
       (shown) => live && shown && setMount(shown),
-      (err) => live && setPhase({ is: 'failed', why: refusal(err).message }),
+      (err) => live && setPhase({ is: 'failed', why: whyNotShown(err) }),
     )
     return () => {
       live = false
@@ -481,7 +676,7 @@ export function Mount({
       () => frame.current,
       () => cameInFront.current,
     )
-    const { activation, inFrame, lastElsewhere, attended } = presence
+    const { activation, inFrame, attended } = presence
     const toPage = (to: MessagePort, message: SiteToPage) => to.postMessage(message)
     // The players and maps of the document the frame shows now, which go when it does
     const embeds = layer.current
@@ -594,11 +789,20 @@ export function Mount({
     // has to be allowed for itself.
     ownerMoved.current = (owner) => {
       // A no from the person was about the conversation before: the one that has the page now is asked for itself
-      refused.current = false
+      lasting.current.refused = false
       if (question && questionBy !== owner) question.cancel()
       if (photo && photoBy !== owner) photo.cancel()
       if (camera && cameraBy.owner !== owner) camera.end('taken_over')
       if (microphone && microphoneBy.owner !== owner) microphone.end('taken_over')
+    }
+    /**
+     * Says to the person that what was live to the page is closed, where the page went on to another
+     * document or another version of itself under it: they did nothing that ends it, and may take
+     * what they are saying to be recorded still.
+     */
+    const sayClosed = () => {
+      const kinds: MediaKind[] = [...(microphone || (camera && cameraSound) ? (['mic'] as const) : []), ...(camera ? (['camera'] as const) : [])]
+      if (kinds.length) say(`This page changed, so It closed ${kindsSaid(kinds)}. What it was recording may not be kept`)
     }
     /**
      * Leaves the frame in It's own place while the microphone or the camera is asked about, is live
@@ -637,7 +841,7 @@ export function Mount({
         usedNow(user, artifactId)
         return { owner, grant: already, doc, loads: most }
       }
-      if (refused.current) throw new Error(`The person did not allow this page to use ${kindsSaid(kinds)} on this screen.`)
+      if (lasting.current.refused) throw new Error(`The person did not allow this page to use ${kindsSaid(kinds)} on this screen.`)
       // Asked only of someone who has the page in front of them: a window behind another, shown or not, is not asked from
       if (!document.hasFocus())
         throw new Error('It asks the person only while the page is in front, in the window they are using. Ask again from something they do on the page.')
@@ -655,7 +859,7 @@ export function Mount({
       // Taken over while the person was asked: what they answered was about the conversation before
       if ((maker.current?.owner ?? '') !== owner) throw new Error(OWNER_MOVED)
       if (!yes) {
-        refused.current = true
+        lasting.current.refused = true
         throw new Error(`The person did not allow this page to use ${kindsSaid(kinds)} on this screen.`)
       }
       if (doc !== docs) throw new Error(SAID.replaced)
@@ -952,16 +1156,66 @@ export function Mount({
         noted(id, how === undefined ? { is: 'unsure' } : 'actionId' in how ? { is: 'accepted', actionId: how.actionId } : { is: 'refused', error: how.refused })
       }
     }
-    /** Shows the page again, but not in a loop: one shown again so soon after the last time is shown again when that while has passed. */
+    /** Whether the document that is shown again is gone from the frame already, and cannot be asked what it carries. */
+    let isGone = false
+    /**
+     * Shows the page again, but not in a loop: one shown again so soon after the last time is shown
+     * again when that while has passed. Where its document is still there, it stays in front and in
+     * use until the one that takes its place is ready, and hands it what the person typed (Mounts).
+     * Where it is not, what they typed is theirs to copy.
+     */
     const showAgain = () => {
       const remount = () => {
-        lastRemount.current = Date.now()
+        lasting.current.shownAgain = Date.now()
+        if (!isGone && !isBehind.current && whenLapsed.current) return whenLapsed.current()
+        if (!isBehind.current) offerTyped(user, artifactId, LOADED_AGAIN)
         again()
       }
-      const wait = Math.min(lastRemount.current + REMOUNT_EVERY_MS - Date.now(), REMOUNT_EVERY_MS)
+      const wait = Math.min(lasting.current.shownAgain + REMOUNT_EVERY_MS - Date.now(), REMOUNT_EVERY_MS)
       if (wait < 0) remount()
       else later ??= setTimeout(remount, wait)
     }
+    /** What the document on the channel last said, unasked, that the person has typed in it, or null where it has said nothing of it. */
+    let stands: string | null = null
+    /** When the document in the frame first said hello, and how many askings in a row whether it is there it has not answered, with when the next is due. */
+    let readyAt = 0
+    let silent = 0
+    let nextAt = 0
+    let lookTimer: ReturnType<typeof setTimeout> | undefined
+    /** The page ended where it stood. It is shown again as one that did not load is, with what was typed in it to copy, and not for ever where it ends each time. */
+    const pageEnded = () => {
+      const { current } = lasting
+      const lasted = performance.now() - readyAt > LASTED_MS + SILENT_MOST * STILL_THERE_MS
+      current.ended = lasted ? 1 : current.ended + 1
+      documentGone()
+      offerTyped(user, artifactId, ENDED)
+      const over = current.ended > ENDED_MOST
+      setPhase({ is: 'failed', why: over ? ENDED_EACH_TIME : ENDED, over })
+    }
+    /**
+     * Asks the document in front whether it is there. Not one out of view, which is not to be woken
+     * for it and has nobody before it, nor one that is no document of It's, which never answers.
+     */
+    const lookWhetherThere = () => {
+      clearTimeout(lookTimer)
+      const now = performance.now()
+      if (isBehind.current || document.visibilityState !== 'visible' || port.current === null || now - nextAt > LATE_MS) silent = 0
+      else if (silent >= SILENT_MOST) return pageEnded()
+      if (!isBehind.current && document.visibilityState === 'visible' && port.current !== null) {
+        silent += 1
+        frame.current?.contentWindow?.postMessage({ type: 'it:who', nonce: '' }, '*')
+      }
+      nextAt = now + STILL_THERE_MS
+      lookTimer = setTimeout(lookWhetherThere, STILL_THERE_MS)
+    }
+    /** Looked at as it comes back into view, from the first asking again. */
+    const comesIntoView = () => {
+      if (!ready || document.visibilityState !== 'visible') return
+      silent = 0
+      nextAt = performance.now()
+      lookWhetherThere()
+    }
+    document.addEventListener('visibilitychange', comesIntoView)
     const fromPage = async (from: MessagePort, message: PageToSite) => {
       // Only the channel of the document the frame shows now is heard: one whose document is gone was closed, and nothing on it is taken
       if (!message || typeof message !== 'object' || from !== port.current) return
@@ -974,8 +1228,11 @@ export function Mount({
           const k = keptKey(user, artifactId)
           kept.delete(k)
           if (carry !== null) kept.set(k, carry)
+          stands = carry
           for (const old of kept.keys()) if (kept.size > KEPT_MOST) kept.delete(old)
-          if (!('still' in message) && !isBehind.current) typedHere.current?.()
+          if ('still' in message || isBehind.current) return
+          if (document.activeElement === frame.current) stillTyping()
+          typedHere.current?.()
         }
         return
       }
@@ -997,7 +1254,7 @@ export function Mount({
       }
       // A button of the page was pressed before the page could hear it. The person is told, in the site's own
       // words, and nobody else. A page can send this as it likes, so it is said only where the person is in
-      // the page, and not again while it may still be on the screen
+      // the page, and not over and over
       if (message.type === 'it:early') {
         if (!inFrame() || Date.now() - early.current < EARLY_SAID_MS) return
         early.current = Date.now()
@@ -1018,18 +1275,14 @@ export function Mount({
       }
       if (message.type === 'it:fault') {
         // A document that is being replaced by a newer version is sent state made for that version, which its script may fail on: that is no fault of the page's
-        if (typeof message.message !== 'string' || saidStale.current) return
-        // Only ever shown as text, and no more of it than fits a line
-        const text = message.message.replace(/\s+/g, ' ').slice(0, 200)
-        // What a browser says of a script from elsewhere that it will not describe, and of a
-        // layout it could not finish in one pass, is not the page's script failing
-        if (/^Script error\.?$/.test(text) || /ResizeObserver loop/.test(text)) return
+        const text = faultOf(message.message)
+        if (text === null || saidStale.current) return
         told.current?.(text, false)
         // And its agent is told, once for each version of the page however many times and
         // places it is opened in: the person can only carry the words over by hand, and an
         // agent that is waiting for an answer waits for one that cannot come
-        if (faulted.current === versionShown.current) return
-        faulted.current = versionShown.current
+        if (lasting.current.faulted === versionShown.current) return
+        lasting.current.faulted = versionShown.current
         try {
           const was = attended()
           await submit(
@@ -1198,7 +1451,7 @@ export function Mount({
           type: 'it:result',
           requestId,
           ok: false,
-          error: said.code === 'error' && err instanceof Error && !('data' in err) ? err.message : said.message,
+          error: wordsOf(err),
           ...(said.code === 'rate_limited' && typeof said.retryAfterMs === 'number' ? { retryAfterMs: said.retryAfterMs } : {}),
         })
       }
@@ -1244,6 +1497,7 @@ export function Mount({
      */
     const documentGone = () => {
       const was = port.current
+      sayClosed()
       // What it opened with the microphone and the camera ends first, while the channel is still
       // open to say why to whatever holds it, and closes now, and not at a picture or a piece of
       // sound that a page which stopped taking them would never be sent.
@@ -1302,29 +1556,10 @@ export function Mount({
     const onMessage = (e: MessageEvent) => {
       // Only this frame. What is in it has no origin to be known by: the window it came from is what tells
       if (!live || e.source !== frame.current?.contentWindow) return
+      silent = 0
       const type = (e.data as { type?: unknown } | null)?.type
       if (type === 'it:open') {
-        // An address the page asks to have opened in a tab of its own: a link to an address only
-        // the person's system can open, which a sandboxed frame cannot hand to it, or It.open.
-        // It is opened only from the person's own click or key in the page: the frame holds the
-        // keyboard, which a click or a key in it gives it, and the browser says that the person
-        // has just acted. It is opened while this message is being handled, which is when WebKit
-        // still counts the person's gesture, and with no hold either way and no referrer: the
-        // window has no opener, and the site no handle on it.
-        const url = openedForAPage((e.data as { url?: unknown }).url)
-        if (!url || !inFrame() || (activation && !activation.isActive) || !allowed()) return
-        const open = () => void window.open(url, '_blank', 'noopener,noreferrer')
-        const unsure = activation ? lastElsewhere() + SITE_TOUCH_MS - Date.now() : 0
-        if (unsure <= 0) return open()
-        // The browser says the person has just acted, but so soon after a click on the site
-        // itself that it cannot yet be told which click it means, and a page could take the
-        // site's for its own. Once the site's has worn off, a click in the page is still being
-        // reported, and the address is opened then. Another click on the site meanwhile makes
-        // it impossible to tell, and then it is not opened at all.
-        const noted = siteTouchedAt()
-        setTimeout(() => {
-          if (live && siteTouchedAt() === noted && activation?.isActive && inFrame()) open()
-        }, unsure)
+        openAsked(e, presence, allowed)
         return
       }
       if (type === 'it:fullscreen') {
@@ -1357,9 +1592,11 @@ export function Mount({
         // seconds later while the browser still reports the click that opened it: a click in the
         // page after that one has worn off counts. Nor may this showing have been put in front
         // of another so recently that the click was in the document before it, which is not this
-        // one's to act on. Leaving needs none of this
+        // one's to act on. Where the browser says with the message itself that the click was in this
+        // document, only the end of fullscreen is waited out. Leaving needs none of this
         const elsewhere = Math.max(siteTouchedAt(), cameInFront.current)
-        if (asked.on && (!inFrame() || (activation && !activation.isActive) || Date.now() - elsewhere <= SITE_TOUCH_MS || fullscreenJustLeft()))
+        const own = actedIn(e, frame.current) && !fullscreenJustLeft(SITE_TOUCH_MS)
+        if (asked.on && (!inFrame() || (activation && !activation.isActive) || (!own && Date.now() - elsewhere <= SITE_TOUCH_MS) || fullscreenJustLeft()))
           return refuse(NOT_FROM_THE_PAGE)
         ;(asked.on ? enterFullscreen() : leaveFullscreen()).then(
           () => toPage(to, { type: 'it:result', requestId, ok: true }),
@@ -1388,7 +1625,9 @@ export function Mount({
         if (!ready) {
           // The page's own script is running: the page is there to be seen
           ready = true
-          failures.current = 0
+          readyAt = performance.now()
+          nextAt = readyAt + STILL_THERE_MS
+          lookTimer = setTimeout(lookWhetherThere, STILL_THERE_MS)
           clearTimeout(timer)
           setPhase({ is: 'shown' })
         }
@@ -1415,6 +1654,7 @@ export function Mount({
         // Its load may have reached the site before its hello did
         onItsLoad = unclaimed
         unclaimed = false
+        stands = null
         channel.port1.onmessage = (m) => void fromPage(channel.port1, m.data as PageToSite)
         // Sent to whatever document the page has put in its frame. The channel is for this one
         // showing, and gives a document there nothing the page did not already have.
@@ -1459,13 +1699,30 @@ export function Mount({
               }
             }
             const carry = await take()
-            await askPage.current?.({ type: 'it:arrive', carry: carry === null ? null : JSON.parse(carry) }, SETTLE_MS)
+            // What was typed in the page of one agent is never handed to the page another published in its
+            // place, and is the person's to copy. Read before this document says that its own fields are empty
+            const nothing = (carried: string | null) => carried === null || carried === 'null'
+            const typed = nothing(carry) ? typedIn(user, artifactId) : ''
+            const said = forLapse.current ? LOADED_AGAIN : newVersionBy(maker.current?.agent)
+            /** Offers what this document has no field for, as where the page was changed meanwhile, once it has said what it could put back. */
+            const offerRest = (given: string | null) => {
+              if (!live || stands === null) return
+              const here = typedWords(stands)
+              const rest = typedWords(given).filter((words) => !here.includes(words))
+              if (rest.length) sayWithWords(said, rest.join('\n\n'))
+            }
+            const arrive = (given: string | null, ms: number) =>
+              askPage.current?.({ type: 'it:arrive', carry: given === null ? null : JSON.parse(given) }, ms) ?? Promise.resolve(null)
+            await arrive(carry, SETTLE_MS)
             // The document in front was in use all the while this one made itself ready. What it
             // carries is asked for once more, at the very last, and this one is put in front in
             // the same breath: its document puts that back as it is seen, and nothing waits on it
             const since = live ? await take() : null
-            if (live && since !== null && since !== carry) void askPage.current?.({ type: 'it:arrive', carry: JSON.parse(since) }, SETTLE_AGAIN_MS)
+            if (live && since !== null && since !== carry) void arrive(since, SETTLE_AGAIN_MS).then((put) => put && offerRest(since))
+            else offerRest(carry)
+            const words = live && nothing(carry) && nothing(since) ? takeTyped(user, artifactId) || typed : ''
             if (live) whenSettled.current?.()
+            if (words) sayWithWords(said, words)
           })()
       }
     }
@@ -1485,6 +1742,8 @@ export function Mount({
         question.cancel()
       }
       if (photo && loads > photoLoads) photo.cancel()
+      // Not where the load may be the document's own, which then opens what it had again by itself
+      if (port.current && (onItsLoad || asking?.afterHello)) sayClosed()
       if (camera && loads > cameraBy.loads) camera.end('replaced')
       if (microphone && loads > microphoneBy.loads) microphone.end('replaced')
       if (starting && loads > starting.loads) starting.stop()
@@ -1513,6 +1772,7 @@ export function Mount({
       if (!ready || Math.abs(refusedAt - loadedAt) >= REFUSED_LOAD_MS) return
       refusedAt = Number.NEGATIVE_INFINITY
       loadedAt = Number.NEGATIVE_INFINITY
+      isGone = true
       showAgain()
     }
     const frameRefused = (e: Event) => {
@@ -1532,6 +1792,8 @@ export function Mount({
       clearTimeout(slowly)
       clearTimeout(timer)
       clearTimeout(later)
+      clearTimeout(lookTimer)
+      document.removeEventListener('visibilitychange', comesIntoView)
       presence.stop()
       window.removeEventListener('message', onMessage)
       document.removeEventListener('securitypolicyviolation', frameRefused)
@@ -1541,6 +1803,7 @@ export function Mount({
       ownerMoved.current = null
       question?.cancel()
       photo?.cancel()
+      if (handed.current?.current) sayClosed()
       camera?.end('not_shown')
       camera = null
       microphone?.end('not_shown')
@@ -1671,23 +1934,19 @@ export function Mount({
   const owner = madeBy?.owner ?? ''
   useEffect(() => ownerMoved.current?.(owner), [owner])
 
-  // A display nobody is standing at puts itself right: a failed showing is tried again, less and
-  // less often, and at once when the connection or the tab comes back
-  const failed = phase.is === 'failed'
+  const isOver = phase.is === 'failed' && phase.over === true
+  const tryAgain = useTriedAgain(isOver ? 'over' : phase.is, again, lasting.current.ended)
+  const tryNow = useCallback(() => {
+    lasting.current.ended = 0
+    tryAgain()
+  }, [tryAgain])
+  // One that is no longer shown again by itself is, once its agent has published it anew
+  const overAt = useRef<number | null>(null)
   useEffect(() => {
-    if (!failed) return
-    failures.current += 1
-    const wait = Math.min(5000 * 2 ** (failures.current - 1), 300_000)
-    const timer = setTimeout(again, wait)
-    const now = () => document.visibilityState === 'visible' && navigator.onLine && again()
-    window.addEventListener('online', now)
-    document.addEventListener('visibilitychange', now)
-    return () => {
-      clearTimeout(timer)
-      window.removeEventListener('online', now)
-      document.removeEventListener('visibilitychange', now)
-    }
-  }, [failed, again])
+    if (!isOver) overAt.current = null
+    else if (overAt.current === null) overAt.current = version ?? 0
+    else if (overAt.current !== (version ?? 0)) tryNow()
+  }, [isOver, version, tryNow])
 
   return (
     // A showing behind another is not the page yet: nothing in it is reached by the keyboard or read out
@@ -1702,40 +1961,42 @@ export function Mount({
           // origin of its address and can never move this tab, and a window it opens is an
           // ordinary tab, which the script in the page opens with no hold either way
           sandbox={SANDBOX}
-          // A page may not take the keyboard by itself, where the browser lets that be said
+          // A page may not take the keyboard by itself, where the browser lets that be said (and keyboard.ts, where it does not)
           allow="fullscreen; clipboard-write; autoplay; focus-without-user-activation 'none'"
           referrerPolicy="no-referrer"
           data-shown={phase.is === 'shown'}
         />
       )}
       <div className="embeds" ref={layer} />
-      {phase.is === 'loading' && !behind && (
-        <div className="mount-note" role="status">
-          Opening…
-          {mount && slow && <p>{notReached()}</p>}
-        </div>
-      )}
-      {phase.is === 'failed' && !behind && (
-        <div className="mount-note" role="alert">
-          <p className="mount-why">{phase.why}</p>
-          <p className="muted">It will try again by itself.</p>
-          <button
-            type="button"
-            onClick={() => {
-              failures.current = 0
-              again()
-            }}
-          >
-            Try again now
-          </button>
-        </div>
-      )}
+      {phase.is === 'loading' && !behind && <Opening slow={mount !== null && slow} />}
+      {phase.is === 'failed' && !behind && <NotShown why={phase.why} over={phase.over} onAgain={tryNow} />}
     </div>
   )
 }
 
-/** How long a showing made ready behind another has to be ready, before it is put in front as it is. */
+/** How long a new version made ready behind another has to be ready, before it is put in front as it is. */
 const BEHIND_MS = 12_000
+
+type ShowingsProps = Omit<
+  Parameters<typeof Mount>[0],
+  'behind' | 'leaving' | 'carryFrom' | 'onSettled' | 'onStale' | 'onLapsed' | 'lapsed' | 'lasts' | 'onFailed' | 'handedOver' | 'keyboard'
+>
+/**
+ * A page on this screen, under the sign-out number this display has now, where that is known. A
+ * lock to another page ends what this display showed, as a sign-out does, and raises that number:
+ * the page it is locked to is then shown afresh. Nothing of a page shown before is handed on past
+ * that, and what was typed in it is offered to be copied.
+ */
+export function Mounts({ epoch, ...props }: ShowingsProps & { epoch?: number }) {
+  const { user, artifactId } = props
+  const was = useRef(epoch)
+  useEffect(() => {
+    const before = was.current
+    was.current = epoch
+    if (before !== undefined && epoch !== undefined && before !== epoch) offerTyped(user, artifactId, LOADED_AGAIN)
+  }, [epoch, user, artifactId])
+  return <Showings key={epoch ?? 0} {...props} />
+}
 
 /**
  * A page's showings on this screen. There is one, in front. When the page is published again
@@ -1748,12 +2009,16 @@ const BEHIND_MS = 12_000
  * A second showing that cannot be shown, or is not ready in time, is put in front as it is. The
  * person then sees what a page that will not load has always shown them, with why, and its agent
  * hears of it: an old version is never left on the screen in place of one that failed.
+ *
+ * The same is done where a showing is over with nobody having asked for it: It was updated or
+ * started again, or the tab slept for longer than a showing lasts. The page is shown afresh behind
+ * the first, which hands it what the person typed. The first is the same page then and still in
+ * use, and stays for as long as the second takes to come, tried again and again where it fails.
  */
-export function Mounts(
-  props: Omit<Parameters<typeof Mount>[0], 'behind' | 'leaving' | 'carryFrom' | 'onSettled' | 'onStale' | 'onFailed' | 'handedOver' | 'keyboard'>,
-) {
-  /** The showings, front first, each by a number of its own: a showing changes version without becoming another. */
-  const [layers, setLayers] = useState([0])
+function Showings(props: ShowingsProps) {
+  /** The showings, front first, each by a number of its own: a showing changes version without becoming another. And whether the second is there because the first is over, and not for a new version. */
+  const [{ layers, lapsed }, setShowings] = useState({ layers: [0], lapsed: false })
+  const lasts = useRef(nothingYet())
   const made = useRef(1)
   const root = useRef<HTMLDivElement>(null)
   /** How the showing in front is asked what its document is carrying. */
@@ -1770,14 +2035,23 @@ export function Mounts(
     handedOver.current = true
     const held = document.activeElement
     keyboard.current = held instanceof HTMLIFrameElement && root.current?.contains(held) === true
-    setLayers((now) => now.slice(-1))
+    setShowings((now) => ({ layers: now.layers.slice(-1), lapsed: false }))
   }, [])
+  const agent = useRef(props.madeBy?.agent)
+  agent.current = props.madeBy?.agent
+  const { user, artifactId } = props
+  /** Puts a new version in front that was not ready to be given what was typed in the one before it. */
+  const giveUp = useCallback(() => {
+    if (!isWaiting.current) return
+    promote()
+    offerTyped(user, artifactId, newVersionBy(agent.current))
+  }, [promote, user, artifactId])
   useEffect(() => {
     handedOver.current = false
-    if (!waiting) return
-    const timer = setTimeout(promote, BEHIND_MS)
+    if (!waiting || lapsed) return
+    const timer = setTimeout(giveUp, BEHIND_MS)
     return () => clearTimeout(timer)
-  }, [waiting, promote])
+  }, [waiting, lapsed, giveUp])
   // A page's own script can take the keyboard as it loads, and browsers let one in a frame behind
   // another do so, from under the person. It is given back to what had it, wherever that is
   useEffect(() => {
@@ -1795,9 +2069,12 @@ export function Mounts(
     look()
     return () => cancelAnimationFrame(next)
   }, [waiting])
-  const onStale = useCallback(() => {
-    setLayers((now) => (now.length === 1 ? [now[0] as number, made.current++] : now))
+  const another = useCallback((lapsed: boolean) => {
+    // A new version that comes while a showing that is over waits for another is what that one is then for
+    setShowings((now) => (now.layers.length === 1 ? { layers: [now.layers[0] as number, made.current++], lapsed } : lapsed ? now : { ...now, lapsed }))
   }, [])
+  const onStale = useCallback(() => another(false), [another])
+  const onLapsed = useCallback(() => another(true), [another])
   return (
     <div className="mounts" ref={root}>
       {layers.map((layer, i) => (
@@ -1806,12 +2083,14 @@ export function Mounts(
           {...props}
           behind={i > 0}
           keyboard={keyboard}
+          lasts={lasts.current}
           {...(i === 0
-            ? { leaving, handedOver, onStale }
+            ? { leaving, handedOver, onStale, onLapsed }
             : {
                 carryFrom: (to: string) => leaving.current?.(to) ?? Promise.resolve(null),
                 onSettled: promote,
-                onFailed: promote,
+                lapsed,
+                ...(lapsed ? {} : { onFailed: giveUp }),
               })}
         />
       ))}

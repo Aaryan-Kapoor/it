@@ -21,6 +21,18 @@ function rule(selector: string): string | null {
   return at === -1 ? null : block.slice(at, block.indexOf('}', at))
 }
 
+test('on a window too narrow for the search on the bar’s one row, the room under the search is the search’s own, and not the bar’s over a section that has none', () => {
+  const from = sheet.indexOf('@media (max-width: 1100px) {')
+  const block = sheet.slice(from, sheet.indexOf('\n}\n', from))
+  const of = (selector: string) => block.slice(block.indexOf(`\n  ${selector} {`), block.indexOf('}', block.indexOf(`\n  ${selector} {`)))
+  expect(of('.grid-header')).toContain('height: auto;')
+  expect(of('.grid-header')).not.toContain('padding')
+  expect(of('.grid-search-wrap')).toContain('margin-bottom: 10px;')
+  // On a phone the tabs are the last row where there is no search, and have that room under them
+  expect(rule('.grid-header')).toContain('padding-bottom: 10px;')
+  expect(rule('.grid-search-wrap')).toContain('margin-bottom: 0;')
+})
+
 describe('the bar on a phone-sized screen', () => {
   test('keeps the line that says how things stand, beside the name, where the desktop has it on its one row', () => {
     const meta = rule('.grid-meta')
@@ -29,10 +41,16 @@ describe('the bar on a phone-sized screen', () => {
     expect(meta).toContain('grid-row: 1;')
   })
 
-  test('shows it only while It cannot be reached, which is when the line says offline', () => {
-    expect(rule('.grid-meta.online')).toContain('display: none;')
+  test('shows it only while It cannot be reached, which is when the line says offline, or while what is shown may be old, which has a row of its own', () => {
+    expect(rule('.grid-meta.online .grid-meta-live')).toContain('display: none;')
+    expect(rule('.grid-meta.is-old > .grid-meta-old')).toContain('grid-column: 1 / -1;')
     // The word itself is the desktop's, from the rules every width shares
     expect(sheet).toMatch(/\n\.grid-meta-live::after \{\n {2}content: "offline";/)
+  })
+
+  test('says it in the word a screen reader is given for it, and not in the one a card has for a page that changed a moment ago', () => {
+    expect(sheet).toMatch(/\n\.grid-meta\.online \.grid-meta-live::after \{\n {2}content: "online";/)
+    expect(readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), 'app.tsx'), 'utf8')).toContain("{live ? 'Online' : 'Offline'}")
   })
 })
 

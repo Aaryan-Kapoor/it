@@ -160,7 +160,7 @@ export const fullscreenOn = (): boolean => on
  * Whether It left fullscreen a moment ago. A page is not made fullscreen again then: the person
  * has just left, and a page that asks again whenever It leaves would otherwise come back at once.
  */
-export const fullscreenJustLeft = (): boolean => performance.now() - endedAt < JUST_LEFT_MS
+export const fullscreenJustLeft = (within: number = JUST_LEFT_MS): boolean => performance.now() - endedAt < within
 /** Asks to be told whenever It goes fullscreen or leaves it, and gives back what stops that. */
 export function onFullscreenChange(listener: () => void): () => void {
   listeners.add(listener)

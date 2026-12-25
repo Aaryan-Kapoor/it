@@ -32,6 +32,18 @@ export async function openCall(ctx: QueryCtx, artifactId: Id<'artifacts'>): Prom
 /** A call as the site is given it. */
 export const callSaid = (c: Doc<'calls'>): AttentionCall => ({ id: c.key, sentence: c.sentence, at: c.at ?? c.createdAt, framed: c.html !== undefined })
 
+/**
+ * The call its agent made for the workspace itself, of the workspace that shows this page: one
+ * that is not the page's own. It is what the workspace's card says, and is told to whoever opens
+ * the page as itself, where the workspace's seat is not there to say it. None where its machine was
+ * removed, as the workspace says none then.
+ */
+export async function callOver(ctx: QueryCtx, ws: Doc<'workspaces'> | null, machine: Doc<'machines'> | null): Promise<AttentionCall | null> {
+  if (!ws || !machine || machine.revoked) return null
+  const c = await openCall(ctx, ws.page)
+  return c ? callSaid(c) : null
+}
+
 /** Puts away the notification that told of a call, where it is still in a tray. */
 async function untell(ctx: MutationCtx, c: Doc<'calls'>): Promise<void> {
   const n = c.notificationId ? await ctx.db.get(c.notificationId) : null
