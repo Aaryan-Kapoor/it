@@ -65,8 +65,8 @@ export default defineConfig({
             name: `part ${i + 1} of ${of}`,
             include: [file],
             environment: 'node',
-            // The time and the settings that the other tests of the command are given, above
-            testTimeout: 30_000,
+            testTimeout,
+            // As the command's other tests are given, above, and which part this is
             env: { IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage', IT_OFFLINE_PICTURES: '0', IT_TEST_PART: `${i + 1}/${of}` },
             maxWorkers: PARTS_AT_A_TIME,
             sequence: { groupOrder: 1 },
