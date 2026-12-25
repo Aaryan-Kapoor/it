@@ -107,7 +107,7 @@ export function consoleLine({ type, text, own }) {
 /**
  * Starts a browser that is not paired, with one tab. Returns the browser, its context and the
  * page, with what any tab of it reported as an error (`problems`), everything any tab of it
- * wrote to its console, cleaned of any credential (`said`), and the kinds of credential that a
+ * wrote to its console or threw, with when, cleaned of any credential (`said`), and the kinds of credential that a
  * page or the site wrote there or threw (`leaked`).
  *
  * Each problem is kept with when it was reported (`at`), what it says, cleaned (`says`), and
@@ -199,12 +199,13 @@ export async function launch({ kind = BROWSER, context: contextOptions = {} } = 
   context.on('weberror', (e) => {
     const line = consoleLine({ type: 'pageerror', text: e.error().message, own: false })
     leaked.push(...line.leaked)
+    said.push(`${new Date().toISOString()} ${line.kept}`)
     problems.push({ at: Date.now(), says: line.kept, own: false, of: '', showing: undefined, tab: e.page() ?? undefined })
   })
   context.on('console', (m) => {
     const line = consoleLine({ type: m.type(), text: m.text(), own: m.args().length === 0 })
     leaked.push(...line.leaked)
-    said.push(line.kept)
+    said.push(`${new Date().toISOString()} ${line.kept}`)
     if (m.type() !== 'error') return
     // With where it was asked of, where the browser says: the address without what follows a
     // question mark. That is the browser's own account of the request, and a showing's address in it is taken out

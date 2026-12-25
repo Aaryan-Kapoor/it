@@ -451,6 +451,31 @@ describe('the check of what a run wrote down', () => {
     expect(logs.verdict(`passed with ${token}`, true, 'never shown')).toBe('  ok   passed with [a connector’s token (1)]')
   })
 
+  test('what a failed check found keeps both its ends when it is long: the last line of a log is what says why', () => {
+    const log = `the check said this first, ${'a line of the log\n'.repeat(200)}and the run ended (unknown)`
+    const printed = logs.verdict('a check', false, log)
+    expect(printed).toContain('the check said this first')
+    expect(printed).toContain('and the run ended (unknown)')
+    expect(printed.length).toBeLessThan(process.env.GITHUB_ACTIONS ? 2200 : 1000)
+  })
+
+  test('on GitHub a failed check is said as an annotation too, on one line, cleaned, and one that passed is not', () => {
+    const before = process.env.GITHUB_ACTIONS
+    process.env.GITHUB_ACTIONS = 'true'
+    try {
+      expect(logs.verdict('one, two: three', false, `50% of ${token}\nand more`).split('\n').at(-1)).toBe(
+        '::error title=one%2C two%3A three::50%25 of [a connector’s token (1)]%0Aand more',
+      )
+      expect(logs.verdict('a check', false).split('\n').at(-1)).toBe('::error title=a check::a check')
+      expect(logs.verdict('a check', true)).toBe('  ok   a check')
+      delete process.env.GITHUB_ACTIONS
+      expect(logs.verdict('a check', false)).toBe('  FAIL a check')
+    } finally {
+      if (before === undefined) delete process.env.GITHUB_ACTIONS
+      else process.env.GITHUB_ACTIONS = before
+    }
+  })
+
   test('what ends a script that nothing caught is cleaned too, however it ended', () => {
     const jwt = `eyJ${'a'.repeat(20)}.eyJ${'b'.repeat(20)}.${'c'.repeat(30)}`
     const ways = {

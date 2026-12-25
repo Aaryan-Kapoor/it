@@ -33,6 +33,7 @@ import http from 'node:http'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { neverMade, onScreen } from './evidence.mjs'
 import {
   appCalls,
   ask,
@@ -107,11 +108,37 @@ if (STACK.release && !process.env.IT_BACKEND_BIN) process.env.IT_BACKEND_RELEASE
 const results = []
 // What a failed check says is printed where nothing scans it afterwards (a CI step's own log),
 // so anything in it that is, or is shaped like, a credential is taken out first
-function check(name, ok, detail = '') {
+function check(name, ok, detail = '', length) {
   results.push({ name: redact(name), ok: Boolean(ok) })
-  console.log(verdict(name, ok, detail))
+  console.log(verdict(name, ok, detail, length))
+  if (!ok) looks.push(look())
 }
-const section = (title) => console.log(`\n${title}`)
+/** The part of the run that is under way. */
+let part = ''
+const section = (title) => {
+  part = title
+  console.log(`\n${title}`)
+}
+/** What is being read of the screens since a check failed. */
+const looks = []
+const screensRead = () => Promise.all(looks)
+/** Has a browser, or a tab of one, closed only once what a check that failed just before wants to read there has been read. */
+const closedOnceLooked = (one) => {
+  const close = one.close.bind(one)
+  one.close = async (...how) => {
+    await screensRead()
+    return close(...how)
+  }
+}
+let lastSeen = ''
+/** Prints what every tab of the run shows, which is asked for at once and answered a moment later, while the run goes on. */
+async function look() {
+  const after = results.length
+  const seen = (await onScreen(browsers, { names, held: inFull }).catch((err) => [redact(err.message)])).map((line) => `         ${line}`).join('\n')
+  if (seen)
+    console.log(`  on the screens as check ${after} failed${seen === lastSeen ? ': as before' : `, “${results[after - 1].name.split('\n')[0]}”:\n${seen}`}`)
+  lastSeen = seen
+}
 /**
  * Answers the site's own question before a step that cannot be taken back, as the person does,
  * with the button named for the step, and gives back what it said: its title and its words.
@@ -215,7 +242,12 @@ const slug = `plan-${Date.now().toString(36)}`
 // Named for this run, so that a machine left behind by an earlier run is never mistaken for it
 // It carries the mark that the check of the logs looks for, as every name and title the run
 // chooses does: a log that repeats a name a person typed is caught by it
-const marked = (text) => `${text} ${PRIVATE_MARK}${slug.slice(-5)}`
+const names = []
+const marked = (text) => {
+  const name = `${text} ${PRIVATE_MARK}${slug.slice(-5)}`
+  if (!names.includes(name)) names.push(name)
+  return name
+}
 const BOX = marked('e2e agent box')
 const OTHER = marked('e2e other')
 // And so are the displays the run names: one left behind by an earlier run is never taken for them
@@ -277,6 +309,8 @@ const began = (b) => {
   b.notPaired = []
   // The sessions of this browser that the run knows to be over before the browser can, each from when it knew
   b.over = []
+  for (const one of [b.browser, b.context, b.page]) closedOnceLooked(one)
+  b.context.on('page', closedOnceLooked)
   namesSessionsAt(b, APP)
   return b
 }
@@ -444,17 +478,23 @@ async function readBackend() {
     if (!answered.ok) return
     const { entries, newCursor } = await answered.json()
     let text = ''
+    // As it is kept, each line begins with when it was written
+    let dated = ''
+    const wrote = (e, line) => {
+      text += line
+      dated += `${typeof e.timestamp === 'number' ? new Date(e.timestamp * 1000).toISOString() : '(no time)'} ${line}`
+    }
     for (const e of entries ?? []) {
       if (typeof e.timestamp === 'number') backendRan.push({ ran: String(e.identifier ?? e.udfPath ?? ''), at: e.timestamp * 1000 })
-      for (const line of e.logLines ?? []) text += `${e.identifier ?? e.udfPath ?? ''}: ${typeof line === 'string' ? line : JSON.stringify(line)}\n`
+      for (const line of e.logLines ?? []) wrote(e, `${e.identifier ?? e.udfPath ?? ''}: ${typeof line === 'string' ? line : JSON.stringify(line)}\n`)
       if (e.error) {
-        text += `${e.identifier ?? e.udfPath ?? ''}: failed: ${String(e.error).replace(/\n/g, ' ')}\n`
+        wrote(e, `${e.identifier ?? e.udfPath ?? ''}: failed: ${String(e.error).replace(/\n/g, ' ')}\n`)
         backendFailed.push({ ran: String(e.identifier ?? e.udfPath ?? ''), requestId: String(e.requestId ?? ''), error: String(e.error) })
       }
     }
     if (text) {
       try {
-        appendFileSync(backendLog, text)
+        appendFileSync(backendLog, dated)
       } catch {
         backendKept = false
       }
@@ -1235,6 +1275,13 @@ let quietSince = null
 // The agent whose conversation publishes in that while, and nowhere else in the run: whatever
 // is reported of a page that agent published was counted while reporting was off
 const QUIET_AGENT = 'hermes'
+/** Every error the part of the service that shows pages has written down since the run began, which holds ids and codes only. */
+const errorsOfTheService = () =>
+  shown()
+    .filter((e) => e.level === 'error')
+    .map((e) => JSON.stringify(e))
+/** What a run that stopped early did not try, for its last lines. */
+let untried = ''
 try {
   // Before anything is started: a program of the run's that looks for Claude Code or for Codex
   // finds the stand-in, and the app itself is in no folder it looks in. Were that not so, the
@@ -2302,7 +2349,7 @@ try {
       `${await went('by-it')}, ${await fullscreenIs()}`,
     )
     await inShown(() => window.It.exitFullscreen())
-    check('and It.exitFullscreen() leaves it', await until(async () => (await fullscreenIs()) === null, 5000))
+    check('and It.exitFullscreen() leaves it', await until(async () => (await fullscreenIs()) === null, 5000), String(await fullscreenIs()))
     await pastTheEnd()
     await pageButton('its-own', 'its own')
     await frame.locator('#its-own').click()
@@ -2315,7 +2362,7 @@ try {
       `${await went('its-own')}, ${await fullscreenIs()}`,
     )
     await inShown(() => document.exitFullscreen())
-    check('and its own document.exitFullscreen() leaves It’s', await until(async () => (await fullscreenIs()) === null, 5000))
+    check('and its own document.exitFullscreen() leaves It’s', await until(async () => (await fullscreenIs()) === null, 5000), String(await fullscreenIs()))
     await pastTheEnd()
     await pageButton('by-player', 'player')
     await frame.locator('#by-player').click()
@@ -2329,6 +2376,7 @@ try {
       'and leaving it puts the element back as it was',
       (await until(async () => (await fullscreenIs()) === null, 5000)) &&
         (await inShown(() => document.getElementById('player').getBoundingClientRect().width === 160 && !document.fullscreenElement)),
+      `${await fullscreenIs()}, ${await inShown(() => `the element is ${document.getElementById('player').getBoundingClientRect().width} wide`)}`,
     )
     await pastTheEnd()
     // A player inside a shadow root, whose own style gives its size with the highest priority a page has
@@ -2366,7 +2414,7 @@ try {
     check(
       'and its own style is exactly as it was afterwards',
       putBack && putBack.width === 160 && putBack.height === 90 && putBack.style === putBack.was,
-      JSON.stringify(putBack),
+      `${await fullscreenIs()}, ${JSON.stringify(putBack ?? (await shadowedSize()))}`,
     )
     await pastTheEnd()
     // An embed in the page with a fullscreen button of its own, as a player from elsewhere has: It's
@@ -8313,6 +8361,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       await it(A, ['create', marked('Background'), '--id', bslug, '--dir', path.join(root, 'e2e/fixtures/background')])
       const port = await until(() => readFileSync(path.join(profile, 'DevToolsActivePort'), 'utf8').split('\n')[0] || undefined, 30_000)
       attached = await chromium.connectOverCDP(`http://127.0.0.1:${port}`, { noDefaults: true })
+      browsers.push(attached)
       const context = attached.contexts()[0]
       const tab = context.pages()[0] ?? (await context.newPage())
       await tab.setViewportSize({ width: 1280, height: 800 })
@@ -8469,6 +8518,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       behind.stoppedBy = err.message
       check('a page’s camera and microphone in a tab behind another', false, JSON.stringify(behind))
     } finally {
+      await screensRead()
       // Closed whole, as a person closes it, so that nothing of it is left writing in its folder, and ended where it does not close
       await attached
         ?.newBrowserCDPSession()
@@ -8786,7 +8836,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   console.log(
     `  note  the backend's own record has it running out of time on the notifications ${backendFailed.filter((run) => run.ran === 'notifications:list' && /^Function execution timed out\b/.test(run.error)).length} times in the whole run`,
   )
-  check('no browser reported an error of its own', opened.length >= 4 && own.length === 0, own.join(' | '))
+  const serviceErrors = errorsOfTheService()
+  check('and the part of the service that shows pages wrote down no error since the run began', serviceErrors.length === 0, serviceErrors.join('\n         '))
+  check('no browser reported an error of its own', opened.length >= 4 && own.length === 0, own.join('\n         '), 4000)
   // And nothing is foreseen that does not happen: an excuse for what no browser said is one the
   // run does not need. The words are Chromium's, so it is asked where the run is made in that.
   if (/^chrom/.test(BROWSER))
@@ -8797,8 +8849,21 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     )
   else console.log(`  skip  whether everything foreseen of a browser was said: what is foreseen is in Chromium’s words, and this run was made in ${BROWSER}`)
 } catch (err) {
-  check(`the run finished (${err.message})`, false, err.stack)
+  const { here, later } = neverMade(
+    readFileSync(new URL(import.meta.url), 'utf8'),
+    results.map((r) => r.name),
+    part,
+  )
+  const left = here.length + later.reduce((sum, { checks }) => sum + checks, 0)
+  untried = [
+    `The run stopped in “${part}”, and up to ${left} checks were never made.`,
+    ...here.map((name) => `  never made in that part: ${name}`),
+    ...later.map(({ title, checks }) => `  never reached: “${title}”, with up to ${checks} checks`),
+  ].join('\n')
+  check(`the run finished (it stopped in “${part}”, with up to ${left} checks never made: ${err.message})`, false, err.stack)
+  for (const error of errorsOfTheService()) console.log(`  note  the service wrote down an error: ${redact(error)}`)
 } finally {
+  await screensRead()
   // Everything the run started is stopped first, and what each wrote down is put where it is
   // read back only then: what a connector says as it stops is part of what it wrote. Each is
   // asked to stop, made to when it has not, and waited for until nothing more can come from it.
@@ -8862,5 +8927,6 @@ rmSync(tmp, { recursive: true, force: true })
 const failed = results.filter((r) => !r.ok)
 console.log(`\n${results.length - failed.length} of ${results.length} passed`)
 if (failed.length) console.log(failed.map((f) => `  failed: ${f.name}`).join('\n'))
+if (untried) console.log(untried)
 // Ended here, and not left to end by itself: nothing a run started may keep it from finishing
 process.exit(failed.length ? 1 : 0)
