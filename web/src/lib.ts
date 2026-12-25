@@ -386,6 +386,8 @@ export const readClocks = (): ClockReading => clock.read()
  * for what is shown as recent and is never used to say when a click was made.
  */
 export const learnClock = (serverNow: number, trip?: { sent: ClockReading; back: ClockReading }) => {
+  // It answered, so the connection carries: the machines have from now to be heard from again
+  if (lostAt !== null) backAt ??= serverNow
   if (!trip) {
     skew = Date.now() - serverNow
     return
@@ -439,14 +441,36 @@ export const backendNow = (): { at: number; within: number } | undefined => cloc
 // machines have had the time to find It again once it is back.
 let lostAt: number | null = null
 let backAt: number | null = null
+let linked = false
 /** How long a machine is given to be heard from again once It is back: a little longer than it leaves between two times it says that it is there. */
 const FOUND_AGAIN_MS = ALIVE.everyMs + 5_000
-/** Tells the site that the connection to It is there, or that it is lost, each time that changes. */
+/** When something of the site last looked at the time, by this browser's own clock, as it does twice a minute and more. */
+let awakeAt: number | null = null
+/**
+ * Notes that the site is awake. Where nothing of it looked at the time for longer than a machine is
+ * there without a word, as in a laptop with its lid closed, the tab slept, and nothing was heard
+ * meanwhile, whatever the connection still says of itself: it is as of before that, until It has
+ * answered, which it is asked to at once.
+ */
+export const stillAwake = (): void => {
+  const at = Date.now()
+  const slept = awakeAt === null ? 0 : at - awakeAt
+  awakeAt = at
+  if (slept <= ALIVE.onlineMs) return
+  const before = serverNow() - slept
+  if (lostAt === null || (backAt !== null && before - backAt >= FOUND_AGAIN_MS)) lostAt = before
+  backAt = null
+  askClock()
+}
+/** Tells the site that the connection to It is there, or that it is lost, each time something of the connection changes. */
 export const connectionIs = (there: boolean, now = serverNow()): void => {
+  stillAwake()
   if (there) {
-    if (lostAt !== null) backAt ??= now
+    if (lostAt !== null && !linked) backAt ??= now
+    linked = true
     return
   }
+  linked = false
   // Lost again before the machines were heard from: they are judged as of the first time still
   if (lostAt === null || (backAt !== null && now - backAt >= FOUND_AGAIN_MS)) lostAt = now
   backAt = null
@@ -634,7 +658,10 @@ export const dayOf = (at: number): string => new Date(at).toLocaleDateString(und
 export function useNow(everyMs = 30_000): number {
   const [now, setNow] = useState(serverNow)
   useEffect(() => {
-    const t = setInterval(() => setNow(serverNow()), everyMs)
+    const t = setInterval(() => {
+      stillAwake()
+      setNow(serverNow())
+    }, everyMs)
     return () => clearInterval(t)
   }, [everyMs])
   return now

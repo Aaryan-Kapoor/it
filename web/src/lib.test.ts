@@ -15,14 +15,17 @@ import {
   keepFor,
   keepSignOutToken,
   keptFor,
+  learnClock,
   learnTakes,
   letGoElsewhere,
   letGoOf,
   noteRegistered,
   pairedSinceRegistering,
   pairingAddress,
+  setClockAsker,
   signOutLater,
   signOutTokenSpent,
+  stillAwake,
   timesLetGo,
   watchTakes,
   whenLetGo,
@@ -345,5 +348,47 @@ describe('the time a machine is judged by', () => {
     connectionIs(false, LOST + 5_000_000)
     expect(heardBy(LOST + 6_000_000)).toBe(LOST + 5_000_000)
     connectionIs(true, LOST + 6_000_000)
+  })
+
+  test('is as of before the tab slept, where It cannot be reached from where it wakes, and while that is not known yet', () => {
+    vi.useFakeTimers({ now: LOST + 10_000_000 })
+    const asks = vi.fn()
+    const unask = setClockAsker(asks)
+    try {
+      const asleep = (ms: number) => vi.setSystemTime(Date.now() + ms)
+      // Whatever came before is over
+      stillAwake()
+      learnClock(Date.now())
+      asleep(40_000)
+      stillAwake()
+      asks.mockClear()
+      const before = Date.now()
+      expect(heardBy(before)).toBe(before)
+      // The lid is closed for three hours. Nothing has said yet that the connection is gone
+      asleep(3 * 3_600_000)
+      stillAwake()
+      expect([heardBy(Date.now()), asks.mock.calls.length]).toEqual([before, 1])
+      connectionIs(true)
+      vi.setSystemTime(Date.now() + 60_000)
+      connectionIs(false)
+      expect(heardBy(Date.now() + 3_600_000)).toBe(before)
+      // Back, and the machines have had the time to be heard from
+      connectionIs(true)
+      asleep(40_000)
+      stillAwake()
+      const again = Date.now()
+      expect(heardBy(again)).toBe(again)
+      // Asleep once more, and It answers over the connection there was
+      asleep(3_600_000)
+      stillAwake()
+      expect(heardBy(Date.now())).toBe(again)
+      learnClock(Date.now())
+      asleep(40_000)
+      expect(heardBy(Date.now())).toBe(Date.now())
+    } finally {
+      unask()
+      vi.useRealTimers()
+      learnClock(Date.now())
+    }
   })
 })
