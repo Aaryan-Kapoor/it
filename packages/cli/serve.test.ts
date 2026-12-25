@@ -623,8 +623,8 @@ describe('what the service takes of the notes the backend made for the counts of
     // which notes are sent, so that clock is its own. Nothing here waits on a timer.
     vi.useFakeTimers({ toFake: ['performance'] })
     // Whoever runs the tests may have reporting turned off, and this test is about a machine where it is on
-    vi.stubEnv('DO_NOT_TRACK', '')
-    vi.stubEnv('IT_TELEMETRY_ENABLED', '')
+    const kept = { DO_NOT_TRACK: process.env.DO_NOT_TRACK, IT_TELEMETRY_ENABLED: process.env.IT_TELEMETRY_ENABLED }
+    for (const name of Object.keys(kept)) delete process.env[name]
     usage.begin()
     const id = () => (usage.counting() ? JSON.parse(readFileSync(path.join(folder, 'telemetry.json'), 'utf8')).installation : undefined)
     const first = id()
@@ -681,7 +681,7 @@ describe('what the service takes of the notes the backend made for the counts of
     } finally {
       sender.stop()
       vi.useRealTimers()
-      vi.unstubAllEnvs()
+      for (const [name, value] of Object.entries(kept)) if (value !== undefined) process.env[name] = value
     }
   })
 
