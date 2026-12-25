@@ -16,6 +16,7 @@ import { copy, IconLink, IconMore, IconPin } from './brand'
 import { noteStayed, stayKept } from './composer-data'
 import { useAsk } from './dialog'
 import { Glyph } from './glyphs'
+import { opensApart } from './go'
 import {
   arranged,
   type Box,
@@ -93,7 +94,9 @@ export function PagesGrid({
   const [showing, setShowing] = useState<Showing>('all')
   const [by, setBy] = useState<string | null>(null)
   const [sort, setSort] = useState<Sort>('newest')
-  const [liveFirst] = useState(() => liveFirstKept(kept(LIVE_FIRST_KEPT)))
+  const [liveFirst, setLiveFirst] = useState(() => liveFirstKept(kept(LIVE_FIRST_KEPT)))
+  // Read again each time the person comes back to the grid, which is kept as they left it while they are in Settings, where it is switched
+  useLayoutEffect(() => setLiveFirst(liveFirstKept(kept(LIVE_FIRST_KEPT))), [])
   // The card whose tray is open, on a screen that cannot hover to show it
   const [tray, setTray] = useState<string | null>(null)
   /** A card's menu, where it opened, and whether it was asked for with the keys. */
@@ -665,7 +668,7 @@ function Card({
   const said = c.state === 'needs' ? 'Needs you' : c.state === 'working' ? 'Working' : c.mark
   const open = (e: { preventDefault: () => void; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; altKey: boolean; button: number }) => {
     // A card is a link: one pressed with Ctrl, ⌘, Shift or Alt opens as the browser opens a link so, in a new tab or window or as a download, and Pages stays
-    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey || e.button !== 0) return
+    if (opensApart(e)) return
     e.preventDefault()
     // A finger that rested on it opened its menu, and opens nothing else as it lifts
     if (held.current) {

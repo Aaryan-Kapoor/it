@@ -138,6 +138,8 @@ function DisplayItem({
   const [name, setName] = useState<string | null>(null)
   const renaming = useOpener<HTMLButtonElement>(name !== null)
   const support = pushSupport()
+  // Its name heads it, as a machine's does: under Displays on its own, and in Settings under the group it is in there
+  const Name = owner ? 'h2' : 'h3'
   return (
     <li className="row row--display">
       {name !== null ? (
@@ -166,8 +168,8 @@ function DisplayItem({
           </button>
         </form>
       ) : (
-        <span className="row-main">
-          <span className="row-name">
+        <div className="row-main">
+          <Name className="row-name">
             {d.name}
             {here && <span className="chip quiet">This display</span>}
             {d.paired === false && (
@@ -180,13 +182,13 @@ function DisplayItem({
                 Closed to agents
               </span>
             )}
-          </span>
+          </Name>
           <span className="row-sub">
             {here ? 'Open now' : d.paired === false ? 'Shows nothing until its browser is paired again' : `Last open ${ago(d.lastSeenAt, now)}`}
             {/* Said beside when it was open, and not as another mark beside its name, where there is seldom room for it */}
             {lockable && d.lockedTo && <span title="It keeps to this page, and agents show no other page here."> · Locked to “{d.lockedTo.title}”</span>}
           </span>
-        </span>
+        </div>
       )}
       <span className="row-actions">
         {(owner || here) && name === null && (
@@ -347,7 +349,7 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
   return (
     <main className="list-view">
       <header className="list-head">
-        <h2>Displays</h2>
+        <h1>Displays</h1>
         <button type="button" className="primary" onClick={() => setAdding(true)}>
           Add a display
         </button>
@@ -378,7 +380,7 @@ function Network() {
   return (
     <section>
       <div className="section-head">
-        <h3>Network</h3>
+        <h2>Network</h2>
       </div>
       <div className="panel panel-pad">
         <NetworkSwitch />
@@ -406,7 +408,7 @@ function Links() {
   return (
     <section>
       <div className="section-head section-head--why">
-        <h3>Links agents give</h3>
+        <h2>Links agents give</h2>
         <Why about="Links agents give">
           The address in the link an agent gives you for a page. A browser is paired for one address, so open the link in a browser that was paired at it.
         </Why>
@@ -593,7 +595,7 @@ function PagesChoices({ display, act }: { display: DisplayRow | null; act: (p: P
   return (
     // Named as every other group of Settings is, over the panel it names
     <section>
-      <h3>Pages</h3>
+      <h2>Pages</h2>
       <ul className="rows panel">
         <SwitchRow
           name="Working and Needs you first"
@@ -634,10 +636,9 @@ function PagesChoices({ display, act }: { display: DisplayRow | null; act: (p: P
  * what is remembered from one start to the next, which are the model with its effort, how it
  * asks, the machine and the folder. They change the same remembered choices the composer does.
  */
-function StartsWith() {
-  const machines = useQuery(api.machines.list, {}) as MachineRow[] | undefined
+function StartsWith({ machines }: { machines: MachineRow[] }) {
   const now = useNow(5_000)
-  if (!machines?.length) return null
+  if (!machines.length) return null
   return <StartsRow machines={machines} now={now} />
 }
 function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
@@ -679,7 +680,7 @@ function StartsRow({ machines, now }: { machines: MachineRow[]; now: number }) {
   const props = { c, anchor: menu ? (anchors.current[menu] ?? null) : null, below: true, onClose: close }
   return (
     <section className="starts">
-      <h3 className="starts-name">New pages start with</h3>
+      <h2 className="starts-name">New pages start with</h2>
       <div className="starts-row">
         {control('model', 'cp-b', 'Model', <ModelSaid c={c} />, { lit: c.lit === 'model' })}
         {c.asking && control('asks', 'cp-b cp-asks', 'How it asks', <span>{c.asking.name}</span>, { danger: c.asking.never })}
@@ -728,6 +729,7 @@ export function Settings({
   starting?: boolean
 }) {
   const requestDeletion = useMutation(api.account.requestDeletion)
+  const machines = useQuery(api.machines.list, starting && owner ? {} : 'skip') as MachineRow[] | undefined
   const now = useNow()
   const [rowError, act] = useAct()
   const [busy, setBusy] = useState(false)
@@ -822,12 +824,15 @@ export function Settings({
     setErasing(false)
     setTyped('')
   }, [])
+  // Drawn once the machines are known, as Machines and Displays are once their lists are: what new
+  // pages start with is at the top, and put in later it moves all that is under it from under the pointer
+  if (starting && owner && !machines) return <main className="list-view" role="status" />
   return (
     <main className="list-view">
       <header className="list-head">
-        <h2>Settings</h2>
+        <h1>Settings</h1>
       </header>
-      {starting && owner && <StartsWith />}
+      {machines && <StartsWith machines={machines} />}
       {starting && <PagesChoices display={display} act={act} />}
       {/* A display locked to a page leads back to it from here, and to nowhere else, and is unlocked here */}
       {display?.lockedTo && <LockedHere display={display} lockedTo={display.lockedTo} act={act} />}
@@ -837,7 +842,7 @@ export function Settings({
         </p>
       )}
       <section>
-        <h3>This browser</h3>
+        <h2>This browser</h2>
         <ul className="rows panel">
           {display && <DisplayItem d={display} here owner={false} now={now} />}
           <li className="row">
@@ -866,7 +871,7 @@ export function Settings({
       {owner && (
         <>
           <section>
-            <h3>Data</h3>
+            <h2>Data</h2>
             <ul className="rows panel">
               <li className="row">
                 <span className="row-main">

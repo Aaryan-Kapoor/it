@@ -18,11 +18,13 @@ import {
 import { version } from '../package.json'
 import { askTwice } from './backend'
 import { IconGuide, IconMore, Mark } from './brand'
+import { OthersNeed } from './calls'
 import { stayedOn } from './composer-data'
 import { Copyable } from './dialog'
 import { barEdge, noticesEdge } from './edges'
 import { Finder } from './finder'
 import { leaveFullscreen } from './fullscreen'
+import { Go } from './go'
 import { noteOpen, PagesGrid } from './grid'
 import { findable, noteSeen, type PageCardRow, pageCard, type WorkspaceCardRow, workspaceCard } from './grid-data'
 import {
@@ -52,9 +54,11 @@ import {
   signOutLater,
   signOutTokenSpent,
   startLeaving,
+  Titled,
   useBackendTakes,
   usePath,
   useStored,
+  useTitle,
   wasErasedHere,
   watchErased,
 } from './lib'
@@ -564,11 +568,14 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(() => {
     if (pages) dropGoneDrafts(user, pages)
   }, [pages, user])
-  // Keep a grid the person has visited for Back. A direct link to a page needs no grid.
-  const fromGrid = useRef(false)
+  // Keep a grid the person has visited, for when they come back to it from a page or from another
+  // section. A direct link to a page or a section needs no grid.
+  const beenOnGrid = useRef(false)
   useEffect(() => {
-    if (!path.startsWith('/p/') && !path.startsWith('/w/')) fromGrid.current = path === '/' || path === '/pages'
+    if (path === '/' || path === '/pages') beenOnGrid.current = true
   }, [path])
+  // The browser's tab is named for the section that is open, as a page and a workspace name theirs. Pages, the front of the site, is It itself
+  useTitle(path === '/settings' ? 'Settings' : owner && path === '/machines' ? 'Machines' : owner && path === '/displays' ? 'Displays' : null)
   // A click starts the ordinary request for a showing while the page's details load.
   // Only the matching page on this display can take that request, and only once.
   const clicked = useRef<{ path: string; scope: string; id: string; request: ReturnType<typeof openFromCard>; timing: ReturnType<typeof pageTiming> } | null>(
@@ -1096,30 +1103,17 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const workspace = workspaces ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
   const onPages = path === '/' || path === '/pages'
   const showing = Boolean(slug || (workspace && isWorkspaceId(workspace)))
-  const keepGrid = fromGrid.current && lockedTo === undefined
+  // A screen that was given an address of the owner's is shown its pages, and told why
+  const ownersOnly = !owner && (path === '/machines' || path === '/displays')
+  const onGrid = onPages || ownersOnly
+  const keepGrid = beenOnGrid.current && lockedTo === undefined
   const view = (
-    <Guard key={showing || onPages ? '/' : path}>
-      {owners && (onPages || showing) ? (
-        <PagesGrid pages={pages} query={query} onQuery={setQuery} onOpen={openCard} active={!showing} />
-      ) : owner && path === '/machines' ? (
-        <Machines />
-      ) : owner && path === '/displays' ? (
-        <Displays thisDisplay={display?.id} />
-      ) : path === '/settings' ? (
-        <Settings user={user} owner={owner} display={display ?? null} onSignOut={signOut} starting={owners} />
-      ) : !showing && !KNOWN.includes(path) && !path.endsWith('/') ? (
-        // An address that is none of the site's is said to be that, as a page that is not there is
-        <main className="empty" role="alert">
-          <h2>No such {NOUN.one}</h2>
-          <p className="muted">This address is not one of It’s.</p>
-          <button type="button" className="primary" onClick={() => navigate('/')}>
-            Back to your {NOUN.many}
-          </button>
-        </main>
-      ) : (
-        <>
-          {/* A screen that was given an address of the owner's is shown its pages, and told why */}
-          {!owner && (path === '/machines' || path === '/displays') && (
+    <>
+      {/* Under a page and under the other sections the grid is drawn and hidden, with its filter, its order and what is open in it as they were left */}
+      {(onGrid || keepGrid) && (
+        <Activity mode={onGrid ? 'visible' : 'hidden'}>
+          <h1 className="sr-only">{NOUN.Many}</h1>
+          {ownersOnly && (
             <p className="notice" role="status">
               <span>
                 This browser is paired as a screen, which can open every page and answer on it. {path === '/machines' ? 'Machines' : 'Displays'} is shown in a
@@ -1127,10 +1121,37 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
               </span>
             </p>
           )}
-          <Grid onOpen={openCard} pages={pages} owner={owner} query={query} onQuery={setQuery} />
-        </>
+          <Guard>
+            {owners ? (
+              <PagesGrid pages={pages} query={query} onQuery={setQuery} onOpen={openCard} active={onGrid} />
+            ) : (
+              <Grid onOpen={openCard} pages={pages} owner={owner} query={query} onQuery={setQuery} />
+            )}
+          </Guard>
+        </Activity>
       )}
-    </Guard>
+      {!onGrid && !showing && (
+        <Guard key={path}>
+          {path === '/machines' ? (
+            <Machines />
+          ) : path === '/displays' ? (
+            <Displays thisDisplay={display?.id} />
+          ) : path === '/settings' ? (
+            <Settings user={user} owner={owner} display={display ?? null} onSignOut={signOut} starting={owners} />
+          ) : path.endsWith('/') ? null : (
+            // An address that is none of the site's is said to be that, as a page that is not there is
+            <main className="empty" role="alert">
+              <Titled name={`No such ${NOUN.one}`} />
+              <h1>No such {NOUN.one}</h1>
+              <p className="muted">This address is not one of It’s.</p>
+              <button type="button" className="primary" onClick={() => navigate('/')}>
+                Back to your {NOUN.many}
+              </button>
+            </main>
+          )}
+        </Guard>
+      )}
+    </>
   )
   const barHere = owner && onPages && lockedTo === undefined
   const notices = (
@@ -1165,7 +1186,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       )}
       {(!showing || keepGrid) && (
         <Activity mode={showing ? 'hidden' : 'visible'}>
-          <Site>
+          <Site at={showing ? null : onGrid ? '/' : path}>
             <TopBar
               display={display ?? null}
               owner={owner}
@@ -1200,14 +1221,29 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   )
 }
 
-/** The addresses of the site's own views, beside a page's and a workspace's. */
-const KNOWN = ['/', '/pages', '/machines', '/displays', '/settings']
-
-/** Everything of the site but a page that is shown: it scrolls under its own bar, which draws a line once something has passed under it. */
-function Site({ children }: { children: ReactNode }) {
+/**
+ * Everything of the site but a page that is shown: it scrolls under its own bar, which draws a line
+ * once something has passed under it. `at` is the section that is open, `/` where it is Pages, or
+ * null while a page is shown over the site. The sections scroll in the one place: each opens at its
+ * top, and Pages, which is kept as it was left, where it was scrolled to.
+ */
+function Site({ at, children }: { at: string | null; children: ReactNode }) {
   const [scrolled, setScrolled] = useState(false)
+  const site = useRef<HTMLDivElement>(null)
+  const pagesAt = useRef(0)
+  useLayoutEffect(() => {
+    if (site.current) site.current.scrollTop = at === '/' ? pagesAt.current : 0
+  }, [at])
   return (
-    <div className={`site${scrolled ? ' is-scrolled' : ''}`} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}>
+    <div
+      ref={site}
+      className={`site${scrolled ? ' is-scrolled' : ''}`}
+      onScroll={(e) => {
+        const top = e.currentTarget.scrollTop
+        setScrolled(top > 4)
+        if (at === '/') pagesAt.current = top
+      }}
+    >
       {children}
     </div>
   )
@@ -1288,32 +1324,19 @@ function TopBar({
     }
   }
   const tab = (href: string, label: string) => (
-    <a
-      className="grid-chip"
-      href={href}
-      aria-current={path === href ? 'page' : undefined}
-      onClick={(e) => {
-        e.preventDefault()
-        navigate(href)
-      }}
-    >
+    <Go className="grid-chip" href={href} aria-current={path === href ? 'page' : undefined}>
       {label}
-    </a>
+    </Go>
   )
+  // Settings is a section too, and the way into it is the menu, which is marked as the tab of another is
+  const onSettings = path === '/settings' ? 'page' : undefined
   return (
     // Measured, for what is placed under it: it takes more than one row on a narrower window
     <header ref={barEdge} className="bar grid-header">
       <div className="grid-brand">
-        <a
-          className="mark grid-title"
-          href="/"
-          onClick={(e) => {
-            e.preventDefault()
-            navigate('/')
-          }}
-        >
+        <Go className="mark grid-title" href="/">
           <Mark />
-        </a>
+        </Go>
         {!locked && (
           <nav aria-label="Sections">
             {tab('/', NOUN.Many)}
@@ -1363,6 +1386,8 @@ function TopBar({
           </span>
         </div>
         <div className="grid-actions">
+          {/* How many pages need the person, as over a page, wherever the pill is not there to say it */}
+          {owner && !locked && !barHere && <OthersNeed mine={() => false} />}
           {owner && !locked && path !== '/machines' && <UpdateTop barHere={barHere} empty={!count} />}
           <Bell />
           {/* The tour, which is worth taking, by its name where the bar has room for it */}
@@ -1381,6 +1406,7 @@ function TopBar({
               className="icon grid-icon-btn"
               aria-haspopup="menu"
               aria-expanded={menu}
+              aria-current={onSettings}
               aria-label="More"
               title="More"
               onClick={() => setMenu(!menu)}
@@ -1392,7 +1418,7 @@ function TopBar({
                 <button type="button" role="menuitem" onClick={openWhatsNew}>
                   What’s new
                 </button>
-                <button type="button" role="menuitem" onClick={() => navigate('/settings')}>
+                <button type="button" role="menuitem" aria-current={onSettings} onClick={() => navigate('/settings')}>
                   Settings
                 </button>
                 <button type="button" role="menuitem" onClick={onSignOut}>
@@ -1706,6 +1732,7 @@ export class Guard extends Component<{ children: ReactNode; shown?: string }, { 
   private timer: ReturnType<typeof setTimeout> | undefined
   private unwatch: (() => void) | undefined
   private due = false
+  private wasAway = false
   private retry = () => {
     if (!this.due || hasPending()) return
     this.due = false
@@ -1717,8 +1744,15 @@ export class Guard extends Component<{ children: ReactNode; shown?: string }, { 
       this.retry()
     })
     window.addEventListener('online', this.reconnected)
+    // Come back to, as the grid is from a page or another section, which keep it hidden: what failed is tried again
+    if (this.wasAway && this.state.error) {
+      this.retries = 0
+      this.due = true
+      this.retry()
+    }
   }
   override componentWillUnmount() {
+    this.wasAway = true
     clearTimeout(this.timer)
     this.unwatch?.()
     window.removeEventListener('online', this.reconnected)
@@ -1741,7 +1775,8 @@ export class Guard extends Component<{ children: ReactNode; shown?: string }, { 
   override componentDidUpdate() {
     if (!this.state.error) this.retries = 0
     if (this.state.error && this.gone()) {
-      navigate('/')
+      // In its place, so that the way back does not lead to a page that is not there
+      navigate('/', true)
       sayDeleted(this.props.shown!)
     }
   }
@@ -1759,7 +1794,8 @@ export class Guard extends Component<{ children: ReactNode; shown?: string }, { 
     }
     return (
       <main className="empty" role="alert">
-        <h2>{r.code === 'not_found' ? `No such ${NOUN.one}` : 'That did not work'}</h2>
+        {r.code === 'not_found' && <Titled name={`No such ${NOUN.one}`} />}
+        <h1>{r.code === 'not_found' ? `No such ${NOUN.one}` : 'That did not work'}</h1>
         <p className="muted">{r.code === 'not_found' ? 'It may have been deleted, or the address is wrong.' : r.message}</p>
         {hasPending() && <p>Waiting for your pending request before trying this view again.</p>}
         {/* A page that is not there is not there the next time either: only what may have passed is offered again */}

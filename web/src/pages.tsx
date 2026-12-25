@@ -26,7 +26,7 @@ import { useAsk } from './dialog'
 import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { stepFrom } from './grid-data'
-import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow } from './lib'
+import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes, useNow, useTitle } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { Mounts, type Opening, typedIn } from './mount'
@@ -633,12 +633,8 @@ export function PageView({
   const unreachable = useUnreachable()
   const progress = page ? progressFor(recent, unreachable ? undefined : work, now, (page as { listening?: Listening }).listening) : null
   const progressSaid = progress ? JSON.stringify(progress) : null
-  useEffect(() => {
-    if (page) document.title = `${page.title} · It`
-    return () => {
-      document.title = 'It'
-    }
-  }, [page])
+  // The browser's tab is named as the bar is, by the name the grid has until It has said what the page is
+  useTitle(page ? page.title : listed?.find((p) => p.slug === slug)?.title)
   // A display locked to this page keeps to it: there is no way back from it while it is locked
   const lockedHere = display?.lockedTo?.slug === slug
   // A workspace's agent is typed to and stopped from the owner's own browsers alone: above a page

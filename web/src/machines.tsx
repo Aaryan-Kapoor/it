@@ -143,7 +143,7 @@ export function Machines() {
   return (
     <main className="list-view">
       <header className="list-head">
-        <h2>Machines</h2>
+        <h1>Machines</h1>
         <button type="button" className="primary" onClick={() => setAdding(true)}>
           Add a machine
         </button>
@@ -496,7 +496,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
     <section className="panel">
       <header className="panel-head">
         {name === null ? (
-          <h3>{m.name}</h3>
+          <h2>{m.name}</h2>
         ) : (
           <form
             className="inline"

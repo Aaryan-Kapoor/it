@@ -420,6 +420,7 @@ describe('notifications that this browser blocks for It', () => {
 
   test('as the browser’s question answered no says that, and any other word is said as it is', async () => {
     pushes = 'ready'
+    watched['machines:list'] = []
     const { Settings } = await import('./settings')
     await show(createElement(Settings, { user: 'user-1', owner: true, display: DISPLAYS[0]!, onSignOut: () => {}, starting: true }))
     const notify = () =>
@@ -613,7 +614,7 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
   test('begins, under its heading, with what new pages start with: the composer’s own controls, which change what the composer remembers', async () => {
     await settings()
     const starts = host.querySelector('.starts') as HTMLElement
-    expect(host.querySelector('.list-view > .list-head h2')!.textContent).toBe('Settings')
+    expect(host.querySelector('.list-view > .list-head h1')!.textContent).toBe('Settings')
     expect(host.querySelector('.list-view > .list-head')!.nextElementSibling).toBe(starts)
     expect(starts.querySelector('.starts-name')!.textContent).toBe('New pages start with')
     // Each is named by its kind and then by what is chosen, as a reader of the screen has it from `aria-labelledby`
@@ -664,12 +665,22 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     expect(control('show')).toBeNull()
   })
 
+  test('is drawn once the machines are known, and nothing in it is put in later over what is there', async () => {
+    const { Settings } = await import('./settings')
+    const drawn = () => createElement(Settings, { user: 'user-1', owner: true, display: mine, onSignOut: () => {}, starting: true })
+    await show(drawn())
+    expect([host.querySelector('.list-view')!.getAttribute('role'), host.textContent]).toEqual(['status', ''])
+    watched['machines:list'] = [studio]
+    await act(async () => root.render(drawn()))
+    expect([...host.querySelectorAll('h2')].slice(0, 3).map((h) => h.textContent)).toEqual(['New pages start with', 'Pages', 'This browser'])
+  })
+
   test('then three switches, each one line by its name, of which two are kept in this browser', async () => {
     pushes = 'ready'
     await settings()
     // Under a name of their own, set as the name of every other group of Settings is, as the name of what new pages start with is too
-    expect(host.querySelector('.starts + section > h3')!.textContent).toBe('Pages')
-    expect(host.querySelector('.starts > h3.starts-name')).not.toBeNull()
+    expect(host.querySelector('.starts + section > h2')!.textContent).toBe('Pages')
+    expect(host.querySelector('.starts > h2.starts-name')).not.toBeNull()
     expect([...host.querySelectorAll('.starts + section .rows .row-name')].map((n) => n.textContent)).toEqual([
       'Working and Needs you first',
       'Stay on Pages when something starts',
@@ -744,12 +755,25 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
   })
 })
 
+describe('the headings', () => {
+  const heads = () => [...host.querySelectorAll('h1, h2, h3')].map((h) => `${h.tagName} ${h.firstChild!.textContent}`)
+  test('every display has one under Displays, as every machine has under Machines, and in Settings it is under the group it is in', async () => {
+    const { Displays, Settings } = await import('./settings')
+    await show(createElement(Displays, { thisDisplay: 'display-1' }))
+    expect(heads().slice(0, 3)).toEqual(['H1 Displays', 'H2 Chrome on Linux', 'H2 Kitchen TV'])
+    await act(async () => root.unmount())
+    host.remove()
+    await show(createElement(Settings, { user: 'user-1', owner: true, display: DISPLAYS[0]!, onSignOut: () => {} }))
+    expect(heads().slice(0, 3)).toEqual(['H1 Settings', 'H2 This browser', 'H3 Chrome on Linux'])
+  })
+})
+
 describe('Settings where agents are not started from Pages', () => {
   test('has its heading, and neither what new pages start with nor the switches for Pages', async () => {
     const { Settings } = await import('./settings')
     const mine = { id: 'display-1', name: 'Desk', named: true, lastSeenAt: Date.now(), push: false }
     await show(createElement(Settings, { user: 'user-1', owner: true, display: mine, onSignOut: () => {} }))
-    expect(host.querySelector('.list-head h2')!.textContent).toBe('Settings')
+    expect(host.querySelector('.list-head h1')!.textContent).toBe('Settings')
     expect(host.querySelector('.starts')).toBeNull()
     expect(host.textContent).not.toContain('Working and Needs you first')
     // The tour is offered from the bar, and not here
@@ -762,7 +786,7 @@ describe('the Displays page', () => {
     const { Displays } = await import('./settings')
     await show(createElement(Displays, { thisDisplay: 'display-1' }))
     const head = host.querySelector('.list-view > .list-head') as HTMLElement
-    expect(head.querySelector('h2')!.textContent).toBe('Displays')
+    expect(head.querySelector('h1')!.textContent).toBe('Displays')
     expect(head.querySelector('button.primary')!.textContent).toBe('Add a display')
     expect(host.querySelector('.list-view')!.firstElementChild).toBe(head)
   })

@@ -15,7 +15,7 @@ import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
 import { FIND_KEY } from './finder'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
-import { api, displayKey, type Id, navigate, refusal, useBackendTakes } from './lib'
+import { api, displayKey, type Id, navigate, refusal, useBackendTakes, useTitle } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { Mounts } from './mount'
@@ -125,6 +125,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const doings = w?.doings ?? []
   const typing = useTyping(user, wkey, w?.messages)
   const controls = useControls(user)
+  // The name its card has, for the browser's tab while the workspace itself is asked for
+  const listed = useQuery(api.workspaces.list, w ? 'skip' : {}) as { key: string; title: string }[] | undefined
   const connected = useConnected()
   const display = useQuery(api.displays.mine, { key: displayKey() })
   const machines = useQuery(api.machines.list, allowed.retry ? {} : 'skip') as MachineRow[] | undefined
@@ -198,12 +200,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const seatBox = useRef<HTMLElement>(null)
   const seatHeld = useStill(seatBox, null, seatEdges)
 
-  useEffect(() => {
-    if (w) document.title = `${w.title} · It`
-    return () => {
-      document.title = 'It'
-    }
-  }, [w])
+  useTitle(w ? w.title : listed?.find((x) => x.key === wkey)?.title)
 
   // ══ The change ══
   const ready = useCallback(() => faceBox.current?.querySelector('iframe[data-shown="true"], .mount-note[role="alert"]') != null, [])

@@ -670,6 +670,7 @@ describe('something that failed while the site was being shown', () => {
     expect(host.textContent).toContain('The It tour')
     // The agent takes the page away, and the site is told as it is told of anything it watches
     there = false
+    const steps = history.length
     const react = await import('react')
     const { App } = await import('./app')
     await act(async () => {
@@ -677,7 +678,8 @@ describe('something that failed while the site was being shown', () => {
       await tick()
     })
     await settle()
-    expect(location.pathname).toBe('/')
+    // In its place: the browser's way back does not lead to a page that is not there
+    expect([location.pathname, history.length]).toEqual(['/', steps])
     expect(host.textContent).not.toContain('No such page')
     // And says why, in a word over the pages, with nothing to copy where nothing was typed
     const said = [...host.querySelectorAll('.toast--own')].map((t) => t.textContent)
@@ -1058,7 +1060,170 @@ describe('the owner, where It has workspaces', () => {
       await tick()
     })
     expect(host.querySelector('.pl')).toBeNull()
-    expect(host.querySelector('.list-head h2')!.textContent).toBe('Machines')
+    expect(host.querySelector('.list-head h1')!.textContent).toBe('Machines')
+  })
+
+  /** Goes to an address as a link of the site does. */
+  const go = async (path: string) => {
+    const { navigate } = await import('./lib')
+    await act(async () => {
+      navigate(path)
+      await tick()
+    })
+  }
+  /** Whether a part of the site is drawn and not hidden, as the grid is kept while another section is open. */
+  const seen = (el: Element | null): boolean => {
+    for (let e = el as HTMLElement | null; e; e = e.parentElement) if (e.style.display === 'none') return false
+    return el !== null
+  }
+
+  test('each section is marked as the one that is open, Settings on the menu it is in, names the browser’s tab, and has the one main heading', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    const more = () => host.querySelector('header.bar button[aria-label="More"]') as HTMLButtonElement
+    const heads = () => [...host.querySelectorAll('h1')].filter(seen).map((h) => h.textContent)
+    for (const [at, title, head] of [
+      ['/', 'It', 'Pages'],
+      ['/machines', 'Machines · It', 'Machines'],
+      ['/displays', 'Displays · It', 'Displays'],
+      ['/settings', 'Settings · It', 'Settings'],
+      ['/nope', 'No such page · It', 'No such page'],
+      ['/', 'It', 'Pages'],
+    ] as const) {
+      if (at === '/displays') Object.assign(watched, { 'displays:list': [DISPLAY], 'sessions:list': [], 'sessions:leftBehind': [] })
+      await go(at)
+      expect([at, document.title, heads(), more().getAttribute('aria-current')]).toEqual([at, title, [head], at === '/settings' ? 'page' : null])
+    }
+    await go('/settings')
+    await act(async () => more().click())
+    expect([...host.querySelectorAll('[role="menuitem"]')].map((b) => b.getAttribute('aria-current'))).toEqual([null, 'page', null])
+  })
+
+  test('the browser’s tab is named for a page by the name the grid has while the page itself is asked for, and says that there is no such page where there is none', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/machines')
+    watched['artifacts:get'] = undefined
+    await go('/p/plan')
+    expect([host.querySelector('.page-view')!.getAttribute('aria-busy'), document.title]).toEqual(['true', 'Kitchen plan · It'])
+    const { ConvexError } = await import('convex/values')
+    watched['artifacts:get'] = () => {
+      throw new ConvexError({ code: 'not_found', message: 'There is no such page.' })
+    }
+    await go('/p/nope')
+    expect(document.title).toBe('No such page · It')
+    await go('/')
+    expect(document.title).toBe('It')
+  })
+
+  test('Pages is as it was left after Machines, Displays and Settings, as it is after a page: the filter, the order, the search and where it was scrolled to', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    const site = host.querySelector('.site') as HTMLElement
+    const sort = () => host.querySelector('select.grid-sort') as HTMLSelectElement
+    const left = () => [
+      [...host.querySelectorAll('.grid-toolbar .grid-chip--active')].map((c) => c.textContent),
+      sort().value,
+      field().value,
+      site.scrollTop,
+      seen(host.querySelector('.grid')),
+    ]
+    await typed('e')
+    await act(async () => {
+      ;[...host.querySelectorAll<HTMLButtonElement>('.grid-toolbar .grid-chip')].find((c) => c.textContent === 'Pinned')!.click()
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sort(), 'az')
+      sort().dispatchEvent(new Event('change', { bubbles: true }))
+      site.scrollTop = 260
+      site.dispatchEvent(new Event('scroll'))
+    })
+    const was = [['Pinned'], 'az', 'e', 260, true]
+    expect(left()).toEqual(was)
+    for (const at of ['/machines', '/displays', '/settings', '/p/plan']) {
+      await go(at)
+      // Each opens at its own top, and the grid under it is drawn no more and hears nothing
+      if (!at.startsWith('/p/')) expect([at, site.scrollTop]).toEqual([at, 0])
+      expect([at, seen(host.querySelector('.grid')), host.querySelector('.pl')]).toEqual([at, false, null])
+      await go('/')
+      expect([at, ...left()]).toEqual([at, ...was])
+    }
+    // A page come to from another section, and left for that section again, leaves it so too
+    await go('/machines')
+    await go('/p/plan')
+    await go('/machines')
+    expect(seen(host.querySelector('.list-view'))).toBe(true)
+    await go('/')
+    expect(left()).toEqual(was)
+  })
+
+  test('the grid that was kept goes by what was switched in Settings meanwhile, and one that was never looked at is not drawn', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['workspaces:list'] = [
+      workspace('wneedsaaaaaaaaaaaaa', 'Asks something', {
+        call: { id: 'c1', sentence: 'Which week?', at: Date.now(), framed: false },
+        updatedAt: Date.now() - 9e6,
+      }),
+    ]
+    await start('/settings')
+    expect(host.querySelector('.grid')).toBeNull()
+    await go('/')
+    expect(names()[0]).toBe('Asks something')
+    await go('/settings')
+    await act(async () =>
+      [...host.querySelectorAll('.list-view label.switch')]
+        .find((l) => l.textContent === 'Working and Needs you first')!
+        .querySelector('input')!
+        .click(),
+    )
+    await go('/')
+    expect(names().at(-1)).toBe('Asks something')
+  })
+
+  test('a section or the mark pressed with Ctrl, ⌘ or Shift is left to the browser, which opens its link in a new tab or window, as a card is', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/displays')
+    const links = [...host.querySelectorAll<HTMLAnchorElement>('header.bar a')]
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/', '/', '/machines', '/displays'])
+    const pressed = async (a: Element, how: MouseEventInit) => {
+      const e = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...how })
+      // The stand-in browser would try to go there, and cannot
+      let left = false
+      const stop = (x: Event) => {
+        left = !x.defaultPrevented
+        x.preventDefault()
+      }
+      window.addEventListener('click', stop, { once: true })
+      await act(async () => void a.dispatchEvent(e))
+      return left
+    }
+    for (const a of links) for (const how of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) expect(await pressed(a, how)).toBe(true)
+    expect(location.pathname).toBe('/displays')
+    expect(await pressed(links[2]!, {})).toBe(false)
+    expect(location.pathname).toBe('/machines')
+  })
+
+  test('how many pages need the person is in the bar over Machines, Displays and Settings, and leads to the first of them; on Pages the pill says it', async () => {
+    cookie = CODES.ownercode00000000001!
+    const takes = ['workspaces.start', 'attention.call']
+    answers['displays:register'] = () => ({ ...DISPLAY, takes })
+    answers['displays:heartbeat'] = () => ({ now: Date.now(), takes })
+    const call = (slug: string, at: number) => ({
+      id: slug,
+      at,
+      sentence: 'Which week?',
+      framed: false,
+      name: slug,
+      page: { slug, title: slug },
+      workspace: null,
+    })
+    watched['attention:open'] = [call('chess', Date.now() - 1000), call('plan', Date.now() - 2000)]
+    await start('/')
+    const need = () => host.querySelector<HTMLButtonElement>('header.bar .need-others')
+    expect(need()).toBeNull()
+    for (const at of ['/machines', '/displays', '/settings']) {
+      await go(at)
+      expect([at, need()?.getAttribute('aria-label')]).toEqual([at, '2 need you'])
+    }
+    await act(async () => need()!.click())
+    expect(location.pathname).toBe('/p/plan')
   })
 
   test('the bar’s menu takes the keys as a menu does: its first item has them once it opens, the arrows move among its items, and Escape closes it and gives them back to More', async () => {
@@ -1191,7 +1356,7 @@ describe('the owner, where It has workspaces', () => {
     host.remove()
     await start('/nope')
     await settle()
-    expect(host.querySelector('main.empty h2')?.textContent).toBe('No such page')
+    expect(host.querySelector('main.empty h1')?.textContent).toBe('No such page')
     expect(host.querySelector('.page-card')).toBeNull()
     await act(async () => host.querySelector<HTMLButtonElement>('main.empty button')!.click())
     expect(location.pathname).toBe('/')

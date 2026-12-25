@@ -92,7 +92,7 @@ export function PairedBrowsers() {
   return (
     <section>
       <header className="section-head">
-        <h3>Paired browsers</h3>
+        <h2>Paired browsers</h2>
         {/* Not there at all where there are no others: a faded button looks broken, and says nothing */}
         {others > 0 && (
           <button

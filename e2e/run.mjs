@@ -4692,11 +4692,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     await two.page.goto(`${APP}/${managing}`)
     offered[managing] = (await until(() => two.page.locator('main.grid-view').isVisible()))
       ? 'the pages'
-      : (await two.page.locator('main h2').allTextContents()).join()
+      : (await two.page.locator('main h1').allTextContents()).join()
   }
   await two.page.goto(`${APP}/settings`)
   await awaited('the screen was not shown its settings', () => two.page.getByText('Paired as a screen').isVisible(), 20_000)
-  offered.settings = (await two.page.locator('main h3').allTextContents()).join()
+  offered.settings = (await two.page.locator('main h2').allTextContents()).join()
   offered.buttons = (await two.page.locator('main button').allInnerTexts()).join()
   check(
     'the site offers a screen its pages and its own settings, and nothing that manages: no machines, no other displays, no pinning or deleting, no export and no erasing',

@@ -358,7 +358,7 @@ export function MediaGrants({ user }: { user: string }) {
   const cannot = cannotOpen()
   return (
     <section>
-      <h3>Microphone and camera</h3>
+      <h2>Microphone and camera</h2>
       <ul className="rows panel">
         {grants.map((g) => (
           <li key={g.page} className="row">

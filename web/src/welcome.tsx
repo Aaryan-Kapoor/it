@@ -6,6 +6,7 @@ import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type CSSProperties, type ReactNode, useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Copyable, Dialog } from './dialog'
 import type { Playing } from './film/play'
+import { Go } from './go'
 import { agentName, api, navigate, refusal, SETUP_CONNECTS, useNow } from './lib'
 import { say as toast } from './notifications'
 import { CODEX_IN_T3, CODEX_TRUST } from './readiness'
@@ -385,19 +386,12 @@ function useApps(owner: boolean): { connected: string[]; ready: string[]; approv
 /** A list of names as a person says it: "Claude Code", "Claude Code and Codex", "Claude Code, Codex and Pi". */
 const listed = (names: string[]) => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? ''))
 
-/** A link to another part of the site, which goes there without loading the site afresh. */
+/** A link to another part of the site, as this screen draws it. */
 function To({ href, children, className = 'hello-connect' }: { href: string; children: string; className?: string }) {
   return (
-    <a
-      className={className}
-      href={href}
-      onClick={(e) => {
-        e.preventDefault()
-        navigate(href)
-      }}
-    >
+    <Go className={className} href={href}>
       {children}
-    </a>
+    </Go>
   )
 }
 
