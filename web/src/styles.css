@@ -6764,13 +6764,15 @@ fieldset.media-bar {
     --card-min: 215px;
   }
   /* The site's bar, which holds more than a page's, has room for the dot and the number alone sooner */
-  .grid-actions .need-others span {
+  .grid-actions .need-others span,
+  .grid-meta .updated-why {
     display: none;
   }
 }
 /* And while it is there, that all is well goes unsaid sooner than on a phone, so that the bar keeps to its one row */
 @media (max-width: 640px) {
-  .grid-end:has(.need-others) .grid-meta.online {
+  .grid-end:has(.need-others) .grid-meta.online:not(:has(.updated-ask)),
+  .grid-end:has(.need-others, .updated-ask) .grid-meta.online .grid-meta-live {
     display: none;
   }
 }
@@ -6789,9 +6791,17 @@ fieldset.media-bar {
   .grid-end:has(.need-others, .reminders > .chip-pair) .reminders > .chip:not(.ask) {
     max-width: 9em;
   }
+  /* A tab with the site of an earlier It is loaded again first, and offers a newer one after that */
+  .grid-end:has(.updated-ask) .update-top {
+    display: none;
+  }
 }
 @media (max-width: 1260px) {
   .grid-end:has(.reminders > .chip-pair) :is(.grid-meta-count, .grid-tour-word) {
+    display: none;
+  }
+  /* The offer to load the tab again takes the room of what the bar reminds of */
+  .grid-end:has(.updated-ask) .reminders {
     display: none;
   }
 }
@@ -6802,7 +6812,7 @@ fieldset.media-bar {
 }
 /* The offer of an update takes the words of the count, and what the bar reminds of, which Displays and Settings have themselves */
 @media (max-width: 1100px) {
-  .grid-end:has(.update-top) .need-others span {
+  .grid-end:has(.update-top, .updated-ask) .need-others span {
     display: none;
   }
 }
@@ -6812,7 +6822,7 @@ fieldset.media-bar {
   }
 }
 @media (max-width: 374px), (min-width: 521px) and (max-width: 640px) {
-  .grid-end:has(.need-others):has(.update-top, .grid-meta:not(.online)) .grid-tour-word {
+  .grid-end:has(.need-others):has(.update-top, .updated-ask, .grid-meta:not(.online)) .grid-tour-word {
     display: none;
   }
 }
@@ -6821,8 +6831,13 @@ fieldset.media-bar {
     display: none;
   }
 }
+@media (max-width: 340px) {
+  .grid-end:has(.updated-ask) .need-others svg {
+    display: none;
+  }
+}
 @media (max-width: 300px), (min-width: 521px) and (max-width: 620px) {
-  .grid-end:has(.update-top, .grid-meta:not(.online)) .need-others svg,
+  .grid-end:has(.update-top, .updated-ask, .grid-meta:not(.online)) .need-others svg,
   .grid-header:has(.need-others) .grid-header-spacer {
     display: none;
   }
@@ -6831,12 +6846,14 @@ fieldset.media-bar {
   }
 }
 @media (max-width: 300px), (min-width: 521px) and (max-width: 560px) {
-  .grid-end:has(.need-others, .update-top) .grid-tour-word {
+  .grid-end:has(.need-others, .update-top, .updated-ask) .grid-tour-word,
+  .grid-end:has(.need-others):has(.updated-ask) .grid-tour {
     display: none;
   }
 }
-/* It cannot be updated while it cannot be reached, which is said in the place of the offer */
+/* It cannot be updated while it cannot be reached, nor the tab loaded again, which is said in the place of either */
 @media (max-width: 700px) {
+  .grid-meta:not(.online) .updated-ask,
   .grid-end:has(.need-others):has(.grid-meta:not(.online)) .update-top {
     display: none;
   }
@@ -7129,18 +7146,23 @@ fieldset.media-bar {
     grid-row: 1;
     justify-self: end;
   }
-  .grid-meta.online {
+  .grid-meta.online:not(:has(.updated-ask)),
+  .grid-meta.online .grid-meta-live {
     display: none;
   }
   .grid-header-spacer {
     display: none;
   }
-  /* The ask sits beside the name, where how things stand would be, and is only there while It can be reached */
+  /* The ask for a star sits beside the name, where how things stand would be, and is only there while It can be reached
+     and the tab has nothing to be loaded again for */
   .grid-header-spacer:has(.star-room) {
     display: flex;
     grid-column: 1;
     grid-row: 1;
     margin-left: 44px;
+  }
+  .grid-header:has(.updated-ask) .grid-header-spacer:has(.star-room) {
+    display: none;
   }
   /* The first screen's words begin under the bar, which takes two rows on a phone, and take
      less height, so that the film is reached sooner */
