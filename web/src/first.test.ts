@@ -3,7 +3,7 @@
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const source = readFileSync(path.join(here, '../public/first.js'), 'utf8')
@@ -65,6 +65,18 @@ test('one that reads the site’s script and has not what the site asks It with 
   } finally {
     AbortSignal.timeout = timeout
   }
+})
+
+test('a script of something else that cannot be read, as an extension’s, does not keep the site from a browser that can run it', async () => {
+  vi.resetModules()
+  run()
+  window.addEventListener('error', () => {})
+  fails(new SyntaxError('Unexpected token < in JSON at position 0'))
+  expect(words()).toMatch(/^This browser is too old for It/)
+  await import('./main')
+  await vi.waitFor(() => expect(document.querySelector('#first')).toBeNull())
+  expect(document.querySelector('#root')!.childElementCount).toBeGreaterThan(0)
+  expect(document.body.textContent).not.toContain('too old')
 })
 
 test('nothing is said once the site has begun, whatever fails then', () => {
