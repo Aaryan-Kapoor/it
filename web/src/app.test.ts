@@ -2026,6 +2026,69 @@ describe('the owner, where It has workspaces', () => {
     })
   }
 
+  test('a page brought up comes up in the tab in view, and one out of sight stays at what it has until it is looked at, or for good where another tab brought it up', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:list'] = [{ ...PAGES[0]!, slug: 'board', title: 'A scoreboard' }]
+    let seen: DocumentVisibilityState = 'visible'
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => seen })
+    const look = (now: DocumentVisibilityState) =>
+      act(async () => {
+        seen = now
+        document.dispatchEvent(new Event('visibilitychange'))
+        await tick()
+      })
+    try {
+      localStorage.setItem('it.shownAt.user-1', '5')
+      await start('/settings')
+      await look('hidden')
+      await bringUp('board', 8)
+      // Another tab of the browser, the one in view, brings it up
+      localStorage.setItem('it.shownAt.user-1', '8')
+      await look('visible')
+      expect(location.pathname).toBe('/settings')
+      // With none in view it waits, and is there for the first that is looked at
+      await look('hidden')
+      await bringUp('board', 9)
+      expect([location.pathname, localStorage.getItem('it.shownAt.user-1')]).toEqual(['/settings', '8'])
+      await look('visible')
+      expect([location.pathname, localStorage.getItem('it.shownAt.user-1')]).toEqual(['/p/board', '9'])
+    } finally {
+      Reflect.deleteProperty(document, 'visibilityState')
+    }
+  })
+
+  test('what the person had typed in a page is offered to be copied as another is brought up over it, and nothing is said where they had typed nothing', async () => {
+    cookie = CODES.ownercode00000000001!
+    localStorage.setItem('it.shownAt.user-1', '5')
+    watched['artifacts:list'] = [
+      { ...PAGES[0]!, slug: 'board', title: 'A scoreboard' },
+      { ...PAGES[1]!, slug: 'notes', title: 'Release notes' },
+    ]
+    watched['artifacts:get'] = {
+      id: 'page-2',
+      slug: 'notes',
+      title: 'Release notes',
+      version: 1,
+      agent: 'codex',
+      machine: 'here',
+      machineSeenAt: Date.now(),
+      said: null,
+    }
+    let typed = ''
+    vi.doMock('./mount', async (real) => ({ ...(await real<typeof import('./mount')>()), takeTyped: () => typed }))
+    try {
+      await start('/p/notes')
+      await bringUp('board', 8)
+      expect([location.pathname, host.querySelector('.toast-text')]).toEqual(['/p/board', null])
+      typed = 'Two adults and a child'
+      await bringUp('notes', 9)
+      expect(host.querySelector('.toast-text')!.textContent).toBe('Another page was brought up here.')
+      expect(host.querySelector('.toast-own-act')!.textContent).toBe('Copy what you typed')
+    } finally {
+      vi.doUnmock('./mount')
+    }
+  })
+
   test('what is typed on as an agent brings a page up opens no box to that page’s agent, and the slash does once the keyboard has rested', async () => {
     cookie = CODES.ownercode00000000001!
     localStorage.setItem('it.shownAt.user-1', '5')

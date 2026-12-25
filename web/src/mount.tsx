@@ -258,6 +258,13 @@ export function typedIn(user: string, artifactId: string): string {
   }
 }
 
+/** Takes those words from what is kept of the page, where it goes from the screen with them in it, so that they are offered to be copied once and no more. */
+export function takeTyped(user: string, artifactId: string): string {
+  const typed = typedIn(user, artifactId)
+  kept.delete(keptKey(user, artifactId))
+  return typed
+}
+
 export type Opening = (id: Id<'artifacts'>) => { request: ReturnType<typeof askForPage>; timing: ReturnType<typeof pageTiming> } | undefined
 
 export function Mount({

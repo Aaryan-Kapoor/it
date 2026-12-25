@@ -20,8 +20,8 @@ import { agentName, ago, api, dayOf, heardBy, type Id, NOT_YET_REVOKED, navigate
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { useAway } from './menu'
-import { Mounts, type Opening, typedIn } from './mount'
-import { Bell, copyAndSay, orWaits, putAwayToasts, say } from './notifications'
+import { Mounts, type Opening, takeTyped, typedIn } from './mount'
+import { Bell, copyAndSay, orWaits, putAwayToasts, say, sayWithWords } from './notifications'
 import {
   dismissMessage,
   message,
@@ -470,7 +470,13 @@ export function sayDeleted(slug: string): void {
   const typed = [typedIn(was.user, was.id), draftOf(key).text.trim()].filter(Boolean).join('\n\n')
   dropDrafts((k) => k === key)
   if (takenAway.has(was.id)) return
-  say(`“${was.title}” was deleted.`, 'info', typed ? { label: 'Copy what you typed', run: () => void copyAndSay(typed, 'Copied') } : undefined)
+  sayWithWords(`“${was.title}” was deleted.`, typed)
+}
+/** Another page was brought up here over one that the person had typed in, whose fields are empty when they come back to it: what they typed is there to copy. */
+export function sayBroughtOver(slug: string): void {
+  const was = wasShown.get(slug)
+  const typed = was ? takeTyped(was.user, was.id) : ''
+  if (typed) sayWithWords('Another page was brought up here.', typed)
 }
 
 /** The pages the person deleted in this tab, which are said by nobody to have gone. */

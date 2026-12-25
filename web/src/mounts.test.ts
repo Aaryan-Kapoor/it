@@ -599,7 +599,7 @@ describe('a page published again in its workspace, under its agent’s seat', ()
 
 describe('a page shown again in the tab after another took its place', () => {
   test('is given nothing of what was typed in it before, which is there only for the person to copy, until the browser lets go of it', async () => {
-    const { typedIn } = await import('./mount')
+    const { takeTyped, typedIn } = await import('./mount')
     await render(1)
     const doc = await documentIn(frames()[0]!)
     const field = (now: string, more = {}) => ({ name: '#a', at: null, was: '', now, ...more })
@@ -613,6 +613,9 @@ describe('a page shown again in the tab after another took its place', () => {
     expect([again.asks('it:arrive'), asked('mounts:handsOn')]).toEqual([[], []])
     await again.send({ type: 'it:carry', still: true, carry: { typed: { fields: [] } } })
     expect(typedIn('alice', 'page1')).toBe('')
+    await again.send({ type: 'it:carry', carry: { typed: { fields: [field('Bo', { text: true })] } } })
+    // Offered as another page takes this one's place, they are offered once
+    expect([takeTyped('alice', 'page1'), takeTyped('alice', 'page1')]).toEqual(['Bo', ''])
     await again.send({ type: 'it:carry', carry: { typed: { fields: [field('Bo', { text: true })] } } })
     const { forgetAll } = await import('./lib')
     forgetAll('alice')

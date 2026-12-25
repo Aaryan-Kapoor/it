@@ -88,6 +88,9 @@ export async function copyAndSay(text: string, what: string): Promise<void> {
   if (await copy(text)) say(what)
   else say('Copy failed', 'error')
 }
+/** Says something that took away what the person had typed, with those words there to be copied where there were any. */
+export const sayWithWords = (text: string, typed: string): void =>
+  say(text, 'info', typed ? { label: 'Copy what you typed', run: () => void copyAndSay(typed, 'Copied') } : undefined)
 /** What a press that It is not there to take is said to do. The connection sends it, from this tab's memory alone, once It is back. */
 export const WAITS = 'Can’t reach It. This waits, and is done when It is back. Keep this tab open.'
 /** And one that It has not answered over a connection that says it is there, which may carry nothing. */
