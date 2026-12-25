@@ -164,7 +164,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const heard = heardBy(now)
   const doings = w?.doings ?? []
   const typing = useTyping(user, wkey, w?.messages)
-  const controls = useControls(user)
+  const controls = useControls(user, wkey)
   // The name its card has, for the bar and the browser's tab while the workspace itself is asked for
   const listed = useQuery(api.workspaces.list, w ? 'skip' : {}) as { key: string; title: string }[] | undefined
   const phone = usePhone()

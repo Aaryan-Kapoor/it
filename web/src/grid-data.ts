@@ -276,6 +276,14 @@ export function cardOfPage(p: PageCardRow, screens: readonly ScreenRow[], now: n
   }
 }
 
+/**
+ * The cards as the person left them: one whose call they answered or put away in this tab (`ended`)
+ * asks them no more, though the call is open until It has taken that, and says that it waits for It
+ * where it cannot be reached to.
+ */
+export const asLeft = (cards: GridCard[], ended: { has(id: string): boolean }, connected: boolean): GridCard[] =>
+  cards.map((c) => (c.call && ended.has(c.call.id) ? { ...c, state: 'rest', sentence: null, mark: c.mark ?? (connected ? null : 'Waiting for It') } : c))
+
 /** How long an agent has to open the first page it put up before the page is a card of its own. */
 const TO_OPEN_MS = 10_000
 

@@ -20,6 +20,7 @@ import { TAKES } from '@it/protocol'
 import { type KeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { appName } from './appmark'
 import { changeDraft, draftOf, lostSaid, useAttach, useDraft, useDropped } from './attach'
+import { useEndedHere } from './call'
 import { CallCount, CallWindow, useQueue } from './calls'
 import { Composer, type Sent, useStarting } from './composer'
 import { useChoices } from './composer-choices'
@@ -272,7 +273,9 @@ export function Pill({
   // The words of a start on its way are no draft: they are kept until it is made, and said to be starting
   const starting = useStarting()
   const draftSaid = typed && starting === draft.text ? 'Starting' : 'Draft'
-  const needs = calls.queue.length
+  // One that was answered or put away here needs the person no more, though It has yet to take that
+  const ended = useEndedHere()
+  const needs = calls.queue.filter((x) => !ended.has(x.id)).length
   // The pill used, by whatever way it was opened, is the first word seen to its end
   useEffect(() => {
     if (holds === 'rest' || hinted) return

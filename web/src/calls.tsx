@@ -27,6 +27,7 @@ import {
   PUT_AWAY_TITLE,
   PUT_AWAY_WAITS,
   sayOver,
+  useEndedHere,
   usePutAway,
   useStill,
   wentFromUnder,
@@ -470,7 +471,14 @@ export function useOthersNeed(mine: (c: OpenCall) => boolean): ReturnType<typeof
   const { role } = useSession()
   const open = useOpenCalls(role === 'owner')
   const [later] = useLater()
-  return open ? othersNeed(open, mine, later) : null
+  const ended = useEndedHere()
+  return open
+    ? othersNeed(
+        open.filter((c) => !ended.has(c.id)),
+        mine,
+        later,
+      )
+    : null
 }
 
 /**

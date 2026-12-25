@@ -2087,6 +2087,36 @@ describe('the owner, where It has workspaces', () => {
       expect(sessionStorage.getItem(`it.said.${KEY}`)).not.toBeNull()
     })
 
+    test('goes on saying that a Stop waits for It after the person left and came back, and asks no second', async () => {
+      const facts = { ...open().facts, run: { since: Date.now(), stopping: false } }
+      watched['workspaces:get'] = { ...open({ facts }), run: { since: 5, stopping: false, identity: 'run-5' }, turn: { since: 7, endedAt: null } }
+      let stopped = (_: unknown) => {}
+      answers['workspaces:stop'] = () => new Promise((r) => (stopped = r))
+      const pressStop = () =>
+        act(async () => {
+          document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '.', ctrlKey: true, bubbles: true, cancelable: true }))
+          await tick()
+        })
+      await start(`/w/${KEY}`)
+      await pressStop()
+      const { navigate } = await import('./lib')
+      for (const to of ['/', `/w/${KEY}`])
+        await act(async () => {
+          navigate(to)
+          await tick()
+        })
+      await pressStop()
+      expect(asked.filter((a) => a.what === 'workspaces:stop')).toHaveLength(1)
+      await vi.waitFor(() => expect(host.querySelector('.ws')!.textContent).toContain('Sending the stop. Keep this tab open'), 4000)
+      // Answered, it can be asked again
+      await act(async () => {
+        stopped({ stopping: false })
+        await tick()
+      })
+      await pressStop()
+      expect(asked.filter((a) => a.what === 'workspaces:stop')).toHaveLength(2)
+    })
+
     test('has Stop say which run and which turn it was pressed for, to a backend that takes that, and nothing more to an older one', async () => {
       const facts = { ...open().facts, run: { since: Date.now(), stopping: false } }
       watched['workspaces:get'] = { ...open({ facts }), run: { since: 5, stopping: false, identity: 'run-5' }, turn: { since: 7, endedAt: null } }

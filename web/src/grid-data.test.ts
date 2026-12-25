@@ -6,7 +6,10 @@ import { ALIVE, type WorkspaceFacts } from '@it/protocol'
 import { describe, expect, test } from 'vitest'
 import {
   arranged,
+  asLeft,
   type Box,
+  cardOfPage,
+  cardOfWorkspace,
   cardsOf,
   findable,
   found,
@@ -250,6 +253,16 @@ describe('the cards', () => {
     const [c] = cards([], [ws('wq', { call, facts: facts({ ended: { at: NOW - 5_000, outcome: 'failed', failure: 'exited' } }) })])
     expect(c).toMatchObject({ state: 'needs', sentence: 'Which week suits you?' })
     expect(inFilter(c!, 'needs')).toBe(true)
+  })
+
+  test('one whose call the person answered or put away here asks them no more, and says that it waits where It cannot be reached', () => {
+    const call = { id: 'c1', sentence: 'Which week suits you?', at: NOW, framed: true }
+    const asking = [cardOfWorkspace(ws('a', { call }), null, [], NOW, SEEN), cardOfPage(page('b', { call: { ...call, id: 'c2' } }), [], NOW, SEEN)]
+    const looks = (cards: GridCard[]) => cards.map((c) => [c.state, c.sentence, c.mark])
+    const asks = ['needs', 'Which week suits you?', null]
+    expect(looks(asLeft(asking, new Set(), true))).toEqual([asks, asks])
+    expect(looks(asLeft(asking, new Set(['c1']), true))).toEqual([['rest', null, null], asks])
+    expect(looks(asLeft(asking, new Set(['c2']), false))).toEqual([asks, ['rest', null, 'Waiting for It']])
   })
 
   test('one whose machine is not answering is neither at work nor finished, and one cut off when It stopped says so', () => {

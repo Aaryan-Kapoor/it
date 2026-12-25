@@ -38,6 +38,7 @@ import { stillTyping } from './keys'
 import { ago, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow } from './lib'
 import { didNotLoad, NotShown, Opening, READY_MS, SLOW_MS, useTriedAgain } from './mount'
 import { say } from './notifications'
+import { onWay, useOnWay } from './onway'
 import { thisSession } from './outbox'
 
 export type Call = AttentionCall
@@ -54,7 +55,11 @@ export const CALL_WAITS = 'Can’t reach It. Sent when It is back. Keep this tab
 /** What is said where a call ended from elsewhere before the person's own answer to it was taken: what the bar then says was sent is another's. */
 export const CALL_OVER = 'Your answer was not sent: the call was answered, put away or taken back elsewhere first.'
 /** The calls the person answered or put away in this tab, each with whether It has taken that. */
-const endedHere = new Map<string, boolean>()
+const endedHere = onWay<boolean>()
+/** Those calls, as whatever counts or shows calls goes by them: one of them needs the person no more, though it is open until It has taken what they did. */
+export const useEndedHere = (): ReadonlyMap<string, boolean> => useOnWay(endedHere)
+/** The calls put away in this tab, each with whether that waits for It. */
+const awayHere = onWay<boolean>()
 /** Whether what the person did to end a call here is on its way to It: what becomes of the call is said once that is known. */
 export const beingEnded = (id: string): boolean => endedHere.get(id) === false
 /**
@@ -568,24 +573,15 @@ export function usePutAway(
 ): { offered: boolean; away: boolean; waiting: boolean; putAway: () => Promise<boolean> } {
   const convex = useConvex()
   const offered = useBackendTakes(TAKES.putAway)
-  /** The calls put away here, each with whether that waits for It. */
-  const [gone, setGone] = useState<Readonly<Record<string, boolean>>>({})
-  const live = useRef(true)
+  const gone = useOnWay(awayHere)
   const refused = useRef(onRefused)
   refused.current = onRefused
-  useEffect(() => {
-    live.current = true
-    return () => {
-      live.current = false
-    }
-  }, [])
   /** Puts it away, and says once It has whether it is gone: put away here, or gone already. */
   const putAway = useCallback(async (): Promise<boolean> => {
-    if (call.id in gone) return false
-    const tell = (waits: boolean) => live.current && setGone((was) => ({ ...was, [call.id]: waits }))
-    tell(false)
+    if (awayHere.has(call.id)) return false
+    awayHere.set(call.id, false)
     endedHere.set(call.id, false)
-    const done = unlessAnswered(convex, tell)
+    const done = unlessAnswered(convex, (waits) => awayHere.set(call.id, waits))
     const why = await convex.mutation(api.attention.putAway, { call: call.id, expectedSession: thisSession() }).then(() => null, refusal)
     done()
     // Gone already is what was asked: anything else leaves it open, and in view
@@ -594,12 +590,12 @@ export function usePutAway(
       return true
     }
     endedHere.delete(call.id)
-    if (live.current) setGone(({ [call.id]: _, ...was }) => was)
+    awayHere.delete(call.id)
     note('a call could not be put away', why.code)
     refused.current(call.id, why.message)
     return false
-  }, [convex, call.id, gone])
-  return { offered, away: call.id in gone, waiting: gone[call.id] === true, putAway }
+  }, [convex, call.id])
+  return { offered, away: gone.has(call.id), waiting: gone.get(call.id) === true, putAway }
 }
 
 /** The cross that puts a call away, as the one that puts away a sentence that was kept does, said in full to the pointer and a screen reader. */

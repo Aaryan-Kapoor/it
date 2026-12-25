@@ -22,14 +22,14 @@ import {
   Mark,
   PagesHeading,
 } from './brand'
-import { ANSWERED_ELSEWHERE, ANSWERED_UNLOCKED, type Call, CallCard, SeenCall, useSeen } from './call'
+import { ANSWERED_ELSEWHERE, ANSWERED_UNLOCKED, type Call, CallCard, SeenCall, useEndedHere, useSeen } from './call'
 import { OthersNeed } from './calls'
 import { type Asked, useAsk } from './dialog'
 import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { Go } from './go'
 import { Card as GridCard, usePlaces, useSettled } from './grid'
-import { found, type PageCardRow, pageCards, SORTS, type Sort, standsSaidOver, stepFrom, type WorkspaceCardRow } from './grid-data'
+import { asLeft, found, type PageCardRow, pageCards, SORTS, type Sort, standsSaidOver, stepFrom, type WorkspaceCardRow } from './grid-data'
 import { composing, openInSight } from './keys'
 import {
   agentName,
@@ -53,6 +53,7 @@ import { ownerOf } from './media'
 import { useAway } from './menu'
 import { Mounts, type Opening, takeTyped, typedIn } from './mount'
 import { Bell, copyLink, orWaits, putAwayToasts, say, sayWithWords } from './notifications'
+import { stopsGoing, useOnWay } from './onway'
 import {
   dismissMessage,
   message,
@@ -184,7 +185,9 @@ export function Grid({
   })
   // How an agent stands is said as it was last heard, as on the owner's Pages, for as long as It cannot be reached
   const heard = heardBy(now)
-  const cards = useMemo(() => pageCards(pages ?? [], workspaces, heard), [pages, workspaces, heard])
+  const ended = useEndedHere()
+  const connected = useConnected()
+  const cards = useMemo(() => asLeft(pageCards(pages ?? [], workspaces, heard), ended, connected), [pages, workspaces, heard, ended, connected])
   // The agent apps that made these pages, offered as a filter when there is more than one
   const agents = useMemo(() => [...new Set(cards.map((c) => c.agent).filter((a): a is string => a !== null))].sort(), [cards])
   // A card names the machine its page came from only where the pages come from more than one: the same name on every card says nothing
@@ -1793,7 +1796,9 @@ function Working({
   const stop = useMutation(api.artifacts.stop)
   // A stop is It's to keep, and It has it only once It has answered. Until then it is in this
   // tab alone: it is said to be on its way, and not to have been asked
-  const [sending, setSending] = useState(false)
+  // It is not this view's, which the person may leave and come back to meanwhile
+  const stopped = `${artifactId} ${expectedRun}`
+  const sending = useOnWay(stopsGoing).has(stopped)
   // It answers within a moment where it can be reached, and a sentence that came and went with
   // the answer would only flicker: the stop is said to be on its way once it has been for a while
   const [late, setLate] = useState(false)
@@ -1828,18 +1833,18 @@ function Working({
   // give it: one that has gone quiet, or said it was stopping, may have ended the run or may
   // not, and cannot be told to stop until it is back. Said as that, and not as work going on.
   const askStop = () => {
-    setSending(true)
+    stopsGoing.set(stopped, true)
     const release = holdPending(user)
     stop({ artifactId, expectedRun, ...stopMade(), expectedSession: thisSession() })
       .then(
         (said) => {
-          setSending(false)
+          stopsGoing.delete(stopped)
           // It may answer that nothing was running there to stop any more: that is said, and the stop is offered again, until the bar goes with the run
           setAsked(said.stopping)
           if (!said.stopping) say(NOTHING_TO_STOP)
         },
         (err) => {
-          setSending(false)
+          stopsGoing.delete(stopped)
           say(refusal(err).message, 'error')
         },
       )

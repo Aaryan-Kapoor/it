@@ -566,6 +566,21 @@ describe('putting a call away', () => {
     await arrived(() => since() === 'Put away')
   })
 
+  test('that waits for It still says so where the person left the view and came back, and is not offered a second time', async () => {
+    const { CALL_STILL_MS } = await import('./call')
+    await draw()
+    await wait(CALL_STILL_MS + 50)
+    online = false
+    await act(async () => cross()!.click())
+    act(() => root.unmount())
+    host.remove()
+    await draw()
+    expect([since(), cross(), putAways()]).toEqual(['Waiting for It', null, [CALL.id]])
+    online = true
+    await act(async () => through?.())
+    await arrived(() => since() === 'Put away')
+  })
+
   test('answered, put away or taken back elsewhere first, is gone with nothing said; refused for another reason, it is open again and says why', async () => {
     const { CALL_STILL_MS } = await import('./call')
     const { putAwayToasts, Toasts } = await import('./notifications')
@@ -582,7 +597,7 @@ describe('putting a call away', () => {
     expect(said()).toEqual([])
     act(() => root.unmount())
     host.remove()
-    await draw()
+    await draw({ call: { ...CALL, id: `${CALL.id}-another` } })
     await wait(CALL_STILL_MS + 50)
     refuse = new ConvexError({ code: 'limit', message: 'Too many.' })
     await act(async () => cross()!.click())

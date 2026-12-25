@@ -10,6 +10,7 @@ import { draftOf, type FileSaid, giveBack } from './attach'
 import { askTwice } from './backend'
 import { api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, useBackendTakes, useNow } from './lib'
 import { orWaits, say } from './notifications'
+import { stopsGoing, useOnWay } from './onway'
 import { dismissMessage, messageWorkspace, outboxChanges, pendingMessages, sendingProgress, thisSession, watchOutbox, workspaceOutbox } from './outbox'
 import { holdPending } from './pending'
 import { alternativesFor, type MachineRow, machineOnline } from './start-data'
@@ -156,8 +157,21 @@ function useAsk<A extends Record<string, unknown>, R>(run: (args: A) => Promise<
 }
 
 /** The owner's controls over a workspace: stop its agent, rename it, archive it and bring it back, and start it again. */
-export function useControls(user: string | null) {
-  const [stop, stopping] = useAsk(useMutation(api.workspaces.stop), user)
+export function useControls(user: string | null, key: string) {
+  const [askStop] = useAsk(useMutation(api.workspaces.stop), user)
+  // A stop on its way is this tab's and not the view's: opened again, the view says so, and offers no second
+  const stopping = useOnWay(stopsGoing).has(key)
+  const stop = useCallback(
+    async (args: Parameters<typeof askStop>[0]) => {
+      stopsGoing.set(key, true)
+      try {
+        return await askStop(args)
+      } finally {
+        stopsGoing.delete(key)
+      }
+    },
+    [askStop, key],
+  )
   const [rename] = useAsk(useMutation(api.workspaces.rename), user)
   const [archive] = useAsk(useMutation(api.workspaces.archive), user)
   const [unarchive] = useAsk(useMutation(api.workspaces.unarchive), user)
