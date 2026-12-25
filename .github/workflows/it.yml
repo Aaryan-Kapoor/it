@@ -191,7 +191,11 @@ jobs:
           sudo ip link add internet type dummy
           sudo ip addr add 203.0.113.7/32 dev internet
           sudo ip link set internet up
+      # Vitest runs as many files at a time as the machine has processors, less one: two on a Mac runner,
+      # which has three. The tests wait far more than they compute, so a Mac runs a third beside them
       - if: ${{ !cancelled() }}
+        env:
+          VITEST_MAX_WORKERS: ${{ runner.os == 'macOS' && '3' || '' }}
         run: npm test -- --shard=${{ matrix.shard }}/2
       # Separate processes, so that a failure in one suite does not prevent the others from
       # running, and each reports its own result. Each is run once for its system, in the
