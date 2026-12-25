@@ -106,6 +106,7 @@ import {
   failureOf,
   hasSpoken,
   heldBy,
+  modeNote,
   OUT_OF_REACH,
   type Remedy,
   resumeCommand,
@@ -859,6 +860,7 @@ function Forming(p: FormingProps) {
   const working = !held && atWork(status)
   const tone = toneOf(status, waits, held)
   const steps = stepsOf(w, status, heardBy(now))
+  const note = modeNote(w.harness, w.note)
 
   // The field, which ripples out from the agent's face each time it says what it is doing. It is
   // made once for the view, and what changes about it is told to it below
@@ -942,6 +944,7 @@ function Forming(p: FormingProps) {
                 {clockMs !== null && <span className="ws-agent-clock">{clockOf(clockMs)}</span>}
               </div>
               {p.unreachable && <p className="ws-note">{OUT_OF_REACH}.</p>}
+              {note && <p className="ws-note">{note}</p>}
               <div className="ws-steps">
                 {steps.map((s) => (
                   <div key={s.text} className={`ws-step is-${s.kind}`}>

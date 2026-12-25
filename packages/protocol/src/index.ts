@@ -839,6 +839,7 @@ export function wakeModeOf(kept: readonly { harness: string; mode: string }[] | 
  * Why a reopened run is not in the mode chosen, as its machine says it with `runNoted` and the
  * backend keeps it: a code and the modes' names, never words of the machine's own, so that the
  * page says only what It itself would say (`wakeNoteText`).
+ * A run that started a workspace is said of in the same way, and marked as a start.
  * - `refused`: the app would not run in `mode` here (for Codex, as what an administrator requires
  *   of it forbids it), and It reopened it in `instead`, which allows less.
  * - `unreviewed`: Codex was to run in Approve for me, and It could not tell that it has the
@@ -879,14 +880,26 @@ export function wakeNoteFits(harness: string, why: string, mode: string, instead
   if (from < 0 || to <= from) return false
   return why !== 'unreviewed' || (harness === 'codex' && mode === 'approve-for-me' && instead === 'ask')
 }
-/** The sentence the bar above a page says beside a run, from its note as kept (`why:mode:instead`), or null for none or one this It would not say. */
-export function wakeNoteText(harness: string, note: string | null | undefined): string | null {
+/** A run's note as it is kept: `why:mode:instead`, and `:start` after it where the run started a workspace. A site that does not know that last part reads the rest. */
+export const wakeNoteOf = (why: string, mode: string, instead: string, start = false): string => `${why}:${mode}:${instead}${start ? ':start' : ''}`
+/** The mode a run really had, from its note, or null for none or one this It would not say: it had the mode chosen, for all It knows. */
+export function wakeNoteMode(harness: string, note: string | null | undefined): string | null {
+  const [why, mode, instead] = (note ?? '').split(':')
+  return why && mode && instead && wakeNoteFits(harness, why, mode, instead) ? instead : null
+}
+/**
+ * The sentence the bar above a page says beside a run, from its note as kept (`wakeNoteOf`), or
+ * null for none or one this It would not say. `named` gives the modes other names than the app's
+ * own, for a workspace, whose mode was chosen by those.
+ */
+export function wakeNoteText(harness: string, note: string | null | undefined, named?: (mode: string) => string): string | null {
   if (!note) return null
-  const [why, mode, instead] = note.split(':')
+  const [why, mode, instead, start] = note.split(':')
   if (!why || !mode || !instead || !wakeNoteFits(harness, why, mode, instead)) return null
   const app = APP_NAMES[harness] ?? harness
-  if (why === 'refused')
-    return `${app} would not run in ${modeName(harness, mode)} here, so It reopened it in ${modeName(harness, instead)}, which allows less.`
+  const name = named ?? ((m: string) => modeName(harness, m))
+  const begun = start === 'start' ? 'started' : 'reopened'
+  if (why === 'refused') return `${app} would not run in ${name(mode)} here, so It ${begun} it in ${name(instead)}, which allows less.`
   if (why === 'raised') {
     // How to keep a conversation in the mode it was in: that mode chosen, where it is a choice, or the conversation's own,
     // which keeps every mode but one that asks, which it reopens in Auto
@@ -897,7 +910,7 @@ export function wakeNoteText(harness: string, note: string | null | undefined): 
     return `This conversation was last in ${modeName(harness, mode)}, and It reopened it in ${modeName(harness, instead)}. To keep it in ${modeName(harness, mode)}, choose ${keep} beside ${app}’s Auto-wake under Machines.`
   }
   if (why === 'unreviewed')
-    return `${app} was reopened in ${modeName(harness, instead)}, not ${modeName(harness, mode)}, because It could not tell that this ${app} has an automatic reviewer. So whatever would need approval is refused.`
+    return `${app} was ${begun} in ${name(instead)}, not ${name(mode)}, because It could not tell that this ${app} has an automatic reviewer. So whatever would need approval is refused.`
   return `This machine runs an It from before the choice of mode, which does not reopen ${app} in ${modeName(harness, mode)}, and at most in ${modeName(harness, instead)}. Update It on that machine.`
 }
 /**
@@ -1961,6 +1974,8 @@ export interface StartNote {
   /** The start's action id, which `it save` takes to write one of its files out. Its files are said only where it is given. */
   action?: string
 }
+/** What everything It tells an agent it starts begins with, by which that turn is known for It's. */
+export const START_MARK = '[It] The user started you from It'
 /** The line that sets the person's own words apart from It's, before and after them. */
 export const START_PROMPT_EDGE = '------------------------------------------------------------'
 /**
@@ -1980,7 +1995,7 @@ export function describeStart({ prompt, workspace, folder, app, mode, files, act
   // The files they sent with it, said before their words, so that what they asked stays last
   const sent = files?.length && action ? [`They sent ${filesCounted(files)} with what they asked: ${filesListed(files, action)}`] : []
   return [
-    `[It] The user started you from It, on one of their screens, and not from a terminal: ${name} is running${ran} in ${JSON.stringify(folder)} for workspace ${workspace}, and nothing you print here reaches them. Nobody is at this machine to answer a question the app asks there either.`,
+    `${START_MARK}, on one of their screens, and not from a terminal: ${name} is running${ran} in ${JSON.stringify(folder)} for workspace ${workspace}, and nothing you print here reaches them. Nobody is at this machine to answer a question the app asks there either.`,
     `Answer by building their workspace as an It ${NOUN.one}: load the skill named \`it\`, then publish the ${NOUN.one} with \`it create "<title>" --id <id> --file <file> --open\` as soon as you know its shape, with its frame first, and fill it in through its state (\`it set\`, \`it patch\`) as you work.`,
     `While you work, say in a few words what you are doing with \`it doing "<what you are doing now>"\`, and say what you have to tell them with \`it say "<your words>"\`. When you need them to choose, answer or approve something, ask on the ${NOUN.one}, never in printed text.`,
     `One answer has one place: a choice you put on the ${NOUN.one} is made there, so do not ask it again with \`it say\` or \`it attention\`, which may only point them to it. When you need them, call them with \`it attention "<what it is, in one sentence>"\` (see \`it attention --help\`). With \`--html\` the call carries a small ${NOUN.one} of yours with the answers on it, for what has no place on the ${NOUN.one}: an approval before you run a command or change a file, or a question before the ${NOUN.one} exists. What they choose there reaches you as a message.`,

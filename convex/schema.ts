@@ -804,6 +804,8 @@ export default defineSchema({
     folder: v.string(),
     /** One of `startModes(harness)`, or absent for the app's default. */
     mode: v.optional(v.string()),
+    /** How its latest run differed from that mode, where its machine said that it ran in one that allows less (`machines.runNoted`), as `wakeNoteOf` writes it. */
+    note: v.optional(v.string()),
     /** The model and the effort chosen for its start, as its machine offered them, or absent for the app's own default. */
     model: v.optional(v.string()),
     effort: v.optional(v.string()),

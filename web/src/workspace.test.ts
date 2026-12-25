@@ -21,6 +21,8 @@ import {
   heldBy,
   menuFor,
   modeLabel,
+  modeNote,
+  modeRan,
   promptAgain,
   resumeCommand,
   seatLine,
@@ -173,6 +175,13 @@ describe('how it asks', () => {
     expect(modeLabel('codex', null)).toBe('Approve for me')
     expect(modeLabel('pi', null)).toBeNull()
     expect(stepsOf(ws({ mode: 'bypassPermissions' }), 'working', NOW)[1]!.text).toBe('Claude Code started in ~/notes/money · Never asks')
+    // One that ran in less than was chosen is said to run in what it ran in, and why by the same names, for as long as the run is its latest
+    const less = ws({ mode: 'bypassPermissions', note: 'refused:bypassPermissions:auto:start' })
+    expect(modeRan(less)).toBe('Auto')
+    expect(stepsOf(less, 'working', NOW)[1]!.text).toBe('Claude Code started in ~/notes/money · Auto')
+    expect(modeNote(less.harness, less.note)).toBe('Claude Code would not run in “Never asks” here, so It started it in “Auto”, which allows less.')
+    // Functions from before it was kept say nothing of it, and nothing is said
+    expect([modeRan(ws({ mode: 'bypassPermissions' })), modeNote('claude-code', undefined)]).toEqual(['Never asks', null])
     const ctx = { app: 'Codex', machine: 'studio', folder: '~/x', mode: modeLabel('codex', 'full-access'), ranMs: null }
     expect(failureWords('t3_mode', ctx).happened).toBe('T3 Code would not run the thread in “Never asks”.')
   })
