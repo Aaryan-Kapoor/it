@@ -107,6 +107,11 @@ function Ask({ page }: { page: string }) {
   const asking = useAsking()
   const armed = useArmed(asking)
   if (!asking || asking.page !== page) return null
+  // The question goes with the button that was pressed, and the keyboard goes back to the page that asked
+  const answer = (yes: boolean) => {
+    asking.answer(yes)
+    document.querySelector<HTMLElement>('.mount iframe[data-shown="true"]')?.focus({ preventScroll: true })
+  }
   // What a page allowed either can do with it, and that what it is given is its own: said here, since nothing more is asked later
   const gives = !asking.kinds.includes('camera')
     ? 'With the microphone it can hear the microphone live for as long as it keeps it open, and what it hears is the page’s to keep, to record or to send anywhere.'
@@ -124,10 +129,10 @@ function Ask({ page }: { page: string }) {
         <Wants kinds={asking.kinds} />
       </span>
       <span className="sr-only">{detail}</span>
-      <button type="button" className="media-bar-btn primary" disabled={!armed} onClick={() => asking.answer(true)}>
+      <button type="button" className="media-bar-btn primary" disabled={!armed} onClick={() => answer(true)}>
         Allow
       </button>
-      <button type="button" className="media-bar-btn" onClick={() => asking.answer(false)}>
+      <button type="button" className="media-bar-btn" onClick={() => answer(false)}>
         Not now
       </button>
     </fieldset>
