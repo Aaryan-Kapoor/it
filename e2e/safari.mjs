@@ -76,7 +76,6 @@ async function attempt(n) {
   const at = () => `${((Date.now() - begun) / 1000).toFixed(1)}s`
   const said = (what) => console.log(`  [${at()}] ${what}`)
   let session
-  let paired = false
   // The simulator's Safari is not always found at the first ask just after the simulator has
   // booted: it has taken as many as three, each of which safaridriver gives up on after half a minute
   for (let asked = 1; !session; asked++) {
@@ -107,7 +106,6 @@ async function attempt(n) {
     await driver('POST', s('/url'), { url: await ownerAddress({ run: cli }) })
     await until('the browser was not shown the site as a paired one', "return !!document.querySelector('header.bar')", 90_000)
     said('paired')
-    paired = true
     await driver('POST', s('/url'), { url: `${STACK.site}/p/${PAGE}` })
     await until('the page’s frame was not put on the site', "return !!document.querySelector('iframe')", 30_000)
     const frame = await driver('POST', s('/element'), { using: 'css selector', value: 'iframe' })
@@ -160,10 +158,11 @@ async function attempt(n) {
     await driver('POST', s('/frame/parent'), {})
     return { seconds: (Date.now() - begun) / 1000, pressedBy }
   } finally {
-    // Only once the browser is paired: before then its address bar may still hold the code
+    // Whether or not the browser was paired: the driver's picture is of the page alone, without
+    // the address bar, which may still hold the code.
     // Each has a short deadline of its own, from the time kept for the end of a try, so that a
     // driver that stalls here holds up neither the session's end nor what the try says
-    if (OUT && paired)
+    if (OUT)
       await ask('GET', s('/screenshot'), undefined, { ms: 15_000 })
         .then((png) => writeFileSync(path.join(OUT, `${SIMULATOR ? 'simulator' : 'safari'}-${n}.png`), Buffer.from(png, 'base64')))
         .catch((e) => said(`no screenshot: ${e.message}`))
