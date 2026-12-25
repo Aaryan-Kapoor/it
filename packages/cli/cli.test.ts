@@ -1572,8 +1572,9 @@ describe('what takes It’s folder off the PATH Windows keeps, when It is taken 
   // On Windows itself, and never against the PATH of whoever runs the tests. The one PowerShell
   // started here is given a key of its own to have as the account's part of the registry, which
   // Windows does for the program that asks and for no other. Windows forgets the key at the next
-  // sign-out, should the test be ended before it has deleted it. Nothing is written until the
-  // account's settings, read as the lines read them, are seen to be the ones in that key.
+  // sign-out, should the test be ended before it has deleted it. Nothing of the account's is
+  // changed: before each step its settings, read as the lines read them, are seen to be the ones
+  // in that key. Nor is its PATH printed, whatever fails.
   test.runIf(process.platform === 'win32')(
     'run on Windows, it takes off the folder that was put on, in whatever form it was written there, and leaves every other entry, and the kind of value, as they were',
     () => {
@@ -1582,34 +1583,28 @@ describe('what takes It’s folder off the PATH Windows keeps, when It is taken 
       // As a person might have written it by hand: with the name of their folder left as a name, and a mark at its end
       const byName = `%USERPROFILE%\\${mark}\\bin\\`
       const before = '%JAVA_HOME%\\bin;C:\\Users\\José\\bin;;C:\\Tools'
-      const kept =
-        "$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment'); [string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames') + '|' + $k.GetValueKind('Path'); $k.Close()"
-      // The PATH Windows really keeps for the account, by the other way to it, which is not turned aside. Only whether the test's folder is on it is said.
-      const real =
-        "$k = [Microsoft.Win32.Registry]::Users.OpenSubKey([Security.Principal.WindowsIdentity]::GetCurrent().User.Value + '\\Environment'); " +
-        `if ($k -and ([string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames')).Contains('${mark}')) { 'changed' } else { 'left alone' }`
       const steps: [run: string, says: string][] = [
         [windowsPathRemoval(folder), 'absent'],
-        [kept, `${before}|ExpandString`],
+        ['kept', `${before}|ExpandString`],
         [windowsPathCommand(folder), ''],
-        [kept, `${folder};${before}|ExpandString`],
-        [real, 'left alone'],
+        ['kept', `${folder};${before}|ExpandString`],
+        ['real', 'left alone'],
         [
           `$k = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Environment', $true); $k.SetValue('Path', ([string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames')) + ';${byName}', $k.GetValueKind('Path')); $k.Close()`,
           '',
         ],
-        [kept, `${folder};${before};${byName}|ExpandString`],
+        ['kept', `${folder};${before};${byName}|ExpandString`],
         [windowsPathRemoval(folder), 'off'],
-        [kept, `${before}|ExpandString`],
+        ['kept', `${before}|ExpandString`],
         [windowsPathRemoval(folder), 'absent'],
         // Ended partway, after the PATH was written and before running programs were told, it
         // finishes what it began when it is run again, and leaves the PATH as it was
         ["[Environment]::SetEnvironmentVariable('IT_PATH_CHANGED', '1', 'User')", ''],
         [windowsPathRemoval(folder), 'off'],
         ["$null -eq [Environment]::GetEnvironmentVariable('IT_PATH_CHANGED', 'User')", 'True'],
-        [kept, `${before}|ExpandString`],
+        ['kept', `${before}|ExpandString`],
         [windowsPathRemoval(folder), 'absent'],
-        [real, 'left alone'],
+        ['real', 'left alone'],
       ]
       const script = `$ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
@@ -1618,22 +1613,36 @@ $windows = Add-Type -Namespace ItTest -Name Windows -PassThru -MemberDefinition 
 $account = [Microsoft.Win32.Registry]::CurrentUser
 $whole = [Microsoft.Win32.RegistryKeyPermissionCheck]::ReadWriteSubTree
 $forgotten = [Microsoft.Win32.RegistryOptions]::Volatile
+function settings {
+  $k = $account.OpenSubKey('Environment')
+  if (-not $k -or $k.GetValue('IT_TEST') -ne '${mark}') { throw 'This PowerShell has the settings of the account' }
+  $k
+}
+function kept {
+  $k = settings
+  [string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames') + '|' + $k.GetValueKind('Path')
+  $k.Close()
+}
+# The PATH Windows really keeps for the account, by the other way to it, which is not turned aside. Only whether the test's folder is on it is said
+function real {
+  $k = [Microsoft.Win32.Registry]::Users.OpenSubKey([Security.Principal.WindowsIdentity]::GetCurrent().User.Value + '\\Environment')
+  if (-not $k) { 'not found' }
+  elseif (([string]$k.GetValue('Path', '', 'DoNotExpandEnvironmentNames')).Contains('${mark}')) { 'changed' }
+  else { 'left alone' }
+}
 $own = $account.CreateSubKey('Software\\${mark}', $whole, $forgotten)
 try {
-  $settings = $own.CreateSubKey('Environment', $whole, $forgotten)
-  $settings.SetValue('IT_TEST', '${mark}')
-  $settings.SetValue('Path', ${psQuote(before)}, 'ExpandString')
-  $settings.Close()
+  $made = $own.CreateSubKey('Environment', $whole, $forgotten)
+  $made.SetValue('IT_TEST', '${mark}')
+  $made.SetValue('Path', ${psQuote(before)}, 'ExpandString')
+  $made.Close()
   # The number Windows has for HKEY_CURRENT_USER
   $user = [IntPtr](-2147483647)
   $refused = $windows::RegOverridePredefKey($user, $own.Handle.DangerousGetHandle())
   if ($refused) { throw "Windows did not give this PowerShell a key of its own: $refused" }
   try {
-    $read = $account.OpenSubKey('Environment')
-    if (-not $read -or $read.GetValue('IT_TEST') -ne '${mark}') { throw 'This PowerShell still has the settings of the account' }
-    $read.Close()
     $ErrorActionPreference = 'Continue'
-${steps.map(([run]) => `    'said: ' + [string](& { ${run} })`).join('\n')}
+${steps.map(([run]) => `    (settings).Close(); 'said: ' + [string](& { ${run} })`).join('\n')}
   } finally { [void]$windows::RegOverridePredefKey($user, [IntPtr]::Zero) }
 } finally {
   $own.Close()
@@ -1641,6 +1650,7 @@ ${steps.map(([run]) => `    'said: ' + [string](& { ${run} })`).join('\n')}
 }`
       const ran = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
         encoding: 'utf8',
+        windowsHide: true,
         timeout: 100_000,
       })
       expect(ran.status, `${ran.error ?? ''}${ran.stdout}${ran.stderr}`).toBe(0)
