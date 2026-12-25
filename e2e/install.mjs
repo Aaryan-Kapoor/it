@@ -14,6 +14,7 @@ import {
   closeSync,
   copyFileSync,
   existsSync,
+  linkSync,
   lstatSync,
   mkdirSync,
   mkdtempSync,
@@ -65,30 +66,35 @@ if (!existsSync(path.join(built, program)) || !existsSync(path.join(built, 'SHA2
   process.exit(2)
 }
 
-// The releases as GitHub lays them out: <base>/latest/download/<file> and <base>/download/<tag>/<file>
+// The releases as GitHub lays them out: <base>/latest/download/<file> and <base>/download/<tag>/<file>.
+// The programs for every system are some 500 MB together, so the latest release is a copy of what
+// was built, and the others link to its files, but for those that a release has of its own
 const tmp = mkdtempSync(path.join(os.tmpdir(), 'it-install-'))
 const releases = path.join(tmp, 'releases')
-const lay = (dir) => {
+const latest = path.join(releases, 'latest', 'download')
+const lay = (dir, own = {}) => {
   mkdirSync(dir, { recursive: true })
-  for (const name of readdirSync(built)) copyFileSync(path.join(built, name), path.join(dir, name))
+  for (const name of readdirSync(built)) {
+    if (dir === latest) copyFileSync(path.join(built, name), path.join(dir, name))
+    else if (!(name in own)) linkSync(path.join(latest, name), path.join(dir, name))
+  }
+  for (const [name, holds] of Object.entries(own)) writeFileSync(path.join(dir, name), holds)
   return dir
 }
-lay(path.join(releases, 'latest', 'download'))
+lay(latest)
 lay(path.join(releases, 'download', 'v0.0.1'))
 // A release whose program is not the one its checksums were made for, and one whose license is not
-const tampered = lay(path.join(releases, 'download', 'tampered'))
-writeFileSync(path.join(tampered, program), `${readFileSync(path.join(built, program)).subarray(0, 4096).toString('latin1')}not the program`)
-const relicensed = lay(path.join(releases, 'download', 'relicensed'))
-writeFileSync(path.join(relicensed, 'LICENSE.md'), 'Do as you like.\n')
+lay(path.join(releases, 'download', 'tampered'), {
+  [program]: `${readFileSync(path.join(built, program)).subarray(0, 4096).toString('latin1')}not the program`,
+})
+lay(path.join(releases, 'download', 'relicensed'), { 'LICENSE.md': 'Do as you like.\n' })
 // One whose checksums were written on Windows, with its line endings
-const crlf = lay(path.join(releases, 'download', 'crlf'))
-writeFileSync(path.join(crlf, 'SHA256SUMS'), readFileSync(path.join(built, 'SHA256SUMS'), 'utf8').replace(/\n/g, '\r\n'))
+const sums = readFileSync(path.join(built, 'SHA256SUMS'), 'utf8')
+lay(path.join(releases, 'download', 'crlf'), { SHA256SUMS: sums.replace(/\n/g, '\r\n') })
 // And one whose checksums name a file that only looks like the license's name to a pattern
-const lookalike = lay(path.join(releases, 'download', 'lookalike'))
-writeFileSync(path.join(lookalike, 'SHA256SUMS'), readFileSync(path.join(built, 'SHA256SUMS'), 'utf8').replace('  LICENSE.md', '  LICENSEXmd'))
+lay(path.join(releases, 'download', 'lookalike'), { SHA256SUMS: sums.replace('  LICENSE.md', '  LICENSEXmd') })
 // And another release whole: a different program, license and notices, with checksums that are
 // right for them, so that it can be told which release each installed file came from
-const latest = path.join(releases, 'latest', 'download')
 const other = path.join(releases, 'download', 'other')
 mkdirSync(other, { recursive: true })
 const otherHolds = {

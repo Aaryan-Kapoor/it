@@ -4,6 +4,9 @@
 // five that a person runs to look after It (`it setup`, `it status`, `it site`, `it network`
 // and `it service status`) print a few plain sentences where standard output is a terminal, and
 // the same JSON as ever where it is not, or when `--json` is given.
+
+// First, before anything that brings `ws` with it (see there)
+import './no-native'
 import { spawnSync } from 'node:child_process'
 import {
   appendFileSync,

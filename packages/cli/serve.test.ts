@@ -106,6 +106,9 @@ const until = async (what: () => boolean | Promise<boolean>, ms = 20_000) => {
   return false
 }
 
+/** How long a service that a test started is given to stop after it: Bun gives a hook five seconds, and a slow machine needs more. */
+const STOPPING = 30_000
+
 /** A line that says only how long a step of a start took, past `SLOW_MS` (lib.ts): `timing: <step> <n>ms`. */
 const TIMING = /^timing: [a-z][a-z_]* \d+ms$/
 /**
@@ -450,14 +453,34 @@ describe('what the service tells the backend of how it stands', () => {
     const report = teller(backend.tell, false, () => now)
     await report(stands)
     expect([backend.failed, backend.told]).toEqual([[stands], [{ on: false, wanted: false, addresses: [] }]])
-    // For a while it is told only what it takes, and nothing while that has not changed
+    // It is told everything at the next two looks as well, a second apart, in case it was only busy
+    for (let look = 0; look < 2; look++) {
+      now += 1000
+      await report(stands)
+    }
+    expect(backend.failed).toEqual([stands, stands, stands])
+    // Then for a while it is told only what it takes, and nothing while that has not changed
+    const { length } = backend.told
     now += 60_000
     await report(stands)
     await report({ ...stands, usage: false })
-    expect([backend.failed.length, backend.told.length]).toEqual([1, 1])
+    expect([backend.failed.length, backend.told.length]).toEqual([3, length])
     // After that it is told everything once more, and takes it this time
     takesAll = true
     now += 600_000
+    await report(stands)
+    expect(backend.told.at(-1)).toEqual(stands)
+  })
+
+  test('a backend that failed once, as a busy one may, is told everything again at the next look, and not ten minutes later', async () => {
+    let busy = true
+    const backend = backendThat((said) => busy && 'background' in said)
+    let now = 1_000_000
+    const report = teller(backend.tell, false, () => now)
+    await report(stands)
+    expect(backend.told).toEqual([{ on: false, wanted: false, addresses: [] }])
+    busy = false
+    now += 1000
     await report(stands)
     expect(backend.told.at(-1)).toEqual(stands)
   })
@@ -1339,12 +1362,14 @@ describe.skipIf(!program || process.platform === 'win32')('the service, run as t
       }
     }
     // A service that a test had started in the background is asked to stop, and waited for
+    let left: number | undefined
     try {
       const { pid } = JSON.parse(readFileSync(path.join(folder, 'backend', 'lock'), 'utf8')) as { pid: number }
       process.kill(pid, 'SIGTERM')
-      await until(() => !alive(pid))
+      left = pid
     } catch {}
-  })
+    if (left !== undefined && !(await until(() => !alive(left)))) throw new Error('The service a test started in the background did not stop')
+  }, STOPPING)
   const health = () =>
     fetch(`${backendAt(Number(process.env.IT_PORT)).site}/health`).then(
       (r) => r.ok,
@@ -2270,7 +2295,7 @@ describe.skipIf(process.platform === 'win32')('a service that is the connector a
       it.closeAllConnections()
       await closed(it)
     }
-  })
+  }, STOPPING)
   /**
    * A machine that joined an It on another computer, whose service is the connector alone, run
    * as the program itself against a stand-in for that It: one that takes every call, answers

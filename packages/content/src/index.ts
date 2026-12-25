@@ -919,18 +919,21 @@ async function showing(it: Service, request: Request, asked: Asked, bare: Bare, 
  * that it could not say is written down: It refuses nothing it cannot tell is too much.
  *
  * An answer that cannot be right says nothing either: a block size that is no positive number,
- * free blocks that are no number, or free space that comes to none. Bun before the fix for
- * oven-sh/bun#31133 reads the answer on an Intel Mac in another layout than macOS writes it,
- * with a block size of 0, so that every disk there would be taken for a full one and every
- * write refused.
+ * free blocks that are no number or less than none, or free space that comes to none. Bun before
+ * the fix for oven-sh/bun#31133 reads the answer on an Intel Mac in another layout than macOS
+ * writes it, with a block size of 0, so that every disk there would be taken for a full one and
+ * every write refused.
+ *
+ * The numbers are asked for as bigints: before the fix for oven-sh/bun#31510, Bun cuts a plain
+ * count to 32 bits, so that a disk with 9 TB free can seem to have less than nothing free.
  */
 async function room(it: Service, bytes: number): Promise<boolean> {
   if (bytes <= 0) return true
   try {
-    const disk = await statfs(it.settings.dir)
+    const disk = await statfs(it.settings.dir, { bigint: true })
     const [blocks, size] = [Number(disk.bavail), Number(disk.bsize)]
     const free = blocks * size
-    if (!Number.isFinite(blocks) || !Number.isFinite(size) || size <= 0 || !Number.isFinite(free)) {
+    if (!Number.isFinite(blocks) || blocks < 0 || !Number.isFinite(size) || size <= 0 || !Number.isFinite(free)) {
       it.log.seldom('disk.unknown', 'statfs_shape', { kind: 'statfs_shape' }, 'warn')
       return true
     }

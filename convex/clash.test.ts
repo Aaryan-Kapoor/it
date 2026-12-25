@@ -183,19 +183,53 @@ describe.skipIf(!program || process.platform === 'win32')('many callers at once,
       token: string
       session: string
     }
-    /** Answers with what the function gave, or with the code of its refusal, or with `no code` where it failed and said nothing. */
+    /** Answers with what the function gave, or with the code of its refusal, or with `no code` and all that was answered where it failed and gave none. */
     const asks = async (kind: 'mutation' | 'action', fn: string, args: Record<string, unknown>) => {
       const r = await fetch(`${origin}/api/${kind}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json', authorization: `Bearer ${told.token}` },
         body: JSON.stringify({ path: fn, args, format: 'json' }),
       })
-      const said = (await r.json()) as { status: string; value?: unknown; errorData?: { code?: string } }
-      return said.status === 'success' ? { value: said.value } : { refused: said.errorData?.code ?? 'no code' }
+      const text = await r.text()
+      let said: { status?: string; value?: unknown; errorData?: { code?: string } } = {}
+      try {
+        said = JSON.parse(text)
+      } catch {}
+      return said.status === 'success' ? { value: said.value } : { refused: said.errorData?.code ?? `no code: ${r.status} ${text.slice(0, 300)}` }
     }
     const key = crypto.randomUUID()
     expect(await asks('mutation', 'displays:register', { key, userAgent: 'a test' })).toHaveProperty('value')
     return { cookie, session: told.session, key, asks }
+  }
+  /**
+   * The answers that should not have come, each with why the backend's function failed. The
+   * backend keeps that from its callers and gives them the id of the request, by which it is
+   * found in what the backend wrote down from `since` on. Nothing is asked where there are none.
+   */
+  const explained = async (answers: Record<string, number>, since: number) => {
+    if (!Object.keys(answers).length) return []
+    const idOf = (answer: string) => /Request ID: (\w+)/.exec(answer)?.[1]
+    const left = new Set(Object.keys(answers).flatMap((answer) => idOf(answer) ?? []))
+    const { adminKey } = JSON.parse(readFileSync(path.join(folder, 'it/service.json'), 'utf8')) as { adminKey: string }
+    const { api } = backendAt(Number(new URL(origin).port))
+    const wrote: { requestId?: string; identifier?: string; error?: string | null }[] = []
+    // Read in pieces, until each request has been found or nothing more has been written
+    for (let from = since, end = Date.now() + 30_000; left.size && Date.now() < end; ) {
+      const read = await fetch(`${api}/api/stream_function_logs?cursor=${from}`, {
+        headers: { authorization: `Convex ${adminKey}` },
+        signal: AbortSignal.timeout(3000),
+      })
+        .then((r) => (r.ok ? (r.json() as Promise<{ entries: typeof wrote; newCursor: number }>) : null))
+        .catch(() => null)
+      if (!read?.entries.length) break
+      for (const entry of read.entries) if (entry.error && left.delete(entry.requestId ?? '')) wrote.push(entry)
+      if (!(read.newCursor > from)) break
+      from = read.newCursor
+    }
+    return Object.entries(answers).map(([answer, times]) => {
+      const found = wrote.find((entry) => entry.requestId === idOf(answer))
+      return `${times} × ${answer}, of which the backend wrote down: ${found ? `${found.identifier}: ${found.error}` : 'nothing'}`
+    })
   }
   const outcome = (said: { value: unknown } | { refused: string }) => ('refused' in said ? said.refused : 'answered')
   /** Forty callers exceed the largest allowance of thirty, but fit within the backend's 64-action limit. Every call is made once. */
@@ -207,18 +241,20 @@ describe.skipIf(!program || process.platform === 'win32')('many callers at once,
 
   test('every tab that fetches the token its display signs out with is given one, or told it has asked too often', async () => {
     const browser = await paired()
+    const since = Date.now()
     const answers = await bursts(120, () => browser.asks('action', 'displays:signOutToken', { key: browser.key }).then(outcome))
     const { answered, rate_limited, ...other } = tally(answers)
-    expect(other).toEqual({})
+    expect(await explained(other, since)).toEqual([])
     // As many as the limit lets through at once, and no fewer for having asked together
     expect([answered! >= 30, answered! + rate_limited!]).toEqual([true, 120])
   }, 120_000)
 
   test('every tab that asks for the key notifications are subscribed with is given it, or told it has asked too often', async () => {
     const browser = await paired()
+    const since = Date.now()
     const answers = await bursts(120, () => browser.asks('action', 'push:publicKey', {}).then(outcome))
     const { answered, rate_limited, ...other } = tally(answers)
-    expect(other).toEqual({})
+    expect(await explained(other, since)).toEqual([])
     expect([answered! >= 10, answered! + rate_limited!]).toEqual([true, 120])
   }, 120_000)
 
