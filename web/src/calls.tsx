@@ -453,7 +453,7 @@ export function CallWindow({
         )}
         {/* What came of something the person did is said before it */}
         {says && !mine && !away.away && refused?.of !== shown.id && fault?.of === shown.id && (
-          <span className="cw-wait" data-tone="bad" role="alert" title={fault.words}>
+          <span className="cw-wait" data-tone="bad" data-long="" role="alert" title={fault.words}>
             {fault.words}
           </span>
         )}

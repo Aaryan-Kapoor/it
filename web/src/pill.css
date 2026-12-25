@@ -808,6 +808,13 @@
   color: var(--fg-muted);
   line-height: 16px;
   white-space: normal;
+  overflow-wrap: anywhere;
+}
+/* That its small page has an error ends with what the error is, which the person is to tell the agent */
+.cw-wait[data-long] {
+  -webkit-line-clamp: 3;
+  font-size: var(--t-xs);
+  line-height: 14px;
 }
 .cw-wait[data-tone="bad"] {
   color: var(--danger);
@@ -855,6 +862,11 @@
 .cw-away {
   white-space: nowrap;
 }
+/* Beside why an answer was not sent, or what its small page asks to open, the way to do it and Later are
+   what there is room for: with Put away there too, the page's name was gone */
+.cw-head:has(> .cw-again) > .cw-away {
+  display: none;
+}
 /* The cross every dialog has, on a screen that has no keys to close the window with */
 .cw-head > .cw-close {
   position: static;
@@ -866,6 +878,10 @@
 @media (hover: none) {
   .cw-head > .cw-close {
     display: flex;
+  }
+  /* With the cross there too, the place in the queue gives its room to what is said, as on a phone, and the page's name keeps its own */
+  .cw-head:has(> .cw-wait:not([data-short])):has(> .cw-later) > .cw-pager {
+    display: none;
   }
 }
 /* Under the head, the small page of the call in view, on its agent's own ground, which comes in
@@ -1500,8 +1516,8 @@
     font-size: var(--t-xs);
     line-height: 14px;
   }
-  /* Beside why an answer was not sent, the way to send it again and Later are what there is room for */
-  .cw-head:has(> .cw-again) > .cw-away {
+  /* What the error is takes the whole row for the few seconds it is said */
+  .cw-head:has(> .cw-wait[data-long]) > .cw-later {
     display: none;
   }
   .cw-place {
@@ -1840,7 +1856,8 @@
   .cw-head > .cw-close {
     order: -1;
   }
-  .cw-head > .cw-pager {
+  /* Its arrow lines up with the name, where nothing is said before it */
+  .cw-head:not(:has(> .cw-wait)) > .cw-pager {
     margin-left: -12px;
   }
   .cw-head > .cw-gap {
