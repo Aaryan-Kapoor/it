@@ -7978,7 +7978,8 @@ async function agents({ page }) {
       `${JSON.stringify({ working: Boolean(working), stopping, now: (await workspaceOf(longKey))?.status })} connector said: ${connectorW.log.slice(-600)}`,
     )
     // Only the test stack keeps a copy of what the service sent. Ignore earlier runs on that stack.
-    if (existsSync(stackSent)) {
+    // The service holds what it counts for half a minute, so this is waited for while the rest goes on
+    const readCounts = async () => {
       const WORKSPACE_COUNTS = [
         'workspace.started',
         'workspace.began',
@@ -8014,7 +8015,10 @@ async function agents({ page }) {
           ![PRIVATE_MARK, longKey ?? 'no-key'].some((mine_) => JSON.stringify(sent).includes(mine_)),
         JSON.stringify({ missing: WORKSPACE_COUNTS.filter((n) => !sent.some((e) => e.name === n)), ended: ofLong }),
       )
-    } else console.log('  skip  what the It’s own service counts of workspaces: this run is held against an It the stack did not start')
+    }
+    const countsRead = existsSync(stackSent)
+      ? readCounts()
+      : console.log('  skip  what the It’s own service counts of workspaces: this run is held against an It the stack did not start')
     // The same, from a person's hands: the pill at the foot of the pages, the composer it opens, the
     // new card that comes up first, the workspace it opens, the change into the page its agent
     // makes, the seat over that page, an answer and a message given there, and Stop
@@ -8316,6 +8320,7 @@ async function agents({ page }) {
         (await calledFor()) === undefined,
       `${JSON.stringify({ called: Boolean(called), counted: Boolean(counted), stayedOnPages, inWindow: Boolean(inWindow), offered: Boolean(offeredInPill), dimmed, saidSent: Boolean(saidSent), answered: Boolean(answeredInPill), wentOn: Boolean(wentOn) })} ${onPages.url().replace(/#.*/, '')}`,
     )
+    await countsRead
     await stopped(connectorW)
     await it(W, ['logout']).catch(() => {})
     await box.context.close().catch(() => {})
