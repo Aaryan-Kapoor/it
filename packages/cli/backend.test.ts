@@ -2689,7 +2689,7 @@ describe.skipIf(!program || windows)('enrolling this machine', () => {
       ])
       expect(refused).toMatchObject({
         code: 'offline',
-        hint: 'It is fetched from its release on GitHub, the first time It is set up and again when a newer It runs a newer one. Check that this machine is online, then try again.',
+        hint: 'It is fetched from its release on GitHub, the first time It is set up and again when a newer It runs a newer one. Check that this machine is online and that its network lets it reach GitHub, then try again.',
       })
       expect(asked).toEqual([expect.stringContaining(`/releases/download/${RELEASE}/`)])
     } finally {
