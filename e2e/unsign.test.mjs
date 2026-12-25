@@ -1,7 +1,7 @@
 // The signatures on the standalone programs for a Mac (scripts/unsign.mjs). Bun leaves on the
 // program for an Intel Mac a signature that is not the program's, and a release takes it off.
 // The program for a Mac with Apple silicon carries one that Bun made for it, and a release
-// only reads that one.
+// puts right the one hash in it that macOS does not agree with.
 //
 // Small fixtures hold the refusal of commands whose data cannot safely be kept. A program of
 // one line is also built for each kind of Mac, by the Bun the programs are built with, out of
@@ -15,7 +15,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
-import { signature, unsign } from '../scripts/unsign.mjs'
+import { reseal, signature, unsign } from '../scripts/unsign.mjs'
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const pinned = /^\s*BUN_VERSION:\s*(\S+)\s*$/m.exec(readFileSync(path.join(root, '.github', 'workflows', 'it.yml'), 'utf8'))[1]
@@ -229,26 +229,42 @@ describe.skipIf(Boolean(why))('the signatures on the programs Bun builds for a M
     expect(() => signature(readFileSync(path.join(folder, 'one.js')))).toThrow('the file is not a 64-bit Mach-O for one kind of machine')
   })
 
-  test('the one for Apple silicon carries a signature Bun made for it, which holds a hash of every page before it, each the page’s own', () => {
-    const said = signature(silicon)
+  test('the one for Apple silicon carries a signature Bun made for it, which once put right holds a hash of every page before it, each the page’s own', () => {
+    const before = Buffer.from(silicon)
+    const sealed = reseal(silicon)
+    expect(silicon.equals(before)).toBe(true)
+    const said = signature(sealed)
     expect(said).toMatchObject({ name: 'a.out', adhoc: true, wrong: 0, uncovered: 0 })
     const covered = silicon.length - said.size
     expect(said.pages).toBe(Math.ceil(covered / 4096))
-    // The last page is a short one, which Bun hashes with zeros after it where Apple's codesign hashes it as it is
+    // The last page is a short one, and the only hash that may be wrong as Bun leaves it is that page's
     expect(covered % 4096).toBeGreaterThan(0)
-    expect(said.padded).toBe(true)
-    // Apple's own way is read as well: the runtime this program was built from was signed with codesign
-    expect(signature(readFileSync(RUNTIMES.arm64))).toMatchObject({ name: 'bun', adhoc: false, wrong: 0, uncovered: 0, padded: false })
+    expect(signature(silicon).wrong).toBeLessThanOrEqual(1)
+    // Nothing else is changed: every byte before the signature, and all of the signature but 32 bytes in one place
+    const changed = [...silicon.subarray(covered).entries()].filter(([i, byte]) => sealed[covered + i] !== byte).map(([i]) => i)
+    expect(sealed.length).toBe(silicon.length)
+    expect(sealed.subarray(0, covered).equals(silicon.subarray(0, covered))).toBe(true)
+    if (changed.length) expect(changed.at(-1) - changed[0]).toBeLessThan(32)
+    // What is right already is left as it is
+    expect(reseal(sealed).equals(sealed)).toBe(true)
+  })
+
+  test('the runtime for Apple silicon, signed with codesign, is read as sound, and a signature somebody made is not touched', () => {
+    const upstream = readFileSync(RUNTIMES.arm64)
+    expect(signature(upstream)).toMatchObject({ name: 'bun', adhoc: false, wrong: 0, uncovered: 0 })
+    expect(() => reseal(upstream)).toThrow('somebody signed the file, and a hash changed in it would undo that')
+    expect(() => reseal(unsign(intel))).toThrow('the file carries no signature')
   })
 
   // On a sound program nothing is found, so nothing else would show if the reading stopped being able to find anything
-  test('a byte changed after it was signed is found, in the first page, in one further on and in the short last one', () => {
-    const { size } = signature(silicon)
-    const changed = Buffer.from(silicon)
+  test('a byte changed after it was signed is found, in the first page, in one further on and in the short last one, and is not put right', () => {
+    const changed = reseal(silicon)
+    const { size } = signature(changed)
     // The first is among the zeros between the load commands and the code, so that the file still reads as a Mach-O
     for (const [n, at] of [3000, 100 * 4096 + 7, silicon.length - size - 1].entries()) {
       changed[at] ^= 1
       expect(signature(changed).wrong, `after ${n + 1} changed`).toBe(n + 1)
     }
+    expect(signature(reseal(changed)).wrong).toBe(3)
   })
 })

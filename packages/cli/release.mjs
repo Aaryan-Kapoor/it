@@ -6,7 +6,7 @@ import { createHash } from 'node:crypto'
 import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { signature, unsign } from '../../scripts/unsign.mjs'
+import { reseal, signature, unsign } from '../../scripts/unsign.mjs'
 import { stamp } from './stamp.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -149,11 +149,21 @@ for (const target of TARGETS) {
       process.exit(1)
     }
   }
+  // The program for Apple silicon carries Bun's own signature, with one hash in it that macOS
+  // does not agree with, and that hash is put right (scripts/unsign.mjs).
+  if (target === 'darwin-arm64') {
+    try {
+      writeFileSync(path.join(out, name), reseal(readFileSync(path.join(out, name))))
+    } catch (e) {
+      console.error(`the signature on ${name} could not be put right: ${e.message}`)
+      process.exit(1)
+    }
+  }
   const program = readFileSync(path.join(out, name))
   // What is given out for a Mac is then held, as it was written, to what a Mac asks of it. The
   // program for an Intel Mac carries no signature. The one for Apple silicon, where nothing
   // unsigned runs, carries the signature Bun makes for it once the bundle is in it: one that
-  // holds a hash of every page before it, each the page's own.
+  // holds a hash of every page before it, each the page's own as macOS takes it.
   if (target.startsWith('darwin')) {
     let fault
     try {
