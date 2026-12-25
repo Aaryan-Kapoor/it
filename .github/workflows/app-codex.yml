@@ -101,7 +101,9 @@ jobs:
           python -m pip install pywinpty==3.1.2
           echo "IT_E2E_PYTHON=$(python -c 'import sys; print(sys.executable)')" >> "$GITHUB_ENV"
       - name: Install Playwright's Chromium
-        run: for n in 1 2 3; do npx playwright install --with-deps chromium && exit 0; sleep 20; done; exit 1
+        # On Windows --with-deps would first add Media Foundation to the system, which takes three
+        # minutes and which the browsers do without
+        run: for n in 1 2 3; do npx playwright install $([ "$RUNNER_OS" = Windows ] || echo --with-deps) chromium && exit 0; sleep 20; done; exit 1
       # The oldest is read from the source, where setup takes it from, and the
       # newest from what npm publishes as Codex's latest
       - name: Fetch the ${{ matrix.which }} Codex
