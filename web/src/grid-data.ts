@@ -456,11 +456,13 @@ export const SORTS: readonly { id: Sort; name: string }[] = [
   { id: 'az', name: 'A–Z' },
   { id: 'za', name: 'Z–A' },
 ]
+/** Names in order, with the numbers in them as numbers, as the folders of a computer have them: "Week 2" is before "Week 10". */
+const byName = new Intl.Collator(undefined, { numeric: true }).compare
 const BY: Record<Sort, (a: GridCard, b: GridCard) => number> = {
   newest: (a, b) => b.at - a.at,
   oldest: (a, b) => a.at - b.at,
-  az: (a, b) => a.title.localeCompare(b.title),
-  za: (a, b) => b.title.localeCompare(a.title),
+  az: (a, b) => byName(a.title, b.title),
+  za: (a, b) => byName(b.title, a.title),
 }
 
 /**

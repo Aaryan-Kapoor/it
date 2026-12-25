@@ -534,6 +534,15 @@ describe('the order', () => {
     expect(titles(sorted(all, 'za', false))).toEqual(['Bravo', 'Echo', 'Delta', 'Charlie', 'Alpha'])
   })
 
+  test('numbers in names are in order as numbers', () => {
+    const weeks = cards(
+      ['Week 10', 'Week 2', 'Week 1', 'Version 1.10', 'Version 1.9'].map((title, i) => page(`w${i}`, { title })),
+      [],
+    )
+    expect(titles(sorted(weeks, 'az', false))).toEqual(['Version 1.9', 'Version 1.10', 'Week 1', 'Week 2', 'Week 10'])
+    expect(titles(sorted(weeks, 'za', false))).toEqual(['Week 10', 'Week 2', 'Week 1', 'Version 1.10', 'Version 1.9'])
+  })
+
   test('once drawn, a card stays where it is when its agent finishes, and a new card goes first after the pinned without moving another', () => {
     const drawn = arranged(all, null, 'newest', true)
     expect(titles(drawn.cards)).toEqual(['Bravo', 'Charlie', 'Delta', 'Echo', 'Alpha'])
