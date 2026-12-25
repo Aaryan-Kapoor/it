@@ -214,12 +214,15 @@ try {
   }
 
   // ---------- a second setup, which is what an update runs ----------
-  // From a terminal with a longer PATH, so that what the system starts It by is written anew. It is
-  // then started once: a second start beside the first is seen as one, or as one that found the first there
+  // As an update runs it, without `--none`, which leaves the service of an It that is set up as it is. No
+  // agent app of whoever runs this is looked for. And from a terminal with a longer PATH, so that what the
+  // system starts It by is written anew. It is then started once: a second start beside the first is seen
+  // as one, or as one that found the first there
   const PATH = Object.keys(process.env).find((name) => name.toUpperCase() === 'PATH') ?? 'PATH'
   const starts = () => (tail(1e7).match(/ connector \S+ started |already_running/g) ?? []).length
   const startsBefore = starts()
-  const second = it(['setup', '--none', '--json'], 600_000, {
+  const second = it(['setup', '--json'], 600_000, {
+    IT_HARNESSES: 'none',
     [PATH]: `${process.env[PATH]}${path.delimiter}${path.join(home, 'x'.repeat(150))}`,
   })
   const still = await until(async () => (await answers()) && stands().running, 180_000, 2000)
