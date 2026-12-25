@@ -2664,7 +2664,7 @@ input.card-title::selection {
 }
 
 @media (max-width: 520px) {
-  .lock-mark-how {
+  .lock-mark > span:not(.lock-mark-how) {
     display: none;
   }
 }

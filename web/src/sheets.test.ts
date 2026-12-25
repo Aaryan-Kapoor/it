@@ -191,6 +191,12 @@ describe('the site’s stylesheets', () => {
     expect(/\n\.pop-handle \{([^}]*)\}/.exec(sheets.find((s) => s.file === 'pill.css')!.text)![1]).toContain('height: 40px')
   })
 
+  test('where a page’s bar has room for one word of a lock, it is the one that says what a press does', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    const hidden = [...shared.matchAll(/([^{}]*\.lock-mark[^{}]*)\{\s*display: none;\s*\}/g)].map((m) => m[1]!.trim())
+    expect(hidden).toEqual(['.lock-mark > span:not(.lock-mark-how)'])
+  })
+
   test('the composer under a sheet that is typed in can take the keyboard back as the sheet closes: it is clear, and not hidden', () => {
     const rule = /:root\[data-sheet="typing"\] \.pl-dock[^{]*\{([^}]*)\}/.exec(sheets.find((s) => s.file === 'pill.css')!.text)![1]!
     expect(rule).toContain('opacity: 0')
