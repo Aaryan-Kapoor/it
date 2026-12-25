@@ -845,10 +845,10 @@ div.switch {
   padding: 0;
   justify-content: center;
   border-color: transparent;
-  color: var(--fg-faint);
-  font-size: var(--t-md);
+  color: var(--fg-muted);
 }
 .chip.x:hover {
+  color: var(--fg);
   background: var(--panel-2);
 }
 .chip.quiet:hover {
@@ -3287,22 +3287,26 @@ input.card-title::selection {
   padding: 0;
   background: none;
   cursor: pointer;
-  width: 26px;
-  height: 26px;
+  width: 28px;
+  height: 28px;
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 8px;
-  color: var(--fg-faint);
+  border-radius: var(--r-sm);
+  color: var(--fg-muted);
 }
 .call-away:hover {
   background: var(--panel-2);
   color: var(--fg);
 }
+/* A sentence that is over keeps the height of its line round it */
+.call-seen .call-away {
+  margin: -1px;
+}
 /* On a call that is open, in its head, as tall as the head's line so that the head keeps its height */
 .call-head .call-put-away {
   align-self: center;
-  margin: -6px -7px -6px -2px;
+  margin: -7px -8px -7px -3px;
 }
 .call-put-away[aria-disabled] {
   cursor: default;
@@ -4095,19 +4099,16 @@ iframe.page-frame.is-loaded {
 
 .toast-close {
   position: absolute;
-  top: 8px;
-  right: 8px;
-  width: 26px;
-  height: 26px;
+  top: 7px;
+  right: 7px;
+  width: 28px;
+  height: 28px;
   display: grid;
   place-items: center;
-  font: inherit;
-  font-size: 17px;
-  line-height: 1;
   color: var(--fg-muted);
   background: none;
   border: 0;
-  border-radius: var(--r-xs);
+  border-radius: var(--r-sm);
   cursor: pointer;
   transition:
     color 0.15s var(--ease-swift),

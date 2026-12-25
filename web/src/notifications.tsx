@@ -570,7 +570,7 @@ function Toast({ n, place, waiting, onHide, onPutAway }: { n: Note; place: strin
           onPutAway()
         }}
       >
-        ×
+        <IconX />
       </button>
     </div>
   )
@@ -660,7 +660,7 @@ export function AskForPush({ on, className = 'chip-pair' }: { on: boolean; class
         {turningOn ? 'Turning on…' : 'Turn on notifications'}
       </button>
       <button type="button" className="chip x" aria-label="No thanks, do not ask again" title="Do not ask again" onClick={() => answer(false)}>
-        ×
+        <IconX />
       </button>
       {refused && (
         <span className="error name-refused" role="alert">

@@ -3,6 +3,7 @@
 // or once the pill is used. It never takes the keyboard, and is not drawn while the pill holds
 // anything or a call waits, so it comes between the person and nothing they are doing.
 import { useEffect, useRef, useState } from 'react'
+import { IconX } from './brand'
 import { measuring } from './edges'
 import { used, useShown } from './used'
 import { openWhatsNew } from './whatsnew'
@@ -101,7 +102,7 @@ export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: (keys: 
             done()
           }}
         >
-          ×
+          <IconX />
         </button>
       </span>
     </aside>

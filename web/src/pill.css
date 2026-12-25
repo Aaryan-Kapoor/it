@@ -302,10 +302,10 @@
   flex: none;
   display: grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: var(--ctl-h-sm);
+  height: var(--ctl-h-sm);
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: none;
   color: var(--fg-muted);
   cursor: pointer;
@@ -1649,11 +1649,9 @@
   width: 28px;
   height: 28px;
   border: 0;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
   background: none;
-  color: var(--fg-faint);
-  font-size: 18px;
-  line-height: 1;
+  color: var(--fg-muted);
   cursor: pointer;
 }
 .pl-hint-x:hover {
@@ -1692,9 +1690,6 @@
     position: relative;
     top: 0;
     right: 0;
-    width: 32px;
-    height: 32px;
-    border-radius: 16px;
   }
 }
 
