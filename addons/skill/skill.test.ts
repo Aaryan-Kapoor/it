@@ -752,7 +752,7 @@ describe('the agent skill', () => {
     const runtime = source('../../packages/runtime/src/it.ts')
     expect(runtime).toMatch(/let state: State = \{\}/)
     expect(runtime).toMatch(/get: \(key: string\) => \{\s+const kept = keptIn\(state\)/)
-    expect(runtime).toMatch(/if \(message\.type === 'it:state'\) \{[\s\S]{0,160}emit\(\)/)
+    expect(runtime).toMatch(/if \(message\.type === 'it:state'\) \{[\s\S]{0,700}else emit\(\)/)
     expect(skill).toContain("It is not there yet when the page's scripts first run")
     expect(skill).toContain('so as the page starts it returns `undefined` even for something that was saved')
     // The example reads what was saved where the state arrives, and saves at every letter, which the script in the page gathers

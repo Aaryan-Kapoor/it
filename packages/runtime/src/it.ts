@@ -270,6 +270,8 @@ function post(to: MessagePort, message: PageToSite): void {
 
 /** What the page's own script has failed with, as it was said to the site. */
 const faults: PageToSite[] = []
+/** How many of those have been said a second time. */
+let saidAgain = 0
 
 function send(message: PageToSite): void {
   if (port) post(port, message)
@@ -363,11 +365,16 @@ function receive(message: SiteToPage): void {
   if (players.received(message)) return
   if (agentSeat.received(message)) return
   if (message.type === 'it:state') {
+    // Every new channel begins with the state, and one that the page's functions were told already
+    // is not told them again: a page that writes its document again as it is told would have the
+    // site close the channel for that load, be sent the same state over the next, and never end
+    const again = arrived && message.revision === revision
     sent = isObject(message.state) ? message.state : {}
     revision = message.revision
     arrived = true
     shown()
-    emit()
+    if (again) applyBindings()
+    else emit()
   } else if (message.type === 'it:changed') {
     // What changed since the state that was sent last, which is built on. Anything older than that is passed over
     if (!arrived || message.revision <= revision) return
@@ -566,6 +573,7 @@ let progress: Progress | null = null
 const progressHearers: ((said: Progress) => void)[] = []
 function progressed(working: unknown, actions: unknown, notLoaded: unknown): void {
   if (!Array.isArray(actions)) return
+  const was = JSON.stringify(progress)
   // Only what is shaped as it is to be: a page is given nothing here that it would have to check
   progress = {
     working: working === true,
@@ -574,7 +582,8 @@ function progressed(working: unknown, actions: unknown, notLoaded: unknown): voi
       .map((a) => ({ id: a.id, handed: a.handed === true, turn: a.turn === 'running' || a.turn === 'ended' ? a.turn : null })),
     ...(typeof notLoaded === 'boolean' ? { notLoaded } : {}),
   }
-  for (const hear of [...progressHearers]) tellProgress(hear)
+  // Said again over a new channel, as the state is, it is told only where it is otherwise
+  if (JSON.stringify(progress) !== was) for (const hear of [...progressHearers]) tellProgress(hear)
 }
 function tellProgress(hear: (said: Progress) => void): void {
   if (!progress) return
@@ -796,8 +805,10 @@ function lost(): void {
     answer({ type: 'it:result', requestId, ok: false, error: LOST, retryAfterMs: 0 })
   }
   // What a script failed with is said again: one that fails as the document loads says so just as the
-  // site lets go of the channel for that load, as it does under the small page of a call, and was not heard
-  unsent.unshift(...faults)
+  // site lets go of the channel for that load, as it does under the small page of a call, and was not heard.
+  // Once more and no oftener: a page that goes on writing its document again loses its channel each time
+  unsent.unshift(...faults.slice(saidAgain))
+  saidAgain = faults.length
   // Marked as sent again, so that the site takes each as the action it is, and never as new work
   unsent.unshift(...[...actionsOnTheirWay.values()].map((message) => ({ ...message, again: true }) as PageToSite))
   doc = id()
@@ -2737,7 +2748,7 @@ const api = {
   action,
   /**
    * Hears whether the page's agent is at work and where the things done on the page have got to,
-   * each time the site says: whether a turn of the page's conversation is `working`, and for each
+   * each time that is otherwise: whether a turn of the page's conversation is `working`, and for each
    * of the last few things done, by the `id` that `It.action` resolved with, whether it was
    * `handed` to the agent's conversation and what is known of the agent's `turn` for it; and,
    * where the site says, whether the conversation is open and has `notLoaded` It's add-on.

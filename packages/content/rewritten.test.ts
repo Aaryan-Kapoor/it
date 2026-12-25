@@ -2,7 +2,8 @@
 // `document.write`, in Chromium and in Firefox themselves: which listeners a browser takes away
 // as it does, and that the frame loads again, are the browser's own. The page is shown in a
 // sandboxed frame, as It shows one, and the document around it stands in for the site: it gives
-// each document that says hello a channel, and asks the frame after each load who is there.
+// each document that says hello a channel, with all that the site says over a new one, and closes
+// that at every load of the frame after the document's own, since any of them may be another's.
 import { existsSync } from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -21,6 +22,9 @@ declare global {
       state(state: unknown): void
     }
     taken: string[]
+    /** How often the page wrote its document again by itself, and the state each function it gave to It.onState was told. */
+    writes: number
+    told: string[]
   }
 }
 
@@ -42,29 +46,31 @@ for (const [name, type] of BROWSERS) {
   if (!here(type)) console.log(`  skip  where a page writes its document again in ${name}: ${why}`)
 }
 
-/** The site: with `?letsgo` it closes the channel at every load, as it does under the small page of a call, and otherwise only where the frame does not say who is there. */
+/**
+ * The site. The first load of the frame that its document answers for is the document's own. It
+ * cannot tell whose any later one is, so it closes the channel there and says so (web/src/mount.tsx).
+ */
 const SITE = `<!doctype html><body><script>
   const frame = Object.assign(document.createElement('iframe'), { sandbox: 'allow-scripts', width: 400, height: 300, src: '/page.html' })
-  const letsGo = location.search === '?letsgo'
-  let port = null, answered = '', nonce = '', late, now = { said: 'first' }, revision = 1
+  let port = null, answered = '', nonce = '', counted = false, unclaimed = false, now = { said: 'first' }, revision = 1
   window.site = { channels: 0, get open() { return port !== null }, settled: 0, heard: [], state(state) { now = state; port?.postMessage({ type: 'it:state', state, revision: ++revision }) } }
-  const gone = () => {
-    port?.close()
-    port = null
-    site.settled++
-    frame.contentWindow.postMessage({ type: 'it:gone' }, '*')
-  }
   frame.addEventListener('load', () => {
-    if (!port) return void site.settled++
-    if (letsGo) return gone()
-    nonce = String(Math.random())
-    late = setTimeout(gone, 1500)
-    frame.contentWindow.postMessage({ type: 'it:who', nonce }, '*')
+    unclaimed = true
+    if (port && !counted) {
+      nonce = String(Math.random())
+      return frame.contentWindow.postMessage({ type: 'it:who', nonce }, '*')
+    }
+    site.settled++
+    if (!port) return
+    port.close()
+    port = null
+    frame.contentWindow.postMessage({ type: 'it:gone' }, '*')
   })
   addEventListener('message', (e) => {
     if (e.source !== frame.contentWindow) return
     if (e.data.type === 'it:here' && e.data.nonce === nonce && e.data.doc === answered) {
-      clearTimeout(late)
+      counted = true
+      unclaimed = false
       site.settled++
     }
     if (e.data.type !== 'it:hello' || e.data.doc === answered) return
@@ -73,12 +79,17 @@ const SITE = `<!doctype html><body><script>
     const channel = new MessageChannel()
     port = channel.port1
     site.channels++
+    counted = unclaimed
+    unclaimed = false
     port.onmessage = (m) => {
       site.heard.push(m.data)
       if (m.data.type === 'it:action') channel.port1.postMessage({ type: 'it:result', requestId: m.data.requestId, ok: true })
     }
-    frame.contentWindow.postMessage({ type: 'it:port', v: 2, opens: true }, '*', [channel.port2])
+    frame.contentWindow.postMessage({ type: 'it:port', v: 2, opens: true, seat: true, loaded: counted }, '*', [channel.port2])
     port.postMessage({ type: 'it:state', state: now, revision })
+    port.postMessage({ type: 'it:progress', working: true, actions: [{ id: 'a1', handed: true, turn: 'running' }] })
+    port.postMessage({ type: 'it:fullscreen', on: false, enabled: true })
+    port.postMessage({ type: 'it:seat', shown: true })
   })
   document.body.append(frame)
 </script></body>`
@@ -122,12 +133,12 @@ describe.each(BROWSERS)('a page that writes its document again, in %s', (_name, 
   }, 120_000)
 
   /** The site with the page in its frame, loaded and given its state. */
-  async function opened(search = ''): Promise<{ tab: Page; frame: Frame }> {
+  async function opened(): Promise<{ tab: Page; frame: Frame }> {
     const context = await browser.newContext()
     onTestFinished(() => context.close())
     const tab = await context.newPage()
     tab.setDefaultTimeout(10_000)
-    await tab.goto(`${origin}/${search}`)
+    await tab.goto(`${origin}/`)
     const frame = tab.frames().find((f) => f.url().endsWith('/page.html')) as Frame
     await tab.waitForFunction(() => window.site.settled === 1 && window.site.open)
     await expect.poll(() => frame.textContent('#was')).toBe('first')
@@ -145,7 +156,7 @@ describe.each(BROWSERS)('a page that writes its document again, in %s', (_name, 
       [html, open] as const,
     )
     await tab.waitForFunction(() => window.site.settled === 2)
-    // Where the site let the channel go, a page that heard so asks for another at once
+    // A page that heard that the site let the channel go asks for another at once
     await tab.waitForFunction(() => window.site.open, undefined, { timeout: 2000 }).catch(() => {})
     return (await tab.evaluate(() => window.site.channels)) - was
   }
@@ -168,9 +179,9 @@ describe.each(BROWSERS)('a page that writes its document again, in %s', (_name, 
     ['document.open', true],
     ['document.write alone', false],
   ] as const)
-    test.skipIf(!here(type))(`with ${how}, it goes on hearing its state and sending what is done on it, over the channel it had`, async () => {
+    test.skipIf(!here(type))(`with ${how}, it goes on hearing its state and sending what is done on it, over another channel, asked for once`, async () => {
       const { tab, frame } = await opened()
-      expect(await rewritten(tab, frame, NEW, open)).toBe(0)
+      expect(await rewritten(tab, frame, NEW, open)).toBe(1)
       expect(await acted(frame, 'press')).toBe('done')
       // What stood in the state already is in the new document, and what comes later too
       expect(await frame.textContent('#now')).toBe('first')
@@ -179,33 +190,100 @@ describe.each(BROWSERS)('a page that writes its document again, in %s', (_name, 
       expect((await heard(tab, 'it:action')).map((m) => m.envelope?.name)).toEqual(['press'])
     })
 
-  test.skipIf(!here(type))('where the site lets the channel go, it asks for another, once', async () => {
-    const { tab, frame } = await opened('?letsgo')
-    expect(await rewritten(tab, frame)).toBe(1)
+  // Every new channel begins with the state, how far the agent is, and the rest of what stands, which the page has been told already
+  for (const what of ['onState', 'onProgress', 'onSeat'])
+    test.skipIf(!here(type))(`one that writes itself whenever ${what} tells it something writes itself once for each thing it is told`, async () => {
+      const { tab, frame } = await opened()
+      const writes = () => frame.evaluate(() => window.writes)
+      await frame.evaluate(
+        ([what, html]) => {
+          window.writes = 0
+          ;(window as any).It[what as string](() => {
+            window.writes++
+            document.open()
+            document.write(html as string)
+            document.close()
+          })
+        },
+        [what, NEW],
+      )
+      await tab.waitForFunction(() => window.site.settled >= 2 && window.site.open)
+      await tab.waitForTimeout(500)
+      expect(await writes()).toBe(1)
+      await frame.fill('#field', 'some words')
+      await tab.waitForTimeout(500)
+      expect(await writes()).toBe(1)
+      expect(await frame.inputValue('#field')).toBe('some words')
+      expect(await frame.textContent('#now')).toBe('first')
+      // A state that is new is told, and the page then writes itself for it, once
+      await tab.evaluate(() => window.site.state({ said: 'second' }))
+      await expect.poll(() => frame.textContent('#now')).toBe('second')
+      await tab.waitForTimeout(500)
+      expect(await writes()).toBe(what === 'onState' ? 2 : 1)
+      expect(await acted(frame, 'press')).toBe('done')
+    })
+
+  test.skipIf(!here(type))('one written by a timer while its state changes is told each state once, and shows the last', async () => {
+    const { tab, frame } = await opened()
+    await frame.evaluate((html) => {
+      window.writes = 0
+      window.told = []
+      ;(window as any).It.onState((state: { said: string }) => window.told.push(state.said))
+      const timer = setInterval(() => {
+        document.open()
+        document.write(html)
+        document.close()
+        if (++window.writes === 5) clearInterval(timer)
+      }, 150)
+    }, NEW)
+    for (let n = 1; n <= 8; n++) {
+      await tab.evaluate((n) => window.site.state({ said: `state ${n}` }), n)
+      await tab.waitForTimeout(110)
+    }
+    await expect.poll(() => frame.textContent('#now')).toBe('state 8')
+    await tab.waitForTimeout(300)
+    expect(await frame.evaluate(() => window.writes)).toBe(5)
+    const told = await frame.evaluate(() => window.told)
+    // One that came between two channels is passed over for the next, and none is told again
+    expect(told).toEqual([...new Set(told)])
+    expect([told[0], told.at(-1)]).toEqual(['first', 'state 8'])
     expect(await acted(frame, 'press')).toBe('done')
-    expect((await heard(tab, 'it:action')).map((m) => m.envelope?.name)).toEqual(['press'])
   })
 
-  test.skipIf(!here(type))('what its script fails with, and what the person types in it, are told, each once however often it is written', async () => {
-    const { tab, frame } = await opened()
-    await rewritten(tab, frame)
-    await frame.evaluate((html) => {
-      document.open()
-      document.write(html)
-      document.close()
-    }, NEW)
-    await tab.waitForFunction(() => window.site.settled === 3)
-    await frame.evaluate(() => void setTimeout(() => (window as any).nothing.here(), 0))
-    await expect.poll(async () => (await heard(tab, 'it:fault')).length).toBe(1)
-    await frame.fill('#field', 'some words')
-    await expect.poll(async () => JSON.stringify(await heard(tab, 'it:carry'))).toContain('some words')
-    await acted(frame, 'press')
-    expect(await heard(tab, 'it:fault')).toHaveLength(1)
-    expect(await heard(tab, 'it:action')).toHaveLength(1)
-  })
+  test.skipIf(!here(type))(
+    'what its script fails with, and what the person types in it, are told however often it is written, and none of it at each writing',
+    async () => {
+      const { tab, frame } = await opened()
+      await rewritten(tab, frame)
+      await frame.evaluate((html) => {
+        document.open()
+        document.write(html)
+        document.close()
+      }, NEW)
+      await tab.waitForFunction(() => window.site.settled === 3)
+      await frame.evaluate(() => void setTimeout(() => (window as any).nothing.here(), 0))
+      await expect.poll(async () => (await heard(tab, 'it:fault')).length).toBe(1)
+      await frame.fill('#field', 'some words')
+      await expect.poll(async () => JSON.stringify(await heard(tab, 'it:carry'))).toContain('some words')
+      await acted(frame, 'press')
+      expect(await heard(tab, 'it:fault')).toHaveLength(1)
+      expect(await heard(tab, 'it:action')).toHaveLength(1)
+      // What failed may not have been heard as the site let the channel go, so it is said once more over the next, and not over each after that
+      for (const settled of [4, 5, 6]) {
+        await frame.evaluate((html) => {
+          document.open()
+          document.write(html)
+          document.close()
+        }, NEW)
+        await tab.waitForFunction((settled) => window.site.settled === settled && window.site.open, settled)
+      }
+      await acted(frame, 'press')
+      expect(await heard(tab, 'it:fault')).toHaveLength(2)
+    },
+  )
 
   test.skipIf(!here(type))('one that writes back the whole of itself, with It in it, has It once', async () => {
-    const { tab, frame } = await opened('?letsgo')
+    const { tab, frame } = await opened()
     expect(await rewritten(tab, frame, page(origin).replace('id="was"', 'id="now"'))).toBe(1)
     expect(await acted(frame, 'press')).toBe('done')
     await tab.evaluate(() => window.site.state({ said: 'second' }))
@@ -214,8 +292,8 @@ describe.each(BROWSERS)('a page that writes its document again, in %s', (_name, 
     expect(await heard(tab, 'it:fault')).toEqual([])
   })
 
-  test.skipIf(!here(type))('it is not handed what hears the site, and a channel from anyone else is not taken', async () => {
-    const { tab, frame } = await opened('?letsgo')
+  test.skipIf(!here(type))('an `addEventListener` of its own is not used to hear the site again, and a channel from anyone else is not taken', async () => {
+    const { tab, frame } = await opened()
     await frame.evaluate(() => {
       window.taken = []
       const add = EventTarget.prototype.addEventListener
