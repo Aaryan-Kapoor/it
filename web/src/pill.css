@@ -279,6 +279,8 @@
   display: flex;
   flex-direction: column;
   max-height: calc(100dvh - max(110px, var(--kb, 0px) + 16px));
+  /* Over the keyboard of a phone held sideways there is not room for all of it: it scrolls to Start and the choices */
+  overflow: hidden auto;
   color: var(--fg);
 }
 .cp-marks {
@@ -700,6 +702,8 @@
   position: relative;
   display: flex;
   flex-direction: column;
+  /* A keyboard that lies over the window takes room from the small page, and never from the head */
+  max-height: calc(100dvh - var(--kb, 0px) - 16px);
   color: var(--fg);
 }
 .cw:focus-visible {
@@ -835,7 +839,8 @@
    drawn never says how tall it is */
 .cw-body {
   position: relative;
-  flex: none;
+  flex: 0 1 auto;
+  min-height: 0;
   overflow: hidden;
 }
 .cw-page {
@@ -911,7 +916,7 @@
   z-index: 90;
   min-width: 280px;
   max-width: min(380px, calc(100vw - 20px));
-  max-height: min(440px, 62vh);
+  max-height: min(440px, 62vh, calc(100dvh - var(--kb, 0px) - 16px));
   padding: 8px;
   border: 1px solid var(--line-strong);
   border-radius: 16px;
@@ -1060,6 +1065,7 @@
   padding: 8px;
   border-right: 1px solid var(--line);
   background: var(--panel);
+  overflow-y: auto;
 }
 .pop-side-b {
   flex: none;
@@ -1147,7 +1153,8 @@
   display: flex;
   flex-direction: column;
   gap: 1px;
-  min-height: 180px;
+  /* On a phone held sideways, or over a keyboard, it gives up its room before the efforts under it do */
+  min-height: min(180px, calc(100dvh - var(--kb, 0px) - 360px));
   max-height: 270px;
   overflow-y: auto;
 }
@@ -1410,8 +1417,9 @@
   :root[data-sheet="open"] .pl-dock:not([data-shape="rest"]) {
     bottom: calc(8px + var(--sheet-h, 0px));
   }
+  /* Clear and not hidden: the keyboard goes back to its words as the sheet closes, and nothing hidden can take it */
   :root[data-sheet="typing"] .pl-dock:not([data-shape="rest"]) {
-    visibility: hidden;
+    opacity: 0;
   }
   /* At rest: the plus, the words and the counts, each a dot and its number */
   .pl-who,
@@ -1495,13 +1503,15 @@
     min-width: 0;
     max-width: none;
     max-height: 72dvh;
-    padding: 0 10px calc(8px + env(safe-area-inset-bottom, 0px));
+    /* A keyboard under it has the home bar's place */
+    padding: 0 10px calc(8px + max(0px, env(safe-area-inset-bottom, 0px) - var(--kb, 0px)));
     border-width: 1px 1px 0;
     border-radius: 22px 22px 0 0;
   }
-  /* While a field in it is typed in, it takes the whole height */
+  /* While a field in it is typed in, it takes the whole height over the keyboard */
   .pop--sheet[data-typing] {
     top: 8px;
+    bottom: var(--kb, 0px);
     max-height: none;
   }
   .pop--sheet .pop-row,
@@ -1511,7 +1521,7 @@
   .pop--sheet.pop--model {
     display: flex;
     flex-direction: column;
-    padding: 0 0 calc(8px + env(safe-area-inset-bottom, 0px));
+    padding: 0 0 calc(8px + max(0px, env(safe-area-inset-bottom, 0px) - var(--kb, 0px)));
   }
   .pop--sheet .pop-side {
     flex: none;

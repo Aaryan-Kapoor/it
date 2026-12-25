@@ -15,6 +15,7 @@ import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFull
 import { Go } from './go'
 import { Card as GridCard, usePlaces, useSettled } from './grid'
 import { found, type PageCardRow, pageCards, SORTS, type Sort, stepFrom, type WorkspaceCardRow } from './grid-data'
+import { composing, openInSight } from './keys'
 import { agentName, ago, api, dayOf, heardBy, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, useBackendTakes, useNow, useTitle } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
@@ -142,7 +143,7 @@ export function Grid({
   }
   useEffect(() => {
     const fromNowhere = (e: KeyboardEvent) => {
-      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || document.querySelector('.modal-overlay, .finder-overlay')) return
+      if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || openInSight()) return
       if (document.activeElement === document.body && step(e.key, document.body)) e.preventDefault()
     }
     document.addEventListener('keydown', fromNowhere)
@@ -711,20 +712,14 @@ export function PageView({
   const mayTalk = page != null && page.version !== null && !workspaceOnly
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (e.defaultPrevented) return
+      if (e.defaultPrevented || composing(e)) return
       if (e.key === 'Escape') {
-        if (
-          !lockedHere &&
-          !escapeLeavesFullscreen() &&
-          !document.querySelector('.modal-overlay, .finder-overlay, .notif-panel, .page-talk--open, .page-talk--peek') &&
-          !putAwayToasts()
-        )
-          navigate('/')
+        if (!lockedHere && !escapeLeavesFullscreen() && !openInSight('[role="dialog"], .page-talk--open, .page-talk--peek') && !putAwayToasts()) navigate('/')
         return
       }
       const t = e.target as HTMLElement | null
       if (e.metaKey || e.ctrlKey || e.altKey || t?.closest?.('input, textarea, select, [contenteditable="true"]')) return
-      if (document.querySelector('[role="dialog"]')) return
+      if (openInSight()) return
       if (e.key === '/' && mayTalk) {
         e.preventDefault()
         setTalking(true)
@@ -1368,8 +1363,7 @@ function Talk({
   useEffect(() => {
     if (!open && !out) return
     const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || e.defaultPrevented || escapeLeavesFullscreen() || document.querySelector('.modal-overlay, .finder-overlay, .notif-panel'))
-        return
+      if (e.key !== 'Escape' || e.defaultPrevented || composing(e) || escapeLeavesFullscreen() || openInSight()) return
       // Taken here, whichever of the two is heard first: the page's own Escape, which goes back to Pages, leaves one that was taken alone
       e.preventDefault()
       if (open) closing.current()
@@ -1546,7 +1540,7 @@ function Talk({
         aria-label={mayType ? typeTo : `What ${agent ?? 'your agent'} said`}
         // Escape closes it from anywhere in it, and leaves the page where it is
         onKeyDown={(e) => {
-          if (e.key !== 'Escape') return
+          if (e.key !== 'Escape' || composing(e)) return
           e.preventDefault()
           e.nativeEvent.stopImmediatePropagation()
           onClose()
@@ -1597,8 +1591,9 @@ function Talk({
                 setText(e.target.value)
               }}
               onKeyDown={(e) => {
+                if (composing(e)) return
                 // Enter sends, and Shift and Enter starts a new line
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+                if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault()
                   void send()
                   return
@@ -1882,6 +1877,8 @@ export function ActionStatus({
   // Looked at every second: what is said of a click that nobody has taken changes within a few
   // seconds of it, and a person who is not told by then has usually pressed again
   const now = useNow(1_000)
+  // Machines is in the person's own browsers alone, and a paired screen is told so wherever it is sent there
+  const yours = mayWake ? '' : ', in a browser paired as yours'
   /** The time its machine is judged by. */
   const heard = heardBy(now)
   // What is said of a click is said again the moment one is saved here or let go of, and the
@@ -2075,7 +2072,7 @@ export function ActionStatus({
         {machinePaused === 'unchecked'
           ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. ${machine ?? 'Its machine'} is still asking It whether the two work together, and hands it to ${agent ?? 'your agent'} once it knows`
           : // Which of the two is behind is not known here: it may be this machine, or the one It runs on
-            `Sent${waiting > 1 ? ` (${waiting})` : ''}. ${machine ?? 'Its machine'} and It are of versions that do not work together, so ${agent ?? 'your agent'} gets it once the one that is behind is updated. The Machines page says more`}
+            `Sent${waiting > 1 ? ` (${waiting})` : ''}. ${machine ?? 'Its machine'} and It are of versions that do not work together, so ${agent ?? 'your agent'} gets it once the one that is behind is updated. The Machines page says more${yours}`}
       </span>
     )
   // Sent, and not taken for a while: its conversation may be closed. The owner can switch on
@@ -2102,7 +2099,7 @@ export function ActionStatus({
   if (readiness?.state === 'disconnected' && slow)
     return (
       <span className="status" data-tone="wait">
-        {`Sent${waiting > 1 ? ` (${waiting})` : ''}. ${agent ?? 'Its agent app'} is not connected on ${machine ?? 'its machine'}, and gets it once it is connected there, under Machines`}
+        {`Sent${waiting > 1 ? ` (${waiting})` : ''}. ${agent ?? 'Its agent app'} is not connected on ${machine ?? 'its machine'}, and gets it once it is connected there, under Machines${yours}`}
       </span>
     )
   if (readiness && readiness.state !== 'connected' && slow) {
@@ -2114,16 +2111,16 @@ export function ActionStatus({
           ? `${app}’s hooks need approval. Its open conversation can still receive queued clicks. ${CODEX_TRUST}. ${NOTHING_IN_T3}`
           : `${app}’s add-on needs approval. ${readiness.harness === 'codex' ? `${CODEX_TRUST}. ${NOTHING_IN_T3}` : 'Open the app to review it'}`
         : readiness.state === 'disabled'
-          ? `${app}’s It add-on is turned off on ${machine ?? 'its machine'}, so it does not get this by itself. Turn it back on under Machines`
+          ? `${app}’s It add-on is turned off on ${machine ?? 'its machine'}, so it does not get this by itself. Turn it back on under Machines${yours}`
           : readiness.state === 'connecting'
-            ? `${app} is still connecting on ${machine ?? 'its machine'}. Check Machines if it does not finish`
+            ? `${app} is still connecting on ${machine ?? 'its machine'}. Check Machines${yours && `${yours},`} if it does not finish`
             : readiness.state === 'too_old'
-              ? `${app} needs an update before It can connect it. Check Machines`
+              ? `${app} needs an update before It can connect it. Check Machines${yours}`
               : readiness.state === 'unavailable'
-                ? `${app}’s add-on is unavailable on ${machine ?? 'its machine'}. Check Machines`
+                ? `${app}’s add-on is unavailable on ${machine ?? 'its machine'}. Check Machines${yours}`
                 : readiness.state === 'error'
-                  ? `${app}’s add-on could not connect on ${machine ?? 'its machine'}. Check Machines`
-                  : `It has not confirmed ${app}’s connection on ${machine ?? 'its machine'}. Check Machines`
+                  ? `${app}’s add-on could not connect on ${machine ?? 'its machine'}. Check Machines${yours}`
+                  : `It has not confirmed ${app}’s connection on ${machine ?? 'its machine'}. Check Machines${yours}`
     return (
       <span className="status" data-tone="wait">
         {prefix + reason}
@@ -2239,9 +2236,9 @@ export function ActionStatus({
                 ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. It reopens ${agent ?? 'its agent'}’s conversation for this, as it does for what you type`
                 : // The person turned Auto-wake off for this app on that machine: said as that, and not as a fault of the add-on
                   slow && wakes && !wakes.on
-                  ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. Auto-wake is off for ${agent ?? 'its agent app'} on ${machine ?? 'its machine'}, so this waits until its conversation is open. ${mayWake ? 'You can turn Auto-wake on under Machines' : 'It can be turned on under Machines, in a browser paired as yours'}`
+                  ? `Sent${waiting > 1 ? ` (${waiting})` : ''}. Auto-wake is off for ${agent ?? 'its agent app'} on ${machine ?? 'its machine'}, so this waits until its conversation is open. ${mayWake ? 'You can turn Auto-wake on' : 'It can be turned on'} under Machines${yours}`
                   : slow && !wakes?.on
-                    ? `Sent. ${agent ?? 'Your agent'} is not listening${waiting > 1 ? ` (${waiting})` : ''}. Open its conversation and check the add-on under Machines`
+                    ? `Sent. ${agent ?? 'Your agent'} is not listening${waiting > 1 ? ` (${waiting})` : ''}. Open its conversation and check the add-on under Machines${yours}`
                     : `Sent. Waiting for your agent${waiting > 1 ? ` (${waiting})` : ''}`}
       </span>
       {offer && (

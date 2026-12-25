@@ -16,8 +16,9 @@ name: Claude Code, the real app
 #   - closes Claude Code and presses the button again: It's service reopens the conversation
 #     with Claude Code's own command (Auto-wake), and the reopened turn changes the page again.
 #
-# It runs on every pull request, on every push to master, once a night and by hand. It is a
-# workflow of its own and blocks no merge: when Claude Code publishes a version that It does
+# It runs on every pull request, on every push to master, once a night and by hand. On a pull
+# request it leaves the Macs out, as the matrix below says. It is a workflow of its own and
+# blocks no merge: when Claude Code publishes a version that It does
 # not work with, the nightly run goes red, and that is what it is for.
 #
 # Every action is pinned to a commit, the checkout keeps no credentials, the token can only
@@ -58,7 +59,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest]
+        # On a pull request the Macs are left out: they have found nothing there that the Linux job of
+        # the same version did not, and there are five of them for everything. They run on every push
+        # to master, every night and by hand, and before a release, on the pull request that sets its version.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && !startsWith(github.head_ref, 'version-') && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
         which: [oldest, newest]
         # On Windows too, where the add-on and the agent app run as participants run them
         include:

@@ -13,6 +13,7 @@ import { askTillAnswered } from './backend'
 import { type Call, CallCard, ForWhat, SeenCall } from './call'
 import { FIND_PAGE } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
+import { composing } from './keys'
 import { ago, api, displayKey, FIND_KEY, type Id, NOT_YET_REVOKED, refusal, serverNow, useBackendTakes } from './lib'
 import { useMenu } from './menu'
 import { copyAndSay, orWaits, say } from './notifications'
@@ -389,11 +390,11 @@ function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonE
  * foot of the screen rather than as a box in its corner (workspace.css has the same words): a
  * phone's window, held upright or on its side. A computer's and a tablet's have the capsule, which
  * on a phone would lie across the whole foot of the page, over what a page made for a phone keeps
- * there.
+ * there. A tablet held sideways is as low as a phone while its keyboard is up, and wider than one.
  */
-const RESTS_AS_BUTTON = '(max-width: 760px), (pointer: coarse) and (max-height: 500px)'
+const RESTS_AS_BUTTON = '(max-width: 760px), (pointer: coarse) and (max-width: 1100px) and (max-height: 500px)'
 const restsAsButton = (): boolean => typeof matchMedia === 'function' && matchMedia(RESTS_AS_BUTTON).matches
-function useRestsAsButton(): boolean {
+export function useRestsAsButton(): boolean {
   return useSyncExternalStore((fn) => {
     if (typeof matchMedia !== 'function') return () => {}
     const q = matchMedia(RESTS_AS_BUTTON)
@@ -1097,7 +1098,7 @@ export function TypeBox({
         onChange={(e) => setText(e.target.value)}
         onPaste={takesFiles ? att.onPaste : undefined}
         onKeyDown={(e) => {
-          if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+          if (e.key === 'Enter' && !e.shiftKey && !composing(e)) {
             e.preventDefault()
             void send()
           }
@@ -1209,7 +1210,8 @@ export function Rename({ title, onDone }: { title: string; onDone: (title: strin
       onChange={(e) => setText(e.target.value)}
       onBlur={() => end(false, true)}
       onKeyDown={(e) => {
-        if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+        if (composing(e)) return
+        if (e.key === 'Enter') {
           e.preventDefault()
           end(true, true)
         }

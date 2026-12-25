@@ -267,13 +267,11 @@ describe('the first screen, where no agent app is connected', () => {
     history.replaceState(null, '', '/')
   })
 
-  test('where one that It can connect is too old or held back, it is spoken of as where none was found', async () => {
+  test('where the only one found is one It cannot connect to yet, it is spoken of as where none was found', async () => {
     machines = [
       {
-        harnesses: [
-          { id: 'pi', addon: 'too_old' },
-          { id: 'openclaw', addon: 'unavailable' },
-        ],
+        harnesses: [{ id: 'openclaw', addon: 'unavailable' }],
+        wanted: [],
         lastSeenAt: NOW,
         connectorVersion: '0.1.22',
       },
@@ -281,6 +279,62 @@ describe('the first screen, where no agent app is connected', () => {
     await shown()
     expect(host.querySelector('.hello-say .copyable-text')!.textContent).toBe('it setup')
     expect(asksForAnAgent()).toBe(false)
+  })
+
+  test.each([
+    ['too old', [{ id: 'claude-code', addon: 'too_old' }], ['claude-code'], 'Claude Code is too old for It to connect to. Machines says what to do.'],
+    ['too old and not chosen', [{ id: 'claude-code', addon: 'too_old' }], [], 'Claude Code is too old for It to connect to. Machines says what to do.'],
+    ['turned off inside itself', [{ id: 'codex', addon: 'disabled' }], ['codex'], 'It’s add-on is turned off inside Codex. Machines says what to do.'],
+    [
+      'one of each',
+      [
+        { id: 'claude-code', addon: 'too_old' },
+        { id: 'pi', addon: 'too_old' },
+        { id: 'codex', addon: 'disabled' },
+      ],
+      ['codex'],
+      'It’s add-on is turned off inside Codex. Claude Code and Pi are too old for It to connect to. Machines says what to do.',
+    ],
+  ])(
+    'an app that is there and %s is not said to be missing, and leads to Machines, in the tour’s dialog and on the first screen',
+    async (_, harnesses, wanted, says) => {
+      machines = [{ harnesses: [...harnesses, { id: 'openclaw', addon: 'unavailable' }], wanted, lastSeenAt: NOW, connectorVersion: '0.1.22' }]
+      const { TourDialog } = await import('./welcome')
+      host = document.body.appendChild(document.createElement('div'))
+      root = createRoot(host)
+      await act(async () => root.render(createElement(TourDialog, { owner: true, onClose: () => {} })))
+      const read = (within: Element) => {
+        const go = within.querySelector('.hello-say a.hello-go')
+        return [within.querySelector('p')!.textContent, go?.textContent, go?.getAttribute('href'), within.querySelector('.copyable-text')]
+      }
+      expect(read(document.querySelector('[role="dialog"] .modal-body') ?? document.querySelector('[role="dialog"]')!)).toEqual([
+        says,
+        'Open Machines',
+        '/machines',
+        null,
+      ])
+      await act(async () => root.unmount())
+      host.remove()
+      await shown()
+      expect(read(host.querySelector('.hello-step[data-state="now"]')!)).toEqual([says, 'Open Machines', '/machines', null])
+    },
+  )
+
+  test('an app that can be connected is still the one to connect, whatever else is too old or turned off', async () => {
+    machines = [
+      {
+        harnesses: [
+          { id: 'claude-code', addon: 'too_old' },
+          { id: 'codex', addon: 'not_connected' },
+          { id: 'openclaw', addon: 'unavailable' },
+        ],
+        wanted: [],
+        lastSeenAt: NOW,
+        connectorVersion: '0.1.22',
+      },
+    ]
+    await shown()
+    expect(host.querySelector('.hello-say a.hello-go')!.textContent).toBe('Connect Codex')
   })
 
   test('where apps were found and not connected, leads to connecting them, as the main thing on the screen', async () => {

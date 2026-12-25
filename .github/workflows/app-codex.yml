@@ -14,7 +14,8 @@ name: Codex, the real program
 # the tests of what `codex execpolicy` makes of It's rules run against it.
 # `e2e/apps/codex.mjs` says each step.
 #
-# It runs on pull requests, on pushes to master, every night and by hand. It
+# It runs on pull requests, on pushes to master, every night and by hand. On a
+# pull request it leaves the Macs out, as the matrix below says. It
 # is a workflow of its own, apart from "It", and blocks no merge: when Codex
 # publishes a version that breaks It, the nightly run goes red, and that is
 # what it is for.
@@ -59,7 +60,10 @@ jobs:
       matrix:
         which: [oldest, newest]
         # Linux and macOS here, and Windows below.
-        os: [ubuntu-latest, macos-latest]
+        # On a pull request the Macs are left out: they have found nothing there that the Linux job of
+        # the same version did not, and there are five of them for everything. They run on every push
+        # to master, every night and by hand, and before a release, on the pull request that sets its version.
+        os: ${{ fromJSON(github.event_name == 'pull_request' && !startsWith(github.head_ref, 'version-') && '["ubuntu-latest"]' || '["ubuntu-latest", "macos-latest"]') }}
         # On Windows Codex's terminal runs in a pseudo console of Windows's own, through pywinpty.
         # The newest Codex alone: GitHub's Windows runners run as an administrator, and Codex
         # 0.160.0 refuses to start its background server there ("start the Windows daemon from a
