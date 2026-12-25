@@ -101,8 +101,10 @@ jobs:
   # Linux and macOS are the gate. On Windows the four add-ons' tests are left
   # out, because their stand-in connector listens at a socket in a folder, which
   # nothing can on Windows, and the tests that run the command or the service
-  # as a program skip themselves there. What is left does not all pass on
-  # Windows yet, and the jobs there do not block.
+  # as a program skip themselves there. What is left passes on Windows, but
+  # its browser tests fail there by chance now and then, so the jobs there do
+  # not block. The files whose tests are about Windows itself do: the job that
+  # starts the Windows program runs them too.
   #
   # Each system's unit tests are cut into two halves by vitest's own --shard,
   # each on a runner of its own, and together the halves run every test file
@@ -386,6 +388,29 @@ jobs:
       - name: A reopened run on Windows says how it went, under Bun
         if: runner.os == 'Windows'
         run: npm ci && npm run generate && bun test ./packages/cli/wake-windows.test.ts
+      # The unit test files that hold tests of what only Windows does: the job a reopened run is kept
+      # in, the lock Codex holds, who may open It's files, the scheduled task and its launcher, a
+      # restart, and the scripts of an update and an uninstall. The unit tests' own job runs them
+      # too, and does not block a merge on Windows. Three more files hold such tests and are left to
+      # that job: backend and offline need a program or a browser this one does not fetch, and setup
+      # takes four minutes here for two of them
+      - name: The tests of what only Windows does
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: >-
+          npx vitest run
+          packages/cli/cli.test.ts
+          packages/cli/connector.test.ts
+          packages/cli/install-scripts.test.ts
+          packages/cli/owner.test.ts
+          packages/cli/restart.test.ts
+          packages/cli/service.test.ts
+          packages/cli/tailnet.test.ts
+          packages/cli/task.test.ts
+          packages/cli/unclaimed.test.ts
+          packages/cli/wake.test.ts
+          packages/cli/wake-windows.test.ts
+          packages/cli/windows.test.ts
+          packages/cli/windows-answer.test.ts
 
   # Everything together on the runner, as a person has it: It running as one
   # service, which starts the backend program, opens the door and runs the

@@ -191,7 +191,8 @@ watchTask((why) => {
           for (const left of [pid, shell]) if (alive(left)) process.kill(left)
         } catch {}
       }
-      rmSync(folder, { recursive: true, force: true })
+      // Windows holds a folder for a moment after a program that ran in it has ended
+      rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
     }
   }, 120_000)
 })
