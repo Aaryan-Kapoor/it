@@ -1030,7 +1030,7 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     const starts = host.querySelector('.starts') as HTMLElement
     expect(host.querySelector('.list-view > .list-head h1')!.textContent).toBe('Settings')
     expect(host.querySelector('.list-view > .list-head')!.nextElementSibling).toBe(starts)
-    expect(starts.querySelector('.starts-name')!.textContent).toBe('New pages start with')
+    expect(starts.querySelector('h2')!.textContent).toBe('New pages start with')
     // Each is named by its kind and then by what is chosen, as a reader of the screen has it from `aria-labelledby`
     const named = (b: Element) =>
       b
@@ -1147,7 +1147,7 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     await settings()
     // Under a name of their own, set as the name of every other group of Settings is, as the name of what new pages start with is too
     expect(host.querySelector('.starts + section > h2')!.textContent).toBe('Pages')
-    expect(host.querySelector('.starts > h2.starts-name')).not.toBeNull()
+    expect(host.querySelector('.starts > h2')).not.toBeNull()
     expect([...host.querySelectorAll('.starts + section .rows .row-name')].map((n) => n.textContent)).toEqual([
       'Working and Needs you first',
       'Stay on Pages when something starts',

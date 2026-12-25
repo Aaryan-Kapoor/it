@@ -106,6 +106,38 @@ describe('the outbox', () => {
     vi.restoreAllMocks()
   })
 
+  test('what the backend fails at for a moment goes once more by itself, before the page or the person is told, and what was done after it goes after it', async () => {
+    const busy = () => new Error('[CONVEX M(actions:submit)] [Request ID: 0123] Server Error')
+    vi.useFakeTimers()
+    try {
+      const b = backend([busy(), { actionId: 'a1' }, { actionId: 'a2' }])
+      const first = submit(b.client, 'alice', 'page1', envelope('click-0001'))
+      await vi.advanceTimersByTimeAsync(500)
+      const second = submit(b.client, 'alice', 'page1', envelope('click-0002'))
+      await vi.advanceTimersByTimeAsync(400)
+      expect([b.calls.length, refusedLately('alice', 'page1')]).toEqual([1, null])
+      await vi.advanceTimersByTimeAsync(3000)
+      expect(await Promise.all([first, second])).toEqual([{ actionId: 'a1' }, { actionId: 'a2' }])
+      expect(b.calls.map((c) => c.envelope.clientActionId)).toEqual(['click-0001', 'click-0001', 'click-0002'])
+      expect([refusedLately('alice', 'page1'), stored()]).toEqual([null, []])
+      // Still so the second time, the page is told, and nothing is sent behind its back after that
+      const lasting = backend([busy(), busy()])
+      const told = submit(lasting.client, 'alice', 'page1', envelope('click-0003')).catch((err: Error) => err.message)
+      await vi.advanceTimersByTimeAsync(10_000)
+      expect(await told).toContain('Server Error')
+      expect([lasting.calls.length, refusedLately('alice', 'page1')?.other, stored()]).toEqual([2, 1, []])
+      // What was typed says nothing of it meanwhile either
+      const typed = backend([busy(), { actionId: 'a4' }])
+      const sent = message(typed.client, 'alice', 'page1', 'typed-0001', 'Make it blue')
+      await vi.advanceTimersByTimeAsync(500)
+      expect(pendingMessages('alice', 'page1').map((m) => [m.sending, m.notYet])).toEqual([[true, undefined]])
+      await vi.advanceTimersByTimeAsync(2000)
+      expect(await sent).toEqual({ actionId: 'a4' })
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   test('a click that is accepted leaves nothing behind', async () => {
     const b = backend([{ actionId: 'a1' }])
     expect(await submit(b.client, 'alice', 'page1', envelope('click-0001'))).toEqual({ actionId: 'a1' })
