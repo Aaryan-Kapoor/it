@@ -133,6 +133,7 @@ function run(bin: string, args: string[], timeoutMs = 60_000, env: NodeJS.Proces
   if (previous) return previous
   if (pass?.brokenOff?.aborted) return Promise.resolve(BROKEN_OFF)
   const result = new Promise<Ran>((resolve) => {
+    let killed: ReturnType<typeof setTimeout> | undefined
     const child = execFile(
       bin,
       words,
@@ -157,7 +158,6 @@ function run(bin: string, args: string[], timeoutMs = 60_000, env: NodeJS.Proces
         })
       },
     )
-    let killed: ReturnType<typeof setTimeout> | undefined
     // On Windows a shell runs the command, so what the shell started is ended with it. Elsewhere the
     // command may be a wrapper that npm put there: it passes on to the program it started that it is
     // to end, which it cannot where it is killed itself, and that program holds the output open too
