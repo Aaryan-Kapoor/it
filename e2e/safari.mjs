@@ -50,10 +50,11 @@ const CAPS = SIMULATOR ? { browserName: 'safari', platformName: 'iOS', 'safari:u
 // The page makes a word of its own each time it is shown, and sends it with its action: the
 // action It holds is then the one this try's press sent, and not one from an earlier try
 const PAGE = 'safari-check'
-const HTML = `<!doctype html><html><head><meta name="viewport" content="width=device-width"></head>
-<body style="font:24px sans-serif;padding:16px">
+const html = (version) => `<!doctype html><html><head><meta name="viewport" content="width=device-width"></head>
+<body data-version="${version}" style="font:24px sans-serif;padding:16px">
 <h1 id="ready">loading</h1><p id="word"></p>
 <button id="press" style="font-size:32px;padding:20px">Press</button>
+<p><input id="note" name="note" style="font-size:24px"></p>
 <script>
 const word = Math.random().toString(36).slice(2, 12)
 document.getElementById('word').textContent = word
@@ -101,6 +102,17 @@ async function attempt(n) {
       await sleep(500)
     }
     throw new Error(`${what}, not within ${ms / 1000} s (last: ${JSON.stringify(last)?.slice(0, 200)})`)
+  }
+  /** Goes into the frame that shows one version of the page. While one takes the place of another the site has a frame for each. */
+  const inVersion = async (version) => {
+    for (const end = Date.now() + 30_000; Date.now() < end && left(1) > 0; await sleep(300)) {
+      await driver('POST', s('/frame'), { id: null })
+      const frames = await driver('POST', s('/elements'), { using: 'css selector', value: 'iframe' })
+      if (frames.length !== 1) continue
+      await driver('POST', s('/frame'), { id: frames[0] })
+      if (await run(`return document.body?.dataset.version === '${version}'`).catch(() => false)) return
+    }
+    throw new Error(`version ${version} of the page was not shown within 30 s`)
   }
   try {
     said(`${session.capabilities.browserName} ${session.capabilities.browserVersion} on ${session.capabilities.platformName}`)
@@ -157,8 +169,36 @@ async function attempt(n) {
     const held = await cli(STACK.home, ['actions', '--id', PAGE])
     if (!JSON.stringify(held).includes(shown.word)) throw new Error('It holds no action for the page with the word this press sent')
     said('It holds the action')
-    await driver('POST', s('/frame/parent'), {})
-    return { seconds: (Date.now() - begun) / 1000, pressedBy }
+    // Someone types in the page, its agent sends a new version of it, and they type on. The keys
+    // are sent to the window, as a keyboard's are, and at a person's pace: WebDriver's own way of
+    // typing in a field first puts the keyboard there, and whether it is still there is the
+    // question. Not on the simulator: an iPhone puts its keyboard away when a page changes
+    let typed
+    if (!SIMULATOR) {
+      const keys = (text) =>
+        driver('POST', s('/actions'), {
+          actions: [
+            {
+              type: 'key',
+              id: 'keyboard',
+              actions: [...text].flatMap((value) => [
+                { type: 'keyDown', value },
+                { type: 'keyUp', value },
+                { type: 'pause', duration: 120 },
+              ]),
+            },
+          ],
+        })
+      const note = await driver('POST', s('/element'), { using: 'css selector', value: '#note' })
+      await driver('POST', s(`/element/${note[ELEMENT]}/click`), {})
+      await keys('hello')
+      await cli(STACK.home, ['update', PAGE, '--html', html(n + 1)])
+      await inVersion(n + 1)
+      await keys(' again')
+      typed = await run("return document.getElementById('note').value")
+      said(`typed on through a new version of the page: ${JSON.stringify(typed)}`)
+    }
+    return { seconds: (Date.now() - begun) / 1000, pressedBy, typed }
   } finally {
     // Only once the browser is paired: before then its address bar may still hold the code
     // Each has a short deadline of its own, from the time kept for the end of a try, so that a
@@ -173,8 +213,8 @@ async function attempt(n) {
 
 // The page, made afresh, or put back as it is here where an earlier run left it
 // A command that ran out of time is said as such, and not hidden behind an update with none left
-await cli(STACK.home, ['create', 'Safari check', '--id', PAGE, '--html', HTML]).catch((e) =>
-  /no answer within|no time was left/.test(e.message) ? Promise.reject(e) : cli(STACK.home, ['update', PAGE, '--html', HTML]),
+await cli(STACK.home, ['create', 'Safari check', '--id', PAGE, '--html', html(1)]).catch((e) =>
+  /no answer within|no time was left/.test(e.message) ? Promise.reject(e) : cli(STACK.home, ['update', PAGE, '--html', html(1)]),
 )
 let passed = 0
 const faults = []
@@ -187,6 +227,10 @@ for (let n = 1; n <= TRIES && left(60_000) >= 60_000; n++) {
     if (got.pressedBy === 'a script')
       console.log(
         `::warning::${WHICH} rendered the page and It took its action, but neither WebDriver's click nor a tap reached the page, so its button was pressed from a script`,
+      )
+    if (got.typed !== undefined && got.typed !== 'hello again')
+      console.log(
+        `::warning::${WHICH} lost what was typed after a new version of the page came: the field holds ${JSON.stringify(got.typed)}, and not "hello again"`,
       )
     break
   } catch (e) {
