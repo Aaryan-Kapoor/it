@@ -588,6 +588,25 @@ describe('the box a person types to a page’s agent in', () => {
     said.remove()
   })
 
+  test('words It refused that are in the box as the page is opened again are sent from there, and not also kept beside it as not sent', async () => {
+    await shown()
+    await act(async () => opener().click())
+    await type('hello')
+    await act(async () => send().click())
+    await act(async () => answer!.refuse(new ConvexError({ code: 'invalid', message: 'That message was refused.' })))
+    await act(async () => root.unmount())
+    root = createRoot(host)
+    await drawnAgain()
+    await act(async () => opener().click())
+    expect(box()!.value).toBe('hello')
+    await act(async () => send().click())
+    await act(async () => answer!.accept({ actionId: 'a1' }))
+    await tick()
+    expect(messageMutation.mock.calls.map((c) => c[1].text)).toEqual(['hello', 'hello'])
+    expect(host.querySelector('.ws-box-failed')?.textContent ?? null).toBeNull()
+    expect(mine()).toEqual([['hello', 'Sent']])
+  })
+
   test('what was typed to the agent of a page that is there no more is kept in the tab no longer, but for the page on the screen, which offers it to be copied', async () => {
     const { changeDraft, draftOf } = await import('./attach')
     const { dropGoneDrafts, wasShown } = await import('./pages')

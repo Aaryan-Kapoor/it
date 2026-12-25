@@ -1377,8 +1377,9 @@ function Talk({
   const boxHolds = useRef<{ id: string; edits: number; text: string; again: boolean } | null>(null)
   useEffect(() => {
     // Words It refused are put back in the box to be mended, and only where it is empty: what was
-    // typed since is never written over. Words still on their way are said above the box instead
-    if (refused && boxHolds.current?.id !== refused.id && edits.current === 0 && !text) {
+    // typed since is never written over. Words still on their way are said above the box instead.
+    // The same words there already are those, put back before the page was left and opened again
+    if (refused && boxHolds.current?.id !== refused.id && edits.current === 0 && (!text || text === refused.text)) {
       setText(refused.text)
       boxHolds.current = { id: refused.id, edits: edits.current, text: refused.text, again: false }
     }
