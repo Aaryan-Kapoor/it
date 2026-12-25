@@ -191,7 +191,7 @@ function CallOver({ typed, may, onGone }: { typed: string; may: boolean; onGone:
   }, [copied, onGone])
   return (
     <>
-      <span className="cw-wait" data-tone="bad" title={CALL_OVER} {...on}>
+      <span className="cw-wait" data-tone="bad" data-over={typed ? '' : undefined} title={CALL_OVER} {...on}>
         {CALL_OVER}
       </span>
       {typed && (
