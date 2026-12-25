@@ -184,6 +184,11 @@ export function guardPresses(): () => void {
     rests?.remove()
     rests = null
   }
+  /** Nothing more comes of the press that a shield took. */
+  const isOver = () => {
+    shield = null
+    lifted()
+  }
 
   const note = (e: PointerEvent, now: number, seen: Element): Press => {
     const { clientX: x, clientY: y } = e
@@ -261,8 +266,7 @@ export function guardPresses(): () => void {
     if (!e.isPrimary) return
     taking = 0
     isFirst = false
-    shield = null
-    lifted()
+    isOver()
     if (e.button !== 0 || !(e.target instanceof Element)) return
     const { target } = e
     const now = performance.now()
@@ -300,6 +304,8 @@ export function guardPresses(): () => void {
     for (const p of its) if (shield || now - p.at < HELD_MS) p.until = Math.max(p.until, now + CALL_STILL_MS)
     watch()
     if (shield) shield.until = now + CLICK_COMES_MS
+    // It became a scroll, or something else of the browser's own, and makes no click
+    if (e.type === 'pointercancel') isOver()
     if (!taking && !fromUnder(e)) return
     if (taking) taking = now + CLICK_COMES_MS
     if (e.type === 'pointerup') take(e)
@@ -324,8 +330,8 @@ export function guardPresses(): () => void {
     // A click that no pointer made is the keyboard's, or a script's
     if (e.type === 'click' && e.detail === 0) return
     if (performance.now() < taking || fromUnder(e) || cameUnder(e)) take(e)
-    // The last that the browser makes of a finger's press
-    if (e.type === 'click') lifted()
+    // The last that the browser makes of a press
+    if (e.type === 'click') isOver()
   }
   const heard = [
     ['pointerdown', down],
