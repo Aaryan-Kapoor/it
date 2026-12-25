@@ -1,0 +1,68 @@
+name: Red nights
+
+# The other workflows run every night so that a change from outside the repository shows itself.
+# This one says so where it is seen: it opens an issue for a workflow in which the same job
+# failed on both of its last two nights, and closes that issue after a night in which all passed.
+# A job that fails once and passes the next night opens nothing: most red nights are that.
+#
+# Its token can read the runs and write issues, and nothing else, and it checks nothing out.
+on:
+  workflow_dispatch:
+  # Late in the day, as GitHub starts the nightly runs up to half a day after the time they name
+  schedule:
+    - cron: '43 20 * * *'
+
+permissions:
+  actions: read
+  issues: write
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  tell:
+    name: Tell of a fault that stayed for two nights
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Open an issue for each, and close what has passed since
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          # The jobs of a run that did not pass. The one that waits for all the others fails with any of them, and says nothing of its own
+          failed() { gh api "repos/$REPO/actions/runs/$1/jobs?per_page=100" | jq -r '.jobs[] | select(.conclusion | IN("failure", "cancelled", "timed_out")) | .name | select(. != "It is ready to merge")' | sort -u; }
+          gh api "repos/$REPO/issues?state=open&creator=github-actions%5Bbot%5D&per_page=100" > open.json
+          # A line for each workflow: how its last nightly run ended, the numbers of its last two, and its name
+          gh api "repos/$REPO/actions/runs?event=schedule&status=completed&per_page=100" |
+            jq -r '.workflow_runs | group_by(.name)[] | sort_by(.created_at) | select(length > 1) | [.[-1].conclusion, .[-1].id, .[-2].id, .[-1].name] | @tsv' > nights
+          while IFS=$'\t' read -r ended last before name; do
+            title="$name fails at night"
+            issue="$(jq -r --arg title "$title" '[.[] | select(.title == $title)][0].number // empty' open.json)"
+            if [ "$ended" = success ]; then
+              echo "$name: passed"
+              [ -n "$issue" ] || continue
+              gh api "repos/$REPO/issues/$issue/comments" -f body="It passed in the last nightly run: https://github.com/$REPO/actions/runs/$last" > /dev/null
+              gh api -X PATCH "repos/$REPO/issues/$issue" -f state=closed > /dev/null
+              continue
+            fi
+            failed "$last" > last
+            failed "$before" > before
+            both="$(comm -12 last before)"
+            echo "$name: failed, and on both nights: ${both:-nothing}"
+            if [ -z "$both" ] || [ -n "$issue" ]; then continue; fi
+            gh api "repos/$REPO/issues" -f title="$title" -f body="These jobs failed in both of the last two nightly runs:
+
+          $(sed 's/^/- /' <<< "$both")
+
+          The runs: https://github.com/$REPO/actions/runs/$last and https://github.com/$REPO/actions/runs/$before
+
+          This issue closes by itself after a night in which everything passes." > /dev/null
+          done < nights
