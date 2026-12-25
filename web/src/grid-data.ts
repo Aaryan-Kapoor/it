@@ -271,7 +271,7 @@ export function cardsOf(
  * workspace's list leaves archived ones out, and its page goes with it. Backends from before that
  * say no `face`, and their pages are cards as they were.
  */
-const putAway = (p: PageCardRow, listed: ReadonlySet<string>): boolean => p.face === true && Boolean(p.workspace) && !listed.has(p.workspace!)
+const putAway = (p: PageCardRow, listed: { has(key: string): boolean }): boolean => p.face === true && Boolean(p.workspace) && !listed.has(p.workspace!)
 
 /**
  * Whether a page is a workspace's and has nothing published yet: its agent is still putting it up,
@@ -280,12 +280,26 @@ const putAway = (p: PageCardRow, listed: ReadonlySet<string>): boolean => p.face
  */
 const staged = (p: PageCardRow): boolean => p.version === null && Boolean(p.workspace)
 
+/**
+ * The pages as a paired screen has them, in its grid, its count and its finder alike, which lists
+ * no workspaces: a page a workspace shows goes by the workspace's own name, as the owner's grid
+ * names its card, so that two workspaces whose pages share a title are told apart and a renamed
+ * one goes by that name here too. What is no card of the owner's grid is left out here as well: the
+ * page an archived workspace shows, and one that its agent is still putting up.
+ */
+export function screenPages(pages: readonly PageCardRow[], workspaces: readonly Pick<WorkspaceCardRow, 'key' | 'title'>[]): PageCardRow[] {
+  const names = new Map(workspaces.map((w) => [w.key, w.title]))
+  return pages
+    .filter((p) => !staged(p) && !putAway(p, names))
+    .map((p) => {
+      const name = p.face && p.workspace ? names.get(p.workspace) : undefined
+      return name ? { ...p, title: name } : p
+    })
+}
+
 /** One thing the finder lists: a page that is no workspace's face, or a workspace, each with where it opens. */
-export interface Findable {
-  id: string
+export interface Findable extends Sought {
   slug: string
-  title: string
-  agent: string | null
   updatedAt: number
   href: string
 }
@@ -304,13 +318,22 @@ export function findable(pages: readonly PageCardRow[], workspaces: readonly Wor
       id: w.key,
       slug: w.key,
       title: w.title,
-      agent: w.harness,
+      app: appChoiceName(w.harness, w.via),
+      machine: w.machine.name,
       updatedAt: Math.max(w.updatedAt, (w.face && bySlug.get(w.face.slug)?.updatedAt) || 0),
       href: `/w/${w.key}`,
     })),
     ...pages
       .filter((p) => !faces.has(p.slug) && !staged(p) && !(workspaces && putAway(p, keys)))
-      .map((p) => ({ id: p.id, slug: p.slug, title: p.title, agent: p.agent, updatedAt: p.updatedAt, href: `/p/${encodeURIComponent(p.slug)}` })),
+      .map((p) => ({
+        id: p.id,
+        slug: p.slug,
+        title: p.title,
+        app: agentName(p.agent),
+        machine: p.machine,
+        updatedAt: p.updatedAt,
+        href: `/p/${encodeURIComponent(p.slug)}`,
+      })),
   ]
 }
 
@@ -334,10 +357,13 @@ export const inFilter = (c: GridCard, f: Filter): boolean =>
   (f === 'finished' && c.unseen) ||
   (f === 'pinned' && c.pinned)
 
-/** Whether a card is found by what was typed into the search: in its name or its id, as a page always was, and in its agent app's name or its machine's. */
-export function found(c: GridCard, typed: string): boolean {
+/** What a page or a workspace is found by: its id, which is a page's slug or a workspace's key, its name, and its agent app and its machine as the line under its name says them. */
+export type Sought = Pick<GridCard, 'id' | 'title' | 'app' | 'machine'>
+
+/** Whether one is found by what was typed, in the search over either grid and in the finder alike: in its name or its id, as a page always was, and in its agent app's name or its machine's. */
+export function found(c: Sought, typed: string): boolean {
   const q = typed.trim().toLowerCase()
-  return !q || c.id.includes(q) || `${c.title}\n${appChoiceName(c.harness, c.via)}\n${c.machine ?? ''}`.toLowerCase().includes(q)
+  return !q || c.id.includes(q) || `${c.title}\n${c.app ?? ''}\n${c.machine ?? ''}`.toLowerCase().includes(q)
 }
 
 // ---------- the order ----------

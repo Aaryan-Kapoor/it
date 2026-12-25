@@ -9,10 +9,10 @@ import { IconGuide, IconMore, Mark } from './brand'
 import { stayedOn } from './composer-data'
 import { Copyable } from './dialog'
 import { barEdge, noticesEdge } from './edges'
-import { Finder } from './finder'
+import { FIND_PAGE, Finder } from './finder'
 import { leaveFullscreen } from './fullscreen'
 import { noteOpen, PagesGrid } from './grid'
-import { findable, noteSeen, type PageCardRow, pageCard, type WorkspaceCardRow, workspaceCard } from './grid-data'
+import { findable, noteSeen, type PageCardRow, pageCard, screenPages, type WorkspaceCardRow, workspaceCard } from './grid-data'
 import {
   api,
   backendTakes,
@@ -603,11 +603,16 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // Where the backend has workspaces, the owner's front screen is the grid of their pages and workspaces, with the pill that starts an agent. A screen's is still its pages
   const workspaces = useBackendTakes(TAKES.workspaces)
   const ownersGrid = workspaces && owner
-  const workspaceList = useQuery(api.workspaces.list, ownersGrid ? {} : 'skip') as WorkspaceCardRow[] | undefined
+  const workspaceList = useQuery(api.workspaces.list, workspaces ? {} : 'skip') as WorkspaceCardRow[] | undefined
+  // A screen's pages wait for the workspaces, which say what each goes by there and which were put away, as the owner's grid waits for them
+  const gridPages = useMemo(
+    () => (owner || !workspaces ? pages : pages && workspaceList && screenPages(pages as PageCardRow[], workspaceList)),
+    [owner, workspaces, pages, workspaceList],
+  )
   // What the grid has a card for, which the bar counts and the finder lists: with workspaces, each of them and every page that is no workspace's face
   const listed = useMemo(
-    () => (pages ? findable(pages as PageCardRow[], ownersGrid ? workspaceList : undefined) : undefined),
-    [pages, ownersGrid, workspaceList],
+    () => (gridPages ? findable(gridPages as PageCardRow[], ownersGrid ? workspaceList : undefined) : undefined),
+    [gridPages, ownersGrid, workspaceList],
   )
   const [leaving, setLeaving] = useState(false)
   const [stillIn, setStillIn] = useState(false)
@@ -811,6 +816,11 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const lockedTo = display?.lockedTo?.slug
   keepTo(lockedTo === undefined ? null : `/p/${encodeURIComponent(lockedTo)}`)
   useEffect(() => () => keepTo(null), [])
+  // It is offered no other page to find either: the finder's keys pressed on it, or the finder open
+  // as it is locked, are forgotten, and do not bring the finder up once the display is unlocked
+  useEffect(() => {
+    if (finding && lockedTo !== undefined) setFinding(false)
+  }, [finding, lockedTo])
   useEffect(() => {
     if (lockedTo === undefined) return
     const page = `/p/${encodeURIComponent(lockedTo)}`
@@ -1042,10 +1052,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       window.removeEventListener('pagehide', seen)
     }
   }, [owners, openWorkspace, openSlug, openFaceOf])
-  // The grid of pages answers at `/pages` too, and is shown at `/`
+  // The grid of pages answers at `/pages` too, and is shown at `/`, unless a page was brought up here meanwhile, just above
   useEffect(() => {
-    if (owners && path === '/pages') navigate('/', true)
-  }, [owners, path])
+    if (path === '/pages' && location.pathname === path) navigate('/', true)
+  }, [path])
   // The page a workspace shows is at the workspace's address, in the owner's browser on a display that is not locked
   const holding = useOneAddress(path, pages, owner && display !== undefined && lockedTo === undefined, workspaces)
   // An address with a slash at its end, as some apps add to a link they pass on, is the address without it
@@ -1088,6 +1098,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // A workspace has the window to itself, as a page does
   const workspace = workspaces ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
   const onPages = path === '/' || path === '/pages'
+  // A screen that was given an address of the owner's is shown its pages, and told why
+  const ownersOnly = !owner && (path === '/machines' || path === '/displays')
   const showing = Boolean(slug || (workspace && isWorkspaceId(workspace)))
   const keepGrid = fromGrid.current && lockedTo === undefined
   const view = (
@@ -1110,18 +1122,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
           </button>
         </main>
       ) : (
-        <>
-          {/* A screen that was given an address of the owner's is shown its pages, and told why */}
-          {!owner && (path === '/machines' || path === '/displays') && (
-            <p className="notice" role="status">
-              <span>
-                This browser is paired as a screen, which can open every page and answer on it. {path === '/machines' ? 'Machines' : 'Displays'} is shown in a
-                browser paired as yours: run <code>it site</code> where It runs to pair one.
-              </span>
-            </p>
-          )}
-          <Grid onOpen={openCard} pages={pages} owner={owner} query={query} onQuery={setQuery} />
-        </>
+        <Grid onOpen={openCard} pages={gridPages} owner={owner} query={query} onQuery={setQuery} />
       )}
     </Guard>
   )
@@ -1135,6 +1136,14 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       {code === 'owner' && <CodeForAnotherScreen />}
       {code === 'screen' && <ScreenOffered onDecline={codeSeen} already={display?.name ?? null} />}
       {owner && <PagesKept count={pages?.length} onPages={!showing && (path === '/' || path === '/pages')} />}
+      {ownersOnly && (
+        <p className="notice" role="status">
+          <span>
+            This browser is paired as a screen, which can open every page and answer on it. {path === '/machines' ? 'Machines' : 'Displays'} is shown in a
+            browser paired as yours: run <code>it site</code> where It runs to pair one.
+          </span>
+        </p>
+      )}
     </>
   )
   return (
@@ -1166,9 +1175,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
               count={listed?.length}
               onSignOut={signOut}
               search={
-                (path === '/' || (owners && path === '/pages')) && (listed?.length ?? 0) > 0
-                  ? { query, onQuery: setQuery, onFind: () => setFinding(true) }
-                  : null
+                // Wherever the grid is drawn: what was typed goes on narrowing it there
+                (onPages || ownersOnly) && (listed?.length ?? 0) > 0 ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null
               }
               onTour={() => setTour(true)}
               barHere={barHere}
@@ -1306,8 +1314,8 @@ function TopBar({
           <button
             type="button"
             className="grid-kbd"
-            title={`Find a ${NOUN.one} (${FIND_KEYS})`}
-            aria-label={`Find a ${NOUN.one} (${FIND_KEYS})`}
+            title={`${FIND_PAGE} (${FIND_KEYS})`}
+            aria-label={`${FIND_PAGE} (${FIND_KEYS})`}
             aria-keyshortcuts="Meta+K Control+K"
             onClick={search.onFind}
           >

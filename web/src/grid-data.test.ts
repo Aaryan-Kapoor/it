@@ -17,6 +17,7 @@ import {
   type PageCardRow,
   pageCard,
   type SeenKept,
+  screenPages,
   seenAt,
   seenKept,
   sorted,
@@ -260,8 +261,23 @@ describe('the cards', () => {
     const listed = [ws('wa', { face: { slug: 'mine', title: 'Page mine', version: 1 } })]
     expect(cards(pages, listed).map((c) => c.key)).toEqual(['w:wa', 'p:notes'])
     expect(findable(pages, listed).map((x) => x.href)).toEqual(['/w/wa', '/p/notes'])
-    // Without the workspaces, as a screen that lists none has it, the pages are what there is
+    // Without the workspaces, as a backend from before them has it, the pages are what there is
     expect(findable(pages, undefined).map((x) => x.href)).toEqual(['/p/plan', '/p/notes', '/p/mine'])
+    // A screen lists no workspaces, and is given their pages without that one all the same
+    expect(findable(screenPages(pages, listed), undefined).map((x) => x.href)).toEqual(['/p/notes', '/p/mine'])
+  })
+
+  test('on a screen a page a workspace shows goes by the workspace’s name, and any other page by its own', () => {
+    const pages = [
+      page('plan-1', { title: 'The plan', workspace: 'wkitchen', face: true }),
+      page('plan-2', { title: 'The plan', workspace: 'wgarden', face: true }),
+      page('notes', { title: 'Notes', workspace: 'wgarden' }),
+      page('mine', { title: 'Mine' }),
+      // One its agent is still putting up is no card on the owner's grid either
+      page('coming', { title: 'Coming', workspace: 'wgarden', version: null }),
+    ]
+    const got = screenPages(pages, [ws('wkitchen', { title: 'Kitchen plan' }), ws('wgarden', { title: 'Garden plan' })])
+    expect(got.map((p) => p.title)).toEqual(['Kitchen plan', 'Garden plan', 'Notes', 'Mine'])
   })
 
   test('the line under a card names the other screen that shows it, or that it is to be shown on', () => {
@@ -477,7 +493,7 @@ describe('what the finder lists and the bar counts', () => {
       ['Page other', '/p/other'],
     ])
     // A workspace is as new as its page
-    expect(listed.find((x) => x.slug === 'wa')).toMatchObject({ agent: 'claude-code', updatedAt: NOW - 2 * MIN })
+    expect(listed.find((x) => x.slug === 'wa')).toMatchObject({ app: 'Claude Code', machine: 'studio', updatedAt: NOW - 2 * MIN })
     // Without workspaces it is every page
     expect(findable([page('plan'), page('draft', { version: null })], undefined).map((x) => x.href)).toEqual(['/p/plan', '/p/draft'])
   })

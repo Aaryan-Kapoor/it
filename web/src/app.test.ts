@@ -1623,6 +1623,40 @@ describe('the owner, where It has workspaces', () => {
     expect(notice.querySelector('code')!.textContent).toBe('it site')
   })
 
+  test('a screen has the same pages under the same names in its grid, its count and its finder, without the page an archived workspace shows', async () => {
+    cookie = CODES.screencode0000000002!
+    const face = { ...PAGES[0]!, title: 'Trip plan', face: true }
+    watched['artifacts:list'] = [
+      PAGES[1]!,
+      { ...face, id: 'page-3', slug: 'plan-a', workspace: 'wportoaaaaaaaaaaaaaa' },
+      { ...face, id: 'page-4', slug: 'plan-b', workspace: 'wmadridaaaaaaaaaaaaa' },
+      { ...face, id: 'page-5', slug: 'plan-c', workspace: 'warchivedaaaaaaaaaaa' },
+    ]
+    watched['workspaces:list'] = [workspace('wportoaaaaaaaaaaaaaa', 'A weekend in Porto'), workspace('wmadridaaaaaaaaaaaaa', 'Trains to Madrid')]
+    await start('/')
+    const all = ['A weekend in Porto', 'Evening chess', 'Trains to Madrid']
+    expect(names().sort()).toEqual(all)
+    expect(host.querySelector('.grid-meta-count')!.textContent).toBe('3 pages')
+    await finderKeys()
+    expect(found().sort()).toEqual(all)
+  })
+
+  test('a screen’s pages have their search wherever they are shown: at Machines and Displays, and at the address they had before', async () => {
+    cookie = CODES.screencode0000000002!
+    await start('/pages')
+    expect(location.pathname).toBe('/')
+    await typed('chess')
+    const { navigate } = await import('./lib')
+    await act(async () => {
+      navigate('/machines')
+      await tick()
+    })
+    expect(names()).toEqual(['Evening chess'])
+    expect(field().value).toBe('chess')
+    // Why they are shown there is said among the notices, under which the first screen begins
+    expect(host.querySelector('.site-notices .notice')!.textContent).toContain('This browser is paired as a screen')
+  })
+
   test('a screen keeps its grid of pages and the bar over it, and is given no tabs of the owner’s and no pill', async () => {
     cookie = CODES.screencode0000000002!
     await start('/')
@@ -1749,6 +1783,32 @@ describe('a display locked to a page', () => {
     await act(async () => navigate('/p/plan'))
     await act(async () => void host.querySelector<HTMLButtonElement>('header .lock-mark')!.click())
     expect(asked.find((a) => a.what === 'displays:unlock')!.args).toEqual({ displayId: 'display-1' })
+  })
+
+  test('forgets the finder’s keys pressed on it, which bring no finder up once it is unlocked', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:get'] = PAGE
+    watched['artifacts:list'] = [PAGE]
+    watched['displays:mine'] = locked
+    await start('/p/plan')
+    const keys = () =>
+      act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))
+        await tick()
+      })
+    await keys()
+    expect(host.querySelector('.finder-overlay')).toBeNull()
+    watched['displays:mine'] = DISPLAY
+    const react = await import('react')
+    const { App } = await import('./app')
+    await act(async () => {
+      root.render(react.createElement(App))
+      await tick()
+    })
+    expect(host.querySelector('header .lock-mark')).toBeNull()
+    expect(host.querySelector('.finder-overlay')).toBeNull()
+    await keys()
+    expect(host.querySelector('.finder-overlay')).not.toBeNull()
   })
 
   test('stays on its page, which is not shown afresh, whatever on the site would take it elsewhere: Escape, the mark in the bar, the browser’s way back or a link to another page', async () => {

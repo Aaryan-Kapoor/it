@@ -26,7 +26,7 @@ import { OthersNeed } from './calls'
 import { useAsk } from './dialog'
 import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
-import { stepFrom } from './grid-data'
+import { found, stepFrom } from './grid-data'
 import { agentName, ago, api, dayOf, type Id, NOT_YET_REVOKED, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
@@ -110,7 +110,7 @@ const LIVE_MS = 60_000
 
 /** Every page there is. Pinning one and deleting one are the owner's to do, and a screen is not offered them. */
 export function Grid({
-  pages: listed,
+  pages,
   owner,
   query,
   onQuery,
@@ -123,19 +123,6 @@ export function Grid({
   onQuery: (q: string) => void
 }) {
   const now = useNow()
-  // A screen is shown the page a workspace shows under the workspace's own name, as the owner's
-  // grid names its card: two workspaces whose pages share a title are told apart, and a
-  // workspace the owner renamed goes by that name here too. Asked only of a backend that has workspaces
-  const takesWorkspaces = useBackendTakes(TAKES.workspaces)
-  const workspaces = useQuery(api.workspaces.list, !owner && takesWorkspaces ? {} : 'skip') as { key: string; title: string }[] | undefined
-  const pages = useMemo(() => {
-    const names = new Map((workspaces ?? []).filter((w) => w.title).map((w) => [w.key, w.title]))
-    return listed?.map((p) => {
-      const of = p as Card & { workspace?: string | null; face?: boolean }
-      const name = of.face && of.workspace ? names.get(of.workspace) : undefined
-      return name ? { ...p, title: name } : p
-    })
-  }, [listed, workspaces])
   const [sort, setSort] = useState<Sort>('newest')
   const [by, setBy] = useState<string | null>(null)
   // The card whose actions are open, on a screen that cannot hover to show them
@@ -177,19 +164,13 @@ export function Grid({
   // A card names the machine its page came from only where the pages come from more than one: the same name on every card says nothing
   const machines = useMemo(() => new Set((pages ?? []).map((p) => p.machine).filter(Boolean)).size, [pages])
   const filter = by !== null && agents.includes(by) ? by : null
-  const shown = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    return (
+  const shown = useMemo(
+    () =>
       (pages ?? [])
-        // By a page's name or id, its agent app or its machine, as the owner's grid finds them
-        .filter(
-          (p) =>
-            (!q || p.slug.includes(q) || `${p.title}\n${agentName(p.agent) ?? ''}\n${p.machine ?? ''}`.toLowerCase().includes(q)) &&
-            (filter === null || p.agent === filter),
-        )
-        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || SORTS[sort](a, b))
-    )
-  }, [pages, query, sort, filter])
+        .filter((p) => found({ id: p.slug, title: p.title, app: agentName(p.agent), machine: p.machine }, query) && (filter === null || p.agent === filter))
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || SORTS[sort](a, b)),
+    [pages, query, sort, filter],
+  )
   // A press anywhere but on the card closes its actions, and so does Escape, which gives the
   // focus back to the button that opened them
   useAway(
@@ -254,16 +235,7 @@ export function Grid({
           if (!e.metaKey && !e.ctrlKey && !e.altKey && step(e.key, document.activeElement)) e.preventDefault()
         }}
       >
-        {shown.length === 0 && (
-          <li className="grid-empty">
-            <p className="grid-empty-line">{query.trim() ? `No ${NOUN.many} match “${query.trim()}”` : 'Nothing in this filter'}</p>
-            {query.trim() && (
-              <button type="button" className="grid-empty-reset" onClick={() => onQuery('')}>
-                Clear search
-              </button>
-            )}
-          </li>
-        )}
+        {shown.length === 0 && <NoneFound query={query} filtered={filter !== null} onClear={() => onQuery('')} onAll={() => setBy(null)} />}
         {shown.map((p) => (
           <li key={p.id} className={`card page-card${menu === p.id ? ' is-menu-open' : ''}`}>
             <div className="card-frame-box">
@@ -398,6 +370,48 @@ export function Grid({
   )
 }
 
+/**
+ * What a grid says where it has no card to draw. With a filter on, the words were looked for in
+ * that filter alone and may well be another page's, so it says that much and no more, and
+ * `onAll` looks for them in every page. `children` is what a grid offers for words that no page has.
+ */
+export function NoneFound({
+  query,
+  filtered,
+  onClear,
+  onAll,
+  children,
+}: {
+  query: string
+  filtered: boolean
+  onClear: () => void
+  onAll: () => void
+  children?: ReactNode
+}) {
+  const typed = query.trim()
+  return (
+    <li className="grid-empty">
+      <p className="grid-empty-line">
+        {!typed ? 'Nothing in this filter' : filtered ? `Nothing in this filter matches “${typed}”` : `No ${NOUN.many} match “${typed}”`}
+      </p>
+      {typed && (
+        <span className="grid-empty-acts">
+          <button type="button" className="grid-empty-reset" onClick={onClear}>
+            Clear search
+          </button>
+          {filtered ? (
+            <button type="button" className="grid-empty-reset" onClick={onAll}>
+              {`Search all ${NOUN.many}`}
+            </button>
+          ) : (
+            children
+          )}
+        </span>
+      )}
+    </li>
+  )
+}
+
 /** How many pages It holds before Pages says how near it is to the most it keeps. */
 export const PAGES_NEAR = QUOTA.artifacts - 50
 
@@ -422,18 +436,18 @@ export function PagesKept({ count, onPages }: { count: number | undefined; onPag
 }
 
 /** Deletion receipts live on the backend, so closing a tab cannot hide unfinished cleanup. */
-export class DeletionStatus extends Component<{ empty?: boolean }, { error: unknown }> {
+export class DeletionStatus extends Component<{ empty?: boolean; children?: ReactNode }, { error: unknown }> {
   override state = { error: null as unknown }
   static getDerivedStateFromError(error: unknown) {
     return { error }
   }
   override render() {
-    if (!this.state.error) return <DeletionReceipts empty={this.props.empty} />
+    if (!this.state.error) return <DeletionReceipts empty={this.props.empty}>{this.props.children}</DeletionReceipts>
     // Structured refusals still belong to the site's existing error and pairing flows.
     if (refusal(this.state.error).code !== 'error') throw this.state.error
     // A backend can retain earlier functions while the site is newer. Without the receipt
     // query there is nothing to tell of a failing deletion, and the grid goes on as it is.
-    return this.props.empty ? <Empty owner={true} /> : null
+    return this.props.empty ? <Empty owner={true}>{this.props.children}</Empty> : null
   }
 }
 
@@ -449,11 +463,11 @@ const FAILING_AFTER = 3
  * that keeps failing is named, since until it goes through its files may still answer to
  * whoever has the address.
  */
-function DeletionReceipts({ empty = false }: { empty?: boolean }) {
+function DeletionReceipts({ empty = false, children }: { empty?: boolean; children?: ReactNode }) {
   const deletions = useQuery(api.deletions.list)
   if (empty && deletions === undefined) return <main className="grid-view" role="status" />
   const failing = (deletions ?? []).filter((d) => d.state === 'retrying' && d.attempts >= FAILING_AFTER)
-  if (!failing.length) return empty ? <Empty owner={true} /> : null
+  if (!failing.length) return empty ? <Empty owner={true}>{children}</Empty> : null
   const status = (
     <section className="deletion-status" aria-label="Page deletions">
       <div aria-live="polite">
@@ -465,25 +479,39 @@ function DeletionReceipts({ empty = false }: { empty?: boolean }) {
       </div>
     </section>
   )
-  return empty ? <Empty owner={true} notice={status} /> : status
+  if (!empty) return status
+  return (
+    <Empty owner={true} notice={status}>
+      {children}
+    </Empty>
+  )
 }
 
 /**
  * What someone with no pages is shown. Until they have had the tour, or said they want none,
  * the way into it. After that, things to ask an agent for: the tour's own screen does not come
- * back when its pages are taken away at the end of it.
+ * back when its pages are taken away at the end of it. `children` is the last of what is said, as
+ * the way to what was archived is.
  */
-function Empty({ owner, notice }: { owner: boolean; notice?: ReactNode }) {
+function Empty({ owner, notice, children }: { owner: boolean; notice?: ReactNode; children?: ReactNode }) {
   const tour = useTour()
   if (!tour.known) return <main className="grid-view" role="status" />
-  if (tour.done && !tour.waiting && !tour.coming) return <Starters owner={owner} notice={notice} />
+  if (tour.done && !tour.waiting && !tour.coming)
+    return (
+      <Starters owner={owner} notice={notice}>
+        {children}
+      </Starters>
+    )
   return notice ? (
     <main className="grid-view">
       {notice}
       <p className="grid-empty">No pages to show. Ask your agent to make a page.</p>
+      {children}
     </main>
   ) : (
-    <Welcome owner={owner} tour={tour} />
+    <Welcome owner={owner} tour={tour}>
+      {children}
+    </Welcome>
   )
 }
 

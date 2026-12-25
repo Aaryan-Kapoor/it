@@ -11,7 +11,17 @@
 // pill, which starts an agent.
 import { NOUN, TAKES } from '@it/protocol'
 import { useMutation, useQuery } from 'convex/react'
-import { type KeyboardEvent as ReactKeyboardEvent, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  type KeyboardEvent as ReactKeyboardEvent,
+  type ReactNode,
+  type RefObject,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { copy, IconLink, IconMore, IconPin } from './brand'
 import { noteStayed, stayKept } from './composer-data'
 import { useAsk } from './dialog'
@@ -39,7 +49,7 @@ import { ago, api, displayKey, type Id, navigate, refusal, serverNow, useBackend
 import { Menu, type MenuAt, type MenuRow, useAway } from './menu'
 import { flightFor } from './morph'
 import { orWaits, say } from './notifications'
-import { agentName, DeletionStatus, deleteAsked, PageCover } from './pages'
+import { agentName, DeletionStatus, deleteAsked, NoneFound, PageCover } from './pages'
 import { openPill, Pill } from './pill'
 import type { MachineRow, ScreenRow } from './start-data'
 import { sayArchived } from './workspace-data'
@@ -346,10 +356,15 @@ export function PagesGrid({
   const typed = query.trim()
   const menuCard = cardMenu ? all.find((c) => c.key === cardMenu.key) : undefined
   const filtered = showing !== 'all' || app !== null
+  const everything = () => {
+    setBy(null)
+    setShowing('all')
+  }
   return (
     <>
       {all.length === 0 && showing !== 'archived' && !typed ? (
-        <DeletionStatus empty />
+        // The way to what was archived is there with nothing else left to show too, under what is said to someone with no pages
+        <DeletionStatus empty>{archivedCount > 0 && <ArchivedWay showing={showing} onShow={setShowing} />}</DeletionStatus>
       ) : (
         <main className="grid-view grid-view--pill">
           <DeletionStatus />
@@ -357,15 +372,7 @@ export function PagesGrid({
             <div className="grid-toolbar-left">
               {/* biome-ignore lint/a11y/useSemanticElements: a row of toggles, which a fieldset would draw a box around */}
               <div className="grid-filters" role="group" aria-label="Filter by agent app">
-                <button
-                  type="button"
-                  className={`grid-chip${!filtered ? ' grid-chip--active' : ''}`}
-                  aria-pressed={!filtered}
-                  onClick={() => {
-                    setBy(null)
-                    setShowing('all')
-                  }}
-                >
+                <button type="button" className={`grid-chip${!filtered ? ' grid-chip--active' : ''}`} aria-pressed={!filtered} onClick={everything}>
                   All
                 </button>
                 {agents.length > 1 &&
@@ -400,39 +407,42 @@ export function PagesGrid({
                 ))}
               </div>
             </div>
-            <select className="grid-sort" aria-label={`Sort ${NOUN.many}`} value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
-              {SORTS.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+            {/* What was archived has an order of its own, the most lately archived first, and none is offered over it */}
+            {showing !== 'archived' && (
+              <select className="grid-sort" aria-label={`Sort ${NOUN.many}`} value={sort} onChange={(e) => setSort(e.target.value as Sort)}>
+                {SORTS.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+            )}
           </div>
           {showing === 'archived' ? (
-            <Archived pages={pages} screens={screens} now={now} />
+            <Archived
+              list={grid}
+              onKeyDown={keys}
+              query={query}
+              none={<NoneFound query={query} filtered onClear={() => onQuery('')} onAll={everything} />}
+              pages={pages}
+              screens={screens}
+              now={now}
+            />
           ) : (
             <ul className="grid" ref={grid} onKeyDown={keys}>
               {shown.length === 0 && (
-                <li className="grid-empty">
-                  <p className="grid-empty-line">{typed ? `No ${NOUN.many} match “${typed}”` : 'Nothing in this filter'}</p>
-                  {typed && (
-                    <span className="grid-empty-acts">
-                      <button type="button" className="grid-empty-reset" onClick={() => onQuery('')}>
-                        Clear search
-                      </button>
-                      <button
-                        type="button"
-                        className="grid-empty-reset"
-                        onClick={() => {
-                          openPill({ words: typed })
-                          onQuery('')
-                        }}
-                      >
-                        Make it
-                      </button>
-                    </span>
-                  )}
-                </li>
+                <NoneFound query={query} filtered={filtered} onClear={() => onQuery('')} onAll={everything}>
+                  <button
+                    type="button"
+                    className="grid-empty-reset"
+                    onClick={() => {
+                      openPill({ words: typed })
+                      onQuery('')
+                    }}
+                  >
+                    Make it
+                  </button>
+                </NoneFound>
               )}
               {laid.map((c) =>
                 c === null ? (
@@ -523,12 +533,10 @@ export function PagesGrid({
               )}
             </ul>
           )}
-          {/* The way to what was archived */}
-          {(archivedCount > 0 || showing === 'archived') && !typed && <ArchivedWay showing={showing} onShow={setShowing} />}
+          {/* The way to what was archived, and back from it, which a search over it leaves there */}
+          {(showing === 'archived' || (archivedCount > 0 && !typed)) && <ArchivedWay showing={showing} onShow={setShowing} />}
         </main>
       )}
-      {/* It is there with nothing else left to show too, under what is said to someone with no pages */}
-      {all.length === 0 && showing !== 'archived' && !typed && archivedCount > 0 && <ArchivedWay showing={showing} onShow={setShowing} />}
       {/* The pill floats over the grid's foot. What it says to someone who has started nothing is the grid's own to say */}
       {active && machines && (
         <Pill
@@ -882,62 +890,70 @@ function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: (byK
   )
 }
 
-/** The pages that were archived, the most lately archived first, a few at a time: each opens as any card does, and can be brought back. */
-function Archived({ pages, screens, now }: { pages: readonly PageCardRow[]; screens: readonly ScreenRow[]; now: number }) {
-  const [cursors, setCursors] = useState<(string | null)[]>([null])
+/** What the pages that were archived are drawn from. `none` is what is said where there is nothing to draw. */
+interface ArchivedOf {
+  query: string
+  none: ReactNode
+  pages: readonly PageCardRow[]
+  screens: readonly ScreenRow[]
+  now: number
+}
+
+/**
+ * The pages that were archived, the most lately archived first, a few at a time: each opens as any
+ * card does, and can be brought back. The search and the arrows go over them as over any cards.
+ */
+function Archived({ list, onKeyDown, ...of }: ArchivedOf & { list: RefObject<HTMLUListElement | null>; onKeyDown: (e: ReactKeyboardEvent) => void }) {
+  const [upTo, setUpTo] = useState(1)
   return (
-    <ul className="grid">
-      {cursors.map((cursor, n) => (
-        <ArchivedPage
-          key={cursor ?? 'first'}
-          cursor={cursor}
-          last={n === cursors.length - 1}
-          pages={pages}
-          screens={screens}
-          now={now}
-          onMore={(next) => setCursors((was) => (was.includes(next) ? was : [...was, next]))}
-        />
-      ))}
+    <ul className="grid" ref={list} onKeyDown={onKeyDown}>
+      {/* What is looked for may be among those not asked for yet, so a search asks for them all */}
+      <ArchivedPage {...of} cursor={null} left={of.query.trim() ? Number.POSITIVE_INFINITY : upTo} before={0} onMore={() => setUpTo((n) => n + 1)} />
     </ul>
   )
 }
 
+/** A few of them, from `cursor` on, and after them the next few, for as long as any are `left` to draw. `before` is how many cards there are already. */
 function ArchivedPage({
   cursor,
-  last,
-  pages,
-  screens,
-  now,
+  left,
+  before,
   onMore,
-}: {
+  ...of
+}: ArchivedOf & {
   cursor: string | null
-  last: boolean
-  pages: readonly PageCardRow[]
-  screens: readonly ScreenRow[]
-  now: number
-  onMore: (next: string) => void
+  left: number
+  before: number
+  onMore: () => void
 }) {
-  const got = useQuery(api.workspaces.archived, { cursor, numItems: ARCHIVED_PAGE }) as { workspaces: WorkspaceCardRow[]; next: string | null } | undefined
+  const said = useQuery(api.workspaces.archived, { cursor, numItems: ARCHIVED_PAGE }) as { workspaces: WorkspaceCardRow[]; next: string | null } | undefined
+  // One brought back moves where the next few begin, and they are asked for again: until they are given, those that were there stay
+  const had = useRef(said)
+  if (said) had.current = said
+  const got = said ?? had.current
   const unarchive = useMutation(api.workspaces.unarchive)
   const [seen] = useState(() => seenKept(serverNow()))
   if (!got) return null
-  if (!got.workspaces.length && cursor === null)
-    return (
-      <li className="grid-empty">
-        <p className="grid-empty-line">Nothing in this filter</p>
-      </li>
-    )
+  const cards = got.workspaces
+    .map((w) => {
+      const face = w.face ? (of.pages.find((p) => p.slug === w.face?.slug) ?? null) : null
+      // An archived page says nothing of its state: it is drawn at rest, by when it was archived
+      return { ...cardOfWorkspace(w, face, of.screens, of.now, seen), unseen: false, at: w.archivedAt ?? w.updatedAt }
+    })
+    .filter((c) => found(c, of.query))
+  const drawn = before + cards.length
   return (
     <>
-      {got.workspaces.map((w) => {
-        const face = w.face ? (pages.find((p) => p.slug === w.face?.slug) ?? null) : null
-        // An archived page says nothing of its state: it is drawn at rest, by when it was archived
-        const c = { ...cardOfWorkspace(w, face, screens, now, seen), unseen: false, at: w.archivedAt ?? w.updatedAt }
-        return <Card key={c.key} c={c} now={now} bringBack={() => void orWaits(unarchive({ key: w.key })).catch((err) => say(refusal(err).message, 'error'))} />
-      })}
-      {last && got.next && (
+      {cards.map((c) => (
+        <Card key={c.key} c={c} now={of.now} bringBack={() => void orWaits(unarchive({ key: c.id })).catch((err) => say(refusal(err).message, 'error'))} />
+      ))}
+      {!got.next ? (
+        drawn === 0 && of.none
+      ) : left > 1 ? (
+        <ArchivedPage {...of} cursor={got.next} left={left - 1} before={drawn} onMore={onMore} />
+      ) : (
         <li className="grid-more">
-          <button type="button" className="grid-archived" onClick={() => onMore(got.next!)}>
+          <button type="button" className="grid-archived" onClick={onMore}>
             More
           </button>
         </li>

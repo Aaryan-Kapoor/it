@@ -11,7 +11,7 @@ import { AppMark, appChoiceName, appName } from './appmark'
 import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, giveBack, type Picked, tooLongSaid, useAttach, useDraft } from './attach'
 import { copy } from './brand'
 import { type Call, CallCard, SeenCall } from './call'
-import { FIND_KEY } from './finder'
+import { FIND_KEY, FIND_PAGE } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { ageSaid, api, displayKey, type Id, NOT_YET_REVOKED, refusal, useBackendTakes } from './lib'
 import { useMenu } from './menu'
@@ -167,7 +167,7 @@ export const I = {
 /** The keys that stop the agent, as this system writes them, as the finder's are. */
 export const STOP_KEY = FIND_KEY.startsWith('⌘') ? '⌘.' : 'Ctrl .'
 
-/** Goes to Pages with the keys in its search, as ⌘K does anywhere on the site. */
+/** Opens the finder over what is shown, as ⌘K does anywhere on the site. */
 export const openSearch = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: !/Mac|iP/.test(navigator.platform) }))
 
 /** The app's mark with the state's dot on its corner. */
@@ -1263,7 +1263,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
               openSearch()
             }}
           >
-            Search pages
+            {FIND_PAGE}
           </Row>
         )
       case 'show':

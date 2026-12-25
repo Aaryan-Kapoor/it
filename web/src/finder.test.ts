@@ -1,26 +1,41 @@
 // The finder (finder.tsx): the arrow keys choose one result after another, whatever a pointer at
 // rest over the list is over as the list scrolls under it, and a pointer that moves chooses what it
-// is over.
+// is over. It finds a page by what the search on Pages finds it by, and with no pages it answers no
+// search that nobody made.
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, test, vi } from 'vitest'
+import type { Findable } from './grid-data'
 
 vi.mock('./lib', async (original) => ({ ...(await original<typeof import('./lib')>()), navigate: () => {} }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
-const PAGES = Array.from({ length: 16 }, (_, i) => ({ id: `id-${i}`, slug: `page-${i}`, title: `Page ${i}`, agent: null, updatedAt: 1000 - i }))
+const PAGES = Array.from({ length: 16 }, (_, i) => ({
+  id: `id-${i}`,
+  slug: `page-${i}`,
+  title: `Page ${i}`,
+  app: null,
+  machine: null,
+  updatedAt: 1000 - i,
+  href: `/p/page-${i}`,
+}))
 let done = () => {}
 afterEach(() => done())
-
-test('the arrows move the choice one result at a time, though the list scrolls under a pointer at rest; a pointer that moves chooses', async () => {
+/** Opens the finder over these pages. */
+async function open(pages: Findable[]) {
   const { Finder } = await import('./finder')
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
-  await act(async () => root.render(createElement(Finder, { pages: PAGES, onClose: () => {} })))
+  await act(async () => root.render(createElement(Finder, { pages, onClose: () => {} })))
   done = () => {
     act(() => root.unmount())
     host.remove()
   }
+  return host
+}
+
+test('the arrows move the choice one result at a time, though the list scrolls under a pointer at rest; a pointer that moves chooses', async () => {
+  const host = await open(PAGES)
   const results = () => [...host.querySelectorAll<HTMLElement>('.finder-result')]
   const chosen = () => results().findIndex((r) => r.getAttribute('aria-selected') === 'true')
   const field = host.querySelector('.finder-input') as HTMLInputElement
@@ -54,4 +69,34 @@ test('the arrows move the choice one result at a time, though the list scrolls u
   // The pointer moved: it chooses what it is over
   await over(9, 200, 170)
   expect(chosen()).toBe(9)
+})
+
+test('a page is found by its name, its id, its agent app or its machine, as the search on Pages finds it', async () => {
+  const host = await open([
+    { ...PAGES[0]!, slug: 'lisbon', title: 'Three days away', app: 'Codex in T3 Code', machine: 'studio' },
+    { ...PAGES[1]!, slug: 'notes', title: 'Release notes', app: 'Claude Code', machine: 'laptop' },
+  ])
+  const field = host.querySelector('.finder-input') as HTMLInputElement
+  const hits = async (words: string) => {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, words)
+      field.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+    return [...host.querySelectorAll('.finder-result-title')].map((t) => t.textContent)
+  }
+  expect(await hits('release')).toEqual(['Release notes'])
+  expect(await hits('lisbon')).toEqual(['Three days away'])
+  expect(await hits('codex')).toEqual(['Three days away'])
+  expect(await hits('Laptop')).toEqual(['Release notes'])
+  expect(await hits('a chessboard')).toEqual([])
+  expect(host.querySelector('.finder-empty')!.textContent).toBe('No pages match “a chessboard”')
+  // The line under a result says the way its agent runs, as its card does
+  await hits('codex')
+  expect(host.querySelector('.finder-result-sub')!.textContent).toContain('Codex in T3 Code')
+})
+
+test('with no pages at all it says that there are none yet, and answers no search that nobody made', async () => {
+  const host = await open([])
+  expect(host.querySelector('.finder-empty')!.textContent).toBe('No pages yet')
+  expect(host.querySelector('[role="status"]')!.textContent).toBe('No pages yet')
 })
