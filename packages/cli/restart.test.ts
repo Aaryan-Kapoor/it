@@ -327,6 +327,29 @@ describe('a service that is the connector alone and finds another connector hold
     expect(stand.ran).toBe(1)
   })
 
+  test('sees within about a second that the other has gone while it has waited for less than two minutes, and after that looks seldom', async () => {
+    const connector = await held()
+    vi.useFakeTimers()
+    const soon = waiting(connector)
+    await vi.advanceTimersByTimeAsync(12_000)
+    expect(soon.state.over).toBeUndefined()
+    await gone()
+    await vi.advanceTimersByTimeAsync(1500)
+    expect(soon.state.over).toBe(true)
+    expect(process.exitCode).toBe(RESTART_CODE)
+    // One that has waited for ten minutes is between two looks for minutes, and sees it at its next
+    process.exitCode = undefined
+    await hold()
+    stand.refused = new Problem('A connector is already running for this folder.', 'already_running')
+    const late = waiting(connector)
+    await vi.advanceTimersByTimeAsync(10.5 * 60_000)
+    await gone()
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(late.state.over).toBeUndefined()
+    await vi.advanceTimersByTimeAsync(5 * 60_000)
+    expect(late.state.over).toBe(true)
+  })
+
   test('a note of where the other listens that names a process long gone does not end the wait while the other holds the lock', async () => {
     const connector = await held()
     writeFileSync(path.join(folder, 'connector.json'), JSON.stringify({ pid: dead() }))
