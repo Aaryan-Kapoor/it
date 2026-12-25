@@ -33,9 +33,10 @@ const ownAddress = (): string | null => (pairingAddress('') === null ? null : lo
 /**
  * The addresses another device can open It at. The address this browser itself reached the
  * site by comes first when another device could use it, since it is known to work; then the
- * ones the service gave, in its order.
+ * ones the service gave, in its order. A machine that joins asks It over plain http and refuses
+ * any other address (`it login`), so with `toJoin` those over https are left out.
  */
-export function useWhere(): Where {
+export function useWhere(toJoin = false): Where {
   const said = useQuery(api.network.get, {}) as { on: boolean; addresses: string[] } | undefined
   const [chosen, choose] = useState<string | null>(null)
   const here = ownAddress()
@@ -44,6 +45,7 @@ export function useWhere(): Where {
   const origins = new Map<string, string>()
   for (const address of [...(here ? [here] : []), ...(said?.addresses ?? [])]) {
     const origin = new URL(address).origin
+    if (toJoin && !origin.startsWith('http://')) continue
     if (!origins.has(origin)) origins.set(origin, address)
   }
   const all = [...origins.values()]
@@ -225,16 +227,24 @@ const WAYS: Way[] = ['off', 'on', 'tailscale']
 /**
  * What a person adding a phone over the network the machine is on is told: who else can open
  * the same pairing screen, that shared Wi-Fi often keeps devices from reaching each other, and
- * that the tailnet is the way for a phone.
+ * that the tailnet is the way for a phone, with what it takes where it cannot be chosen yet.
  */
-export const PHONE_ON_NETWORK =
-  'Anyone on this network can open It’s pairing screen, and on shared Wi-Fi, such as a venue’s, that is everyone there. Shared Wi-Fi also often keeps devices from reaching each other, and then the address does not open at all. For a phone, choose “My tailnet only”.'
+const phoneSaid = ({ internet, canTailnet }: { internet: boolean; canTailnet: boolean }): string =>
+  [
+    internet
+      ? 'Anyone who can reach the machine It runs on, over the internet too, can open It’s pairing screen.'
+      : 'Anyone on this network can open It’s pairing screen, and on shared Wi-Fi, such as a venue’s, that is everyone there.',
+    'Shared Wi-Fi also often keeps devices from reaching each other, and then the address does not open at all.',
+    canTailnet
+      ? 'For a phone, choose “My tailnet only”.'
+      : 'For a phone, set up Tailscale on the machine It runs on and on the phone. “My tailnet only” can then be chosen.',
+  ].join(' ')
 
 /** That, where It answers the network the machine is on or the internet, and nothing where it is kept to the machine or the tailnet. */
 export function PhoneNote({ className = 'modal-sub' }: { className?: string }) {
   const net = useNetwork()
   if (net.way !== 'on' && net.way !== 'internet') return null
-  return <p className={`${className} pair-phone`}>{PHONE_ON_NETWORK}</p>
+  return <p className={`${className} pair-phone`}>{phoneSaid(net)}</p>
 }
 
 /**

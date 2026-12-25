@@ -280,9 +280,14 @@ describe('the cards', () => {
             face: { slug: 'face', title: 'Face', version: 1 },
             doing: { text: 'Comparing', at: NOW - 1000 },
           }),
+          // As Stop in the workspace leaves it, which notes at once that it was stopped, before its machine has ended the run
+          ws('wasked', { facts: { ...working, stoppedAt: NOW, run: { since: NOW - 3 * MIN, stopping: true } } }),
+          ws('wstopped', { facts: { ...working, stoppedAt: NOW, run: null } }),
         ],
       ),
     )
+    expect(c['w:wasked']).toMatchObject({ state: 'rest', mark: 'Stopping' })
+    expect(c['w:wstopped']).toMatchObject({ state: 'rest', mark: 'Stopped' })
     expect(c['w:woff']).toMatchObject({ state: 'rest', mark: 'Waiting to start' })
     expect(c['w:wstopping']).toMatchObject({ state: 'rest', sentence: null, mark: 'Stopping' })
     expect(Object.values(c).filter((x) => inFilter(x, 'working'))).toEqual([])

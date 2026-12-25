@@ -24,6 +24,7 @@ import {
   useMediaChanges,
   useShooting,
 } from './media'
+import { withCode } from './update'
 
 const IconMic = () => (
   <svg
@@ -384,7 +385,7 @@ export function MediaGrants({ user }: { user: string }) {
         {cannot && (
           <li className="row">
             <span className="row-main">
-              <span className="row-sub">{cannot}</span>
+              <span className="row-sub">{withCode(cannot)}</span>
             </span>
           </li>
         )}

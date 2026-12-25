@@ -478,6 +478,9 @@ describe('what It’s bar shows of the microphone and the camera', () => {
     const title = host.querySelector('.rows .row-name')!.textContent
     expect(title).toBeTruthy()
     expect(button('Take back')!.getAttribute('aria-label')).toBe(`Take back the microphone from “${title}”`)
+    // And over plain http, the command that would open them is drawn as a command
+    expect([...host.querySelectorAll('.rows code')].map((c) => c.textContent)).toEqual(['it https on'])
+    expect(host.textContent).not.toContain('`')
   })
 })
 

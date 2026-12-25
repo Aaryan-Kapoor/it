@@ -44,9 +44,9 @@ import { fail } from './lib/errors'
 import { rateLimit, within } from './lib/limits'
 import { kind, log } from './lib/log'
 import { mint } from './lib/signing'
-import { keyOfPage, workspaceOf } from './lib/workspace'
+import { addMessage, keyOfPage, workspaceOf } from './lib/workspace'
 import { session } from './schema'
-import { addMessage, spokenFor } from './workspaces'
+import { spokenFor } from './workspaces'
 
 /** The letters a call's id is made of: 32 of them, so that each of its twenty is five random bits. */
 const ALPHABET = 'abcdefghijklmnopqrstuvwxyz234567'

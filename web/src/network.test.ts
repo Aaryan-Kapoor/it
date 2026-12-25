@@ -157,7 +157,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(document.querySelector('.pair-code')).toBeNull()
     expect(document.querySelector('.qr')).toBeNull()
     expect(document.querySelector('.pairing [role="status"]')!.textContent).toBe(
-      'Chrome on Android is paired as a screen. Give it a name of its own with Rename, under Displays.',
+      'Chrome on Android is paired as a screen. Give it a name of its own with Rename, under Displays. How long it stays lit is set on the device itself.',
     )
     expect(document.body.textContent).not.toContain('This code pairs one screen')
   })
@@ -193,7 +193,7 @@ describe('adding a display, in the browser on the machine It runs on', () => {
   })
 
   test('with the network on, the owner is given the machine’s address on the network to open on the other screen, a QR code of it, and the code in letters', async () => {
-    watched['network:get'] = { on: true, addresses: [LAN] }
+    watched['network:get'] = { on: true, addresses: [LAN], canTailnet: true }
     await displays()
     // Nothing is asked of the backend until the person asks for it
     expect(calls).toEqual([])
@@ -213,6 +213,27 @@ describe('adding a display, in the browser on the machine It runs on', () => {
     expect(text('.pair-phone')).toBe(
       'Anyone on this network can open It’s pairing screen, and on shared Wi-Fi, such as a venue’s, that is everyone there. Shared Wi-Fi also often keeps devices from reaching each other, and then the address does not open at all. For a phone, choose “My tailnet only”.',
     )
+  })
+
+  test('where the tailnet cannot be chosen, a person adding a phone is told what it takes, and where It answers the internet too, that others there can open the pairing screen', async () => {
+    watched['network:get'] = { on: true, addresses: [LAN], canTailnet: false }
+    await displays()
+    await press('Add a display')
+    expect(text('.pair-phone')).toMatch(/For a phone, set up Tailscale on the machine It runs on and on the phone\. “My tailnet only” can then be chosen\.$/)
+    await networkIs({ on: true, addresses: [LAN], internet: true, canTailnet: true } as never)
+    expect(text('.pair-phone')).toMatch(/^Anyone who can reach the machine It runs on, over the internet too, can open It’s pairing screen\./)
+    expect(text('.pair-phone')).not.toContain('on this network')
+  })
+
+  test('the Displays page counts the other addresses there are, one or several', async () => {
+    const line = () => [...document.querySelectorAll('.panel-said')].map((p) => p.textContent).find((t) => t?.startsWith('Another device opens It at'))
+    watched['network:get'] = { on: true, tailnet: false, canTailnet: false, addresses: [LAN] }
+    await displays()
+    expect(line()).toBe(`Another device opens It at ${LAN}.`)
+    await networkIs({ on: true, tailnet: false, canTailnet: false, addresses: [LAN, WIRE] } as never)
+    expect(line()).toBe(`Another device opens It at ${LAN}, or at one more that “Add a display” lists.`)
+    await networkIs({ on: true, tailnet: false, canTailnet: false, addresses: [LAN, WIRE, SIX] } as never)
+    expect(line()).toBe(`Another device opens It at ${LAN}, or at one of 2 more that “Add a display” lists.`)
   })
 
   test('kept to the tailnet, the pairing screen says nothing of who else is on the network, since nobody else can open it', async () => {
@@ -493,6 +514,7 @@ describe('what is said of an agent app on a machine', () => {
     expect(said()).toEqual([
       'It 0.1.1 is in place, and has not been heard from since it was started. Run it service logs on that machine to read why. Try again',
     ])
+    expect([...host.querySelectorAll('.newer code')].map((c) => c.textContent)).toEqual(['it service logs'])
     await showing([{ ...desk, latest: '0.1.1', upgrade: { at: 1, state: 'failed', why: 'The newest release of It could not be fetched (it-linux-x64).' } }])
     expect(said()).toEqual(['The update to It 0.1.1 did not finish: The newest release of It could not be fetched (it-linux-x64). Try again'])
     await showing([
@@ -671,6 +693,8 @@ describe('revoking a machine', () => {
     expect(question()).toBe(
       'Revoke “the desk”? Its agents can ask nothing more of It from this moment, though an upload already begun may still finish. To use it again, run it logout on it and add it again with “Add a machine”.',
     )
+    // A command is drawn as one, since "run it" reads as words
+    expect([...document.querySelectorAll('.modal-panel.asking code')].map((c) => c.textContent)).toEqual(['it logout'])
     // Not confirmed, nothing is asked of the backend
     await answer(false)
     expect(calls).toEqual([])
@@ -759,6 +783,20 @@ describe('adding a machine', () => {
     })
     expect(tab('Has It').getAttribute('aria-selected')).toBe('true')
     expect(document.activeElement).toBe(tab('Has It'))
+  })
+
+  test('It’s address over https, which `it login` refuses, is in no command: another is given, and with none the network is offered as with no address at all', async () => {
+    const SECURE = 'https://studio.tail1234.ts.net:4702'
+    watched['network:get'] = { on: true, addresses: [SECURE, LAN] }
+    await machines()
+    await press('Add a machine')
+    await press('Has It')
+    expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
+    expect(document.querySelector('.pairing')!.textContent).not.toContain('https://studio')
+    // With the network off it is the one address there is, and no machine can join at it
+    await networkIs({ on: false, addresses: [SECURE] })
+    expect(document.querySelector('.pair-command')).toBeNull()
+    expect(document.querySelector('.pairing')!.textContent).toContain('Only the machine It runs on can reach It.')
   })
 
   test('with the network off, it says to run `it network on` first, since another computer cannot reach It, and the command appears once it is on', async () => {
