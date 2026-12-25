@@ -767,24 +767,21 @@
   gap: 1px;
   font-variant-numeric: tabular-nums;
 }
-/* An answer that waits for It to be reached, said for as long as it waits, cut where the head is narrow */
+/* What waits for It to be reached, whose end says to keep the tab open, and why a call could not be put away: whole on up to two lines, before which the name gives way */
 .cw-wait {
-  flex: 0 1 auto;
+  flex: 0 0 auto;
   min-width: 0;
   overflow: hidden;
-  color: var(--fg-muted);
-  text-overflow: ellipsis;
-}
-/* Why a call could not be put away, whole on up to two lines: the name gives way before it */
-.cw-wait[data-tone="bad"] {
-  flex-shrink: 0;
   display: -webkit-box;
   max-width: min(370px, 48%);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-  color: var(--danger);
+  color: var(--fg-muted);
   line-height: 16px;
   white-space: normal;
+}
+.cw-wait[data-tone="bad"] {
+  color: var(--danger);
 }
 .cw-gap {
   flex: 1;
@@ -1440,13 +1437,17 @@
     gap: 4px;
     padding: 0 4px 0 12px;
   }
-  /* Why a call could not be put away has the room of the name and of the place in the queue for as long as it is said */
-  .cw-head:has(> .cw-wait[data-tone="bad"]) > :is(.cw-name, .cw-pager, .cw-gap) {
+  /* Each has the room of the name for as long as it is said, and of the place in the queue where Later is there as well, which leads on to the next as the arrows do */
+  .cw-head:has(> .cw-wait) > :is(.cw-name, .cw-gap),
+  .cw-head:has(> .cw-wait):has(> .cw-later) > .cw-pager {
     display: none;
   }
-  .cw-wait[data-tone="bad"] {
+  .cw-wait {
     flex: 1 1 0;
     max-width: none;
+    -webkit-line-clamp: 3;
+    font-size: var(--t-xs);
+    line-height: 14px;
   }
   .cw-place {
     padding: 0;
@@ -1779,7 +1780,7 @@
   .cw-head > .cw-wait[data-tone="bad"] {
     flex-basis: calc(100% - 132px);
   }
-  .cw-head:has(> .cw-close):has(> .cw-wait[data-tone="bad"]) > .cw-name {
+  .cw-head:has(> .cw-close):has(> .cw-wait) > .cw-name {
     display: block;
   }
 }
