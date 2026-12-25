@@ -3,7 +3,7 @@
 // not. So the program is bundled here with such a folder written into it, a file is put there in
 // the place `ws` looks for one, and every file the program goes to load as native code is noted.
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -63,6 +63,7 @@ test('the program loads no native code from the folder it was built in', () => {
 })
 
 test('a setting of `ws` that is there already is left as it is, and with the lookup turned back on the file is found', () => {
-  // On Windows Node writes the path in its long form, which begins with `\\?\`
-  expect(loadedBy({ WS_NO_BUFFER_UTIL: '' })).toEqual([path.toNamespacedPath(planted)])
+  // Node loads a file by its real path, which on a Mac is not the one the system gives for its
+  // temporary folder, and on Windows by the long form of it, which begins with `\\?\`
+  expect(loadedBy({ WS_NO_BUFFER_UTIL: '' })).toEqual([path.toNamespacedPath(realpathSync(planted))])
 })
