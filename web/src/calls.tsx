@@ -215,7 +215,7 @@ export function CallWindow({
   // answered it: the next takes its place, at the same height, or the window closes
   useEffect(() => {
     if (sent || inQueue) return
-    const next = nextUp(queue, later)
+    const next = last.current && nextUp(queue, later, last.current)
     if (next) setAt(next.id)
     else close()
   }, [sent, inQueue, queue, later, close])
@@ -224,7 +224,7 @@ export function CallWindow({
   useEffect(() => {
     if (!sent) return
     const then = setTimeout(() => {
-      const next = nextUp(now.current.queue, now.current.later, sent.id)
+      const next = nextUp(now.current.queue, now.current.later, sent)
       setSent(null)
       setSentAway(false)
       if (next) setAt(next.id)
@@ -243,7 +243,7 @@ export function CallWindow({
   const putOffNow = () => {
     if (!inQueue || sent) return
     used('call_later')
-    const next = nextUp(queue, putOff(later, at, queue))
+    const next = nextUp(queue, later, inQueue)
     onLater(at)
     if (next) setAt(next.id)
     else close()
