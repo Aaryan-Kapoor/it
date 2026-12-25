@@ -2,11 +2,11 @@
 // time `it setup` runs: the port everything is counted from, and the secrets the service works
 // with. Whoever can read the file can do anything to It's data, so it is this person's alone.
 import { createHash, createHmac, randomBytes } from 'node:crypto'
-import { accessSync, constants, existsSync, linkSync, mkdirSync, rmSync } from 'node:fs'
+import { accessSync, constants, existsSync, linkSync, mkdirSync } from 'node:fs'
 import path from 'node:path'
 import { PORTS, STORAGE, sizeSaid, storageBytes } from '@it/protocol'
 import { runSync } from '../child'
-import { asPort, home, inHome, Problem, portAsked, readJson, settingsFile, writeFlushed, writePrivate as writeWhole } from '../lib'
+import { asPort, dropName, home, inHome, Problem, portAsked, readJson, settingsFile, writeFlushed, writePrivate as writeWhole } from '../lib'
 
 // How a record is written lives with everything else that writes into It's folder, and is
 // given on from here under the names the service knows it by
@@ -215,7 +215,7 @@ export function makeOnce(whole: string, file: string): boolean {
       'The folder has to be on a disk of this computer’s own, and not on a memory stick or a network share. IT_HOME names another folder for It.',
     )
   } finally {
-    rmSync(whole, { force: true })
+    dropName(whole)
   }
 }
 

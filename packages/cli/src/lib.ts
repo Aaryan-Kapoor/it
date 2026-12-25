@@ -17,6 +17,7 @@ import {
   renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeSync,
 } from 'node:fs'
 import { mkdir, open, rm } from 'node:fs/promises'
@@ -208,6 +209,22 @@ export function rename(from: string, to: string): void {
       if (process.platform !== 'win32' || tries >= 30 || !['EPERM', 'EACCES', 'EBUSY'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
     }
+  }
+}
+
+/**
+ * Takes away one of the two names of a file that was just given its second by `linkSync`. Where
+ * there is no such name nothing is done.
+ *
+ * It is done by `unlinkSync`, and with nothing asked about the file first. Windows can come to
+ * refuse for good that a file be replaced which was looked up (`stat`) while it had two names,
+ * and `rmSync` looks a file up before it removes it, in Node and in Bun from 1.4 on.
+ */
+export function dropName(file: string): void {
+  try {
+    unlinkSync(file)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
   }
 }
 
