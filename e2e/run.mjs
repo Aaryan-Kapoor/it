@@ -120,7 +120,8 @@ const results = []
 // so anything in it that is, or is shaped like, a credential is taken out first
 function check(name, ok, detail = '') {
   results.push({ name: redact(name), ok: Boolean(ok) })
-  console.log(verdict(name, ok, detail))
+  // Whole, as far as any check here finds: a fault that comes once in a while has to be readable from the one run it came in
+  console.log(verdict(name, ok, detail, 20_000))
 }
 const section = (title) => console.log(`\n${title}`)
 /**
