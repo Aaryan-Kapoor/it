@@ -15,7 +15,7 @@ import { leaveFullscreen } from './fullscreen'
 import { Go } from './go'
 import { noteOpen, PagesGrid } from './grid'
 import { findable, noteSeen, type PageCardRow, pageCard, screenPages, type WorkspaceCardRow, workspaceCard } from './grid-data'
-import { composing, openInSight } from './keys'
+import { composing, guardTyping, openInSight, stillTyping } from './keys'
 import {
   api,
   backendTakes,
@@ -558,6 +558,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // The site's own controls say they were used under what this display was told of the counts (used.ts)
   useUsedSender(convex, display?.counting)
   useEffect(keepKeyboardEdge, [])
+  useEffect(guardTyping, [])
   const pages = useQuery(api.artifacts.list, {})
   useEffect(() => {
     if (pages) dropGoneDrafts(user, pages)
@@ -930,6 +931,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     // The page asked for is already in front at its own address: nothing moves, and the version
     // that comes is taken where it stands, with what the person has typed in it
     if (location.pathname === `/p/${encodeURIComponent(showing.slug)}`) return
+    // What the person is typing now was not meant for what comes up
+    stillTyping()
     // The page a workspace shows is shown as that workspace, with its agent's seat, and the workspace
     // already open stays as it is. Another of the workspace's pages is shown as itself
     const asked = pages?.find((p) => p.slug === showing.slug) as { workspace?: string | null; face?: boolean } | undefined

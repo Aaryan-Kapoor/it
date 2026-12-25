@@ -44,6 +44,7 @@ import {
   NOT_FULLSCREEN,
   onFullscreenChange,
 } from './fullscreen'
+import { stillTyping } from './keys'
 import { api, backendTakes, displayKey, type Id, note, refusal, whenLetGo } from './lib'
 import { useLiveState } from './live'
 import {
@@ -1013,7 +1014,9 @@ export function Mount({
           kept.delete(k)
           if (carry !== null) kept.set(k, carry)
           for (const old of kept.keys()) if (kept.size > KEPT_MOST) kept.delete(old)
-          if (!('still' in message) && !isBehind.current) typedHere.current?.()
+          if ('still' in message || isBehind.current) return
+          if (document.activeElement === frame.current) stillTyping()
+          typedHere.current?.()
         }
         return
       }

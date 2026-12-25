@@ -2015,6 +2015,48 @@ describe('the owner, where It has workspaces', () => {
     await start('/')
   })
 
+  /** Has an agent bring a page up on this display, as It tells the site of it. */
+  const bringUp = async (slug: string, at: number) => {
+    watched['displays:mine'] = { ...DISPLAY, showing: { slug, at } }
+    const react = await import('react')
+    const { App } = await import('./app')
+    await act(async () => {
+      root.render(react.createElement(App))
+      await tick()
+    })
+  }
+
+  test('what is typed on as an agent brings a page up opens no box to that page’s agent, and the slash does once the keyboard has rested', async () => {
+    cookie = CODES.ownercode00000000001!
+    localStorage.setItem('it.shownAt.user-1', '5')
+    watched['artifacts:list'] = [{ ...PAGES[1]!, slug: 'notes', title: 'Release notes' }]
+    watched['artifacts:get'] = {
+      id: 'page-2',
+      slug: 'notes',
+      title: 'Release notes',
+      version: 1,
+      agent: 'codex',
+      machine: 'here',
+      machineSeenAt: Date.now(),
+      said: null,
+    }
+    const key = (key: string) =>
+      act(async () => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+        await tick()
+      })
+    await start('/')
+    host.querySelector<HTMLInputElement>('input')!.focus()
+    await key('d')
+    await bringUp('notes', 8)
+    expect(location.pathname).toBe('/p/notes')
+    for (const letter of ['/', 'o', 'r', '/']) await key(letter)
+    expect(host.querySelector('.page-talk-box')).toBeNull()
+    await act(() => tick(1050))
+    await key('/')
+    expect(host.querySelector('.page-talk-box')).not.toBeNull()
+  })
+
   test('a screen sent to Machines is told where Machines is shown, with the command as a command', async () => {
     cookie = CODES.screencode0000000002!
     await start('/machines')
