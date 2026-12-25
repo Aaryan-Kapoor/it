@@ -291,7 +291,8 @@ export function FolderMenu({ c, anchor, below, onClose }: MenuProps) {
   const want = typed.replace(/([^\\/:])[\\/]+$/, '$1')
   const whole = looksLikePath(typed, system)
   const own = whole && (want.length > 1 || want === '~') && !all.includes(want) ? want : null
-  // Where no folder is chosen yet, it says what one is for; where what is typed is no whole path and matches none, how to write one
+  // Where no folder is chosen, which is where the machine has none to choose from yet, it says what one is for and
+  // how one is written, in one that can be typed as it stands; where what is typed is no whole path and matches none, how to write that
   const app = c.app ? appName(c.app.harness) : 'the agent'
   const said =
     typed && !whole && !shown.length ? (
@@ -299,7 +300,10 @@ export function FolderMenu({ c, anchor, below, onClose }: MenuProps) {
         Type the whole path, such as <bdi className="pop-mono">{wholePathLike(typed, system)}</bdi>
       </>
     ) : !c.folder ? (
-      `Choose the folder ${app} works in, or type its whole path. It makes the folder if it is not there yet.`
+      <>
+        Type the whole path of the folder {app} is to work in, such as <bdi className="pop-mono">{system === 'win32' ? '~\\projects' : '~/projects'}</bdi>. It
+        makes the folder if it is not there yet.
+      </>
     ) : null
   const choose = (path: string) => {
     c.chooseFolder(path)

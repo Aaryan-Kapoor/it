@@ -1118,7 +1118,10 @@ describe('the folder', () => {
     const f = pop()!.querySelector('input')!
     expect(f.getAttribute('aria-label')).toBe('Path')
     expect(document.activeElement).toBe(f)
-    expect(hint().textContent).toBe('Choose the folder Claude Code works in, or type its whole path. It makes the folder if it is not there yet.')
+    // There is none to choose here, so it gives one to follow, which can be typed as it stands
+    expect(hint().textContent).toBe(
+      'Type the whole path of the folder Claude Code is to work in, such as ~/projects. It makes the folder if it is not there yet.',
+    )
     expect(hint().getAttribute('role')).toBe('status')
     expect(f.getAttribute('aria-describedby')).toBe(hint().id)
     expect(pop()!.getAttribute('aria-describedby')).toBe(hint().id)
@@ -1138,7 +1141,9 @@ describe('the folder', () => {
     expect(rows()).toHaveLength(0)
     f = await field('C:\\')
     expect(rows().map((r) => r.textContent)).toEqual(['C:\\'])
-    expect(hint().textContent).toBe('Choose the folder Claude Code works in, or type its whole path. It makes the folder if it is not there yet.')
+    expect(hint().textContent).toBe(
+      'Type the whole path of the folder Claude Code is to work in, such as ~\\projects. It makes the folder if it is not there yet.',
+    )
     await key(f, 'Enter')
     expect(control('folder')!.textContent).toBe('C:\\')
     // Chosen, the menu has nothing to say until what is typed is in the way
