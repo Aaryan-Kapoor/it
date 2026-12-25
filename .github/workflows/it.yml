@@ -264,6 +264,25 @@ jobs:
           said=$(cd "$project" && "$program" --version)
           echo "$said"
           ! grep -q 'loaded from the project' <<< "$said"
+      # `ws` looks for optional native code in the folder the program was built in and in the one
+      # it is run from, unless it is told not to, and what it finds is run (no-native.ts). With
+      # the lookup turned back on the program loads the library put beside it here, which shows
+      # that the library is where it would be found, and as it is it does not.
+      - name: The Linux program loads no native code from the folder it is in
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          beside="$RUNNER_TEMP/beside"
+          mkdir -p "$beside/prebuilds/linux-x64"
+          cp packages/cli/dist/bin/it-linux-x64 "$beside/it"
+          echo '#include <stdio.h>
+          __attribute__((constructor)) static void loaded(void) { fputs("loaded from beside it\n", stderr); }' |
+            cc -shared -fPIC -x c - -o "$beside/prebuilds/linux-x64/node.napi.node"
+          said=$(WS_NO_BUFFER_UTIL= "$beside/it" --version 2>&1)
+          grep -q 'loaded from beside it' <<< "$said"
+          said=$("$beside/it" --version 2>&1)
+          echo "$said"
+          ! grep -q 'loaded from beside it' <<< "$said"
       - name: The install script installs it, from a stand-in for the releases on this machine
         if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: node e2e/install.mjs

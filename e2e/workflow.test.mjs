@@ -329,6 +329,7 @@ describe('what the jobs are held to running', () => {
     for (const text of [
       'node packages/cli/release.mjs',
       'sha256sum -c SHA256SUMS',
+      '$beside/prebuilds/linux-x64',
       'node e2e/install.mjs',
       'node scripts/notices.mjs --check --bun',
       'actions/upload-artifact@',
@@ -367,10 +368,10 @@ describe('what the jobs are held to running', () => {
     const build = steps('programs')[stepWith('programs', 'node packages/cli/release.mjs')]
     expect(build).toMatch(/id: build/)
     expect(build).not.toMatch(/^ {6}(?:- | {2})if:/m)
-    // The first of them follows the build, and so is run when the build passed. The two after it say so themselves.
+    // The first of them follows the build, and so is run when the build passed. The ones after it say so themselves.
     expect(stepWith('programs', 'sha256sum -c SHA256SUMS')).toBe(stepWith('programs', 'node packages/cli/release.mjs') + 1)
     expect(steps('programs')[stepWith('programs', 'sha256sum -c SHA256SUMS')]).not.toMatch(/^ {6}(?:- | {2})if:/m)
-    for (const text of ['node e2e/install.mjs', 'node scripts/notices.mjs --check --bun'])
+    for (const text of ['$beside/prebuilds/linux-x64', 'node e2e/install.mjs', 'node scripts/notices.mjs --check --bun'])
       expect(steps('programs')[stepWith('programs', text)], text).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && steps\.build\.outcome == 'success' \}\}$/m)
     const kept = steps('programs')[stepWith('programs', 'actions/upload-artifact@')]
     expect(kept).not.toMatch(/^ {6}(?:- | {2})if:/m)
