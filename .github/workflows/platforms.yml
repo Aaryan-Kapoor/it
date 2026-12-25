@@ -1,10 +1,11 @@
 name: It on macOS and Windows
 
 # The whole product in a browser on the systems where the main workflow only starts the
-# program and runs its install script: a Mac of each kind, and Windows. It is the same suite
-# the main workflow runs on Linux against the standalone program, in its quick form, and then
-# the check over https that it runs after it. Beside that, on those three and on Linux, setup
-# registers It with the system's own service manager and the system keeps it running.
+# program, runs its install script and has the system keep it running: a Mac of each kind, and
+# Windows. It is the same suite the main workflow runs on Linux against the standalone program,
+# in its quick form, and then the check over https that it runs after it. Beside that, on those
+# three and on Linux, setup registers It with the system's own service manager and the system
+# keeps it running, and draws the pictures of its pages.
 #
 # Run on every push to master, every night, and by hand, and never by a pull request: a fault
 # that only a Mac or Windows shows is found within a commit of master, and one that comes from
@@ -145,6 +146,8 @@ jobs:
         if: always() && steps.stack.outcome != 'skipped'
         working-directory: ${{ runner.temp }}
         run: |
+          # A job that is cancelled on Windows takes the stack with it, which then never says how it ended
+          [ -s it-stack.ended ] || kill -0 "$(cat it-stack.pid)" 2>/dev/null || echo "the step that was cancelled" > it-stack.ended
           # Asked as each system can be asked: by a signal, and on Windows, where a signal ends a
           # program at once, by the file the stack looks for
           if [ "$RUNNER_OS" = Windows ]; then : > "$IT_STACK_LOGS/stop"; else [ -f it-stack.pid ] && kill "$(cat it-stack.pid)" 2>/dev/null || true; fi
@@ -237,9 +240,10 @@ jobs:
           chmod +x "$RUNNER_TEMP/it-programs/$PROGRAM"
           IT_BIN="$RUNNER_TEMP/it-programs/$PROGRAM" node e2e/service.mjs
 
-      # The unit tests run on one kind of Mac. What WebKit lets a page do is its version's, so it is tried on both
+      # What WebKit lets a page do is its version's, so it is tried on each kind of Mac. The unit
+      # tests of the main workflow try it on macos-latest
       - name: Try every way out of a Mac's own WebKit
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.os != 'macos-latest'
         run: |
           npm run -s generate
           npx vitest run packages/cli/offline.test.ts -t "own WebKit"
