@@ -2697,7 +2697,8 @@ describe('a network change taken by the running service', () => {
   const TAILNET_ONLY = "{tailscale0:[{address:'100.64.0.1',family:'IPv4',internal:false}]}"
   async function changing(answer: (read: number, network: boolean) => unknown, initialTailnet = true, interfaces = TAILNET_ONLY, initialNetwork = true) {
     const m = machine(true, true)
-    const held = await holdBase(58_000, 10)
+    // Below the ports a system hands to outgoing connections, which would take some of them, and in no other file's
+    const held = await holdBase(22_500, 20)
     const settings = () => JSON.parse(readFileSync(path.join(m.it, 'service.json'), 'utf8')) as { network: boolean }
     writeFileSync(
       path.join(m.it, 'service.json'),
