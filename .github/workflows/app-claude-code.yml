@@ -129,7 +129,8 @@ jobs:
           echo "IT_BIN=$RUNNER_TEMP\it-windows-x64.exe" >> "$GITHUB_ENV"
       - name: Install the browser that presses the page's button
         # Fetching a browser fails on a runner now and then, before anything of It has run: it is tried three times
-        run: for n in 1 2 3; do npx playwright install --with-deps chromium && exit 0; sleep 20; done; exit 1
+        # The browser without a window, which is all this run starts and which a runner has everything for
+        run: for n in 1 2 3; do npx playwright install chromium --only-shell && exit 0; sleep 20; done; exit 1
       # As a person installs it, from the official package, into a folder of the job's own
       - name: Install Claude Code from its official package
         env:

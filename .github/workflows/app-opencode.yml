@@ -126,7 +126,8 @@ jobs:
           echo "IT_BIN=$RUNNER_TEMP\it-windows-x64.exe" >> "$GITHUB_ENV"
       - name: Install the browser
         # Fetching a browser fails on a runner now and then, before anything of It has run: it is tried three times
-        run: for n in 1 2 3; do npx playwright install --with-deps chromium && exit 0; sleep 20; done; exit 1
+        # The browser without a window, which is all this run starts and which a runner has everything for
+        run: for n in 1 2 3; do npx playwright install chromium --only-shell && exit 0; sleep 20; done; exit 1
       # OpenCode is installed from npm into the run's own folder, beside a home folder, XDG
       # folders and an It that are the run's own, and all of it is removed at the end
       - name: OpenCode loads It's add-on, and a click comes back as a turn
