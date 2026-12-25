@@ -919,10 +919,8 @@ async function showing(it: Service, request: Request, asked: Asked, bare: Bare, 
  * that it could not say is written down: It refuses nothing it cannot tell is too much.
  *
  * An answer that cannot be right says nothing either: a block size that is no positive number,
- * free blocks that are no number, or free space that comes to none. Bun before the fix for
- * oven-sh/bun#31133 reads the answer on an Intel Mac in another layout than macOS writes it,
- * with a block size of 0, so that every disk there would be taken for a full one and every
- * write refused.
+ * free blocks that are no number, or free space that comes to none. A Bun before 1.4.0 read
+ * the answer so on an Intel Mac, with a block size of 0, and every write would have been refused.
  */
 async function room(it: Service, bytes: number): Promise<boolean> {
   if (bytes <= 0) return true

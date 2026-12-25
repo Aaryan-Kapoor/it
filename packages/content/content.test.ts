@@ -3246,12 +3246,12 @@ describe('large files', () => {
     }
   })
 
-  test('a disk whose answer cannot be right, as Bun’s on an Intel Mac is (oven-sh/bun#31133), is taken to have room, and that it could not say is written down', async () => {
+  test('a disk whose answer cannot be right, as Bun’s on an Intel Mac was before 1.4.0 (oven-sh/bun#31133), is taken to have room, and that it could not say is written down', async () => {
     const real = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).statfs
     // It leaves more of the disk free than any disk has: whatever free space an answer came to, the write would be refused for it
     const own = make({ keepFree: Number.MAX_SAFE_INTEGER })
     const files = [entry('index.html', 'x')]
-    // What Bun 1.3.11 gives on an Intel Mac, with 111 GB free: macOS's own fields, each a place
+    // What Bun 1.3.11 gave on an Intel Mac, with 111 GB free: macOS's own fields, each a place
     // further on, and a block size of 0. Then a block size and free blocks that are no number.
     const answers = [
       { type: 0, bsize: 0, blocks: 4096, bfree: 1048576, bavail: 85112822, files: 27933598, ffree: 27933598 },

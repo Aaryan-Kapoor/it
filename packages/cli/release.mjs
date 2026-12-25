@@ -82,21 +82,14 @@ mkdirSync(out, { recursive: true })
 const sums = []
 for (const target of TARGETS) {
   const name = `it-${target}${target.startsWith('windows') ? '.exe' : ''}`
-  // The programs for Linux and Windows on Intel and AMD processors carry Bun's baseline runtime,
-  // which needs SSE4.2 and POPCNT, where its other runtime needs AVX2. The backend program needs
-  // no more than the baseline: it uses AVX2 and anything newer only where the processor says it
-  // has them. Bun builds one runtime for an Intel Mac, which needs AVX2, and gives it out under
-  // both names, so that program is built from it by the name that says so. docs/install.md has
-  // these minimums, and the install scripts check them. The variant is named outright, since
-  // without one Bun takes the one it was itself built as, and two builders could differ.
-  const compileTarget = `bun-${target}${target === 'darwin-x64' ? '-modern' : target.endsWith('-x64') ? '-baseline' : ''}`
+  // On Intel and AMD processors Bun has one runtime for each system, which needs SSE4.2 and
+  // POPCNT, and the backend program needs no more: both use AVX2 and anything newer only where
+  // the processor says it has them. docs/install.md has these minimums, and the install scripts
+  // check them.
   // A program Bun builds reads a `.env` file from the folder it is started in, unless it is told
   // not to. It takes its settings from its own environment and nowhere else, so a project's
-  // `.env` is not to steer it. And in a folder this account may not list, the program Bun 1.3
-  // builds starts with no environment at all: no IT_HOME, no HOME, no CODEX_THREAD_ID. Started
-  // in It's own folder by an account kept out of it, it then looked for It in the wrong place
-  // and said to run `it setup`. A `bunfig.toml` there is not read either: the program would
-  // run any script that file names to be loaded first, from whatever folder `it` is run in.
+  // `.env` is not to steer it. A `bunfig.toml` there is not read either: the program would run
+  // any script that file names to be loaded first, from whatever folder `it` is run in.
   //
   // The program carries a map from its own code back to the source it was built from, so that
   // an error names the file of the source and the line it was thrown at: that is what the log
@@ -114,7 +107,7 @@ for (const target of TARGETS) {
       '--no-compile-autoload-bunfig',
       '--minify',
       '--sourcemap=linked',
-      `--target=${compileTarget}`,
+      `--target=bun-${target}`,
       '--outfile',
       path.join(out, name),
     ],
