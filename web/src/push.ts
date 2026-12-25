@@ -3,7 +3,7 @@
 // device instead of the page.
 import type { ConvexReactClient } from 'convex/react'
 import { askTwice } from './backend'
-import { api, displayKey, keptFor, note, refusal, whenLetGo } from './lib'
+import { api, displayKey, keptFor, note, refusal, userAgent, whenLetGo } from './lib'
 
 export type PushSupport = 'ready' | 'granted' | 'denied' | 'needs-install' | 'unsupported'
 
@@ -23,7 +23,7 @@ export const NOT_SECURE =
 export function pushSupport(): PushSupport {
   // Nothing is offered where it cannot work, and adding the site to a Home Screen would not make it work
   if (notSecure()) return 'unsupported'
-  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
+  const ios = /iPhone|iPad|iPod/.test(userAgent())
   const standalone =
     (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches) || (navigator as { standalone?: boolean }).standalone === true
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return ios && !standalone ? 'needs-install' : 'unsupported'

@@ -6,7 +6,7 @@ import { getFunctionName } from 'convex/server'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { forgetAll, keepFor, letGoElsewhere } from './lib'
 import { outboxBelongsTo, stillPairedFor, thisPairing } from './outbox'
-import { dropPushHere, forgetPushHere, mendPush, turnOffPush, turnOnPush } from './push'
+import { dropPushHere, forgetPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
 
 /** A promise the test settles when it chooses, standing in for a browser that answers late. */
 const late = <T>() => {
@@ -704,5 +704,33 @@ describe('putting back a subscription the browser has lost, where the backend st
     expect(stored).toBe(false)
     expect(s.subscribed()).toBe(false)
     expect(committed).toEqual(['push:unsubscribe', 'push:subscribe', 'push:unsubscribe'])
+  })
+})
+
+describe('what this browser can be sent', () => {
+  const MAC = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.5 Safari/605.1.15'
+  /** A browser by what it says of itself, and whether it stands on the Home Screen. Safari has no service worker there before it does. */
+  const is = (userAgent: string, touches: number, standalone = false) => {
+    Object.defineProperty(navigator, 'userAgent', { configurable: true, value: userAgent })
+    Object.defineProperty(navigator, 'maxTouchPoints', { configurable: true, value: touches })
+    vi.stubGlobal('matchMedia', () => ({ matches: standalone }))
+    return pushSupport()
+  }
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    for (const said of ['userAgent', 'maxTouchPoints']) Reflect.deleteProperty(navigator, said)
+  })
+
+  test('an iPad, whose Safari calls itself a Mac, is told by its touch to add It to the Home Screen first, as an iPhone is, and a Mac is not', async () => {
+    expect(is(MAC.replace('Macintosh; Intel Mac OS X 10_15_7', 'iPhone; CPU iPhone OS 18_5 like Mac OS X'), 5)).toBe('needs-install')
+    expect(is(MAC, 5)).toBe('needs-install')
+    expect(is(MAC, 5, true)).toBe('unsupported')
+    expect(is(MAC, 0)).toBe('unsupported')
+    // And it goes by the name of what it is among the displays
+    const { userAgent } = await import('./lib')
+    is(MAC, 5)
+    expect(userAgent()).toContain('(iPad;')
+    is(MAC, 0)
+    expect(userAgent()).toBe(MAC)
   })
 })

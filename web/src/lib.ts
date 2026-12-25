@@ -658,6 +658,17 @@ export function useOpener<T extends HTMLElement>(open: boolean) {
 /** For the field a name is changed in, as its `ref`: it opens with the name chosen, so that what is typed takes its place. */
 export const opensChosen = (field: HTMLInputElement | null): void => field?.select()
 
+/**
+ * What this browser says it is. An iPad's Safari calls itself a Mac, so that sites give it the pages
+ * they have for a desk, and no Mac has a screen that is touched: one with touch points is an iPad,
+ * and is taken for one, for what has to be done there before It can notify it and for what its
+ * display goes by.
+ */
+export const userAgent = (): string => {
+  const said = navigator.userAgent
+  return said.includes('Macintosh') && navigator.maxTouchPoints > 1 ? said.replace('Macintosh', 'iPad') : said
+}
+
 /** The name of a page's agent app, as everything else on the site names it (appmark.tsx), or nothing where the page has none. */
 export const agentName = (a: string | null) => (a ? appName(a) : null)
 /**

@@ -49,6 +49,7 @@ import {
   useBackendTakes,
   useOpener,
   usePath,
+  userAgent,
   useTitle,
   wasErasedHere,
   watchErased,
@@ -404,7 +405,7 @@ function Paired() {
     if (isLeaving() || !session) return
     void tries
     // Its answer names what the backend takes, which is known then before anything kept here is sent
-    const register = () => convex.mutation(api.displays.register, { key: displayKey(), userAgent: navigator.userAgent }).then((r) => learnTakes(r.takes))
+    const register = () => convex.mutation(api.displays.register, { key: displayKey(), userAgent: userAgent() }).then((r) => learnTakes(r.takes))
     ;(async () => {
       try {
         await register()
@@ -864,7 +865,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
             // Tried until it works: registering can be refused for a while (too many at once,
             // or no room yet), and a display left unregistered can show nothing
             const again = (tries: number) =>
-              void convex.mutation(api.displays.register, { key, userAgent: navigator.userAgent }).catch((err) => {
+              void convex.mutation(api.displays.register, { key, userAgent: userAgent() }).catch((err) => {
                 // A key that is refused for good is not asked with again: it was forgotten, or is another browser's
                 if (refusal(err).forgotten || refusal(err).code === 'not_found' || !shellHere.current) return
                 setTimeout(() => again(tries + 1), Math.min(5000 * 2 ** tries, 300_000))

@@ -64,7 +64,11 @@ describe('the frame of the tour’s first page', () => {
     const at = async (version: number, over: Record<string, unknown> = {}) => {
       const page = await opened({}, (w) => {
         withIdeas(w)
-        Object.assign(w.It, { version, store: { get: () => undefined, set: async (k: string, v: any) => void kept.set(k, JSON.parse(JSON.stringify(v))) }, ...over })
+        Object.assign(w.It, {
+          version,
+          store: { get: () => undefined, set: async (k: string, v: any) => void kept.set(k, JSON.parse(JSON.stringify(v))) },
+          ...over,
+        })
       })
       const arrives = () => {
         if (page.w.It.store) page.w.It.store.get = (k: string) => kept.get(k)
