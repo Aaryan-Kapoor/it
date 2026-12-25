@@ -2012,6 +2012,10 @@ a.card-title {
   align-items: center;
   text-decoration: none;
 }
+/* The pin and the dot before a name keep their size where it is cut short */
+a.card-title > :not([dir]) {
+  flex: none;
+}
 a.card-title > [dir] {
   min-width: 0;
   overflow: hidden;
