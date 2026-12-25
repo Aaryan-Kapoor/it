@@ -38,7 +38,8 @@ export interface Workspace {
   title: string
   harness: string
   via: string | null
-  machine: { id: string; name: string | null }
+  /** Its machine, with the system that runs there where the backend says it. */
+  machine: { id: string; name: string | null; system?: string | null }
   folder: string
   folderPath: string
   mode: string | null

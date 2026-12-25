@@ -388,6 +388,8 @@ describe('starting an agent', () => {
     expect(rows.messages.map((m) => [m.who, m.text])).toEqual([['person', 'Plan the vegetable garden for spring.\nThree beds, mostly tomatoes.']])
     const got = await f.owner.query(api.workspaces.get, { key })
     expect(got).toMatchObject({ title: 'Plan the vegetable garden for spring.', harness: 'claude-code', folder: 'garden', status: 'waiting', bound: false })
+    // With the system of its machine, by which a screen, which is given no machines, is shown a command for its terminal
+    expect(got.machine).toEqual({ id: f.ids.laptop, name: 'laptop', system: 'linux' })
     // The folder is the first the machine offers from now on
     const [laptop] = (await f.owner.query(api.machines.list, {})).filter((m) => m.name === 'laptop')
     expect(laptop!.folders[0]).toMatchObject({ path: '/home/ana/projects/garden', name: 'garden' })

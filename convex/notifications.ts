@@ -180,7 +180,11 @@ async function from(
 }
 
 /** Where one notification is opened and what it is from, as a push says them. */
-export async function fromFor(ctx: QueryCtx, n: Doc<'notifications'>, page: Doc<'artifacts'> | null): Promise<{ workspace: string | null; name: string | null }> {
+export async function fromFor(
+  ctx: QueryCtx,
+  n: Doc<'notifications'>,
+  page: Doc<'artifacts'> | null,
+): Promise<{ workspace: string | null; name: string | null }> {
   // The call it told of is looked for only where nothing else says where it leads
   const call = page ? null : ((await callsTold(ctx, n.userId, [n], () => false)).get(n._id) ?? null)
   return from(ctx, n, page, call)

@@ -173,6 +173,8 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const display = useQuery(api.displays.mine, { key: displayKey() })
   const machines = useQuery(api.machines.list, allowed.retry ? {} : 'skip') as MachineRow[] | undefined
   const machine = machines?.find((m) => m.id === w?.machine.id)
+  // A screen is not given the machines: the workspace says it there. (Functions from before they said it say nothing of it)
+  const system = machine?.system ?? w?.machine.system ?? null
   // What can be done about a start that failed, from the words of its failure
   const failed = status === 'failed' && w ? failureOf(w, failure) : null
   // One that was stopped before its conversation began can be started again too, and nothing went wrong with it
@@ -516,7 +518,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       ),
     faceId: page?.id ?? null,
     display: display ? { id: display.id, lockedTo: display.lockedTo ?? null } : null,
-    system: machine?.system ?? null,
+    system,
     conversation: conversationId,
     about,
   }
@@ -653,7 +655,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
               onPutAway={seen.putAway}
               focusDock={focusDock}
               startedHere={w.startedOn !== null && w.startedOn === display?.id}
-              system={machine?.system ?? null}
+              system={system}
               conversationId={conversationId}
               changing={phase === 'changing'}
               unreachable={unreachable}

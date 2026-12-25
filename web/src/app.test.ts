@@ -2027,6 +2027,19 @@ describe('the owner, where It has workspaces', () => {
       expect(host.querySelector('.grid-chip[aria-pressed="true"]')?.textContent).toContain('Working')
     })
 
+    test('on a paired screen, gives the command that looks into a failed start for the system its machine runs, which the screen is told of with the workspace', async () => {
+      sized()
+      cookie = CODES.screencode0000000002!
+      const failed = { ...open().facts, bound: false, heard: false, ended: { at: Date.now(), outcome: 'failed', failure: 'exited' } }
+      watched['workspaces:get'] = {
+        ...open({ face: null, facts: failed, harness: 'codex', status: 'failed', failure: 'exited', folderPath: 'C:\\trips' }),
+        machine: { id: 'm1', name: 'studio', system: 'win32' },
+        bound: false,
+      }
+      await start(`/w/${KEY}`)
+      expect(host.querySelector('.ws-copy')!.textContent).toBe('>pushd "C:\\trips"\ncodex Copy')
+    })
+
     test('stopped before its agent began, is started again by typing to it, with what is typed added, and by Try again', async () => {
       sized()
       const studio = {

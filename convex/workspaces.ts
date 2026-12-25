@@ -687,6 +687,8 @@ export const get = query({
     for (const m of messages) if (m.actionId && !sent.has(m.actionId)) sent.set(m.actionId, await ctx.db.get(m.actionId))
     return {
       ...(await summary(ctx, ws, machine, LIMITS.workspaceDoings)),
+      // With the system it runs on, by which a command for its terminal is written: a screen is not given the machines, and is shown the same command
+      machine: { id: ws.machineId, name: machine?.name ?? null, system: machine?.system ?? null },
       bound: ws.conversation !== undefined,
       // The agent app's own id for the conversation, as a page gives its conversation's: what resumes it in a terminal
       conversation: ws.conversation ?? null,
