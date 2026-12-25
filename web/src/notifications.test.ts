@@ -124,6 +124,17 @@ test('what became of an answer given in the tray is said aloud: that it is on it
   expect(where.textContent).toBe('Sent to your agent: Fine')
 })
 
+test('a notice and its answers run the way of the words they are written in, and what is said of an answer keeps it apart', async () => {
+  notes = [{ ...notes[0], text: 'הוספתי חלב.\nמאשר?', buttons: [{ label: 'כן (2)', action: 'yes' }], answer: 'yes' }]
+  await drawn()
+  await act(async () => bell().click())
+  expect([...host.querySelectorAll<HTMLElement>('.note-text, .toast-btn')].map((e) => [e.dir, e.textContent])).toEqual([
+    ['auto', 'הוספתי חלב.\nמאשר?'],
+    ['auto', 'כן (2)'],
+  ])
+  expect(host.querySelector('.note-answered bdi')!.textContent).toBe('כן (2)')
+})
+
 test('Escape from inside the tray closes it and leaves the keyboard on the bell, and from anywhere else it closes it and leaves the keyboard where it is', async () => {
   await drawn()
   const other = document.body.appendChild(document.createElement('button'))

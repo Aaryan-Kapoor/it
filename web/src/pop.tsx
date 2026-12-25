@@ -299,7 +299,7 @@ export function Pop({ anchor, below, right, label, describedBy, dialog, classNam
 /** One row of a menu: a thing to choose. */
 export interface PopRow {
   key: string
-  label: ReactNode
+  label: string
   /** Whether it is the one chosen now, among rows that are a choice among themselves. */
   chosen?: boolean
   /** What is true of it, at its edge: `offline`, `locked`, `no Codex`. */
@@ -323,9 +323,9 @@ export function PopRows({ rows, inDialog }: { rows: readonly PopRow[]; inDialog?
       {rows.map((r) => {
         const inner = (
           <>
-            {/* A long name is cut short in the menu, and is whole here. A path goes by its key */}
-            <span className={`pop-name${r.mono ? ' pop-mono' : ''}`} title={typeof r.label === 'string' ? r.label : r.key}>
-              {r.label}
+            {/* A name too long for the row is cut short, and is whole in its title. A path is cut from its left, and reads its own way inside that */}
+            <span className={`pop-name${r.mono ? ' pop-mono' : ''}`} dir={r.mono ? undefined : 'auto'} title={r.label}>
+              {r.mono ? <bdi>{r.label}</bdi> : r.label}
             </span>
             {r.state && <small>{r.state}</small>}
           </>

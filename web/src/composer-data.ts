@@ -19,6 +19,7 @@ import {
   shortPath,
 } from './start-data'
 import { keptInTab, tabChanged } from './tab'
+import { theirs } from './theirs'
 
 // ---------- how it asks ----------
 
@@ -137,16 +138,16 @@ export function appRows(machines: readonly MachineRow[], machine: MachineRow | n
 /** What the composer says where the app chosen last on a machine cannot be started there now, and another is started instead. */
 export function startsInstead(kept: AppChoice, app: AppChoice, machine: string): string {
   const why = kept.word === 'Found, not connected' ? 'is off for It' : kept.word === 'Turned off' ? 'has It’s add-on turned off' : 'cannot be started'
-  return `${appChoiceName(kept.harness, kept.via)} ${why} on ${machine}, so ${appChoiceName(app.harness, app.via)} starts instead.`
+  return `${appChoiceName(kept.harness, kept.via)} ${why} on ${theirs(machine)}, so ${appChoiceName(app.harness, app.via)} starts instead.`
 }
 
 /** The same of a model chosen last for an app that its machine offers no more, by its own name, since what it was called there has gone with it. */
 export const defaultInstead = (model: string, harness: string, machine: string): string =>
-  `${model} is not offered on ${machine} any more, so ${defaultName(harness)} is used instead.`
+  `${model} is not offered on ${theirs(machine)} any more, so ${defaultName(harness)} is used instead.`
 
 /** And of a screen chosen for a start that cannot show a page now: its name, where it is still one of the person's, and why. */
 export const shownHereInstead = (screen: ScreenChoice | undefined): string =>
-  `${screen ? `${screen.name} is ${screen.state === 'locked' ? 'locked to another page' : 'not paired now'}` : 'The screen you chose is not one of yours any more'}, so this is shown on this screen instead.`
+  `${screen ? `${theirs(screen.name)} is ${screen.state === 'locked' ? 'locked to another page' : 'not paired now'}` : 'The screen you chose is not one of yours any more'}, so this is shown on this screen instead.`
 
 // ---------- the models ----------
 
@@ -273,7 +274,7 @@ export const anyStarts = (machines: readonly MachineRow[]): boolean => machines.
  */
 export function startBlocked(machine: MachineRow | null, app: AppChoice | null, now: number): { menu: 'machine' | 'model'; text: string } | null {
   if (!machine) return { menu: 'machine', text: 'Choose the machine the agent works on.' }
-  const name = machine.name
+  const name = theirs(machine.name)
   const down = machineState(machine, now)
   if (down === 'paused') return { menu: 'machine', text: `${name} hands nothing to an agent for now. Update It there, or choose another machine.` }
   if (down) return { menu: 'machine', text: `${name} is off. Start It there, or choose another machine.` }

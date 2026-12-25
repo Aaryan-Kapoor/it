@@ -1,5 +1,6 @@
 // What the site says aloud to whoever cannot see it change. Each thing is said once, by one region.
 import { type ReactNode, useEffect, useRef, useState } from 'react'
+import { theirs } from './theirs'
 
 /**
  * Words that are read aloud as they change, and are drawn nowhere. It is put in place before there
@@ -15,9 +16,9 @@ export const Aloud = ({ children, now = false }: { children: ReactNode; now?: bo
 )
 
 /** What an agent says, as it is said aloud over its page and in its workspace alike. */
-export const wordsSaid = (agent: string, words: string): string => `${agent}: ${words}`
+export const wordsSaid = (agent: string, words: string): string => `${agent}: ${theirs(words)}`
 /** That an agent needs the person, with what for, as it is said aloud wherever its call is shown. */
-export const needsYouSaid = (call: { sentence: string }): string => `Needs you. ${call.sentence}`
+export const needsYouSaid = (call: { sentence: string }): string => `Needs you. ${theirs(call.sentence)}`
 
 /** How long a page goes unchanged before the next change to it is said aloud again. */
 export const CHANGES_APART_MS = 30_000
@@ -31,7 +32,7 @@ export function ChangedAloud({ of, version, title }: { of: string; version: numb
     const was = shown.current
     shown.current = { of, version }
     if (was.of !== of || was.version === null) return setSaid('')
-    if (was.version !== version) setSaid(`${name.current} was changed`)
+    if (was.version !== version) setSaid(`${theirs(name.current)} was changed`)
     const quiet = setTimeout(() => setSaid(''), CHANGES_APART_MS)
     return () => clearTimeout(quiet)
   }, [of, version])

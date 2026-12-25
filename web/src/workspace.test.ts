@@ -178,17 +178,19 @@ describe('how it asks', () => {
 })
 
 describe('how long a run took', () => {
-  test('is seconds under a minute and the clock after, for a step and for the lines folded into one row, and never 60 seconds', () => {
+  test('is seconds under a minute, and after it the clock for a step and minutes with their unit for the lines folded into one row, and never 60 seconds', () => {
     const lines = (ms: number) => [
       { text: 'Reading', at: NOW },
       { text: 'Writing', at: NOW + ms },
     ]
     expect([stepTime(1400), stepTime(59_960), stepTime(133_000)]).toEqual(['1.4 s', '59.9 s', '2:13'])
-    expect([foldedSteps(lines(42_000)), foldedSteps(lines(59_600)), foldedSteps(lines(119_600)), foldedSteps(lines(133_000))]).toEqual([
+    // That row stands among the times of the messages, one of which `11:24` would be taken for
+    expect([42_000, 59_600, 119_600, 684_000, 7_500_000].map((ms) => foldedSteps(lines(ms)))).toEqual([
       '2 steps · 42 s',
-      '2 steps · 1:00',
-      '2 steps · 2:00',
-      '2 steps · 2:13',
+      '2 steps · 1 min',
+      '2 steps · 2 min',
+      '2 steps · 11 min 24 s',
+      '2 steps · 2 h 5 min',
     ])
   })
 })

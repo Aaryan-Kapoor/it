@@ -623,7 +623,11 @@ export function CallFrame({
     <div className="call-frame" style={word ? undefined : style} data-shown={shown}>
       {word && (
         <div className="call-word" ref={worded}>
-          {room !== undefined && <p className="call-asks">{call.sentence}</p>}
+          {room !== undefined && (
+            <p className="call-asks" dir="auto">
+              {call.sentence}
+            </p>
+          )}
           {failed !== null ? <NotShown why={failed} onAgain={tryNow} /> : <Opening slow={slow} />}
         </div>
       )}
@@ -805,7 +809,9 @@ export function CallCard({
     >
       <div className="call-head">
         <i className="call-dot" aria-hidden="true" />
-        <span className="call-sentence">{call.sentence}</span>
+        <span className="call-sentence" dir="auto">
+          {call.sentence}
+        </span>
         {/* The head of a card is narrow: an answer that waits says so in two words, and whole to the pointer */}
         <span className="call-since" title={away.waiting ? PUT_AWAY_WAITS : !taken && waiting ? CALL_WAITS : undefined}>
           {away.away
@@ -899,7 +905,7 @@ export function SeenCall({ call, onPutAway, className, next }: { call: Call; onP
   return (
     <p ref={box} className={`call-seen${className ? ` ${className}` : ''}`}>
       <i className="call-dot" aria-hidden="true" />
-      <span>{call.sentence}</span>
+      <span dir="auto">{call.sentence}</span>
       <button type="button" className="call-away" aria-label="Put this away" title="Put this away" onClick={onPutAway}>
         <svg viewBox="0 0 24 24" width="11" height="11" aria-hidden="true" fill="none" stroke="currentColor" strokeLinecap="round" strokeWidth="2">
           <path d="M18 6 6 18M6 6l12 12" />

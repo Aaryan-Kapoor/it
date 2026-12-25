@@ -724,10 +724,9 @@
   font-size: calc(13px + var(--t-up));
   font-weight: 500;
 }
-.ws-cap-line .ws-line-in {
-  display: inline;
-}
+/* Where there is no room for both, what follows the agent's words is cut before they are */
 .ws-cap-line small {
+  flex-shrink: 1000;
   color: var(--fg-muted);
   font-weight: 400;
   font-size: var(--t-xs);

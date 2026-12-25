@@ -26,6 +26,7 @@ import {
   useMediaChanges,
   useShooting,
 } from './media'
+import { theirs } from './theirs'
 import { withCode } from './update'
 
 const IconMic = () => (
@@ -64,7 +65,7 @@ const IconCamera = () => (
 const IconFor = ({ kinds }: { kinds: MediaKind[] }) => (kinds.includes('mic') ? <IconMic /> : <IconCamera />)
 
 /** Who made a page, in a few words, for the person to know whose page is asking. */
-const madeBy = (agent: string | null, machine: string | null): string => `${agent ?? 'An agent'}${machine ? ` on ${machine}` : ''}`
+const madeBy = (agent: string | null, machine: string | null): string => `${agent ?? 'An agent'}${machine ? ` on ${theirs(machine)}` : ''}`
 /** The kinds in as few words as the bar has room for. */
 const kindsShort = (kinds: MediaKind[]): string =>
   kinds.includes('mic') && kinds.includes('camera') ? 'the mic and camera' : kinds.includes('camera') ? 'the camera' : 'the mic'
@@ -120,12 +121,14 @@ function Ask({ page }: { page: string }) {
       : 'With them it can take a photo, and see the camera’s picture and hear the microphone live for as long as it keeps them open, and what it sees or hears is the page’s to keep, to record or to send anywhere.'
   const detail = `${madeBy(asking.agent, asking.machine)} made this page. Allowed, it may use ${kindsSaid(asking.kinds)} on this screen until you take it back, here or under Settings, or until it goes 30 days without using it. ${gives}`
   return (
-    <fieldset className="media-bar media-ask" aria-label={`“${asking.title}” asks to use ${kindsSaid(asking.kinds)} on this screen`} title={detail}>
+    <fieldset className="media-bar media-ask" aria-label={`“${theirs(asking.title)}” asks to use ${kindsSaid(asking.kinds)} on this screen`} title={detail}>
       <span className="media-bar-icon">
         <IconFor kinds={asking.kinds} />
       </span>
       <span className="media-bar-text">
-        <b className="media-bar-page">{asking.title}</b>
+        <b className="media-bar-page" dir="auto" title={asking.title}>
+          {asking.title}
+        </b>
         <Wants kinds={asking.kinds} />
       </span>
       <span className="sr-only">{detail}</span>
@@ -149,7 +152,9 @@ function BrowserAsks({ page }: { page: string }) {
         <IconFor kinds={asking.kinds} />
       </span>
       <span className="media-bar-text">
-        <b className="media-bar-page">{asking.title}</b>
+        <b className="media-bar-page" dir="auto" title={asking.title}>
+          {asking.title}
+        </b>
         <Wants kinds={asking.kinds} then=" · answer your browser" />
       </span>
     </div>
@@ -180,7 +185,8 @@ function View({ stream, className, onView }: { stream: MediaStream; className: s
 
 const cameraIs = (c: LiveCamera): string => (c.kinds.includes('mic') ? 'The camera and the microphone are' : 'The camera is')
 /** That what a page has is live to it, or paused, as it is said aloud. */
-const liveSaid = (what: string, of: { state: string; title: string }): string => `${what} ${of.state === 'paused' ? 'paused' : 'live'} to “${of.title}”.`
+const liveSaid = (what: string, of: { state: string; title: string }): string =>
+  `${what} ${of.state === 'paused' ? 'paused' : 'live'} to “${theirs(of.title)}”.`
 
 /**
  * The camera live to a page, in the bar: a red dot, that the page sees the camera as it happens,
@@ -201,7 +207,7 @@ function CameraLive({ c }: { c: LiveCamera }) {
       title={
         paused
           ? `${what} paused while the screen does not show It`
-          : `${what} live to “${c.title}”: the page sees the camera’s picture${sound ? ' and hears the microphone' : ''} as it happens`
+          : `${what} live to “${theirs(c.title)}”: the page sees the camera’s picture${sound ? ' and hears the microphone' : ''} as it happens`
       }
     >
       <span className="media-live-dot" aria-hidden="true" />
@@ -234,7 +240,11 @@ function MicLive({ m }: { m: LiveMicrophone }) {
     <span
       className="media-bar media-live media-mic"
       data-state={m.state}
-      title={paused ? 'The microphone is paused while the screen does not show It' : `The microphone is live to “${m.title}”: the page hears it as it happens`}
+      title={
+        paused
+          ? 'The microphone is paused while the screen does not show It'
+          : `The microphone is live to “${theirs(m.title)}”: the page hears it as it happens`
+      }
     >
       <span className="media-live-dot" aria-hidden="true" />
       <span className="media-live-what" data-short="Mic">
@@ -265,13 +275,15 @@ function Photo({ page }: { page: string }) {
   const [view, setView] = useState<HTMLVideoElement | null>(null)
   if (!shooting || shooting.page !== page) return null
   return (
-    <fieldset className="media-bar media-photo" aria-label={`Take a photo for “${shooting.title}”`}>
+    <fieldset className="media-bar media-photo" aria-label={`Take a photo for “${theirs(shooting.title)}”`}>
       <span className="media-bar-icon">
         <IconCamera />
       </span>
       <span className="media-bar-text">
         <span className="media-bar-what">Photo for&nbsp;</span>
-        <b className="media-bar-page">{shooting.title}</b>
+        <b className="media-bar-page" dir="auto" title={shooting.title}>
+          {shooting.title}
+        </b>
       </span>
       <button type="button" className="media-bar-btn primary" disabled={!armed} onClick={() => view && shooting.take(view)}>
         Take
@@ -301,21 +313,21 @@ export function MediaBar({ page }: { page: string }) {
   const c = cameraFor(page)
   const m = microphoneFor(page)
   const asks = asking?.page === page ? asking : null
-  const theirs = !asks && browser?.page === page ? browser : null
+  const browserAsks = !asks && browser?.page === page ? browser : null
   return (
     <>
       {/* The keyboard is in the page as it asks, and what the bar then shows is said aloud, from where the person is not */}
       <Aloud>
         {asks
-          ? `“${asks.title}” asks to use ${kindsSaid(asks.kinds)} on this screen. Allow and Not now are in the bar over the page.`
-          : theirs
-            ? `“${theirs.title}” asks to use ${kindsSaid(theirs.kinds)}. Answer your browser.`
+          ? `“${theirs(asks.title)}” asks to use ${kindsSaid(asks.kinds)} on this screen. Allow and Not now are in the bar over the page.`
+          : browserAsks
+            ? `“${theirs(browserAsks.title)}” asks to use ${kindsSaid(browserAsks.kinds)}. Answer your browser.`
             : ''}
       </Aloud>
       <Aloud>{[c && liveSaid(cameraIs(c), c), m && liveSaid('The microphone is', m)].filter(Boolean).join(' ')}</Aloud>
       {c && <CameraLive c={c} />}
       {m && <MicLive m={m} />}
-      {asks ? <Ask page={page} /> : theirs ? <BrowserAsks page={page} /> : shooting?.page === page ? <Photo page={page} /> : null}
+      {asks ? <Ask page={page} /> : browserAsks ? <BrowserAsks page={page} /> : shooting?.page === page ? <Photo page={page} /> : null}
     </>
   )
 }
@@ -334,7 +346,7 @@ export function MediaAllowed({ user, page, title }: { user: string; page: string
     return (
       <fieldset
         className="media-bar media-takeback"
-        aria-label={`Take back ${kindsSaid(grant.kinds)} from “${title}”?`}
+        aria-label={`Take back ${kindsSaid(grant.kinds)} from “${theirs(title)}”?`}
         // Escape is Keep, as it is Cancel in any question of the site, and leaves the page where it is
         onKeyDown={(e) => {
           if (e.key !== 'Escape') return
@@ -368,7 +380,7 @@ export function MediaAllowed({ user, page, title }: { user: string; page: string
       ref={opener}
       type="button"
       className="nav-action media-allowed"
-      title={`“${title}” may use ${kindsSaid(grant.kinds)} on this screen. Press to take that back.`}
+      title={`“${theirs(title)}” may use ${kindsSaid(grant.kinds)} on this screen. Press to take that back.`}
       aria-label={`Take back ${kindsSaid(grant.kinds)} from this page`}
       onClick={() => setSure(true)}
     >
@@ -390,11 +402,13 @@ export function MediaGrants({ user }: { user: string }) {
         {grants.map((g) => (
           <li key={g.page} className="row">
             <span className="row-main">
-              <span className="row-name">{g.title}</span>
+              <span className="row-name">
+                <bdi>{g.title}</bdi>
+              </span>
               <span className="row-sub">{`May use ${kindsSaid(g.kinds)} on this screen. ${madeBy(g.agent, g.machine)} made it. Allowed ${ago(g.at, Date.now())}, and ends on ${new Date(endsAt(g)).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })} unless the page uses it before then.`}</span>
             </span>
             <span className="row-actions">
-              <button type="button" aria-label={`Take back ${kindsSaid(g.kinds)} from “${g.title}”`} onClick={() => takeBack(user, g.page)}>
+              <button type="button" aria-label={`Take back ${kindsSaid(g.kinds)} from “${theirs(g.title)}”`} onClick={() => takeBack(user, g.page)}>
                 Take back
               </button>
             </span>

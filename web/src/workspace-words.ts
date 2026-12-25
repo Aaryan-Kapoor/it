@@ -18,6 +18,7 @@ import {
 import { appName } from './appmark'
 import { askingOf } from './composer-data'
 import { ago, heardBy } from './lib'
+import { theirs } from './theirs'
 
 /** A call the agent made for the person with `it attention`, for the workspace or for the page it shows. */
 export type Call = AttentionCall
@@ -241,8 +242,8 @@ export const hasSpoken = (w: Pick<Workspace, 'doing' | 'said' | 'messages' | 'mi
  */
 export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Step[] {
   const app = appName(w.harness)
-  const machine = w.machine.name ?? 'its machine'
-  const where = folderSaid(w.folderPath)
+  const machine = theirs(w.machine.name ?? 'its machine')
+  const where = theirs(folderSaid(w.folderPath))
   const mode = modeLabel(w.harness, w.mode)
   const inMode = mode ? ` · ${mode}` : ''
   const m = w.milestones
@@ -401,7 +402,9 @@ export function failureWords(
     why?: string | null
   },
 ): FailureWords {
-  const { app, machine, folder, mode } = ctx
+  const { app, mode } = ctx
+  const machine = theirs(ctx.machine)
+  const folder = theirs(ctx.folder)
   const ran = ctx.ranMs !== null && ctx.ranMs >= 0 ? ctx.ranMs : null
   const later = ran !== null ? ` ${secondsSaid(ran)} later` : ''
   const code = ctx.code !== null && ctx.code !== undefined ? `, with code ${ctx.code}` : ''
@@ -623,7 +626,7 @@ export function deliverySaid(d: Delivery, named: string | null): string {
     case 'busy':
       return `Sent. ${named ?? 'Your agent'} is busy, and gets it when it is free`
     case 'waits':
-      return d.machine ? `Waits until ${d.machine} is on` : `Waits until ${app} can listen`
+      return d.machine ? `Waits until ${theirs(d.machine)} is on` : `Waits until ${app} can listen`
     case 'with':
       return `With ${app}`
     case 'dropped':
@@ -735,7 +738,7 @@ export function conversationOf(
       id: m.id,
       who: m.who,
       // What the small page of a call sent is said with the call it answered: its text is the action's name
-      text: m.answers ? `Answered “${m.answers.sentence}”: ${m.text}` : m.text,
+      text: m.answers ? `Answered “${theirs(m.answers.sentence)}”: ${theirs(m.text)}` : m.text,
       ...(m.answers ? { answered: m.answers.sentence } : {}),
       ...(m.files?.length ? { files: m.files } : {}),
       at: m.at,
@@ -765,18 +768,25 @@ export function conversationOf(
   return out
 }
 
+/** How long something took, with its units: `42 s`, `11 min 24 s`, `2 h 5 min`. Rounded to whole seconds first, so that none is said as 60 s. */
+export function lengthSaid(ms: number): string {
+  const all = Math.max(1, Math.round(ms / 1000))
+  const h = Math.floor(all / 3600)
+  const m = Math.floor((all % 3600) / 60)
+  const parts = h > 0 ? [`${h} h`, m && `${m} min`] : [m && `${m} min`, all % 60 && `${all % 60} s`]
+  return parts.filter(Boolean).join(' ')
+}
+
 /**
  * The agent's lines of what it is doing that came between two of the person's messages, folded
- * into one row of the open seat: how many, and how long from the first to the last, in whole
- * seconds under a minute and by the clock after, as a step of the start says it.
+ * into one row of the open seat: how many, and how long from the first to the last. It stands among
+ * the times of the messages, and so has its units: `11:24` would read as one of those.
  */
 export function foldedSteps(lines: { text: string; at: number }[]): string {
   if (!lines.length) return ''
   const span = lines[lines.length - 1]!.at - lines[0]!.at
   const n = lines.length
-  const s = Math.max(1, Math.round(span / 1000))
-  const time = s < 60 ? `${s} s` : clockOf(s * 1000)
-  return `${n === 1 ? '1 step' : `${n} steps`} · ${time}`
+  return `${n === 1 ? '1 step' : `${n} steps`} · ${lengthSaid(span)}`
 }
 
 /** What the collapsed seat shows: which of its looks, and its line. */
@@ -802,6 +812,7 @@ export const beforeKept = (line: SeatLine): boolean => line.waits === true || BE
  */
 export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, failure: WorkspaceFailure | null = w.failure): SeatLine {
   const app = appName(w.harness)
+  const machine = w.machine.name && theirs(w.machine.name)
   if (w.call) return { kind: 'call', text: w.call.sentence }
   if (status === 'failed') {
     const words = failureOf(w, failure)
@@ -815,10 +826,10 @@ export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, fai
       return {
         kind: 'working',
         text: !machineOnline(w, now)
-          ? `Waiting for ${w.machine.name ?? 'its machine'} to come online`
+          ? `Waiting for ${machine ?? 'its machine'} to come online`
           : queued(w.facts)
-            ? `Waiting for one of ${w.machine.name ?? 'its machine'}’s other starts to end`
-            : `Waiting for ${w.machine.name ?? 'its machine'} to start ${app}`,
+            ? `Waiting for one of ${machine ?? 'its machine'}’s other starts to end`
+            : `Waiting for ${machine ?? 'its machine'} to start ${app}`,
       }
     if (status === 'starting') return { kind: 'working', text: `Starting ${app}` }
     return { kind: 'working', text: `${app} is working` }
@@ -826,8 +837,8 @@ export function seatLine(w: Workspace, status: WorkspaceStatus, now: number, fai
   if (status === 'unreachable')
     return {
       kind: 'unreachable',
-      text: w.stopping ? 'Asked to stop' : `${w.machine.name ?? 'Its machine'} is not answering`,
-      after: w.stopping ? `${w.machine.name ?? 'its machine'} is told when it is back` : `whether ${app} is still at work is not known`,
+      text: w.stopping ? 'Asked to stop' : `${machine ?? 'Its machine'} is not answering`,
+      after: w.stopping ? `${machine ?? 'its machine'} is told when it is back` : `whether ${app} is still at work is not known`,
     }
   if (status === 'cut') return { kind: 'cut', text: 'Cut off when It stopped', after: 'type to carry on' }
   if (status === 'stopped') return { kind: 'stopped', text: 'Stopped', ...(w.said ? { after: w.said.text } : {}) }
@@ -856,7 +867,7 @@ export const finishedSaid = (app: string): string => `${app} has finished its tu
 export function standsSaid(line: SeatLine, app: string): string {
   if (line.kind === 'idle') return finishedSaid(app)
   if (line.kind === 'stopped') return line.text
-  return [line.text, line.after].filter(Boolean).join(' · ')
+  return [line.text, line.after ?? ''].filter(Boolean).map(theirs).join(' · ')
 }
 
 /**

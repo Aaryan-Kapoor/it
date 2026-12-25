@@ -24,6 +24,7 @@ import {
 import { ConvexError } from 'convex/values'
 import { appChoiceName, appName } from './appmark'
 import { refusal } from './lib'
+import { theirs } from './theirs'
 
 // ---------- what the backend gives ----------
 
@@ -154,17 +155,18 @@ export function startRefusal(
   machine: string,
 ): string {
   if (said.code === 'invalid' && said.notConnected)
-    return `${app} is not connected to It on ${machine} any more. Choose another app, or connect it under Machines.`
-  if (said.code === 'invalid' && said.cannotStart) return `It on ${machine} is too old to start ${app} from here. Update It there, or choose another machine.`
-  if (said.code === 'unavailable' && said.paused) return `${machine} hands nothing to an agent for now. Update It there, or choose another machine.`
-  if (said.code === 'unavailable' && said.off) return `${machine} is off. Start It there, or choose another machine.`
+    return `${app} is not connected to It on ${theirs(machine)} any more. Choose another app, or connect it under Machines.`
+  if (said.code === 'invalid' && said.cannotStart)
+    return `It on ${theirs(machine)} is too old to start ${app} from here. Update It there, or choose another machine.`
+  if (said.code === 'unavailable' && said.paused) return `${theirs(machine)} hands nothing to an agent for now. Update It there, or choose another machine.`
+  if (said.code === 'unavailable' && said.off) return `${theirs(machine)} is off. Start It there, or choose another machine.`
   // The screen it was to be shown on, which the backend's own sentence is about
   if (said.code === 'unavailable' && said.notPaired && said.message) return said.message
   if (said.code === 'conflict' && said.filesGone) return 'The files sent with this start are not kept any more. Attach them again, and start it again.'
   if (said.code === 'unavailable') return 'It could not be reached for long enough to finish the start. Start it again, and it goes on from where it stopped.'
   if (said.code === 'rate_limited') return 'Starts came too fast. Try again in a moment.'
   if (said.code === 'forbidden') return 'Only a browser paired as yours can start an agent.'
-  if (said.code === 'not_found') return `${machine} is not one of your machines any more. Choose another.`
+  if (said.code === 'not_found') return `${theirs(machine)} is not one of your machines any more. Choose another.`
   // Trouble of the backend's own, which says nothing of the start: none was made
   return (said.code !== 'error' && said.message) || 'That did not start. Try again in a moment.'
 }
@@ -228,18 +230,18 @@ export function appStanding(m: MachineRow, h: AppOnMachine): AppChoice {
       word: 'Version too old',
       tone: 'bad',
       startable: false,
-      detail: h.detail ?? `${name} on ${m.name} is too old for It. Update it, then run \`it setup\` again.`,
+      detail: h.detail ?? `${name} on ${theirs(m.name)} is too old for It. Update it, then run \`it setup\` again.`,
       fix: { kind: 'machines', label: `How to update ${name}` },
     }
   if (h.addon === 'unavailable')
-    return { ...base, word: 'Not available yet', tone: 'off', startable: false, detail: h.detail ?? `It cannot connect to ${name} on ${m.name} yet.` }
+    return { ...base, word: 'Not available yet', tone: 'off', startable: false, detail: h.detail ?? `It cannot connect to ${name} on ${theirs(m.name)} yet.` }
   if (h.addon === 'error')
     return {
       ...base,
       word: 'Could not connect',
       tone: 'bad',
       startable: false,
-      detail: h.detail ?? `It could not connect to ${name} on ${m.name}.`,
+      detail: h.detail ?? `It could not connect to ${name} on ${theirs(m.name)}.`,
       fix: { kind: 'machines', label: 'Open Machines' },
     }
   if (wanted && h.addon === 'disabled')
@@ -249,14 +251,20 @@ export function appStanding(m: MachineRow, h: AppOnMachine): AppChoice {
       tone: 'off',
       startable: false,
       // Not for every app can it be turned on from the site, and Machines says how for each
-      detail: `It’s add-on is turned off inside ${name} on ${m.name}. Machines says how to turn it back on.`,
+      detail: `It’s add-on is turned off inside ${name} on ${theirs(m.name)}. Machines says how to turn it back on.`,
       fix: { kind: 'turnOn', label: 'Turn back on' },
     }
   if (wanted && h.addon === 'needs_approval')
     return { ...base, word: 'Needs your approval', tone: 'wait', startable: true, detail: h.detail ?? `${name} is waiting for your approval of It’s add-on.` }
   if (wanted && h.addon === 'connected') return { ...base, word: 'Connected', tone: 'ok', startable: true }
   if (wanted)
-    return { ...base, word: 'Connecting…', tone: 'wait', startable: false, detail: `${name} is turned on for It, and is not connected on ${m.name} yet.` }
+    return {
+      ...base,
+      word: 'Connecting…',
+      tone: 'wait',
+      startable: false,
+      detail: `${name} is turned on for It, and is not connected on ${theirs(m.name)} yet.`,
+    }
   return { ...base, word: 'Found, not connected', tone: 'off', startable: false, fix: { kind: 'connect', label: `Connect ${name}` } }
 }
 
@@ -285,7 +293,7 @@ export function appChoices(m: MachineRow): AppChoice[] {
         startable: false,
         word: 'Update It there',
         tone: 'wait',
-        detail: `It on ${m.name} is too old to start ${s.name} from here. Update It there.`,
+        detail: `It on ${theirs(m.name)} is too old to start ${s.name} from here. Update It there.`,
         fix: { kind: 'machines', label: 'Open Machines' },
       }
     return s

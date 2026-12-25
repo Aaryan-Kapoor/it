@@ -28,6 +28,7 @@ import { ago, api, type Id, opensChosen, useNow, useOpener } from './lib'
 import { Full, NoAddress, NoCode, OtherAddresses, useCode, useWhere } from './network'
 import { NotYetHere } from './pages'
 import { RevokeMachine } from './paired'
+import { theirs } from './theirs'
 import { askUpdate, isOnline, stopWarning, updateOf, updating, withCode } from './update'
 import { used, useShown } from './used'
 
@@ -208,7 +209,7 @@ function AddMachine({ onClose, machines }: { onClose: () => void; machines: Mach
     <Dialog title="Add a machine" onClose={onClose} className="pairing">
       {of.letIn ? (
         <p className="modal-lede" role="status">
-          {`${of.letIn.name} has joined. Its agent apps are shown under Machines once It has looked for them there.`}
+          {`${theirs(of.letIn.name)} has joined. Its agent apps are shown under Machines once It has looked for them there.`}
         </p>
       ) : !of.code ? (
         <NoCode of={of} />
@@ -331,9 +332,9 @@ function NewerOut({ m, host, online, act }: { m: Machine; host: string | null; o
       <p className="panel-note newer" data-tone="wait">
         {/* Said by a machine that could not start It again by itself: one started in a terminal, and one whose service was registered by an It
             from before 0.1.35, whose launcher does not say that it is the service, as well as an older It that sent every Windows machine here */}
-        It {to} is installed on {m.name}. It runs once It is started again there. If you started It in a terminal with <code>it serve</code>, stop it and start
-        it again. Otherwise run <code>it setup</code> in a terminal on that machine, which starts It again and lets the next update start it again by itself. As
-        it starts it brings the add-ons in the agent apps there up to date.
+        It {to} is installed on <bdi>{m.name}</bdi>. It runs once It is started again there. If you started It in a terminal with <code>it serve</code>, stop it
+        and start it again. Otherwise run <code>it setup</code> in a terminal on that machine, which starts It again and lets the next update start it again by
+        itself. As it starts it brings the add-ons in the agent apps there up to date.
         {claude
           ? ` ${CLAUDE_OPEN}`
           : ' An app that is already running goes on with the add-on it loaded until it is restarted, and its line on this page then says so.'}
@@ -343,7 +344,7 @@ function NewerOut({ m, host, online, act }: { m: Machine; host: string | null; o
   if (is === 'done')
     return (
       <p className="panel-note newer">
-        It {to} is running on {m.name}.{reload}
+        It {to} is running on <bdi>{m.name}</bdi>.{reload}
       </p>
     )
   if (is === 'behind')
@@ -424,7 +425,7 @@ function TurnBackOn({ m, h, online, act }: { m: Machine; h: Harness; online: boo
   if (asked?.state === 'done')
     return (
       <span className="row-detail row-sub" role="status">
-        Turned back on. Waiting for {m.name} to report it.
+        Turned back on. Waiting for <bdi>{m.name}</bdi> to report it.
       </span>
     )
   return (
@@ -432,7 +433,11 @@ function TurnBackOn({ m, h, online, act }: { m: Machine; h: Harness; online: boo
       {failed && (
         <span className="turn-on-why">{withCode(`It could not be turned back on: ${(asked?.why ?? 'it is not known why').replace(/\.$/, '')}.`)}</span>
       )}
-      {cutShort && <span className="turn-on-why">{m.name} did not say whether it turned It’s add-on back on.</span>}
+      {cutShort && (
+        <span className="turn-on-why">
+          <bdi>{m.name}</bdi> did not say whether it turned It’s add-on back on.
+        </span>
+      )}
       <button
         type="button"
         className="link"
@@ -452,8 +457,8 @@ function TurnBackOn({ m, h, online, act }: { m: Machine; h: Harness; online: boo
  */
 export const pausedFor = (why: string, machine: string): string =>
   why === 'unchecked'
-    ? `${machine} has not yet been able to ask It whether the two are of versions that work together. Until it has, nothing done on a page is handed to an agent there. It asks again every minute.`
-    : `${machine} and It are of versions that do not work together. Until It is updated on the one that is behind, nothing done on a page is handed to an agent there, and no conversation is reopened. Run \`it status\` on ${machine} to see which to update.`
+    ? `${theirs(machine)} has not yet been able to ask It whether the two are of versions that work together. Until it has, nothing done on a page is handed to an agent there. It asks again every minute.`
+    : `${theirs(machine)} and It are of versions that do not work together. Until It is updated on the one that is behind, nothing done on a page is handed to an agent there, and no conversation is reopened. Run \`it status\` on ${theirs(machine)} to see which to update.`
 
 function MachineCard({ m, now, host }: { m: Machine; now: number; host: string | null }) {
   const rename = useMutation(api.machines.rename)
@@ -481,7 +486,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
     <section ref={handsOn} className="panel">
       <header className="panel-head">
         {name === null ? (
-          <h2>{m.name}</h2>
+          <h2 dir="auto">{m.name}</h2>
         ) : (
           <form
             className="inline"
@@ -498,6 +503,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
               autoFocus
               ref={opensChosen}
               aria-label="Machine name"
+              dir="auto"
               maxLength={80}
               value={name}
               onChange={(e) => setName(e.target.value)}
@@ -518,7 +524,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
         {m.runsIt && <span className="status">It runs on this machine</span>}
         <span className="grow" />
         {name === null && (
-          <button ref={renaming} type="button" className="link" aria-label={`Rename ${m.name}`} onClick={() => setName(m.name)}>
+          <button ref={renaming} type="button" className="link" aria-label={`Rename ${theirs(m.name)}`} onClick={() => setName(m.name)}>
             Rename
           </button>
         )}
@@ -628,7 +634,7 @@ function AppRow({ m, h, online, act, refused }: { m: Machine; h: Harness; online
         id={`app-${machineId}-${h.id}`}
         type="checkbox"
         role="switch"
-        aria-label={`${appName(h.id)}, ${m.name}`}
+        aria-label={`${appName(h.id)}, ${theirs(m.name)}`}
         aria-checked={on.shown}
         checked={on.shown}
         // One that is too old cannot be turned on, and one that is on can always be turned off
@@ -662,7 +668,7 @@ function AppRow({ m, h, online, act, refused }: { m: Machine; h: Harness; online
               type="checkbox"
               role="switch"
               aria-checked={wakes}
-              aria-label={`Auto-wake ${appName(h.id)}, ${m.name}`}
+              aria-label={`Auto-wake ${appName(h.id)}, ${theirs(m.name)}`}
               checked={wakes}
               // A connection failure must not stop the owner from turning existing permission off.
               disabled={first !== null}
@@ -682,7 +688,7 @@ function AppRow({ m, h, online, act, refused }: { m: Machine; h: Harness; online
               ) : (
                 <select
                   id={`wake-mode-${machineId}-${h.id}`}
-                  aria-label={`How ${appName(h.id)} is reopened, ${m.name}`}
+                  aria-label={`How ${appName(h.id)} is reopened, ${theirs(m.name)}`}
                   className="grid-sort wake-mode-pick"
                   // Nothing chosen shows the starting value as that, and choosing the same mode makes it a
                   // choice of the person's own. What shows it is kept out of the list, where it read as

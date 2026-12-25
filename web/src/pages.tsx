@@ -92,6 +92,7 @@ import { MediaAllowed, MediaBar } from './recording'
 import { UpdatedOverPage } from './service'
 import { useSession } from './session'
 import { StillPicture } from './stills'
+import { theirs } from './theirs'
 import { Starters, useTour, Welcome } from './welcome'
 import { NOTHING_TO_STOP, pinnedSaid, useConnected } from './workspace-data'
 import { I, type MenuProps, MoreButton, useNewest } from './workspace-seat'
@@ -297,7 +298,7 @@ export function Grid({
                             type="button"
                             className="card-action"
                             title="Copy link"
-                            aria-label={`Copy link to ${c.title}`}
+                            aria-label={`Copy link to ${theirs(c.title)}`}
                             onClick={(e) => {
                               close(e.currentTarget)
                               void copyLink(`/p/${p.slug}`)
@@ -310,7 +311,7 @@ export function Grid({
                             className="card-action"
                             data-on={p.pinned || undefined}
                             title={p.pinned ? 'Unpin' : 'Pin'}
-                            aria-label={`${p.pinned ? 'Unpin' : 'Pin'} ${c.title}`}
+                            aria-label={`${p.pinned ? 'Unpin' : 'Pin'} ${theirs(c.title)}`}
                             onClick={(e) => act(e.currentTarget, organize({ artifactId: p.id as Id<'artifacts'>, pinned: !p.pinned }))}
                           >
                             <IconPin />
@@ -319,7 +320,7 @@ export function Grid({
                             type="button"
                             className="card-action card-action--danger"
                             title="Delete"
-                            aria-label={`Delete ${c.title}`}
+                            aria-label={`Delete ${theirs(c.title)}`}
                             onClick={async (e) => {
                               const from = e.currentTarget
                               await askDelete(p)
@@ -349,7 +350,7 @@ export function Grid({
  */
 const noneSaid = (query: string, filtered: boolean): string => {
   const typed = query.trim()
-  return !typed ? 'Nothing in this filter' : filtered ? `Nothing in this filter matches “${typed}”` : `No ${NOUN.many} match “${typed}”`
+  return !typed ? 'Nothing in this filter' : filtered ? `Nothing in this filter matches “${theirs(typed)}”` : `No ${NOUN.many} match “${theirs(typed)}”`
 }
 /** The same said aloud, beside the grid, where it is there before there is nothing to show. */
 export const NoneAloud = ({ none, query, filtered }: { none: boolean; query: string; filtered: boolean }) => (
@@ -471,7 +472,8 @@ function DeletionReceipts({ empty = false, children }: { empty?: boolean; childr
       <div aria-live="polite">
         {failing.map((d) => (
           <p className="deletion-line" key={d.job}>
-            <strong>{d.title}</strong> could not be deleted yet. It keeps trying, and until it goes through, anyone with its link may still open its files.
+            <strong dir="auto">{d.title}</strong> could not be deleted yet. It keeps trying, and until it goes through, anyone with its link may still open its
+            files.
           </p>
         ))}
       </div>
@@ -531,7 +533,7 @@ interface Shown {
   workspace?: string
 }
 /** That a page was deleted, by its name. */
-export const deletedSaid = (title: string): string => `“${title}” was deleted.`
+export const deletedSaid = (title: string): string => `“${theirs(title)}” was deleted.`
 /** What a page's box to its agent keeps what is typed in it under, in this tab. */
 const talkDraft = (user: string, page: string): string => `page ${user} ${page}`
 /** Lets go of what was typed to the agents of pages that are there no more. The page on the screen is `sayDeleted`'s, which offers its words to be copied. */
@@ -574,7 +576,7 @@ const takenAway = new Set<string>()
  * `leaving` is called as It is asked to, while the page is still where it was.
  */
 const deleteAsked = (convex: ConvexReactClient, page: { id: string; title: string }, leaving?: () => void): Asked => ({
-  title: `Delete “${page.title}”?`,
+  title: `Delete “${theirs(page.title)}”?`,
   said: 'It will leave every display.',
   act: 'Delete',
   danger: true,
@@ -708,7 +710,7 @@ export function BarMeta({ parts }: { parts: readonly (string | null | undefined)
         // biome-ignore lint/suspicious/noArrayIndexKey: a fixed few, in a fixed order
         <span key={i} className="page-nav-meta-part">
           {i > 0 && <span className="page-nav-meta-dot" />}
-          {part}
+          <bdi>{part}</bdi>
         </span>
       ))}
     </div>
@@ -875,7 +877,9 @@ export function PageView({
         <header className="page-bar page-nav">
           <BarWay stays={lockedHere} />
           <div className="page-nav-titlewrap">
-            <h1 className="page-title page-nav-title">{title}</h1>
+            <h1 className="page-title page-nav-title" dir="auto" title={title}>
+              {title}
+            </h1>
           </div>
         </header>
         {unreachable && <NotReached />}
@@ -929,7 +933,7 @@ export function PageView({
         <div className="page-nav-mid">
           <div className="page-nav-titlewrap">
             {/* A long name is cut short in the bar, and is whole here */}
-            <h1 ref={headed} className="page-title page-nav-title" title={title}>
+            <h1 ref={headed} className="page-title page-nav-title" dir="auto" title={title}>
               {title}
             </h1>
             <BarMeta parts={[agentName(page.agent), page.machine, ago(page.updatedAt, now)]} />
@@ -1783,7 +1787,7 @@ function Talk({
               <IconSend />
             </button>
             {/* That it is on its way, waits here or went the bar says aloud, as of anything done on the page. What was refused is said here, with why, and what is too long to send */}
-            <Aloud>{tooLong ? tooLongSaid(null) : turnedDown ? `${deliverySaid(turnedDown.delivery, agent)}: ${turnedDown.text}` : ''}</Aloud>
+            <Aloud>{tooLong ? tooLongSaid(null) : turnedDown ? `${deliverySaid(turnedDown.delivery, agent)}: ${theirs(turnedDown.text)}` : ''}</Aloud>
             {tooLong && <span className="page-talk-long">{tooLongSaid(length)}</span>}
             {/* Why words It refused were refused, beside them where they are in the box to be mended. Not in it, they are said above it, with why */}
             {(error || (refused && refused.text === text)) && (
@@ -1811,7 +1815,7 @@ function Working({
   expectedRun,
   note,
   user,
-  machine,
+  machine: called,
   machineSeenAt,
   agent,
   mayStop = true,
@@ -1828,6 +1832,7 @@ function Working({
   /** Whether this browser may stop it: a screen may not stop a workspace's agent, and is told that it works and no more. */
   mayStop?: boolean
 }) {
+  const machine = called && theirs(called)
   const stop = useMutation(api.artifacts.stop)
   // A stop is It's to keep, and It has it only once It has answered. Until then it is in this
   // tab alone: it is said to be on its way, and not to have been asked
@@ -1987,7 +1992,7 @@ function StatusSaid({
   ask,
   artifactId,
   user,
-  machine,
+  machine: called,
   machineSeenAt,
   machineGone,
   machinePaused,
@@ -2058,6 +2063,7 @@ function StatusSaid({
    */
   workspace?: boolean
 }) {
+  const machine = called && theirs(called)
   const convex = useConvex()
   const setWake = useMutation(api.machines.wake)
   const retry = useMutation(api.actions.retry)
@@ -2119,7 +2125,7 @@ function StatusSaid({
     | undefined
   // Older backends give the machine's ID only with wake details. Otherwise its name must
   // identify exactly one machine; two machines with the same name cannot be told apart here.
-  const matches = machines?.filter((m) => (wakes ? m.id === wakes.machineId : machine !== null && m.name === machine))
+  const matches = machines?.filter((m) => (wakes ? m.id === wakes.machineId : called !== null && m.name === called))
   const readiness: PageConnection | undefined =
     connection ??
     (fallback ? (reportedConnection(harness, matches?.length === 1 ? matches[0] : undefined) ?? { harness, state: 'unknown', queue: false }) : undefined)
@@ -2332,7 +2338,7 @@ function StatusSaid({
   // is what would get it there. (While a run It reopened is working, the bar is about that run,
   // with Stop: a run of the conversation gives back what was set aside for it by itself)
   const askRetry = async () => {
-    if (!(await ask({ ...retryAsked(agent ?? 'your agent', machine ?? 'its machine', workspace), act: 'Try again' }))) return
+    if (!(await ask({ ...retryAsked(agent ?? 'your agent', called ?? 'its machine', workspace), act: 'Try again' }))) return
     setRetrying(true)
     const release = holdPending(user)
     retry({ artifactId, expectedSession: thisSession() })
@@ -2448,7 +2454,7 @@ function StatusSaid({
           className="link"
           title="Its conversation may be closed. Reopen it for this click, and from now on."
           onClick={async () => {
-            if (await ask({ ...wakeAsked(agent ?? 'your agent', machine ?? 'its machine'), act: 'Turn on Auto-wake' }))
+            if (await ask({ ...wakeAsked(agent ?? 'your agent', called ?? 'its machine'), act: 'Turn on Auto-wake' }))
               orWaits(setWake({ machineId: wakes.machineId as Id<'machines'>, harness: wakes.harness, on: true })).catch((err) =>
                 say(refusal(err).message, 'error'),
               )
@@ -2522,10 +2528,10 @@ const DOWN_TRIES = 3
 /** What the person is asked before what was set aside on a page is tried again, which may reopen its conversation with nobody there. */
 export const retryAsked = (agent: string, machine: string, workspace = false): { title: string; said: string } => ({
   title: `Try again to hand this to ${agent}?`,
-  said: `${machine} tries it as it would anything just done here, which reopens its conversation, with nobody watching${workspace ? '' : ', where Auto-wake is on'}.`,
+  said: `${theirs(machine)} tries it as it would anything just done here, which reopens its conversation, with nobody watching${workspace ? '' : ', where Auto-wake is on'}.`,
 })
 /** What the person is asked before closed conversations of an agent app may be reopened on a machine, where they switch it on from a page. */
 export const wakeAsked = (agent: string, machine: string): { title: string; said: string } => ({
-  title: `Turn on Auto-wake for ${agent} on ${machine}?`,
+  title: `Turn on Auto-wake for ${agent} on ${theirs(machine)}?`,
   said: `It then runs ${agent} there, with nobody watching, when you use a page whose conversation is closed. You can turn it off under Machines.`,
 })

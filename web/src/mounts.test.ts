@@ -559,7 +559,7 @@ describe('a page published again while it is on the screen', () => {
     client.action.mockImplementation(ticket)
     expect(host.querySelectorAll('.mounts > .mount').length).toBe(1)
     expect(host.querySelector('.mounts > .mount')?.hasAttribute('data-behind')).toBe(false)
-    expect(host.querySelector('.mount-note[role=alert]')?.textContent).toContain('No ticket is available')
+    expect(host.querySelector('.mount-note[role=alert]')?.textContent).toContain('It could not open this just now.')
   })
 
   test('one that loads and never says it is ready is put in front all the same, once it has had its time', async () => {

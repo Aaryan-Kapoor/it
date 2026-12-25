@@ -14,6 +14,7 @@ import { dismissMessage, messageWorkspace, outboxChanges, pendingMessages, sendi
 import { holdPending } from './pending'
 import { alternativesFor, type MachineRow, machineOnline, startRefused } from './start-data'
 import { fillComposer, type StartFill } from './startfill'
+import { theirs } from './theirs'
 import { type FailureWords, promptAgain, type Remedy, remedyLabel, statusNow, type Workspace } from './workspace-words'
 
 /** The workspace as the backend gives it, with its status as it stands by this browser's clock, looked at every second. */
@@ -267,7 +268,7 @@ const forGood = (err: unknown): boolean => {
 export function filesNotAgain(files: readonly FileSaid[]): string | null {
   if (!files.length) return null
   return files.length === 1
-    ? `The file sent with the first try, ${files[0]!.name}, cannot be sent again.`
+    ? `The file sent with the first try, ${theirs(files[0]!.name)}, cannot be sent again.`
     : `The ${files.length} files sent with the first try cannot be sent again.`
 }
 
@@ -304,7 +305,7 @@ export function useRemedies(
     if (!owner) break
     if (r === 'retry' && canRetry) list.push({ r, label: remedyLabel(r) })
     else if (r === 'other-app' && alt.app) list.push({ r, label: remedyLabel(r, appChoiceName(alt.app.harness, alt.app.via)) })
-    else if ((r === 'other-app' || r === 'machine') && alt.machine) list.push({ r: 'machine', label: remedyLabel('machine', alt.machine.name) })
+    else if ((r === 'other-app' || r === 'machine') && alt.machine) list.push({ r: 'machine', label: remedyLabel('machine', theirs(alt.machine.name)) })
     else if (r === 'machine' || r === 'machines' || ((r === 'folder' || r === 'edit' || r === 'mode') && here)) list.push({ r, label: remedyLabel(r) })
   }
   const unique = list.filter((x, i) => list.findIndex((y) => y.r === x.r) === i)
@@ -316,7 +317,7 @@ export function useRemedies(
   const chosen: Chosen = offered ? { ...(model ? { model } : {}), ...(effort ? { effort } : {}) } : {}
   const choiceNote = offered
     ? null
-    : `The ${model ? 'model' : 'effort'} chosen for it is not offered on ${w.machine.name ?? 'its machine'} any more. Try again starts it with ${appName(w.harness)}’s default.`
+    : `The ${model ? 'model' : 'effort'} chosen for it is not offered on ${theirs(w.machine.name ?? 'its machine')} any more. Try again starts it with ${appName(w.harness)}’s default.`
 
   /** The whole of what was asked: from the backend where it says it, or else the first of the person's words it keeps. */
   const prompt = async (): Promise<string> => {
@@ -413,7 +414,7 @@ export const refused = (err: unknown): string => refusal(err).message
  * card's menu on Pages and the workspace's own menu say it in the same words, in the site's own toast.
  */
 export function sayArchived(title: string, bringBack: () => Promise<unknown>): void {
-  say(`Archived “${title}”.`, 'info', {
+  say(`Archived “${theirs(title)}”.`, 'info', {
     label: UNDO,
     run: () =>
       void orWaits(bringBack()).then(
@@ -427,7 +428,7 @@ export function sayArchived(title: string, bringBack: () => Promise<unknown>): v
 export const pinnedSaid = (pinned: boolean): string => (pinned ? 'Pinned' : 'Unpinned')
 
 /** What is said once an archived workspace is brought back. */
-export const backSaid = (title: string): string => `“${title}” is back among your pages.`
+export const backSaid = (title: string): string => `“${theirs(title)}” is back among your pages.`
 
 /** What is said when Stop finds nothing running, wherever it was pressed. */
 export const NOTHING_TO_STOP = 'Nothing was running to stop.'

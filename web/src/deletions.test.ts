@@ -106,7 +106,7 @@ test('an older backend without the receipt query leaves ordinary pages usable an
     { id: 'page-1', slug: 'trip-plan', title: 'Trip plan', version: 1, updatedAt: Date.now(), agent: null, machine: null, pending: 0, pinned: false },
   ])
   expect(host.querySelector('a[href="/p/trip-plan"]')).not.toBeNull()
-  expect(host.querySelector('button[aria-label="Delete"]')).not.toBeNull()
+  expect(host.querySelector('button[aria-label="Delete Trip plan"]')).not.toBeNull()
   expect(host.querySelector('[aria-label="Page deletions"]')).toBeNull()
   expect(host.textContent).not.toContain('deletion confirmed')
 })

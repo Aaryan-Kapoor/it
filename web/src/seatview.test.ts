@@ -557,6 +557,22 @@ test('an agent that stopped with an error and gave no code says that alone in th
   expect(said()).toEqual(Array(2).fill('Claude Code stopped with an error · its turn ended with code 1'))
 })
 
+test('an agent’s words that run from right to left are kept from the site’s own around them, closed and open, and its line is whole in a title in both', async () => {
+  const said = 'أضفت حليب الشوفان (علبتان)، والسعر 4.50 €'
+  const w = { ...W, call: null, waitsOn: null }
+  const own = (sel: string) => [...host.querySelectorAll(`${sel} bdi`)].map((e) => e.textContent)
+  await seat({ w, tone: 'idle', line: { kind: 'idle', text: said, after: '37 min ago' } })
+  expect(own('.ws-cap-line')).toEqual([said, '37 min ago'])
+  expect(host.querySelector('.ws-cap-line')!.textContent).toBe(`${said} · 37 min ago`)
+  await seat({ w, tone: 'working', line: { kind: 'working', text: said }, open: true, conversation: [{ id: 'm1', who: 'agent', text: said, at: NOW }] })
+  expect(host.querySelector<HTMLElement>('.ws-p-state-t')!.title).toBe(said)
+  expect(own('.ws-p-state-t')).toEqual([said])
+  // Who said it and when are the site's, and are kept out of what says which way the bubble runs, which goes by the first letter in it that is in no such element
+  expect(own('.ws-m-agent')).toEqual(['Claude Code: ', host.querySelector('.ws-m-agent small')!.textContent])
+  expect([...host.querySelector('.ws-m-agent')!.childNodes].find((n) => n.nodeType === Node.TEXT_NODE)!.textContent).toBe(said)
+  expect(host.querySelector('.ws-where')!.closest<HTMLElement>('[title]')!.title).toBe(host.querySelector('.ws-where')!.textContent)
+})
+
 test('the open seat says when the agent was stopped or finished, and not when it last said something', async () => {
   const MIN = 60_000
   const w = { ...W, call: null, waitsOn: null, said: { text: 'Starting', at: NOW - 15 * MIN } }

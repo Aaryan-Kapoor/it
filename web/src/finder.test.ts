@@ -220,3 +220,21 @@ test('it is closed with the cross at the end of its field, which the sheet draws
   expect(/ {2}\.finder-footer:not\(\[data-more\]\),\s*\.finder-keys(?:,[^{}]*)? \{\s*display: none;/.test(noHover)).toBe(true)
   expect(/ {2}\.finder-close \{\s*display: flex;/.test(noHover)).toBe(true)
 })
+
+test('a name that is cut short in the list is whole in its title, and the machine is beside the app only where there are more than one', async () => {
+  const long = 'Everything that came of the renovation of the kitchen and the garden, with what each part of it cost'
+  const two = [
+    { ...PAGES[0]!, title: long, app: 'Codex', machine: 'Laptop' },
+    { ...PAGES[1]!, title: long, app: 'Codex', machine: 'Studio' },
+  ]
+  const host = await open(two)
+  expect([...host.querySelectorAll<HTMLElement>('.finder-result-title')].map((e) => [e.title, e.dir])).toEqual([
+    [long, 'auto'],
+    [long, 'auto'],
+  ])
+  const under = () => [...document.querySelectorAll('.finder-result-sub')].map((e) => e.textContent!.split(' · ').at(-1))
+  expect(under()).toEqual(['Laptop', 'Studio'])
+  done()
+  await open(two.map((p) => ({ ...p, machine: 'Laptop' })))
+  expect(under()).not.toContain('Laptop')
+})

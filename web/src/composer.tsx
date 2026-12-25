@@ -24,10 +24,10 @@ import {
   askGlyph,
   FolderMenu,
   MachineMenu,
+  MachineSaid,
   type MenuName,
   ModelMenu,
   ModelSaid,
-  machineSaid,
   NoAppSaid,
   opens,
   PlusMenu,
@@ -40,6 +40,7 @@ import { Settling } from './notifications'
 import { POP_ID, usePhone } from './pop'
 import { newClientId, type ScreenRow, startRefusal } from './start-data'
 import { type StartGoing, startWith } from './startfiles'
+import { theirs } from './theirs'
 import { used } from './used'
 
 /**
@@ -464,7 +465,9 @@ export function Composer({
               <span className="cp-att-pic" data-file={p.file.type.startsWith('image/') ? undefined : ''}>
                 {p.file.type.startsWith('image/') ? <Thumb file={p.file} label={p.file.name} /> : <Glyph name="file" size={14} />}
               </span>
-              <b title={p.file.name}>{p.file.name}</b>
+              <b dir="auto" title={p.file.name}>
+                {p.file.name}
+              </b>
               {isPasted(p.file) && !busy && (
                 <button type="button" className="cp-att-edit" onClick={() => void edit(p)}>
                   Edit
@@ -474,7 +477,7 @@ export function Composer({
                 <button
                   type="button"
                   className="cp-att-x"
-                  aria-label={`Take off ${p.file.name}`}
+                  aria-label={`Take off ${theirs(p.file.name)}`}
                   title="Take it off"
                   onClick={() => {
                     att.remove(p.id)
@@ -557,7 +560,7 @@ export function Composer({
       {phone && notice && <div className="cp-note-row">{notice}</div>}
       <div className="cp-where">
         {!phone && <Glyph name="server" size={14} className="cp-wg" />}
-        {control('machine', 'cp-w', 'Machine', <span className="cp-cut">{machineSaid(c, now)}</span>, { lit: c.lit === 'machine' })}
+        {control('machine', 'cp-w', 'Machine', <MachineSaid c={c} now={now} />, { lit: c.lit === 'machine' })}
         {control(
           'folder',
           'cp-w cp-w--path',
@@ -572,7 +575,15 @@ export function Composer({
           <span className="cp-show">
             {!phone && <Glyph name="display" size={14} className="cp-wg" />}
             <span className="cp-label">Show on</span>
-            {control('show', 'cp-w', 'Show on', <span className="cp-cut">{shown?.name ?? 'this screen'}</span>, { other: showId !== null })}
+            {control(
+              'show',
+              'cp-w',
+              'Show on',
+              <span className="cp-cut" dir="auto" title={shown?.name}>
+                {shown?.name ?? 'this screen'}
+              </span>,
+              { other: showId !== null },
+            )}
           </span>
         )}
       </div>

@@ -8,6 +8,7 @@ import { type Findable, found as finds, nearness } from './grid-data'
 import { composing } from './keys'
 import { ago, navigate, useNow } from './lib'
 import { useDialogKeys } from './overlay'
+import { theirs } from './theirs'
 
 /** What the finder is called, wherever it is opened from. The search over the grid is another field, and goes by another name. */
 export const FIND_PAGE = `Find a ${NOUN.one}`
@@ -45,6 +46,8 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
   }, [pages, typed])
   const found = all.slice(0, LISTED_MOST)
   const more = all.length > found.length ? `The first ${found.length} of ${all.length} ${NOUN.many}. Type${typed.trim() ? ' more' : ''} to narrow them.` : ''
+  // Named beside the app only where there are more than one, as on a card: it is what tells two pages of one name apart
+  const machines = useMemo(() => new Set(pages.map((p) => p.machine).filter(Boolean)).size, [pages])
   useEffect(() => {
     const t = requestAnimationFrame(() => setShown(true))
     return () => cancelAnimationFrame(t)
@@ -53,7 +56,7 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
   const active = is >= 0 ? is : Math.min(choice.at, Math.max(0, found.length - 1))
   const setAt = (at: number) => choose({ id: found[at]?.id ?? null, at })
   // With no pages at all there is nothing a search could have missed, and none is answered
-  const nothing = pages.length === 0 ? `No ${NOUN.many} yet` : `No ${NOUN.many} match “${typed.trim()}”`
+  const nothing = pages.length === 0 ? `No ${NOUN.many} yet` : `No ${NOUN.many} match “${theirs(typed.trim())}”`
   const open = (p: Findable | undefined) => {
     if (!p) return
     onClose()
@@ -89,6 +92,7 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
           <input
             ref={field}
             className="finder-input"
+            dir="auto"
             // biome-ignore lint/a11y/noAutofocus: opened by the person a moment ago, to type in
             autoFocus
             placeholder={`${FIND_PAGE}…`}
@@ -146,7 +150,9 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
               <div className="finder-result-title" dir="auto" title={p.title}>
                 {p.title}
               </div>
-              <div className="finder-result-sub">{[p.app, ago(p.updatedAt, now)].filter(Boolean).join(' · ')}</div>
+              <div className="finder-result-sub">
+                {[p.app, ago(p.updatedAt, now), machines > 1 && p.machine ? theirs(p.machine) : null].filter(Boolean).join(' · ')}
+              </div>
             </div>
           ))}
         </div>

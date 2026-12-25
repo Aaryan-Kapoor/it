@@ -19,7 +19,7 @@
 import { TAKES } from '@it/protocol'
 import { type KeyboardEvent, useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { appName } from './appmark'
-import { changeDraft, draftOf, useAttach, useDraft, useDropped } from './attach'
+import { changeDraft, draftOf, filesSaid, useAttach, useDraft, useDropped } from './attach'
 import { useBack } from './back'
 import { CallCount, CallWindow, useQueue } from './calls'
 import { Composer, type Sent, useStarting } from './composer'
@@ -34,6 +34,7 @@ import { notePillHinted, PillHint, pillHinted } from './pillhint'
 import { pressClosedMenu, usePhone } from './pop'
 import type { MachineRow, ScreenRow } from './start-data'
 import { onStartFill, type StartFill, takeStartFiles, takeStartFill } from './startfill'
+import { theirs } from './theirs'
 import { used } from './used'
 import './pill.css'
 
@@ -272,6 +273,8 @@ export function Pill({
   })
 
   const typed = draft.text.trim()
+  /** What was left in the composer, as the pill says it on one line: the words, or how many files where there are no words. Nothing where nothing was. */
+  const left = typed.replace(/\s+/g, ' ') || (takesFiles && draft.files.length ? filesSaid(draft.files.length) : '')
   // The words of a start on its way are no draft: they are kept until it is made, and said to be starting
   const starting = useStarting()
   const draftSaid = typed && starting === draft.text ? 'Starting' : 'Draft'
@@ -325,7 +328,7 @@ export function Pill({
   const [sayAt, setSayAt] = useState(0)
   const [turning, setTurning] = useState<'out' | 'in' | null>(null)
   useEffect(() => {
-    if (holds !== 'rest' || typed || stillPlease()) return
+    if (holds !== 'rest' || left || stillPlease()) return
     let next: ReturnType<typeof setTimeout> | undefined
     let frame = 0
     const every = setInterval(() => {
@@ -344,7 +347,7 @@ export function Pill({
       cancelAnimationFrame(frame)
       setTurning(null)
     }
-  }, [holds, typed])
+  }, [holds, left])
 
   /** Shakes the pill: Enter was pressed with nothing written, which starts nothing. */
   const nope = () => {
@@ -376,8 +379,7 @@ export function Pill({
     openPill({ typed: e.key, by: 'keyboard' })
   }
 
-  const flat = typed.replace(/\s+/g, ' ')
-  const who = c.app && c.machine ? `${c.model?.name ?? appName(c.app.harness)} · ${c.machine.name}` : null
+  const who = c.app && c.machine ? `${c.model?.name ?? appName(c.app.harness)} · ${theirs(c.machine.name)}` : null
   return (
     <>
       {/* What is behind the composer is dimmed. Nothing behind a call is */}
@@ -394,7 +396,7 @@ export function Pill({
       <div className="pl-dock" data-shape={shape}>
         {takesFiles && att.chooser}
         {/* Not before there is an agent to start, which the note says can be done from here: it is kept for when there is */}
-        {who && !hinted && holds === 'rest' && calls.known && needs === 0 && !typed && (
+        {who && !hinted && holds === 'rest' && calls.known && needs === 0 && !left && (
           <PillHint
             onTry={() => setHolds('composer')}
             onGone={(keys) => {
@@ -416,17 +418,17 @@ export function Pill({
                 ref={words}
                 type="button"
                 className="pl-words"
-                aria-label={typed ? `${draftSaid}: ${flat}` : 'Make something new'}
+                aria-label={left ? `${draftSaid}: ${theirs(left)}` : 'Make something new'}
                 aria-describedby={who ? whoId : undefined}
                 onClick={() => openComposer('composer_click')}
                 onKeyDown={typeIn}
               />
               <span className="pl-say" aria-hidden="true">
-                <span data-draft={typed ? '' : undefined} data-turning={turning ?? undefined}>
-                  {typed ? (
+                <span className={left ? 'one-line' : undefined} data-draft={left ? '' : undefined} data-turning={turning ?? undefined}>
+                  {left ? (
                     <>
                       <small>{draftSaid}</small>
-                      {flat}
+                      <bdi>{left}</bdi>
                     </>
                   ) : (
                     says[sayAt % says.length]

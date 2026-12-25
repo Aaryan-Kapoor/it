@@ -229,6 +229,27 @@ body {
   color: var(--fg);
 }
 
+/* Words that a person or an agent wrote, which run their own way (theirs.ts). A name of two hundred
+   letters or a path has no space to break at, and breaks wherever it must */
+bdi,
+[dir="auto"] {
+  overflow-wrap: anywhere;
+}
+/* One line with the site's words and somebody's in it: it is theirs that are cut where the line has no room, at their own end */
+.one-line {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  overflow: hidden;
+  white-space: pre;
+}
+.one-line > bdi {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 button,
 input,
 select,
@@ -1976,12 +1997,14 @@ a.card-preview {
   min-width: 0;
 }
 
+/* A name in one line stays where the names over and under it are, whichever way it runs, and is cut at its own end */
 .card-title {
   font-size: var(--t-body);
   font-weight: 600;
   letter-spacing: -0.014em;
   color: var(--fg);
   line-height: 1.35;
+  text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1991,6 +2014,10 @@ a.card-title {
   display: flex;
   align-items: center;
   text-decoration: none;
+}
+/* The pin and the dot before a name keep their size where it is cut short */
+a.card-title > :not([dir]) {
+  flex: none;
 }
 a.card-title > [dir] {
   min-width: 0;
@@ -2056,7 +2083,7 @@ input.card-title::selection {
   display: inline-block;
   width: 6px;
   height: 6px;
-  margin-right: 7px;
+  margin-inline-end: 7px;
   border-radius: 50%;
   background: var(--fg-muted);
   vertical-align: 2px;
@@ -3079,8 +3106,9 @@ input.card-title::selection {
   background: var(--wait);
   box-shadow: 0 0 0 3px color-mix(in srgb, var(--wait) 24%, transparent);
 }
+/* As wide as its words, so that a short one that runs from right to left stands beside its dot too */
 .call-sentence {
-  flex: 1;
+  margin-right: auto;
   min-width: 0;
   font-weight: 600;
   overflow-wrap: anywhere;
@@ -3179,7 +3207,7 @@ input.card-title::selection {
   box-shadow: inset 0 0 0 1px var(--line);
 }
 .call-seen span {
-  flex: 1;
+  margin-right: auto;
   min-width: 0;
   overflow-wrap: anywhere;
 }
@@ -3768,6 +3796,7 @@ iframe.page-frame.is-loaded {
   font-size: var(--t-base);
   font-weight: 500;
   color: var(--fg);
+  text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -4203,6 +4232,13 @@ iframe.page-frame.is-loaded {
 }
 .note-text {
   overflow-wrap: anywhere;
+  /* The lines its agent wrote it in are kept, as wherever else an agent's words are */
+  white-space: pre-line;
+}
+/* However many they are, what comes over the screen keeps its buttons in it */
+.toast-text.note-text {
+  max-height: 60dvh;
+  overflow-y: auto;
 }
 .notif-item--done .note-text,
 .notif-item--done .notif-item-meta {

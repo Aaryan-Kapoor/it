@@ -13,6 +13,7 @@ import { api, heardBy, type Id, navigate, useNow } from './lib'
 import { orWaits, say } from './notifications'
 import { Quietly } from './quietly'
 import { STAR_URL } from './star'
+import { theirs } from './theirs'
 import { used, useShown } from './used'
 import { openWhatsNew } from './whatsnew'
 
@@ -262,24 +263,25 @@ const isStale = ({ is, to }: Offer): boolean => is === 'done' && newer(to, versi
 /** What the bar says: a few words that stand out, and a sentence after them. */
 function wordsOf(offer: Offer): [string, string] {
   const { m, is, to } = offer
-  const on = m.runsIt ? '' : ` on ${m.name}`
+  const name = theirs(m.name)
+  const on = m.runsIt ? '' : ` on ${name}`
   switch (is) {
     case 'out':
       return [
-        m.runsIt ? 'A new version of It is out' : `${m.name} can update to It ${to}`,
+        m.runsIt ? 'A new version of It is out' : `${name} can update to It ${to}`,
         m.runs?.length ? '' : `${m.runsIt ? `${m.connectorVersion} to ${to}` : `It has ${m.connectorVersion}`}. Your pages stay as they are.`,
       ]
     case 'working':
     case 'restarting':
       return [`Updating It${on} to ${to}…`, 'You can leave this page.']
     case 'installed':
-      return [`It ${to} is installed${on}`, `Restart It on ${m.name} to finish.`]
+      return [`It ${to} is installed${on}`, `Restart It on ${name} to finish.`]
     case 'done':
       return [`It is updated to ${to}`, isStale(offer) ? 'Reload this tab to use it.' : '']
     case 'not-heard':
-      return [`It ${to} is installed and has not started`, `Run \`it service logs\` on ${m.name} to see why.`]
+      return [`It ${to} is installed and has not started`, `Run \`it service logs\` on ${name} to see why.`]
     default:
-      return ['The update did not finish', `${m.name} still runs ${m.connectorVersion}. ${(is === 'failed' && m.upgrade?.why) || ''}`.trim()]
+      return ['The update did not finish', `${name} still runs ${m.connectorVersion}. ${(is === 'failed' && m.upgrade?.why) || ''}`.trim()]
   }
 }
 
@@ -335,7 +337,7 @@ function Bar({ empty }: { empty?: boolean }) {
           type="button"
           className="update-go"
           disabled={!on}
-          title={on ? undefined : `${m.name} is off`}
+          title={on ? undefined : `${theirs(m.name)} is off`}
           onClick={() => {
             press(m)
             // The button goes as the update begins, and the keys stay on the bar that says so
