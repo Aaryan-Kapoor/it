@@ -6,7 +6,8 @@
 // it, or a photo is taken, the question has the whole row but the way back and what is live: its
 // words are in sight and nothing lies over its buttons, whatever the bar said a moment before and
 // however many other pages need the person. And the row stays one, so that the page under it does
-// not move, while the microphone or the camera is live and on a display locked to the page.
+// not move, while the microphone or the camera is live, on a display locked to the page and in a
+// tab that is offered to be loaded again after an update.
 import { existsSync, readFileSync } from 'node:fs'
 import http from 'node:http'
 import type { AddressInfo } from 'node:net'
@@ -44,7 +45,8 @@ export class ConvexReactClient {}
 export const ConvexProvider = ({ children }) => children
 `
 const SESSION = `
-const session = { loaded: true, paired: true, user: 'user-1', session: 's1', role: 'owner', code: null, wait: null, service: { functions: 'current' } }
+const version = new URLSearchParams(location.search).has('updated') ? { version: '999.0.0' } : {}
+const session = { loaded: true, paired: true, user: 'user-1', session: 's1', role: 'owner', code: null, wait: null, service: { functions: 'current', ...version } }
 module.exports = { useSession: () => session, current: () => session }
 `
 /** The site's own media.ts, but for what is live to the page, which the address says: no device is opened for it. */
@@ -181,6 +183,7 @@ describe.skipIf(!installed)('the bar over a page on a phone', () => {
     ['of the browser’s, with the microphone live', 'live=mic', "browserAsks(['camera'])"],
     ['for the microphone on a display locked to the page', 'locked', "pageAsks(['mic'])"],
     ['whether to take the photo', '', 'photo()'],
+    ['for the microphone in a tab from before an update', 'updated', "pageAsks(['mic'])"],
   ])(
     'a question %s has its words in sight, and nothing over its buttons',
     async (_which, address, does) => {
@@ -205,6 +208,9 @@ describe.skipIf(!installed)('the bar over a page on a phone', () => {
     ['the camera and the microphone are live', 'live=mic,cam', 320],
     ['the display is locked to the page', 'locked', 360],
     ['the display is locked to the page and the microphone is live', 'locked&live=mic', 360],
+    ['the microphone is live in a tab from before an update', 'updated&live=mic', 320],
+    ['nothing is live in a tab from before an update', 'updated', 320],
+    ['the display is locked to the page in a tab from before an update', 'locked&updated', 360],
     ['nothing is live', '', 320],
   ])(
     'keeps its one row while %s, and does not move the page down',
