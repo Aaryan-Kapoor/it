@@ -177,12 +177,13 @@ const JOIN_WAYS: { way: JoinWay; label: string }[] = [
  * It is installed first, and the joining alone is pasted when the install asks. A computer that
  * has the command already runs the joining alone. Each command has a line of its own, the
  * dialog's whole width, with Copy over it. Every one names this machine's address on the
- * person's network, which another computer can reach only once the network is on: until then
- * the dialog shows how to turn it on, and the commands appear by themselves.
+ * person's network, over plain http as `it login` takes it, which another computer can reach only
+ * once the network is on: until then the dialog shows how to turn it on, and the commands appear
+ * by themselves.
  */
 function AddMachine({ onClose, machines }: { onClose: () => void; machines: Machine[] }) {
   const convex = useConvex()
-  const where = useWhere()
+  const where = useWhere(true)
   const of = useCode(() => convex.mutation(api.sessions.inviteMachine, {}), machines)
   const [way, setWay] = useState<JoinWay>('sh')
   const tabs = useRef<(HTMLButtonElement | null)[]>([])

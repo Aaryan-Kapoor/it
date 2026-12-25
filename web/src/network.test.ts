@@ -773,6 +773,20 @@ describe('adding a machine', () => {
     })
     expect(document.querySelector('.pair-command')).toBeNull()
     expect(document.body.textContent).toContain('That code has run out.')
+  test('It’s address over https, which `it login` refuses, is in no command: another is given, and with none the network is offered as with no address at all', async () => {
+    const SECURE = 'https://studio.tail1234.ts.net:4702'
+    watched['network:get'] = { on: true, addresses: [SECURE, LAN] }
+    await machines()
+    await press('Add a machine')
+    await press('Has It')
+    expect(text('.pair-command.join code')).toBe(`it login --url ${LAN} --code ${CODE}`)
+    expect(document.querySelector('.pairing')!.textContent).not.toContain('https://studio')
+    // With the network off it is the one address there is, and no machine can join at it
+    await networkIs({ on: false, addresses: [SECURE] })
+    expect(document.querySelector('.pair-command')).toBeNull()
+    expect(document.querySelector('.pairing')!.textContent).toContain('Only the machine It runs on can reach It.')
+  })
+
     const { ConvexError } = await import('convex/values')
     answers['sessions:inviteMachine'] = () => Promise.reject(new ConvexError({ code: 'rate_limited', message: 'Too many at once. Try again in a moment.' }))
     await press('Make another')

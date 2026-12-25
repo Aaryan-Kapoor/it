@@ -32,9 +32,10 @@ const ownAddress = (): string | null => (pairingAddress('') === null ? null : lo
 /**
  * The addresses another device can open It at. The address this browser itself reached the
  * site by comes first when another device could use it, since it is known to work; then the
- * ones the service gave, in its order.
+ * ones the service gave, in its order. A machine that joins asks It over plain http and refuses
+ * any other address (`it login`), so with `toJoin` those over https are left out.
  */
-export function useWhere(): Where {
+export function useWhere(toJoin = false): Where {
   const said = useQuery(api.network.get, {}) as { on: boolean; addresses: string[] } | undefined
   const [chosen, choose] = useState<string | null>(null)
   const here = ownAddress()
@@ -43,6 +44,7 @@ export function useWhere(): Where {
   const origins = new Map<string, string>()
   for (const address of [...(here ? [here] : []), ...(said?.addresses ?? [])]) {
     const origin = new URL(address).origin
+    if (toJoin && !origin.startsWith('http://')) continue
     if (!origins.has(origin)) origins.set(origin, address)
   }
   const all = [...origins.values()]
