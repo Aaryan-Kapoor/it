@@ -16,7 +16,8 @@
 @media (prefers-color-scheme: light) {
   .pl-dock,
   .pl-fly {
-    --pl-glass: rgba(255, 255, 255, 0.82);
+    /* What it says at rest is read over a dark page too, which more of it would let through */
+    --pl-glass: rgba(255, 255, 255, 0.9);
     --pl-glass-open: rgba(255, 255, 255, 0.97);
     --pl-shadow:
       0 1px 2px rgba(0, 0, 0, 0.08), 0 16px 44px -14px rgba(0, 0, 0, 0.3), 0 50px 110px -40px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.9);
@@ -181,7 +182,7 @@
 }
 .pl-say small {
   margin-right: 8px;
-  color: var(--fg-faint);
+  color: var(--fg-muted);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.08em;
@@ -235,7 +236,7 @@
   max-width: 260px;
   padding-left: 12px;
   border-left: 1px solid var(--line);
-  color: var(--fg-faint);
+  color: var(--fg-muted);
   font-size: 12.5px;
   line-height: 18.75px;
   white-space: nowrap;
