@@ -92,6 +92,7 @@ import {
   pairAsScreen,
   paired,
   refusedWith,
+  SENT_AS_IT_CLOSED,
   screenCode,
   showingOf,
   showsItsView,
@@ -350,12 +351,13 @@ function nowPairedOrClosed(b) {
 const STILL_LOST = /^\[CONVEX A\(pictures:still\)\] Connection lost while action was in flight$/
 /**
  * What a browser may say while the door, or the whole service, is closed and opened again under a
- * site that is open in it: that its live connection could not be made, that a request to the site or
- * to the pages could not, and, as often as the run saw one go unanswered (`lost`), that a still copy
- * it had asked for was lost.
+ * site that is open in it: that its live connection was closing as it sent something on it, that a
+ * new one could not be made, that a request to the site or to the pages could not, and, as often as
+ * the run saw one go unanswered (`lost`), that a still copy it had asked for was lost.
  */
 const closedUnder = (site, itsPages, because, lost) => [
   { says: STILL_LOST, written: true, may: true, times: lost, because },
+  { says: SENT_AS_IT_CLOSED, may: true, times: 3, because },
   { says: noConnectionTo(site), may: true, times: 20, because },
   { says: notMade('ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_EMPTY_RESPONSE'), of: under(`${site}/`), may: true, times: 20, because },
   { says: notMade('ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_EMPTY_RESPONSE'), of: under(`${itsPages}/`), may: true, times: 20, because },
