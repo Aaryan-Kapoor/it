@@ -264,7 +264,7 @@ export function Composer({
         ...(forGood ? { id: null } : {}),
         said: {
           of: sentText,
-          text: r.code === 'unavailable' && r.notPaired ? r.message : r.code === 'conflict' && r.locked ? r.message : startRefusal(r, app, machine),
+          text: startRefusal(r, app, machine),
         },
       })
     } finally {

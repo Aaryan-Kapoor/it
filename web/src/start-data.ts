@@ -19,7 +19,9 @@ import {
   wakeModeOf,
   workspaceStatus,
 } from '@it/protocol'
+import { ConvexError } from 'convex/values'
 import { appChoiceName, appName } from './appmark'
+import { refusal } from './lib'
 
 // ---------- what the backend gives ----------
 
@@ -130,7 +132,7 @@ export function standing(w: WorkspaceRow, now: number): { status: WorkspaceStatu
 
 export const atWork = (status: WorkspaceStatus): boolean => status === 'working' || status === 'starting' || status === 'waiting'
 
-/** A refusal from `workspaces.start`, in the sentence the composer says. */
+/** A refusal from `workspaces.start`, in the sentence a person is told, whichever way they started it: with the app and the machine named, which the backend leaves to the site. */
 export function startRefusal(
   said: {
     code: string
@@ -139,6 +141,7 @@ export function startRefusal(
     cannotStart?: unknown
     off?: unknown
     paused?: unknown
+    notPaired?: unknown
     retryAfterMs?: unknown
     filesGone?: unknown
   },
@@ -150,12 +153,20 @@ export function startRefusal(
   if (said.code === 'invalid' && said.cannotStart) return `It on ${machine} is too old to start ${app} from here. Update It there, or choose another machine.`
   if (said.code === 'unavailable' && said.paused) return `${machine} hands nothing to an agent for now. Update It there, or choose another machine.`
   if (said.code === 'unavailable' && said.off) return `${machine} is off. Start It there, or choose another machine.`
+  // The screen it was to be shown on, which the backend's own sentence is about
+  if (said.code === 'unavailable' && said.notPaired && said.message) return said.message
   if (said.code === 'conflict' && said.filesGone) return 'The files sent with this start are not kept any more. Attach them again, and start it again.'
   if (said.code === 'unavailable') return 'It could not be reached for long enough to finish the start. Start it again, and it goes on from where it stopped.'
   if (said.code === 'rate_limited') return 'Starts came too fast. Try again in a moment.'
   if (said.code === 'forbidden') return 'Only a browser paired as yours can start an agent.'
   if (said.code === 'not_found') return `${machine} is not one of your machines any more. Choose another.`
   return said.message || 'That did not start. Try again in a moment.'
+}
+
+/** A start that was refused, told in those words wherever the refusal is said, as `renaming` has a display's name in it (lib.ts). */
+export function startRefused(err: unknown, app: string, machine: string): Error {
+  const said = refusal(err)
+  return new ConvexError({ ...said, message: startRefusal(said, app, machine) })
 }
 
 // ---------- another way to start what failed ----------

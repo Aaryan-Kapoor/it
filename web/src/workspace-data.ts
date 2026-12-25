@@ -11,7 +11,7 @@ import { api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, use
 import { orWaits, say } from './notifications'
 import { dismissMessage, messageWorkspace, outboxChanges, pendingMessages, sendingProgress, thisSession, watchOutbox, workspaceOutbox } from './outbox'
 import { holdPending } from './pending'
-import { alternativesFor, type MachineRow, machineOnline } from './start-data'
+import { alternativesFor, type MachineRow, machineOnline, startRefused } from './start-data'
 import { fillComposer, type StartFill } from './startfill'
 import { type FailureWords, promptAgain, type Remedy, remedyLabel, statusNow, type Workspace } from './workspace-words'
 
@@ -302,7 +302,8 @@ export function useRemedies(
           key = await startAgain((args) => start(args), w, asked, w.harness, w.via, id)
         } catch (err) {
           if (forGood(err)) againIds.delete(named)
-          throw err
+          // In the composer's words, with both named, where the machine still has a name
+          throw w.machine.name === null ? err : startRefused(err, appChoiceName(w.harness, w.via), w.machine.name)
         }
         againIds.delete(named)
         // The start that failed has its successor, and goes from Pages; it is still under Archived
