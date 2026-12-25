@@ -623,7 +623,8 @@ function AppRow({ m, h, online, act, refused }: { m: Machine; h: Harness; online
         aria-label={`${appName(h.id)}, ${m.name}`}
         aria-checked={on.shown}
         checked={on.shown}
-        disabled={fixed}
+        // One that is too old cannot be turned on, and one that is on can always be turned off
+        disabled={fixed && !wanted}
         // One box at a time: two ticked in quick succession must not undo each other
         onChange={() => on.choose(!on.shown, act(toggle({ machineId, harness: h.id, on: !on.shown }), h.id))}
       />

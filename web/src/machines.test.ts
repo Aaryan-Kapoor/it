@@ -437,6 +437,20 @@ describe('a switch or a choice of an app, from when it is pressed', () => {
     expect([switches()[1]!.checked, switches()[1]!.disabled]).toEqual([false, true])
     expect(line()).toContain(says)
   })
+
+  test('an app that is on and too old can be turned off, and only then has a switch that does nothing', async () => {
+    const old = (wanted: string[]) =>
+      ready({ harnesses: [{ id: 'codex', version: '0.1.0', addon: 'too_old', detail: 'It needs Codex 0.160.0 or newer, and this one is 0.1.0.' }], wanted })
+    machines = [old(['codex'])]
+    await shown()
+    expect([switches()[0]!.checked, switches()[0]!.disabled]).toEqual([true, false])
+    await press(0)
+    expect(asked).toEqual([{ name: 'machines:toggle', args: { machineId: 'machine-1', harness: 'codex', on: false } }])
+    machines = [old([])]
+    await again()
+    expect([switches()[0]!.checked, switches()[0]!.disabled]).toEqual([false, true])
+    expect(row('Codex').querySelector('.check-note')!.textContent).toBe('Version too old')
+  })
 })
 
 describe('the Machines page', () => {
