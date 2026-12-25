@@ -616,6 +616,9 @@ export const forArtifact = query({
       // When it goes if no agent has taken it by then, as the hourly sweep of what nobody took
       // counts it: from when It got it. What was handed over goes a week after, and is done with
       expiresAt: x.delivery === 'handed_off' ? null : x.createdAt + RETENTION.pendingActionDays * 86_400_000,
+      // What the person typed above the page, by the id their browser sent it under: a tab that was
+      // loaded again since, or did not send it itself, finds by it what became of what it says was sent
+      ...(x.name === MESSAGE ? { typedAs: x.clientActionId } : {}),
       // What a click carried is for the agent; the site only needs to show where it got to
       ...(c.kind === 'machine' ? { payload: x.payload } : {}),
     }))

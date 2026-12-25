@@ -4,7 +4,7 @@ import { ALIVE, CODEX_INTERRUPTED, LIMITS, type MessageFate, NOUN, QUOTA, T3_CHE
 import { type ConvexReactClient, useConvex, useMutation, useQuery } from 'convex/react'
 import { Component, type CSSProperties, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { AppMark } from './appmark'
-import { draftOf, dropDrafts, tooLongSaid, useDraft } from './attach'
+import { draftOf, dropDrafts, type SentFrom, tooLongSaid, useDraft } from './attach'
 import { askNow, askTillAnswered } from './backend'
 import { IconBack, IconFullscreen, IconLeaveFullscreen, IconLink, IconLock, IconPin, IconSay, IconSend, IconSettings, IconStop, IconX, Mark } from './brand'
 import { type Call, CallCard, SeenCall, useSeen } from './call'
@@ -1316,6 +1316,12 @@ function Talk({
           : undefined
       return { id: m.id, who: 'person' as const, text: m.text, at: x?.at ?? m.at, ...(delivery ? { delivery } : {}) }
     })
+  // One that went by itself after the tab was loaded again, or from another tab, is known by the id it
+  // was sent under. What It made of it is noted with it, as of any other, once It says so
+  useEffect(() => {
+    const made = (m: SentFrom) => (m.actionId ? undefined : recent?.find((a) => (a as { typedAs?: string }).typedAs === m.id)?.id)
+    if (draft.sent?.some(made)) change((d) => ({ ...d, sent: d.sent?.map((m) => ({ ...m, actionId: m.actionId ?? made(m) })) }))
+  }, [recent, draft.sent, change])
   const lineAt = line?.at ?? null
   // Whether a call is open now, as a new line comes: it is read there and not passed in, since a new line is what this answers to
   const callingNow = useRef(calling)

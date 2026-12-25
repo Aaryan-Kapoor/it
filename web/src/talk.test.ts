@@ -398,6 +398,21 @@ describe('the box a person types to a page’s agent in', () => {
     expect(mine()).toEqual([])
   })
 
+  test('what went by itself after the tab was loaded again, or from another tab, says under it where it has got to, and goes on saying that it was sent', async () => {
+    // As the tab is after a reload: the words are kept with the id they were sent under, and not what It made of them
+    const { changeDraft, draftOf } = await import('./attach')
+    changeDraft('page user-1 page-1', (d) => ({ ...d, sent: [{ id: 'typed-1', text: 'No fish, please', at: NOW }] }))
+    recent = [action('a9', { typedAs: 'typed-1', delivery: 'handed_off', handedAt: Date.now() }), action('a8', { typedAs: 'typed-0' })]
+    await shown()
+    await act(async () => opener().click())
+    expect(mine()).toEqual([['No fish, please', 'With Claude Code']])
+    // It is kept with the words, so that more done on the page since, or another reload, takes nothing from it
+    expect(draftOf('page user-1 page-1').sent).toMatchObject([{ id: 'typed-1', actionId: 'a9' }])
+    recent = []
+    await drawnAgain()
+    expect(mine()).toEqual([['No fish, please', 'Sent']])
+  })
+
   test('is by the agent app’s own mark and not a letter, and what is typed and said runs the way its language does', async () => {
     page = { ...page, said: { text: 'שלום', at: NOW - 60_000 } }
     await shown()

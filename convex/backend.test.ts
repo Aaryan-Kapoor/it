@@ -996,6 +996,9 @@ describe('several clicks sent in one call, as a tab closes', () => {
     await alice.browser.mutation(api.actions.submit, first)
     const { actionId } = await alice.browser.mutation(api.actions.submit, second)
     await alice.browser.mutation(api.actions.message, typed)
+    // What was typed is said with the id its browser sent it under, and a page's own click without one
+    const seen = await alice.browser.query(api.actions.forArtifact, { artifactId: p.artifactId })
+    expect(seen.map((x) => x.typedAs)).toEqual(['typed-0003', undefined, undefined])
     // Sent again, it is the same click, whatever it names
     expect(await alice.browser.mutation(api.actions.submit, { ...second, behind: 'click-gone' })).toEqual({ actionId })
     expect(await t.run(async (ctx) => (await ctx.db.query('actions').collect()).map((x) => x.clientActionId))).toEqual([
