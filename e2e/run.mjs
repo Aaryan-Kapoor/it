@@ -9,6 +9,8 @@
 //                               killed while it holds a click and the one that takes its place
 //                               and listens on a port; and the connector of a machine that is
 //                               enrolled anew
+//   node e2e/run.mjs --part=pages   one part alone, by its name in PARTS, on a stack of its own: the
+//                               parts need nothing of each other, so CI runs them side by side
 //
 // It opens the stack to this machine's network for a moment, to be reached from there, only
 // where CI is set or IT_E2E_NETWORK=1 says it may.
@@ -98,6 +100,15 @@ import {
 
 printCleanly()
 const QUICK = process.argv.includes('--quick')
+/** The parts of the run, in the order a run of everything makes them. Each begins from what `begin` leaves, and needs nothing of the others. */
+const PARTS = { pages, pairing, agents }
+const askedFor = process.argv.find((arg) => arg.startsWith('--part='))?.slice('--part='.length)
+if (askedFor !== undefined && !Object.hasOwn(PARTS, askedFor)) {
+  console.error(`The end-to-end run has no part called "${askedFor}". Its parts are ${Object.keys(PARTS).join(', ')}.`)
+  process.exit(2)
+}
+/** Whether this run makes a part: every one, unless it was asked for one. */
+const makes = (part) => askedFor === undefined || askedFor === part
 const STACK = needsStack('The end-to-end run')
 // Where the stack stands in for the release the backend program is fetched from, an It that
 // the run sets up beside the stack's fetches its program there as well, unless this run was
@@ -1231,13 +1242,43 @@ const saidOf = (held) =>
  */
 const writtenToAConsole = () => opened.flatMap((b, i) => [...new Set(b.leaked)].map((what) => `the console of browser ${i + 1} was written ${what}`))
 
+// What more than one part of the run uses
+/** A showing's own address: where pages are shown, under a path made for that showing alone. */
+const SHOWING = /^http:\/\/[^/]+:\d+\/s\/[A-Za-z0-9_-]{43}\/v\/(\d+)\/index\.html$/
+/** An address at this machine's own name, by another of this machine's names. */
+const byItsAddress = (url) => url.replace('//localhost:', '//127.0.0.1:')
+/** The policies a set of answers carried, each once. */
+const toldOf = (answers) => [...new Set(answers.map((r) => String(r.headers?.['content-security-policy'] ?? r.policy)))]
+/** Where a machine's connector says add-ons can reach it, in the file it leaves for them, once it answers there. */
+const connectorOf = async (h) => {
+  const says = (await it(h, ['status'])).connector
+  return says?.ok === true ? { ...JSON.parse(readFileSync(path.join(h, 'connector.json'), 'utf8')), says } : undefined
+}
+// The page that takes the microphone and the camera (e2e/fixtures/recorder)
+const recSlug = `${slug}-recorder`
+const recorderDir = path.join(root, 'e2e/fixtures/recorder')
+const recOut = (tab) => tab.frameLocator('.mount iframe').locator('#out')
+/** Presses one of the page's buttons, as a person does, and says what the page then shows. */
+const recPressed = async (tab, button, shows) => {
+  await tab.frameLocator('.mount iframe').locator(button).click()
+  await recOut(tab).filter({ hasText: shows }).waitFor({ timeout: 30_000 })
+  return recOut(tab).textContent()
+}
+// WebM begins with its own four bytes, Ogg, as Firefox records sound, with its own four letters, and an MP4, as Safari records, says so in its first box
+const isRecordingFile = (bytes) =>
+  bytes.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) ||
+  bytes.subarray(0, 4).toString('latin1') === 'OggS' ||
+  bytes.subarray(4, 8).toString('latin1') === 'ftyp'
+
 console.log(`site ${APP}, backend ${STACK.api}, browser ${BROWSER}`)
 /** What became of a while with usage reporting turned off on a machine whose connector was running: how much had arrived before it and after, and what was kept to be sent. Null when that was not tried. */
 let quietSince = null
 // The agent whose conversation publishes in that while, and nowhere else in the run: whatever
 // is reported of a page that agent published was counted while reporting was off
 const QUIET_AGENT = 'hermes'
-try {
+
+/** What every part begins from: a second machine that has joined, a page that is published, the owner's browser, and one that is not paired. */
+async function begin() {
   // Before anything is started: a program of the run's that looks for Claude Code or for Codex
   // finds the stand-in, and the app itself is in no folder it looks in. Were that not so, the
   // run would be about to run the apps of whoever started it, and it stops here instead.
@@ -1526,7 +1567,11 @@ try {
     strangerWas.map((url) => url.replace(/#.*/, '#…')).join(', '),
   )
   await stranger.page.goto(APP)
+  return { B, a, b, one, page, stranger, SAYS_NO }
+}
 
+/** Pages: how they are shown, what they may do, what is done on them, and how they change. */
+async function pages({ B, one, page, stranger }) {
   // ------------------------------------------------------------------
   section('Showing')
   await page.goto(`${APP}/`)
@@ -1546,8 +1591,6 @@ try {
   check('the page shows inside the site', await frame.locator('h1').isVisible())
   // Where pages are shown, as the site was reached: read off the frame the page is in
   const pages = new URL(frameUrl).origin
-  /** A showing's own address: where pages are shown, under a path made for that showing alone. */
-  const SHOWING = /^http:\/\/[^/]+:\d+\/s\/[A-Za-z0-9_-]{43}\/v\/(\d+)\/index\.html$/
   check(
     'at an address of its own, away from the site’s, under a path that cannot be guessed and is that showing’s alone',
     SHOWING.test(frameUrl) && pages !== APP && SHOWING.exec(frameUrl)[1] === '1',
@@ -1578,11 +1621,9 @@ try {
     await plain(`${pages}/open/not-a-ticket`),
   ]
   // The same four, and the page's own first file, asked for by another of this machine's names
-  const byItsAddress = (url) => url.replace('//localhost:', '//127.0.0.1:')
   const byTheOtherName = [...[`${pages}/`, `${pages}/v/1/index.html`, `${pages}/open/not-a-ticket`].map(byItsAddress), byItsAddress(frameUrl)]
   const answeredThere = []
   for (const url of byTheOtherName) answeredThere.push(await plain(url))
-  const toldOf = (answers) => [...new Set(answers.map((r) => String(r.headers?.['content-security-policy'] ?? r.policy)))]
   check(
     'every answer from where pages are shown carries one policy, whole: the page is kept in a box of its own, which is never the site’s origin and can never move the tab, and only the site may frame it. A page’s files carry it, and each refusal',
     fromPages.length >= 5 &&
@@ -1654,6 +1695,7 @@ try {
     framedElsewhere.answered === 200 && framedElsewhere.shown === 0 && framedElsewhere.keptOut,
     JSON.stringify(framedElsewhere),
   )
+  await anotherOne.close()
   // What a page has of the browser's, asked from inside it. Each thing is tried, and what became of the try is noted
   // The page asks the site for the browser's session and for a function's answer, which the
   // browser will not let it read, and for the live connection, which the door refuses it
@@ -1757,6 +1799,10 @@ try {
     'the ticket that opened the page opens nothing a second time',
     /\/open\/[^/]+$/.test(framed.src) && again.status === 401 && again.bytes === 0,
     again.status,
+  )
+  check(
+    'and the service wrote down that it was tried twice',
+    await until(() => shown().some((e) => e.event === 'ticket.refused' && e.reason === 'already_used'), 15_000),
   )
   // The page asks for a file of another version, which is not at its showing's address, and
   // tries to take its tab elsewhere, which the browser does not let a page in that frame do
@@ -2222,9 +2268,6 @@ try {
   await Promise.all(many.map((tab) => tab.close()))
   toldToWait()
   one.context.off('request', tokenAsked)
-  // The last of them is the showing that nothing keeps alive from here on: its tab is closed,
-  // and nothing asks for it again until the service has been stopped and started
-  const leftAlone = manyShown.at(-1)
 
   // ------------------------------------------------------------------
   section('Fullscreen')
@@ -3177,17 +3220,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   // A page that takes a voice-over, as a page for a demo's narration does. Its call for the
   // microphone is its asking: published with nothing said of it, the site asks the person in It's
   // bar, and It passes the page the microphone's sound live, which the page records for itself
-  const recSlug = `${slug}-recorder`
-  const recorderDir = path.join(root, 'e2e/fixtures/recorder')
   await it(A, ['create', marked('Recorder'), '--id', recSlug, '--dir', recorderDir])
   await it(A, ['create', marked('Camera page'), '--id', `${recSlug}-camera`, '--dir', recorderDir])
-  const recOut = (tab) => tab.frameLocator('.mount iframe').locator('#out')
-  /** Presses one of the page's buttons, as a person does, and says what the page then shows. */
-  const recPressed = async (tab, button, shows) => {
-    await tab.frameLocator('.mount iframe').locator(button).click()
-    await recOut(tab).filter({ hasText: shows }).waitFor({ timeout: 30_000 })
-    return recOut(tab).textContent()
-  }
   /** What the page says of the sound it was given: how many pieces, how loud the loudest was, and how loud the stream it made of them has been. */
   const soundHeard = () =>
     page
@@ -3260,11 +3294,6 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const recTakeAt = path.join(tmp, `take-${slug}.recording`)
   const recTakeSaved = recTake ? (await it(A, ['save', recTake.id, recTakeAt])).saved : null
   const recTakeBytes = existsSync(recTakeAt) ? readFileSync(recTakeAt) : Buffer.alloc(0)
-  // WebM begins with its own four bytes, Ogg, as Firefox records sound, with its own four letters, and an MP4, as Safari records, says so in its first box
-  const isRecordingFile = (bytes) =>
-    bytes.subarray(0, 4).equals(Buffer.from([0x1a, 0x45, 0xdf, 0xa3])) ||
-    bytes.subarray(0, 4).toString('latin1') === 'OggS' ||
-    bytes.subarray(4, 8).toString('latin1') === 'ftyp'
   check(
     'what the page records of the stream, with a recorder of its own, reaches the agent as a file of the page’s action, and is saved as a recording, while the microphone stays live',
     /^recording /.test(recSaid) &&
@@ -4223,6 +4252,22 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     await pageIn(page, { id: slug })
     await it(A, ['delete', quick])
   }
+  return { toldToWait }
+}
+
+/** Pairing, machines and the connector: who may do what, what an agent is told, and what ends when it is taken away. It stops the service and erases everything, so no other part shares its stack while it runs. */
+async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
+  await it(A, ['set', slug, 'status', DEPLOYING])
+  await page.goto(`${APP}/p/${slug}`)
+  const frameUrl = (await pageIn(page, { id: slug })).url()
+  const pages = new URL(frameUrl).origin
+  const anotherOne = await anotherSite()
+  // A showing that nothing keeps alive from here on: its tab is closed, and nothing asks for it
+  // again until the service has been stopped and started
+  const closedTab = await one.context.newPage()
+  await closedTab.goto(`${APP}/p/${slug}`)
+  const leftAlone = (await pageIn(closedTab, { id: slug })).url()
+  await closedTab.close()
 
   // ------------------------------------------------------------------
   section('Displays and notifications')
@@ -5778,11 +5823,6 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   ])
     execFileSync(process.execPath, [...codexItself, ...words], { env: itEnv(C) })
   const connector = startConnector(C)
-  /** Where a machine's connector says add-ons can reach it, in the file it leaves for them, once it answers there. */
-  const connectorOf = async (h) => {
-    const says = (await it(h, ['status'])).connector
-    return says?.ok === true ? { ...JSON.parse(readFileSync(path.join(h, 'connector.json'), 'utf8')), says } : undefined
-  }
   const info = await until(async () => {
     const says = await connectorOf(C)
     return says && reachable(says) ? says : undefined
@@ -7618,7 +7658,11 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     )
   // Said, and not counted as a check that passed
   else console.log('  skip  turning reporting off on a machine whose connector is running: the quick run does not try it')
+  return { b, C, boxed, session1, delivered, connectorAtTheEnd, anew, askedTooFast }
+}
 
+/** Agents at work, and tabs: each in a browser or a tab of its own. */
+async function agents({ page }) {
   // ------------------------------------------------------------------
   section('The agent at work, above a page and on it')
   // A conversation whose add-on says that a turn of it is running has its page say so, in the bar
@@ -7934,7 +7978,8 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       `${JSON.stringify({ working: Boolean(working), stopping, now: (await workspaceOf(longKey))?.status })} connector said: ${connectorW.log.slice(-600)}`,
     )
     // Only the test stack keeps a copy of what the service sent. Ignore earlier runs on that stack.
-    if (existsSync(stackSent)) {
+    // The service holds what it counts for half a minute, so this is waited for while the rest goes on
+    const readCounts = async () => {
       const WORKSPACE_COUNTS = [
         'workspace.started',
         'workspace.began',
@@ -7970,7 +8015,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
           ![PRIVATE_MARK, longKey ?? 'no-key'].some((mine_) => JSON.stringify(sent).includes(mine_)),
         JSON.stringify({ missing: WORKSPACE_COUNTS.filter((n) => !sent.some((e) => e.name === n)), ended: ofLong }),
       )
-    } else console.log('  skip  what the It’s own service counts of workspaces: this run is held against an It the stack did not start')
+    }
+    const countsRead = existsSync(stackSent)
+      ? readCounts()
+      : console.log('  skip  what the It’s own service counts of workspaces: this run is held against an It the stack did not start')
     // The same, from a person's hands: the pill at the foot of the pages, the composer it opens, the
     // new card that comes up first, the workspace it opens, the change into the page its agent
     // makes, the seat over that page, an answer and a message given there, and Stop
@@ -8272,6 +8320,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
         (await calledFor()) === undefined,
       `${JSON.stringify({ called: Boolean(called), counted: Boolean(counted), stayedOnPages, inWindow: Boolean(inWindow), offered: Boolean(offeredInPill), dimmed, saidSent: Boolean(saidSent), answered: Boolean(answeredInPill), wentOn: Boolean(wentOn) })} ${onPages.url().replace(/#.*/, '')}`,
     )
+    await countsRead
     await stopped(connectorW)
     await it(W, ['logout']).catch(() => {})
     await box.context.close().catch(() => {})
@@ -8576,7 +8625,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     await callTab.close().catch(() => {})
     await it(A, ['delete', callSlug]).catch(() => {})
   }
+}
 
+/** What the backend program keeps, once everything a run makes in a browser is over. */
+async function writtenDown() {
   // ------------------------------------------------------------------
   section('What was written down')
   keep()
@@ -8607,6 +8659,10 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       `${keptThere.length} files and folders; ${openToOthers.length ? `${openToOthers.length} open to others: ${openToOthers.slice(0, 3).join('; ')}` : 'none open to others'}`,
     )
   }
+}
+
+/** What the connector, the service, the door and the backend wrote down of what `pairing` did. */
+async function pairingWrittenDown({ b, C, boxed, session1, delivered, connectorAtTheEnd, anew }) {
   const said = children.map((c) => c.log).join('\n')
   check(
     'the connector wrote down when it started, which conversation was listening, by a shortened id, and that it stopped because its machine was revoked',
@@ -8727,17 +8783,20 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     backendSaid.some((e) => e.event === 'display.signed_out' && e.by === 'token' && e.applied === true),
   )
   check(
-    'since the run began the service wrote down a showing that opened, the ticket that was tried twice, a showing that was asked for after its display was signed out, and a sign-out it was told of',
+    'since the run began the service wrote down a showing that opened, a showing that was asked for after its display was signed out, and a sign-out it was told of',
     await until(
       () =>
         shown().some((e) => e.event === 'showing.opened') &&
-        shown().some((e) => e.event === 'ticket.refused' && e.reason === 'already_used') &&
         shown().some((e) => e.event === 'showing.refused' && e.reason === 'signed_out') &&
         shown().some((e) => e.event === 'control.revoke'),
       15_000,
     ),
     JSON.stringify([...new Set(shown().map((e) => `${e.event}${e.reason ? ` (${e.reason})` : ''}`))]),
   )
+}
+
+/** What every run is held to at its end, whichever parts it made: that nothing written down holds what it should not, and that each browser said only what the run foresaw of it. */
+async function heldToTheEnd({ toldToWait, askedTooFast }) {
   const held = await whatIsHeld()
   check(
     'and no log, nothing the backend kept and nothing the CLI printed holds a credential, a code that pairs a browser, a conversation’s id in full, a name or title a person chose, or what a page sent',
@@ -8769,25 +8828,21 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const namedAtAll = opened.reduce((sum, b) => sum + b.exchanges.filter((x) => x.path === '/session/end').length, 0)
   check(
     'a browser named a session to It only to end the one it held, where its pairing was ending, or to have the cookie of one that was over cleared again, and that no oftener than once each time a tab was answered about its token; and each naming was answered as it is: ended, nothing to end, or the browser holds another',
-    namedAtAll > 0 && namedWrongly.length === 0,
+    // Only `pairing` ends a browser's pairing, so only there is one sure to be named
+    (namedAtAll > 0 || !makes('pairing')) && namedWrongly.length === 0,
     `${namedAtAll} namings; ${[...new Set(namedWrongly)].slice(0, 4).join('; ')}`,
   )
   const { own, neverSaid } = heldToAccount(opened)
   // What was excused while forty tabs asked at once, so that a rise in it shows from run to run
-  console.log(
-    `  note  excused while forty tabs were opened: ${toldToWait
-      .times()
-      .map(({ because, said }) => `${said} times ${because}`)
-      .join('; ')}`,
-  )
-  console.log(
-    `  note  excused while a machine asked too fast: ${askedTooFast.reduce((all, over) => all + over.times()[0].said, 0)} times the backend ran out of time on the notifications`,
-  )
+  const forty = toldToWait?.times().map(({ because, said }) => `${said} times ${because}`)
+  if (forty) console.log(`  note  excused while forty tabs were opened: ${forty.join('; ')}`)
+  const tooFast = askedTooFast?.reduce((all, over) => all + over.times()[0].said, 0)
+  if (askedTooFast) console.log(`  note  excused while a machine asked too fast: ${tooFast} times the backend ran out of time on the notifications`)
   // Each of those was matched to a run the backend's own record says ran out of time on that very request
   console.log(
     `  note  the backend's own record has it running out of time on the notifications ${backendFailed.filter((run) => run.ran === 'notifications:list' && /^Function execution timed out\b/.test(run.error)).length} times in the whole run`,
   )
-  check('no browser reported an error of its own', opened.length >= 4 && own.length === 0, own.join(' | '))
+  check('no browser reported an error of its own', opened.length >= 2 && own.length === 0, own.join(' | '))
   // And nothing is foreseen that does not happen: an excuse for what no browser said is one the
   // run does not need. The words are Chromium's, so it is asked where the run is made in that.
   if (/^chrom/.test(BROWSER))
@@ -8797,6 +8852,15 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       neverSaid.join('; '),
     )
   else console.log(`  skip  whether everything foreseen of a browser was said: what is foreseen is in Chromium’s words, and this run was made in ${BROWSER}`)
+}
+
+try {
+  const shared = await begin()
+  const made = {}
+  for (const [part, make] of Object.entries(PARTS)) if (makes(part)) Object.assign(made, await make(shared))
+  await writtenDown()
+  if (makes('pairing')) await pairingWrittenDown(made)
+  await heldToTheEnd(made)
 } catch (err) {
   check(`the run finished (${err.message})`, false, err.stack)
 } finally {

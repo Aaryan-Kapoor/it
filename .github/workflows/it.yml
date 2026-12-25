@@ -414,7 +414,9 @@ jobs:
   # service, which starts the backend program, opens the door and runs the
   # connector; the `it` command; and a real browser, paired with it. Run once
   # with the command as the Node bundle (the whole suite) and once as the
-  # standalone program people install (the quick suite).
+  # standalone program people install (the quick suite). Each is run in parts
+  # that need nothing of one another, side by side, each on a runner and an It
+  # of its own (PARTS in e2e/run.mjs).
   #
   # e2e/stack.mjs starts It in a folder of its own, with a first run and then
   # `it serve`, and stops it when it is asked to. The first start fetches the
@@ -423,18 +425,18 @@ jobs:
   # which are uploaded. The stack runs the command it is given, IT_CLI for a
   # bundle or IT_BIN for a standalone program, and builds none of its own.
   #
-  # The whole suite takes about eleven and a quarter minutes, and the quick one
-  # four and a half to five. On a runner, where CI is set, the suite also turns
-  # the network on for the It it started and reaches it by the runner's own
-  # address.
+  # On a runner, where CI is set, the suite also turns the network on for the It
+  # it started and reaches it by the runner's own address.
   e2e:
-    name: End to end (${{ matrix.cli }})
+    name: End to end (${{ matrix.cli }}, ${{ matrix.part }})
     runs-on: ubuntu-latest
     timeout-minutes: 35
     needs: programs
     strategy:
       fail-fast: false
       matrix:
+        cli: [node bundle, standalone program]
+        part: [pages, pairing, agents]
         include:
           - cli: node bundle
             suite: ""
@@ -494,11 +496,12 @@ jobs:
       - name: The whole product, in a browser
         env:
           SUITE: ${{ matrix.suite }}
-        run: node e2e/run.mjs $SUITE
+          PART: ${{ matrix.part }}
+        run: node e2e/run.mjs $SUITE --part=$PART
       # Run whatever became of the suite before it, where It was started: it needs the stack
       # and nothing the suite did
       - name: Notifications, as a browser with the site closed gets them
-        if: ${{ !cancelled() && matrix.cli == 'node bundle' && steps.stack.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.cli == 'node bundle' && matrix.part == 'agents' && steps.stack.outcome == 'success' }}
         run: node e2e/push.mjs
       # It as it answers its tailnet over https with `it https on`: a stand-in for Tailscale's own
       # server hands each request to the door over plain http, saying that it came over https,
@@ -509,7 +512,7 @@ jobs:
       # Node's does, and no test that calls the door's own function sees that listener. Run
       # whatever became of the suite, where It was started.
       - name: Over https, as Tailscale hands a request to the door
-        if: ${{ !cancelled() && steps.stack.outcome == 'success' }}
+        if: ${{ !cancelled() && matrix.part == 'agents' && steps.stack.outcome == 'success' }}
         run: node e2e/https.mjs
       # Nothing is read while it can still be written to. The stack is asked to stop and waited
       # for, and it asks the service in its turn: the service stops its connector, closes its
@@ -550,7 +553,7 @@ jobs:
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         if: always() && steps.scan.outcome == 'success'
         with:
-          name: it-e2e-logs-${{ matrix.cli == 'node bundle' && 'bundle' || 'program' }}
+          name: it-e2e-logs-${{ matrix.cli == 'node bundle' && 'bundle' || 'program' }}-${{ matrix.part }}
           path: ${{ runner.temp }}/it-kept/
           retention-days: 7
           if-no-files-found: warn
