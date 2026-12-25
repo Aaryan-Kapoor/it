@@ -65,6 +65,7 @@ import {
   usedNow,
   whileTheBrowserAsks,
 } from './media'
+import { say } from './notifications'
 import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
 import { reportPage } from './presence'
 import type { SeatSpot } from './seat'
@@ -687,6 +688,15 @@ export function Mount({
     }
     document.addEventListener('fullscreenchange', inSight)
     /**
+    /**
+     * Says to the person that what was live to the page is closed, where the page went on to another
+     * document or another version of itself under it: they did nothing that ends it, and may take
+     * what they are saying to be recorded still.
+     */
+    const sayClosed = () => {
+      const kinds: MediaKind[] = [...(microphone || (camera && cameraSound) ? (['mic'] as const) : []), ...(camera ? (['camera'] as const) : [])]
+      if (kinds.length) say(`This page changed, so It closed ${kindsSaid(kinds)}. What it was recording may not be kept`)
+    }
      * Settles whether the page may use these here, asking the person where they have not said:
      * once, in It's bar, for what this call wants that the page is not allowed yet on this
      * screen, as the conversation that has it now. Nothing but the page's own call asks, and only
@@ -1317,6 +1327,7 @@ export function Mount({
       camera = null
       microphone?.end('replaced')
       microphone = null
+      sayClosed()
       starting?.stop()
       // What it asked for and was not answered yet is answered now, while the channel can still carry
       // it. No other refusal of the microphone or the camera says when to ask again: this one says
@@ -1539,6 +1550,8 @@ export function Mount({
         doneAsking()
         embeds?.release()
         documentGone()
+      // Not where the load may be the document's own, which then opens what it had again by itself
+      if (port.current && (onItsLoad || asking?.afterHello)) sayClosed()
         // A document of It's that the site took to have loaded when it had not, and which loads only
         // now, asks for a channel again when it hears this; any other document lets it go by
         frame.current?.contentWindow?.postMessage({ type: 'it:gone' }, '*')
@@ -1595,6 +1608,7 @@ export function Mount({
       shown?.removeEventListener('load', frameLoaded)
       doneAsking()
       unhost?.()
+      if (handed.current?.current) sayClosed()
       embeds?.dispose()
       if (!isBehind.current) seatNow.current?.clear()
       port.current?.close()

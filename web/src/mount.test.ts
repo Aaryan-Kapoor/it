@@ -2239,6 +2239,7 @@ describe('what is open or asked for a page, when the page changes hands or is ta
   })
 
   test('the live microphone opened after the document’s load ends at the next document to load, even one that answers as the page, which is told why', async () => {
+    const said = vi.spyOn(await import('./notifications'), 'say').mockImplementation(() => {})
     const { heard, ask, page } = await shownFor(FIRST, ['mic'])
     const { microphoneFor } = await import('./media')
     await page.loads()
@@ -2252,6 +2253,8 @@ describe('what is open or asked for a page, when the page changes hands or is ta
     expect(micStates(heard)).toEqual([{ type: 'it:microphone-state', microphone: 'mic-a', state: 'ended', why: 'replaced' }])
     expect(tracks.map((t) => t.stopped)).toEqual([true])
     expect(microphoneFor('page1')).toBeUndefined()
+    // The person, who did nothing to end it, is told once
+    expect(said.mock.calls).toEqual([['This page changed, so It closed the microphone. What it was recording may not be kept']])
     await piece()
     expect(sound(heard)).toHaveLength(1)
   })
