@@ -213,7 +213,8 @@
   display: inline-block;
   width: 7px;
   height: 7px;
-  margin: 0 7px 2px 0;
+  margin: 0 0 2px;
+  margin-inline-end: 7px;
   border-radius: 50%;
   background: var(--fg);
   vertical-align: middle;
@@ -237,7 +238,7 @@
 .card-title .card-pin {
   width: auto;
   height: auto;
-  margin-right: 5px;
+  margin-inline-end: 5px;
   background: none;
   color: var(--fg-muted);
   vertical-align: -1px;

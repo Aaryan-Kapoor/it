@@ -5,6 +5,7 @@ import { ConvexError } from 'convex/values'
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { appName } from './appmark'
 import { hasPending, watchPending } from './pending'
+import { theirs } from './theirs'
 
 export { api } from '../../convex/_generated/api'
 export type { Id } from '../../convex/_generated/dataModel'
@@ -542,7 +543,7 @@ export const usePath = () => useSyncExternalStore(subscribe, () => location.path
 export function useTitle(name: string | null | undefined): void {
   useEffect(() => {
     if (!name) return
-    document.title = `${name} · It`
+    document.title = `${theirs(name)} · It`
     return () => {
       document.title = 'It'
     }
@@ -599,7 +600,8 @@ export function refusal(err: unknown): Refusal {
  */
 export function renaming<T>(asked: Promise<T>, name: string): Promise<T> {
   return asked.catch((err) => {
-    if (refusal(err).nameTaken) throw new ConvexError({ code: 'conflict', message: `Another display is already called ${name.trim()}. Pick another name.` })
+    if (refusal(err).nameTaken)
+      throw new ConvexError({ code: 'conflict', message: `Another display is already called ${theirs(name.trim())}. Pick another name.` })
     throw err
   })
 }

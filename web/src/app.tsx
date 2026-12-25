@@ -84,6 +84,7 @@ import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
 import { StillsProvider } from './stills'
 import { tabBelongsTo } from './tab'
+import { theirs } from './theirs'
 import { UnlessBarReloads, UpdateBar, UpdateTop } from './update'
 import { pageTiming, useUsedSender } from './used'
 import { TourDialog, useTourOpens } from './welcome'
@@ -246,7 +247,7 @@ function ScreenOffered({ onDecline, already }: { onDecline?: () => void; already
       {/* A browser that is a screen already is most likely not the screen the address was sent to: it is told so, and leaving the code for that one comes first */}
       <span>
         {onDecline
-          ? `This browser is already ${already ? `the screen “${already}”` : 'a screen of It'}. This address pairs one other screen, once: leave it for that screen, unless this browser is to be paired again.`
+          ? `This browser is already ${already ? `the screen “${theirs(already)}”` : 'a screen of It'}. This address pairs one other screen, once: leave it for that screen, unless this browser is to be paired again.`
           : 'This address pairs one screen, once. Use it here only if this browser is that screen.'}
       </span>
       {wait !== null && !busy && (
@@ -1351,6 +1352,7 @@ function TopBar({
           <input
             type="search"
             className="grid-search"
+            dir="auto"
             placeholder={`Search ${NOUN.many}`}
             aria-label={`Search ${NOUN.many}`}
             spellCheck={false}
@@ -1485,6 +1487,7 @@ function Reminders({ display }: { display: DisplayView }) {
             autoFocus
             ref={opensChosen}
             aria-label="Name for this display"
+            dir="auto"
             placeholder="Kitchen TV"
             maxLength={60}
             value={name}
@@ -1503,9 +1506,10 @@ function Reminders({ display }: { display: DisplayView }) {
         <button
           ref={naming}
           type="button"
+          dir="auto"
           className={display.named ? 'chip' : 'chip ask'}
           // A long name is cut short in the bar, and is whole here
-          title={display.named ? `${display.name}. Rename this display` : 'Agents send pages to a display by its name'}
+          title={display.named ? `${theirs(display.name)}. Rename this display` : 'Agents send pages to a display by its name'}
           onClick={() => {
             setName(display.named ? display.name : '')
             setError('')

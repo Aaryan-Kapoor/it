@@ -45,6 +45,7 @@ import { CODEX_TRUST, NOTHING_IN_T3, type PageConnection, reportedConnection } f
 import { MediaAllowed, MediaBar } from './recording'
 import { useSession } from './session'
 import { StillPicture } from './stills'
+import { theirs } from './theirs'
 import { Starters, useTour, Welcome } from './welcome'
 import { NOTHING_TO_STOP, pinnedSaid, useConnected } from './workspace-data'
 import { type MenuProps, MoreButton, useNewest } from './workspace-seat'
@@ -319,7 +320,7 @@ export function NoneFound({
   return (
     <li className="grid-empty">
       <p className="grid-empty-line">
-        {!typed ? 'Nothing in this filter' : filtered ? `Nothing in this filter matches “${typed}”` : `No ${NOUN.many} match “${typed}”`}
+        {!typed ? 'Nothing in this filter' : filtered ? `Nothing in this filter matches “${theirs(typed)}”` : `No ${NOUN.many} match “${theirs(typed)}”`}
       </p>
       {typed && (
         <span className="grid-empty-acts">
@@ -400,7 +401,8 @@ function DeletionReceipts({ empty = false, children }: { empty?: boolean; childr
       <div aria-live="polite">
         {failing.map((d) => (
           <p className="deletion-line" key={d.job}>
-            <strong>{d.title}</strong> could not be deleted yet. It keeps trying, and until it goes through, anyone with its link may still open its files.
+            <strong dir="auto">{d.title}</strong> could not be deleted yet. It keeps trying, and until it goes through, anyone with its link may still open its
+            files.
           </p>
         ))}
       </div>
@@ -470,7 +472,7 @@ export function sayDeleted(slug: string): void {
   const typed = [typedIn(was.user, was.id), draftOf(key).text.trim()].filter(Boolean).join('\n\n')
   dropDrafts((k) => k === key)
   if (takenAway.has(was.id)) return
-  say(`“${was.title}” was deleted.`, 'info', typed ? { label: 'Copy what you typed', run: () => void copyAndSay(typed, 'Copied') } : undefined)
+  say(`“${theirs(was.title)}” was deleted.`, 'info', typed ? { label: 'Copy what you typed', run: () => void copyAndSay(typed, 'Copied') } : undefined)
 }
 
 /** The pages the person deleted in this tab, which are said by nobody to have gone. */
@@ -480,7 +482,7 @@ const takenAway = new Set<string>()
  * `leaving` is called as It is asked to, while the page is still where it was.
  */
 export const deleteAsked = (convex: ConvexReactClient, page: { id: string; title: string }, leaving?: () => void): Asked => ({
-  title: `Delete “${page.title}”?`,
+  title: `Delete “${theirs(page.title)}”?`,
   said: 'It will leave every display.',
   act: 'Delete',
   danger: true,
@@ -592,7 +594,7 @@ export function BarMeta({ parts }: { parts: readonly (string | null | undefined)
         // biome-ignore lint/suspicious/noArrayIndexKey: a fixed few, in a fixed order
         <span key={i} className="page-nav-meta-part">
           {i > 0 && <span className="page-nav-meta-dot" />}
-          {part}
+          <bdi>{part}</bdi>
         </span>
       ))}
     </div>
@@ -738,7 +740,9 @@ export function PageView({
         <header className="page-bar page-nav">
           <BarWay stays={lockedHere} />
           <div className="page-nav-titlewrap">
-            <h1 className="page-title page-nav-title">{title}</h1>
+            <h1 className="page-title page-nav-title" dir="auto" title={title}>
+              {title}
+            </h1>
           </div>
         </header>
         {unreachable && <NotReached />}
@@ -792,7 +796,7 @@ export function PageView({
         <div className="page-nav-mid">
           <div className="page-nav-titlewrap">
             {/* A long name is cut short in the bar, and is whole here */}
-            <h1 className="page-title page-nav-title" title={title}>
+            <h1 className="page-title page-nav-title" dir="auto" title={title}>
               {title}
             </h1>
             <BarMeta parts={[agentName(page.agent), page.machine, ago(page.updatedAt, now)]} />
@@ -905,7 +909,7 @@ export function PageView({
       {call ? <CallCard call={call} most={320} className="page-call" /> : seen.kept && <SeenCall call={seen.kept} onPutAway={seen.putAway} said />}
       {/* It is said aloud as it comes, as a workspace's seat says it, from a region that is there before it */}
       <span className="sr-only" role="status">
-        {called ? `Needs you. ${called.sentence}` : ''}
+        {called ? `Needs you. ${theirs(called.sentence)}` : ''}
       </span>
       {page.version === null ? (
         <div className="page-frame-unavailable">This {NOUN.one} has nothing published yet.</div>
@@ -1398,7 +1402,7 @@ function Talk({
   // Each new line is said aloud once, as it comes, from a region that is there before it, to whoever cannot see it
   const heard = (
     <span className="sr-only" role="status">
-      {line ? `${name}: ${line.text}` : ''}
+      {line ? `${name}: ${theirs(line.text)}` : ''}
     </span>
   )
   // The region stays where it is as what is beside it comes and goes, so that it is not made afresh with the line already in it
@@ -1607,10 +1611,10 @@ function Talk({
             <button type="submit" className="page-talk-send" disabled={!text.trim() || tooLong} aria-label="Send" title="Send (enter)">
               <IconSend />
             </button>
-            {waits && <span className="sr-only" role="status">{`${deliverySaid(waits.delivery, agent)}: ${waits.text}`}</span>}
+            {waits && <span className="sr-only" role="status">{`${deliverySaid(waits.delivery, agent)}: ${theirs(waits.text)}`}</span>}
             {/* That it went is said aloud as well as shown, from a region that is there before it */}
             <span className="sr-only" role="status">
-              {last && !answered(last) && !kept.length ? `Sent: ${last.text}` : ''}
+              {last && !answered(last) && !kept.length ? `Sent: ${theirs(last.text)}` : ''}
             </span>
             {tooLong && (
               <span className="page-talk-long" role="alert">
@@ -1640,7 +1644,7 @@ function Working({
   expectedRun,
   note,
   user,
-  machine,
+  machine: called,
   machineSeenAt,
   agent,
   mayStop = true,
@@ -1657,6 +1661,7 @@ function Working({
   /** Whether this browser may stop it: a screen may not stop a workspace's agent, and is told that it works and no more. */
   mayStop?: boolean
 }) {
+  const machine = called && theirs(called)
   const stop = useMutation(api.artifacts.stop)
   // A stop is It's to keep, and It has it only once It has answered. Until then it is in this
   // tab alone: it is said to be on its way, and not to have been asked
@@ -1790,7 +1795,7 @@ function OutOfReach({ saved }: { saved: boolean }) {
 export function ActionStatus({
   artifactId,
   user,
-  machine,
+  machine: called,
   machineSeenAt,
   machineGone,
   machinePaused,
@@ -1859,6 +1864,7 @@ export function ActionStatus({
    */
   workspace?: boolean
 }) {
+  const machine = called && theirs(called)
   const convex = useConvex()
   const setWake = useMutation(api.machines.wake)
   const retry = useMutation(api.actions.retry)
@@ -1921,7 +1927,7 @@ export function ActionStatus({
     | undefined
   // Older backends give the machine's ID only with wake details. Otherwise its name must
   // identify exactly one machine; two machines with the same name cannot be told apart here.
-  const matches = machines?.filter((m) => (wakes ? m.id === wakes.machineId : machine !== null && m.name === machine))
+  const matches = machines?.filter((m) => (wakes ? m.id === wakes.machineId : called !== null && m.name === called))
   const readiness: PageConnection | undefined =
     connection ??
     (fallback ? (reportedConnection(harness, matches?.length === 1 ? matches[0] : undefined) ?? { harness, state: 'unknown', queue: false }) : undefined)
@@ -2133,7 +2139,7 @@ export function ActionStatus({
   // is what would get it there. (While a run It reopened is working, the bar is about that run,
   // with Stop: a run of the conversation gives back what was set aside for it by itself)
   const askRetry = async () => {
-    if (!(await ask({ ...retryAsked(agent ?? 'your agent', machine ?? 'its machine', workspace), act: 'Try again' }))) return
+    if (!(await ask({ ...retryAsked(agent ?? 'your agent', called ?? 'its machine', workspace), act: 'Try again' }))) return
     setRetrying(true)
     const release = holdPending(user)
     retry({ artifactId, expectedSession: thisSession() })
@@ -2246,7 +2252,7 @@ export function ActionStatus({
           className="link"
           title="Its conversation may be closed. Reopen it for this click, and from now on."
           onClick={async () => {
-            if (await ask({ ...wakeAsked(agent ?? 'your agent', machine ?? 'its machine'), act: 'Turn on Auto-wake' }))
+            if (await ask({ ...wakeAsked(agent ?? 'your agent', called ?? 'its machine'), act: 'Turn on Auto-wake' }))
               orWaits(setWake({ machineId: wakes.machineId as Id<'machines'>, harness: wakes.harness, on: true })).catch((err) =>
                 say(refusal(err).message, 'error'),
               )
@@ -2320,10 +2326,10 @@ const DOWN_TRIES = 3
 /** What the person is asked before what was set aside on a page is tried again, which may reopen its conversation with nobody there. */
 export const retryAsked = (agent: string, machine: string, workspace = false): { title: string; said: string } => ({
   title: `Try again to hand this to ${agent}?`,
-  said: `${machine} tries it as it would anything just done here, which reopens its conversation, with nobody watching${workspace ? '' : ', where Auto-wake is on'}.`,
+  said: `${theirs(machine)} tries it as it would anything just done here, which reopens its conversation, with nobody watching${workspace ? '' : ', where Auto-wake is on'}.`,
 })
 /** What the person is asked before closed conversations of an agent app may be reopened on a machine, where they switch it on from a page. */
 export const wakeAsked = (agent: string, machine: string): { title: string; said: string } => ({
-  title: `Turn on Auto-wake for ${agent} on ${machine}?`,
+  title: `Turn on Auto-wake for ${agent} on ${theirs(machine)}?`,
   said: `It then runs ${agent} there, with nobody watching, when you use a page whose conversation is closed. You can turn it off under Machines.`,
 })

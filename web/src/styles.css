@@ -228,6 +228,27 @@ body {
   color: var(--fg);
 }
 
+/* Words that a person or an agent wrote, which run their own way (theirs.ts). A name of two hundred
+   letters or a path has no space to break at, and breaks wherever it must */
+bdi,
+[dir="auto"] {
+  overflow-wrap: anywhere;
+}
+/* One line with the site's words and somebody's in it: it is theirs that are cut where the line has no room, at their own end */
+.one-line {
+  display: flex;
+  align-items: baseline;
+  min-width: 0;
+  overflow: hidden;
+  white-space: pre;
+}
+.one-line > bdi {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 button,
 input,
 select,
@@ -1957,12 +1978,14 @@ a.card-preview {
   min-width: 0;
 }
 
+/* A name in one line stays where the names over and under it are, whichever way it runs, and is cut at its own end */
 .card-title {
   font-size: var(--t-body);
   font-weight: 600;
   letter-spacing: -0.014em;
   color: var(--fg);
   line-height: 1.35;
+  text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -2030,7 +2053,7 @@ input.card-title::selection {
   display: inline-block;
   width: 6px;
   height: 6px;
-  margin-right: 7px;
+  margin-inline-end: 7px;
   border-radius: 50%;
   background: var(--fg-muted);
   vertical-align: 2px;
@@ -3644,6 +3667,7 @@ iframe.page-frame.is-loaded {
   font-size: var(--t-base);
   font-weight: 500;
   color: var(--fg);
+  text-align: left;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;

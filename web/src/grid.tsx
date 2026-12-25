@@ -56,6 +56,7 @@ import { copyLink, orWaits, say } from './notifications'
 import { agentName, awaySaid, DeletionStatus, deleteAsked, NoneFound, NotYetHere, PageCover, StandIn, useUnreachable } from './pages'
 import { openPill, Pill } from './pill'
 import type { MachineRow, ScreenRow } from './start-data'
+import { theirs } from './theirs'
 import { backSaid, sayArchived } from './workspace-data'
 import './grid.css'
 
@@ -710,7 +711,14 @@ export function Card({
           href={c.href}
           data-key={c.key}
           // Named for the page, how it stands, and what its badges say, which a name in place of the link's content would hide
-          aria-label={[c.title, said, c.sentence, c.unseen ? 'Finished' : null, live ? 'live' : null, c.pending > 0 ? `${c.pending} waiting` : null]
+          aria-label={[
+            theirs(c.title),
+            said,
+            c.sentence && theirs(c.sentence),
+            c.unseen ? 'Finished' : null,
+            live ? 'live' : null,
+            c.pending > 0 ? `${c.pending} waiting` : null,
+          ]
             .filter(Boolean)
             .join(', ')}
           onClick={open}
@@ -799,7 +807,7 @@ export function Card({
             <Rename w={c.workspace} onDone={onRenamed ?? (() => {})} />
           ) : (
             // The title opens the page as its picture does: it is what a person reads, and so what they press. Not a second stop for the keyboard, which has the picture's
-            <a href={c.href} className="card-title" title={c.title} tabIndex={-1} onClick={open}>
+            <a href={c.href} className="card-title" dir="auto" title={c.title} tabIndex={-1} onClick={open}>
               {/* A pin before the name of a pinned card, and the dot of one that finished unseen beside it */}
               {c.pinned && (
                 <span className="card-pin" role="img" aria-label="Pinned">
@@ -811,16 +819,20 @@ export function Card({
             </a>
           )}
           {/* Who made it, when, and where, and the display it is on, which are cut short in turn from the last where there is no room: the whole of it is in the line's title */}
-          <span className="card-meta card-sub" title={[...about, c.screen].filter(Boolean).join(' · ')}>
+          <span className="card-meta card-sub" title={[...about, c.screen ?? ''].filter(Boolean).map(theirs).join(' · ')}>
             {about.flatMap((part, i) =>
               i === 0
-                ? [<span key={part}>{part}</span>]
+                ? [
+                    <span key={part} dir="auto">
+                      {part}
+                    </span>,
+                  ]
                 : [
                     ' ',
                     <span key={`by-${part}`} className="card-sep">
                       {'·\u00a0'}
                     </span>,
-                    <span key={part} className={part === c.machine ? 'card-where' : undefined}>
+                    <span key={part} dir="auto" className={part === c.machine ? 'card-where' : undefined}>
                       {part}
                     </span>,
                   ],
@@ -828,7 +840,7 @@ export function Card({
             {c.screen && (
               <span className="card-screen">
                 <Glyph name="display" size={12} />
-                <span>{c.screen}</span>
+                <span dir="auto">{c.screen}</span>
               </span>
             )}
           </span>
@@ -839,7 +851,7 @@ export function Card({
             type="button"
             className="card-more"
             title="Actions"
-            aria-label={`Actions for ${c.title}`}
+            aria-label={`Actions for ${theirs(c.title)}`}
             aria-expanded={tray.open}
             aria-controls={trayId}
             onClick={(e) => {
@@ -887,6 +899,7 @@ function Rename({ w, onDone }: { w: { key: string; title: string }; onDone: (byK
       ref={field}
       className="card-title"
       aria-label="Name"
+      dir="auto"
       value={name}
       maxLength={200}
       onChange={(e) => setName(e.target.value)}
