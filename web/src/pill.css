@@ -1866,19 +1866,22 @@
   .cw-head > .cw-later {
     order: 2;
   }
-  .cw-head > :is(.cw-sent, .cw-wait) {
+  .cw-head > .cw-sent {
     min-height: 44px;
-    align-content: center;
-    /* Which Safari goes by, in a box whose lines are counted */
-    -webkit-box-pack: center;
   }
   .cw-head > .cw-wait {
     flex: 1 1 60px;
   }
   .cw-head > .cw-wait[data-tone="bad"] {
-    flex-basis: calc(100% - 132px);
+    flex-basis: calc(100% - 136px);
   }
   .cw-head:has(> .cw-close):has(> .cw-wait) > .cw-name {
     display: block;
+  }
+  /* What is said is in the middle of the row, which is as tall as a button where there is none in it: Safari puts lines that it counts at the top of a box taller than they are */
+  .cw-head:has(> .cw-close):has(> .cw-wait) > .cw-gap {
+    display: block;
+    flex: none;
+    height: 44px;
   }
 }
