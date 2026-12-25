@@ -3164,11 +3164,22 @@ input.card-title::selection {
 .grid-actions .need-others {
   margin-right: 8px;
 }
-/* On a phone it is the dot and the number */
+/* On a phone it is the dot and the number, and of an update what to do about it, with why to the pointer */
 @media (max-width: 720px) {
-  .need-others span {
+  .need-others span,
+  .page-nav .updated-why {
     display: none;
   }
+}
+/* The space before what to do is kept, which a row of things leaves out */
+.updated-why {
+  white-space: pre;
+}
+/* In the bar of an opened page it is as tall as what stands beside it */
+.page-nav .updated-ask {
+  flex: none;
+  height: 28px;
+  border-radius: 7px;
 }
 
 /* Under the bar above a page */

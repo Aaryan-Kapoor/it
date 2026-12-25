@@ -42,6 +42,7 @@ import { usePhone } from './pop'
 import { progressFor } from './progress'
 import { CODEX_TRUST, NOTHING_IN_T3, type PageConnection, reportedConnection } from './readiness'
 import { MediaAllowed, MediaBar } from './recording'
+import { UpdatedOverPage } from './service'
 import { useSession } from './session'
 import { StillPicture } from './stills'
 import { Starters, useTour, Welcome } from './welcome'
@@ -865,6 +866,7 @@ export function PageView({
         </div>
         {/* The microphone and the camera, all of it in It's own bar, where nothing on the page can cover it */}
         <MediaBar page={page.id} />
+        <UpdatedOverPage />
         {/* The other pages that need the person, and the way to the first of them. A display locked to this page leads nowhere else.
             The call of the workspace this page is shown by is not this page's, which does not show it to them: it is counted, and leads to the workspace */}
         {owner && !lockedHere && <OthersNeed mine={(c) => c.page?.slug === slug && (c.workspace === null || c.id === call?.id)} />}

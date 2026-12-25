@@ -78,7 +78,7 @@ import { hasPending, watchPending } from './pending'
 import { backendClock, lastWord, startReports } from './presence'
 import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
 import { ReloadNotice } from './reload'
-import { ServiceNotice } from './service'
+import { ServiceNotice, Updated } from './service'
 import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, useSession, wasScreen } from './session'
 import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
@@ -1461,20 +1461,6 @@ function TopBar({
         </div>
       </div>
     </header>
-  )
-}
-
-/**
- * It was updated while this tab was open, and the tab still runs the site from before: said as
- * one quiet ask beside the bar's others, with Reload. Nothing else reloads such a tab, and its
- * version beside the bar went on naming the old one, which left a person unsure whether the
- * update had happened at all.
- */
-function Updated({ to }: { to: string }) {
-  return (
-    <button type="button" className="chip ask" title={`It ${to} is running. This tab still has the site of It ${version}.`} onClick={() => location.reload()}>
-      It was updated · Reload
-    </button>
   )
 }
 

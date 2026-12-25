@@ -48,6 +48,7 @@ import { progressFor } from './progress'
 import type { PageConnection } from './readiness'
 import { MediaAllowed, MediaBar } from './recording'
 import { useSeat } from './seat'
+import { UpdatedOverPage } from './service'
 import { useSession } from './session'
 import type { MachineRow } from './start-data'
 import { used } from './used'
@@ -517,6 +518,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
       </div>
       {/* The microphone and the camera, in It's own bar, where nothing on the page can cover them */}
       {page && <MediaBar page={page.id} />}
+      <UpdatedOverPage />
       <OthersNeed mine={(c) => c.workspace === w.key} />
       <div className="page-nav-actions">
         {page && <MediaAllowed user={user} page={page.id} title={page.title} />}

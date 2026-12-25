@@ -484,6 +484,29 @@ describe('a tab open since before It was updated', () => {
       expect(reload).toHaveBeenCalledOnce()
     },
   )
+
+  test('is asked in the bar over a page too, which is all that a screen locked to one ever shows', async () => {
+    cookie = CODES.screencode0000000002!
+    service = { functions: 'current', version: '99.0.0' }
+    watched['artifacts:get'] = {
+      id: 'page-1',
+      slug: 'plan',
+      title: 'Plan',
+      version: 1,
+      updatedAt: Date.now(),
+      agent: 'pi',
+      machine: 'here',
+      run: null,
+      pending: 0,
+    }
+    for (const lockedTo of [null, { id: 'page-1', slug: 'plan', title: 'Plan' }]) {
+      watched['displays:mine'] = { ...DISPLAY, lockedTo }
+      await start('/p/plan')
+      expect([...host.querySelectorAll('.page-nav button')].filter((b) => b.textContent === RELOAD)).toHaveLength(1)
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
 })
 
 describe('a newer It', () => {
