@@ -4057,7 +4057,7 @@ iframe.page-frame.is-loaded {
 .toast[data-link="true"] {
   cursor: pointer;
 }
-/* The site's cover over a frame that has just come under a pointer that pressed there, or lay under a call that has just gone (press.ts), above whatever is open */
+/* The site's cover over a frame that has just come under a pointer that pressed there, or lay under a call that has just gone, or has come free under a press that is not over yet (press.ts), above whatever is open */
 .press-cover {
   position: fixed;
   z-index: 3000;
