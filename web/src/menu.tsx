@@ -11,13 +11,42 @@ import { Glyph } from './glyphs'
 import { composing } from './keys'
 import { hearLeft } from './lib'
 
+/** How long after a finger is lifted the click that its tap makes may still come. */
+const CLICK_COMES_MS = 400
+/** Takes what the browser makes of the tap that has just begun, so that nothing under the finger hears of it. One that scrolls makes nothing. */
+function takeTap(): void {
+  let over: ReturnType<typeof setTimeout> | undefined
+  const take = (e: Event) => {
+    e.preventDefault()
+    e.stopPropagation()
+    if (e.type === 'click') done()
+  }
+  const lifted = () => {
+    over = setTimeout(done, CLICK_COMES_MS)
+  }
+  const heard = [
+    ['mousedown', take],
+    ['click', take],
+    ['pointerup', lifted],
+    ['pointercancel', done],
+    ['pointerdown', done],
+  ] as const
+  function done() {
+    clearTimeout(over)
+    for (const [what, then] of heard) document.removeEventListener(what, then, true)
+  }
+  for (const [what, then] of heard) document.addEventListener(what, then, true)
+}
+
 /**
  * What the person opened over the screen, and may turn from without closing, as a menu and the
  * notifications are, closes the same way wherever it is, while it is `open`: on a press anywhere but
  * in what is `its` own; on a press in the page under it, which the page's frame has for itself, so
  * that all the site hears is its window losing the keyboard to the frame; as another address is
  * gone to, where it would be left open out of sight, and be there still on coming back; and on a
- * phone with Back, which then goes nowhere (back.ts).
+ * phone with Back, which then goes nowhere (back.ts). The tap of a finger that closes it does that and
+ * no more, as beside the tray and the composer: nearly all there is to tap beside a menu on a phone
+ * is a card, which would open.
  */
 export function useAway(open: boolean, its: (at: Element) => boolean, away: () => void): void {
   const now = useRef({ its, away })
@@ -25,7 +54,11 @@ export function useAway(open: boolean, its: (at: Element) => boolean, away: () =
   useBack(open, away)
   useEffect(() => {
     if (!open) return
-    const pressed = (e: Event) => !(e.target instanceof Element && now.current.its(e.target)) && now.current.away()
+    const pressed = (e: PointerEvent) => {
+      if (e.target instanceof Element && now.current.its(e.target)) return
+      if (e.pointerType === 'touch') takeTap()
+      now.current.away()
+    }
     // In some browsers the window is left for the frame a moment before the frame has the keyboard
     let soon: ReturnType<typeof setTimeout> | undefined
     const left = () => {
