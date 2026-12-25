@@ -540,7 +540,15 @@ export class NoSandbox extends Error {}
 export class WallsDown extends Error {}
 
 /** A browser that did not come up, or whose walls could not be tried, in the time there is, as on a computer that is busy. It is given no page either. */
-export class OutOfTime extends Error {}
+export class OutOfTime extends Error {
+  /** How much of that time was given only because the browser was slow: so much sooner the next is started. */
+  constructor(
+    why: string,
+    readonly more = 0,
+  ) {
+    super(why)
+  }
+}
 
 /** Ports of this machine's own, opened to see whether what is started for pictures can reach them: whether anything has come since last asked, and what closes them. */
 export async function listening(): Promise<{ tcp: number; udp: number; came(): boolean; close(): void }> {
@@ -575,7 +583,13 @@ export async function listening(): Promise<{ tcp: number; udp: number; came(): b
 
 /** How long a browser has to start, and its walls to show that they stand: long, as a slow or busy machine takes long. */
 export const START_MS = 90_000
-const PROVE_MS = 15_000
+/**
+ * How long a browser's walls have to stand once one was seen not to; and how long they may be
+ * tried where none was, and the browser has only not come to the end of it, as on a slow machine.
+ */
+const PROVE_MS = { seen: 15_000, most: 60_000 } as const
+/** How long a wall has at the least to come to stand after it was first seen not to, where that was seen late. */
+const STANDS_MS = 3000
 /** How long WebRTC is given to say what it offers, the first time it is asked, and twice as long each time it has said nothing. */
 const SAYS_MS = 3000
 
@@ -597,13 +611,29 @@ const onNetwork = (): boolean =>
  * what it was told of WebRTC a moment after a page is opened. Silence says only that the browser is
  * slow, so it is asked again, for as long as there is, and is not used where it has still not said.
  * With no network to send on it may never say, and there two silences are no reason to refuse it: no
- * page is given WebRTC. Nor is it asked in bubblewrap, where there is no network ever.
+ * page is given WebRTC. Nor is it asked in bubblewrap, where there is no network ever. `slow` is
+ * told once it has taken as long as a wall that does not stand is given, with nothing seen.
  */
-async function prove(browser: Browser): Promise<void> {
+async function prove(browser: Browser, slow: () => void, within: { seen: number; most: number }): Promise<void> {
   const ports = await listening()
   let late: NodeJS.Timeout | undefined
+  const began = performance.now()
+  /** Where it has come to, as the log names it. */
+  let step: 'page' | 'webrtc' | 'proxy' = 'page'
   /** What was seen of a wall that does not stand, last. */
   let why = ''
+  let since = 0
+  const saw = (what: string) => {
+    why = what
+    since ||= performance.now()
+  }
+  /** Whether anything has come to the ports since this was last asked, told by whichever of the two below hears it first. */
+  let heard = false
+  const reached = () => {
+    const had = ports.came() || heard
+    heard = false
+    return had
+  }
   let over = false
   const tried = async (): Promise<void> => {
     const { targetId } = await browser.send('Target.createTarget', { url: 'about:blank' })
@@ -618,33 +648,44 @@ async function prove(browser: Browser): Promise<void> {
       setTimeout(say, ${ms}, null)
     })`
     let patience = SAYS_MS
+    if (browser.numbered) step = 'webrtc'
     while (browser.numbered && !over) {
       const said = (await browser.send('Runtime.evaluate', { expression: expression(patience), awaitPromise: true, returnByValue: true }, sessionId)) as {
         result?: { value?: unknown }
       }
       // What had come to the port by now is heard first, where this program was busy too
       await new Promise((resolve) => setImmediate(resolve))
-      const sent = ports.came()
+      const sent = reached()
       const offered = said.result?.value
       if (!sent && (offered === false || (offered === null && !why && patience > SAYS_MS && !onNetwork()))) break
-      if (offered === true) why = 'WebRTC offered an address'
-      else if (sent) why = 'WebRTC sent something past the proxy that is nowhere'
-      else if (offered === undefined) why ||= 'WebRTC could not be asked what it offers'
+      if (offered === true) saw('WebRTC offered an address')
+      else if (sent) saw('WebRTC sent something past the proxy that is nowhere')
+      else if (offered === undefined && !why) saw('WebRTC could not be asked what it offers')
       if (offered === null) patience *= 2
       await new Promise((resolve) => setTimeout(resolve, 100))
     }
+    step = 'proxy'
     const { errorText } = await browser.send('Page.navigate', { url: `http://127.0.0.1:${ports.tcp}/` }, sessionId)
     await browser.send('Target.closeTarget', { targetId })
-    if (errorText !== 'net::ERR_PROXY_CONNECTION_FAILED' || ports.came()) throw new Error('a request was not sent to the proxy that is nowhere')
+    if (errorText !== 'net::ERR_PROXY_CONNECTION_FAILED' || reached()) throw new Error('a request was not sent to the proxy that is nowhere')
   }
   try {
     await Promise.race([
       tried(),
       new Promise<never>((_, reject) => {
-        late = setTimeout(() => {
-          if (ports.came()) why ||= 'something reached this machine'
-          reject(why ? new Error(why) : new OutOfTime('its walls could not be tried in time'))
-        }, PROVE_MS)
+        let told = false
+        const look = () => {
+          heard ||= ports.came()
+          if (heard && !why) saw('something reached this machine')
+          const left = within.most - (performance.now() - began)
+          if (why && (left <= 0 || performance.now() - since >= STANDS_MS)) return reject(new Error(why))
+          if (left <= 0) return reject(new OutOfTime(`its walls could not be tried in time (${step})`, within.most - within.seen))
+          if (!told) slow()
+          told = true
+          // What is seen from here on is looked for now and then, and not only at the end
+          late = setTimeout(look, Math.min(left, 1000))
+        }
+        late = setTimeout(look, within.seen)
       }),
     ])
   } catch (err) {
@@ -698,13 +739,15 @@ const OVER_3_AND_4 = 'exec "$@" 3<&0 4>&1 </dev/null >/dev/null'
  * or throws where it does not come up, with why, or where a wall does not stand. Outside bubblewrap
  * its profile is a folder of its own, which is removed once it has ended. `begun` is given it at
  * once, to be ended before it has come up. `more` and `within` are for tests: more of what the
- * browser is started with, and how long it has to come up.
+ * browser is started with, and how long it has to come up. `proving.slow` is told where its walls
+ * take long to try, and how long they may is for tests too.
  */
 export async function launch(
   renderer: { browser: string; bwrap?: string },
   more: string[] = [],
   begun: (browser: Browser) => void = () => {},
   within: number = START_MS,
+  proving: { slow?: () => void; seen?: number; most?: number } = {},
 ): Promise<Browser> {
   const over = (command: string[], env?: NodeJS.ProcessEnv) =>
     spawn('/bin/sh', ['-c', OVER_3_AND_4, 'sh', ...command], { stdio: ['pipe', 'pipe', 'pipe'], env })
@@ -781,7 +824,7 @@ export async function launch(
     throw why.sandbox || (renderer.bwrap && why.line.startsWith('bwrap:')) ? new NoSandbox(said) : new Error(said)
   }
   try {
-    await prove(browser)
+    await prove(browser, proving.slow ?? (() => {}), { ...PROVE_MS, ...proving })
   } catch (err) {
     await browser.end()
     throw err
@@ -791,8 +834,8 @@ export async function launch(
 }
 
 /** What draws, started: WebKit where that is what there is, and otherwise a browser of Chrome's family. */
-const start = (renderer: { browser: string; bwrap?: string }, begun: (browser: Browser | WebKit) => void): Promise<Browser | WebKit> =>
-  renderer.browser === OSASCRIPT ? WebKit.start({}, begun) : launch(renderer, [], begun)
+const start = (renderer: { browser: string; bwrap?: string }, begun: (browser: Browser | WebKit) => void, slow: () => void): Promise<Browser | WebKit> =>
+  renderer.browser === OSASCRIPT ? WebKit.start({}, begun) : launch(renderer, [], begun, START_MS, { slow })
 
 /** A page to draw: its files, by path, its version, and its kept state as It's script is given it. */
 export interface PageToDraw {
@@ -1260,10 +1303,12 @@ export function startOffline({
   const startUp = async (made: { browser: string; bwrap?: string }): Promise<Browser | WebKit> => {
     let without = ''
     void sweep()
-    const up = await start(made, begin).catch((err) => {
+    // The last that is waited for before it is taken for one that cannot draw: that is said now, and not only once it has had all its time
+    const slow = () => void (notStarted + 1 >= SLOW_AT_MOST && !stopped && tell(false))
+    const up = await start(made, begin, slow).catch((err) => {
       if (!(err instanceof NoSandbox) || !made.bwrap || stopped) throw err
       without = `, as bubblewrap could not hold it: ${err.message}`
-      return start({ browser: made.browser }, begin)
+      return start({ browser: made.browser }, begin, slow)
     })
     const by = made.bwrap && !without ? 'bubblewrap, which gives it no network, and by its own walls' : `its own walls alone${without}`
     if (by !== held) say(`pictures: ${browserName(made.browser)} is held by ${by}`)
@@ -1367,10 +1412,10 @@ export function startOffline({
           const slow = err instanceof OutOfTime
           cannot = !slow || notStarted >= SLOW_AT_MOST
           const waits = slow ? SLOW_MS : RETRY_MS
-          const wait = waits[Math.min(notStarted, waits.length) - 1]!
+          const wait = waits[Math.min(notStarted, waits.length) - 1]! - (slow ? err.more : 0)
           startAt = Date.now() + wait
           const why = err instanceof Error ? err.message : String(err)
-          say(`pictures: ${err instanceof WallsDown ? `${browserName(renderer.browser)} was ${why}` : why} (tried again in ${Math.round(wait / 60_000)} min)`)
+          say(`pictures: ${err instanceof WallsDown ? `${browserName(renderer.browser)} was ${why}` : why} (tried again in ${Math.ceil(wait / 60_000)} min)`)
           await tell(!cannot)
           return false
         }
