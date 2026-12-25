@@ -4176,6 +4176,12 @@ iframe.page-frame.is-loaded {
   letter-spacing: -0.01em;
   color: var(--fg);
 }
+/* Where a group holds, close under its name */
+.list-here {
+  margin-top: -8px;
+  font-size: var(--t-sm);
+  color: var(--fg-muted);
+}
 .section-head {
   display: flex;
   align-items: center;

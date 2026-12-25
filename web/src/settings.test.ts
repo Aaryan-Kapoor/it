@@ -991,6 +991,15 @@ describe('the owner’s Settings, where agents are started from Pages', () => {
     expect(control('asks').textContent).toBe('Asks first')
   })
 
+  test('says of what new pages start with, and of what was chosen for Pages, that it is so in this browser', async () => {
+    await settings()
+    const under = (h: Element) => h.nextElementSibling!.textContent
+    expect([...host.querySelectorAll('h2')].slice(0, 2).map((h) => [h.textContent, under(h)])).toEqual([
+      ['New pages start with', 'In this browser'],
+      ['Pages', 'In this browser'],
+    ])
+  })
+
   test('with no agent app on, says so under them, as the composer does, and leads to Machines', async () => {
     const { Settings } = await import('./settings')
     watched['machines:list'] = [
