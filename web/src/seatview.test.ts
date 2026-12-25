@@ -88,7 +88,7 @@ const stopped: number[] = []
 let send: (text: string, files: File[]) => Promise<boolean> = async () => true
 /** The seat, and beside it the menu of the workspace's bar and, with `named`, the name in that bar, as the view holds them. */
 async function seat({ menuOpen = false, menu: ofMenu, named, ...over }: Record<string, unknown> = {}) {
-  const { Seat, SeatMenu } = await import('./workspace-seat')
+  const { Seat, MoreButton } = await import('./workspace-seat')
   const { allowedFor } = await import('./workspace-words')
   const props = {
     w: W,
@@ -136,7 +136,7 @@ async function seat({ menuOpen = false, menu: ofMenu, named, ...over }: Record<s
         Fragment,
         null,
         createElement(Seat, props as never),
-        createElement(SeatMenu, menu as never),
+        createElement(MoreButton, { menu: menu as never }),
         named ? createElement(named as FunctionComponent<typeof menu>, menu) : null,
       ),
     ),
@@ -769,7 +769,7 @@ test('Escape, Tab and a choice in the seat’s menu close it with the keyboard b
   const w = { ...W, call: null, waitsOn: null }
   const places: Record<string, unknown>[] = [{}, { open: true }, { placement: { placed: true, style: {} } }]
   for (const [i, place] of places.entries()) {
-    for (const how of ['Escape', 'Tab', 'Pin to the top']) {
+    for (const how of ['Escape', 'Tab', 'Pin']) {
       let open = true
       const onOpen = (o: boolean) => {
         open = o

@@ -6,9 +6,6 @@ import { type Findable, found as finds } from './grid-data'
 import { ago, navigate, useNow } from './lib'
 import { useDialogKeys } from './overlay'
 
-const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '')
-/** The keys that open the finder, as this system writes them. */
-export const FIND_KEY = mac ? '⌘K' : 'Ctrl K'
 /** What the finder is called, wherever it is opened from. The search over the grid is another field, and goes by another name. */
 export const FIND_PAGE = `Find a ${NOUN.one}`
 

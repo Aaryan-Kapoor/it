@@ -514,6 +514,10 @@ export function navigate(path: string, replace = false, state: unknown = null): 
 }
 export const usePath = () => useSyncExternalStore(subscribe, () => location.pathname)
 
+const mac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || '')
+/** The keys that open the finder, as this system writes them. Named here, where nothing is waited for: menus work out their own keys from it as they are loaded. */
+export const FIND_KEY = mac ? '⌘K' : 'Ctrl K'
+
 // ---------- refusals ----------
 
 export interface Refusal {
