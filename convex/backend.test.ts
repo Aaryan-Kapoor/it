@@ -4446,11 +4446,11 @@ describe('showing a page', () => {
     expect(((await (await t.fetch('/cli/config')).json()) as { takes: string[] }).takes).toContain('mounts.picture')
   })
 
-  test('the cleanup removes a showing’s record once it is a day old, and not before', async () => {
+  test('the cleanup removes a showing’s record once it is a week old, and not before', async () => {
     const { t, show, open } = await showing()
     const old = await show()
     await open(old.mountId)
-    await vi.advanceTimersByTimeAsync(23 * 3_600_000)
+    await vi.advanceTimersByTimeAsync((7 * 24 - 1) * 3_600_000)
     const later = await show()
     await t.mutation(internal.retention.sweepRecords, {})
     expect((await t.run((ctx) => ctx.db.query('mounts').collect())).map((r) => r.mountId).sort()).toEqual([old.mountId, later.mountId].sort())
@@ -4650,6 +4650,20 @@ describe('showing a page', () => {
       await alice.browser.mutation(api.displays.signOut, { key: displayKey('alice') })
       await settle(t)
       expect(await handsOn(third.mountId)).toBe(false)
+    })
+
+    test('what was typed in a page that stood in a tab for longer than a showing lasts is still handed to the showing that takes its place', async () => {
+      const { t, alice, again, handsOn, next } = await open({ session: { harness: 'claude-code', id: 'session-1' } })
+      // A page left open past its day, and a computer that slept from a Friday to the Monday, with the hourly cleanup run meanwhile
+      for (const hours of [25, 2 * 24]) {
+        await vi.advanceTimersByTimeAsync(hours * 3_600_000)
+        await t.mutation(internal.retention.sweepRecords, {})
+        expect([hours, await handsOn((await next()).mountId)]).toEqual([hours, true])
+      }
+      // And where it was published again while the computer slept, by the same agent
+      await again({ 'app.js': 5 })
+      expect(await handsOn((await next()).mountId)).toBe(true)
+      expect(await alive(alice.browser)).toBe(true)
     })
 
     test('only the showing’s own person and display move it on, and only while it is theirs to show', async () => {

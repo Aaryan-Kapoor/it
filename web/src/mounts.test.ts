@@ -693,6 +693,23 @@ describe('a page whose showing is over with nobody having asked for it', () => {
     expect(asked('mounts:create').length).toBe(2)
   })
 
+  test('is given what was typed in it however long the computer slept, or the page stood open, before that was found out', async () => {
+    await show()
+    let doc = await documentIn(frames()[0]!, { carry: carrying(['#who', 'Two adults']) })
+    // A night, and then the day after which every showing is over
+    for (const hours of [9, 25]) {
+      vi.spyOn(Date, 'now').mockReturnValue(Date.now() + hours * 3_600_000)
+      await doc.send({ type: 'it:lapsed' })
+      await settled()
+      expect(frames().length).toBe(2)
+      const next = await documentIn(frames()[1]!, { stands: typedOf, carry: carrying(['#who', 'Two adults']) })
+      await settled()
+      expect(next.asks('it:arrive').at(-1)).toMatchObject({ carry: { fields: [['#who', 'value', 'Two adults']] } })
+      expect([frames().length, offered]).toEqual([1, []])
+      doc = next
+    }
+  })
+
   test('is tried again behind the one in front where It cannot show it yet, and the words are there when it can', async () => {
     await show()
     const old = frames()[0]!
