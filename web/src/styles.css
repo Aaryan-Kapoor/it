@@ -4541,9 +4541,12 @@ form.row-main {
   flex-direction: column;
   gap: 2px;
 }
+/* What is said under a setting's name is drawn as it is under a row's, and not as the name is */
 .switch-sub {
   font-size: var(--t-sm);
-  color: var(--fg-faint);
+  font-weight: 400;
+  line-height: 1.45;
+  color: var(--fg-muted);
 }
 .row-settings .switch {
   justify-content: space-between;

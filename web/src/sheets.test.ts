@@ -225,6 +225,15 @@ describe('the site’s stylesheets', () => {
     }
   })
 
+  test('what is said under a setting’s name is drawn alike on Machines, on Displays and in Settings', () => {
+    const shared = sheets.find((s) => s.file === 'styles.css')!.text
+    const said = (selector: string, what: string) =>
+      new RegExp(`\\n\\s*${what}: ([^;]*);`).exec(new RegExp(`\\n${selector.replace('.', '\\.')} \\{([^}]*)\\}`).exec(shared)![1]!)?.[1]
+    for (const what of ['font-size', 'line-height', 'color']) expect(said('.switch-sub', what), what).toBe(said('.row-sub', what))
+    // The name over it is of a firmer weight, which the switch gives all that is in it
+    expect(said('.switch-sub', 'font-weight')).toBe('400')
+  })
+
   test('paper has the colours of the light scheme, whatever scheme the screen has', () => {
     expect(sheets.find((s) => s.file === 'styles.css')!.text).toMatch(/@media \(prefers-color-scheme: light\), print \{\s*:root \{\s*color-scheme: light;/)
   })
