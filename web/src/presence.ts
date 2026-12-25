@@ -39,6 +39,41 @@ export function reportPage(phase: PagePhase, mountId?: string): void {
   for (const changed of pageChanged) changed()
 }
 
+/**
+ * When the person was last seen to use this tab, on the site or in a page's frame, by the clock that
+ * only goes forward and by the browser's own, since the first may stand still while the machine
+ * sleeps. It is taken as used as it is opened, but not as it is loaded again, which the site does by
+ * itself on a display that nobody is standing at.
+ *
+ * What the backend is told of is a click, a tap, a key or a wheel. Here a mouse that is moved over
+ * the site counts too, and so does turning to the tab: somebody is there, whatever they came to do.
+ */
+const loadedAgain = (performance.getEntriesByType?.('navigation')[0] as { type?: string } | undefined)?.type === 'reload'
+let lastUse = loadedAgain ? Number.NEGATIVE_INFINITY : performance.now()
+let lastUseWall = loadedAgain ? Number.NEGATIVE_INFINITY : Date.now()
+const usedHere = new Set<() => void>()
+/** Somebody is at this tab, or was so many milliseconds ago. */
+const somebodyHere = (ago = 0) => {
+  lastUse = Math.max(lastUse, performance.now() - ago)
+  lastUseWall = Date.now() - ago
+  for (const fn of [...usedHere]) fn()
+}
+/** Tells `then` each time the person is seen to use this tab. Returns what stops it. */
+export const onUsed = (then: () => void): (() => void) => {
+  usedHere.add(then)
+  return () => void usedHere.delete(then)
+}
+/**
+ * For how long nobody has been seen to use this tab: what lies over a screen that nobody stands at,
+ * and what would be in the way of somebody who does, goes by it.
+ */
+export const unusedFor = (): number => Math.max(performance.now() - lastUse, Date.now() - lastUseWall)
+/** Whether anybody has been seen to use this tab since `at`, by the backend's clock. Not while that is not known closely enough, before it is learned (`onClockLearned`). */
+export const usedSince = (at: number): boolean => {
+  const now = reportClock()
+  return now !== undefined && now - unusedFor() >= at
+}
+
 export interface Report {
   /** This tab's own id, made afresh each time the site is loaded. */
   tab: string
@@ -180,6 +215,8 @@ export function startReports(
   }
   let saidUseOf = Number.NEGATIVE_INFINITY
   let toldUsedAt = Number.NEGATIVE_INFINITY
+  /** The use the clock was last asked for, since it was not taken. */
+  let askedOf = Number.NEGATIVE_INFINITY
   let asking = false
   let again = false
   let stopped = false
@@ -221,8 +258,14 @@ export function startReports(
         (answer) => {
           if (!r.used) return
           // Said, but not taken, as by a backend whose clock this one had wrong: kept, and said
-          // again once the clock is learned afresh, while it is still a use of a moment ago
-          if ((answer as { used?: unknown } | undefined)?.used !== true) return clock?.ask()
+          // again once the clock is learned afresh, while it is still a use of a moment ago. The
+          // clock is asked for once for a use: one that is not taken with the right clock either
+          // is refused for something else, and would be said over and over with no pause
+          if ((answer as { used?: unknown } | undefined)?.used !== true) {
+            if (askedOf === use) return
+            askedOf = use
+            return clock?.ask()
+          }
           saidUseOf = use
           toldUsedAt = now()
         },
@@ -236,10 +279,14 @@ export function startReports(
         }
       })
   }
-  /** The person used the site here, now or at `when` a moment ago, by the clock that only goes forward. */
-  const used = (when?: number, t = now()) => {
+  /**
+   * The person used the site here, now or at `when` a moment ago, by the clock that only goes
+   * forward. Not `sure` is what a page can do with nobody there, such as take the keyboard as it loads.
+   */
+  const used = (when?: number, t = now(), sure = true) => {
     if (!visible()) return
     const then = Math.min(when ?? t, t)
+    if (sure) somebodyHere(t - then)
     // A use from before the one kept says nothing new
     if (!spent && then <= usedAt - usedLead) return
     usedAt = t
@@ -269,10 +316,14 @@ export function startReports(
   const ended = () => {
     counted = now()
   }
+  /** When the keyboard went into a frame and the browser did not say by then that a person had just acted: whether one had is known at the next look. */
+  let doubted: number | undefined
   const intoFrame = () => {
     if (doc.activeElement?.tagName !== 'IFRAME') return
     counted = now()
-    used()
+    const sure = activation?.isActive !== false
+    if (!sure) doubted = counted
+    used(undefined, counted, sure)
   }
   const activation = (win.navigator as { userActivation?: { isActive: boolean } }).userActivation
   // The browser goes on saying that the person has just acted for a few seconds after they did, so
@@ -285,6 +336,8 @@ export function startReports(
   const look = () => {
     const t = now()
     const active = activation?.isActive === true
+    if (doubted !== undefined && active) somebodyHere(t - doubted)
+    doubted = undefined
     if (active) {
       const since = Math.max(t - ACTIVATION_MS, wasActive ? Number.NEGATIVE_INFINITY : lookedAt)
       if (since >= counted) {
@@ -305,11 +358,23 @@ export function startReports(
     // last word does as well. Where both arrive, the second is the same report, and is ignored
     at.last?.(r)
   }
+  /** Where the mouse was last seen: a browser says that it moved where only what is under it did. */
+  let mouse: string | undefined
+  const moved = (e: Event) => {
+    const { pointerType, screenX, screenY } = e as PointerEvent
+    if (pointerType !== 'mouse') return
+    const to = `${screenX} ${screenY}`
+    if (mouse !== undefined && mouse !== to && visible()) somebodyHere()
+    mouse = to
+  }
+  const turnedTo = () => visible() && somebodyHere()
   const kinds = ['pointerdown', 'keydown', 'wheel', 'touchstart'] as const
   const ends = ['pointerup', 'touchend'] as const
   for (const kind of kinds) win.addEventListener(kind, seen, { capture: true, passive: true })
   for (const kind of ends) win.addEventListener(kind, ended, { capture: true, passive: true })
+  win.addEventListener('pointermove', moved, { capture: true, passive: true })
   win.addEventListener('blur', intoFrame)
+  doc.addEventListener('visibilitychange', turnedTo)
   doc.addEventListener('visibilitychange', tell)
   win.addEventListener('pagehide', closing)
   win.addEventListener('pageshow', tell)
@@ -327,7 +392,9 @@ export function startReports(
     stopped = true
     for (const kind of kinds) win.removeEventListener(kind, seen, { capture: true })
     for (const kind of ends) win.removeEventListener(kind, ended, { capture: true })
+    win.removeEventListener('pointermove', moved, { capture: true })
     win.removeEventListener('blur', intoFrame)
+    doc.removeEventListener('visibilitychange', turnedTo)
     doc.removeEventListener('visibilitychange', tell)
     win.removeEventListener('pagehide', closing)
     win.removeEventListener('pageshow', tell)

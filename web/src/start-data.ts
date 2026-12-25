@@ -7,6 +7,8 @@
 import {
   ALIVE,
   type AttentionCall,
+  appsNotConnected,
+  noAppFound,
   type StartModel,
   type StartModelOffer,
   type StartModels,
@@ -19,7 +21,10 @@ import {
   wakeModeOf,
   workspaceStatus,
 } from '@it/protocol'
+import { ConvexError } from 'convex/values'
 import { appChoiceName, appName } from './appmark'
+import { refusal } from './lib'
+import { theirs } from './theirs'
 
 // ---------- what the backend gives ----------
 
@@ -105,6 +110,9 @@ export interface ScreenRow {
   lockedTo: { slug: string; title: string; workspace: string | null } | null
 }
 
+/** Whether a screen would show something now. One that sleeps shows it the next time it wakes, and is said to be asleep wherever a screen is chosen. */
+export const awake = (screen: Pick<ScreenRow, 'awakeUntil'>, now: number): boolean => screen.awakeUntil !== null && screen.awakeUntil > now
+
 /** One page as `artifacts.list` gives it. */
 export interface PageRow {
   id: string
@@ -130,7 +138,7 @@ export function standing(w: WorkspaceRow, now: number): { status: WorkspaceStatu
 
 export const atWork = (status: WorkspaceStatus): boolean => status === 'working' || status === 'starting' || status === 'waiting'
 
-/** A refusal from `workspaces.start`, in the sentence the composer says. */
+/** A refusal from `workspaces.start`, in the sentence a person is told, whichever way they started it: with the app and the machine named, which the backend leaves to the site. */
 export function startRefusal(
   said: {
     code: string
@@ -139,6 +147,7 @@ export function startRefusal(
     cannotStart?: unknown
     off?: unknown
     paused?: unknown
+    notPaired?: unknown
     retryAfterMs?: unknown
     filesGone?: unknown
   },
@@ -146,16 +155,26 @@ export function startRefusal(
   machine: string,
 ): string {
   if (said.code === 'invalid' && said.notConnected)
-    return `${app} is not connected to It on ${machine} any more. Choose another app, or connect it under Machines.`
-  if (said.code === 'invalid' && said.cannotStart) return `It on ${machine} is too old to start ${app} from here. Update It there, or choose another machine.`
-  if (said.code === 'unavailable' && said.paused) return `${machine} hands nothing to an agent for now. Update It there, or choose another machine.`
-  if (said.code === 'unavailable' && said.off) return `${machine} is off. Start It there, or choose another machine.`
+    return `${app} is not connected to It on ${theirs(machine)} any more. Choose another app, or connect it under Machines.`
+  if (said.code === 'invalid' && said.cannotStart)
+    return `It on ${theirs(machine)} is too old to start ${app} from here. Update It there, or choose another machine.`
+  if (said.code === 'unavailable' && said.paused) return `${theirs(machine)} hands nothing to an agent for now. Update It there, or choose another machine.`
+  if (said.code === 'unavailable' && said.off) return `${theirs(machine)} is off. Start It there, or choose another machine.`
+  // The screen it was to be shown on, which the backend's own sentence is about
+  if (said.code === 'unavailable' && said.notPaired && said.message) return said.message
   if (said.code === 'conflict' && said.filesGone) return 'The files sent with this start are not kept any more. Attach them again, and start it again.'
   if (said.code === 'unavailable') return 'It could not be reached for long enough to finish the start. Start it again, and it goes on from where it stopped.'
   if (said.code === 'rate_limited') return 'Starts came too fast. Try again in a moment.'
   if (said.code === 'forbidden') return 'Only a browser paired as yours can start an agent.'
-  if (said.code === 'not_found') return `${machine} is not one of your machines any more. Choose another.`
-  return said.message || 'That did not start. Try again in a moment.'
+  if (said.code === 'not_found') return `${theirs(machine)} is not one of your machines any more. Choose another.`
+  // Trouble of the backend's own, which says nothing of the start: none was made
+  return (said.code !== 'error' && said.message) || 'That did not start. Try again in a moment.'
+}
+
+/** A start that was refused, told in those words wherever the refusal is said, as `renaming` has a display's name in it (lib.ts). */
+export function startRefused(err: unknown, app: string, machine: string): Error {
+  const said = refusal(err)
+  return new ConvexError({ ...said, message: startRefusal(said, app, machine) })
 }
 
 // ---------- another way to start what failed ----------
@@ -206,23 +225,46 @@ export function appStanding(m: MachineRow, h: AppOnMachine): AppChoice {
   const base = { harness: h.id, via: null, name, version: h.version }
   const wanted = m.wanted.includes(h.id)
   if (h.addon === 'too_old')
-    return { ...base, word: 'Version too old', tone: 'bad', startable: false, detail: h.detail, fix: { kind: 'machines', label: `How to update ${name}` } }
-  if (h.addon === 'unavailable') return { ...base, word: 'Not available yet', tone: 'off', startable: false, detail: h.detail }
+    return {
+      ...base,
+      word: 'Version too old',
+      tone: 'bad',
+      startable: false,
+      detail: h.detail ?? `${name} on ${theirs(m.name)} is too old for It. Update it, then run \`it setup\` again.`,
+      fix: { kind: 'machines', label: `How to update ${name}` },
+    }
+  if (h.addon === 'unavailable')
+    return { ...base, word: 'Not available yet', tone: 'off', startable: false, detail: h.detail ?? `It cannot connect to ${name} on ${theirs(m.name)} yet.` }
   if (h.addon === 'error')
-    return { ...base, word: 'Could not connect', tone: 'bad', startable: false, detail: h.detail, fix: { kind: 'machines', label: 'Open Machines' } }
+    return {
+      ...base,
+      word: 'Could not connect',
+      tone: 'bad',
+      startable: false,
+      detail: h.detail ?? `It could not connect to ${name} on ${theirs(m.name)}.`,
+      fix: { kind: 'machines', label: 'Open Machines' },
+    }
   if (wanted && h.addon === 'disabled')
     return {
       ...base,
       word: 'Turned off',
       tone: 'off',
       startable: false,
-      detail: `It’s add-on is turned off in ${name} on ${m.name}.`,
+      // Not for every app can it be turned on from the site, and Machines says how for each
+      detail: `It’s add-on is turned off inside ${name} on ${theirs(m.name)}. Machines says how to turn it back on.`,
       fix: { kind: 'turnOn', label: 'Turn back on' },
     }
   if (wanted && h.addon === 'needs_approval')
     return { ...base, word: 'Needs your approval', tone: 'wait', startable: true, detail: h.detail ?? `${name} is waiting for your approval of It’s add-on.` }
   if (wanted && h.addon === 'connected') return { ...base, word: 'Connected', tone: 'ok', startable: true }
-  if (wanted) return { ...base, word: 'Connecting…', tone: 'wait', startable: false }
+  if (wanted)
+    return {
+      ...base,
+      word: 'Connecting…',
+      tone: 'wait',
+      startable: false,
+      detail: `${name} is turned on for It, and is not connected on ${theirs(m.name)} yet.`,
+    }
   return { ...base, word: 'Found, not connected', tone: 'off', startable: false, fix: { kind: 'connect', label: `Connect ${name}` } }
 }
 
@@ -238,14 +280,20 @@ export function appChoices(m: MachineRow): AppChoice[] {
   const own = m.harnesses.map((h): AppChoice => {
     const s = appStanding(m, h)
     if (h.id === 'openclaw')
-      return { ...s, startable: false, word: s.startable ? 'Not started from It' : s.word, detail: 'OpenClaw runs in its gateway, and is not started from It.' }
+      return {
+        ...s,
+        startable: false,
+        word: s.startable ? 'Not started from It' : s.word,
+        detail: 'OpenClaw runs in its gateway, and is not started from It.',
+        fix: undefined,
+      }
     if (s.startable && !starts.includes(startRoute(h.id)))
       return {
         ...s,
         startable: false,
         word: 'Update It there',
         tone: 'wait',
-        detail: `It on ${m.name} is too old to start ${s.name} from here.`,
+        detail: `It on ${theirs(m.name)} is too old to start ${s.name} from here. Update It there.`,
         fix: { kind: 'machines', label: 'Open Machines' },
       }
     return s
@@ -264,6 +312,37 @@ export function appChoices(m: MachineRow): AppChoice[] {
       }),
     )
   return [...own, ...t3]
+}
+
+/** What is in the way where the person has no agent app that can do what they came for, and what is said of it. */
+export interface NoApp {
+  /** What puts it right: connecting an app that was found, what each app that was found says is in its way, or installing one. */
+  way: 'connect' | 'held' | 'install'
+  /** The apps to connect, by name. */
+  names: string[]
+  /** The sentences for it, one for each thing that is in the way, in which what is between backticks is a command. */
+  said: string[]
+  /** Whether `it setup` is to be run once the person has done what is said, since it is what looks for the apps again. */
+  setup: boolean
+}
+/**
+ * What is said where no agent app can be asked for anything, by what these machines say of the
+ * apps found there. Every place that says it goes by this, so that an app is offered to be
+ * connected only where it can be, and one that is too old is never said not to have been found.
+ * `standing` is what a place goes by: how each app is connected, or whether it can be started.
+ */
+export function noAppSaid(machines: readonly MachineRow[], standing: (m: MachineRow) => AppChoice[]): NoApp {
+  const found = machines.flatMap((m) => standing(m).map((a) => ({ ...a, on: m.name })))
+  // More than one machine is not named one by one: which app is on which is what the page of them says
+  const where = (names: string[]) => (new Set(names).size === 1 ? names[0]! : 'your machines')
+  const off = found.filter((a) => a.fix?.kind === 'connect')
+  const names = [...new Set(off.map((a) => a.name))]
+  if (off.length) return { way: 'connect', names, said: [appsNotConnected(names, where(off.map((a) => a.on)))], setup: false }
+  const held = found.filter((a) => !a.startable && a.detail)
+  const said = [...new Set(held.map((a) => a.detail!))]
+  // OpenClaw is not an app that is looked for: where it is all there is, none that is was found
+  if (held.some((a) => a.harness !== 'openclaw')) return { way: 'held', names, said, setup: held.some((a) => a.word === 'Version too old') }
+  return { way: 'install', names, said: [...said, noAppFound(where(machines.map((m) => m.name)))], setup: true }
 }
 
 export const choiceId = (harness: string, via: string | null): string => (via ? `${via}:${harness}` : harness)
@@ -362,6 +441,19 @@ export interface Remembered {
   mode?: Record<string, string>
   model?: Record<string, string>
   effort?: Record<string, string>
+}
+/**
+ * The choices that something half written in the composer is held to: those it showed as its first
+ * word or file came, and what has been chosen in it since. They are kept with the draft, and go with it.
+ */
+export interface Held {
+  choices: Remembered
+  /** The name of the machine it is held to, to say it by where that is no longer one of the person's. */
+  machine: string
+  /** The screen it is to be shown on, or nothing for the one the composer is on. */
+  show: string | null
+  /** Of what a failed start brought, whose app, machine or folder it is for and what this browser remembers there: a choice made here since goes back to that. */
+  under?: Partial<Record<'folder' | 'mode' | 'model' | 'effort', { of: string; was?: string }>>
 }
 export function remembered(store: Pick<Storage, 'getItem'> | null = safeStore()): Remembered {
   try {

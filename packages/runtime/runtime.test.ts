@@ -16,6 +16,11 @@ interface Port {
 const APP = 'http://app.test'
 /** Where the page is told to ask to keep its showing going. */
 const KEEP = '/s/a-token/__it/keep'
+/** Has the stand-in go by the name Chromium goes by. It goes by none of its own, as Firefox and Safari do not. */
+const inChromium = (w: any) =>
+  Object.defineProperty(w.navigator, 'userAgent', {
+    value: 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/149.0.0.0 Safari/537.36',
+  })
 
 /** Loads the script into a fresh page, with a clock the test moves by hand. `before` is done to the page first, as a browser would have. */
 function load(html = '', before: (w: any) => void = () => {}) {
@@ -109,7 +114,7 @@ describe('the script inside a page', () => {
     const ask = (origin: string, source: unknown, data: unknown) =>
       p.w.dispatchEvent(Object.assign(new p.w.Event('message'), { origin, source, data, ports: [] }))
     ask(APP, p.w.parent, { type: 'it:who', nonce: 'asked-1' })
-    expect(p.hellos.filter((m) => m.type === 'it:here')).toEqual([{ type: 'it:here', nonce: 'asked-1', doc: named }])
+    expect(p.hellos.filter((m) => m.type === 'it:here')).toEqual([{ type: 'it:here', nonce: 'asked-1', doc: named, acted: false }])
     // Asked from another window, or by the window above with something other than the site in it, it says nothing
     const elsewhere = new JSDOM('', { url: APP }).window
     ask(APP, elsewhere, { type: 'it:who', nonce: 'asked-2' })
@@ -541,6 +546,17 @@ describe('the script inside a page', () => {
     expect(port.sent).toEqual([{ type: 'it:lapsed' }])
   })
 
+  test('a page whose computer slept for longer than its showing lasts finds that out as it is looked at again, or the network is back, and not minutes later', async () => {
+    for (const wakes of [(w: Window) => w.document.dispatchEvent(new Event('visibilitychange')), (w: Window) => w.dispatchEvent(new Event('online'))]) {
+      const p = load()
+      const port = p.answer()
+      p.page.keepStatus = 401
+      wakes(p.w as never)
+      await p.advance(100)
+      expect(port.sent).toEqual([{ type: 'it:lapsed' }])
+    }
+  })
+
   test('a page that names another site as where its addresses begin still asks at its own, where its showing is', async () => {
     // The address it asks at holds the showing's token, which is for the service that showed the page and for nobody else
     const p = load('<base href="https://elsewhere.invalid/assets/">')
@@ -716,6 +732,7 @@ describe('the script inside a page', () => {
     test('a link that would open a window holding what the page made is not followed, and one followed in the frame is', async () => {
       const p = load(
         '<a id="script" href="javascript:void(0)" target="_blank">script</a><a id="data" href="data:text/html,hi" target="w">data</a><a id="blob" href="blob:http://content.test/0f0" target="_top">blob</a><a id="here" href="javascript:void(0)">here</a><a id="saved" href="blob:http://content.test/0f1" target="_blank" download="notes.txt">saved</a>',
+        inChromium,
       )
       const doc = p.w.document
       // Whether the click was to be followed once It had seen it: a handler of the page's own, after It's, says, and then keeps the stand-in browser from following it
@@ -736,6 +753,7 @@ describe('the script inside a page', () => {
       const p = load(
         '<a id="notes" href="notes.txt" download>notes</a><a id="named" href="data/sales.json" download="June sales.json">sales</a><a id="away" href="https://elsewhere.invalid/x.pdf" download>away</a>',
         (w) => {
+          inChromium(w)
           w.fetch = async (url: string) => ({ ok: true, status: 200, blob: async () => new w.Blob([`the file at ${url}`]) })
           w.URL.createObjectURL = () => 'blob:http://content.test/kept'
           w.URL.revokeObjectURL = () => {}
@@ -757,6 +775,88 @@ describe('the script inside a page', () => {
         { href: 'blob:http://content.test/kept', download: 'notes.txt' },
         { href: 'blob:http://content.test/kept', download: 'June sales.json' },
       ])
+    })
+
+    /** A page whose files answer, with what is handed to each frame it downloads from, which the stand-in browser does not run: what is `refused` by name is not taken there. */
+    const saving = (html: string, { before, refused }: { before?: (w: any) => void; refused?: string } = {}) => {
+      const handed: { name: string; file: string; origin: string }[] = []
+      const p = load(html, (w) => {
+        w.MessageChannel = MessageChannel
+        w.fetch = async (url: string) =>
+          url.endsWith('gone.csv') ? { ok: false, status: 404 } : { ok: true, status: 200, blob: async () => `what is at ${url.slice(0, 40)}` }
+        const root = w.document.documentElement
+        const append = root.append
+        root.append = (frame: HTMLElement) => {
+          const postMessage = ({ file, name }: { file: string; name: string }, origin: string, [port]: MessagePort[]) => {
+            if (name === refused) return
+            handed.push({ name, file, origin })
+            port!.postMessage(1)
+          }
+          Object.defineProperty(frame, 'contentWindow', { value: { postMessage } })
+          append.call(root, frame)
+        }
+        before?.(w)
+      })
+      const taken = async () => {
+        await new Promise((r) => setTimeout(r, 50))
+        return handed
+      }
+      return { ...p, taken }
+    }
+
+    test('where the browser downloads nothing that a page holds from its frame, as Firefox and Safari do not, a file is downloaded from a frame inside the page: one of its own, one its script made, and one written into its address', async () => {
+      const p = saving(
+        '<a id="own" href="notes.txt" download>own</a><a id="made" href="blob:null/0f1" download="made.csv">made</a><a id="data" href="data:text/csv,a%2Cb" download>data</a><a id="kept" href="blob:null/0f2" download="kept.csv">kept</a>',
+      )
+      const doc = p.w.document
+      doc.getElementById('kept').addEventListener('click', (e: Event) => e.preventDefault())
+      const went = ['own', 'made', 'data', 'kept'].map((id) =>
+        doc.getElementById(id).dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, cancelable: true })),
+      )
+      expect(went).toEqual([false, false, false, false])
+      // Most scripts that save a file never put the link they follow in the document, and follow it by either of these
+      const loose = (name: string) => Object.assign(doc.createElement('a'), { href: `blob:null/${name}`, download: `${name}.png` })
+      loose('clicked').click()
+      loose('sent').dispatchEvent(new p.w.MouseEvent('click', { cancelable: true }))
+      // One that cannot be kept from being followed finds the link leading nowhere, and leaves it as it was
+      const plain = loose('plain')
+      plain.dispatchEvent(new p.w.MouseEvent('click'))
+      expect(plain.href).toBe('blob:null/plain')
+      const taken = loose('taken')
+      taken.addEventListener('click', (e: Event) => e.preventDefault())
+      taken.click()
+      expect(await p.taken()).toEqual([
+        { name: 'notes.txt', file: 'what is at http://content.test/s/a-token/v/3/notes.', origin: '*' },
+        { name: 'made.csv', file: 'what is at blob:null/0f1', origin: '*' },
+        { name: 'download', file: 'what is at data:text/csv,a%2Cb', origin: '*' },
+        { name: 'clicked.png', file: 'what is at blob:null/clicked', origin: '*' },
+        { name: 'sent.png', file: 'what is at blob:null/sent', origin: '*' },
+        { name: 'plain.png', file: 'what is at blob:null/plain', origin: '*' },
+      ])
+    })
+
+    test('Chromium downloads what a page holds by itself, and is left to', async () => {
+      const p = saving('<a id="made" href="blob:null/0f1" download="made.csv">made</a>', { before: inChromium })
+      let followed = false
+      p.w.addEventListener('click', (e: Event) => {
+        followed = !e.defaultPrevented
+        e.preventDefault()
+      })
+      p.w.document.getElementById('made').dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, cancelable: true }))
+      expect([followed, await p.taken()]).toEqual([true, []])
+    })
+
+    test('a file that could not be downloaded is said to the site, which says it above the page: one the page has not got, and one the browser did not take', async () => {
+      const p = saving('<a id="gone" href="gone.csv" download>gone</a><a id="made" href="blob:null/0f1" download="made.csv">made</a>', { refused: 'made.csv' })
+      const port = p.answer()
+      for (const id of ['gone', 'made']) p.w.document.getElementById(id).dispatchEvent(new p.w.MouseEvent('click', { bubbles: true, cancelable: true }))
+      await new Promise((r) => setTimeout(r, 5))
+      await p.advance(6000)
+      expect(port.sent.filter((m) => m.type === 'it:fault').map((m) => m.message)).toEqual([
+        'gone.csv could not be downloaded: the file answered 404',
+        'made.csv could not be downloaded: this browser did not take it',
+      ])
+      expect(p.w.document.querySelector('html > iframe[hidden]')).toBeNull()
     })
 
     test('a window the page opens is given no opener and no referrer, one to another site opens in a tab of its own, and one of what the page made is not opened', async () => {
@@ -969,6 +1069,7 @@ describe('the script inside a page', () => {
           '<a id="saved" href="blob:http://content.test/0f1" download="notes.txt">saved</a>',
           '<a id="out" href="https://elsewhere.invalid/">elsewhere</a>',
         ].join(''),
+        inChromium,
       )
       const doc = p.w.document
       // Whether the way was still open by the time the page's own handler on the link heard of it, and once It had seen it after the page's handlers
@@ -1323,6 +1424,9 @@ describe('the script inside a page', () => {
     for (let n = 0; n < 10; n++) fails('x'.repeat(1000))
     expect(port.sent.length).toBe(3)
     expect((port.sent[2] as { message: string }).message.length).toBe(300)
+    // And again over the next channel, where the site lets this one go: it does for a document's load, as a script fails that runs as it loads
+    p.w.dispatchEvent(Object.assign(new p.w.Event('message'), { origin: APP, source: p.w.parent, data: { type: 'it:gone' }, ports: [] }))
+    expect(p.answer().sent.filter((m) => m.type === 'it:fault')).toEqual(port.sent)
   })
 
   test('a document the page frames inside itself has the page above it and not the site, and is given no port', async () => {
@@ -2766,6 +2870,17 @@ describe('the microphone and the camera, on a site that does not open them for a
     expect(askedOf(port)).toEqual([])
   })
 
+  test('the small page of a call, which no site gives either, is told that, and not to reload It, which would change nothing', async () => {
+    const p = page()
+    const early = p.It.photo()
+    const port = p.answer(APP, p.w.parent, CHANNEL_VERSION, { call: true, opens: true })
+    const why = 'The small page of a call has no microphone and no camera. Use them on the page the call is for.'
+    await expect(atOnce(early)).rejects.toThrow(why)
+    await expect(atOnce(p.It.camera())).rejects.toThrow(why)
+    await expect(atOnce(p.It.microphone())).rejects.toThrow(why)
+    expect(askedOf(port)).toEqual([])
+  })
+
   test('a site from before It passed a page the microphone’s sound, as 0.1.39 was, says so of the camera and not of sound: It.microphone and a camera with sound are refused at once, saying what to do, and a photo and a camera with no sound are asked for as before', async () => {
     const p = page()
     const early = p.It.microphone()
@@ -3164,7 +3279,7 @@ describe('a newer version of the page', () => {
     expect(next.port.sent.filter((m) => m.type === 'it:settled').length).toBe(2)
   })
 
-  test('what the person types and chooses is said to the site at once, unasked, and again as it stands no longer, and not by the small page of a call', async () => {
+  test('what the person types and chooses is said to the site at once, unasked, and again as it stands no longer, and by the small page of a call too', async () => {
     const { p, port } = shown(FIRST)
     const field = p.w.document.querySelector('#name')
     const told = () => port.sent.filter((m) => m.type === 'it:carry')
@@ -3185,7 +3300,7 @@ describe('a newer version of the page', () => {
     const framed = call.answer(APP, call.w.parent, CHANNEL_VERSION, { call: true })
     typeIn(call, call.w.document.querySelector('#name'), 'Bo')
     await call.advance(200)
-    expect(framed.sent.filter((m) => m.type === 'it:carry')).toEqual([])
+    expect(framed.sent.filter((m) => m.type === 'it:carry')).toMatchObject([{ carry: { typed: { fields: [{ name: '#name', now: 'Bo', text: true }] } } }])
   })
 
   test('brought a second time once it is to be seen, what the old document carried by then is put back at once, in place of the first', async () => {
@@ -3270,6 +3385,10 @@ describe('a newer version of the page', () => {
     expect([next.p.w.document.querySelectorAll('input:checked').length, field.value]).toEqual([0, 'and a cake'])
     const told = () => next.port.sent.filter((m) => m.type === 'it:carry').at(-1).carry.typed.fields
     expect(told()).toMatchObject([{ name: '#a', was: '', now: 'and a cake' }])
+    // Said before it is said to be as it is to be seen: the site offers the person what of theirs is not among it by then
+    const order = next.port.sent.map((m) => m.type)
+    expect(order.indexOf('it:carry')).toBeGreaterThan(-1)
+    expect(order.indexOf('it:carry')).toBeLessThan(order.indexOf('it:settled'))
     field.value = ''
     await next.p.advance(150)
     expect(told()).toEqual([])

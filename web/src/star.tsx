@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { IconX } from './brand'
 
 /** How many pages an It holds before its site asks, once, for a star on GitHub. */
 export const STAR_AFTER = 5
@@ -100,7 +101,7 @@ export function StarAsk(where: Where) {
           {STAR_WORDS}
         </a>
         <button type="button" className="chip x" aria-label="No thanks, do not ask for a star again" title="Do not ask again" onClick={finish}>
-          ×
+          <IconX />
         </button>
       </span>
     </div>

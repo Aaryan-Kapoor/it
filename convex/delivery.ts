@@ -26,7 +26,7 @@ import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
 import { internalMutation, mutation, type QueryCtx, query } from './_generated/server'
-import { destination, dropStopped, madeBefore, madeOf, noLongerWaiting, stoppedSince } from './actions'
+import { destination, dropStopped, madeBefore, madeOf, noLongerWaiting, pressedStop, stoppedSince } from './actions'
 import { artifactBySlug, requireMachine } from './lib/authz'
 import { openCall } from './lib/calls'
 import { fail } from './lib/errors'
@@ -265,7 +265,7 @@ const madeAfter = (ctx: QueryCtx, machineId: Id<'machines'>, harness: string, se
  */
 const afterStop = (machine: Doc<'machines'>, harness: string, sessionId: string) => {
   const stop = (machine.stops ?? []).find((s) => s.harness === harness && s.sessionId === sessionId)
-  return (x: Doc<'actions'>) => !stop || !madeBefore(x, stop)
+  return (x: Doc<'actions'>) => !stop || !madeBefore(x, pressedStop(stop))
 }
 
 /** How many clicks one reading takes on its way past what a stop took. */

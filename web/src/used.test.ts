@@ -216,12 +216,22 @@ describe('how long the first page in a tab took', () => {
 })
 
 describe('the pill, its first word and What’s new, as the person uses them', () => {
+  /** A machine that can start an agent, without which the first word is not drawn. */
+  const STUDIO = {
+    id: 'm1',
+    name: 'studio',
+    lastSeenAt: Date.now(),
+    connectorVersion: '0.1.46',
+    harnesses: [{ id: 'codex', addon: 'connected' }],
+    wanted: ['codex'],
+    starts: ['codex'],
+  }
   const settle = (ms = 20) => act(async () => new Promise((r) => setTimeout(r, ms)))
   const click = (el: Element | null | undefined) => act(async () => (el as HTMLElement).click())
   let pages: Root | null = null
   let place: HTMLElement | null = null
-  const q = (s: string) => place!.querySelector(s)
-  const button = (text: string) => [...place!.querySelectorAll('button')].find((b) => b.textContent === text)
+  const q = (s: string) => document.querySelector(s)
+  const button = (text: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === text)
   async function drawn(strict = false) {
     const { Pill } = await import('./pill')
     const { useWhatsNew, WhatsNew } = await import('./whatsnew')
@@ -230,7 +240,7 @@ describe('the pill, its first word and What’s new, as the person uses them', (
       return createElement(
         Fragment,
         null,
-        createElement(Pill, { machines: [], screens: [], now: Date.now(), onStarted: () => {} }),
+        createElement(Pill, { machines: [STUDIO], screens: [], now: Date.now(), onStarted: () => {} }),
         news ? createElement(WhatsNew, { onClose: closeNews }) : null,
       )
     }

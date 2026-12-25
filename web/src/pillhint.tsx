@@ -3,6 +3,7 @@
 // or once the pill is used. It never takes the keyboard, and is not drawn while the pill holds
 // anything or a call waits, so it comes between the person and nothing they are doing.
 import { useEffect, useRef, useState } from 'react'
+import { IconX } from './brand'
 import { measuring } from './edges'
 import { used, useShown } from './used'
 import { openWhatsNew } from './whatsnew'
@@ -35,8 +36,10 @@ export const notePillHinted = (): void => {
  */
 const noteRoom = measuring('--pl-note-h', (el) => el.offsetHeight + 12)
 
-/** The note itself, over the pill. `onTry` opens the composer. */
-export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: () => void }) {
+const hasKeys = (): boolean => document.activeElement?.closest('.pl-hint') != null
+
+/** The note itself, over the pill. `onTry` opens the composer. `onGone` is told whether the keyboard was in the note, which the pill then has. */
+export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: (keys: boolean) => void }) {
   const [going, setGoing] = useState(false)
   // Counted once a day at most, however often it is drawn (used.ts)
   useShown('pill_hint', !going)
@@ -47,7 +50,7 @@ export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: () => v
     const away = (e: StorageEvent) => {
       if (e.key !== SEEN || e.newValue !== 'seen') return
       setGoing(true)
-      gone.current()
+      gone.current(hasKeys())
     }
     addEventListener('storage', away)
     return () => removeEventListener('storage', away)
@@ -55,7 +58,8 @@ export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: () => v
   const done = (then?: () => void) => {
     notePillHinted()
     setGoing(true)
-    onGone()
+    // Before what follows, which gives the keyboard back to what has it now
+    onGone(hasKeys())
     then?.()
   }
   if (going) return null
@@ -92,12 +96,13 @@ export function PillHint({ onTry, onGone }: { onTry: () => void; onGone: () => v
           type="button"
           className="pl-hint-x"
           aria-label="Dismiss"
+          title="Dismiss"
           onClick={() => {
             used('hint_dismiss')
             done()
           }}
         >
-          ×
+          <IconX />
         </button>
       </span>
     </aside>

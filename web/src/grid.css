@@ -2,7 +2,7 @@
    state, a workspace's words where it has no picture yet, the one chip that says a card's agent is
    at work or needs the person, the amber edge of a card that needs them, the white dot of one that
    something came of, the archived pages, and the room the pill floats in. Amber is only a card that
-   needs the person, and green only one whose agent is at work. */
+   needs the person, green only one whose agent is at work, and red only one whose agent failed. */
 
 /* The pill floats over the grid's foot (pill.css): it stays at the foot of the window as the grid
    scrolls under it, and the grid keeps room there for its last cards to scroll clear of it */
@@ -11,6 +11,12 @@
 }
 .site .pl-dock[data-shape="room"] {
   top: calc(var(--bar-h, var(--header-h)) + 32px);
+}
+/* In a low window the bar has scrolled away or is covered with the pages (styles.css): the large composer takes its room too, or it would have less than the small one */
+@media (max-width: 1100px) and (max-height: 500px) {
+  .site .pl-dock[data-shape="room"] {
+    top: 8px;
+  }
 }
 /* Wherever the pill floats, the foot of what is under it, the grid or what someone with no pages
    is shown, can be scrolled clear of it, and of its first-use note while that stands over it
@@ -81,6 +87,19 @@
   background: var(--bg);
 }
 
+/* The grid stays where it is scrolled to as its cards change places. A browser that is left to it
+   scrolls after one of them, which is any of them, and after a pin that is to the grid's top. Nor
+   may it hold on to what stands above the grid: Safari does as Pages comes back from a page, and
+   scrolls away from where it was left */
+.grid-view {
+  overflow-anchor: none;
+}
+/* Cards that have just gone to other places by themselves take no press (`usePlaces` in grid.tsx) */
+.grid[data-moved] .page-card,
+.grid[data-moved] .page-card .card-actions {
+  pointer-events: none;
+}
+
 /* A card that needs the person has an amber edge round its picture */
 .page-card[data-state="needs"] .card-preview::after,
 .page-card[data-state="needs"]:hover .card-preview::after,
@@ -96,8 +115,10 @@
     inset 0 0 0 4px color-mix(in oklab, var(--bg) 70%, transparent);
 }
 
-/* A workspace's agent's latest words, where it has no picture yet: the oldest go out of sight at the top first */
+/* A workspace's agent's latest words, where it has no picture yet: the oldest go out of sight at the
+   top first, fading, so that no line is cut through its letters */
 .card-words {
+  mask-image: linear-gradient(to bottom, transparent, #000 18px);
   position: absolute;
   inset: 34px 0 0;
   display: flex;
@@ -165,7 +186,7 @@
   box-shadow: var(--chip-shadow);
   backdrop-filter: blur(12px) saturate(160%);
   -webkit-backdrop-filter: blur(12px) saturate(160%);
-  font-size: 10.5px;
+  font-size: calc(10.5px + var(--t-up));
   font-weight: 450;
   line-height: 1.5;
   white-space: nowrap;
@@ -186,6 +207,9 @@
   border-radius: 50%;
   background: var(--ok);
 }
+.card-state[data-failed] i {
+  background: var(--danger);
+}
 .page-card[data-state="needs"] .card-state i {
   background: var(--wait);
 }
@@ -195,13 +219,23 @@
 .page-card.is-menu-open .card-state {
   max-width: calc(100% - 128px);
 }
+/* An archived card's chip gives way to the button that brings it back, which is always there */
+.page-card:has(.card-back) .card-state {
+  max-width: calc(100% - 110px);
+}
+/* A paired screen's cards have nothing that comes up there, and their sentence keeps its room */
+.page-card:not(:has(.card-actions, .card-back)):hover .card-state,
+.page-card:not(:has(.card-actions, .card-back)):focus-within .card-state {
+  max-width: calc(100% - 18px);
+}
 
 /* The white dot before a name: something came of it since the person last opened it */
 .card-unseen {
   display: inline-block;
   width: 7px;
   height: 7px;
-  margin: 0 7px 2px 0;
+  margin: 0 0 2px;
+  margin-inline-end: 7px;
   border-radius: 50%;
   background: var(--fg);
   vertical-align: middle;
@@ -212,16 +246,20 @@
   align-items: center;
   gap: 4px;
   margin-left: 8px;
-  vertical-align: bottom;
 }
 .card-screen svg {
   flex: none;
+}
+.card-screen > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 /* A pin before the name of a pinned card, unlike the dot that says it finished */
 .card-title .card-pin {
   width: auto;
   height: auto;
-  margin-right: 5px;
+  margin-inline-end: 5px;
   background: none;
   color: var(--fg-muted);
   vertical-align: -1px;
@@ -268,16 +306,20 @@
   gap: 8px;
 }
 
-/* The way to the archived pages, at the grid's foot */
+/* The way to the archived pages where no page is left to show: the last line of what is said instead, in the column of the rest */
 .grid-foot {
   position: relative;
   z-index: 1;
   padding: 24px var(--gutter) 0;
 }
+.hello .grid-foot,
+.starters .grid-foot {
+  padding: 0;
+}
 .grid-more {
   grid-column: 1 / -1;
 }
-/* Lined up with the grid and drawn as a filter over it is, pressed too */
+/* That way, and More under the archived pages, are lined up with the grid and drawn as a filter over it is */
 .grid-archived {
   padding: 5px 12px;
   border: 1px solid transparent;
@@ -295,26 +337,12 @@
   color: var(--fg);
   background: var(--interactive);
 }
-.grid-archived[aria-pressed="true"] {
-  color: var(--fg);
-  font-weight: 600;
-  background: var(--seg-on);
-  box-shadow:
-    inset 0 0 0 1px var(--seg-on-line),
-    var(--shadow-raised);
-}
 
-/* A menu: a few rows by what opened it, each large enough to choose comfortably */
+/* A card's menu: a few rows by what opened it, drawn as every menu is (styles.css) */
 .menu-pop {
   position: fixed;
   z-index: 60;
-  min-width: 176px;
-  padding: 5px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--overlay);
-  box-shadow: var(--shadow-pop);
-  color: var(--fg);
+  min-width: 180px;
 }
 .menu-pop button {
   display: flex;
@@ -322,54 +350,44 @@
   justify-content: space-between;
   gap: 18px;
   width: 100%;
-  height: 44px;
-  padding: 0 12px;
-  border: 0;
-  border-radius: 8px;
-  background: none;
-  color: inherit;
-  font-size: 13.5px;
-  text-align: left;
   white-space: nowrap;
-  cursor: pointer;
 }
-.menu-pop button:hover,
-.menu-pop button:focus-visible {
-  outline: 0;
-  background: var(--panel-2);
-}
-@media (prefers-color-scheme: light) {
-  /* Tone cannot lift white off white: what floats has an edge and a soft shadow */
-  .menu-pop {
-    border-color: rgba(0, 0, 0, 0.3);
-    box-shadow:
-      0 2px 6px rgba(0, 0, 0, 0.08),
-      0 18px 40px -16px rgba(0, 0, 0, 0.28);
-  }
+.menu-pop button[data-danger] {
+  color: var(--danger);
 }
 
 @media (max-width: 760px) {
   .card-words {
     padding: 2px 12px 34px;
   }
-  .page-card:hover .card-state,
-  .page-card:focus-within .card-state {
+  /* No tray comes up over a phone's chip, and an archived card's still gives way to its button */
+  .page-card:not(:has(.card-back)):hover .card-state,
+  .page-card:not(:has(.card-back)):focus-within .card-state {
     max-width: calc(100% - 18px);
+  }
+  /* On a line of its own, it starts where the lines over it do */
+  .card-screen {
+    margin-left: 0;
   }
   .page-card:not(.is-menu-open):hover .card-words,
   .page-card:not(.is-menu-open):focus-within .card-words {
     padding-bottom: 34px;
   }
-  .menu-pop button {
-    height: 48px;
-    font-size: 15px;
+}
+
+/* As tall as a card's own actions where a finger presses, and as the filters over the grid */
+@media (pointer: coarse) {
+  .card-back,
+  .grid-archived {
+    height: 40px;
   }
 }
 
 /* With the system's own colours forced, as Windows High Contrast does, what is said only in a fill
    or a shadow is not drawn: the row of a card's menu that has the keys is given an outline, a
-   card its edge, and the dots that say a state, and that a card finished unseen, are drawn in the
-   system's colour of text */
+   card its edge, a card that needs the person a thicker one, where its amber is not drawn, and
+   the dots that say a state, and that a card finished unseen, are drawn in the system's colour
+   of text */
 @media (forced-colors: active) {
   .menu-pop button:focus-visible {
     outline: 2px solid Highlight;
@@ -378,6 +396,11 @@
   .card-preview::after {
     border: 1px solid CanvasText;
   }
+  .page-card[data-state="needs"] .card-preview::after {
+    border-width: 3px;
+  }
+  .page-card .card-state i,
+  .page-card[data-state="needs"] .card-state i,
   .grid-dot,
   .card-unseen {
     forced-color-adjust: none;

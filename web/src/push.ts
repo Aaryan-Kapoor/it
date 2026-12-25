@@ -3,7 +3,7 @@
 // device instead of the page.
 import type { ConvexReactClient } from 'convex/react'
 import { askTwice } from './backend'
-import { api, displayKey, keptFor, note, refusal, whenLetGo } from './lib'
+import { api, displayKey, keepIn, keptFor, note, refusal, userAgent, whenLetGo } from './lib'
 
 export type PushSupport = 'ready' | 'granted' | 'denied' | 'needs-install' | 'unsupported'
 
@@ -23,12 +23,30 @@ export const NOT_SECURE =
 export function pushSupport(): PushSupport {
   // Nothing is offered where it cannot work, and adding the site to a Home Screen would not make it work
   if (notSecure()) return 'unsupported'
-  const ios = /iPhone|iPad|iPod/.test(navigator.userAgent)
-  const standalone = matchMedia('(display-mode: standalone)').matches || (navigator as { standalone?: boolean }).standalone === true
+  const ios = /iPhone|iPad|iPod/.test(userAgent())
+  const standalone =
+    (typeof matchMedia === 'function' && matchMedia('(display-mode: standalone)').matches) || (navigator as { standalone?: boolean }).standalone === true
   if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return ios && !standalone ? 'needs-install' : 'unsupported'
   if (Notification.permission === 'denied') return 'denied'
   return Notification.permission === 'granted' ? 'granted' : 'ready'
 }
+
+/** Why notifications could not be turned on, from the short word `turnOnPush` gives for it: a sentence that says what stands in the way, and what to do, wherever they are turned on. */
+export const pushRefused = (why: string): string =>
+  ({
+    'Blocked in this browser’s settings': 'Notifications are blocked for It in this browser’s settings. Allow them there, then turn this on again.',
+    'Not allowed': 'The browser was not allowed to show notifications. Allow them for It when it asks, or in its settings, then turn this on again.',
+    'Could not turn on notifications': 'Notifications could not be turned on. Try again in a moment.',
+  })[why] ?? `${why}.`
+
+/**
+ * What the person last said to notifications on this display, wherever they said it: at the ask in
+ * the bar or the tray, or at the switch in Settings and on Displays. A no is not asked past until
+ * the browser is paired anew, or a subscription they had said yes to stops working.
+ */
+const PUSH_ASKED = 'it.pushAsked'
+export const answerPush = (yes: boolean): void => void keepIn(localStorage, PUSH_ASKED, yes ? 'yes' : 'no')
+export const pushDeclined = (): boolean => localStorage.getItem(PUSH_ASKED) === 'no'
 
 const bytes = (b64u: string) => Uint8Array.from(atob(b64u.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
 const b64u = (buf: ArrayBuffer | null) =>
@@ -45,6 +63,8 @@ const b64u = (buf: ArrayBuffer | null) =>
 let generation = 0
 let attempt = 0
 const PUSH_OFF = 'it.pushOff'
+/** What an attempt to turn notifications on answers once Off, signing out or a later attempt has overtaken it: nothing went wrong, and nothing is said of it. */
+export const OVERTAKEN = 'Overtaken'
 /** Asks for permission, subscribes this browser, and gives the subscription to this display. Returns 'on' or a short reason. */
 export async function turnOnPush(convex: ConvexReactClient, off = localStorage.getItem(PUSH_OFF)): Promise<string> {
   const started = generation
@@ -55,7 +75,7 @@ export async function turnOnPush(convex: ConvexReactClient, off = localStorage.g
   const overtaken = () => generation !== started || attempt !== mine || keptFor() !== person || localStorage.getItem(PUSH_OFF) !== off
   const support = pushSupport()
   if (notSecure()) return 'Needs a secure address'
-  if (support === 'needs-install') return 'Add It to your Home Screen first'
+  if (support === 'needs-install') return 'Add this site to the Home Screen first'
   if (support === 'unsupported') return 'Not available in this browser'
   if (support === 'denied') return 'Blocked in this browser’s settings'
   if (person === null) return 'Signed out'
@@ -68,11 +88,11 @@ export async function turnOnPush(convex: ConvexReactClient, off = localStorage.g
       // subscription afterwards, while it still belongs to this person's attempt.
       if (subscribed && keptFor() === person && localStorage.getItem(PUSH_OFF) !== off)
         await convex.mutation(api.push.unsubscribe, { key: subscribed }).catch(() => {})
-      if (attempt !== mine) return 'Signed out'
+      if (attempt !== mine) return OVERTAKEN
       await made.subscription?.unsubscribe().catch(() => {})
       if (attempt === mine) await made.script?.unregister().catch(() => {})
     }
-    return 'Signed out'
+    return OVERTAKEN
   }
   try {
     // Permission that already stands is not asked for again: a browser may answer no to an
@@ -125,7 +145,7 @@ export async function turnOnPush(convex: ConvexReactClient, off = localStorage.g
  */
 export async function turnOffPush(convex: ConvexReactClient, still: () => boolean = () => true): Promise<void> {
   const mine = ++generation
-  localStorage.setItem(PUSH_OFF, crypto.getRandomValues(new Uint32Array(4)).join('-'))
+  keepIn(localStorage, PUSH_OFF, crypto.getRandomValues(new Uint32Array(4)).join('-'))
   const turnedOnSince = attempt
   const overtaken = () => generation !== mine || attempt !== turnedOnSince || !still()
   const registration = await navigator.serviceWorker?.getRegistration()
@@ -136,6 +156,9 @@ export async function turnOffPush(convex: ConvexReactClient, still: () => boolea
   if (overtaken()) return
   await convex.mutation(api.push.unsubscribe, { key: displayKey() })
 }
+
+/** Whether the browser asks the person before notifications are turned on, which takes as long as they take to answer it. */
+export const pushAsksFirst = (): boolean => typeof Notification === 'undefined' || Notification.permission !== 'granted'
 
 /** Drops this browser's own push subscription, if it has one. Nothing is asked of the backend. */
 export async function dropPushHere(): Promise<void> {
@@ -148,7 +171,7 @@ export async function dropPushHere(): Promise<void> {
   const overtaken = () => generation !== mine || attempt !== turnedOnSince
   // The next time this browser is paired it is offered notifications again: the last answer was
   // about a subscription that is now gone
-  localStorage.removeItem('it.pushAsked')
+  localStorage.removeItem(PUSH_ASKED)
   try {
     const registration = await navigator.serviceWorker?.getRegistration()
     if (overtaken()) return
@@ -226,6 +249,6 @@ export async function mendPush(convex: ConvexReactClient): Promise<void> {
       if (overtaken() || attempt !== mine) return
     }
     await convex.mutation(api.push.unsubscribe, { key: displayKey() })
-    localStorage.removeItem('it.pushAsked')
+    localStorage.removeItem(PUSH_ASKED)
   } catch {}
 }
