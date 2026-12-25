@@ -149,10 +149,15 @@ jobs:
           # program at once, by the file the stack looks for
           if [ "$RUNNER_OS" = Windows ]; then : > "$IT_STACK_LOGS/stop"; else [ -f it-stack.pid ] && kill "$(cat it-stack.pid)" 2>/dev/null || true; fi
           for _ in $(seq 1 120); do [ -s it-stack.ended ] && break; sleep 1; done
-          [ -s it-stack.ended ] && echo "the stack ended with $(cat it-stack.ended)" || echo "::warning::The stack had not ended two minutes after it was asked to stop"
+          # As in the main workflow: nothing is copied while it can still be written to, and a stack
+          # that ended with anything but 0 fails the step once the copy is made
+          [ -s it-stack.ended ] || { echo "::error::The stack had not ended two minutes after it was asked to stop, so nothing it wrote is read or kept"; exit 1; }
           rm -rf it-kept && mkdir it-kept
           [ -d it-logs ] && cp -R it-logs/. it-kept/
           echo "set-aside=yes" >> "$GITHUB_OUTPUT"
+          ended="$(cat it-stack.ended)"
+          echo "the stack ended with $ended"
+          [ "$ended" = 0 ] || { echo "::error::The stack ended with $ended: It did not stop when it was asked to, or the stack had stopped by itself"; exit 1; }
       # Nothing of what was written is shown or kept unless it is first found to hold no
       # credential, as in the main workflow: what a run prints here can be read by whoever
       # can read the repository
@@ -171,7 +176,8 @@ jobs:
         with:
           name: it-flow-logs-${{ matrix.os }}
           path: ${{ runner.temp }}/it-kept/
-          retention-days: 3
+          # Long enough that a fault that comes once in a while can be compared with the time before
+          retention-days: 30
           if-no-files-found: warn
 
   # It as the system keeps it running: a systemd unit of the person's own on Linux, a launchd
