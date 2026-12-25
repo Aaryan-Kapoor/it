@@ -675,6 +675,33 @@ export const inboxPage = query({
   },
 })
 
+/** How many of an app's newest waiting clicks `waitingIn` reads. */
+const NEWEST_MOST = 12
+/**
+ * The conversations of Claude Code and Codex that this machine's newest waiting clicks are for,
+ * each once, with when the newest of its clicks was made. A connector that holds more
+ * conversations in threads of T3 Code than `inboxPage` takes at once asks for them in turn, and
+ * is told by this which of them to ask for first. It is given no click and nothing of one, and
+ * nothing is claimed by it: a click is offered by `inboxPage` alone, as in any other turn. More
+ * conversations than these wait for their turn.
+ */
+export const waitingIn = query({
+  args: {},
+  handler: async (ctx) => {
+    const { machine } = await requireMachine(ctx)
+    const named = new Map<string, { harness: string; id: string; made: number }>()
+    for (const harness of ['claude-code', 'codex'])
+      for (const x of await ctx.db
+        .query('actions')
+        .withIndex('by_harness_made', (q) => q.eq('machineId', machine._id).eq('delivery', 'pending').eq('harness', harness))
+        .order('desc')
+        .take(NEWEST_MOST))
+        if (x.sessionId && x.madeAt !== undefined && !named.has(`${harness}:${x.sessionId}`))
+          named.set(`${harness}:${x.sessionId}`, { harness, id: x.sessionId, made: x.madeAt })
+    return [...named.values()]
+  },
+})
+
 /** The clicks waiting on one page, for `it wait`. Any of the person's machines may watch. */
 export const waiting = query({
   args: { slug: v.string() },
