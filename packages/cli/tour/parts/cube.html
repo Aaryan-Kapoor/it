@@ -455,6 +455,8 @@ Shell.part("cube", (my) => {
   function made(t) {
     var want = expected();
     apply(t);
+    // Solved no longer, unless this turn brings it home too
+    won = false;
     if (want && same(t, want)) return stepped();
     // Any other turn leaves the cube another cube than the agent was asked about: its turns are shown no further, and an answer on its way is not shown
     walk = null;
@@ -648,7 +650,9 @@ Shell.part("cube", (my) => {
     glide(walk.frame);
     paint();
   }, () => { asking = false; paint(); });
-  askBtn.addEventListener("click", () => {
+  askBtn.addEventListener("click", function ask() {
+    // A layer still falling into place is part of what is asked about: the agent is asked once it has come to rest
+    if (turning) return void setTimeout(ask, 60);
     if (asking || playing || walk || home(faces)) return;
     // The way back is every turn since the cube was solved, undone from the last, and the agent is given the next three of it
     var back = way.slice().reverse().map(undone), next = back.slice(0, 3), now = frameNow(), k = now, least = 4;
