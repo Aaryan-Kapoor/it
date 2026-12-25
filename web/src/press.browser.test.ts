@@ -58,6 +58,7 @@ const SITE = `<!doctype html><html><head><style>
   window.got = []
   // When each press was made, noted before the guard hears it, and when something was drawn last
   window.made = []
+  window.heard = []
   window.came = 0
   window.reached = 0
   addEventListener('message', (e) => {
@@ -66,7 +67,10 @@ const SITE = `<!doctype html><html><head><style>
     // One that a frame took is heard of here alone
     made.push(performance.now())
   })
-  addEventListener('pointerdown', (e) => made.push(e.timeStamp), true)
+  addEventListener('pointerdown', (e) => {
+    made.push(e.timeStamp)
+    heard.push(performance.now())
+  }, true)
   itsPress.guardPresses()
   document.addEventListener('click', (e) => e.target.closest('button') && got.push(e.target.textContent))
   /** Draws what is given in the view or over it. */
@@ -83,6 +87,8 @@ const PAGE = `<!doctype html><body style="margin: 0"><button style="width: 100vw
 interface Site {
   got: string[]
   made: number[]
+  /** When the site heard of each. */
+  heard: number[]
   came: number
   /** How many presses reached a page in a frame. */
   reached: number
@@ -228,6 +234,40 @@ describe.each(BROWSERS)('the second of two presses, in %s', (_name, type) => {
       },
       60_000,
     )
+
+  // Playwright has a press in Firefox made when it is heard, where a person's is not
+  test.skipIf(!here(type) || type === firefox)(
+    'does not answer a question where the second was made in time and is heard just too late, as by a computer that is busy',
+    async () => {
+      for (let tries = 20; ; tries--) {
+        const { tab, press, got, run } = await come()
+        await run((site) =>
+          site.does('Forget', () => {
+            site.draw('over', '<div class="ground"></div><button class="ask">Yes, forget it</button>')
+            // Busy as the moment ends, for less long than it takes to be said to stand still
+            setTimeout(() => {
+              const from = performance.now()
+              while (performance.now() - from < 95);
+            }, 540)
+          }),
+        )
+        await press()
+        await tab.waitForTimeout(480 + (tries % 5) * 15)
+        await press()
+        const [made, heard] = await tab.evaluate(() => {
+          const site = window as unknown as Site
+          return [site.made[1]! - site.came, site.heard[1]! - site.came] as const
+        })
+        // Only one of both kinds at once says anything here
+        if ((made >= CALL_STILL_MS - 5 || heard <= CALL_STILL_MS + 5) && tries > 1) continue
+        expect(made).toBeLessThan(CALL_STILL_MS - 5)
+        expect(heard).toBeGreaterThan(CALL_STILL_MS + 5)
+        expect(await got()).toEqual(['Forget'])
+        return
+      }
+    },
+    60_000,
+  )
 
   const PLAYER = '<div class="player"><iframe src="/page"></iframe><div class="embed-shield"></div></div>'
   const QUESTION = '<div class="ground"></div><button class="ask">Yes, forget it</button>'
