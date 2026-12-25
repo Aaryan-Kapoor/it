@@ -252,14 +252,20 @@ describe('what the jobs are held to running', () => {
     expect(hermes[0]).toMatch(/if: \$\{\{ !cancelled\(\) && matrix\.shard == 1 && runner\.os == 'Linux' \}\}$/m)
   })
 
-  test('no step is allowed to fail without failing its job, except the audit of what only the build and the tests use', () => {
+  test('no step is allowed to fail without failing its job, except the audit of what only the build and the tests use, and the note of which files passed', () => {
     // A step may run whatever became of the one before it. That is not the same: its own failure still fails the job.
     const allowed = Object.keys(jobs).flatMap((id) =>
       steps(id)
         .filter((step) => /continue-on-error/.test(step))
         .map((step) => `${id}: ${step.trim().split('\n')[0]}`),
     )
-    expect(allowed).toEqual(["audit: - name: Everything, the build's and the tests' tools included"])
+    expect(allowed).toEqual([
+      "audit: - name: Everything, the build's and the tests' tools included",
+      'ok: - name: Say which files passed',
+      expect.stringMatching(/^ok: - uses: actions\/upload-artifact@/),
+    ])
+    // Both come after the step that decides, which nothing excuses
+    expect(stepWith(GATE, 'RESULTS:')).toBe(0)
   })
 
   test('the end-to-end suite runs in full with the Node bundle and in its quick form with the standalone program', () => {
@@ -329,6 +335,7 @@ describe('what the jobs are held to running', () => {
     for (const text of [
       'node packages/cli/release.mjs',
       'sha256sum -c SHA256SUMS',
+      '$beside/prebuilds/linux-x64',
       'node e2e/install.mjs',
       'node scripts/notices.mjs --check --bun',
       'actions/upload-artifact@',
@@ -367,10 +374,10 @@ describe('what the jobs are held to running', () => {
     const build = steps('programs')[stepWith('programs', 'node packages/cli/release.mjs')]
     expect(build).toMatch(/id: build/)
     expect(build).not.toMatch(/^ {6}(?:- | {2})if:/m)
-    // The first of them follows the build, and so is run when the build passed. The two after it say so themselves.
+    // The first of them follows the build, and so is run when the build passed. The ones after it say so themselves.
     expect(stepWith('programs', 'sha256sum -c SHA256SUMS')).toBe(stepWith('programs', 'node packages/cli/release.mjs') + 1)
     expect(steps('programs')[stepWith('programs', 'sha256sum -c SHA256SUMS')]).not.toMatch(/^ {6}(?:- | {2})if:/m)
-    for (const text of ['node e2e/install.mjs', 'node scripts/notices.mjs --check --bun'])
+    for (const text of ['$beside/prebuilds/linux-x64', 'node e2e/install.mjs', 'node scripts/notices.mjs --check --bun'])
       expect(steps('programs')[stepWith('programs', text)], text).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && steps\.build\.outcome == 'success' \}\}$/m)
     const kept = steps('programs')[stepWith('programs', 'actions/upload-artifact@')]
     expect(kept).not.toMatch(/^ {6}(?:- | {2})if:/m)
