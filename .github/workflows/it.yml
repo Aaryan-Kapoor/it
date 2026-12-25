@@ -202,8 +202,7 @@ jobs:
       # there by the job that starts the programs
       - name: The service, under Bun
         if: ${{ !cancelled() && matrix.shard == 1 && runner.os == 'Linux' }}
-        # Bun gives a hook five seconds, and the one that stops the service each test started has needed more on a slow runner
-        run: bun test ./packages/cli/serve.test.ts --timeout 30000
+        run: bun test ./packages/cli/serve.test.ts
       # Not on Windows: vitest cannot load its own files under Bun there, so the step ran no test
       # and failed. The content service is run under Bun on Windows by the other workflow, in the
       # standalone program that the product's browser suite is run against.
