@@ -9,7 +9,7 @@
 // new card coming up first after the pinned.
 import { TAKES } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
-import { act, createElement } from 'react'
+import { Activity, act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -21,7 +21,7 @@ let data: Record<string, unknown> = {}
 let away = false
 /** Whether that has gone on for a while, as the connection counts its tries. */
 let lost = false
-vi.mock('convex/react', () => ({
+vi.mock('convex/react', async () => ({
   useAction: () => async () => null,
   useConvex: () => ({
     query: async (fn: unknown) => data[getFunctionName(fn as never)] ?? {},
@@ -37,11 +37,7 @@ vi.mock('convex/react', () => ({
     if (away) return new Promise(() => {})
     return {}
   },
-  // What is given as a function is asked with what the query is asked with
-  useQuery: (fn: unknown, args: unknown) => {
-    const said = args === 'skip' ? undefined : data[getFunctionName(fn as never)]
-    return typeof said === 'function' ? said(args) : said
-  },
+  useQuery: queryIn(await import('react')),
 }))
 // What is asked now or not at all goes by itself, and not over the connection: where It is lost, the real one finds that out
 vi.mock('./backend', async (original) => {
@@ -59,6 +55,23 @@ vi.mock('./backend', async (original) => {
 })
 /** What the answer to that waits for, where a test looks at what is there before it comes. */
 let answered: Promise<void> | undefined
+/**
+ * A query as the real one is: it goes on giving what it was last told, and is told what is so now
+ * once it is drawn, which one in a hidden view is not until the view is shown again. What is given
+ * as a function is asked with what the query is asked with.
+ */
+function queryIn({ useEffect, useState }: typeof import('react')) {
+  return (fn: unknown, args: unknown) => {
+    const now = () => {
+      const said = args === 'skip' ? undefined : data[getFunctionName(fn as never)]
+      return typeof said === 'function' ? said(args) : said
+    }
+    const asking = JSON.stringify(args)
+    const [told, tell] = useState(() => ({ asking, said: now() }))
+    useEffect(() => tell((was) => (was.asking === asking && was.said === now() ? was : { asking, said: now() })))
+    return told.asking === asking ? told.said : now()
+  }
+}
 const went: string[] = []
 vi.mock('./lib', async (original) => ({
   ...(await original<typeof import('./lib')>()),
@@ -179,6 +192,8 @@ const screen = (over: Record<string, unknown>) => ({
 let root: Root
 let host: HTMLElement
 let query = ''
+/** Whether the grid is hidden, as it is under a page and under the other sections. */
+let hidden = false
 const queries: string[] = []
 /** Draws the grid, or draws it again with what the backend says now and what is typed into the search. */
 async function draw(onOpen?: (p: { slug: string }) => void) {
@@ -194,11 +209,14 @@ async function draw(onOpen?: (p: { slug: string }) => void) {
     queries.push(q)
     query = q
   }
-  await act(async () =>
-    root.render(
-      createElement('div', null, createElement(PagesGrid, { pages: data['artifacts:list'] as never, query, onQuery, onOpen }), createElement(Toasts)),
-    ),
-  )
+  const grid = createElement(PagesGrid, { pages: data['artifacts:list'] as never, query, onQuery, onOpen })
+  await act(async () => root.render(createElement('div', null, createElement(Activity, { mode: hidden ? 'hidden' : 'visible' }, grid), createElement(Toasts))))
+}
+/** Goes from Pages to an address of the site, or back to Pages, which is hidden meanwhile. */
+async function goTo(to: string) {
+  history.replaceState(null, '', to)
+  hidden = to !== '/'
+  await draw()
 }
 /** Each card's picture, which is its link and where the keys go. */
 const cards = () => [...host.querySelectorAll<HTMLElement>('.page-card .card-preview')]
@@ -256,6 +274,7 @@ beforeEach(async () => {
   went.length = 0
   queries.length = 0
   query = ''
+  hidden = false
   localStorage.clear()
   // This browser has kept what was opened for two hours, and nothing since
   localStorage.setItem('it.grid.seen', JSON.stringify({ since: NOW - 120 * MIN, at: {} }))
@@ -388,6 +407,17 @@ describe('the cards', () => {
     data['artifacts:list'] = PAGES.map((p) => (p.slug === 'pr' ? { ...p, pending: 1 } : p))
     await draw()
     expect(item('Pull request 557').querySelector('.card-badge')!.textContent).toBe('1 waiting')
+  })
+
+  test('back on Pages after a while, a card says how long ago it changed at once, and is live only if that is now', async () => {
+    await draw()
+    await goTo('/settings')
+    // An hour in Settings, in which the outage note is changed twice, the last time ten minutes before the person is back
+    vi.setSystemTime(NOW + 60 * MIN)
+    data['artifacts:list'] = PAGES.map((p) => (p.slug === 'outage' ? { ...p, updatedAt: NOW + 50 * MIN } : p))
+    await goTo('/')
+    expect(sub('Outage note to customers')).toContain('10 min ago')
+    expect(item('Outage note to customers').querySelector('.card-live')).toBeNull()
   })
 
   test('a page with nothing to show yet has the coloured stand-in, with its agent app’s name, and keeps its hue on every drawing', async () => {

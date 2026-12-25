@@ -634,6 +634,8 @@ export const dayOf = (at: number): string => new Date(at).toLocaleDateString(und
 export function useNow(everyMs = 30_000): number {
   const [now, setNow] = useState(serverNow)
   useEffect(() => {
+    // Shown again after it was hidden, as Pages is under a page, it has the time it was hidden at: that is put right at once, and not at the next tick
+    setNow((was) => (serverNow() - was < everyMs ? was : serverNow()))
     const t = setInterval(() => setNow(serverNow()), everyMs)
     return () => clearInterval(t)
   }, [everyMs])
