@@ -1626,6 +1626,12 @@
   gap: 6px;
   padding: 4px 0 2px;
 }
+/* Two rows of files, and the next begun: what is past them scrolls here, as in the composer */
+.ws-box-files .att-chips {
+  max-height: 104px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .ws-dock-in .ws-box-files {
   margin-left: -10px;
 }
