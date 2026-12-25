@@ -219,6 +219,17 @@ describe('What’s new', () => {
     expect(closed()).toBe(1)
   })
 
+  test('begins each thing at its top, however far down the one before it was read', async () => {
+    await opened()
+    const panel = document.querySelector('.modal-panel')!
+    for (const go of [() => click(button('Next')), () => click(button('Back')), () => click(document.querySelectorAll('.wn-dot')[3])]) {
+      // Next is at the foot, so on a phone held on its side the panel is scrolled down to it
+      panel.scrollTop = 85
+      await go()
+      expect(panel.scrollTop).toBe(0)
+    }
+  })
+
   test('holds in the call’s panel a question that can be answered: its scrubber moves the scene and lights its frame, its arrows scrub and do not turn the panel, and the frame used goes on the page as its cover', async () => {
     await opened()
     // The other panels' pictures are no part of what is pressed or read aloud; this one is

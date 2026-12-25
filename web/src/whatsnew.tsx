@@ -2,7 +2,7 @@
 // with the very styles the site draws it with, one headline and one sentence. It is opened from the
 // bar's More menu, and from the pill's first word to someone who has not used it yet (pillhint.tsx),
 // and never by itself. Another change adds its own panel to NEWS, in the place it should be read.
-import { type CSSProperties, type ReactNode, useEffect, useRef, useState } from 'react'
+import { type CSSProperties, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { AppMark } from './appmark'
 import { Dialog } from './dialog'
 import { Glyph } from './glyphs'
@@ -402,6 +402,14 @@ export function WhatsNew({ onClose: close, news: all = NEWS, owner = true }: { o
     })
   }
   const [at, setAt] = useState(0)
+  // Each thing begins at its top, as the dialog itself opens (dialog.tsx): on a phone on its side Next is
+  // at the foot, and the next headline and its picture came up out of sight above it
+  const inner = useRef<HTMLDivElement>(null)
+  // biome-ignore lint/correctness/useExhaustiveDependencies: set anew each time another thing is shown
+  useLayoutEffect(() => {
+    const panel = inner.current?.closest('.modal-panel')
+    if (panel) panel.scrollTop = 0
+  }, [at])
   const item = news[Math.min(at, news.length - 1)]
   const last = at >= news.length - 1
   if (!item) return null
@@ -417,6 +425,7 @@ export function WhatsNew({ onClose: close, news: all = NEWS, owner = true }: { o
     <Dialog eyebrow="What’s new" title={item.headline} onClose={onClose} className="wn">
       {/* biome-ignore lint/a11y/noStaticElementInteractions: the arrows go from one to the next wherever the keyboard is in it */}
       <div
+        ref={inner}
         onKeyDown={(e) => {
           // The arrows in something of the picture's own, as its scrubber, are that thing's
           if ((e.target as HTMLElement).closest('.wn-stage')) return
