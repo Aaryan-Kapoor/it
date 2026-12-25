@@ -1522,6 +1522,13 @@ describe('what its agent says', () => {
     expect(await f.overPage('garden-plan', f.screen)).toBeNull()
   })
 
+  test('a page told more lines in a moment than a conversation is kept of has the last of them as its agent’s latest words, and refuses none', async () => {
+    const f = await withPages()
+    for (let n = 1; n <= 80; n++) expect(await f.laptop.mutation(api.artifacts.say, { slug: 'garden-plan', text: `Row ${n} of 80` })).toEqual({ said: true })
+    const { said, messages } = await f.inWorkspace()
+    expect([said, messages.length, messages.at(-1)]).toEqual(['Row 80 of 80', 60, 'Row 60 of 80'])
+  })
+
   test('taking away what it said above its page leaves what it has said to the workspace since', async () => {
     const f = await withPages()
     await f.laptop.mutation(api.artifacts.say, { slug: 'garden-plan', text: 'The beans moved.' })
