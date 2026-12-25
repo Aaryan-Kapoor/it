@@ -6,7 +6,7 @@ import { type FocusEvent, type RefObject, useCallback, useEffect, useLayoutEffec
 import { copy, IconBell, IconX } from './brand'
 import { useStill } from './call'
 import { openInSight, outOfSight } from './keys'
-import { ago, api, displayKey, type Id, navigate, refusal, useNow, usePath } from './lib'
+import { ago, api, displayKey, type Id, navigate, onThatMachine, refusal, useNow, usePath } from './lib'
 import { useAway } from './menu'
 import { answerNotification, outboxChanges, pendingAnswer, watchOutbox } from './outbox'
 import { useDialogKeys } from './overlay'
@@ -88,6 +88,9 @@ export async function copyAndSay(text: string, what: string): Promise<void> {
   if (await copy(text)) say(what)
   else say('Copy failed', 'error')
 }
+/** Copies the link of a page, as this browser has it, and says so. One copied where the site is open at localhost opens nowhere else, which is said with it. */
+export const copyLink = (path: string): Promise<void> =>
+  copyAndSay(`${location.origin}${path}`, onThatMachine() ? 'Link copied. It opens on this computer only.' : 'Link copied')
 /** What a press that It is not there to take is said to do. The connection sends it, from this tab's memory alone, once It is back. */
 export const WAITS = 'Can’t reach It. This waits, and is done when It is back. Keep this tab open.'
 /** And one that It has not answered over a connection that says it is there, which may carry nothing. */

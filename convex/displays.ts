@@ -404,7 +404,7 @@ export const showOn = mutation({
     const page = (await artifactBySlug(ctx, user._id, slug)) ?? fail('not_found', 'No such page.')
     if (page.currentVersion === undefined) fail('not_found', 'That page has nothing published yet.')
     if (!(await stillPaired(ctx, d))) fail('unavailable', 'That screen is not paired now. Pair it again to show pages there.', { notPaired: true })
-    if (d.lockedTo && d.lockedTo.artifactId !== page._id) fail('conflict', 'That screen is locked to another page. Unlock it there first.', { locked: true })
+    if (d.lockedTo && d.lockedTo.artifactId !== page._id) fail('conflict', 'That screen is locked to another page. Unlock it under Displays.', { locked: true })
     await rateLimit(ctx, 'show', user._id)
     await ctx.db.patch(d._id, { showing: { artifactId: page._id, at: Math.max(Date.now(), (d.showing?.at ?? 0) + 1) } })
     log('display.shown_by_person', { userId: user._id, displayId: d._id })

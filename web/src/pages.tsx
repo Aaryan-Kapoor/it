@@ -21,7 +21,7 @@ import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { useAway } from './menu'
 import { Mounts, type Opening, typedIn } from './mount'
-import { Bell, copyAndSay, orWaits, putAwayToasts, say } from './notifications'
+import { Bell, copyAndSay, copyLink, orWaits, putAwayToasts, say } from './notifications'
 import {
   dismissMessage,
   message,
@@ -255,7 +255,7 @@ export function Grid({
                             aria-label="Copy link"
                             onClick={(e) => {
                               close(e.currentTarget)
-                              void copyAndSay(`${location.origin}/p/${p.slug}`, 'Link copied')
+                              void copyLink(`/p/${p.slug}`)
                             }}
                           >
                             <IconLink />
@@ -611,13 +611,7 @@ export function BarFault({ message, agentTold }: { message: string; agentTold: b
 /** Copies the address of what is open. */
 export function CopyLink({ path }: { path: string }) {
   return (
-    <button
-      type="button"
-      className="nav-action"
-      title="Copy link"
-      aria-label="Copy link"
-      onClick={() => void copyAndSay(`${location.origin}${path}`, 'Link copied')}
-    >
+    <button type="button" className="nav-action" title="Copy link" aria-label="Copy link" onClick={() => void copyLink(path)}>
       <IconLink />
     </button>
   )

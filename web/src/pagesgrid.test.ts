@@ -555,7 +555,8 @@ describe('a card’s tray', () => {
     await click(action('Three days in Lisbon', 'Copy link'))
     await act(async () => new Promise((r) => setTimeout(r, 10)))
     expect(copied).toEqual([`${location.origin}/p/outage`, `${location.origin}/w/${LISBON.key}`])
-    expect(toasts()).toContain('Link copied')
+    // The test's own address is localhost, where a link opens on that computer alone, which is said with it
+    expect(toasts()).toContain('Link copied. It opens on this computer only.')
   })
 
   test('deletes a page only once the person has said yes, and archives a workspace, with Undo', async () => {
