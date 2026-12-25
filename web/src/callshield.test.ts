@@ -1008,6 +1008,42 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
     60_000,
   )
 
+  // Only Chromium can be told to hold a finger down
+  for (const place of ['window', 'card', 'seat'] as const)
+    test.skipIf(!installed(type) || type !== chromium)(
+      `the small page of a call ${PLACE[place]} is not answered by a finger that came down on its shield and lifts once that has gone`,
+      async () => {
+        const page = await drawn(place, '&rule')
+        try {
+          await page.setViewportSize({ width: 990, height: 890 })
+          await page.evaluate((f) => {
+            const box = document.querySelector(f)!.closest<HTMLElement>('.cw, .call, .ws-seat')!
+            box.style.marginTop = '3px'
+          }, FRAME[place])
+          const settling = '.cw-shield, .ws-shield, .call-shield'
+          await page.waitForSelector(settling, { state: 'attached' })
+          await page.waitForTimeout(250)
+          const at = await middle(page, FRAME[place])
+          const cdp = await page.context().newCDPSession(page)
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [at] })
+          expect(await page.locator(settling).count()).toBeGreaterThan(0)
+          await page.waitForSelector(settling, { state: 'detached' })
+          await page.waitForTimeout(60)
+          await cdp.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+          await page.waitForTimeout(400)
+          const yes = page.frameLocator(FRAME[place]).locator('#yes')
+          expect(await yes.textContent()).toBe('Yes')
+          // And it is there to be answered
+          await page.mouse.click(at.x, at.y)
+          await page.waitForTimeout(300)
+          expect(await yes.textContent()).toBe('Pressed')
+        } finally {
+          await page.close()
+        }
+      },
+      60_000,
+    )
+
   for (const place of ['window', 'card', 'seat'] as const)
     test.skipIf(!installed(type))(
       `the small page of a call ${PLACE[place]} takes a press as soon as it has settled, after one that came too soon`,

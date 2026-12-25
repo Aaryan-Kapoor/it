@@ -136,9 +136,10 @@ export function guardPresses(): () => void {
   // Where nothing is laid out, nothing is under a pointer
   if (typeof document.elementFromPoint !== 'function') return () => {}
   /**
-   * The presses that may yet be followed by a second, those that a shield took among them, each with what
-   * was there as it was made, or as one after it reached the site (`goOn`). One more made meanwhile, there
-   * or elsewhere, ends none of them: what comes up after it where one was has been seen no more for that.
+   * The presses that may yet be followed by a second, each with what was there as it was made: the last
+   * that reached the site, and each after it that a shield took. One that reaches the site ends those
+   * before it: whoever pressed something else has seen what was there as they did. One that a shield took
+   * ends none, wherever it was, and what comes up where one of them was has been seen no more for it.
    */
   let presses: Press[] = []
   /** Those of them that the press the browser speaks of now is, or was the second of. */
@@ -148,7 +149,7 @@ export function guardPresses(): () => void {
   /** Until when what the browser makes of the press that was taken is taken with it. */
   let taking = 0
   /** The shield that took the press the browser speaks of now, and until when what it makes of that press may still come. */
-  let shield: { el: Element; until: number } | null = null
+  let shield: { el: Element; until: number; finger: boolean } | null = null
   let frame = 0
   /** When the site last looked. */
   let looked = 0
@@ -167,15 +168,26 @@ export function guardPresses(): () => void {
     p.cover?.remove()
     p.cover = null
   }
-  /** Adds one, and lets go of those that are over. */
-  const add = (one: Press, made: number) => {
-    for (const p of presses) if (made >= p.until) uncover(p)
-    presses = [...presses.filter((p) => made < p.until), one]
+  /** Adds one to those of them that go on, and lets go of the rest. */
+  const add = (one: Press, goOn: (p: Press) => boolean) => {
+    for (const p of presses) if (!goOn(p)) uncover(p)
+    presses = [...presses.filter(goOn), one]
     its = [one]
   }
+  /**
+   * The cover over a frame that has come free under a finger that a shield took and that rests there yet.
+   * As the finger lifts, the browser would press what lies there, and a frame hears that by itself. A
+   * mouse presses only what it both went down and up on.
+   */
+  let rests: HTMLElement | null = null
+  const lifted = () => {
+    rests?.remove()
+    rests = null
+  }
 
-  /** What lies about a spot, as the person sees it, with `seen` at the spot itself. */
-  const lying = (x: number, y: number, near: number, seen: Element): Pick<Press, 'on' | 'in' | 'there' | 'was' | 'under' | 'isNew'> => {
+  const note = (e: PointerEvent, now: number, seen: Element): Press => {
+    const { clientX: x, clientY: y } = e
+    const near = e.pointerType === 'mouse' ? NEAR.mouse : NEAR.finger
     const there: Press['there'] = []
     const was: Press['was'] = new Map()
     const on = thingOf(seen)
@@ -192,30 +204,8 @@ export function guardPresses(): () => void {
         if (el) lies(thingOf(el), x + dx, y + dy)
       }
     const holds = new Set<Element>()
-    for (let el: Element | null = seen; el; el = el.parentElement) holds.add(el)
-    return { on, in: holds, there, was, under: on, isNew: false }
-  }
-  const note = (e: PointerEvent, now: number, seen: Element): Press => {
-    const { clientX: x, clientY: y } = e
-    const near = e.pointerType === 'mouse' ? NEAR.mouse : NEAR.finger
-    const one = { x, y, near, at: now, until: now + CALL_STILL_MS, address: location.pathname, cover: null, ...lying(x, y, near, seen) }
-    // A shield that took it was under it too, and all that this is in
-    for (let el: Element | null = e.target as Element; el; el = el.parentElement) one.in.add(el)
-    return one
-  }
-  /**
-   * Has the presses before one that reached the site go on from what is there by now. Whoever pressed
-   * something has seen what was in sight as they did, such as the menu that the press before opened,
-   * and only what comes up after it has been seen by nobody.
-   */
-  const goOn = (made: number) => {
-    for (const p of presses) {
-      const seen = made < p.until ? seenAt(p.x, p.y) : null
-      if (!seen) continue
-      uncover(p)
-      Object.assign(p, lying(p.x, p.y, p.near, seen))
-      p.address = location.pathname
-    }
+    for (const from of [e.target as Element, seen]) for (let el: Element | null = from; el; el = el.parentElement) holds.add(el)
+    return { x, y, near, at: now, until: now + CALL_STILL_MS, address: location.pathname, on, in: holds, there, was, under: on, isNew: false, cover: null }
   }
   /** Looks at what lies there now: what comes later than at once, and what is still on its way up, counts from when it came. */
   const look = () => {
@@ -234,6 +224,10 @@ export function guardPresses(): () => void {
       if (p.isNew && !p.cover && under.tagName === 'IFRAME' && !document.elementFromPoint(p.x, p.y)?.matches(SHIELD))
         p.cover = coverOver(p.x - p.near, p.y - p.near, 2 * p.near, 2 * p.near)
     }
+    const [held] = its
+    if (!shield?.finger || now >= shield.until) lifted()
+    else if (!rests && held && seenAt(held.x, held.y)?.tagName === 'IFRAME' && !document.elementFromPoint(held.x, held.y)?.matches(SHIELD))
+      rests = coverOver(held.x - held.near, held.y - held.near, 2 * held.near, 2 * held.near)
   }
   // As soon as anything is drawn, so that no press finds a frame that has come and no cover yet, and
   // on each frame the browser draws, as what is on its way up moves with nothing drawn anew
@@ -243,6 +237,7 @@ export function guardPresses(): () => void {
     cancelAnimationFrame(frame)
     frame = 0
     presses.forEach(uncover)
+    lifted()
   }
   const watch = () => {
     if (frame) return
@@ -251,7 +246,8 @@ export function guardPresses(): () => void {
     frame = requestAnimationFrame(function again() {
       look()
       for (const p of presses) if (looked >= p.until) uncover(p)
-      if (presses.every((p) => looked >= p.until)) return rest()
+      // A finger may rest for longer than anything counts
+      if (!rests && !(shield?.finger && looked < shield.until) && presses.every((p) => looked >= p.until)) return rest()
       frame = requestAnimationFrame(again)
     })
   }
@@ -266,6 +262,7 @@ export function guardPresses(): () => void {
     taking = 0
     isFirst = false
     shield = null
+    lifted()
     if (e.button !== 0 || !(e.target instanceof Element)) return
     const { target } = e
     const now = performance.now()
@@ -274,16 +271,15 @@ export function guardPresses(): () => void {
     const near = presses.filter((p) => made < p.until && Math.hypot(e.clientX - p.x, e.clientY - p.y) <= p.near)
     if (target.matches(SHIELD)) {
       // It reaches nothing, whatever this says, and holds up nothing that was in sight as it was made
-      shield = { el: target, until: Number.POSITIVE_INFINITY }
-      add(note(e, now, seenAt(e.clientX, e.clientY) ?? target), made)
+      shield = { el: target, until: Number.POSITIVE_INFINITY, finger: e.pointerType !== 'mouse' }
+      add(note(e, now, seenAt(e.clientX, e.clientY) ?? target), (p) => made < p.until)
       return watch()
     }
     // What is pressed on a cover is neither a first press nor one on what is under it
     const covered = target.matches('.press-cover')
     const second = near.filter((p) => covered || isNew(target, e.clientX, e.clientY, p))
     if (!second.length && !covered) {
-      goOn(made)
-      add(note(e, now, target), made)
+      add(note(e, now, target), () => false)
       isFirst = true
       return watch()
     }
@@ -328,6 +324,8 @@ export function guardPresses(): () => void {
     // A click that no pointer made is the keyboard's, or a script's
     if (e.type === 'click' && e.detail === 0) return
     if (performance.now() < taking || fromUnder(e) || cameUnder(e)) take(e)
+    // The last that the browser makes of a finger's press
+    if (e.type === 'click') lifted()
   }
   const heard = [
     ['pointerdown', down],
