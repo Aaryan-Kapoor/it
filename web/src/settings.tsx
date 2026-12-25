@@ -500,6 +500,11 @@ function AddDisplay({ onClose, displays = [] }: { onClose: () => void; displays?
             </>
           )}
           <div className="pair-code">
+          {/* "Add your phone" on the first screen leads here, and a phone is where someone would want to start an agent */}
+          <p className="modal-sub pair-only">
+            A screen paired with this cannot start an agent, or answer one you started from Pages. For a phone that can, run <code>it site</code> on the machine
+            It runs on, and open its link on the phone.
+          </p>
             <Copyable text={spaced(of.code)} about="The code" />
           </div>
           {address && <PhoneNote />}

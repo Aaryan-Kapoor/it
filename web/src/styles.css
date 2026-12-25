@@ -4774,6 +4774,7 @@ form.row-main {
 }
 
 /* ══ The front door: a browser that is not paired, and the moments of waiting ══ */
+.pairing .pair-only,
 
 .door,
 .splash {
