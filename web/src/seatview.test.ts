@@ -725,6 +725,8 @@ test('the seat’s menu is moved through with the arrows, Home and End', async (
   await seat({ w, line: { kind: 'idle', text: 'Done' }, menu: { w, allowed: allowedFor('owner'), open: true, onOpen: () => {} } })
   const menu = host.querySelector('.ws-menu') as HTMLElement
   const rows = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')]
+  // The row that opens the finder has the finder's own name, and not that of the search on Pages
+  expect(rows.some((r) => r.textContent?.includes('Find a page'))).toBe(true)
   const key = (k: string) =>
     act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, cancelable: true })))
   // The keyboard goes into the menu a frame after it opens

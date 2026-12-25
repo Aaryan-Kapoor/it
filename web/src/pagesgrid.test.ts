@@ -35,7 +35,11 @@ vi.mock('convex/react', () => ({
     if (away) return new Promise(() => {})
     return {}
   },
-  useQuery: (fn: unknown, args: unknown) => (args === 'skip' ? undefined : data[getFunctionName(fn as never)]),
+  // What is given as a function is asked with what the query is asked with
+  useQuery: (fn: unknown, args: unknown) => {
+    const said = args === 'skip' ? undefined : data[getFunctionName(fn as never)]
+    return typeof said === 'function' ? said(args) : said
+  },
 }))
 const went: string[] = []
 vi.mock('./lib', async (original) => ({
@@ -739,6 +743,21 @@ describe('the search', () => {
     await click([...host.querySelectorAll<HTMLButtonElement>('.grid-empty button')].find((b) => b.textContent === 'Make it')!)
     expect(box()!.value).toBe('a chessboard\nwith a clock')
   })
+
+  test('with a filter on, it says that nothing in that filter matches, and offers every page in place of making one', async () => {
+    query = 'lisbon'
+    await draw()
+    await click(filter('Pinned'))
+    expect(cards()).toHaveLength(0)
+    expect(host.querySelector('.grid-empty-line')!.textContent).toBe('Nothing in this filter matches “lisbon”')
+    const buttons = [...host.querySelectorAll<HTMLButtonElement>('.grid-empty button')]
+    expect(buttons.map((b) => b.textContent)).toEqual(['Clear search', 'Search all pages'])
+    await click(buttons[1]!)
+    // The words stay, and are looked for in every page
+    expect(queries).toEqual([])
+    expect(filter('All').getAttribute('aria-pressed')).toBe('true')
+    expect(names()).toEqual(['Three days in Lisbon'])
+  })
 })
 
 describe('the keys', () => {
@@ -978,14 +997,61 @@ describe('the archived pages', () => {
     expect(names()).toHaveLength(6)
   })
 
+  /** Two pages of what was archived, as the backend gives them. */
+  const twoPages = () => {
+    const old = (key: string, title: string) => ws(key, title, { archivedAt: NOW - 3 * 24 * 60 * MIN })
+    const first = { count: 3, workspaces: [old('wquizaaaaaaaaaaaaaaa', 'A scoreboard for the quiz'), old('wmenuaaaaaaaaaaaaaaa', 'The menu')], next: 'more' }
+    const rest = { count: 3, workspaces: [old('wchessaaaaaaaaaaaaaa', 'Evening chess')], next: null }
+    data['workspaces:archived'] = (args: { cursor?: string | null }) => (args.cursor === 'more' ? rest : first)
+  }
+
+  test('come a few at a time, and the search looks through all of them, with the way back still there', async () => {
+    twoPages()
+    await draw()
+    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
+    expect(names()).toEqual(['A scoreboard for the quiz', 'The menu'])
+    // They come in the order they were archived in, and no other is offered
+    expect(host.querySelector('.grid-sort')).toBeNull()
+    query = 'chess'
+    await draw()
+    expect(names()).toEqual(['Evening chess'])
+    expect(host.querySelector('.grid-foot .grid-archived')!.getAttribute('aria-pressed')).toBe('true')
+    query = 'a chessboard'
+    await draw()
+    expect(cards()).toHaveLength(0)
+    expect(host.querySelector('.grid-empty-line')!.textContent).toBe('Nothing in this filter matches “a chessboard”')
+    // With the search cleared there are as many as were asked for before it, and More brings the rest
+    query = ''
+    await draw()
+    expect(names()).toEqual(['A scoreboard for the quiz', 'The menu'])
+    await click(host.querySelector('.grid-more button') as HTMLButtonElement)
+    expect(names()).toEqual(['A scoreboard for the quiz', 'The menu', 'Evening chess'])
+    expect(host.querySelector('.grid-more')).toBeNull()
+  })
+
+  test('take the arrows as every other card does', async () => {
+    twoPages()
+    await draw()
+    await click(host.querySelector('.grid-archived') as HTMLButtonElement)
+    const all = cards()
+    for (const [i, el] of all.entries()) el.getBoundingClientRect = () => ({ left: 40 + i * 340, top: 120, width: 320, height: 250 }) as DOMRect
+    all[0]!.focus()
+    await key(all[0]!, 'ArrowRight')
+    expect(document.activeElement).toBe(all[1])
+    await key(all[1]!, 'ArrowLeft')
+    expect(document.activeElement).toBe(all[0])
+  })
+
   test('are still led to where nothing else is left: with every page archived, the way to them is under what is said to someone with no pages', async () => {
     const OLD = ws('woldaaaaaaaaaaaaaaaa', 'A scoreboard for the quiz', { archivedAt: NOW - 3 * 24 * 60 * MIN })
     data['workspaces:list'] = []
     data['artifacts:list'] = []
     data['workspaces:archived'] = { count: 1, workspaces: [OLD], next: null }
+    data['tour:get'] = { waitingUntil: null, by: null, askedAt: null, takenAt: null, doneAt: null }
     await draw()
     expect(host.querySelector('.grid-toolbar')).toBeNull()
-    const archived = host.querySelector('.grid-archived') as HTMLButtonElement
+    // It is part of the first screen, which is drawn over whatever is beside it
+    const archived = host.querySelector('main.hello .grid-archived') as HTMLButtonElement
     expect(archived.textContent).toBe('Archived')
     await click(archived)
     expect(names()).toEqual(['A scoreboard for the quiz'])

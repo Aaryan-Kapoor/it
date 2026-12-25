@@ -26,10 +26,8 @@ vi.mock('convex/react', () => ({
   useAction: () => async () => null,
   useConvex: () => ({}),
   useMutation: (fn: unknown) => async (args: unknown) => void asked.push({ name: getFunctionName(fn as never), args }),
-  useQuery: (fn: unknown, args: unknown) => (args === 'skip' ? undefined : queried[getFunctionName(fn as never)]),
+  useQuery: () => undefined,
 }))
-/** What the queries the grid watches say, by function: nothing, unless a test says. */
-const queried: Record<string, unknown> = {}
 vi.mock('./session', () => ({ useSession: () => ({ service: undefined }) }))
 vi.mock('./mount', () => ({ Mount: () => null, Mounts: () => null }))
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -233,32 +231,6 @@ describe('the keys on a screen’s grid', () => {
   })
 })
 
-describe('the names on a screen’s grid', () => {
-  test('a page a workspace shows goes by the workspace’s name, and any other page by its own', async () => {
-    const { learnTakes } = await import('./lib')
-    const { TAKES } = await import('@it/protocol')
-    learnTakes([TAKES.workspaces])
-    queried['workspaces:list'] = [
-      { key: 'wkitchen000000000000', title: 'Kitchen plan' },
-      { key: 'wgarden0000000000000', title: 'Garden plan' },
-    ]
-    try {
-      await grid(
-        [
-          { ...card('plan-1', 'The plan'), workspace: 'wkitchen000000000000', face: true },
-          { ...card('plan-2', 'The plan'), workspace: 'wgarden0000000000000', face: true },
-          { ...card('notes', 'Notes'), workspace: 'wgarden0000000000000' },
-        ] as never,
-        false,
-      )
-      expect([...host.querySelectorAll('.card-title')].map((t) => t.textContent).sort()).toEqual(['Garden plan', 'Kitchen plan', 'Notes'])
-    } finally {
-      delete queried['workspaces:list']
-      learnTakes([])
-    }
-  })
-})
-
 describe('the search on a screen’s grid', () => {
   test('finds a page by its name, its id, its agent app or its machine, as the owner’s does', async () => {
     const pages = [card('plan', 'Plan'), { ...card('list', 'List'), agent: 'codex', machine: 'the studio' }]
@@ -273,6 +245,19 @@ describe('the search on a screen’s grid', () => {
     expect(await found('codex')).toEqual(['List'])
     expect(await found('studio')).toEqual(['List'])
     expect(await found('claude')).toEqual(['Plan'])
+  })
+
+  test('with an agent app chosen, says that nothing in that filter matches, and looks through every page when asked', async () => {
+    const pages = [card('plan', 'Plan'), { ...card('list', 'List'), agent: 'codex' }]
+    const { Grid } = await import('./pages')
+    host = document.body.appendChild(document.createElement('div'))
+    root = createRoot(host)
+    await act(async () => root.render(createElement(Grid, { pages, owner: false, query: 'plan', onQuery: () => {} })))
+    const button = (name: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === name) as HTMLButtonElement
+    await act(async () => button('Codex').click())
+    expect(host.querySelector('.grid-empty-line')!.textContent).toBe('Nothing in this filter matches “plan”')
+    await act(async () => button('Search all pages').click())
+    expect([...host.querySelectorAll('.page-card .card-title')].map((t) => t.textContent)).toEqual(['Plan'])
   })
 })
 

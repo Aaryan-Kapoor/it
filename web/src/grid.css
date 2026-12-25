@@ -274,6 +274,11 @@
   z-index: 1;
   padding: 24px var(--gutter) 0;
 }
+/* With no page left to show it is the last line of what is said instead, in the column of the rest */
+.hello .grid-foot,
+.starters .grid-foot {
+  padding: 0;
+}
 .grid-more {
   grid-column: 1 / -1;
 }

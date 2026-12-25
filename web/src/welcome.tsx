@@ -563,9 +563,9 @@ function Step({
 
 /**
  * What a person who has no pages and has had the tour is shown: a few things to ask an agent
- * for, each to copy, and the way back into the tour.
+ * for, each to copy, and the way back into the tour. `children` is drawn under them.
  */
-export function Starters({ owner, notice }: { owner: boolean; notice?: ReactNode }) {
+export function Starters({ owner, notice, children }: { owner: boolean; notice?: ReactNode; children?: ReactNode }) {
   const apps = useApps(owner)
   const [tour, setTour] = useState(false)
   // Shown only where no agent waits to give the tour or is bringing it up
@@ -603,6 +603,7 @@ export function Starters({ owner, notice }: { owner: boolean; notice?: ReactNode
             </li>
           ))}
         </ul>
+        {children}
       </div>
       {tour && <TourDialog owner={owner} onClose={() => setTour(false)} />}
     </main>
@@ -616,9 +617,9 @@ const lessMotion = () => typeof matchMedia === 'function' && matchMedia(LESS_MOT
 /**
  * The first screen. How things stand with the tour is given to it by whoever chose to show it:
  * that the person asked for the tour here is known in this tab alone, and what chooses between
- * this screen and the one for when a tour is over has to know it too.
+ * this screen and the one for when a tour is over has to know it too. `children` is drawn under its words.
  */
-export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<typeof useTour> }) {
+export function Welcome({ owner, tour, children }: { owner: boolean; tour: ReturnType<typeof useTour>; children?: ReactNode }) {
   const apps = useApps(owner)
   const panel = useRef<HTMLDivElement>(null)
   const stage = useRef<HTMLDivElement>(null)
@@ -780,6 +781,7 @@ export function Welcome({ owner, tour }: { owner: boolean; tour: ReturnType<type
           </a>
           .
         </p>
+        {children}
       </div>
       <div className="hello-show" aria-hidden={things.length ? undefined : 'true'}>
         {/* It stays on what it shows for as long as it is pointed at */}
