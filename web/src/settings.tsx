@@ -152,7 +152,7 @@ function DisplayItem({
   // Offered only where the backend has the switch: one whose functions are older has none
   const switchable = useBackendTakes(TAKES.agentsSwitch)
   const [name, setName] = useState<string | null>(null)
-  const renaming = useOpener<HTMLButtonElement>(name !== null)
+  const renaming = useOpener<HTMLButtonElement>(name !== null, () => setName(null))
   // A name that was refused and is given up takes what was said of it along with its field. One refused
   // only after that, as over a slow connection, is said nowhere (`refused` below), nor of the next name typed
   const typing = name !== null

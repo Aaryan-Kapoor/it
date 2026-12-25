@@ -1597,7 +1597,7 @@ function Reminders({ display }: { display: DisplayView }) {
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState('')
   const [error, setError] = useState('')
-  const naming = useOpener<HTMLButtonElement>(editing)
+  const naming = useOpener<HTMLButtonElement>(editing, () => setEditing(false))
 
   const save = async () => {
     try {

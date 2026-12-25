@@ -6,10 +6,11 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { openOver } from './back'
 import { Dialog } from './dialog'
-import { hearLeft, navigate } from './lib'
+import { hearLeft, navigate, useOpener } from './lib'
 import { useMenu } from './menu'
 import { Pop } from './pop'
 import { fillComposer, takeStartFill } from './startfill'
+import { useNameField } from './workspace-data'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -283,6 +284,44 @@ describe('what the site is made of', () => {
     await settled()
     await back()
     expect([seen(), location.pathname]).toEqual(['', '/'])
+    await back()
+    expect(location.pathname).toBe('/machines')
+  })
+
+  test('a field that a name is typed in is closed by Back as by Escape, with the name as it was, whether it has buttons of its own or is the name itself', async () => {
+    const ended: string[] = []
+    // As on a machine, a display and in the bar: the field and its Rename come and go in one place
+    function Machine() {
+      const [name, setName] = useState<string | null>(null)
+      const rename = useOpener<HTMLButtonElement>(name !== null, () => setName(null))
+      return name === null
+        ? createElement('button', { type: 'button', ref: rename, onClick: () => setName('Laptop') }, 'Rename')
+        : createElement('input', { value: name, onChange: () => {} })
+    }
+    // As on a card and in the bar over a workspace: the field is there for as long as the name is changed
+    function Card({ onDone }: { onDone: () => void }) {
+      const [name] = useNameField('Trip plan', () => {
+        ended.push('given up')
+        onDone()
+      })
+      return createElement('input', { value: name, onChange: () => {} })
+    }
+    function Cards() {
+      const [open, setOpen] = useState(true)
+      return open ? createElement(Card, { onDone: () => setOpen(false) }) : null
+    }
+    const field = () => host.querySelector('input')
+    await act(async () => root.render(createElement(Machine)))
+    await act(async () => host.querySelector('button')!.click())
+    expect(field()).not.toBeNull()
+    await back()
+    expect([field(), location.pathname]).toEqual([null, '/'])
+    expect(document.activeElement).toBe(host.querySelector('button'))
+
+    await act(async () => root.render(createElement(Cards)))
+    expect(field()).not.toBeNull()
+    await back()
+    expect([field(), location.pathname, ended]).toEqual([null, '/', ['given up']])
     await back()
     expect(location.pathname).toBe('/machines')
   })

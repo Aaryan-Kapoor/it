@@ -4,7 +4,7 @@ import { ALIVE, BackendClock, CLOCK_TRIP_MS, type ClockReading, HARNESSES, isApp
 import { ConvexError } from 'convex/values'
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { appName } from './appmark'
-import { onceThere, takesStep } from './back'
+import { onceThere, takesStep, useBack } from './back'
 import { hasPending, watchPending } from './pending'
 import { theirs } from './theirs'
 
@@ -742,8 +742,10 @@ export function useNow(everyMs = 30_000): number {
  * For the button that opens something in its own place, as Rename opens the field a name is
  * changed in. The button is not drawn while that is open, and is drawn again when it closes:
  * the keyboard, which was in what closed, is then put on the button, and is not left nowhere.
+ * `close` is what Escape does there, and Back on a phone does the same (back.ts).
  */
-export function useOpener<T extends HTMLElement>(open: boolean) {
+export function useOpener<T extends HTMLElement>(open: boolean, close: () => void) {
+  useBack(open, close)
   const opener = useRef<T>(null)
   const was = useRef(open)
   useEffect(() => {
