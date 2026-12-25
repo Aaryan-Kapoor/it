@@ -49,7 +49,15 @@ const toDoor: ProxyOptions = {
 
 export default defineConfig({
   plugins: [react(), carried()],
-  build: { target: 'es2022', sourcemap: true },
+  build: {
+    target: 'es2022',
+    sourcemap: true,
+    // The `convex` package says that none of its files does anything by being loaded, but the
+    // bundler does not see that for the files it reaches from within the package. Whether two
+    // unused lines of one stayed in the site then hung on which file was read first, and with
+    // them every short name in it, so that one source did not always give one site.
+    rollupOptions: { treeshake: { moduleSideEffects: (id) => !/[\\/]node_modules[\\/]convex[\\/]/.test(id) } },
+  },
   server: {
     fs: { allow: ['..'] },
     // Each is a folder of the backend's own. The site's pages have addresses that begin the
