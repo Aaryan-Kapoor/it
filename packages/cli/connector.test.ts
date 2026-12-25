@@ -1253,15 +1253,18 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     await start()
     const report = { harness: 'pi', session: 'session-one', instance: 'loaded-one', addon: { api: 2, version: 'other-build', delivery: true, idle: true } }
     offered({ ...click(1), session: { harness: 'pi', id: 'session-one' } })
-    // An add-on that asks while a pass is under way is answered at once with what is there by then
-    await settled()
     expect(await local('/clicks', { method: 'POST', body: report })).toMatchObject({ ok: false, clicks: [], runtime: { state: 'incompatible' } })
     const health = await local<{ addons: Record<string, { detail: string }> }>('/health')
     expect(health?.addons.pi?.detail).toMatch(/restart the app/)
     expect(stand.calls.filter((c) => c.name === 'delivery:claim')).toEqual([])
     report.addon = { ...report.addon, api: 1, version: ADDONS.pi!.build }
-    const heard = await local<{ clicks: unknown[] }>('/clicks', { method: 'POST', body: report })
-    expect(heard?.clicks).toHaveLength(1)
+    // Asked again until it is there: while a pass is under way, it is answered at once with what is there by then
+    let given: string[] = []
+    await until(async () => {
+      given = ((await local<{ clicks: { id: string }[] }>('/clicks', { method: 'POST', body: report }))?.clicks ?? []).map((c) => c.id)
+      return given.length > 0
+    })
+    expect(given).toEqual(['click-1'])
   })
 
   test('an app still running an earlier build of the add-on that speaks the same delivery API is given its clicks and listened for, and is said once in the log to want a restart', async () => {
