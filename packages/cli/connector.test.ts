@@ -311,9 +311,9 @@ vi.mock('./src/setup', async (original) => {
     KNOWN,
     older,
     claudeFolders: () => stand.claudeFolders,
-    detectAll: async () => {
+    detectAll: async (brokenOff?: AbortSignal) => {
       stand.detecting++
-      await stand.detectHeld
+      await Promise.race([stand.detectHeld, ...(brokenOff ? [new Promise<void>((resolve) => brokenOff.addEventListener('abort', () => resolve()))] : [])])
       return stand.found
     },
     newerProgramSeen: () => false,
@@ -716,6 +716,35 @@ test('an update asked for on the site that is in place before the connector has 
   try {
     await running
     expect(process.exitCode).toBe(75)
+  } finally {
+    process.exitCode = undefined
+  }
+})
+
+test('asked to stop while it looks at the agent apps for the first time, it breaks the look off and stops, and nothing is done or told by what it had seen', async () => {
+  // An app whose command hangs
+  stand.detectHeld = new Promise(() => {})
+  stand.found = CONNECTED
+  home = mkdtempSync(path.join(os.tmpdir(), 'it-connector-'))
+  made.push(home)
+  process.env.IT_HOME = home
+  delete process.env.IT_CONNECTOR_PORT
+  const running = runConnector((line) => said.push(line))
+  try {
+    await until(() => stand.detecting === 1)
+    expect(existsSync(path.join(home, 'connector.json'))).toBe(true)
+    process.emit('SIGTERM')
+    // Were it to hear of what is wanted on its way out, it would begin to put add-ons in
+    await until(() => stand.watching.has('machines:me'))
+    stand.watching.get('machines:me')!({ wanted: ['codex'] })
+    await running
+    expect(said.filter((line) => /^stop/.test(line))).toEqual(['stopping (SIGTERM)', 'stopped'])
+    // It is told that this machine is going, and nothing of apps that were not looked at to the end
+    expect(stand.calls.filter((c) => c.name === 'machines:stopping')).toHaveLength(1)
+    expect(stand.calls.filter((c) => c.name === 'machines:report')).toHaveLength(0)
+    expect(stand.reconciled).toEqual([])
+    expect(existsSync(path.join(home, 'connector.json'))).toBe(false)
+    expect(process.exitCode).toBe(0)
   } finally {
     process.exitCode = undefined
   }

@@ -4,7 +4,7 @@
 // own plugin commands, from files this program carries, and removed the same way. Nothing in
 // a harness is patched, wrapped or replaced.
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { execFile, spawnSync } from 'node:child_process'
+import { execFile, spawn, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
 import {
   chmodSync,
@@ -113,8 +113,9 @@ const UNSAFE: Ran = {
   out: '',
   err: 'A path on this machine has a character that cannot be passed safely to a command on Windows, so the command was not run and nothing was changed.',
 }
-/** Read-only discovery shares answers, including failures, only until that pass ends. */
-const detection = new AsyncLocalStorage<Map<string, Promise<Ran>>>()
+/** Read-only discovery shares answers, including failures, only until that pass ends. One that is broken off runs no further command. */
+const detection = new AsyncLocalStorage<{ answers: Map<string, Promise<Ran>>; brokenOff?: AbortSignal }>()
+const BROKEN_OFF: Ran = { ok: false, out: '', err: 'The look at the agent apps was broken off.' }
 /**
  * Runs a harness's own command, outside any agent session this program may itself be inside.
  * `env` is given when the command is for an add-on installed where the harness kept its
@@ -128,8 +129,9 @@ function run(bin: string, args: string[], timeoutMs = 60_000, env: NodeJS.Proces
   const words = windows ? args.map((a) => `"${a}"`) : args
   const pass = detection.getStore()
   const key = JSON.stringify([bin, args, env, noAnswers])
-  const previous = pass?.get(key)
+  const previous = pass?.answers.get(key)
   if (previous) return previous
+  if (pass?.brokenOff?.aborted) return Promise.resolve(BROKEN_OFF)
   const result = new Promise<Ran>((resolve) => {
     const child = execFile(
       bin,
@@ -142,17 +144,26 @@ function run(bin: string, args: string[], timeoutMs = 60_000, env: NodeJS.Proces
         windowsHide: true,
         maxBuffer: 8 * 1024 * 1024,
       },
-      (err, out, stderr) =>
+      (err, out, stderr) => {
+        pass?.brokenOff?.removeEventListener('abort', end)
         resolve({
           ok: !err,
           out: String(out).trim(),
           err: String(stderr).trim() || (err ? err.message : ''),
           ...(err ? { failed: err.killed ? 'timeout' : (err as { code?: unknown }).code === 'ENOENT' ? 'missing' : 'refused' } : {}),
-        }),
+        })
+      },
     )
+    // On Windows a shell runs the command, so what the shell started is ended with it
+    const end = () => {
+      if (windows && child.pid)
+        spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => child.kill('SIGKILL'))
+      else child.kill('SIGKILL')
+    }
+    pass?.brokenOff?.addEventListener('abort', end, { once: true })
     if (noAnswers) child?.stdin?.end()
   })
-  pass?.set(key, result)
+  pass?.answers.set(key, result)
   return result
 }
 
@@ -2210,12 +2221,15 @@ const statusOf = async (id: Harness): Promise<HarnessStatus | null> => {
   return seen && 'status' in seen ? seen.status : seen
 }
 
-/** Every harness found on this machine, and whether It is connected to it. */
-export async function detectAll(): Promise<HarnessStatus[]> {
+/**
+ * Every harness found on this machine, and whether It is connected to it. Once `brokenOff` says
+ * so, the commands that run are ended, no other is run, and what it gives says nothing.
+ */
+export async function detectAll(brokenOff?: AbortSignal): Promise<HarnessStatus[]> {
   // IT_HARNESSES limits which harnesses are looked for at all: for tests, and for a machine
   // where one of them should be left entirely alone
   const only = process.env.IT_HARNESSES?.split(',').map((x) => x.trim())
-  const found = await detection.run(new Map(), () =>
+  const found = await detection.run({ answers: new Map(), brokenOff }, () =>
     Promise.all(HARNESSES.filter((id) => !only || only.includes(id)).map((id) => statusOf(id).catch(() => null))),
   )
   return found.filter((s): s is HarnessStatus => s !== null)

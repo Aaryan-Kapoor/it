@@ -6968,11 +6968,32 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   // wanted changes, when an add-on that was found waiting for the person's yes speaks, and
   // every half hour: each look runs every harness's own command. The report in between says
   // the connector is alive, with what was found last time.
+  //
+  // A stop is heard from here on, and breaks off that first look: an app whose command hangs is
+  // given many seconds, which whoever asked this connector to stop would wait for. What was seen
+  // by then is nothing to go by, so nothing is done or told by it, and the connector goes on
+  // only to where it ends as it always does.
+  const stop = new AbortController()
+  // Whether this connector was asked to stop, which leaves its machine with none. One that
+  // stops because another took over, or because its machine was revoked, leaves no such thing.
+  let asked = false
+  for (const sig of ['SIGINT', 'SIGTERM'] as const)
+    process.once(sig, () => {
+      if (!asked) say(`stopping (${sig})`)
+      asked = true
+      stop.abort()
+      stopWith(0)
+    })
   const looking0 = performance.now()
-  found = await detectAll()
-  tookSaid(say, 'connector_first_look', looking0)
-  countApps()
-  watch()
+  const first = await detectAll(stop.signal)
+  const brokenOff = stop.signal.aborted
+  if (brokenOff) closing = true
+  else {
+    found = first
+    tookSaid(say, 'connector_first_look', looking0)
+    countApps()
+    watch()
+  }
   let lookedAt = Date.now()
   let looking = false
   const report = async (look = false) => {
@@ -7063,6 +7084,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       upgrade?: { state: string; version?: string } | null
       turnOn?: { harness: string; state: string; at?: number }[]
     }) => {
+      if (brokenOff) return
       if (me.upgrade?.state === 'asked') void upgradeAsked(me.upgrade.version)
       for (const t of me.turnOn ?? []) {
         if (t.state === 'asked' && t.at !== undefined && gaveUp.get(t.harness) === t.at) continue
@@ -7193,14 +7215,14 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   }
   // Asked once before anything is handed out, and then every minute
   let step = performance.now()
-  await fitsNow()
+  if (!brokenOff) await fitsNow()
   tookSaid(say, 'connector_fits', step)
   // The first report is not waited for: a backend that is slow to answer it held up every pass
   // that follows, the handing over of clicks among them, for as long as an asking of it may take
   step = performance.now()
-  void report().finally(() => tookSaid(say, 'connector_first_report', step))
+  if (!brokenOff) void report().finally(() => tookSaid(say, 'connector_first_report', step))
   // What the connector before this one handed over and never ran is ended now, one way or the other
-  void recoverStarts().catch(() => say('the starts the connector before this one left could not be looked at (other)'))
+  if (!brokenOff) void recoverStarts().catch(() => say('the starts the connector before this one left could not be looked at (other)'))
   const tick = setInterval(() => {
     void finishRuns()
     void sendStartEnds()
@@ -7282,20 +7304,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     }
   }, 60_000)
 
-  // Whether this connector was asked to stop, which leaves its machine with none. One that
-  // stops because another took over, or because its machine was revoked, leaves no such thing.
-  let asked = false
   const code = await new Promise<number>((resolve) => {
     stopping = resolve
     // It may have been found out before this point was reached, and a stop may have been asked for
     if (notOurs) resolve(0)
     if (stopAsked !== undefined) resolve(stopAsked)
-    for (const sig of ['SIGINT', 'SIGTERM'] as const)
-      process.once(sig, () => {
-        say(`stopping (${sig})`)
-        asked = true
-        resolve(0)
-      })
   })
   clearInterval(tick)
   clearInterval(looksOpen)
