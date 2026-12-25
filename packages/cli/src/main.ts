@@ -2353,7 +2353,6 @@ const fromAfar = (): boolean => Boolean(process.env.SSH_CONNECTION || process.en
  */
 const led = (a: Args): boolean => forPerson(a) && flow.live() && !elsewhere() && !a.flags.none
 
-/** Waits until a display is there that was not before, and gives its name. Nothing when the time runs out first. */
 /**
  * Asks one question at a plain terminal. Where the person ends it without an answer (Ctrl-C,
  * Ctrl-D, the terminal closed), that is said as what it is and the command ends: under the
@@ -2385,7 +2384,12 @@ function answerTo(rl: readline.Interface, question: string): Promise<string> {
   })
 }
 
-async function newDisplay(before: Set<string>, forMs: number, given?: AbortSignal): Promise<string | undefined> {
+/**
+ * Waits until a screen is paired, where none is, and gives its name. Nothing when the time runs
+ * out first. A browser whose pairing had ended is the same display once it is paired again, so
+ * what is looked for is a display that is paired, and not one that was not there before.
+ */
+async function pairedDisplay(forMs: number, given?: AbortSignal): Promise<string | undefined> {
   const until = Date.now() + forMs
   while (Date.now() < until && !given?.aborted) {
     // Given up the moment the person says to: left to run out its time, it would hold the command open for that long
@@ -2399,9 +2403,9 @@ async function newDisplay(before: Set<string>, forMs: number, given?: AbortSigna
       given?.addEventListener('abort', done, { once: true })
     })
     if (given?.aborted) break
-    const now = await call<{ id: string; name: string }[]>('query', api.displays.list).catch(() => [])
-    const made = now.find((d) => !before.has(d.id))
-    if (made) return made.name
+    const now = await call<{ name: string; paired?: boolean }[]>('query', api.displays.list).catch(() => [])
+    const paired = now.find((d) => d.paired !== false)
+    if (paired) return paired.name
   }
   return undefined
 }
@@ -2653,7 +2657,7 @@ async function settingUpLed(a: Args, begunAlready = false) {
         flow.line()
         const screen = flow.step('First screen', 'waiting for a browser to pair · enter to skip')
         const skipped = new AbortController()
-        const paired = await flow.unlessEnter(newDisplay(new Set(displays.map((d) => d.id)), 10 * 60_000, skipped.signal)).finally(() => skipped.abort())
+        const paired = await flow.unlessEnter(pairedDisplay(10 * 60_000, skipped.signal)).finally(() => skipped.abort())
         if (paired) screen.done(paired)
         else screen.warn('not paired yet')
         if (!paired) left.push('No screen is paired yet. `it site` prints a new address to open.')

@@ -430,6 +430,126 @@ function atTerminal(m: { home: string; it: string; bin: string }, args: string[]
   })
 }
 
+const LED_AT_A_TERMINAL = `
+import json, os, pty, select, sys, time
+presses = json.loads(sys.argv[1])
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[2], sys.argv[2:])
+shown = b''
+due = None
+while True:
+    if due is None and presses and presses[0][0].encode() in shown:
+        due = time.time() + presses.pop(0)[1]
+    if due is not None and time.time() >= due:
+        os.write(fd, b'\\r')
+        due = None
+    if not select.select([fd], [], [], 0.05)[0]:
+        continue
+    try:
+        piece = os.read(fd, 65536)
+    except OSError:
+        break
+    if not piece:
+        break
+    shown += piece
+status = os.waitpid(pid, 0)[1]
+sys.stdout.buffer.write(shown)
+sys.exit(os.waitstatus_to_exitcode(status))
+`
+/**
+ * `it setup` as a person leads it at a terminal, on a machine whose own It is running: `answer`
+ * says what that It returns for each function. Enter is pressed once for each of `presses`, that
+ * many seconds after its words were first shown. Gives what was shown, in plain text.
+ */
+async function ledSetup(
+  m: { home: string; it: string; bin: string },
+  args: string[],
+  answer: (asked: Asked) => unknown,
+  presses: [words: string, seconds: number][] = [],
+  before: string[] = [],
+) {
+  const held = await holdBase(58_000, 10)
+  const servers = await Promise.all(
+    [0, PORTS.backendApi, PORTS.backendSite].map(
+      (offset) =>
+        new Promise<http.Server>((resolve) => {
+          const server = http.createServer((req, res) => {
+            const chunks: Buffer[] = []
+            req
+              .on('data', (c: Buffer) => chunks.push(c))
+              .on('end', () => {
+                const json = (value: unknown) => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify(value))
+                if (req.url === '/health') return json({ ok: true, it: true })
+                const call = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}') as { path?: string; args?: [Record<string, unknown>] }
+                // This machine is known to it, so that setup does not enrol it again
+                const value = call.path === 'bridge:machine' ? {} : (answer({ path: call.path ?? '', args: call.args?.[0] ?? {} }) ?? null)
+                json({ status: 'success', value, logLines: [] })
+              })
+          })
+          server.listen(held.base + offset, '127.0.0.1', () => resolve(server))
+        }),
+    ),
+  )
+  const site = `http://127.0.0.1:${held.base + PORTS.backendSite}`
+  writeFileSync(path.join(m.it, 'machine.json'), JSON.stringify({ id: 'machine-1', name: 'test', key: { d: 'made-up' } }))
+  writeFileSync(path.join(m.it, 'token.json'), JSON.stringify({ token: 'a-token', exp: Math.floor(Date.now() / 1000) + 3600, machine: 'machine-1', site }))
+  writeFileSync(
+    path.join(m.it, 'service.json'),
+    JSON.stringify({ port: held.base, network: false, instanceSecret: 'a'.repeat(64), adminKey: 'it-000000000000|made-up', sessionSecret: 'made-up' }),
+  )
+  // Named so that none is fetched. It is never run: the It that answers is running already
+  // `CI` keeps a browser from being opened, and leaves this computer alone as what setup offers first, whatever network the tests run on
+  const env = { IT_BACKEND_BIN: process.execPath, IT_HARNESSES: 'pi', IT_TELEMETRY_ENABLED: 'false', NO_COLOR: '1', CI: '1' }
+  try {
+    return await new Promise<{ code: number | null; shown: string }>((resolve) => {
+      const child = execFile(
+        python!,
+        ['-c', LED_AT_A_TERMINAL, JSON.stringify(presses), process.execPath, ...before, program, 'setup', ...args],
+        { cwd: m.home, env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, ...env }, timeout: 60_000 },
+        (err, out) => resolve({ code: err ? ((err as { code?: number }).code ?? null) : 0, shown: String(out).replace(/\r+\n/g, '\n') }),
+      )
+      child.stdin?.end()
+    })
+  } finally {
+    await Promise.all(
+      servers.map((server) => {
+        server.closeAllConnections()
+        return new Promise<void>((resolve) => server.close(() => resolve()))
+      }),
+    )
+    await held.release()
+  }
+}
+
+describe.skipIf(!python)('a setup a person leads, where no screen is paired any more', () => {
+  test('notices that a browser whose pairing had ended is paired again, and does not take one that still is not for a new screen', async () => {
+    let looked = 0
+    const ran = await ledSetup(
+      machine(),
+      ['--yes', '--no-service'],
+      (asked) =>
+        asked.path === 'network:current'
+          ? { on: false, wanted: false, tailnet: false, internet: false }
+          : asked.path === 'sessions:inviteOwner'
+            ? { code: 'Ab3dEf6hIj9kLm2nOp5q' }
+            : asked.path === 'displays:list'
+              ? // The same display all along: setup finds it unpaired, and so does its first look while it waits
+                [{ id: 'jh7kitchen', name: 'Kitchen', paired: ++looked > 2 }]
+              : null,
+      [
+        ['My tailnet only', 0],
+        // Pressed only if the browser is never noticed, in place of the ten minutes setup would wait
+        ['waiting for a browser to pair', 10],
+      ],
+    )
+    expect(ran.shown).toMatch(/First screen +Kitchen/)
+    expect(ran.shown).not.toContain('not paired yet')
+    expect(ran.shown).not.toContain('No screen is paired yet')
+    expect([ran.code, looked]).toEqual([0, 3])
+  }, 60_000)
+})
+
 describe('help respects persistent telemetry opt-outs', () => {
   for (const env of [{ IT_TELEMETRY_ENABLED: 'false' }, { DO_NOT_TRACK: '1' }] as Record<string, string>[])
     test(`persists ${Object.keys(env)[0]} before returning help without beginning counts`, async () => {
