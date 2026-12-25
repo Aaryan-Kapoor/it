@@ -3423,6 +3423,8 @@ iframe.page-frame.is-loaded {
   line-height: 1.25;
   letter-spacing: -0.022em;
   margin: 0 40px 8px 0;
+  /* What is about to be deleted is named here: a name with no space in it breaks, and is read to its end */
+  overflow-wrap: anywhere;
 }
 
 .modal-lede {
