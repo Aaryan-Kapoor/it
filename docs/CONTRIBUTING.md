@@ -60,6 +60,8 @@ npm run test:hermes     # only if you touched the Hermes add-on, which is Python
 npm run check:notices   # only if you changed what a part depends on; `npm run notices` rewrites the file
 ```
 
+The types are checked by TypeScript 7, installed as `typescript-7`. The package `typescript` stays at 5.9 beside it, for two tests that read It's source through its programming interface, which 7 does not offer in the same way.
+
 `npm run generate` comes first, since the tests import what it writes. Some tests need more than Node, and skip themselves where it is not there:
 
 - The tests that check when `it site` opens a browser name a stand-in for the system's opener in `IT_BROWSER_OPENER`, as a JSON list of a program and the words it is given first, to which the address is added as one more word, so that no real browser is opened. The program reads it wherever it runs, so whoever can set it can run a program of their choosing with the pairing link, as whoever can set `PATH` can already.
