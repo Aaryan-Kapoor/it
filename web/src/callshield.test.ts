@@ -538,8 +538,10 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       async () => {
         const page = await drawn(place)
         try {
-          await tell(page, FRAME[place], 'later:7000')
+          // The seven seconds begin once the person has pressed: begun before, on a slow computer the
+          // action would come first, and the call it answers would cover the button
           await page.frameLocator(FRAME[place]).locator('#yes').click()
+          await tell(page, FRAME[place], 'later:7000')
           await markedAt(page, 2)
           // A page is judged by what was done in it in the half minute before. A call's answer, in a
           // browser that says it with the answer, is the person's only where it says so then: the
@@ -678,8 +680,8 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
         await page.goto(`${origin}/?draw=page&doc=nested`)
         await page.waitForFunction((f) => (document.querySelector(f) as HTMLElement | null)?.dataset.shown === 'true', FRAME.page, { timeout: 20_000 })
         await page.waitForTimeout(CALL_STILL_MS + 400)
-        await tell(page, FRAME.page, 'later:7000')
         await page.frameLocator(FRAME.page).frameLocator('#inner').locator('#in').click()
+        await tell(page, FRAME.page, 'later:7000')
         await markedAt(page, 1)
         expect(await marked(page)).toEqual([true])
       } finally {
