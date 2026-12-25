@@ -1139,6 +1139,30 @@ describe('a card’s menu', () => {
     expect(calls('workspaces:unarchive')).toEqual([{ key: LISBON.key }])
   })
 
+  test('opens from the card’s name as from its picture, with the right button and with a finger that rests there, and the next press opens the card', async () => {
+    await draw()
+    const name = () => titleOf(card('Three days in Lisbon'))!
+    await ask(name())
+    expect(rows()).toEqual(['Rename', 'Copy link', 'Pin', 'Archive'])
+    await key(document.activeElement!, 'Escape')
+    expect(menu()).toBeNull()
+    const finger = (el: Element, what: string) => act(async () => void el.dispatchEvent(new PointerEvent(what, { bubbles: true, pointerType: 'touch' })))
+    const rest = (ms: number) => act(async () => new Promise((r) => setTimeout(r, ms)))
+    for (const on of [name, () => card('Three days in Lisbon')]) {
+      await finger(on(), 'pointerdown')
+      await rest(600)
+      expect(rows()).toEqual(['Rename', 'Copy link', 'Pin', 'Archive'])
+      // The click that ends the hold opens nothing. Some browsers make none
+      if (on === name) await click(on())
+      else await finger(on(), 'pointerup')
+      expect(went).toEqual([])
+      await key(document.activeElement!, 'Escape')
+      await rest(300)
+      await click(name())
+      expect(went.splice(0)).toEqual([`/w/${LISBON.key}`])
+    }
+  })
+
   test('closes when the person scrolls the grid under it, rather than come to lie over another card, and not when the browser moves the grid by itself as a card comes', async () => {
     await draw()
     await ask(card('Three days in Lisbon'))

@@ -13,7 +13,9 @@ import { NOUN, TAKES } from '@it/protocol'
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import {
   type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
   type ReactNode,
+  type PointerEvent as ReactPointerEvent,
   type RefObject,
   useCallback,
   useEffect,
@@ -776,6 +778,11 @@ export function Card({
   const held = useRef(false)
   const began = useRef({ x: 0, y: 0 })
   useEffect(() => () => clearTimeout(hold.current), [])
+  // The click that ends a hold comes at once, and from some browsers none does: the next press, or Enter, is not taken for it
+  const lifted = () => {
+    clearTimeout(hold.current)
+    if (held.current) hold.current = setTimeout(() => (held.current = false), HOLD_MS / 2)
+  }
   // One that was archived goes by when that was, which is no news of its page
   const live = !bringBack && now - c.at < LIVE_MS
   const about = [c.app, ago(c.at, now), machines > 1 ? c.machine : null].filter((part): part is string => Boolean(part))
@@ -793,6 +800,36 @@ export function Card({
     if (c.page) onOpen?.(c.page)
     navigate(c.href)
   }
+  /** What asks for its menu, on the picture and on the name alike: the right button, the menu key, or a finger that rests there. */
+  const asks = onMenu && {
+    onContextMenu: (e: ReactMouseEvent<HTMLElement>) => {
+      e.preventDefault()
+      // Asked for with the keys, it opens at the card. A browser gives that a place too, the middle
+      // of the card, and may say it of the mouse: what tells the two apart is the button, the right
+      // one, or on a Mac the left one with Control. A finger or a pen that rests presses none either
+      const r = e.currentTarget.getBoundingClientRect()
+      const { pointerType } = e.nativeEvent as PointerEvent
+      const keys = e.button !== 2 && !e.ctrlKey && pointerType !== 'touch' && pointerType !== 'pen'
+      onMenu(keys ? { x: r.left + 12, y: r.top + 12 } : { x: e.clientX, y: e.clientY }, keys)
+    },
+    onPointerDown: (e: ReactPointerEvent) => {
+      if (e.pointerType !== 'touch') return
+      const at = { x: e.clientX, y: e.clientY }
+      began.current = at
+      held.current = false
+      clearTimeout(hold.current)
+      hold.current = setTimeout(() => {
+        held.current = true
+        onMenu(at, false)
+      }, HOLD_MS)
+    },
+    // A finger that moves is scrolling, and asks for no menu
+    onPointerMove: (e: ReactPointerEvent) => {
+      if (Math.hypot(e.clientX - began.current.x, e.clientY - began.current.y) > 8) clearTimeout(hold.current)
+    },
+    onPointerUp: lifted,
+    onPointerCancel: lifted,
+  }
   const trayId = `card-actions-${c.key}`
   return (
     // One brought back leaves the archived pages, with the keys on its button
@@ -809,37 +846,7 @@ export function Card({
             .filter(Boolean)
             .join(', ')}
           onClick={open}
-          onContextMenu={
-            onMenu &&
-            ((e) => {
-              e.preventDefault()
-              // Asked for with the keys, it opens at the card. A browser gives that a place too, the middle
-              // of the card, and may say it of the mouse: what tells the two apart is the button, the right
-              // one, or on a Mac the left one with Control. A finger or a pen that rests presses none either
-              const r = e.currentTarget.getBoundingClientRect()
-              const { pointerType } = e.nativeEvent as PointerEvent
-              const keys = e.button !== 2 && !e.ctrlKey && pointerType !== 'touch' && pointerType !== 'pen'
-              onMenu(keys ? { x: r.left + 12, y: r.top + 12 } : { x: e.clientX, y: e.clientY }, keys)
-            })
-          }
-          onPointerDown={
-            onMenu &&
-            ((e) => {
-              if (e.pointerType !== 'touch') return
-              const at = { x: e.clientX, y: e.clientY }
-              began.current = at
-              held.current = false
-              clearTimeout(hold.current)
-              hold.current = setTimeout(() => {
-                held.current = true
-                onMenu(at, false)
-              }, HOLD_MS)
-            })
-          }
-          // A finger that moves is scrolling, and asks for no menu
-          onPointerMove={(e) => Math.hypot(e.clientX - began.current.x, e.clientY - began.current.y) > 8 && clearTimeout(hold.current)}
-          onPointerUp={() => clearTimeout(hold.current)}
-          onPointerCancel={() => clearTimeout(hold.current)}
+          {...asks}
         >
           {c.picture ? (
             <PageCover page={c.picture} agent={c.agent} />
@@ -894,7 +901,7 @@ export function Card({
             <Rename w={c.workspace} onDone={onRenamed ?? (() => {})} />
           ) : (
             // The title opens the page as its picture does: it is what a person reads, and so what they press. Not a second stop for the keyboard, which has the picture's
-            <a href={c.href} className="card-title" title={c.title} tabIndex={-1} onClick={open}>
+            <a href={c.href} className="card-title" title={c.title} tabIndex={-1} onClick={open} {...asks}>
               {/* A pin before the name of a pinned card, and the dot of one that finished unseen beside it */}
               {c.pinned && (
                 <span className="card-pin" role="img" aria-label="Pinned">
