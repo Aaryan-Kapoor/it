@@ -1726,6 +1726,20 @@ describe('the owner, where It has workspaces', () => {
       }
     }, 15_000)
 
+    test('that waits for the others its machine starts at once leads to them, on Pages with those at work chosen', async () => {
+      sized()
+      const facts = { ...open().facts, start: 'pending', bound: false, ahead: 3 }
+      watched['workspaces:get'] = {
+        ...open({ face: null, facts }),
+        bound: false,
+        milestones: { asked: Date.now(), claimed: null, began: null, bound: null, heard: null, ended: null },
+      }
+      await start(`/w/${KEY}`)
+      await press('Show them')
+      expect(location.pathname).toBe('/')
+      expect(host.querySelector('.grid-chip[aria-pressed="true"]')?.textContent).toContain('Working')
+    })
+
     test('stopped before its agent began, is started again by typing to it, with what is typed added, and by Try again', async () => {
       sized()
       const studio = {

@@ -79,6 +79,13 @@ const LIVE_MS = 60_000
 /** A filter of the grid by state, or the pages that were archived, which the grid's foot leads to. */
 type Showing = Filter | 'archived'
 
+let workingAsked = false
+/** Goes to Pages, which then shows the pages that are at work, as the count of them in the pill does. */
+export function showWorking(): void {
+  workingAsked = true
+  navigate('/')
+}
+
 export function PagesGrid({
   pages,
   query,
@@ -119,6 +126,20 @@ export function PagesGrid({
   const [renaming, setRenaming] = useState<string | null>(null)
   const grid = useRef<HTMLUListElement>(null)
   const filters = useRef<HTMLDivElement>(null)
+  const showWork = () => {
+    // It counts the work of every agent app, and shows all it counted
+    setBy(null)
+    setShowing('working')
+    grid.current?.closest('.site')?.scrollTo?.({ top: 0 })
+    // On a phone the filters go on past the edge, and the one that did this may be out of sight there
+    filters.current?.querySelector('[data-dot="working"]')?.closest('button')?.scrollIntoView?.({ inline: 'center', block: 'nearest' })
+  }
+  // Asked for from a view that is gone by now, as Pages comes back into view
+  useEffect(() => {
+    if (!active || !workingAsked) return
+    workingAsked = false
+    showWork()
+  })
   /** The card of what was just started, which gets the keys once the grid has it. */
   const [fresh, setFresh] = useState<string | null>(null)
   /**
@@ -557,14 +578,7 @@ export function PagesGrid({
           screens={screens}
           now={heard}
           working={all.filter((c) => inFilter(c, 'working')).length}
-          onWorking={() => {
-            // It counts the work of every agent app, and shows all it counted
-            setBy(null)
-            setShowing('working')
-            grid.current?.closest('.site')?.scrollTo?.({ top: 0 })
-            // On a phone the filters go on past the edge, and the one that did this may be out of sight there
-            filters.current?.querySelector('[data-dot="working"]')?.closest('button')?.scrollIntoView?.({ inline: 'center', block: 'nearest' })
-          }}
+          onWorking={showWork}
           onStarted={started}
         />
       )}

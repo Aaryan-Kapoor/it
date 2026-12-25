@@ -15,6 +15,7 @@ import { type Call, CallCard, ForWhat, SeenCall, useSeen, useStill } from './cal
 import { OthersNeed } from './calls'
 import { barEdge, noticesEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
+import { showWorking } from './grid'
 import { composing, openInSight } from './keys'
 import { ago, api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, serverNow, stopMade, Titled, useBackendTakes, useTitle } from './lib'
 import type { Listening } from './listening'
@@ -915,7 +916,17 @@ function Forming(p: FormingProps) {
                 {steps.map((s) => (
                   <div key={s.text} className={`ws-step is-${s.kind}`}>
                     {s.kind === 'done' ? I.check() : s.kind === 'bad' ? I.x() : <span className="ws-spin" />}
-                    <span>{s.text}</span>
+                    <span>
+                      {s.text}
+                      {s.others && (
+                        <>
+                          .{' '}
+                          <button type="button" className="ws-opens-b" onClick={showWorking}>
+                            Show them
+                          </button>
+                        </>
+                      )}
+                    </span>
                     <span className="ws-step-t">{s.since !== undefined ? (p.unreachable ? '' : clockOf(now - s.since)) : (s.at ?? '')}</span>
                   </div>
                 ))}

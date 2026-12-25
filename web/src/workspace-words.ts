@@ -225,6 +225,8 @@ export interface Step {
   at?: string
   /** For the step that is going on: since when its clock runs. */
   since?: number
+  /** Whether it waits for other agents at work, which it leads to: one that is stopped lets it begin. */
+  others?: true
 }
 
 /** Whether the agent has said anything through It: a line of what it is doing, words, or a message. */
@@ -274,6 +276,7 @@ export function stepsOf(w: Workspace, status: WorkspaceStatus, now: number): Ste
           kind: 'wait',
           text: `Waiting for ${machine}, which starts ${NUMBERS[STARTS_AT_ONCE]} agents at a time and has ${NUMBERS[w.facts.ahead!] ?? w.facts.ahead} on their first turn. This one begins when one of them ends`,
           since: m.asked,
+          others: true,
         },
       ]
     return [{ kind: 'now', text: `Waiting for ${machine} to take the start`, since: m.asked }]
