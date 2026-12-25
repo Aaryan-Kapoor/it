@@ -3210,6 +3210,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const soundArrived = (after = 0) =>
     until(async () => ((s) => (s.pieces > after + 50 && s.loudest > 0.01 && s.inStream > 0.01 ? s : undefined))(await soundHeard()), 20_000, 250)
   const micRow = page.locator('.page-nav .media-mic')
+  /** What the bar says aloud of what is live to the page, from a region that is there before it. */
+  const barSaysLive = async () =>
+    (await page.locator('.page-nav > [role="status"]').allTextContents()).find((words) => / (?:is|are) (?:live|paused) to /.test(words)) ?? ''
   await page.goto(`${APP}/p/${recSlug}`)
   await pageIn(page, { id: recSlug })
   await page.frameLocator('.mount iframe').locator('#mic').click()
@@ -3238,7 +3241,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
     .then(() => recOut(page).textContent())
   const micFirst = await soundArrived()
   // In the bar itself, with nothing over the page: a red dot, that the microphone is live, and Stop
-  const micBar = { said: (await micRow.textContent().catch(() => '')) ?? '', label: (await micRow.getAttribute('aria-label').catch(() => '')) ?? '' }
+  const micBar = { said: (await micRow.textContent().catch(() => '')) ?? '', label: await barSaysLive() }
   check(
     'allowed, the page hears the microphone live: it is given its sound piece by piece, the stream it makes of them carries the sound on one live track, and It’s own bar says that the microphone is live',
     /^hearing \d+$/.test(micSaid) &&
@@ -3524,7 +3527,7 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
   const callSound = await until(async () => ((s) => (s.inStream > 0.01 && s.tracks === 1 ? s : undefined))(await soundHeard()), 20_000, 250)
   const callBar = {
     said: (await liveRow.textContent().catch(() => '')) ?? '',
-    label: (await liveRow.getAttribute('aria-label').catch(() => '')) ?? '',
+    label: await barSaysLive(),
     microphoneChip: await micRow.count(),
   }
   check(
