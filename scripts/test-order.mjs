@@ -11,7 +11,7 @@ import { BaseSequencer } from 'vitest/node'
  */
 const SECONDS = {
   'packages/cli/connector.test.ts': [623, 79],
-  'packages/cli/backend.test.ts': [475, 103],
+  'packages/cli/backend.test.ts': [380, 103],
   'packages/cli/command.test.ts': [387, 69],
   'packages/cli/offline.test.ts': [351, 294],
   'web/src/callshield.test.ts': [325, 338],
