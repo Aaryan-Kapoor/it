@@ -534,7 +534,7 @@ export interface LockableDisplay {
  * the display it is: a lock keeps a screen on its page and agents off it, and is no lock against
  * whoever stands at the screen.
  */
-function Lock({ display, page, here }: { display: LockableDisplay; page: { id: string }; here: boolean }) {
+export function Lock({ display, page, here }: { display: LockableDisplay; page: { id: string }; here: boolean }) {
   const lock = useAction(api.displays.lock)
   const unlock = useMutation(api.displays.unlock)
   const failed = (err: unknown) => say(refusal(err).message)
@@ -573,6 +573,77 @@ function Lock({ display, page, here }: { display: LockableDisplay; page: { id: s
     </button>
   )
 }
+
+// ══ The bar over what is open: a page, and the page of an agent started from the site, have the same one ══
+
+/** The way back to the person's pages at the bar's start, and the mark. `stays` is a display locked to its page, which leads nowhere from it. */
+export function BarWay({ stays = false }: { stays?: boolean }) {
+  if (stays)
+    return (
+      <span className="page-nav-mark">
+        <Mark />
+      </span>
+    )
+  return (
+    <>
+      <button type="button" className="back-btn" aria-label={`Back to your ${NOUN.many}`} title="Back (esc)" onClick={() => navigate('/')}>
+        <IconBack />
+      </button>
+      <a
+        className="page-nav-mark"
+        href="/"
+        onClick={(e) => {
+          e.preventDefault()
+          navigate('/')
+        }}
+      >
+        <Mark />
+      </a>
+    </>
+  )
+}
+
+/** Beside the name of what is open: its agent app, its machine and how long ago it changed, as far as each is known. */
+export function BarMeta({ parts }: { parts: readonly (string | null | undefined)[] }) {
+  return (
+    <div className="page-meta page-nav-meta">
+      {parts.filter(Boolean).map((part, i) => (
+        // biome-ignore lint/suspicious/noArrayIndexKey: a fixed few, in a fixed order
+        <span key={i} className="page-nav-meta-part">
+          {i > 0 && <span className="page-nav-meta-dot" />}
+          {part}
+        </span>
+      ))}
+    </div>
+  )
+}
+
+/** The page's own script failed: said before anything else in the bar, since nothing done on the page can be relied on to have been sent. */
+export function BarFault({ message, agentTold }: { message: string; agentTold: boolean }) {
+  return (
+    <span className="status" data-tone="bad" title={message} role="alert">
+      This {NOUN.one} has an error in it, so it may not send what you do. {agentTold ? 'It has been sent to your agent' : 'Tell your agent'}: {message}
+    </span>
+  )
+}
+
+/** Copies the address of what is open. */
+export function CopyLink({ path }: { path: string }) {
+  return (
+    <button
+      type="button"
+      className="nav-action"
+      title="Copy link"
+      aria-label="Copy link"
+      onClick={async () => say((await copy(`${location.origin}${path}`)) ? 'Link copied' : 'Copy failed')}
+    >
+      <IconLink />
+    </button>
+  )
+}
+
+/** Said in the place of what is open while It cannot be reached to give it. */
+export const NotReached = () => <div className="page-frame-unavailable">Can’t reach It. This {NOUN.one} opens when It is back.</div>
 
 export function PageView({
   slug,
@@ -663,43 +734,18 @@ export function PageView({
     document.addEventListener('keydown', key)
     return () => document.removeEventListener('keydown', key)
   }, [lockedHere])
-  const way = (
-    <>
-      {!lockedHere && (
-        <button type="button" className="back-btn" aria-label={`Back to your ${NOUN.many}`} title="Back (esc)" onClick={() => navigate('/')}>
-          <IconBack />
-        </button>
-      )}
-      {lockedHere ? (
-        <span className="page-nav-mark">
-          <Mark />
-        </span>
-      ) : (
-        <a
-          className="page-nav-mark"
-          href="/"
-          onClick={(e) => {
-            e.preventDefault()
-            navigate('/')
-          }}
-        >
-          <Mark />
-        </a>
-      )}
-    </>
-  )
   // Until It has said what the page is, which takes a round trip to it, the bar is there with the
   // way back and the page's name as the grid has it: the window is never left empty meanwhile
   if (!page)
     return (
       <main className="page-view" role="status" aria-busy="true">
         <header className="page-bar page-nav">
-          {way}
+          <BarWay stays={lockedHere} />
           <div className="page-nav-titlewrap">
             <h1 className="page-title page-nav-title">{listed?.find((p) => p.slug === slug)?.title}</h1>
           </div>
         </header>
-        {unreachable && <div className="page-frame-unavailable">Can’t reach It. This {NOUN.one} opens when It is back.</div>}
+        {unreachable && <NotReached />}
       </main>
     )
   const talkSaid = workspaceOnly ? `What ${agentName(page.agent) ?? 'your agent'} said` : `Type to ${agentName(page.agent) ?? 'your agent'}`
@@ -707,29 +753,18 @@ export function PageView({
     <main className="page-view">
       <header ref={barEdge} className="page-bar page-nav">
         {underWay && <span className="page-progress" aria-hidden="true" />}
-        {way}
-        {/* The page's own script failed: said before anything else, since nothing done on it can be relied on to have been sent */}
-        {fault && fault.of === `${page.id}:${page.version}` && (
-          <span className="status" data-tone="bad" title={fault.message} role="alert">
-            This {NOUN.one} has an error in it, so it may not send what you do. {fault.agentTold ? 'It has been sent to your agent' : 'Tell your agent'}:{' '}
-            {fault.message}
-          </span>
-        )}
+        <BarWay stays={lockedHere} />
+        {fault && fault.of === `${page.id}:${page.version}` && <BarFault message={fault.message} agentTold={fault.agentTold} />}
         <RefusedClick user={user} artifactId={page.id} />
         <RefusedLately user={user} artifactId={page.id} />
         {/* On a phone what is said stands under the title, in the bar as it is, so that the page does not move for it (styles.css) */}
         <div className="page-nav-mid">
           <div className="page-nav-titlewrap">
-            <h1 className="page-title page-nav-title">{page.title}</h1>
-            <div className="page-meta page-nav-meta">
-              {[agentName(page.agent), page.machine, ago(page.updatedAt, now)].filter(Boolean).map((part, i) => (
-                // biome-ignore lint/suspicious/noArrayIndexKey: a fixed few, in a fixed order
-                <span key={i} className="page-nav-meta-part">
-                  {i > 0 && <span className="page-nav-meta-dot" />}
-                  {part}
-                </span>
-              ))}
-            </div>
+            {/* A long name is cut short in the bar, and is whole here */}
+            <h1 className="page-title page-nav-title" title={page.title}>
+              {page.title}
+            </h1>
+            <BarMeta parts={[agentName(page.agent), page.machine, ago(page.updatedAt, now)]} />
           </div>
           {/* What became of what was done on the page is said aloud too, to whoever cannot see it change */}
           <span ref={wholeSaid} className="page-nav-said" role="status">
@@ -806,15 +841,7 @@ export function PageView({
           )}
           {display && takesLock && page.version !== null && <Lock display={display} page={{ id: page.id }} here={lockedHere} />}
           <Bell compact />
-          <button
-            type="button"
-            className="nav-action"
-            title="Copy link"
-            aria-label="Copy link"
-            onClick={async () => say((await copy(`${location.origin}/p/${slug}`)) ? 'Link copied' : 'Copy failed')}
-          >
-            <IconLink />
-          </button>
+          <CopyLink path={`/p/${slug}`} />
           <FullscreenButton />
         </div>
         {page.version !== null && (
@@ -871,7 +898,7 @@ export function PageView({
  * Makes It fullscreen, with this bar still above the page, and leaves it again. Where the browser
  * has no fullscreen, as on an iPhone, there is no button.
  */
-function FullscreenButton() {
+export function FullscreenButton() {
   const on = useFullscreen()
   if (!fullscreenAvailable()) return null
   const label = on ? 'Leave fullscreen' : 'Fullscreen'
@@ -912,7 +939,7 @@ const isCut = (el: Element): boolean =>
  * under the title is marked as long, and pressed, it is shown whole until it is pressed again or
  * something else is said.
  */
-const wholeSaid = (el: HTMLElement | null) => {
+export const wholeSaid = (el: HTMLElement | null) => {
   if (!el) return
   const whole = () => {
     delete el.dataset.whole

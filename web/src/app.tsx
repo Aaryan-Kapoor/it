@@ -1010,9 +1010,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     // there is nothing to say on the pairing screen, which is not where this browser is
     else if (current().paired) sessionStorage.removeItem('it.signout.note')
   }
-  // It's fullscreen is a page's: going from the page to the rest of the site leaves it, and going
-  // on to another page, as an agent may bring one up, keeps it
-  const onPage = /^\/p\/[^/]+$/.test(path)
+  // It's fullscreen is a page's, a workspace's too: going from the page to the rest of the site
+  // leaves it, and going on to another page, as an agent may bring one up, keeps it
+  const onPage = /^\/[pw]\/[^/]+$/.test(path)
   useEffect(
     () =>
       onPage

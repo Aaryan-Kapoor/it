@@ -487,14 +487,15 @@ describe('what is typed to a workspace', () => {
 })
 
 describe('one answer, one place', () => {
-  test('the menu leaves out what is in view beside it already: the search in the corner, and a name that renames when pressed', () => {
+  test('the menu leaves out what is in view in the bar already: a name that renames when pressed, and the buttons that lock, copy the link and go fullscreen', () => {
     const face = { slug: 'q4', title: 'Q4', version: 1 }
-    const can = { fullscreen: true, lock: false, screens: 1 }
-    expect(menuFor(ws({ face }), allowedFor('owner'), can, { goTo: true, title: true })).toEqual([
-      ['show', 'fullscreen', 'link', 'terminal'],
+    const can = { fullscreen: true, lock: true, screens: 1 }
+    expect(menuFor(ws({ face }), allowedFor('owner'), can, { title: true, buttons: true })).toEqual([
+      ['all', 'show', 'terminal'],
       ['pin', 'archive'],
     ])
-    expect(menuFor(ws({ face }), allowedFor('owner'), can, { title: true }).flat()).toContain('all')
+    // On a phone, where the name needs the room, the bar has none of those buttons and the menu has them all
+    expect(menuFor(ws({ face }), allowedFor('owner'), can, { title: true })[0]).toEqual(['all', 'show', 'fullscreen', 'link', 'terminal', 'lock'])
     expect(menuFor(ws({ face }), allowedFor('owner'), can).flat()).toContain('rename')
     // Pinning is offered only where the backend pins
     expect(menuFor(ws({ face }), allowedFor('owner'), { ...can, pin: false }).flat()).not.toContain('pin')

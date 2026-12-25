@@ -802,6 +802,12 @@ describe('fullscreen', () => {
     await settle()
     expect(location.pathname).toBe('/p/another')
     expect(browser.asked).toEqual(['enter'])
+    // On to a workspace, whose page is a page as well
+    await act(async () => navigate('/w/wboardaaaaaaaaaaaaa'))
+    await settle()
+    expect(browser.asked).toEqual(['enter'])
+    await act(async () => navigate('/p/another'))
+    await settle()
     expect(button('Leave fullscreen')).toBeDefined()
     await press('Back to your pages')
     expect(location.pathname).toBe('/')
@@ -1300,6 +1306,7 @@ describe('the owner, where It has workspaces', () => {
 
     test('opened at its own address in the owner’s browser, is the workspace at the workspace’s address, in its place in the history, and is never drawn as a page meanwhile', async () => {
       cookie = CODES.ownercode00000000001!
+      watched['workspaces:list'] = [workspace('wotheraaaaaaaaaaaaa', 'Release notes')]
       // The link its agent gave, opened before the pages are known
       watched['artifacts:list'] = undefined
       await start('/p/notes')
@@ -1310,7 +1317,10 @@ describe('the owner, where It has workspaces', () => {
       watched['artifacts:list'] = LIST
       await drawn()
       expect([location.pathname, history.length]).toEqual(['/w/wotheraaaaaaaaaaaaa', steps])
-      expect(host.querySelector('.page-bar, .page-nav')).toBeNull()
+      // While the workspace itself is asked for, the bar is there with the way back and the name its card has
+      expect(host.querySelector('.page-nav .back-btn')).not.toBeNull()
+      expect(host.querySelector('.page-nav h1')!.textContent).toBe('Release notes')
+      expect(host.querySelector('.page-view > .ws')).not.toBeNull()
       // Come to from within the site, with the pages known, it is gone to at once, with no step of its own
       await go('/')
       const before = history.length
@@ -1364,6 +1374,80 @@ describe('the owner, where It has workspaces', () => {
       expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
       expect(host.querySelector<HTMLTextAreaElement>('.ws-seat--open textarea')?.value).toBe('No fish, please')
       expect(draftOf('page user-1 page-2').text).toBe('')
+    })
+
+    /** A workspace whose agent has made its page, or has yet to, as It says it. */
+    const opened = (more: Record<string, unknown> = {}) => ({
+      ...workspace('wotheraaaaaaaaaaaaa', 'Release notes', more),
+      mode: null,
+      waitsOn: null,
+      messages: [],
+      milestones: { asked: Date.now(), claimed: Date.now(), began: Date.now(), bound: Date.now(), heard: Date.now(), ended: null },
+      bound: true,
+      conversation: null,
+      startedOn: null,
+      stoppedAt: null,
+    })
+    const NOTES = { id: 'page-2', slug: 'notes', title: 'Release notes', version: 1, agent: 'codex', machine: 'here', machineSeenAt: Date.now(), said: null }
+    /** What the bar over what is open offers, by the names of its buttons. */
+    const offered = () =>
+      [...host.querySelectorAll('.page-nav button, .page-nav a')]
+        .map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim())
+        .filter((name) => name !== '')
+
+    test('has the bar a page has over it, before its agent has made the page and after, with More at its end', async () => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      watched['workspaces:get'] = opened()
+      // The field of dots before the page is sized by one, which the stand-in browser has none of
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          observe() {}
+          disconnect() {}
+        },
+      )
+      await start('/')
+      await go('/w/wotheraaaaaaaaaaaaa')
+      await settle()
+      expect(host.querySelector('.page-nav h1')!.textContent).toBe('Release notes')
+      for (const name of ['Back to your pages', 'Notifications', 'Copy link', 'More']) expect(offered()).toContain(name)
+      watched['workspaces:get'] = opened({ face: { slug: 'notes', title: 'Release notes', version: 1 } })
+      watched['artifacts:get'] = NOTES
+      await go('/')
+      await go('/w/wotheraaaaaaaaaaaaa')
+      await settle()
+      for (const name of ['Back to your pages', 'Notifications', 'Copy link', 'More']) expect(offered()).toContain(name)
+      // What the bar has, the seat has not as well
+      expect(host.querySelector('.ws-seat')).not.toBeNull()
+      expect(host.querySelector('.ws-seat a, .ws-seat .notif-btn, .ws-seat [aria-label="More"]')).toBeNull()
+    })
+
+    test('is left with one Escape, as a page is, and with two where its seat is open', async () => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = NOTES
+      watched['workspaces:get'] = opened({ face: { slug: 'notes', title: 'Release notes', version: 1 } })
+      const pressEscape = async () => {
+        await act(async () => {
+          const on = document.activeElement ?? document.body
+          on.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+          await tick()
+        })
+      }
+      await start('/')
+      await go('/w/wotheraaaaaaaaaaaaa')
+      await settle()
+      // A press is taken once the seat that has just been drawn has settled
+      await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+      await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Open the conversation"]')!.click())
+      expect(host.querySelector('.ws-seat--open')).not.toBeNull()
+      await pressEscape()
+      expect(host.querySelector('.ws-seat--open')).toBeNull()
+      expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
+      // At once, while the seat that closed still settles: Escape presses nothing in it
+      await pressEscape()
+      expect(location.pathname).toBe('/')
     })
 
     test.each([

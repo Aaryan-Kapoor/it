@@ -1,7 +1,8 @@
 // The seat: the small box over a workspace's page where its agent is. Collapsed, a capsule that
 // says what the agent is doing, with Stop while it works; open, a panel with the conversation
-// and a box to type in; placed, drawn where the page asked for it. Its menu holds what the bar
-// above a page held. What is typed in it is sent by the site, never by the page.
+// and a box to type in; placed, drawn where the page asked for it. What is not the conversation is in
+// the bar over the page (workspace.tsx), whose menu is here too. What is typed in the seat is sent by
+// the site, never by the page.
 
 import { LIMITS, TAKES } from '@it/protocol'
 import { useAction, useMutation, useQuery } from 'convex/react'
@@ -18,14 +19,12 @@ import {
 } from 'react'
 import { AppMark, appChoiceName, appName } from './appmark'
 import { AttachButton, changeDraft, DropHint, FileChips, FilesSent, type Picked, tooLongSaid, useAttach, useDraft } from './attach'
-import { copy, Mark } from './brand'
+import { copy } from './brand'
 import { type Call, CallCard, SeenCall } from './call'
-import { OthersNeed, useOthersNeed } from './calls'
 import { FIND_KEY } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
-import { ageSaid, api, displayKey, type Id, NOT_YET_REVOKED, navigate, refusal, useBackendTakes } from './lib'
-import { Bell, say } from './notifications'
-import { MediaAllowed, MediaBar } from './recording'
+import { ageSaid, api, displayKey, type Id, NOT_YET_REVOKED, refusal, useBackendTakes } from './lib'
+import { say } from './notifications'
 import {
   type Allowed,
   clockOf,
@@ -179,24 +178,6 @@ export const STOP_KEY = FIND_KEY.startsWith('⌘') ? '⌘.' : 'Ctrl .'
 /** Goes to Pages with the keys in its search, as ⌘K does anywhere on the site. */
 export const openSearch = () => document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', metaKey: true, ctrlKey: !/Mac|iP/.test(navigator.platform) }))
 
-/** The It mark as the seat's first button, which goes to Pages. */
-export function PagesMark({ className }: { className: string }) {
-  return (
-    <a
-      className={className}
-      href="/"
-      title="Pages (esc twice)"
-      aria-label="Pages"
-      onClick={(e) => {
-        e.preventDefault()
-        navigate('/')
-      }}
-    >
-      <Mark />
-    </a>
-  )
-}
-
 /** The app's mark with the state's dot on its corner. */
 export function Who({ w, tone, size = 16 }: { w: Pick<Workspace, 'harness' | 'via'>; tone: Tone; size?: number }) {
   return (
@@ -241,15 +222,6 @@ export interface SeatProps {
   /** A call that was its sentence alone and ended when this view was opened, kept in sight until it is put away. */
   seenCall: Call | null
   onPutAway: () => void
-  menu: MenuProps
-  /** The page's own notices, which the bar above a page said: its script's fault, clicks refused, and what became of a click. */
-  notices: ReactNode
-  /** Whether there is a notice that asks something of the person. */
-  alert: string | null
-  /** The page's id, for the microphone and the camera, which are said in the seat where nothing on the page can cover them. */
-  pageId: string | null
-  pageTitle: string
-  user: string
   /** Where the page asked for the seat to be, where it did. */
   placement: { placed: boolean; style: CSSProperties }
   /** Whether the seat is settling after a change of where or how it is drawn, while which it is shielded. */
@@ -258,9 +230,6 @@ export interface SeatProps {
   box?: RefObject<HTMLElement | null>
   /** The seat has just appeared, at the end of the change. */
   appearing: boolean
-  /** Whether the workspace's name is being changed in the open seat. */
-  renaming: boolean
-  setRenaming: (on: boolean) => void
   now: number
 }
 
@@ -276,6 +245,8 @@ const swallow = (e: { preventDefault(): void; stopPropagation(): void }) => {
  */
 const swallowKey = (e: { target: EventTarget | null; preventDefault(): void; stopPropagation(): void }) => {
   const t = e.target
+  // Escape presses nothing: it goes on to the view, so that one that closes the seat and one that then goes back are both heard
+  if ((e as { key?: string }).key === 'Escape') return
   if (t instanceof HTMLElement && t === document.activeElement && t.matches('textarea, input, [contenteditable=""], [contenteditable="true"]')) return
   swallow(e)
 }
@@ -315,19 +286,14 @@ export function Seat(p: SeatProps) {
     if (wasOpen.current && !p.open && (document.activeElement === null || document.activeElement === document.body)) opener.current?.focus()
     wasOpen.current = p.open
   }, [p.open])
-  const media = p.pageId ? (
-    <div className="ws-media">
-      <MediaBar page={p.pageId} />
-    </div>
-  ) : null
-  if (p.open) return <SeatPanel {...p} app={app} media={media} />
+  if (p.open) return <SeatPanel {...p} app={app} />
   // A call that carries a small page is shown with it, which the page's own place for the seat has no room for
-  if (p.placement.placed && !p.w.call?.framed) return <SeatPlaced {...p} app={app} media={media} opener={opener} />
-  if (button) return <SeatButton {...p} app={app} media={media} opener={opener} />
-  return <SeatCapsule {...p} app={app} media={media} opener={opener} />
+  if (p.placement.placed && !p.w.call?.framed) return <SeatPlaced {...p} app={app} opener={opener} />
+  if (button) return <SeatButton {...p} app={app} opener={opener} />
+  return <SeatCapsule {...p} app={app} opener={opener} />
 }
 
-function SeatCapsule(p: SeatProps & { app: string; media: ReactNode; opener: RefObject<HTMLButtonElement | null> }) {
+function SeatCapsule(p: SeatProps & { app: string; opener: RefObject<HTMLButtonElement | null> }) {
   const { line } = p
   const kind = line.kind
   return (
@@ -338,11 +304,8 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode; opener: Ref
       {...shielded(p.settling)}
     >
       <Shield on={p.settling} />
-      {p.media}
       {p.w.call?.framed && <CallCard call={p.w.call} shows={p.allowed.answer} most={360} className="ws-cap-call" />}
       <div className="ws-cap">
-        <PagesMark className="ws-cap-home" />
-        <span className="ws-sepv" />
         <Who w={p.w} tone={p.tone} />
         <span className="ws-cap-line" role="status" aria-live="polite">
           {/* A call's sentence is said once: in the head over its small page where it has one, and here where it has none */}
@@ -360,16 +323,12 @@ function SeatCapsule(p: SeatProps & { app: string; media: ReactNode; opener: Ref
             Try again
           </button>
         )}
-        {/* The other pages that need the person, as the dot and their number, which lead to the first of them */}
-        <OthersNeed mine={(c) => c.workspace === p.w.key} className="need-others--small" />
-        <MoreButton menu={p.menu} />
-        {/* One way to open the seat: where a notice asks something of the person, Open carries its mark and says it */}
         <button
           ref={p.opener}
           type="button"
-          className={`ws-b${p.alert ? ' has-alert' : ''}`}
-          title={p.alert ?? 'Open'}
-          aria-label={p.alert ? `Open the conversation. ${p.alert}` : 'Open the conversation'}
+          className="ws-b"
+          title="Open"
+          aria-label="Open the conversation"
           aria-expanded={false}
           onClick={() => p.onOpen(true)}
         >
@@ -459,16 +418,15 @@ function useTypingInPage(): boolean {
 
 /**
  * The seat at rest on a phone: a round button in a corner of the page, which opens the seat when
- * it is tapped, where Stop and the way back to Pages are. It shows the agent's app with the dot of
- * its state, a ring that turns while it works, and how many other pages need the person. A call is
+ * it is tapped, where Stop is. It shows the agent's app with the dot of its state, and a ring that
+ * turns while it works. A call is
  * never only a colour on it: one with a small page is shown whole beside it, to be answered there,
  * and one that is its sentence says it beside it. It rests in the bottom right corner until it is
  * moved to another by a finger, which this browser keeps; while the person types in the page with
  * the keyboard up it steps aside, unless a call is to be answered.
  */
-function SeatButton(p: SeatProps & { app: string; media: ReactNode; opener: RefObject<HTMLButtonElement | null> }) {
+function SeatButton(p: SeatProps & { app: string; opener: RefObject<HTMLButtonElement | null> }) {
   const { line, w } = p
-  const others = useOthersNeed((c) => c.workspace === w.key)
   const typing = useTypingInPage()
   const [corner, setCorner] = useState(cornerKept)
   /** Where a finger that is on the button began, and how far it has moved it. */
@@ -494,13 +452,10 @@ function SeatButton(p: SeatProps & { app: string; media: ReactNode; opener: RefO
       {...shielded(p.settling)}
     >
       <Shield on={p.settling} />
-      {p.media}
       {framed && <CallCard call={framed} shows={p.allowed.answer} most={Math.round(Math.min(360, innerHeight * 0.4))} className="ws-cap-call" />}
       {/* What the agent is doing and says is said aloud as it changes, as the capsule says it, and how it stands is what the button is described by */}
       <span className="sr-only" id={describedBy} role="status" aria-live="polite">
         {framed ? `Needs you. ${framed.sentence}` : said}
-        {others ? `. ${others.said}` : ''}
-        {p.alert ? `. ${p.alert}` : ''}
       </span>
       {!aside && (
         <div className="ws-rest">
@@ -522,11 +477,9 @@ function SeatButton(p: SeatProps & { app: string; media: ReactNode; opener: RefO
             type="button"
             className="ws-rest-b"
             data-s={state ?? undefined}
-            data-alert={p.alert ? true : undefined}
             aria-label={`Open the conversation with ${p.app}`}
             aria-describedby={describedBy}
             aria-expanded={false}
-            title={p.alert ?? undefined}
             onPointerDown={(e) => {
               if (e.button !== 0) return
               finger.current = { id: e.pointerId, x: e.clientX, y: e.clientY, moving: false }
@@ -567,11 +520,6 @@ function SeatButton(p: SeatProps & { app: string; media: ReactNode; opener: RefO
             }}
           >
             <Who w={w} tone={p.tone} size={22} />
-            {others && (
-              <span className="ws-rest-count" aria-hidden="true">
-                {others.n}
-              </span>
-            )}
           </button>
         </div>
       )}
@@ -579,15 +527,13 @@ function SeatButton(p: SeatProps & { app: string; media: ReactNode; opener: RefO
   )
 }
 
-function SeatPlaced(p: SeatProps & { app: string; media: ReactNode; opener: RefObject<HTMLButtonElement | null> }) {
+function SeatPlaced(p: SeatProps & { app: string; opener: RefObject<HTMLButtonElement | null> }) {
   const last = [...p.conversation].reverse().find((m) => m.who === 'agent')
   return (
     <section ref={p.box} className="ws-seat ws-seat--placed" style={p.placement.style} aria-label={`${p.app}, in this workspace`} {...shielded(p.settling)}>
       <Shield on={p.settling} />
-      {p.media}
       <div className="ws-dockbox">
         <div className="ws-dockbox-top">
-          <PagesMark className="ws-dockbox-home" />
           <Who w={p.w} tone={p.tone} size={14} />
           <b role="status">
             <Line text={p.line.text} />
@@ -605,11 +551,9 @@ function SeatPlaced(p: SeatProps & { app: string; media: ReactNode; opener: RefO
               {I.stop(9)}
             </button>
           )}
-          <OthersNeed mine={(c) => c.workspace === p.w.key} className="need-others--small" />
           <button ref={p.opener} type="button" className="ws-b ws-b--sm" title="Open" aria-label="Open the conversation" onClick={() => p.onOpen(true)}>
             {I.expand(13)}
           </button>
-          <MoreButton menu={p.menu} small apart />
         </div>
         {last && (
           <p className="ws-dockbox-said" dir="auto">
@@ -618,47 +562,35 @@ function SeatPlaced(p: SeatProps & { app: string; media: ReactNode; opener: RefO
         )}
         {p.allowed.type && <TypeBox app={p.app} draftKey={p.w.key} onSend={p.onSend} compact startsAgain={p.line.kind === 'failed'} />}
       </div>
-      {/* Its menu hangs from the seat, outside the room the page gave it, which would cut it off */}
-      <SeatMenu {...p.menu} />
     </section>
   )
 }
 
-function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
+function SeatPanel(p: SeatProps & { app: string }) {
   const { w, line } = p
   const body = useRef<HTMLDivElement>(null)
   // It starts at the bottom, where the newest is, and stays there as more comes while the person is there
   useNewest(body, p.conversation)
   const mode = modeLabel(w.harness, w.mode)
-  // The box to type in has the keyboard as the seat opens, but not where it was opened to rename
-  // the workspace: there the name's field has it, and would be left at once
-  const [typeFirst] = useState(!p.renaming)
   return (
     <section ref={p.box} className="ws-seat ws-seat--open" aria-label={`${p.app}, in ${w.title}`} {...shielded(p.settling)}>
       <Shield on={p.settling} />
-      {p.media}
       <div className="ws-panel">
         <div className="ws-p-head">
-          <PagesMark className="ws-p-home" />
+          <span className="ws-p-mark">
+            <AppMark harness={w.harness} via={w.via} size={16} />
+          </span>
           <div className="ws-p-title">
-            <Title w={w} allowed={p.allowed} renaming={p.renaming} setRenaming={p.setRenaming} onRename={p.menu.onRename} />
+            <b>{appChoiceName(w.harness, w.via)}</b>
             <small>
-              <AppMark harness={w.harness} via={w.via} size={11} />
-              <span className="ws-where">{[appChoiceName(w.harness, w.via), w.machine.name, folderSaid(w.folder), mode].filter(Boolean).join(' · ')}</span>
+              <span className="ws-where">{[w.machine.name, folderSaid(w.folder), mode].filter(Boolean).join(' · ')}</span>
             </small>
           </div>
-          <MediaAllowedSlot user={p.user} page={p.pageId} title={p.pageTitle} />
-          <OthersNeed mine={(c) => c.workspace === p.w.key} className="need-others--small" />
-          <span className="ws-bell">
-            <Bell compact />
-          </span>
-          <MoreButton menu={p.menu} inView={{ title: p.allowed.rename }} />
           <button type="button" className="ws-b" title="Close (esc)" aria-label="Close" onClick={() => p.onOpen(false)}>
             {I.collapse()}
           </button>
         </div>
         <StateStrip {...p} />
-        {p.notices}
         <div className="ws-p-body" ref={body}>
           <Talk conversation={p.conversation} doings={p.doings} app={p.app} now={p.now} />
           {w.call && <CallCard call={w.call} shows={p.allowed.answer} className="ws-m-call" />}
@@ -676,7 +608,7 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
         </div>
         {p.allowed.type ? (
           <div className="ws-p-foot">
-            <TypeBox app={p.app} draftKey={w.key} onSend={p.onSend} autoFocus={typeFirst} startsAgain={line.kind === 'failed'} />
+            <TypeBox app={p.app} draftKey={w.key} onSend={p.onSend} autoFocus startsAgain={line.kind === 'failed'} />
             <div className="ws-p-hint">
               <span>
                 <span className="kbd">⏎</span> send
@@ -693,14 +625,6 @@ function SeatPanel(p: SeatProps & { app: string; media: ReactNode }) {
       </div>
     </section>
   )
-}
-
-function MediaAllowedSlot({ user, page, title }: { user: string; page: string | null; title: string }) {
-  return page ? (
-    <span className="ws-media-allowed">
-      <MediaAllowed user={user} page={page} title={title} />
-    </span>
-  ) : null
 }
 
 /** The open seat's strip that says how the agent stands now. */
@@ -1097,7 +1021,7 @@ export function TypeBox({
 /**
  * The workspace's name, which renames it when pressed where the person may, with the field to
  * change it in its place while it is changed. Left by a key, the field gives the keyboard back to
- * the name, so that the person keeps their place.
+ * the name, so that the person keeps their place. It is the name in the bar, as a page's is.
  */
 export function Title({
   w,
@@ -1128,16 +1052,17 @@ export function Title({
         }}
       />
     )
+  // A long name is cut short in the bar, and is whole in its title
   return (
-    <b>
+    <h1 className="page-title page-nav-title" title={allowed.rename ? undefined : w.title}>
       {allowed.rename ? (
-        <button ref={name} type="button" className="ws-title-btn" title="Rename" onClick={() => setRenaming(true)}>
+        <button ref={name} type="button" className="ws-title-btn" title={`${w.title}. Rename`} onClick={() => setRenaming(true)}>
           {w.title}
         </button>
       ) : (
         w.title
       )}
-    </b>
+    </h1>
   )
 }
 
@@ -1212,16 +1137,16 @@ export interface MenuProps {
   conversation: string | null
 }
 
-/** What is in view beside a menu already, which the menu does not repeat. */
-type InView = { goTo?: boolean; title?: boolean }
+/** What is in view in the bar already, which the menu does not repeat. */
+type InView = { title?: boolean; buttons?: boolean }
 
-/** The three dots, and the menu they open, which hangs from them or, `apart`, from where the seat draws it. */
-function MoreButton({ menu, small = false, inView, apart = false }: { menu: MenuProps; small?: boolean; inView?: InView; apart?: boolean }) {
+/** The three dots at the bar's end, and the menu that hangs from them. */
+export function MoreButton({ menu, inView }: { menu: MenuProps; inView?: InView }) {
   return (
     <span className="ws-more">
       <button
         type="button"
-        className={`ws-b${small ? ' ws-b--sm' : ''}`}
+        className="nav-action"
         title="More"
         aria-label="More"
         aria-haspopup="menu"
@@ -1230,12 +1155,12 @@ function MoreButton({ menu, small = false, inView, apart = false }: { menu: Menu
       >
         {I.more()}
       </button>
-      {!apart && <SeatMenu {...menu} inView={inView} />}
+      <SeatMenu {...menu} inView={inView} />
     </span>
   )
 }
 
-/** The menu: all workspaces, show on a screen, fullscreen, copy link, continue in a terminal, lock this screen, rename and archive. There is no Stop in it. */
+/** The menu at the bar's end: all pages, show on a screen, continue in a terminal, pin and archive, and what the bar has no room for on a phone. There is no Stop in it. */
 export function SeatMenu(m: MenuProps & { inView?: InView }) {
   const box = useRef<HTMLDivElement>(null)
   const [sub, setSub] = useState<'show' | 'terminal' | null>(null)
@@ -1253,7 +1178,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
   useEffect(() => {
     if (!open) return setSub(null)
     const away = (e: PointerEvent) => {
-      if (!(e.target instanceof Element && e.target.closest('.ws-menu, .ws-more, .ws-corner-more'))) onOpen(false)
+      if (!(e.target instanceof Element && e.target.closest('.ws-menu, .ws-more'))) onOpen(false)
     }
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return
@@ -1423,7 +1348,7 @@ export function SeatMenu(m: MenuProps & { inView?: InView }) {
                 )
             }}
           >
-            {lockedHere ? 'Unlock this screen' : 'Lock this screen to the page'}
+            {lockedHere ? 'Unlock this display' : 'Lock this display to this page'}
           </Row>
         )
       case 'rename':

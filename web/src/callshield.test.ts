@@ -179,8 +179,8 @@ else if (what === 'seat') {
         open, onOpen: () => {}, onSend: async () => true, onStop: () => {}, stopAsked: false, onRetry: null, retrying: false, seenCall: null,
         onPutAway: () => {}, menu: { w, allowed, open: false, onOpen: () => {}, onRename: () => {}, onRenameAsked: () => {}, onArchive: () => {},
         onUnarchive: () => {}, onPin: () => {}, faceId: null, display: null, system: null, conversation: null },
-        notices: null, alert: null, pageId: null, pageTitle: 'Q4 numbers', user: 'user-1', placement: { placed: false, style: {} },
-        settling: false, appearing: false, renaming: false, setRenaming: () => {}, now,
+        placement: { placed: false, style: {} },
+        settling: false, appearing: false, now,
       })),
   )
 } else

@@ -1,41 +1,26 @@
 /* A workspace: the conversation before its page, the change into the page, and the seat. Written
    only in the site's own tokens (styles.css): green is live, amber waits on the person, red failed. */
 
+/* What is under the bar: the conversation, or the page with the seat over it. Everything of it is
+   laid in here and stacked within itself, so that nothing of it lies over the bar */
 .ws {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   background: var(--bg);
   color: var(--fg);
 }
-:where(.ws) button {
+:where(.ws, .ws-more) button {
   padding: 0;
   border: 0;
   background: none;
   color: inherit;
   cursor: pointer;
 }
-:where(.ws) a {
-  color: inherit;
-  text-decoration: none;
-}
-.ws-gone {
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 14px;
-  padding: var(--gutter);
-  color: var(--fg-muted);
-  text-align: center;
-}
-.ws-gone button {
-  height: 34px;
-  padding: 0 14px;
-  border-radius: 10px;
-  font-weight: 550;
-  box-shadow: inset 0 0 0 1px var(--line-strong);
-}
-
 @keyframes ws-line-in {
   from {
     opacity: 0;
@@ -111,7 +96,7 @@
   color: var(--fg-muted);
 }
 
-/* ══ Before the page: the corner over it, with no bar ══ */
+/* ══ Before the page ══ */
 .ws-forming {
   position: absolute;
   inset: 0;
@@ -121,105 +106,33 @@
 .ws[data-phase="changing"] .ws-forming {
   background: transparent;
 }
-.ws-corner {
-  position: absolute;
-  z-index: 30;
-  top: 0;
-  left: 0;
-  right: 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 56px;
-  padding: 0 16px;
-  pointer-events: none;
-  /* What scrolls up under it fades out before it reaches the title, and is gone under the line beneath it */
-  background: linear-gradient(to bottom, var(--bg) 84%, transparent);
-}
-.ws-corner > * {
-  pointer-events: auto;
-}
-.ws-home-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 34px;
-  padding: 0 10px 0 6px;
-  border-radius: 10px;
-  color: var(--fg-muted);
-  transition:
-    background 0.14s var(--ease-swift),
-    color 0.14s var(--ease-swift);
-}
-.ws-home-btn:hover {
-  background: var(--interactive);
-  color: var(--fg);
-}
-.ws-home-mark {
-  display: inline-flex;
-  align-items: center;
-  font-size: 19px;
-  color: var(--fg);
-}
-.ws-corner-title {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.ws-corner-title b {
-  font-size: 13.5px;
-  font-weight: 600;
-  letter-spacing: -0.012em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+/* The workspace's name in the bar, which renames it when pressed */
 .ws-title-btn {
-  font: inherit;
+  display: block;
   max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   border-radius: 4px;
-  text-align: left;
+  cursor: pointer;
 }
-.ws-corner-title small {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  color: var(--fg-muted);
-  white-space: nowrap;
-}
-/* Where the room runs out, the app, machine and folder are cut with an ellipsis, as the name above them is */
+/* Where the room runs out, the machine, folder and mode are cut with an ellipsis */
 .ws-where {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.ws-sp {
-  flex: 1;
-}
-.ws-ib {
-  width: 34px;
-  height: 34px;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  color: var(--fg-muted);
-  transition:
-    background 0.14s var(--ease-swift),
-    color 0.14s var(--ease-swift);
-}
-.ws-ib:hover,
-.ws-ib[aria-expanded="true"] {
-  background: var(--interactive);
-  color: var(--fg);
-}
-.ws-corner-more {
-  position: relative;
-}
 .ws-rename {
-  width: min(360px, 60vw);
+  align-self: center;
+  flex: 0 1 360px;
+  min-width: 0;
   height: 26px;
   padding: 0 8px;
   border: 0;
@@ -227,8 +140,9 @@
   outline: none;
   background: var(--interactive);
   box-shadow: inset 0 0 0 1px var(--line-strong);
-  font-size: 13.5px;
-  font-weight: 600;
+  color: var(--fg);
+  font: inherit;
+  font-weight: 550;
 }
 
 /* ══ The field the page will be made of ══ */
@@ -242,6 +156,15 @@
 }
 
 /* ══ The conversation ══ */
+.ws-note {
+  display: block;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg-muted);
+}
 .ws-convo {
   position: absolute;
   inset: 0;
@@ -255,7 +178,7 @@
 .ws-convo-in {
   width: min(760px, calc(100% - 40px));
   margin: 0 auto;
-  padding: 96px 0 200px;
+  padding: 44px 0 200px;
   display: flex;
   flex-direction: column;
   gap: 26px;
@@ -736,22 +659,6 @@
   color: var(--fg);
   font-size: 13px;
 }
-.ws-media:empty {
-  display: none;
-}
-.ws-media {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px;
-  max-width: min(720px, calc(100vw - 32px));
-  padding: 6px;
-  border-radius: 14px;
-  background: var(--overlay);
-  box-shadow:
-    var(--shadow-pop),
-    inset 0 0 0 1px var(--line-strong);
-}
 .ws-cap {
   position: relative;
   display: flex;
@@ -770,28 +677,6 @@
 }
 .ws-seat.is-appearing .ws-cap {
   animation: ws-pop-up 0.3s var(--ease-out) both;
-}
-.ws-cap-home,
-.ws-p-home {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  flex: none;
-  border-radius: 12px;
-  font-size: 16px;
-  color: var(--fg);
-}
-.ws-cap-home:hover,
-.ws-p-home:hover {
-  background: var(--interactive);
-}
-.ws-sepv {
-  width: 1px;
-  height: 22px;
-  background: var(--line);
-  margin: 0 4px;
-  flex: none;
 }
 .ws-who {
   position: relative;
@@ -925,8 +810,6 @@
     inset 0 0 0 1px var(--line-strong);
   animation: ws-pop-up 0.26s var(--ease-out) both;
   transform-origin: bottom right;
-  /* What is fixed in it, the bell's tray, is laid in it, and not in the window */
-  contain: layout;
 }
 .ws-p-head {
   display: flex;
@@ -934,10 +817,13 @@
   gap: 6px;
   padding: 10px 8px 8px;
 }
-.ws-p-home {
+/* The agent's app, at the head of its conversation */
+.ws-p-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 11px;
 }
 .ws-p-title {
   flex: 1;
@@ -962,26 +848,10 @@
   white-space: nowrap;
   overflow: hidden;
 }
-.ws-p-title .ws-rename {
-  width: 100%;
-}
 .ws-p-head .ws-b {
   width: 32px;
   height: 32px;
   border-radius: 10px;
-}
-.ws-bell .nav-action,
-.ws-media-allowed .nav-action {
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
-}
-/* The bell's tray hangs under the open seat's head and is no taller than the seat, so that it never runs past the window */
-.ws-bell .notif-panel {
-  top: 56px;
-  right: 8px;
-  left: auto;
-  max-height: calc(100% - 64px);
 }
 .ws-more {
   position: relative;
@@ -1026,51 +896,6 @@
 }
 .ws-p-state.is-failed {
   background: color-mix(in srgb, var(--danger) 8%, var(--interactive));
-}
-.ws-p-notes {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 8px 10px 0;
-}
-.ws-p-notes:not(:has(.status, .ws-note)) {
-  display: none;
-}
-.ws-p-notes .status,
-.ws-note {
-  display: block;
-  padding: 7px 10px;
-  border-radius: 10px;
-  background: var(--panel);
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--fg-muted);
-  white-space: normal;
-  max-width: none;
-}
-.ws-p-notes [data-tone="bad"] {
-  color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 8%, transparent);
-}
-.ws-p-notes [data-tone="wait"] {
-  color: var(--wait);
-}
-.ws-p-notes [data-tone="ok"] {
-  color: var(--fg-muted);
-}
-.ws-clicks {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.ws-clicks:empty {
-  display: none;
-}
-.ws-clicks .link {
-  font-size: 12px;
-  text-decoration: underline;
-  color: var(--fg);
 }
 .ws-p-body {
   flex: 1;
@@ -1251,31 +1076,11 @@
   animation: pop-in 0.16s var(--ease-out) both;
   text-align: left;
 }
-.ws-corner-more .ws-menu {
-  top: calc(100% + 8px);
-  bottom: auto;
-  right: 0;
-}
+/* It hangs from the bar, and is set in the site's own face, which the bar over a page is not */
 .ws-more .ws-menu {
-  top: calc(100% + 6px);
-  bottom: auto;
-  right: -40px;
-}
-/* In the placed seat it hangs from the seat itself, outside the room the page gave it */
-.ws-seat--placed > .ws-menu {
+  top: calc(100% + 8px);
   right: 0;
-  bottom: calc(100% + 8px);
-  top: auto;
-}
-.ws-cap .ws-more .ws-menu {
-  top: auto;
-  right: -48px;
-  bottom: calc(100% + 16px);
-}
-.ws-panel .ws-more .ws-menu {
-  max-height: calc(100vh - 150px);
-  overflow-y: auto;
-  scrollbar-width: thin;
+  font-family: var(--font);
 }
 .ws-mi {
   display: grid;
@@ -1460,15 +1265,6 @@
   align-items: center;
   gap: 6px;
 }
-.ws-dockbox-home {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  font-size: 14px;
-  color: var(--fg);
-}
 .ws-dockbox-top .ws-who {
   width: 22px;
   height: 22px;
@@ -1589,38 +1385,11 @@
     inset 0 0 0 2px var(--wait);
   animation: badge-pop 0.36s var(--ease-out) both;
 }
-.ws-rest-b[data-s="failed"],
-.ws-rest-b[data-alert] {
+.ws-rest-b[data-s="failed"] {
   box-shadow:
     var(--shadow-pop),
     var(--shadow-lift),
     inset 0 0 0 2px color-mix(in srgb, var(--danger) 70%, var(--line));
-}
-/* How many other pages need the person, on the side of the button away from the screen's edges */
-.ws-rest-count {
-  position: absolute;
-  top: -5px;
-  left: -5px;
-  display: grid;
-  place-items: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 5px;
-  border-radius: 10px;
-  background: var(--wait);
-  color: var(--bg);
-  font-size: 11.5px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  box-shadow: 0 0 0 2px var(--overlay);
-}
-[data-corner$="l"] .ws-rest-count {
-  left: auto;
-  right: -5px;
-}
-[data-corner^="t"] .ws-rest-count {
-  top: auto;
-  bottom: -5px;
 }
 /* A call that is its sentence alone, beside the button */
 .ws-rest-said {
@@ -1680,14 +1449,9 @@
 
 /* ══ A phone ══ */
 @media (max-width: 760px) {
-  .ws-corner {
-    height: 52px;
-    padding: 0 8px;
-    padding-top: env(safe-area-inset-top);
-  }
   .ws-convo-in {
     width: calc(100% - 32px);
-    padding-top: 72px;
+    padding-top: 28px;
     gap: 22px;
   }
   .ws-agent {
@@ -1747,12 +1511,6 @@
     border-radius: 3px;
     background: var(--fg-ghost);
     margin: 8px auto 0;
-  }
-  /* Under the sheet's handle and head, across the sheet */
-  .ws-bell .notif-panel {
-    top: 70px;
-    left: 8px;
-    max-height: calc(100% - 78px);
   }
   .ws-menu {
     width: min(284px, calc(100vw - 20px));
@@ -1843,22 +1601,6 @@
 }
 .ws-m-files .att-sent-one {
   background: var(--bg);
-}
-/* Open carries the mark of a notice that asks something of the person, in place of a button of its own */
-.ws-b.has-alert {
-  position: relative;
-  color: var(--danger);
-}
-.ws-b.has-alert::after {
-  content: "";
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--danger);
-  box-shadow: 0 0 0 2px var(--overlay);
 }
 .ws-opens {
   position: relative;

@@ -2450,6 +2450,10 @@ input.card-title::selection {
   .page-nav .working-long {
     display: none;
   }
+  /* The name gives way further on a phone, so that the narrowest keeps the bar on one row */
+  .page-nav-titlewrap {
+    min-width: 26%;
+  }
   /* A phone's bar has no room beside the title: what is said goes under it, small, in the height
      the bar has already. In a row of its own it moved the page down right after a press, under
      the finger about to press again. What is longer than that has the title's line too, and is
@@ -2459,7 +2463,7 @@ input.card-title::selection {
     flex-direction: column;
     justify-content: center;
     flex: 1;
-    min-width: min(14em, 40%);
+    min-width: 26%;
     height: var(--nav-h);
     font-size: 13px;
     overflow: hidden;
@@ -3107,10 +3111,7 @@ input.card-title::selection {
 .need-others span {
   margin-left: -3px;
 }
-/* Where there is little room, and on a phone, it is the dot and the number */
-.need-others--small span {
-  display: none;
-}
+/* On a phone it is the dot and the number */
 @media (max-width: 720px) {
   .need-others span {
     display: none;

@@ -1,29 +1,49 @@
 // A workspace: one conversation with an agent started from It, at `/w/<key>`. Before the agent
 // has a page it is a conversation over a field of dots: the person's words, what It knows of the
 // start, the agent's own lines and words, and a box to type in. When the agent opens its page,
-// the conversation changes into that page, which fills the window with the agent's seat over it.
-// What the person types goes to the agent from the site, never from the page.
+// the conversation changes into that page, with the agent's seat over it. The bar over it is the
+// one a page has (pages.tsx), and stays as it is through all of that. What the person types goes to
+// the agent from the site, never from the page.
 import './workspace.css'
 
-import { TAKES } from '@it/protocol'
+import { NOUN, TAKES } from '@it/protocol'
 import { useMutation, useQuery } from 'convex/react'
 import { Component, type ReactNode, type RefObject, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { AppMark, appChoiceName, appName } from './appmark'
+import { AppMark, appName } from './appmark'
 import { changeDraft, draftOf, FilesSent } from './attach'
-import { copy, Mark } from './brand'
+import { copy } from './brand'
 import { type Call, CallCard, SeenCall, useSeen, useStill } from './call'
 import { OthersNeed } from './calls'
-import { FIND_KEY } from './finder'
+import { barEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
-import { api, displayKey, type Id, navigate, refusal, useBackendTakes } from './lib'
+import { ago, api, displayKey, type Id, navigate, refusal, useBackendTakes } from './lib'
 import type { Listening } from './listening'
 import { ownerOf } from './media'
 import { Mounts } from './mount'
-import { say } from './notifications'
-import { refusedClick, refusedLately, thisSession } from './outbox'
-import { ActionStatus, RefusedClick, RefusedLately, SENDING_SAID_MS, type Turn, useUnreachable } from './pages'
+import { Bell, putAwayToasts, say } from './notifications'
+import { thisSession } from './outbox'
+import {
+  ActionStatus,
+  BarFault,
+  BarMeta,
+  BarWay,
+  CopyLink,
+  FullscreenButton,
+  inHand,
+  Lock,
+  type LockableDisplay,
+  NotReached,
+  RefusedClick,
+  RefusedLately,
+  SENDING_SAID_MS,
+  type Turn,
+  useUnreachable,
+  wholeSaid,
+} from './pages'
+import { usePhone } from './pop'
 import { progressFor } from './progress'
 import type { PageConnection } from './readiness'
+import { MediaAllowed, MediaBar } from './recording'
 import { useSeat } from './seat'
 import { useSession } from './session'
 import type { MachineRow } from './start-data'
@@ -41,22 +61,7 @@ import {
   useWorkspace,
 } from './workspace-data'
 import { Field, runChange, SEAT_AT, WAIT_FOR_PAGE_MS } from './workspace-field'
-import {
-  I,
-  type MenuProps,
-  menuKeys,
-  openSearch,
-  Seat,
-  SeatMenu,
-  STOP_KEY,
-  seatClock,
-  Title,
-  TypeBox,
-  timeOf,
-  toldInOrder,
-  useNewest,
-  Who,
-} from './workspace-seat'
+import { I, type MenuProps, MoreButton, menuKeys, Seat, STOP_KEY, seatClock, Title, TypeBox, timeOf, toldInOrder, useNewest, Who } from './workspace-seat'
 import {
   allowedFor,
   clockOf,
@@ -105,10 +110,11 @@ class NoSuchBoundary extends Component<{ children: ReactNode }, { gone: boolean 
   override render() {
     if (!this.state.gone) return this.props.children
     return (
-      <main className="ws ws-gone" role="alert">
-        <p>There is no such workspace. It may have been removed to make room for a new one, since It keeps five hundred, or this link is for another It.</p>
-        <button type="button" onClick={() => navigate('/')}>
-          Back to Pages
+      <main className="empty" role="alert">
+        <h2>No such {NOUN.one}</h2>
+        <p className="muted">It may have been removed to make room for a new one, since It keeps five hundred workspaces, or the address is wrong.</p>
+        <button type="button" className="primary" onClick={() => navigate('/')}>
+          Back to your {NOUN.many}
         </button>
       </main>
     )
@@ -125,6 +131,10 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   const doings = w?.doings ?? []
   const typing = useTyping(user, wkey, w?.messages)
   const controls = useControls(user)
+  // The name its card has, for the bar while the workspace itself is asked for
+  const listed = useQuery(api.workspaces.list, w ? 'skip' : {}) as { key: string; title: string }[] | undefined
+  const phone = usePhone()
+  const takesLock = useBackendTakes(TAKES.displayLock)
   const connected = useConnected()
   const display = useQuery(api.displays.mine, { key: displayKey() })
   const machines = useQuery(api.machines.list, allowed.retry ? {} : 'skip') as MachineRow[] | undefined
@@ -272,13 +282,20 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
   // ══ What the page knows of its agent, which the bar said, and which the page is told ══
   const recent = useQuery(api.actions.forArtifact, page ? { artifactId: page.id as Id<'artifacts'> } : 'skip')
   const unreachable = useUnreachable()
-  const work = page ? { turn: (page as { turn?: Turn | null }).turn ?? null, machineSeenAt: page.machineSeenAt, stoppedAt: page.stoppedAt } : undefined
+  const work = page
+    ? {
+        turn: (page as { turn?: Turn | null }).turn ?? null,
+        machineSeenAt: page.machineSeenAt,
+        stoppedAt: page.stoppedAt,
+        stoppedSequence: (page as { stoppedSequence?: number | null }).stoppedSequence ?? null,
+      }
+    : undefined
+  const underWay = page ? inHand(recent, page.answeredAt ?? null, page.run !== null && page.run !== undefined, now, work) : false
   const progress = page ? progressFor(recent, unreachable ? undefined : work, now, (page as { listening?: Listening }).listening) : null
   const progressSaid = progress ? JSON.stringify(progress) : null
   const faulted = page && fault?.of === `${page.id}:${page.version}` ? fault : null
 
-  // ══ Keys: / to type, Escape to close and twice to go to Pages, ⌘. to stop, F for fullscreen ══
-  const lastEscape = useRef(0)
+  // ══ Keys: / to type, Escape to close what is open and then to go back, ⌘. to stop, F for fullscreen ══
   const statusNow = status
   const stop = useCallback(() => {
     // Not asked a second time while one is on its way
@@ -301,13 +318,13 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
           setSeatOpen(false)
           return
         }
-        // Escape in the box to type in is no way out: twice, it would leave what is being typed
+        // Escape in the box to type in is no way out of the workspace: it leaves the box, as it closes
+        // the box above a page, and the next one goes back. What was typed is kept
         if (typingHere) {
-          lastEscape.current = 0
+          if (!e.isComposing) t?.blur()
           return
         }
-        if (performance.now() - lastEscape.current < 900) navigate('/')
-        lastEscape.current = performance.now()
+        if (!putAwayToasts()) navigate('/')
         return
       }
       if (e.key === '.' && (e.metaKey || e.ctrlKey)) {
@@ -336,16 +353,31 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     [w, typing.held, statusNow, now, connected],
   )
 
-  if (!w || !statusNow || phase === null) return <main className="ws" ref={root} role="status" />
+  // Until It has said what the workspace is, the bar is there with the way back and the name its card
+  // has, as over a page: the window is never left empty meanwhile. The box under the bar is the same
+  // one the workspace is then drawn in, which the seat is laid in (seat.ts)
+  if (!w || !statusNow || phase === null)
+    return (
+      <main className="page-view" role="status" aria-busy="true">
+        <header ref={barEdge} className="page-bar page-nav">
+          <BarWay />
+          <div className="page-nav-titlewrap">
+            <h1 className="page-title page-nav-title">{listed?.find((x) => x.key === wkey)?.title}</h1>
+          </div>
+        </header>
+        <div className="ws" ref={root}>
+          {unreachable && <NotReached />}
+        </div>
+      </main>
+    )
 
   const app = appName(w.harness)
   const waits = waitsForYou(w, statusNow)
   const tone = toneOf(statusNow, waits)
-  // While It cannot be reached nothing here is new: no clock runs on, and the seat's line says so
+  // While It cannot be reached nothing here is new, which the bar says, and no clock runs on
   const since = unreachable ? null : clockSince(w, statusNow)
   const clock = seatClock(since, now)
-  const said = seatLine(w, statusNow, now, failure)
-  const line = unreachable ? { ...said, after: OUT_OF_REACH } : said
+  const line = seatLine(w, statusNow, now, failure)
   const lineSaid = stopSending && line.kind === 'working' ? { ...line, text: STOP_SENDING } : line
   const conversationId = w.conversation
 
@@ -368,10 +400,7 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     open: menuOpen,
     onOpen: setMenuOpen,
     onRename: (title) => void controls.rename({ key: w.key, title }).catch((err) => say(refusal(err).message, 'error')),
-    onRenameAsked: () => {
-      if (phase === 'page') setSeatOpen(true)
-      setRenaming(true)
-    },
+    onRenameAsked: () => setRenaming(true),
     onPin: () =>
       void (w.pinned ? controls.unpin({ key: w.key }) : controls.pin({ key: w.key })).then(
         () => say(pinnedSaid(!w.pinned)),
@@ -396,149 +425,151 @@ function WorkspaceIn({ wkey }: { wkey: string }) {
     conversation: conversationId,
   }
 
-  const notices = page ? (
-    <div className="ws-p-notes">
-      {unreachable && (
-        <span className="ws-note" role="status">
-          {OUT_OF_REACH}.
+  // The bar a page has, with the same things in the same places, and More after them for what is the
+  // workspace's alone. On a phone, where the name needs the room, More holds the last of them too
+  const bar = (
+    <header ref={barEdge} className="page-bar page-nav">
+      {underWay && <span className="page-progress" aria-hidden="true" />}
+      <BarWay />
+      {faulted && <BarFault message={faulted.message} agentTold={faulted.agentTold} />}
+      {page && <RefusedClick user={user} artifactId={page.id} />}
+      {page && <RefusedLately user={user} artifactId={page.id} />}
+      <div className="page-nav-mid">
+        <div className="page-nav-titlewrap">
+          <Title w={w} allowed={allowed} renaming={renaming} setRenaming={setRenaming} onRename={menu.onRename} />
+          <BarMeta parts={[app, w.machine.name, ago(w.updatedAt, now)]} />
+        </div>
+        <span ref={wholeSaid} className="page-nav-said" role="status">
+          {page && (
+            <ActionStatus
+              artifactId={page.id as Id<'artifacts'>}
+              user={user}
+              machine={page.machine}
+              machineSeenAt={page.machineSeenAt}
+              machineGone={page.machineGone === true}
+              machinePaused={page.machinePaused ?? null}
+              addonRuntime={page.addonRuntime ?? null}
+              pending={page.pending}
+              wakes={page.wake}
+              mayWake={role === 'owner'}
+              mayRetry={role === 'owner' && service?.functions === 'current'}
+              connection={(page as { connection?: PageConnection | null }).connection}
+              harness={page.session?.harness ?? page.agent}
+              agent={app}
+              stoppedAt={page.stoppedAt}
+              stoppedSequence={(page as { stoppedSequence?: number | null }).stoppedSequence ?? null}
+              wakeFailed={page.wakeFailed}
+              answeredAt={page.answeredAt ?? null}
+              turn={(page as { turn?: Turn | null }).turn ?? null}
+              faulted={Boolean(faulted)}
+              slug={page.slug}
+              conversation={!('session' in page) || page.session !== null}
+              workspace
+            />
+          )}
         </span>
-      )}
-      {faulted && (
-        <span className="ws-note" data-tone="bad" role="alert" title={faulted.message}>
-          This page has an error in it, so it may not send what you do. {faulted.agentTold ? 'It has been sent to your agent' : 'Tell your agent'}:{' '}
-          {faulted.message}
-        </span>
-      )}
-      <RefusedClick user={user} artifactId={page.id} />
-      <RefusedLately user={user} artifactId={page.id} />
-      <span className="ws-clicks" role="status">
-        <ActionStatus
-          artifactId={page.id as Id<'artifacts'>}
-          user={user}
-          machine={page.machine}
-          machineSeenAt={page.machineSeenAt}
-          machineGone={page.machineGone === true}
-          machinePaused={page.machinePaused ?? null}
-          addonRuntime={page.addonRuntime ?? null}
-          pending={page.pending}
-          wakes={page.wake}
-          mayWake={role === 'owner'}
-          mayRetry={role === 'owner' && service?.functions === 'current'}
-          connection={(page as { connection?: PageConnection | null }).connection}
-          harness={page.session?.harness ?? page.agent}
-          agent={app}
-          stoppedAt={page.stoppedAt}
-          stoppedSequence={(page as { stoppedSequence?: number | null }).stoppedSequence ?? null}
-          wakeFailed={page.wakeFailed}
-          answeredAt={page.answeredAt ?? null}
-          turn={(page as { turn?: Turn | null }).turn ?? null}
-          faulted={Boolean(faulted)}
-          slug={page.slug}
-          conversation={!('session' in page) || page.session !== null}
-          workspace
-        />
-      </span>
-    </div>
-  ) : null
-  const alert = faulted
-    ? 'This page has an error in it. Open the seat to see it.'
-    : page && (refusedClick(user, page.id) || refusedLately(user, page.id))
-      ? 'Something done on this page was not sent. Open the seat to see why.'
-      : null
+      </div>
+      {/* The microphone and the camera, in It's own bar, where nothing on the page can cover them */}
+      {page && <MediaBar page={page.id} />}
+      <OthersNeed mine={(c) => c.workspace === w.key} />
+      <div className="page-nav-actions">
+        {page && <MediaAllowed user={user} page={page.id} title={page.title} />}
+        {!phone && display && takesLock && page && page.version !== null && (
+          <Lock display={display as LockableDisplay} page={{ id: page.id }} here={display.lockedTo?.slug === page.slug} />
+        )}
+        <Bell compact />
+        {!phone && <CopyLink path={`/w/${w.key}`} />}
+        {!phone && <FullscreenButton />}
+        <MoreButton menu={menu} inView={{ title: allowed.rename, buttons: !phone }} />
+      </div>
+    </header>
+  )
 
   return (
-    <main className="ws" ref={root} data-phase={phase}>
-      {w.face && phase !== 'forming' && (
-        <div className="ws-face" ref={faceBox}>
-          {page ? (
-            // A new version is not a new showing: the document on the screen becomes it where it
-            // stands, or one made ready behind it takes its place (Mounts), under the same seat
-            <Mounts
-              key={`${page.id}:${display?.epoch ?? 0}`}
-              artifactId={page.id as Id<'artifacts'>}
-              version={page.version}
-              title={page.title}
-              user={user}
-              madeBy={{ agent: app, machine: page.machine, owner: ownerOf(page) }}
-              progress={progressSaid}
-              seat={seat.spot}
-              onFault={(message, agentTold) => setFault({ of: `${page.id}:${page.version}`, message, agentTold })}
+    <main className="page-view">
+      {bar}
+      <div className="ws" ref={root} data-phase={phase}>
+        {w.face && phase !== 'forming' && (
+          <div className="ws-face" ref={faceBox}>
+            {page ? (
+              // A new version is not a new showing: the document on the screen becomes it where it
+              // stands, or one made ready behind it takes its place (Mounts), under the same seat
+              <Mounts
+                key={`${page.id}:${display?.epoch ?? 0}`}
+                artifactId={page.id as Id<'artifacts'>}
+                version={page.version}
+                title={page.title}
+                user={user}
+                madeBy={{ agent: app, machine: page.machine, owner: ownerOf(page) }}
+                progress={progressSaid}
+                seat={seat.spot}
+                onFault={(message, agentTold) => setFault({ of: `${page.id}:${page.version}`, message, agentTold })}
+              />
+            ) : null}
+          </div>
+        )}
+        {phase !== 'page' && (
+          <div className="ws-forming" ref={forming}>
+            <Forming
+              w={w}
+              status={statusNow}
+              now={now}
+              app={app}
+              allowed={allowed}
+              conversation={conversation}
+              doings={doings}
+              agentFace={agentFace}
+              onSend={onSend}
+              onStop={stop}
+              stopAsked={controls.stopping}
+              stopSending={stopSending}
+              remedies={remedies.list}
+              onRemedy={(r) => void remedy(r)}
+              remedying={remedies.busy}
+              filesNote={remedies.filesNote}
+              failed={failed}
+              seenCall={seen.kept}
+              onPutAway={seen.putAway}
+              focusDock={focusDock}
+              startedHere={w.startedOn !== null && w.startedOn === display?.id}
+              system={machine?.system ?? null}
+              conversationId={conversationId}
+              changing={phase === 'changing'}
+              unreachable={unreachable}
             />
-          ) : null}
-        </div>
-      )}
-      {phase !== 'page' && (
-        <div className="ws-forming" ref={forming}>
-          <Forming
+          </div>
+        )}
+        {phase === 'changing' && <canvas className="ws-cells" ref={cells} />}
+        {(phase === 'page' || seatShown) && w.face && (
+          <Seat
             w={w}
-            status={statusNow}
-            now={now}
-            app={app}
+            tone={tone}
+            line={lineSaid}
+            clock={line.kind === 'working' ? clock : null}
+            working={stoppable(statusNow)}
             allowed={allowed}
             conversation={conversation}
             doings={doings}
-            agentFace={agentFace}
-            menu={menu}
-            renaming={renaming}
-            setRenaming={setRenaming}
+            open={seatOpen}
+            onOpen={(o) => {
+              setSeatOpen(o)
+              setMenuOpen(false)
+            }}
             onSend={onSend}
             onStop={stop}
             stopAsked={controls.stopping}
-            stopSending={stopSending}
-            remedies={remedies.list}
-            onRemedy={(r) => void remedy(r)}
-            remedying={remedies.busy}
-            filesNote={remedies.filesNote}
-            failed={failed}
+            onRetry={onRetry}
+            retrying={remedies.busy}
             seenCall={seen.kept}
             onPutAway={seen.putAway}
-            focusDock={focusDock}
-            startedHere={w.startedOn !== null && w.startedOn === display?.id}
-            system={machine?.system ?? null}
-            conversationId={conversationId}
-            changing={phase === 'changing'}
-            unreachable={unreachable}
+            placement={placement}
+            settling={!seat.still || !seatHeld}
+            box={seatBox}
+            appearing={phase === 'changing'}
+            now={now}
           />
-        </div>
-      )}
-      {phase === 'changing' && <canvas className="ws-cells" ref={cells} />}
-      {(phase === 'page' || seatShown) && w.face && (
-        <Seat
-          w={w}
-          tone={tone}
-          line={lineSaid}
-          clock={line.kind === 'working' ? clock : null}
-          working={stoppable(statusNow)}
-          allowed={allowed}
-          conversation={conversation}
-          doings={doings}
-          open={seatOpen}
-          onOpen={(o) => {
-            setSeatOpen(o)
-            setMenuOpen(false)
-          }}
-          onSend={onSend}
-          onStop={stop}
-          stopAsked={controls.stopping}
-          onRetry={onRetry}
-          retrying={remedies.busy}
-          seenCall={seen.kept}
-          onPutAway={seen.putAway}
-          menu={menu}
-          notices={notices}
-          alert={alert}
-          pageId={page?.id ?? null}
-          pageTitle={page?.title ?? w.title}
-          user={user}
-          placement={placement}
-          settling={!seat.still || !seatHeld}
-          box={seatBox}
-          appearing={phase === 'changing'}
-          renaming={renaming}
-          setRenaming={setRenaming}
-          now={now}
-        />
-      )}
+        )}
+      </div>
     </main>
   )
 }
@@ -577,9 +608,6 @@ interface FormingProps {
   conversation: Said[]
   doings: { text: string; at: number }[]
   agentFace: RefObject<HTMLSpanElement | null>
-  menu: MenuProps
-  renaming: boolean
-  setRenaming: (on: boolean) => void
   onSend: (text: string, files?: File[]) => Promise<boolean>
   onStop: () => void
   /** Whether a stop asked here is on its way to It, which has not answered. */
@@ -690,7 +718,6 @@ function Forming(p: FormingProps) {
   return (
     <>
       <canvas className="ws-field" ref={field} />
-      <Corner {...p} />
       <div className="ws-convo" ref={scroller}>
         <div className="ws-convo-in">
           {firstSaid && (
@@ -899,57 +926,6 @@ function OpensOn({ w }: { w: Workspace }) {
         </span>
       )}
     </span>
-  )
-}
-
-/** Over the conversation before the page: the way to Pages, the workspace's name, how many other pages need the person, the search and More. With a page, all of it is in the seat. */
-function Corner(p: FormingProps) {
-  const { w } = p
-  return (
-    <div className="ws-corner">
-      <a
-        className="ws-home-btn"
-        href="/"
-        title="Pages (esc twice)"
-        aria-label="Pages"
-        onClick={(e) => {
-          e.preventDefault()
-          navigate('/')
-        }}
-      >
-        {I.back()}
-        {/* The mark is drawn inside the one link, which is named once, and is no link of its own */}
-        <span className="ws-home-mark" aria-hidden="true">
-          <Mark />
-        </span>
-      </a>
-      <div className="ws-corner-title">
-        <Title w={w} allowed={p.allowed} renaming={p.renaming} setRenaming={p.setRenaming} onRename={p.menu.onRename} />
-        <small>
-          <AppMark harness={w.harness} via={w.via} size={12} />
-          <span className="ws-where">{[appChoiceName(w.harness, w.via), w.machine.name, w.folder].filter(Boolean).join(' · ')}</span>
-        </small>
-      </div>
-      <span className="ws-sp" />
-      <OthersNeed mine={(c) => c.workspace === w.key} />
-      <button type="button" className="ws-ib" title={`Search pages (${FIND_KEY})`} aria-label="Search pages" onClick={openSearch}>
-        {I.search()}
-      </button>
-      <span className="ws-corner-more">
-        <button
-          type="button"
-          className="ws-ib"
-          title="More"
-          aria-label="More"
-          aria-haspopup="menu"
-          aria-expanded={p.menu.open}
-          onClick={() => p.menu.onOpen(!p.menu.open)}
-        >
-          {I.more()}
-        </button>
-        <SeatMenu {...p.menu} inView={{ goTo: true, title: p.allowed.rename }} />
-      </span>
-    </div>
   )
 }
 
