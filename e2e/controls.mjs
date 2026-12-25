@@ -66,6 +66,19 @@ try {
   await part('the controls of Pages are pressed to the last', async () => {
     await page.goto(APP)
     const card = (one) => page.locator('.page-card', { has: page.locator(`[data-key$="${one.id}"], a[href="/p/${one.id}"]`) })
+    /**
+     * Presses one of a card's buttons, which are there while the pointer is on the card. The place of a card that
+     * went elsewhere is kept until the pointer moves, and the others close up then, from under the pointer: so it
+     * is moved to the card, and to where the card is once they have.
+     */
+    const pressOn = async (one, what) => {
+      await card(one).hover()
+      await page.locator('.grid-gap').waitFor({ state: 'detached' })
+      await card(one).hover()
+      await card(one)
+        .getByRole('button', { name: `${what} ${one.title}`, exact: true })
+        .click()
+    }
     /** This run's cards, by name, in the order they lie in on the screen: across, and then down. */
     const cards = () =>
       page.locator('.page-card').evaluateAll(
@@ -98,16 +111,14 @@ try {
       JSON.stringify({ found, backwards, forwards }),
     )
 
-    await card(cedar).hover()
-    await card(cedar).getByRole('button', { name: 'Pin', exact: true }).click()
+    await pressOn(cedar, 'Pin')
     const pinnedFirst = await cardsAre('cedar,alder,birch')
     const byState = page.getByRole('group', { name: 'Filter by state' })
     await byState.getByRole('button', { name: 'Pinned', exact: true }).click()
     const pinned = await cardsAre('cedar')
     await page.getByRole('group', { name: 'Filter by agent app' }).getByRole('button', { name: 'All', exact: true }).click()
     await cardsAre('cedar,alder,birch')
-    await card(cedar).hover()
-    await card(cedar).getByRole('button', { name: 'Unpin', exact: true }).click()
+    await pressOn(cedar, 'Unpin')
     const unpinned = await cardsAre('alder,birch,cedar')
     check(
       'a page pinned from its card comes first, is what the filter for pinned pages leaves, and goes back to its place once it is unpinned',
@@ -115,14 +126,12 @@ try {
       JSON.stringify({ pinnedFirst, pinned, unpinned }),
     )
 
-    await card(alder).hover()
-    await card(alder).getByRole('button', { name: 'Delete', exact: true }).click()
+    await pressOn(alder, 'Delete')
     const question = page.locator('.modal-panel.asking')
     await question.getByRole('button', { name: 'Cancel', exact: true }).click()
     await question.waitFor({ state: 'detached' })
     const keptByCancel = (await listed()).includes(alder.id)
-    await card(alder).hover()
-    await card(alder).getByRole('button', { name: 'Delete', exact: true }).click()
+    await pressOn(alder, 'Delete')
     const asked = await question.locator('.modal-title').innerText()
     await question.getByRole('button', { name: 'Delete', exact: true }).click()
     const deleted = await until(async () => !(await listed()).includes(alder.id))
