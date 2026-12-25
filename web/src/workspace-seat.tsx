@@ -15,6 +15,7 @@ import { FIND_PAGE } from './finder'
 import { enterFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { ago, api, displayKey, FIND_KEY, type Id, NOT_YET_REVOKED, refusal, serverNow, useBackendTakes } from './lib'
 import { useMenu } from './menu'
+import { stillPlease } from './morph'
 import { copyAndSay, orWaits, say } from './notifications'
 import { SheetHandle } from './pop'
 import {
@@ -310,7 +311,8 @@ export function Seat(p: SeatProps) {
     )
   // A call that carries a small page is shown with it, which the page's own place for the seat has no room for
   if (p.placement.placed && !p.w.call?.framed) return <SeatPlaced {...p} app={app} opener={opener} />
-  if (button) return <SeatButton {...p} app={app} opener={opener} failure={failed && !failureRead ? p.line.text : null} onFailureRead={() => setFailureRead(true)} />
+  if (button)
+    return <SeatButton {...p} app={app} opener={opener} failure={failed && !failureRead ? p.line.text : null} onFailureRead={() => setFailureRead(true)} />
   return <SeatCapsule {...p} app={app} opener={opener} />
 }
 
@@ -814,8 +816,8 @@ export function useNewest(scroller: RefObject<HTMLElement | null>, conversation:
     sent.current = mine
     const s = scroller.current
     if (!s || !stuck.current || s.scrollHeight - s.scrollTop - s.clientHeight < 1) return
-    // Opened, it is at the bottom at once; what comes after is moved to
-    if (smooth && drawn.current) s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' })
+    // Opened, it is at the bottom at once; what comes after is moved to, but where less motion is asked for, which a scroll asked for by name does not heed by itself
+    if (smooth && drawn.current && !stillPlease()) s.scrollTo({ top: s.scrollHeight, behavior: 'smooth' })
     else s.scrollTop = s.scrollHeight
     last.current = s.scrollTop
     drawn.current = true

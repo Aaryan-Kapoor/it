@@ -6,7 +6,7 @@
 // typed since.
 import { SANDBOX, TAKES, type WorkspaceFacts } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
-import { act, createElement, Fragment, type FunctionComponent, useState } from 'react'
+import { act, createElement, Fragment, type FunctionComponent, useRef, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
@@ -1254,6 +1254,43 @@ describe('on a phone', () => {
     expect(beside()).toBeNull()
     await seat(failed)
     expect(beside()).toBe('Claude Code stopped with an error')
+  })
+
+  test('the conversation before a page glides to what is new, and is there at once where less motion is asked for', async () => {
+    const { useNewest } = await import('./workspace-seat')
+    const Probe = ({ n }: { n: number }) => {
+      const box = useRef<HTMLDivElement>(null)
+      const said = Array.from({ length: n }, (_, i) => ({ id: `m${i}`, who: 'agent' as const, text: 'Done', at: NOW }))
+      useNewest(box, said as never, true)
+      return createElement('div', { ref: box, className: 'probe' })
+    }
+    const tall = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(900)
+    const glides: unknown[] = []
+    // The stand-in browser has none of its own
+    const box = HTMLElement.prototype as { scrollTo?: unknown }
+    box.scrollTo = (to: unknown) => void glides.push(to)
+    const asked = (still: boolean) => {
+      window.matchMedia = ((query: string) => ({
+        matches: still && query.includes('reduced-motion'),
+        media: query,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      })) as never
+    }
+    const at = () => (host.querySelector('.probe') as HTMLElement).scrollTop
+    try {
+      asked(false)
+      await act(async () => root.render(createElement(Probe, { n: 1 })))
+      ;(host.querySelector('.probe') as HTMLElement).scrollTop = 0
+      await act(async () => root.render(createElement(Probe, { n: 2 })))
+      expect([glides, at()]).toEqual([[{ top: 900, behavior: 'smooth' }], 0])
+      asked(true)
+      await act(async () => root.render(createElement(Probe, { n: 3 })))
+      expect([glides.length, at()]).toEqual([1, 900])
+    } finally {
+      tall.mockRestore()
+      delete box.scrollTo
+    }
   })
 
   test('new words are out for a while, then wait to be read, and are read once they were in view, for as long as the tab is open', async () => {
