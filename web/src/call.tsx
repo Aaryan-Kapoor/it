@@ -8,7 +8,8 @@
 // height the small page says it has, within bounds of the site's own. Where calls are shown one
 // after another, it also takes from the small page that an arrow or Escape was pressed in it and
 // left alone, while the keyboard is in its frame, and does with the key what it does with its
-// own. Nothing else is taken from it: it keeps nothing, opens no device and hosts no player.
+// own. A mail, phone or messages link in it, and an address its script asks for, is opened as one in
+// a page is. Nothing else is taken from it: it keeps nothing, opens no device and hosts no player.
 //
 // A call with no small page is its sentence alone, and ends when the person opens its page in a
 // browser of their own (`useSeen`).
@@ -34,7 +35,7 @@ import { flushSync } from 'react-dom'
 import { actedIn, attendance, frameSays } from './attended'
 import { askTwice } from './backend'
 import { ago, api, backendNow, displayKey, note, refusal, useBackendTakes, useNow } from './lib'
-import { didNotLoad, NotShown, Opening, READY_MS, SLOW_MS, useTriedAgain } from './mount'
+import { didNotLoad, NotShown, Opening, openAsked, READY_MS, SLOW_MS, useTriedAgain } from './mount'
 import { say } from './notifications'
 import { thisSession } from './outbox'
 import { ON_ITS_WAY_MS } from './workspace-words'
@@ -64,6 +65,12 @@ const AFRESH_EVERY_MS = 60_000
 export const CALL_STILL_MS = 600
 /** How many actions the small page of a call may send in a minute: one answers it, and the rest are refused before the backend hears of them. */
 const ANSWERS_A_MINUTE = 12
+/** Whether it may do once more, now, what it did at each of `times`, which notes it where it may. */
+function fewer(times: number[]): boolean {
+  const now = Date.now()
+  while (times.length && now - times[0]! > 60_000) times.shift()
+  return times.length < ANSWERS_A_MINUTE && times.push(now) > 0
+}
 /**
  * How often the frame follows what the small page says of its height: a small page that changes
  * it more than `most` times within `withinMs` is followed no longer for the rest of that showing,
@@ -312,6 +319,9 @@ export function CallFrame({
     let later: ReturnType<typeof setTimeout> | undefined
     /** When each of its last actions was sent, for how many it may send. */
     const sent: number[] = []
+    /** When each of the last addresses it asked for was opened, which are as many in a minute as its answers may be. */
+    const opened: number[] = []
+    const mayOpen = () => fewer(opened)
     /** When the frame last took a new height from the small page, within `CALL_HEIGHTS.withinMs`, and the height it took. */
     const resized: number[] = []
     let tallNow: number | null = null
@@ -344,10 +354,7 @@ export function CallFrame({
       if (before) return void before.then((outcome) => live && answering(outcome))
       // One that is framed where the person cannot see it answers nothing
       if (hushed.current) return refuse(CALL_UNSEEN)
-      const now = Date.now()
-      while (sent.length && now - sent[0]! > 60_000) sent.shift()
-      if (sent.length >= ANSWERS_A_MINUTE) return refuse('This page is sending too much at once. Try again in a moment.')
-      sent.push(now)
+      if (!fewer(sent)) return refuse('This page is sending too much at once. Try again in a moment.')
       let sends: { name: string; payload: string }
       try {
         sends = answerOf(e2)
@@ -397,6 +404,12 @@ export function CallFrame({
       // word, and taken only while a document of the frame has a channel to be told over
       if (said?.type === 'it:action') {
         if (says && tell) answer(said, actedIn(e, frame.current), tell)
+        return
+      }
+      // A link in it to a mail, phone or messages app, or an address it asks It to open: opened as it is
+      // from a page, and never left to the frame, where the browser's error page would take the call's place
+      if (said?.type === 'it:open') {
+        if (tell && !hushed.current) openAsked(e, frame.current, presence, mayOpen, () => live)
         return
       }
       if (said?.type !== 'it:hello' || typeof said.doc !== 'string' || !said.doc || said.doc === doc) return
@@ -451,7 +464,7 @@ export function CallFrame({
         // over the channel, which a small page can hand to another document, is nobody's press
         answer(asked, says ? false : presence.attended(), told)
       }
-      ;(e.source as Window).postMessage({ type: 'it:port', v: CHANNEL_VERSION, call: true }, '*', [channel.port2])
+      ;(e.source as Window).postMessage({ type: 'it:port', v: CHANNEL_VERSION, call: true, opens: true }, '*', [channel.port2])
       setShown(true)
     }
     window.addEventListener('message', onMessage)

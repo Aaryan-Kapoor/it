@@ -241,6 +241,8 @@ const SMALL = `<!doctype html><html><head><script>window.__IT__ = { app: 'SITE',
     // Hand It's channel to another page drawn beside this one, by its place among the site's frames
     if (e.data.startsWith('handto:')) parent.frames[Number(e.data.slice(7))].postMessage({ handed: true }, '*', [window.itPort])
     if (e.data.startsWith('onpress:')) window.onpress = e.data.slice(8)
+    // Show a link that only the person's system opens
+    if (e.data === 'mail') document.body.insertAdjacentHTML('beforeend', '<a id="mail" style="display:block;width:max-content;margin-left:auto" href="mailto:ana@example.com">Write to Ana</a>')
     // Go to another document of the page's, such as one that says nothing to It
     if (e.data.startsWith('goto:')) location.href = e.data.slice(5)
     // Answer, with nobody pressing anything, down the channel another page handed this one
@@ -424,6 +426,37 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
           await page.mouse.click(yes.x + yes.width / 2, yes.y + 15)
           // Nothing is waited for: the browser's word on the answer itself says whose it is
           await markedAt(page, 1, 2000)
+          expect(await marked(page)).toEqual([true])
+        } finally {
+          await page.close()
+        }
+      },
+      60_000,
+    )
+
+  for (const place of ['window', 'card', 'seat', 'page'] as const)
+    test.skipIf(!installed(type))(
+      `a mail link in a small page ${PLACE[place]} is opened by the site, and the small page stays and can be answered`,
+      async () => {
+        const page = await drawn(place)
+        try {
+          // Only noted: nothing on this machine is asked to write a letter
+          await page.evaluate(() => {
+            const w = window as unknown as { opened: unknown[]; open: (...given: unknown[]) => null }
+            w.opened = []
+            w.open = (...given) => {
+              w.opened.push(given)
+              return null
+            }
+          })
+          await tell(page, FRAME[place], 'mail')
+          await page.frameLocator(FRAME[place]).locator('#mail').click()
+          await page.waitForFunction(() => (window as unknown as { opened: unknown[] }).opened.length > 0, null, { timeout: 10_000 })
+          expect(await page.evaluate(() => (window as unknown as { opened: unknown[] }).opened)).toEqual([
+            ['mailto:ana@example.com', '_blank', 'noopener,noreferrer'],
+          ])
+          await page.frameLocator(FRAME[place]).locator('#yes').click()
+          await markedAt(page, 1)
           expect(await marked(page)).toEqual([true])
         } finally {
           await page.close()

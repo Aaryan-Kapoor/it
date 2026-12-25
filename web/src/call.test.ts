@@ -155,8 +155,42 @@ describe('the frame of a call', () => {
     expect(posted).toEqual([])
     expect(box().dataset.shown).toBe('false')
     const { said } = await greeted()
-    expect(said).toEqual({ type: 'it:port', v: 2, call: true })
+    // And that the site opens a mail link in it: left to the frame, one takes the small page's place with the browser's error page
+    expect(said).toEqual({ type: 'it:port', v: 2, call: true, opens: true })
     expect(box().dataset.shown).toBe('true')
+  })
+
+  test('opens a link its small page asks for as a page’s is opened, from its own window, once it has its channel and while it is in view, and only so many in a minute', async () => {
+    const opened: unknown[][] = []
+    vi.spyOn(window, 'open').mockImplementation((...given: unknown[]) => {
+      opened.push(given)
+      return null
+    })
+    const word = { isActive: true }
+    Object.defineProperty(navigator, 'userActivation', { value: word, configurable: true })
+    try {
+      await framed()
+      frame().focus()
+      const asks = (url: string, source: unknown = frame().contentWindow) =>
+        act(async () => {
+          const e = new MessageEvent('message', { data: { type: 'it:open', url }, origin: 'null', source: source as Window })
+          Object.defineProperty(e, 'userActivation', { value: { isActive: true } })
+          window.dispatchEvent(e)
+          await turn()
+        })
+      await asks('mailto:ana@example.com')
+      await greeted()
+      await asks('mailto:ana@example.com', window)
+      await asks('javascript:alert(1)')
+      expect(opened).toEqual([])
+      await asks('mailto:ana@example.com')
+      expect(opened).toEqual([['mailto:ana@example.com', '_blank', 'noopener,noreferrer']])
+      for (let n = 0; n < 20; n++) await asks(`tel:+1555000${n}`)
+      expect(opened).toHaveLength(12)
+    } finally {
+      delete (navigator as { userActivation?: unknown }).userActivation
+      vi.restoreAllMocks()
+    }
   })
 
   test('is as tall as its small page says, within the site’s own bounds, whatever the small page says', async () => {
