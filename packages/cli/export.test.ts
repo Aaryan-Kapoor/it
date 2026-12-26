@@ -29,12 +29,15 @@ let tokens: number
 let batches: number
 const calls: string[] = []
 const pause = () => new Promise((resolve) => setTimeout(resolve, 10))
-const until = async (condition: () => boolean) => {
-  for (let n = 0; !condition(); n++) {
-    if (n > 500) throw new Error('The expected event did not happen.')
-    await pause()
-  }
+/** Waits for something, by the clock, and where it does not come says what it was and, with `seen`, what there was to be seen of it. */
+const until = async (what: string, condition: () => boolean, ms = 10_000, seen = () => '') => {
+  for (const end = performance.now() + ms; !condition(); await pause())
+    if (performance.now() > end) throw new Error(`Waited ${ms / 1000} seconds for ${what}, which did not come.${seen()}`)
 }
+/** How long Bun is given to start the door. It first reads all of the door's source, which takes a busy Windows computer many seconds. */
+const BUN_MS = 60_000
+/** How long is waited where a browser is at work, which may be slow on such a computer. */
+const BROWSER_MS = 30_000
 const arrival = (target: string, method = 'GET', headers: Record<string, string> = {}, body?: unknown): Arrival => ({
   method,
   target,
@@ -96,6 +99,7 @@ async function browserDoor(runtime: 'Node' | 'Bun') {
   )
   let output = ''
   let error = ''
+  let ended = false
   child.stdout.on('data', (bytes: Buffer) => {
     output += bytes.toString()
   })
@@ -105,15 +109,22 @@ async function browserDoor(runtime: 'Node' | 'Bun') {
   child.on('error', (failure) => {
     error = failure.message
   })
-  const exited = new Promise<void>((resolve) => child.once('close', () => resolve()))
+  const exited = new Promise<void>((resolve) =>
+    child.once('close', () => {
+      ended = true
+      resolve()
+    }),
+  )
   const stop = async () => {
     child.stdin.end()
     const timer = setTimeout(() => child.kill('SIGKILL'), 5_000)
     await exited.finally(() => clearTimeout(timer))
   }
   try {
-    await until(() => output.includes('ready\n') || Boolean(error) || child.exitCode !== null)
-    if (!output.includes('ready\n')) throw new Error(`The Bun door did not start: ${error}`)
+    const wrote = () => ` Bun wrote: ${JSON.stringify(output)}, and as errors: ${JSON.stringify(error)}`
+    // A word on its error output is no end: it may be a warning, and the rest of an error comes before it has ended
+    await until('the door to start under Bun', () => output.includes('ready\n') || ended, BUN_MS, wrote)
+    if (!output.includes('ready\n')) throw new Error(`The door did not start under Bun, which ended (${child.signalCode ?? child.exitCode}).${wrote()}`)
   } catch (error) {
     await stop()
     throw error
@@ -342,10 +353,10 @@ describe('streamed record downloads', () => {
     const drain = (async () => {
       while (!(await reader.read()).done) {}
     })()
-    await until(() => stalled)
+    await until('the read of the backend that is held up', () => stalled)
     await reader.cancel()
     await drain
-    await until(() => cancelled)
+    await until('that read to be given up', () => cancelled)
     slow = false
     expect((await prepare()).status).toBe(200)
   })
@@ -422,12 +433,12 @@ describe('streamed record downloads', () => {
             return download
           }
           const file = await begin()
-          await until(() => stalled)
+          await until('the read of the backend that is held up', () => stalled, BROWSER_MS)
           expect(file.suggestedFilename()).toMatch(/^it-export-\d{4}-\d{2}-\d{2}\.json$/)
           expect(calls).not.toContain('account:exportNotifications')
           await file.cancel()
           expect(await file.failure()).not.toBeNull()
-          await until(() => cancelled)
+          await until('that read to be given up', () => cancelled, BROWSER_MS)
           await new Promise((resolve) => setTimeout(resolve, 100))
           expect(actionCalls).toBe(1)
           slow = false
