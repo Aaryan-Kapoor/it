@@ -328,6 +328,20 @@ jobs:
           npm run -s generate
           npx vitest run packages/cli/offline.test.ts -t "own WebKit"
 
+      # Ubuntu's own AppArmor profile keeps the browser from making its sandbox inside bubblewrap, so
+      # the unit tests draw without it. Many a Linux has no such profile, and there it holds the browser.
+      - name: Draw pages inside bubblewrap, as on a Linux that lets it hold the browser
+        if: runner.os == 'Linux'
+        run: |
+          printf 'abi <abi/4.0>,\ninclude <tunables/global>\nprofile bwrap /usr/bin/bwrap flags=(unconfined) {\n  userns,\n}\n' | sudo apparmor_parser -r
+          npm run -s generate
+          npx vitest run packages/cli/offline.test.ts -t "is not so here|a page drawn on this machine|the service drawing pictures" --reporter=verbose 2>&1 | tee "$RUNNER_TEMP/drawn.log"
+          # The tests are picked by their titles, and vitest ends well where a title matches none
+          for tests in "a page drawn on this machine" "the service drawing pictures"; do
+            grep -q "✓.*$tests" "$RUNNER_TEMP/drawn.log" || { echo "::error::No test of \"$tests\" passed, so its pages were not drawn"; exit 1; }
+          done
+          if grep -q 'drawn without bubblewrap here' "$RUNNER_TEMP/drawn.log"; then echo "::error::The pages were drawn without bubblewrap"; exit 1; fi
+
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         if: ${{ !cancelled() }}
         with:
