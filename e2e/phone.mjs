@@ -93,7 +93,7 @@ async function onAPhone(kind) {
   const phone = PHONES[kind]
   const check = (name, ok, detail = '') => {
     results.push(Boolean(ok))
-    console.log(verdict(name, ok, detail))
+    console.log(verdict(name, ok, detail, 900))
   }
   console.log(`\n${phone}, in ${kind === 'webkit' ? 'WebKit' : 'Chromium'}`)
   const id = `phone-${kind}-${Date.now().toString(36)}`
@@ -224,8 +224,39 @@ async function onAPhone(kind) {
     await tap(page.getByRole('button', { name: /^Back to your/ }))
     await tap(more)
     await tap(card.getByRole('button', { name: /^Delete / }))
-    await tap(page.locator('.modal-panel.asking').getByRole('button', { name: 'Delete', exact: true }))
-    check('a page is deleted from its card by taps', await until(async () => !(await it(at.home, ['list'])).some((p) => p.id === id)))
+    const question = page.locator('.modal-panel.asking')
+    // What came of the last tap, to be said where the page is not deleted. What the rule for a second
+    // press takes (web/src/press.ts) is not heard here at all, and what a menu takes is heard as cancelled
+    await page.evaluate(() => {
+      window.lastTap = []
+      for (const kind of ['pointerdown', 'pointerup', 'pointercancel', 'click'])
+        window.addEventListener(
+          kind,
+          (e) => {
+            const heard = { kind, on: e.target.closest('button')?.textContent ?? e.target.localName }
+            window.lastTap.push(heard)
+            setTimeout(() => (heard.cancelled = e.defaultPrevented))
+          },
+          true,
+        )
+    })
+    const asked = []
+    page.on('request', (r) => r.method() !== 'GET' && asked.push(`${r.method()} ${new URL(r.url()).pathname}`))
+    await tap(question.getByRole('button', { name: 'Delete', exact: true }))
+    const deleted = await until(async () => !(await it(at.home, ['list'])).some((p) => p.id === id))
+    const stands = deleted ? [] : await question.allInnerTexts()
+    check(
+      'a page is deleted from its card by taps',
+      deleted,
+      deleted
+        ? ''
+        : [
+            stands.length ? `the question still stands: ${stands.join(' ').replace(/\s+/g, ' ')}` : 'the question is gone',
+            `its buttons: ${JSON.stringify(await question.locator('button').evaluateAll((all) => all.map((b) => `${b.ariaLabel ?? b.textContent}${b.ariaDisabled === 'true' ? ', held' : ''}`)))}`,
+            `heard of the tap: ${JSON.stringify(await page.evaluate(() => window.lastTap))}`,
+            `asked of It since: ${asked.join(', ') || 'nothing'}`,
+          ].join('; '),
+    )
 
     const threw = problems.filter((p) => !p.own).map((p) => p.says)
     check('no script of the site’s or the page’s failed, and none wrote a credential', !threw.length && !leaked.length, [...threw, ...leaked].join('; '))
