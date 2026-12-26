@@ -633,12 +633,27 @@ jobs:
           path: ${{ runner.temp }}/it-kept/
           retention-days: 7
           if-no-files-found: warn
-      # What a person's upgrade comes to: earlier releases, as GitHub has them, each fill a
+      # What a person's upgrade comes to: an earlier release, as it was published, fills a
       # database, and the program just built starts on it. Last, when the stack has stopped, and
       # in the part that is over first.
+      #
+      # That release never changes, so its program is kept between runs and not fetched for each.
+      # Only a run on master keeps it, since what master keeps is found by every pull request, and
+      # what a pull request keeps by none but itself.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: older
+        if: ${{ !cancelled() && matrix.cli == 'standalone program' && matrix.part == 'agents' }}
+        with:
+          path: ${{ runner.temp }}/it-older
+          key: it-linux-x64-v0.1.36
       - name: The database of an earlier release is opened, with all that is in it
         if: ${{ !cancelled() && matrix.cli == 'standalone program' && matrix.part == 'agents' && env.IT_BIN != '' }}
-        run: node e2e/older.mjs
+        run: node e2e/older.mjs "$RUNNER_TEMP/it-older"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() && matrix.cli == 'standalone program' && matrix.part == 'agents' && github.ref == 'refs/heads/master' && steps.older.outputs.cache-hit != 'true' }}
+        with:
+          path: ${{ runner.temp }}/it-older
+          key: it-linux-x64-v0.1.36
 
   audit:
     name: Dependency audit
