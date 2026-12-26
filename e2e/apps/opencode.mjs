@@ -38,6 +38,10 @@
 //      with the real `opencode run --session`, which asks the stand-in with the click, and the
 //      stand-in's `it patch` shows on the page. OpenCode 2's run starts OpenCode's background
 //      service, which the run stops at the end with `opencode service stop`.
+//   4. OpenCode is stopped once more and the button pressed, and pressed again two seconds after
+//      It says the click before was handed over, which is when the run it reopened has ended.
+//      That click has to reach the conversation soon as well: It is not to take what its own run
+//      left behind, which ran the same add-on, for an OpenCode that a person has open.
 //
 // It ends with 0 only when every check passed. Whatever happens, every program it started is
 // stopped by its own process id, and the folder is removed (IT_OC_KEEP=1 keeps it).
@@ -642,6 +646,12 @@ try {
     section('Part 3: a click on a page whose conversation is closed reopens it')
     await part3()
   }
+
+  // ---------- part 4 ----------
+  if (results.every((r) => r.ok)) {
+    section('Part 4: a click soon after the run that a click before it reopened')
+    await part4()
+  }
 } catch (err) {
   failed = true
   check('the run went to its end', false, unpaired(err?.stack ?? err))
@@ -835,6 +845,24 @@ async function part2() {
 }
 
 /**
+ * What `it action` says of a click once it is with its agent, and what it last said meanwhile
+ * (`lastAction`). One that a conversation is reopened for is with it once that run has ended,
+ * which takes a while on a busy computer.
+ */
+function handedOver(id) {
+  return until(
+    async () => {
+      const got = await it(['action', id ?? 'none'])
+      const a = json(got.out)
+      lastAction = a ? `${a.delivery} ${a.route}` : `${got.code} ${got.err.slice(-300)}`
+      return a?.route && a
+    },
+    60_000,
+    500,
+  )
+}
+
+/**
  * A click on a page whose conversation is closed: OpenCode is stopped, and It's Auto-wake has to
  * reopen the conversation with the real `opencode run --session`, which asks the stand-in with
  * the click as the newest message, and the stand-in's `it patch` shows on the page.
@@ -862,16 +890,7 @@ async function part3() {
   )
   // A conversation It reopens is written down as handed over by way of the queue, which for an
   // app with no queue of its own, as OpenCode has none, is the reopening alone
-  const handed = await until(
-    async () => {
-      const got = await it(['action', second ?? 'none'])
-      const a = json(got.out)
-      lastAction = a ? `${a.delivery} ${a.route}` : `${got.code} ${got.err.slice(-300)}`
-      return a?.route && a
-    },
-    20_000,
-    500,
-  )
+  const handed = await handedOver(second)
   check(
     'It says the click was handed over by reopening the conversation, and not by an add-on',
     handed?.delivery === 'handed_off' && handed?.route === 'queue',
@@ -890,4 +909,28 @@ async function part3() {
     patched && second && patched.state.heard === second,
     JSON.stringify(patched),
   )
+}
+
+/**
+ * Two clicks on a page whose conversation is closed, the second two seconds after the run that the
+ * first reopened. The first may wait for half a minute, as the OpenCode just stopped is taken to be
+ * open for that long; the second may not, as it was It that ended the run before it.
+ */
+async function part4() {
+  await stop('opencode')
+  const button = shownIn.frameLocator('.mount iframe').locator('#ping')
+  const before = heard.length
+  await button.click()
+  await until(() => heard.length > before, 180_000, 250)
+  const first = heard[before]
+  check('a click on the closed conversation’s page reopens it once more', first && (await handedOver(first)), lastAction)
+  await sleep(2000)
+  const at = Date.now()
+  await button.click()
+  await until(() => heard.length > before + 1, 60_000, 100)
+  const took = Date.now() - at
+  const next = heard[before + 1]
+  check('and one made two seconds after that run is asked of the model within twenty seconds', next && took < 20_000, `${took} ms`)
+  console.log(`     it took ${took} ms`)
+  check('and is handed over', next && (await handedOver(next)), lastAction)
 }

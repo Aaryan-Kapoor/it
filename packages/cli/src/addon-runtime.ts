@@ -16,6 +16,11 @@ interface Loaded {
   at: number
   runtime: AddonRuntime
   idle: boolean
+  /** When it was first heard from, by the clock `at` goes by, and when it says it began, by the clock of the day. */
+  first: number
+  since?: number
+  /** When a run of It's own that it was heard in ended. It is gone with that run, unless it is heard from again. */
+  over?: number
 }
 
 /**
@@ -29,6 +34,14 @@ export const ADDON_API = 1
 // Add-ons report every second. Thirty seconds allows for delayed polling, while letting a
 // closed app stop holding back Auto-wake even when it could not report that it was closing.
 const RECENT_MS = 30_000
+/**
+ * How long an add-on that was heard in a run of It's own has, once that run is over, to be heard
+ * from again: one that is still there, as in a window a person opened meanwhile, reports every
+ * second. One that is not has ended with the run, and holds back nothing.
+ */
+export const GONE_MS = 3_000
+/** What it said as the run was ending may be read a moment after the end, and is no sign that it is still there. */
+const LAST_WORD_MS = 500
 
 /** What a person is told of an app that refused to load It's add-on: OpenCode alone says so, in its log (see `opencode-refused.ts`). */
 const REFUSED: Record<string, string> = {
@@ -146,12 +159,20 @@ export class AddonRuntimes {
                 .filter(Boolean)
                 .join(' '),
             }
-    this.loaded.set(`${harness}:${instance}`, { at: now, runtime, idle: v.idle === true })
     // When the add-on says it began, believed only where that is not in the future of this
     // machine's clock. An add-on that does not say, as one of an earlier build does, cannot end
     // a refusal: heard from for the first time by a connector started since, it may well have
     // been running from before.
     const said = typeof v.since === 'number' && Number.isFinite(v.since) && v.since > 0 && v.since <= Date.now() + 60_000 ? v.since : undefined
+    const before = this.loaded.get(`${harness}:${instance}`)
+    this.loaded.set(`${harness}:${instance}`, {
+      at: now,
+      runtime,
+      idle: v.idle === true,
+      first: before?.first ?? now,
+      ...(said !== undefined ? { since: said } : {}),
+      ...(before && this.lastWord(before, now) ? { over: before.over! } : {}),
+    })
     if (said !== undefined && said > (this.startedAt.get(harness) ?? -1)) this.startedAt.set(harness, said)
     for (const [key, entry] of this.loaded) if (now - entry.at >= RECENT_MS) this.loaded.delete(key)
     // Keep room for 100 simultaneous app instances, but bound memory and the work of reading
@@ -161,10 +182,36 @@ export class AddonRuntimes {
       const [key, entry] = this.loaded.entries().next().value!
       const app = key.slice(0, key.indexOf(':'))
       // Eviction loses a process's identity, never its recent reason not to reopen beside it.
-      if (!entry.idle || entry.runtime.state === 'incompatible') this.overflowUntil.set(app, Math.max(this.overflowUntil.get(app) ?? 0, entry.at + RECENT_MS))
+      if (!entry.idle || entry.runtime.state === 'incompatible') this.overflowUntil.set(app, Math.max(this.overflowUntil.get(app) ?? 0, this.until(entry)))
       this.loaded.delete(key)
     }
     return runtime
+  }
+
+  /** Whether what is heard from an add-on now was said before the run it ended with was over. */
+  private lastWord(entry: Loaded, now: number): boolean {
+    return entry.over !== undefined && now - entry.over < LAST_WORD_MS
+  }
+  /** Until when an add-on holds back reopening, where it has a reason to: it is taken to be there until then. */
+  private until(entry: Loaded): number {
+    return entry.over === undefined ? entry.at + RECENT_MS : entry.over + GONE_MS
+  }
+
+  /**
+   * A run of It's own, begun at `began`, is over, and nothing of it is left. This add-on was heard
+   * from in its conversation: where it was first heard from, and says it began, only after the run
+   * did, it was the run's own, and is gone unless it speaks again. Answers whether it may have been.
+   */
+  over(harness: string, instance: string, began: { at: number; wall: number }, now = performance.now()): boolean {
+    const entry = this.loaded.get(`${harness}:${instance}`)
+    if (!entry || entry.first < began.at || (entry.since !== undefined && entry.since < began.wall)) return false
+    entry.over = now
+    return true
+  }
+  /** Whether this add-on ended with a run of It's a moment ago, so that what is heard from it now is only its last word. */
+  gone(harness: string, instance: unknown, now = performance.now()): boolean {
+    const entry = this.loaded.get(`${harness}:${instance}`)
+    return entry !== undefined && this.lastWord(entry, now)
   }
 
   status(harness: string, now = performance.now()): AddonRuntime {
@@ -193,7 +240,7 @@ export class AddonRuntimes {
     return (
       this.refusal(harness) !== undefined ||
       (this.overflowUntil.get(harness) ?? 0) > now ||
-      [...this.loaded].some(([key, v]) => key.startsWith(`${harness}:`) && now - v.at < RECENT_MS && (!v.idle || v.runtime.state === 'incompatible'))
+      [...this.loaded].some(([key, v]) => key.startsWith(`${harness}:`) && now < this.until(v) && (!v.idle || v.runtime.state === 'incompatible'))
     )
   }
 
