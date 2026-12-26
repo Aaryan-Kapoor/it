@@ -747,7 +747,7 @@ export function BarFault({ message, agentTold }: { message: string; agentTold: b
 
 /** Said in the bar over a page or a workspace while It fails to say how that stands, as the site's bar says it of what it lists: it is shown as It last said it. */
 export const MayBeOld = () =>
-  useOld([api.artifacts.get, api.workspaces.get]) && (
+  useOld([api.artifacts.get, api.workspaces.get, api.workspaces.standing, api.workspaces.messages]) && (
     <span className="status" data-tone="wait">
       May be out of date
     </span>

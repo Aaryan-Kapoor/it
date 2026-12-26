@@ -5633,6 +5633,7 @@ describe('displays and machines', () => {
         'displays.showOn',
         'stop.madeAt',
         'workspaces.archived',
+        'workspaces.messages',
         'workspaces.prompt',
         'workspaces.rename.over',
         'displays.over',
