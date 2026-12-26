@@ -128,6 +128,42 @@ describe('what a run foresees of its browsers', () => {
     expect(heldToAccount([one])).toEqual({ own: [`browser 1 said: ${SENT}, 2 times`], neverSaid: [] })
   })
 
+  describe('something sent as the backend closed the connection by itself', () => {
+    const SENT = 'WebSocket is already in CLOSING or CLOSED state.'
+    const CLOSED = 'log: WebSocket closed with code 1013: OptimisticConcurrencyControlFailure'
+    /** A browser in which a tab said so `sent` times, with what the client wrote before and since it was foreseen, and whether the tab came back. */
+    const tried = async ({ before = [], since = [], sent = 1, back = true }) => {
+      const { during, heldToAccount } = site.expectations()
+      const tab = {}
+      const one = { ...browser(), said: [...before] }
+      const over = during(one, [site.sentAsBackendClosed(one, 'many tabs reported themselves at once')])
+      for (let n = 0; n < sent; n++) one.problems.push({ ...says(SENT), tab })
+      one.said.push(...since)
+      const notBack = await over.backAgain(async () => back, { ms: 5, every: 1, steady: 0 })
+      return { notBack, own: heldToAccount([one]).own }
+    }
+
+    test('is foreseen for a closing the client wrote of, in a tab that came back', async () => {
+      expect(await tried({ since: [CLOSED] })).toEqual({ notBack: 0, own: [] })
+      expect(await tried({ since: [CLOSED, CLOSED], sent: 6 })).toEqual({ notBack: 0, own: [] })
+    })
+
+    test('is an error of its own with no such closing, with one from before, and with one of another kind', async () => {
+      const own = [`browser 1 said: ${SENT}`]
+      expect((await tried({})).own).toEqual(own)
+      expect((await tried({ before: [CLOSED] })).own).toEqual(own)
+      expect((await tried({ since: ['log: WebSocket closed with code 1006'] })).own).toEqual(own)
+    })
+
+    test('is an error of its own said oftener than the closings account for, and in a tab that did not come back', async () => {
+      expect((await tried({ since: [CLOSED], sent: 4 })).own).toEqual([`browser 1 said: ${SENT}`])
+      expect(await tried({ since: [CLOSED], back: false })).toEqual({
+        notBack: 1,
+        own: [`browser 1 said: ${SENT}, and the tab was not seen to come back from it`],
+      })
+    })
+  })
+
   test('an error a script wrote or threw is an error of the browser’s own whatever was foreseen', () => {
     const { foresee, heldToAccount } = site.expectations()
     const one = browser()
