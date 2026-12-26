@@ -1405,7 +1405,8 @@ describe('an app that does not say whether it has the add-on', () => {
     const record = read(stampFile('pi'))
     const answers = fake.execFile.getMockImplementation()!
     fake.execFile.mockImplementation((...args: unknown[]) => {
-      if ((args[1] as string[])[0] !== 'list') return answers(...args)
+      // On Windows each word comes in quotation marks
+      if ((args[1] as string[])[0]!.replaceAll('"', '') !== 'list') return answers(...args)
       ;(args.at(-1) as (err: Error | null, out: string, stderr: string) => void)(
         Object.assign(new Error('settings.json: a comma too many'), { code: 1 }),
         '',
