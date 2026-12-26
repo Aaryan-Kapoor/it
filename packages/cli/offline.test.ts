@@ -741,6 +741,12 @@ const program = (script: string) => {
   return at
 }
 
+/**
+ * How long a wall that does not stand is given here before the browser is refused, for a test that is about the refusal.
+ * The service's own time for it is held by the test of a service that leaves its pages to a grid. No less than this, as a
+ * browser may be asked again only after three seconds.
+ */
+const REFUSED = { seen: 5000 }
 describe('the walls of a browser, tried each time it starts', () => {
   test.runIf(using).each([
     ['WebRTC offers an address of this machine', '--webrtc-ip-handling-policy=default', /WebRTC offered an address/],
@@ -749,7 +755,7 @@ describe('the walls of a browser, tried each time it starts', () => {
   ])(
     'refuse it where %s, whatever it was told',
     async (_, told, why) => {
-      const refusing = launch({ browser: using!.browser }, [told])
+      const refusing = launch({ browser: using!.browser }, [told], undefined, undefined, REFUSED)
       await expect(refusing).rejects.toBeInstanceOf(WallsDown)
       await expect(refusing).rejects.toThrow(why)
     },
@@ -778,16 +784,23 @@ describe('the walls of a browser, tried each time it starts', () => {
     'refuse it though WebRTC, having offered an address, says nothing for a while, as on a busy machine',
     async () => {
       let asked = 0
-      const refusing = launch({ browser: using!.browser }, ['--webrtc-ip-handling-policy=default'], (begun) => {
-        const send = begun.send.bind(begun)
-        // The third time it is asked, it is never set going, and so has nothing to say
-        begun.send = (method, params, session) =>
-          method === 'Runtime.evaluate' && ++asked === 3
-            ? send(method, { ...params, expression: String(params?.expression).replace('pc.setLocalDescription()', '') }, session)
-            : send(method, params, session)
-      })
+      const refusing = launch(
+        { browser: using!.browser },
+        ['--webrtc-ip-handling-policy=default'],
+        (begun) => {
+          const send = begun.send.bind(begun)
+          // The second time it is asked, it is never set going, and so has nothing to say
+          begun.send = (method, params, session) =>
+            method === 'Runtime.evaluate' && ++asked === 2
+              ? send(method, { ...params, expression: String(params?.expression).replace('pc.setLocalDescription()', '') }, session)
+              : send(method, params, session)
+        },
+        undefined,
+        // Time for it to be asked again once it has said nothing for three seconds, on a busy machine too
+        { seen: 8000 },
+      )
       await expect(refusing).rejects.toBeInstanceOf(WallsDown)
-      expect(asked).toBeGreaterThan(3)
+      expect(asked).toBeGreaterThan(2)
     },
     60_000,
   )
@@ -1064,7 +1077,7 @@ describe('a page in a browser an organisation manages', () => {
     const chrome = managed({ WebRtcIPHandling: 'default_public_interface_only' })
     if (!chrome) return skip('no Chrome here that can be managed for a test')
     try {
-      await expect(launch({ browser: chrome.browser })).rejects.toThrow(/WebRTC sent something/)
+      await expect(launch({ browser: chrome.browser }, [], undefined, undefined, REFUSED)).rejects.toThrow(/WebRTC sent something/)
     } finally {
       chrome.undo()
     }
