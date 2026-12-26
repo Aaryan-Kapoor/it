@@ -699,87 +699,127 @@ export const showOn = mutation({
 const runIdentity = (machineId: Id<'machines'>, r: { harness: string; sessionId: string; run?: string; since: number }): string =>
   JSON.stringify([machineId, r.harness, r.sessionId, r.run ?? r.since])
 
+/** A workspace's conversation as the site shows it, the oldest first. `actions` are the newest things sent to it. */
+async function messagesOf(ctx: QueryCtx, ws: Doc<'workspaces'>, actions: Doc<'actions'>[]) {
+  const messages = (
+    await ctx.db
+      .query('workspaceMessages')
+      .withIndex('by_workspace', (q) => q.eq('workspaceId', ws._id))
+      .order('desc')
+      .take(LIMITS.workspaceMessages)
+  ).reverse()
+  // The action each of the person's messages went as: among the newest read above, or else by
+  // itself. One whose record has gone was handed over more than a week ago, or never taken in a month
+  const sent = new Map<string, Doc<'actions'> | null>(actions.map((x) => [x._id, x]))
+  for (const m of messages) if (m.actionId && !sent.has(m.actionId)) sent.set(m.actionId, await ctx.db.get(m.actionId))
+  return messages.map((m) => {
+    const x = m.actionId ? (sent.get(m.actionId) ?? null) : null
+    return {
+      id: m._id,
+      who: m.who,
+      text: m.text,
+      at: m.at,
+      actionId: m.actionId ?? null,
+      // Where it has got to, for one of the person's that It still keeps the record of
+      fate: x ? fateOf(x) : null,
+      handedAt: x?.delivery === 'handed_off' && x.route !== 'stopped' ? (x.handedAt ?? null) : null,
+      // The call it answers, where it is what the small page of a call sent when the person answered there
+      answers: answeredOf(m.answers),
+      // The files sent with it, by their names, kinds and sizes, numbered from 1 in this order
+      files: m.files ?? null,
+    }
+  })
+}
+/** The newest things sent to a workspace. */
+const actionsOf = (ctx: QueryCtx, ws: Doc<'workspaces'>) =>
+  ctx.db
+    .query('actions')
+    .withIndex('by_artifact', (q) => q.eq('artifactId', ws.page))
+    .order('desc')
+    .take(ACTIONS_SHOWN)
+
+/** A workspace's conversation by itself: read again, and sent again, only where something in it changes. */
+export const messages = query({
+  args: { key: v.string() },
+  handler: async (ctx, { key }) => {
+    const { user } = await requireBrowser(ctx)
+    const ws = await ownWorkspace(ctx, user._id, key)
+    return messagesOf(ctx, ws, await actionsOf(ctx, ws))
+  },
+})
+
+/** A workspace but for its conversation: its pages, the one it shows, and how its agent stands. `actions` are the newest things sent to it. */
+async function standingOf(ctx: QueryCtx, user: Doc<'users'>, ws: Doc<'workspaces'>, actions: Doc<'actions'>[]) {
+  const machine = await ctx.db.get(ws.machineId)
+  const pages = ws.conversation
+    ? (
+        await ctx.db
+          .query('artifacts')
+          .withIndex('by_user_conversation', (q) => q.eq('userId', user._id).eq('session.harness', ws.harness).eq('session.id', ws.conversation))
+          .take(QUOTA.artifacts)
+      )
+        .filter((a) => a.machineId === ws.machineId && a.currentVersion !== undefined && a.workspace === undefined)
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+    : []
+  const at = noted(ws)
+  const run = machine && !machine.revoked ? (machine.runs ?? []).find((r) => r.harness === at.harness && r.sessionId === at.sessionId) : undefined
+  return {
+    ...(await summary(ctx, ws, machine, LIMITS.workspaceDoings)),
+    // With the system it runs on, by which a command for its terminal is written: a screen is not given the machines, and is shown the same command
+    machine: { id: ws.machineId, name: machine?.name ?? null, system: machine?.system ?? null },
+    bound: ws.conversation !== undefined,
+    // The agent app's own id for the conversation, as a page gives its conversation's: what resumes it in a terminal
+    conversation: ws.conversation ?? null,
+    machineSeenAt: machine && !machine.revoked && machine.connectorVersion !== undefined && machine.offAt === undefined ? machine.lastSeenAt : null,
+    machineGone: !machine || machine.revoked,
+    pages: pages.map((a) => ({ slug: a.slug, title: a.title, version: a.currentVersion!, updatedAt: a.updatedAt })),
+    turn: ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }) : null,
+    run: run ? { since: run.since, stopping: run.stop === true, identity: runIdentity(ws.machineId, run) } : null,
+    // Where what was sent to the workspace has got to, newest first, in the shape `actions.forArtifact` gives for a page
+    actions: actions.map((x) => ({
+      id: x._id,
+      name: x.name,
+      at: x.createdAt,
+      madeAt: madeOf(x),
+      delivery: x.delivery,
+      route: x.route ?? null,
+      outcome: x.outcome ?? null,
+      handedAt: x.handedAt ?? null,
+      settledAt: x.settledAt ?? null,
+    })),
+    startedOn: ws.startedOn ?? null,
+    stoppedAt: ws.stoppedAt ?? null,
+    // What it was started again as, for a browser that still has it open to lead there
+    again: await startedAgainAs(ctx, user._id, ws.key),
+  }
+}
+
+/**
+ * One workspace without its conversation, which `messages` gives by itself. `newest` is the last
+ * message of that conversation, by which whoever puts the two together sees that they belong together.
+ */
+export const standing = query({
+  args: { key: v.string() },
+  handler: async (ctx, { key }) => {
+    const { user } = await requireBrowser(ctx)
+    const ws = await ownWorkspace(ctx, user._id, key)
+    const newest = await ctx.db
+      .query('workspaceMessages')
+      .withIndex('by_workspace', (q) => q.eq('workspaceId', ws._id))
+      .order('desc')
+      .first()
+    return { ...(await standingOf(ctx, user, ws, await actionsOf(ctx, ws))), newest: newest?._id ?? null }
+  },
+})
+
 /** One workspace in full: its messages, the pages of its conversation, the one it shows, and how its agent stands. Archived ones too. */
 export const get = query({
   args: { key: v.string() },
   handler: async (ctx, { key }) => {
     const { user } = await requireBrowser(ctx)
     const ws = await ownWorkspace(ctx, user._id, key)
-    const machine = await ctx.db.get(ws.machineId)
-    const messages = (
-      await ctx.db
-        .query('workspaceMessages')
-        .withIndex('by_workspace', (q) => q.eq('workspaceId', ws._id))
-        .order('desc')
-        .take(LIMITS.workspaceMessages)
-    ).reverse()
-    const pages = ws.conversation
-      ? (
-          await ctx.db
-            .query('artifacts')
-            .withIndex('by_user_conversation', (q) => q.eq('userId', user._id).eq('session.harness', ws.harness).eq('session.id', ws.conversation))
-            .take(QUOTA.artifacts)
-        )
-          .filter((a) => a.machineId === ws.machineId && a.currentVersion !== undefined && a.workspace === undefined)
-          .sort((a, b) => b.updatedAt - a.updatedAt)
-      : []
-    const actions = await ctx.db
-      .query('actions')
-      .withIndex('by_artifact', (q) => q.eq('artifactId', ws.page))
-      .order('desc')
-      .take(ACTIONS_SHOWN)
-    const at = noted(ws)
-    const run = machine && !machine.revoked ? (machine.runs ?? []).find((r) => r.harness === at.harness && r.sessionId === at.sessionId) : undefined
-    // The action each of the person's messages went as: among the newest read above, or else by
-    // itself. One whose record has gone was handed over more than a week ago, or never taken in a month
-    const sent = new Map<string, Doc<'actions'> | null>(actions.map((x) => [x._id, x]))
-    for (const m of messages) if (m.actionId && !sent.has(m.actionId)) sent.set(m.actionId, await ctx.db.get(m.actionId))
-    return {
-      ...(await summary(ctx, ws, machine, LIMITS.workspaceDoings)),
-      // With the system it runs on, by which a command for its terminal is written: a screen is not given the machines, and is shown the same command
-      machine: { id: ws.machineId, name: machine?.name ?? null, system: machine?.system ?? null },
-      bound: ws.conversation !== undefined,
-      // The agent app's own id for the conversation, as a page gives its conversation's: what resumes it in a terminal
-      conversation: ws.conversation ?? null,
-      machineSeenAt: machine && !machine.revoked && machine.connectorVersion !== undefined && machine.offAt === undefined ? machine.lastSeenAt : null,
-      machineGone: !machine || machine.revoked,
-      messages: messages.map((m) => {
-        const x = m.actionId ? (sent.get(m.actionId) ?? null) : null
-        return {
-          id: m._id,
-          who: m.who,
-          text: m.text,
-          at: m.at,
-          actionId: m.actionId ?? null,
-          // Where it has got to, for one of the person's that It still keeps the record of
-          fate: x ? fateOf(x) : null,
-          handedAt: x?.delivery === 'handed_off' && x.route !== 'stopped' ? (x.handedAt ?? null) : null,
-          // The call it answers, where it is what the small page of a call sent when the person answered there
-          answers: answeredOf(m.answers),
-          // The files sent with it, by their names, kinds and sizes, numbered from 1 in this order
-          files: m.files ?? null,
-        }
-      }),
-      pages: pages.map((a) => ({ slug: a.slug, title: a.title, version: a.currentVersion!, updatedAt: a.updatedAt })),
-      turn: ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }) : null,
-      run: run ? { since: run.since, stopping: run.stop === true, identity: runIdentity(ws.machineId, run) } : null,
-      // Where what was sent to the workspace has got to, newest first, in the shape `actions.forArtifact` gives for a page
-      actions: actions.map((x) => ({
-        id: x._id,
-        name: x.name,
-        at: x.createdAt,
-        madeAt: madeOf(x),
-        delivery: x.delivery,
-        route: x.route ?? null,
-        outcome: x.outcome ?? null,
-        handedAt: x.handedAt ?? null,
-        settledAt: x.settledAt ?? null,
-      })),
-      startedOn: ws.startedOn ?? null,
-      stoppedAt: ws.stoppedAt ?? null,
-      // What it was started again as, for a browser that still has it open to lead there
-      again: await startedAgainAs(ctx, user._id, ws.key),
-    }
+    const actions = await actionsOf(ctx, ws)
+    return { ...(await standingOf(ctx, user, ws, actions)), messages: await messagesOf(ctx, ws, actions) }
   },
 })
 

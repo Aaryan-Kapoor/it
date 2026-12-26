@@ -18,8 +18,13 @@ const CLICK_COMES_MS = 400
 /** How long passes from one frame the browser draws to the next at most, before the site is taken to have stood still. */
 const DRAWN_MS = 100
 
-/** What was pressed, or else what was under the pointer. */
-const thingOf = (el: Element): Element => el.closest(PRESSABLE) ?? el
+/**
+ * What was pressed, or else what was under the pointer. The shield that lies over a player for a
+ * moment as it moves (embeds.ts) is the player: with it down, nothing has come up there that was not
+ * in sight before, and a press that the shield took is not followed by a while in which the player
+ * takes none either.
+ */
+const thingOf = (el: Element): Element => (el.matches('.embed-shield') ? el.previousElementSibling : el.closest(PRESSABLE)) ?? el
 /** What it says it does. A field says what is typed in it, which is no part of that. */
 const wordsOf = (el: Element): string =>
   el.matches(PRESSABLE) && !el.matches('input, select, textarea') ? (el.getAttribute('aria-label') ?? el.textContent ?? '') : ''
@@ -151,15 +156,16 @@ export function guardPresses(): () => void {
   }
   /** Looks at what lies there now: what comes later than at once, and what is still on its way up, counts from when it came. */
   const look = () => {
-    if (!first || cover) return
-    const el = document.elementFromPoint(first.x, first.y)
+    if (!first) return
+    // Through the cover, where there is one: what comes over a frame that is covered has only just come too
+    const el = cover ? document.elementsFromPoint(first.x, first.y).find((e) => e !== cover) : document.elementFromPoint(first.x, first.y)
     const under = el && thingOf(el)
     if (!under || under === first.under) return
     first.under = under
     if (!isNew(under, first.x, first.y, first)) return
     looked = performance.now()
     first.until = looked + CALL_STILL_MS
-    if (under.tagName === 'IFRAME') cover = coverOver(first.x - first.near, first.y - first.near, 2 * first.near, 2 * first.near)
+    if (under.tagName === 'IFRAME' && !cover) cover = coverOver(first.x - first.near, first.y - first.near, 2 * first.near, 2 * first.near)
   }
   // As soon as anything is drawn, so that no press finds a frame that has come and no cover yet, and
   // on each frame the browser draws, as what is on its way up moves with nothing drawn anew

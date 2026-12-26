@@ -1263,8 +1263,19 @@ async function control(it: Service, request: Request, asked: Asked): Promise<Res
         return true
       }),
     )
-    it.log.log('control.stage', { prefix, files: clean.length, ...(left ? { left } : {}) })
-    return json(200, { ok: true })
+    // What the page's versions before this one have already need not be sent. Which of the files
+    // those are is said by their places among the ones declared
+    const have = VERSION_PREFIX.test(prefix)
+      ? await it.files.reuse(prefix, clean, (move) =>
+          it.records.together(() => {
+            if (it.records.wasDeleted(prefix)) return false
+            move()
+            return true
+          }),
+        )
+      : new Set<string>()
+    it.log.log('control.stage', { prefix, files: clean.length, ...(left ? { left } : {}), ...(have.size > 0 ? { have: have.size } : {}) })
+    return json(200, { ok: true, have: clean.flatMap((f, i) => (have.has(f.path) ? [i] : [])) })
   }
 
   if (op === 'verify') {

@@ -393,6 +393,28 @@ export const notLetRead = (asked, from = 'null') =>
   new RegExp(`^Access to fetch at '${literally(asked)}' from origin '${literally(from)}' has been blocked by CORS policy`)
 /** For the live connection to a site, refused or with nothing there to make it to: the site's own, at the address the site keeps it at, and no other connection. */
 export const noConnectionTo = (site) => new RegExp(`^WebSocket connection to '${literally(site.replace(/^http/, 'ws'))}/api/[^'/]+/sync' failed`)
+/**
+ * For something the site sent on its live connection just as It was closing it. It says goodbye
+ * before it cuts a connection, and for the moment in between the browser takes nothing more. The
+ * site sends it again once it is connected again. The browser says neither which connection nor
+ * to where.
+ */
+export const SENT_AS_IT_CLOSED = /^WebSocket is already in CLOSING or CLOSED state\.$/
+/** What the client of the live connection writes as the backend closes the connection by itself, for being asked too much at that moment. */
+const CLOSED_BY_BACKEND = /^log: WebSocket closed with code 1013\b/
+/**
+ * The same words where nobody closes or restarts anything. The backend ends a tab's live
+ * connection by itself when a change the tab asked for could not be made for all the others
+ * asking at that moment, as when many tabs report themselves at once. The client writes that down
+ * and connects again, and sends again whatever was not answered. So it is foreseen only as often
+ * as the browser wrote of such a closing from here on, a few messages for each, and only in a tab that
+ * is seen to have come back afterwards.
+ */
+export const sentAsBackendClosed = (who, because) => {
+  const before = who.said.length
+  const closings = () => who.said.slice(before).filter((line) => CLOSED_BY_BACKEND.test(line)).length
+  return { says: SENT_AS_IT_CLOSED, comesBack: true, times: () => 3 * closings(), may: true, because }
+}
 /** For a page that tried to take the tab it is shown in elsewhere and may not: by the address the tab is at. */
 export const mayNotLeave = (tab) => new RegExp(`^Unsafe attempt to initiate navigation for frame with URL '${literally(tab)}'`)
 /**
