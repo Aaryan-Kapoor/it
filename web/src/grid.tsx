@@ -57,6 +57,7 @@ import {
   type WorkspaceCardRow,
   workspaceCard,
 } from './grid-data'
+import { useMachineList } from './heard'
 import { composing, DIALOG_OR_MENU, openInSight } from './keys'
 import { ago, api, displayKey, heardBy, type Id, navigate, onAnswered, onShownAgain, refusal, serverNow, useBackendTakes, useNow } from './lib'
 import { Menu, type MenuAt, type MenuRow, useAway } from './menu'
@@ -67,7 +68,7 @@ import { openPill, Pill } from './pill'
 import { byFinger } from './pointer'
 import { useKept } from './quietly'
 import { useSession } from './session'
-import type { MachineRow, ScreenRow } from './start-data'
+import type { ScreenRow } from './start-data'
 import { theirs } from './theirs'
 import { backSaid, giveName, pinnedSaid, sayArchived, useConnected, useNameField } from './workspace-data'
 import './grid.css'
@@ -278,7 +279,7 @@ export function PagesGrid({
   onQuery: (q: string) => void
 }) {
   const list = useKept(api.workspaces.list, {}) as WorkspaceCardRow[] | undefined
-  const machines = useKept(api.machines.list, {}) as MachineRow[] | undefined
+  const machines = useMachineList()
   const takesScreens = useBackendTakes(TAKES.screens)
   const screensSaid = useKept(api.displays.screens, takesScreens ? { key: displayKey() } : 'skip', true) as ScreenRow[] | undefined
   // On Back the screen names may still be loading. Keep the cards in place so the
@@ -946,7 +947,7 @@ export function Card({
       <div className="card-frame-box" title={c.sentence ?? undefined}>
         <a
           // `cover` is the name every card's link has had, which scripts find a page's card by
-          className="cover card-preview"
+          className={`cover card-preview${c.sentence || c.mark ? ' card-preview--said' : ''}`}
           href={c.href}
           data-key={c.key}
           // Named for the page, how it stands, and what its badges say, which a name in place of the link's content would hide

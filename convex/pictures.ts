@@ -132,6 +132,13 @@ export const keep = mutation({
   },
 })
 
+/** Whether two files are the same, byte for byte. */
+function equal(a: ArrayBuffer | undefined, b: ArrayBuffer): boolean {
+  if (a?.byteLength !== b.byteLength) return false
+  const [one, other] = [new Uint8Array(a), new Uint8Array(b)]
+  return one.every((byte, i) => byte === other[i])
+}
+
 /** Who has a page, as a picture of it notes it: the machine and the conversation. */
 const ownerOf = (a: Doc<'artifacts'>): string => JSON.stringify([a.machineId ?? null, a.session?.harness ?? null, a.session?.id ?? null])
 
@@ -162,7 +169,10 @@ async function keepPicture(
   const before = all.find((p) => p.scheme === drawnIn)
   const standing = by === 'copy' ? (all.find((p) => p.both && p.version === version) ?? before) : before
   if (standing?.version === version && (standing.revision > revision || (standing.revision === revision && by === 'copy'))) return false
-  const file = await ctx.db.insert('pictureFiles', { userId: artifact.userId, bytes })
+  // Drawn the same to the last byte, as where what changed is nothing the picture shows: the file
+  // kept before stays, and no screen that holds it asks for it again
+  const same = before?.type === type && before.size === bytes.byteLength && equal((await ctx.db.get(before.file))?.bytes, bytes)
+  const file = same ? before.file : await ctx.db.insert('pictureFiles', { userId: artifact.userId, bytes })
   const now = {
     userId: artifact.userId,
     artifactId: artifact._id,
@@ -178,7 +188,7 @@ async function keepPicture(
     owner: ownerOf(artifact),
   }
   if (before) {
-    await ctx.db.delete(before.file)
+    if (!same) await ctx.db.delete(before.file)
     await ctx.db.replace(before._id, now)
   } else await ctx.db.insert('pictures', now)
   // An earlier It's still copy may have drawn the markup of a page that its scripts change: once
@@ -433,10 +443,15 @@ export const index = query({
       .collect()
     const out: { artifactId: Id<'artifacts'>; scheme: 'light' | 'dark'; file: Id<'pictureFiles'>; type: string; current: boolean }[] = []
     const kept = new Set(all.map((p) => `${p.artifactId}:${p.scheme}`))
+    // Each page and its revision once, for its pictures in both schemes, and all of them asked for at
+    // once: one after another, each reading waits for the one before it
+    const pages = new Map(
+      await Promise.all([...new Set(all.map((p) => p.artifactId))].map(async (id) => [id, await Promise.all([ctx.db.get(id), revisionNow(ctx, id)])] as const)),
+    )
     for (const p of all) {
-      const artifact = await ctx.db.get(p.artifactId)
+      const [artifact, revision] = pages.get(p.artifactId)!
       if (!artifact || artifact.userId !== c.user._id || artifact.currentVersion === undefined) continue
-      const current = artifact.currentVersion === p.version && (await revisionNow(ctx, p.artifactId)) === p.revision
+      const current = artifact.currentVersion === p.version && revision === p.revision
       if (!current && (older !== true || p.by === undefined || p.owner !== ownerOf(artifact))) continue
       out.push({ artifactId: p.artifactId, scheme: p.scheme, file: p.file, type: p.type, current })
       // The picture for both schemes is given as the one of the other too, so that no screen draws one of its own in its place

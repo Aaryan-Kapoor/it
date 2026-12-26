@@ -2,7 +2,7 @@
 // owner's, from the machine It runs on with `it site`, and as a screen's, with a code that the
 // owner's browser shows under Displays.
 import { createHash } from 'node:crypto'
-import { chromium, firefox } from 'playwright'
+import { chromium, firefox, webkit } from 'playwright'
 import { it, noteWhenSeen, patiently, STACK } from './lib.mjs'
 import { redact } from './logs.mjs'
 
@@ -42,6 +42,7 @@ export const BROWSERS = {
     firefox.launch({
       firefoxUserPrefs: { ...FIREFOX_SHIPPED, 'browser.contentblocking.category': 'strict', 'privacy.trackingprotection.enabled': true },
     }),
+  webkit: () => webkit.launch(),
 }
 export const BROWSER = process.env.IT_BROWSER ?? 'chromium'
 

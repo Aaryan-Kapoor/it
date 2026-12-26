@@ -1,5 +1,4 @@
 import {
-  ALIVE,
   CONVERSATIONS_OWN,
   HARNESSES,
   type Harness,
@@ -29,8 +28,10 @@ import { internalMutation, type MutationCtx, mutation, query } from './_generate
 import { pressedAt, stoppedSince } from './actions'
 import { type Browser, ownMachine, requireMachine, requireOwner } from './lib/authz'
 import { fail } from './lib/errors'
+import { forgetHeard, HEARD_WRITTEN_MS, heardFrom, heardNow, withHeard } from './lib/heard'
 import { NOT_LOADED_MOST } from './lib/listening'
 import { log } from './lib/log'
+import { same as says } from './lib/same'
 import { byPerson, followPage, workspaceOf } from './lib/workspace'
 import { addonRuntime, session } from './schema'
 import { lineOf, pairedOf, revokeMachine } from './sessions'
@@ -71,18 +72,20 @@ const view = (m: Doc<'machines'>) => ({
  * The person's machines. Shown, and changed, only in the owner's browser. Beside each is what
  * revoking it would take along: how many paired browsers descend from it, whether the browser
  * that asks is one of them, and how many machines. `runsIt` says that the machine was enrolled
- * by the service itself and with nobody's code: it is the machine It runs on.
+ * by the service itself and with nobody's code: it is the machine It runs on. With `heard` false
+ * `lastSeenAt` is what the machine's own record says, and `heard` tells the rest.
  */
 export const list = query({
-  args: {},
-  handler: async (ctx) => {
+  args: { heard: v.optional(v.boolean()) },
+  handler: async (ctx, { heard }) => {
     const { user, session } = await requireOwner(ctx)
     const all = await ctx.db
       .query('machines')
       .withIndex('by_user', (q) => q.eq('userId', user._id).eq('revoked', false))
       .take(QUOTA.machines)
     const paired = await pairedOf(ctx, user._id)
-    return all.map((m) => {
+    const seen = heard === false ? all : await Promise.all(all.map((m) => withHeard(ctx, m)))
+    return seen.map((m) => {
       // The machine itself, and every machine that enrolled with a code it or one of its own asked for
       const line = lineOf(all, [m._id])
       const browsers = paired.filter((s) => s.byMachine && line.has(s.byMachine))
@@ -92,6 +95,24 @@ export const list = query({
         descendants: { browsers: browsers.length, mine: browsers.some((s) => s._id === session._id), machines: line.size - 1 },
       }
     })
+  },
+})
+
+/**
+ * When each of the person's machines was last heard from, by its id: the one thing in `list` that
+ * changes while nothing happens, told by itself so that the machines are not read and sent again
+ * for it. The site joins it to them (web/src/heard.ts), and asks `list` for all of it where this
+ * does not say it of every machine there.
+ */
+export const heard = query({
+  args: {},
+  handler: async (ctx) => {
+    const { user } = await requireOwner(ctx)
+    const all = await ctx.db
+      .query('machines')
+      .withIndex('by_user', (q) => q.eq('userId', user._id).eq('revoked', false))
+      .take(QUOTA.machines)
+    return Object.fromEntries(await Promise.all(all.map(async (m) => [m._id, await heardFrom(ctx, m)] as const))) as Record<string, number>
   },
 })
 
@@ -639,13 +660,16 @@ export const inherit = internalMutation({
   },
 })
 
-/** What the connector on this machine should be doing. It subscribes to this. */
+/**
+ * What the connector on this machine should be doing. It subscribes to this, and is told it again
+ * each time it reports, which is how what it could not do the first time is tried once more.
+ */
 export const me = query({
   args: {},
   handler: async (ctx) => {
     const { machine } = await requireMachine(ctx)
     return {
-      ...view(machine),
+      ...view(await withHeard(ctx, machine)),
       // The stops the person asked of this machine's conversations, each by its conversation and
       // when it was asked, the newest of each: the connector puts one asked since it last heard to
       // the thread of T3 Code that holds the conversation, where one does, since It runs nothing
@@ -700,7 +724,7 @@ export const inventory = mutation({
   handler: async (ctx, { harnesses }) => {
     const { machine } = await requireMachine(ctx)
     const clean = kept(harnesses)
-    if (JSON.stringify(machine.harnesses ?? []) !== JSON.stringify(clean)) await ctx.db.patch(machine._id, { harnesses: clean })
+    if (!says(machine.harnesses ?? [], clean)) await ctx.db.patch(machine._id, { harnesses: clean })
     return null
   },
 })
@@ -758,7 +782,7 @@ export const report = mutation({
       (t) => t.state === 'asked' || t.state === 'working' || clean.some((h) => h.id === t.harness && h.addon === 'disabled'),
     )
     const same =
-      JSON.stringify(machine.harnesses ?? []) === JSON.stringify(clean) &&
+      says(machine.harnesses ?? [], clean) &&
       turns.length === (machine.turnOn ?? []).length &&
       machine.connectorVersion === connectorVersion &&
       machine.latest === knows &&
@@ -768,9 +792,13 @@ export const report = mutation({
       JSON.stringify(machine.modes ?? null) === JSON.stringify(chooses ?? null) &&
       JSON.stringify(machine.starts ?? null) === JSON.stringify(startsNow ?? null) &&
       !first
-    // Written each time it says so, less a little for a report that comes a moment early: the
-    // site calls a machine off once it has been quiet for a few of these
-    if (!same || machine.offAt !== undefined || Date.now() - machine.lastSeenAt > ALIVE.everyMs - 5_000) {
+    // Its own record is written with something new, and once an hour for an It from before what it
+    // says otherwise was kept apart (lib/heard.ts), or where it says a time that is still to come,
+    // from before the clock was set back. That it is there is noted apart each time it says so
+    const quiet = Date.now() - machine.lastSeenAt
+    const nothingNew = same && machine.offAt === undefined && quiet >= 0 && quiet < HEARD_WRITTEN_MS
+    if (!nothingNew || !(await heardNow(ctx, machine))) {
+      await forgetHeard(ctx, machine._id)
       await ctx.db.patch(machine._id, {
         harnesses: clean,
         connectorVersion: connectorVersion.slice(0, 40),

@@ -623,8 +623,8 @@ function Others({ mine }: { mine: (c: OpenCall) => boolean }) {
     <button type="button" className="need-others" aria-label={others.said} onClick={() => navigate(hrefOf(others.first))}>
       <i aria-hidden="true" />
       <b>{n}</b>
-      <span>{words.join(' ')}</span>
-      <Glyph name="right" size={13} />
+      <span className="need-others-words">{words.join(' ')}</span>
+      <Glyph name="right" size={13} className="need-others-go" />
     </button>
   )
 }

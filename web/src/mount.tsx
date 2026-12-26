@@ -278,8 +278,8 @@ export interface MadeBy {
   owner: string
 }
 
-/** Each showing needs its own ticket, including a retry after a document failed to load. */
-export function askForPage(convex: ReturnType<typeof useConvex>, artifactId: Id<'artifacts'>, wanted: () => boolean) {
+/** The showing and then its ticket, each asked for by itself, as a backend takes it that cannot give both at once. */
+function askInTwo(convex: ReturnType<typeof useConvex>, artifactId: Id<'artifacts'>, wanted: () => boolean) {
   let made = false
   return askTwice(
     convex,
@@ -299,9 +299,13 @@ export function askForPage(convex: ReturnType<typeof useConvex>, artifactId: Id<
   })
 }
 
-/** A click on a card asks once where the backend can make the showing and give its ticket together. */
-export function openFromCard(convex: ReturnType<typeof useConvex>, artifactId: Id<'artifacts'>, wanted: () => boolean) {
-  if (!backendTakes(TAKES.openPage)) return askForPage(convex, artifactId, wanted)
+/**
+ * Each showing needs its own ticket, including a retry after a document failed to load and the
+ * showing of a new version. It is asked for once, showing and ticket together, where the backend
+ * can give both.
+ */
+export function askForPage(convex: ReturnType<typeof useConvex>, artifactId: Id<'artifacts'>, wanted: () => boolean) {
+  if (!backendTakes(TAKES.openPage)) return askInTwo(convex, artifactId, wanted)
   return askTwice(
     convex,
     async (calls) => {

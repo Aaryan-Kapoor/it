@@ -217,6 +217,20 @@ export const TAKES = {
    * the others as the notifications are opened, since such a one would count every one of them as put away.
    */
   notificationsOpened: 'notifications.seen.opened',
+  /**
+   * When each machine was last heard from, told by itself (`machines.heard`), and the list of
+   * machines asked for without it (`heard` false), so that it is not read and sent again each time
+   * a machine says that it is there. The site asks so only where the backend names this, since an
+   * older one refuses the whole query.
+   */
+  heard: 'machines.heard',
+  /**
+   * Which pages' agents are at work (`artifacts.atWork`) and which said something since their page
+   * changed (`artifacts.spoken`), told by themselves, and the list of pages asked for without either
+   * (`lately` false), so that a turn or a line does not have every page sent again. The site asks so
+   * only where the backend names this, since an older one refuses the whole query.
+   */
+  lately: 'artifacts.lately',
 } as const
 
 /** Whether a notification waits for the person, as one that asks something or was marked to stay does, where any other goes by itself. */

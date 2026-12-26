@@ -4519,7 +4519,7 @@ describe('the backend program, as it is started', () => {
   )
 
   test.skipIf(!program || windows)(
-    'is started with nothing around it that names a proxy, told to keep the earlier versions of what it holds, and its notes of the jobs it has run, for an hour, and told to give a function five seconds',
+    'is started with nothing around it that names a proxy, told to keep the earlier versions of what it holds, and its notes of the jobs it has run, for an hour, to give a function five seconds, and to let go of an engine that has had nothing to run for half a minute',
     async () => {
       const config = makeConfig()
       const around = path.join(scratch, 'around')
@@ -4531,6 +4531,7 @@ describe('the backend program, as it is started', () => {
         expect(given).toContain('DOCUMENT_RETENTION_DELAY=3600')
         expect(given).toContain('SCHEDULED_JOB_RETENTION=3600')
         expect(given).toContain('DATABASE_UDF_USER_TIMEOUT_SECONDS=5')
+        expect(given).toContain('ISOLATE_IDLE_TIMEOUT_SECONDS=30')
         // The rest of what the service has around it is the program's too
         expect(given).toContain(`IT_HOME=${folder}`)
         await backend.stop()
@@ -4643,8 +4644,12 @@ describe('the backend program, as it is started', () => {
       // The person's files, and the page's now and twenty minutes on
       expect([jobs.length, files.attempts > 0, later.attempts, later.thenDeleteUser]).toEqual([3, true, 0, undefined])
       expect(held('users').map((one) => [one._id, typeof one.deletedAt])).toEqual([[person, 'number']])
-      // The jobs that are still to run are noted as they were: the next try of each deletion, and the one twenty minutes on
-      expect(first.filter((note) => note.stands === 'pending').map((note) => note.runs)).toEqual(['content.js:run', 'content.js:run', 'content.js:run'])
+      // The jobs that are still to run are noted as they were: the next try of each deletion, and the one twenty minutes
+      // on. The looks for what an earlier It left, a minute and five minutes after the functions were loaded, come beside them
+      const looks = ['delivery.js:dateOld', 'artifacts.js:clearOldStops', 'workspaces.js:settleOld']
+      const toCome = (found: ReturnType<typeof notes>) =>
+        found.filter((note) => note.stands === 'pending' && !looks.includes(note.runs)).map((note) => note.runs)
+      expect(toCome(first)).toEqual(['content.js:run', 'content.js:run', 'content.js:run'])
       // Of the jobs that have run, the cleaning's four, the ones that removed the person's records and the tries so far,
       // no note is older than the program was told to keep them, give or take the moment it takes to clear one
       const ran = run(first)
@@ -4661,7 +4666,7 @@ describe('the backend program, as it is started', () => {
       const last = await looked((found) => !found.some((note) => ran.some((one) => one.id === note.id)))
       // Every note of a job that had run by the first look is gone, and the job twenty minutes on is still to run
       expect(last.filter((note) => ran.some((one) => one.id === note.id))).toEqual([])
-      expect(last.filter((note) => note.stands === 'pending').length).toBe(3)
+      expect(toCome(last).length).toBe(3)
       expect(held('contentJobs').find((job) => job._id === later._id)).toMatchObject({ attempts: 0 })
       expect(held('_scheduled_job_args').length).toBe(last.length)
     },

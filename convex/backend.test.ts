@@ -4872,6 +4872,8 @@ describe('showing a page', () => {
 describe('still pictures of pages', () => {
   // The first bytes of a PNG, which is all the backend reads of a picture
   const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]).buffer
+  // And of another picture, as large
+  const OTHER = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 14]).buffer
   async function opened() {
     const t = backend()
     const alice = await person(t, 'alice')
@@ -5013,7 +5015,7 @@ describe('still pictures of pages', () => {
     await publish(m, 'plan')
     expect(await index()).toEqual([])
     expect(await keep({ revision: await revision() })).toEqual({ kept: false })
-    expect(await keep({ version: 2, revision: await revision() })).toEqual({ kept: true })
+    expect(await keep({ version: 2, revision: await revision(), bytes: OTHER })).toEqual({ kept: true })
     // One of each scheme, the newest taking the place of the one before, file and all
     expect(await keep({ version: 2, revision: await revision(), scheme: 'light' })).toEqual({ kept: true })
     const kept = (await index())!
@@ -5037,10 +5039,29 @@ describe('still pictures of pages', () => {
     await publish(m, 'plan')
     expect(await older()).toEqual([[first!.file, false]])
     // A newer one drawn takes its place
-    expect(await keep({ version: 2, revision: await revision() })).toEqual({ kept: true })
+    expect(await keep({ version: 2, revision: await revision(), bytes: OTHER })).toEqual({ kept: true })
     const [second] = (await index())!
     expect(second!.file).not.toBe(first!.file)
     expect(await older()).toEqual([[second!.file, true]])
+  })
+
+  test('a picture drawn anew that is the same to the last byte keeps its file, which no screen asks for again', async () => {
+    const { t, alice, m, key, index, keep, revision } = await opened()
+    expect(await keep()).toEqual({ kept: true })
+    const [first] = (await index())!
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":2}' })
+    expect(await index()).toEqual([])
+    expect(await keep({ revision: await revision() })).toEqual({ kept: true })
+    const [again] = (await index())!
+    expect(again!.file).toBe(first!.file)
+    const files = await alice.browser.query(api.pictures.files, { displayKey: key, files: [first!.file] })
+    expect(files.map((f) => new Uint8Array(f.bytes))).toEqual([new Uint8Array(PNG)])
+    // One as large that is not the same is another, and the one before goes
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":3}' })
+    expect(await keep({ revision: await revision(), bytes: OTHER })).toEqual({ kept: true })
+    const [other] = (await index())!
+    expect(other!.file).not.toBe(first!.file)
+    expect(await t.run(async (ctx) => (await ctx.db.query('pictureFiles').collect()).map((f) => f._id))).toEqual([other!.file])
   })
 
   test('no older picture is shown of a page that another conversation has now, or whose version was taken back, or that an earlier It kept', async () => {
@@ -5085,7 +5106,8 @@ describe('still pictures of pages', () => {
 
   test('the machine’s picture of a page takes the place of a still copy’s of the page as it is now, and not the other way', async () => {
     const { t, p, index, keep, revision } = await opened()
-    const offline = () => t.mutation(internal.pictures._keepOffline, { artifactId: p.artifactId, version: 1, revision: 0, scheme: 'dark' as const, bytes: PNG })
+    const offline = () =>
+      t.mutation(internal.pictures._keepOffline, { artifactId: p.artifactId, version: 1, revision: 0, scheme: 'dark' as const, bytes: OTHER })
     expect(await revision()).toBe(0)
     expect(await keep()).toEqual({ kept: true })
     const [copy] = (await index())!
@@ -5630,6 +5652,8 @@ describe('displays and machines', () => {
         'displays.used',
         'pictures.index.older',
         'notifications.seen.opened',
+        'machines.heard',
+        'artifacts.lately',
       ],
       now: expect.any(Number),
     })
@@ -6359,11 +6383,11 @@ describe('displays and machines', () => {
     expect(await onSite()).toMatchObject({ off: false, connectorVersion: '0.1.0' })
     expect((await page()).machineSeenAt).toBe(heardAt)
     // Said again too soon to be the next of them, it is not written a second time
-    await vi.advanceTimersByTimeAsync(10_000)
+    await vi.advanceTimersByTimeAsync(4_000)
     await report()
     expect((await onSite()).lastSeenAt).toBe(heardAt)
     // The next of them, half a minute after the first and a moment early, is
-    await vi.advanceTimersByTimeAsync(ALIVE.everyMs - 10_000 - 500)
+    await vi.advanceTimersByTimeAsync(ALIVE.everyMs - 4_000 - 500)
     await report()
     expect((await onSite()).lastSeenAt).toBe(heardAt + ALIVE.everyMs - 500)
     // So a machine that goes on saying so is never quiet for as long as the site takes to call it off
