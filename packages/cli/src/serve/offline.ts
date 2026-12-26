@@ -871,8 +871,8 @@ export interface PageToDraw {
   version: number
   revision: number
   state: unknown
-  /** Told whether the page is still at work, each time it says other than it did (`WATCH`). */
-  heard?(atWork: boolean): void
+  /** Told whether the page is still at work and, where it says so, how high it is laid out, each time it says other than it did (`WATCH`). */
+  heard?(atWork: boolean, height?: number): void
   /** Told once something that came in has been put at its end, before the page is heard. */
   cameIn?(): void
 }
@@ -898,10 +898,12 @@ const DONE = '__it/done'
 const CAME_IN = '__it/came-in'
 /**
  * Put first in a page being drawn, before anything of its own: says a moment after the page loaded
- * whether it is still at work, and when it no longer is. It is at work while its text or elements change,
- * and while it has set a timer that is to go off, once, within the time it could be given, as one that
- * shows "Loading…" until then has. What never ends is not waited for: a timer that sets itself again
- * counts once, and one that repeats does not. What fades or slides in as the page opens is not waited
+ * whether it is still at work, and when it no longer is, each time with the height it is laid out
+ * at: a new one once it has done what it does at a change of its size. It is at work while its text or
+ * elements change, and while it has set a timer that is to go off, once, within the time it could be
+ * given, as one that shows "Loading…" until then has. What never ends is not waited for: a timer that
+ * sets itself again counts once, or once more where a change of size has it set, and one that repeats
+ * does not. What fades or slides in as the page opens is not waited
  * for either, and is put where it comes to rest, once, as a still copy puts it
  * (packages/runtime/src/still.ts): by how long it takes itself, since on a slow computer it begins
  * well after the page has loaded; what comes in after that is waited for where it is short. What is
@@ -912,9 +914,9 @@ const WATCH = `(() => {
   if (parent !== top) return
   const set = window.setTimeout, clear = window.clearTimeout, ask = window.fetch, now = () => performance.now()
   const due = new Map(), ran = new WeakSet()
-  let changed = 0, said, end = Infinity
+  let changed = 0, said, end = Infinity, height = innerHeight, sized = false
   window.setTimeout = function setTimeout(run, ms, ...rest) {
-    if (typeof run !== 'function' || ran.has(run)) return set(run, ms, ...rest)
+    if (typeof run !== 'function' || (ran.has(run) && !sized)) return set(run, ms, ...rest)
     const id = set(function (...given) {
       due.delete(id)
       ran.add(run)
@@ -934,11 +936,22 @@ const WATCH = `(() => {
   const whole = (one) => one.effect.getComputedTiming().endTime / one.playbackRate
   const short = (one) => whole(one) <= ${COMES_LATER_MS}
   const atWork = () => now() - changed < ${STEP_MS} || [...due.values()].some(comes) || moving().some((one) => short(one) && comes(now() + left(one)))
+  const say = () => {
+    const how = (now() < end && atWork() ? '/${AT_WORK}?' : '/${DONE}?') + height
+    if (how !== said) ask((said = how)).catch(() => {})
+  }
   const look = () => {
-    const still = now() < end && atWork()
-    if (still !== said) ask((said = still) ? '/${AT_WORK}' : '/${DONE}').catch(() => {})
+    say()
     if (now() < end) set(look, 100)
   }
+  addEventListener('resize', () => {
+    sized = true
+    set(() => {
+      sized = false
+      height = innerHeight
+      if (said) say()
+    })
+  })
   addEventListener('load', () => {
     end = now() + ${SETTLE_MS + MORE_MS - STEP_MS}
     const loaded = now()
@@ -986,8 +999,10 @@ export function answers(page: PageToDraw, origin: string): (asked: Asked) => Pro
   })
   return async (asked) => {
     let file: string
+    let said: string
     try {
       const at = new URL(asked.url)
+      said = at.search.slice(1)
       if (`${at.protocol}//${at.host}` !== origin || (asked.method !== 'GET' && asked.method !== 'HEAD')) return null
       file = decodeURIComponent(at.pathname).replace(/^\/+/, '') || 'index.html'
     } catch {
@@ -1005,7 +1020,7 @@ export function answers(page: PageToDraw, origin: string): (asked: Asked) => Pro
       return give('', 'text/plain', 204)
     }
     if (file === AT_WORK || file === DONE) {
-      page.heard?.(file === AT_WORK)
+      page.heard?.(file === AT_WORK, Number(said))
       return give('', 'text/plain', 204)
     }
     if (!isSafePath(file) || file.startsWith('__it/')) return give('', 'text/plain', 404)
@@ -1022,8 +1037,8 @@ export interface Open {
   wait(ms: number): Promise<void>
   /** Shows the page as a screen set to this scheme does. */
   show(scheme: 'light' | 'dark'): Promise<void>
-  /** Has the page laid out anew, in the same size as before, where the browser may be behind the page. */
-  layOut?(): Promise<void>
+  /** Has the page laid out at another height, where the browser may be behind the page. */
+  layOut?(height: number): Promise<void>
   /** The top of the page as PNG, at a quarter of its size. */
   glance(): Promise<Buffer>
   /** The top of the page as WebP or JPEG, this wide. */
@@ -1047,14 +1062,17 @@ export async function draw(
   let working = false
   /** Whether the page has said how it is at all, which it does once what comes in has been put at its end. */
   let told = false
+  /** The height the page was laid out at when it last said how it is. */
+  let height = 0
   let cameIn = false
   let reading = 0
   let read = 0
   const heard: PageToDraw = {
     ...page,
-    heard: (atWork) => {
+    heard: (atWork, at) => {
       working = atWork
       told = true
+      height = at ?? height
     },
     cameIn: () => {
       cameIn = true
@@ -1080,10 +1098,15 @@ export async function draw(
       for (const until = Math.min(performance.now() + MORE_MS, began + ENOUGH_MS); atWork() && performance.now() < until; ) await open.wait(STEP_MS)
     }
     await rest()
-    // On a busy computer Chrome may go on showing what was put at its end as it was before. Laid out anew, it shows the
-    // page as it is. A page may notice that and draw something again, which it is given the time for
+    // On a busy computer Chrome may go on showing what was put at its end as it was before. Laid out anew, at another height
+    // and then at its own, it shows the page as it is. A page may notice that and draw something again, which it is given the
+    // time for: from when it has noticed, as on such a computer it may do so late, and until then what it said is of before
     if (cameIn && open.layOut) {
-      await open.layOut()
+      for (const other of [DOWN + 1, DOWN]) {
+        await open.layOut(other)
+        for (const until = Math.min(performance.now() + AGAIN_MS, began + ENOUGH_MS); height !== other && performance.now() < until; )
+          await new Promise((resolve) => setTimeout(resolve, 10))
+      }
       await open.wait(STEP_MS)
       await rest()
     }
@@ -1186,12 +1209,7 @@ async function openIn(browser: Browser, page: PageToDraw, scheme: 'light' | 'dar
         await browser.lower()
       },
       show,
-      layOut: async () => {
-        await size(DOWN + 1)
-        // Long enough to be drawn: with the two at once, a busy browser may never show the page at the other size
-        await new Promise((resolve) => setTimeout(resolve, 100))
-        await size(DOWN)
-      },
+      layOut: async (height) => void (await size(height)),
       glance: () => shoot(0.25, { format: 'png' }),
       shoot: (width) => shoot(width / ACROSS, { format: 'webp', quality: 82 }),
       close,

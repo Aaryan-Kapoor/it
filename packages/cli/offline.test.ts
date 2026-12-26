@@ -1752,6 +1752,33 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
     60_000,
   )
 
+  // As on a computer that is busy: the page notices the second change of size only after it would have been drawn, having not
+  // yet drawn again what it cleared at the first, or having done so and being about to do the same again
+  test.each([
+    ['before', 'soon = setTimeout(again, 600); if (innerHeight !== 800) setTimeout(hold, 40)'],
+    ['after', 'soon = setTimeout(again, innerHeight === 800 ? 600 : 0)'],
+  ])(
+    'is drawn with what it clears and draws again when its window changes size, though it is held up %s it has once done so',
+    async (_, then) => {
+      const came = await draw(browser, {
+        read: filesOf({
+          'index.html': `<!doctype html><style>@keyframes in { from { opacity: 0 } to { opacity: 1 } } body { margin: 0 }
+            p { margin: 0; height: 60px; background: rgb(250, 120, 0); animation: in 2.8s forwards } div { height: 700px; background: rgb(0, 200, 255) }</style>
+            <body><p></p><div></div><script>const on = document.querySelector('div'); let soon
+              const hold = () => { const from = performance.now(); while (performance.now() - from < 500); }
+              const again = () => { on.style.background = ''; if (innerHeight !== 800) hold() }
+              addEventListener('resize', () => { on.style.background = 'rgb(255, 255, 255)'; clearTimeout(soon); ${then} })</script>`,
+        }),
+        version: 1,
+        revision: 0,
+        state: {},
+      })
+      const [, below] = await colours((came as { picture: Buffer }).picture, [[700, 400]], browser)
+      expect(near(below, [0, 200, 255])).toBe(true)
+    },
+    60_000,
+  )
+
   // Red as each stands, and blue at its end: a card that is turned with a tap, which is paused until then; a quiz with half a
   // minute to answer in, whose bar says so as it ends; and a show whose next slide comes as the one before it ends
   test.each([
