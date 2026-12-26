@@ -316,7 +316,7 @@ export class WebKit {
   }
 
   async open(page: PageToDraw, scheme: 'light' | 'dark'): Promise<Open> {
-    const helper = await this.up((this.changed.answers ?? answers)(page, ORIGIN))
+    const helper = await this.up((this.changed.answers ?? answers)(page, ORIGIN, true))
     const shoot = async (width: number, png: boolean) => Buffer.from(await helper.ask({ width, png }), 'base64')
     await helper.ask({ open: `${ORIGIN}/${HOLDER}`, show: scheme }).catch(async (err) => {
       await this.end()
