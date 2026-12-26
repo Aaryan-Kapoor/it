@@ -8,14 +8,20 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
-const PACKAGES = ['packages/cli', 'packages/content', 'packages/protocol', 'packages/runtime', 'web'].map((folder) => `${folder}/package.json`)
+const PACKAGES = ['packages/cli', 'packages/protocol', 'packages/runtime', 'web'].map((folder) => `${folder}/package.json`)
 const PROGRAM = 'packages/cli/src/lib.ts'
 const SAID = /^export const VERSION = '([^']*)'$/m
+// The native program's, in what Cargo reads and in its record of what that is built from
+const NATIVE = [
+  ['packages/it/Cargo.toml', /^(name = "it"\n(?:#.*\n)*version = ")([^"]*)(")$/m],
+  ['packages/it/Cargo.lock', /^(name = "it"\nversion = ")([^"]*)(")$/m],
+]
 
 /** Every place the version is written, and what it says there. */
 export function versions() {
   const found = PACKAGES.map((file) => ({ file, version: JSON.parse(readFileSync(path.join(root, file), 'utf8')).version }))
   found.push({ file: PROGRAM, version: SAID.exec(readFileSync(path.join(root, PROGRAM), 'utf8'))?.[1] })
+  for (const [file, said] of NATIVE) found.push({ file, version: said.exec(readFileSync(path.join(root, file), 'utf8').replace(/\r\n/g, '\n'))?.[2] })
   return found
 }
 
@@ -38,6 +44,10 @@ function write(to) {
   }
   const at = path.join(root, PROGRAM)
   writeFileSync(at, readFileSync(at, 'utf8').replace(SAID, `export const VERSION = '${to}'`))
+  for (const [file, said] of NATIVE) {
+    const its = path.join(root, file)
+    writeFileSync(its, readFileSync(its, 'utf8').replace(said, `$1${to}$3`))
+  }
   // The record of what is installed names each of these packages with its version too
   const lock = path.join(root, 'package-lock.json')
   const record = JSON.parse(readFileSync(lock, 'utf8'))

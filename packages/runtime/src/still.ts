@@ -3,10 +3,10 @@
 // the place of the page's first document for a still copy's showing, under a policy that lets this
 // script and no other run, and lets nothing be loaded from anywhere but the page's own files.
 //
-// The content service reads the page and gives this document a plain tree of it, with everything
-// that could run, load from elsewhere or lead anywhere taken out (packages/content/src/still.ts):
-// a browser that read the page itself could fetch what its styles import as it read them, under
-// no policy. The elements are made here, in this document, so that what they load is held to its
+// It takes the page as text and makes a plain tree of it, with everything that could run, load from
+// elsewhere or lead anywhere taken out (prepare.ts): the browser's own reading of the page could
+// fetch what its styles import as it read them, under no policy. The elements are made here, in this
+// document, so that what they load is held to its
 // policy, and the page's kept state is put where the page says, with `data-it-bind` and
 // `data-it-show`, as It's script in a page does (inert.ts). What is left is laid out here, and its
 // top drawn, as a screen first shows it.
@@ -16,7 +16,8 @@
 // a script defines, and one with nothing left in it to see. Of such a page no picture is drawn here.
 import { PICTURE } from '@it/protocol'
 import { snapdom } from '@zumer/snapdom'
-import { build, type StillNode } from './inert'
+import { build } from './inert'
+import { prepareStill, STILL_MOST } from './prepare'
 
 const config = (() => {
   try {
@@ -111,11 +112,12 @@ async function shoot(requestId: string): Promise<void> {
   if (!config || asked) return none('again')
   asked = true
   try {
-    // The page as the content service read it, with everything that could run, load from elsewhere or lead anywhere taken out
-    const page = await fetch(new URL('../../__it/still', location.href).href, { cache: 'no-store' })
+    // At this document's own address the page's first document is given to whoever does not open it, as the text it is
+    const page = await fetch(location.href, { cache: 'no-store' })
     if (!page.ok) return none('unread')
-    const given = (await page.json()) as { tree?: StillNode; why?: string }
-    if (!given.tree) return none(typeof given.why === 'string' ? given.why : 'unread')
+    if (Number(page.headers.get('content-length')) > STILL_MOST.bytes) return none('large')
+    const given = prepareStill(await page.text())
+    if ('why' in given) return none(given.why)
     const made = build(given.tree, state, location.href)
     if ('why' in made) return none(made.why)
     const picture = await draw(made.root, config.width, config.height, config.across)

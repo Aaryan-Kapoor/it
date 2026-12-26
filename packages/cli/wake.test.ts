@@ -24,11 +24,9 @@ import { describeClick, modesKnown, WAKE_MODE_LEGACY, WAKE_MODES, wakeModeBelow,
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import shims from './fixtures/windows-shims.json'
 import { claimLock } from './src/legacy-lock'
-import { addonHere, claudeAddonHere, piAddonHere } from './src/lib'
-import { addonMarks, conversationFolder, conversationsFile, forgetAddonMark, noteConversation, publishedWithoutAddon } from './src/publish'
+import { addonMarks, conversationFolder, conversationsFile, forgetAddonMark, noteConversation, publishedWithoutAddon } from './src/notes'
 import {
   Budget,
-  bootId,
   CLAUDE_AUTO_NOTE,
   CLAUDE_AUTO_UNCHECKED,
   CLAUDE_REFUSED_ROOT,
@@ -40,7 +38,6 @@ import {
   CODEX_REVIEWED_NOTE,
   carrying,
   carryOn,
-  cgroupOf,
   claudeModeNote,
   claudeModeOf,
   claudeRefusesRoot,
@@ -51,91 +48,17 @@ import {
   codexInterruptedAt,
   codexMode,
   codexWroteAt,
-  endJob,
-  endTree,
-  IN_JOB,
-  identity,
-  jobName,
-  KEPT_NOT,
-  keeper,
-  keptWord,
   LEFT_ENDED,
   lastWords,
-  listsProcesses,
   mayWake,
-  NO_PS,
   openBy,
-  SINCE_TOLD,
   STOPPED,
   signedOut,
   WAS_CUT_OFF,
   WAS_STOPPED,
   WOKEN,
-  windowsLine,
   windowsProgram,
 } from './src/wake'
-
-test('macOS reads the run marks once and checks all identities together on each Stop tick', async () => {
-  const platform = process.platform
-  const spawnSync = childProcess.spawnSync
-  const since = 'Fri Oct 16 09:00:00 2026'
-  const leader = 900_001
-  const reused = leader + 20
-  const live = new Set(Array.from({ length: 13 }, (_, n) => leader + n))
-  const checked: number[] = []
-  let listings = 0
-  const killed: number[] = []
-  const kill = vi.spyOn(process, 'kill').mockImplementation((pid) => {
-    killed.push(pid)
-    live.delete(Math.abs(pid))
-    return true
-  })
-  try {
-    Object.defineProperty(process, 'platform', { value: 'darwin' })
-    childProcess.spawnSync = new Proxy(spawnSync, {
-      apply(_target, _self, [file, args]) {
-        expect(file).toBe('/bin/ps')
-        let stdout = ''
-        if (args.includes('-E')) {
-          expect(args).toEqual(['-A', '-E', '-ww', '-o', 'pid=', '-o', 'lstart=', '-o', 'command='])
-          listings++
-          checked.push(0)
-          stdout = [...live, reused].map((pid) => `${pid} ${since} tool IT_RUN=batch-test`).join('\n')
-        } else if (args.includes('lstart=')) {
-          if (listings) checked[listings - 1]!++
-          const pids = String(args[args.indexOf('-p') + 1])
-            .split(',')
-            .map(Number)
-          stdout = pids
-            .filter((pid) => live.has(pid) || pid === reused)
-            .map((pid) => `${pid} ${pid === reused ? 'Fri Oct 16 09:00:01 2026' : since}`)
-            .join('\n')
-        } else if (args.includes('ppid=')) {
-          stdout = [...live]
-            .filter((pid) => pid !== leader)
-            .map((pid) => `${pid} ${leader}`)
-            .join('\n')
-        } else {
-          expect(args).toEqual(['-A', '-o', 'pid=', '-o', 'pgid='])
-          stdout = [...live].map((pid) => `${pid} ${leader}`).join('\n')
-        }
-        return { pid: 1, status: 0, signal: null, stdout, stderr: '', output: [null, stdout, ''] }
-      },
-    })
-    syncBuiltinESMExports()
-    expect(await endTree(leader, since, { harness: 'pi', session: 'batch', run: 'batch-test', told: SINCE_TOLD })).toBe('ended')
-    expect(live.size).toBe(0)
-    expect(killed).not.toContain(reused)
-    expect(killed).toContain(-leader)
-    expect(checked.length).toBeGreaterThanOrEqual(3)
-    expect(checked.every((count) => count === 1)).toBe(true)
-  } finally {
-    Object.defineProperty(process, 'platform', { value: platform })
-    childProcess.spawnSync = spawnSync
-    syncBuiltinESMExports()
-    kill.mockRestore()
-  }
-})
 
 let scratch: string
 let was: string | undefined
@@ -708,12 +631,14 @@ describe.skipIf(process.platform === 'win32')('a reopened conversation that is s
     async (cause) => {
       const ready = path.join(scratch, 'ready')
       const childPid = path.join(scratch, 'late.pid')
-      const tool = `require('node:fs').writeFileSync(${JSON.stringify(childPid)}, String(process.pid)); process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)`
+      const tool = "process.on('SIGTERM', () => {}); setInterval(() => {}, 1000)"
       const script = `
       process.stdin.resume()
       process.stdin.on('end', () => require('node:fs').writeFileSync(${JSON.stringify(ready)}, ''))
       process.on('SIGTERM', () => {
-        require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(tool)}], { detached: true, stdio: 'ignore' }).unref()
+        const late = require('node:child_process').spawn(process.execPath, ['-e', ${JSON.stringify(tool)}], { detached: true, stdio: 'ignore' })
+        require('node:fs').writeFileSync(${JSON.stringify(childPid)}, String(late.pid))
+        late.unref()
         process.exit(0)
       })
       setInterval(() => {}, 1000)
@@ -735,121 +660,17 @@ describe.skipIf(process.platform === 'win32')('a reopened conversation that is s
         expect(await ran).toBe(cause === 'Stop' ? STOPPED : 'Pi had not finished in fifteen minutes')
         expect(existsSync(childPid)).toBe(true)
         const pid = Number(readFileSync(childPid, 'utf8'))
-        expect(identity([pid]).has(pid)).toBe(false)
-        // Unreadable unrelated processes can conservatively hold the run. The connector's
-        // persistence tests cover that hold; this regression proves its own late tool ended.
+        expect(() => process.kill(pid, 0)).toThrow()
       } finally {
         stop.abort()
         await ran
-        if (existsSync(childPid)) {
-          const pid = Number(readFileSync(childPid, 'utf8'))
-          if (identity([pid]).has(pid)) {
-            process.kill(pid, 'SIGKILL')
-            for (let n = 0; n < 100 && identity([pid]).has(pid); n++) await new Promise((r) => setTimeout(r, 20))
-          }
-        }
+        try {
+          process.kill(Number(readFileSync(childPid, 'utf8')), 'SIGKILL')
+        } catch {}
       }
     },
     20_000,
   )
-
-  test.skipIf(process.platform !== 'linux')('Stop ends its known leader when discovering other processes fails, and keeps uncertainty', async () => {
-    const ready = path.join(scratch, 'ready')
-    const stop = new AbortController()
-    let pid = 0
-    let unsure = false
-    const list = fs.readdirSync
-    const ran = carryOn(
-      {
-        argv: [
-          process.execPath,
-          '-e',
-          `process.stdin.resume(); process.stdin.on('end', () => require('node:fs').writeFileSync(${JSON.stringify(ready)}, '')); setInterval(() => {}, 1000)`,
-        ],
-        input: 'a click',
-        app: 'Pi',
-      },
-      scratch,
-      { harness: 'pi', session: 'failed-scan', run: 'failed-scan' },
-      {
-        signal: stop.signal,
-        began: (started) => {
-          pid = started
-        },
-        unsure: () => {
-          unsure = true
-        },
-      },
-    )
-    try {
-      for (let n = 0; n < 100 && !existsSync(ready); n++) await new Promise((r) => setTimeout(r, 20))
-      expect(existsSync(ready)).toBe(true)
-      fs.readdirSync = ((where: unknown, ...args: unknown[]) => {
-        if (where === '/proc') throw Object.assign(new Error('process inspection failed'), { code: 'EACCES' })
-        return (list as any)(where, ...args)
-      }) as typeof fs.readdirSync
-      syncBuiltinESMExports()
-      stop.abort()
-      expect(await ran).toBe(STOPPED)
-      expect(unsure).toBe(true)
-      expect(identity([pid]).has(pid)).toBe(false)
-    } finally {
-      fs.readdirSync = list
-      syncBuiltinESMExports()
-      stop.abort()
-      await ran
-      if (pid && identity([pid]).has(pid)) {
-        process.kill(pid, 'SIGKILL')
-        for (let n = 0; n < 100 && identity([pid]).has(pid); n++) await new Promise((r) => setTimeout(r, 20))
-      }
-    }
-  })
-
-  test.skipIf(process.platform !== 'linux')('a newly found marked process is not signalled after its number is reused', async () => {
-    const leader = spawn('sleep', ['300'], { detached: true, stdio: 'ignore' })
-    const exited = new Promise((resolve) => leader.once('exit', resolve))
-    const since = identity([leader.pid!]).get(leader.pid!)!
-    const ticks = Number(since.slice(5))
-    const candidate = 999_999_998
-    const read = fs.readFileSync
-    const list = fs.readdirSync
-    const kill = process.kill.bind(process)
-    let environments = 0
-    let stats = 0
-    const signalled: number[] = []
-    const signal = vi.spyOn(process, 'kill').mockImplementation((pid, how) => {
-      if (pid === candidate) {
-        signalled.push(pid)
-        return true
-      }
-      return kill(pid, how)
-    })
-    try {
-      fs.readdirSync = ((where: unknown, ...args: unknown[]) =>
-        where === '/proc' ? [String(candidate)] : (list as any)(where, ...args)) as typeof fs.readdirSync
-      fs.readFileSync = ((where: unknown, ...args: unknown[]) => {
-        if (where === `/proc/${candidate}/stat`) {
-          // The first discovery sees one identity. Before a signal, the number names another.
-          const fields = ['S', ...Array(18).fill('0'), String(ticks + (++stats >= 4 ? 2 : 1))]
-          return `${candidate} (tool) ${fields.join(' ')}`
-        }
-        if (where === `/proc/${candidate}/environ`) return ++environments === 2 ? 'IT_RUN=late-reused\0' : ''
-        return (read as any)(where, ...args)
-      }) as typeof fs.readFileSync
-      syncBuiltinESMExports()
-      expect(await endTree(leader.pid!, since, { harness: 'pi', session: 'reuse', run: 'late-reused', told: SINCE_TOLD })).toBe('ended')
-      expect(environments).toBeGreaterThanOrEqual(2)
-      expect(stats).toBeGreaterThanOrEqual(4)
-      expect(signalled).toEqual([])
-    } finally {
-      fs.readFileSync = read
-      fs.readdirSync = list
-      syncBuiltinESMExports()
-      signal.mockRestore()
-      if (identity([leader.pid!]).has(leader.pid!)) leader.kill('SIGKILL')
-      await exited
-    }
-  })
 
   test('the app is told the folder it is in, and not the one this program was started in', async () => {
     // OpenCode believes PWD over the folder it is started in. Left with this program's own, it
@@ -1791,45 +1612,11 @@ describe('the folder a conversation was held in', () => {
     expect(JSON.parse(readFileSync(conversationsFile(), 'utf8'))['pi:pi-1']).toEqual({ cwd: other, at: 7_000, addon: false })
   })
 
-  test('whether It’s add-on runs in a Claude Code conversation is told by what the add-on sets for its commands', () => {
-    expect(claudeAddonHere({})).toBeUndefined()
-    expect(claudeAddonHere({ CODEX_THREAD_ID: 'thread-1' })).toBeUndefined()
-    expect(claudeAddonHere({ CLAUDE_CODE_SESSION_ID: 'session-1' })).toBe(false)
-    expect(claudeAddonHere({ CLAUDE_CODE_SESSION_ID: 'session-1', IT_HARNESS: 'codex', IT_SESSION: 'thread-1' })).toBe(false)
-    expect(claudeAddonHere({ CLAUDE_CODE_SESSION_ID: 'session-1', IT_HARNESS: 'claude-code', IT_SESSION: 'session-1' })).toBe(true)
-  })
-
-  test('whether It’s add-on runs in a Pi conversation is told by the conversation it names for its commands, which must be the one Pi names', () => {
-    expect(piAddonHere({})).toBeUndefined()
-    expect(piAddonHere({ CLAUDE_CODE_SESSION_ID: 'session-1' })).toBeUndefined()
-    // Open before the add-on was installed, as the conversation that installed It is until /reload
-    expect(piAddonHere({ PI_SESSION_ID: 'pi-1' })).toBe(false)
-    // A Pi without the add-on started from one with it inherits the outer one's name for its own conversation
-    expect(piAddonHere({ PI_SESSION_ID: 'pi-2', IT_PI_SESSION: 'pi-1' })).toBe(false)
-    expect(piAddonHere({ PI_SESSION_ID: 'pi-1', IT_PI_SESSION: 'pi-1' })).toBe(true)
-    expect(addonHere('pi', { PI_SESSION_ID: 'pi-1' })).toBe(false)
-    expect(addonHere('claude-code', { CLAUDE_CODE_SESSION_ID: 'session-1' })).toBe(false)
-    expect(addonHere('opencode', { OPENCODE_SESSION_ID: 'o-1' })).toBeUndefined()
-  })
-
   test('a note that is not as It wrote it says nothing', () => {
     writeFileSync(conversationsFile(), '{"claude-code:session-1": {"cwd": "relative/path"}, "claude-code:session-2": "text"}')
     expect(conversationFolder(session)).toBeUndefined()
     expect(conversationFolder({ harness: 'claude-code', id: 'session-2' })).toBeUndefined()
   })
-})
-
-// Away from Linux the command is asked for by its place, whatever the PATH says
-test.skipIf(process.platform !== 'linux')('a machine with no ps to list processes with is told from one that has it', () => {
-  const before = process.env.PATH
-  expect(listsProcesses()).toBe(true)
-  process.env.PATH = '/nowhere'
-  try {
-    expect(listsProcesses()).toBe(false)
-    expect(NO_PS).toContain('procps')
-  } finally {
-    process.env.PATH = before
-  }
 })
 
 describe('the last line an app printed', () => {
@@ -1862,953 +1649,199 @@ describe('an app that is signed out', () => {
   })
 })
 
-describe.skipIf(process.platform === 'win32')('ending a run that was noted before, by its number and when it began', () => {
-  const alive = (pid: number) => {
-    try {
-      process.kill(pid, 0)
-      return true
-    } catch {
-      return false
+describe('where an agent app is on Windows', () => {
+  /** A person's disk as a map of files, read as Windows reads names: with no case. */
+  const disk = (files: Record<string, string>) => {
+    const kept = new Map(Object.entries(files).map(([file, text]) => [file.toLowerCase(), text]))
+    return {
+      exists: (file: string) => kept.has(file.toLowerCase()),
+      read: (file: string) => {
+        const text = kept.get(file.toLowerCase())
+        if (text === undefined) throw Object.assign(new Error('no such file'), { code: 'ENOENT' })
+        return text
+      },
     }
   }
-  const until = async (what: () => boolean, ms = 8000) => {
-    for (const end = Date.now() + ms; !what(); ) {
-      if (Date.now() > end) throw new Error('what the test waited for did not happen')
-      await new Promise((r) => setTimeout(r, 20))
-    }
-  }
+  // As npm writes it for a package whose command is a script for Node
+  const npmScript = (target: string) =>
+    `@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${target}" %*\r\n`
+  const NODE = 'C:\\Program Files\\nodejs\\node.exe'
 
-  test('says what became of it: ended where it and what it started were there, gone where nothing of it is, and gone too where another process has its number, which is left alone', async () => {
-    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-endtree-'))
-    try {
-      const mark = path.join(folder, 'its-command.pid')
-      const run = spawn('sh', ['-c', `sh -c 'echo $$ > "${mark}"; exec sleep 300' & wait`], { detached: true, stdio: 'ignore' })
-      run.unref()
-      await until(() => existsSync(mark) && readFileSync(mark, 'utf8').trim() !== '')
-      const its = Number(readFileSync(mark, 'utf8'))
-      const since = identity([run.pid!]).get(run.pid!)!
-      expect(await endTree(run.pid!, since)).toBe('ended')
-      expect([alive(run.pid!), alive(its)]).toEqual([false, false])
-      // Asked again, there is nothing of it
-      expect(await endTree(run.pid!, since)).toBe('gone')
-      // This program's own number, noted with another beginning, is another process: nothing is done to it
-      expect(await endTree(process.pid, 'Thu Jan  1 00:00:00 1970')).toBe('gone')
-      expect(await endTree(process.pid, 'Thu Jan  1 00:00:00 1970', { harness: 'pi', session: 's', told: SINCE_TOLD })).toBe('gone')
-      // On Linux a process is told by the tick it started at, as the system keeps it, and not by a calendar
-      // time that is worked out from the machine's clock and changes when that is set right
-      if (process.platform === 'linux') {
-        const stat = readFileSync(`/proc/${process.pid}/stat`, 'utf8')
-        expect(identity([process.pid]).get(process.pid)).toBe(`tick ${stat.slice(stat.lastIndexOf(')') + 2).split(' ')[19]}`)
-        // A note that tells this very process by the calendar time, as an earlier It wrote it, is neither ended nor forgotten
-        expect(await endTree(process.pid, 'Thu Oct  8 09:00:00 2026', { harness: 'pi', session: 's', told: 2 })).toBe('unknown')
-      }
-      // Noted by a program that told a start another way: whether it is that process cannot be said, and it is neither ended nor forgotten
-      expect(await endTree(process.pid, 'Thu Jan  1 00:00:00 1970', { harness: 'pi', session: 's' })).toBe('unknown')
-      expect(alive(process.pid)).toBe(true)
-    } finally {
-      rmSync(folder, { recursive: true, force: true })
-    }
-  }, 30_000)
-
-  test('where the run itself is gone and a command it started is still in its group, that command is ended, by the marks it carries of which run it belongs to, and a group that carries none is left alone', async () => {
-    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-endtree-'))
-    const of = { harness: 'pi', session: 'conversation-7' }
-    const left: number[] = []
-    const list = fs.readdirSync
-    try {
-      // This test proves what happens to these real children. A whole-machine Linux scan
-      // can also find an unrelated, unreadable process of the same user and correctly say
-      // unknown. That made the expected ended/gone outcomes depend on other work running
-      // on the test machine. Keep the real stat and environment reads for our children;
-      // the separate unreadable-process test covers the uncertainty from that other case.
-      if (process.platform === 'linux') {
-        fs.readdirSync = new Proxy(list, {
-          apply(target, self, args) {
-            return args[0] === '/proc' ? left.map(String) : Reflect.apply(target, self, args)
-          },
-        })
-        syncBuiltinESMExports()
-      }
-      // The run starts a command, and then ends by itself while the command goes on
-      const orphan = async (env: Record<string, string>) => {
-        const mark = path.join(folder, `its-command-${left.length}.pid`)
-        const go = path.join(folder, `go-${left.length}`)
-        const run = spawn('sh', ['-c', `sleep 300 & echo $! > "${mark}"; while [ ! -e "${go}" ]; do sleep 0.05; done; exit 0`], {
-          detached: true,
-          stdio: 'ignore',
-          env: { ...process.env, ...env },
-        })
-        await until(() => existsSync(mark) && readFileSync(mark, 'utf8').trim() !== '')
-        const its = Number(readFileSync(mark, 'utf8'))
-        left.push(its)
-        const since = identity([run.pid!]).get(run.pid!)!
-        const ended = new Promise((r) => run.once('exit', r))
-        writeFileSync(go, '')
-        await ended
-        await until(() => !identity([run.pid!]).has(run.pid!))
-        return { pid: run.pid!, since, its }
-      }
-      // A command the run started in a group of its own is found by the run's own name, which it
-      // carries, though the run is gone and its group is empty: nothing else would say it was the run's
-      const strayed = path.join(folder, 'strayed.pid')
-      // (Started by a program that can put what it starts in a group of its own on every system, which a shell cannot)
-      const leader = spawn(
-        process.execPath,
-        [
-          '-e',
-          `const stray = require('node:child_process').spawn('sleep', ['300'], { detached: true, stdio: 'ignore' })
-           require('node:fs').writeFileSync(${JSON.stringify(strayed)}, String(stray.pid))
-           stray.unref()
-           setTimeout(() => process.exit(1), 300)`,
-        ],
-        { detached: true, stdio: 'ignore', env: { ...process.env, IT_HARNESS: of.harness, IT_SESSION: of.session, IT_RUN: 'a-run-of-its-own' } },
-      )
-      await until(() => existsSync(strayed) && readFileSync(strayed, 'utf8').trim() !== '')
-      const leaderSince = identity([leader.pid!]).get(leader.pid!)!
-      await new Promise((r) => leader.once('exit', r))
-      await until(() => !identity([leader.pid!]).has(leader.pid!))
-      const stray = Number(readFileSync(strayed, 'utf8'))
-      left.push(stray)
-      expect(alive(stray)).toBe(true)
-      // By a note that does not name the run, as an earlier It wrote them, nothing of it is found: it is taken for gone
-      expect(await endTree(leader.pid!, leaderSince, { ...of, told: SINCE_TOLD })).toBe('gone')
-      expect(alive(stray)).toBe(true)
-      // By one that names another run, the same
-      expect(await endTree(leader.pid!, leaderSince, { ...of, told: SINCE_TOLD, run: 'another-run' })).toBe('gone')
-      expect(alive(stray)).toBe(true)
-      // By its own name it is found and ended
-      expect(await endTree(leader.pid!, leaderSince, { ...of, told: SINCE_TOLD, run: 'a-run-of-its-own' })).toBe('ended')
-      await until(() => !alive(stray))
-      // Nor is such a command lost sight of where another process has the run's number by now.
-      // That process is not the run, and neither it nor its group is touched: here it is this
-      // very test. What carries the run's name is ended all the same.
-      const later = spawn('sleep', ['300'], { detached: true, stdio: 'ignore', env: { ...process.env, IT_RUN: 'a-run-whose-number-was-reused' } })
-      later.unref()
-      left.push(later.pid!)
-      await until(() => alive(later.pid!))
-      const reused = { ...of, told: SINCE_TOLD }
-      expect(await endTree(process.pid, identity([later.pid!]).get(later.pid!)!, { ...reused, run: 'another-run' })).toBe('gone')
-      expect(alive(later.pid!)).toBe(true)
-      expect(await endTree(process.pid, identity([later.pid!]).get(later.pid!)!, { ...reused, run: 'a-run-whose-number-was-reused' })).toBe('ended')
-      await until(() => !alive(later.pid!))
-      // Started as a reopened run is, with the two marks, which what it starts carries on
-      const ours = await orphan({ IT_HARNESS: of.harness, IT_SESSION: of.session })
-      expect(alive(ours.its)).toBe(true)
-      // With nothing to go by, nothing is signalled, and that is said as not known
-      expect(await endTree(ours.pid, ours.since)).toBe('unknown')
-      expect(alive(ours.its)).toBe(true)
-      expect(await endTree(ours.pid, ours.since, of)).toBe('ended')
-      expect(alive(ours.its)).toBe(false)
-      // A group of the same kind that carries another run's marks, or none: it may be somebody else's, or a
-      // command of this run's that was started with nothing handed on. It is left alone, and said to be not known
-      const anothers = await orphan({ IT_HARNESS: of.harness, IT_SESSION: 'conversation-8' })
-      expect(await endTree(anothers.pid, anothers.since, of)).toBe('unknown')
-      expect(alive(anothers.its)).toBe(true)
-      const nobodys = await orphan({ IT_HARNESS: '', IT_SESSION: '' })
-      expect(await endTree(nobodys.pid, nobodys.since, of)).toBe('unknown')
-      expect(alive(nobodys.its)).toBe(true)
-      // Once it has gone by itself, so has the run
-      process.kill(nobodys.its, 'SIGKILL')
-      await until(() => !alive(nobodys.its))
-      expect(await endTree(nobodys.pid, nobodys.since, of)).toBe('gone')
-      // A note that names the machine's start some other way than this system does says nothing of it, and what
-      // it noted is looked at as any other is: the time a Mac started at, which was once what was noted there,
-      // reads differently after a change of time zone
-      expect(bootId()).toMatch(/^[0-9a-f-]{36}$/)
-      for (const boot of ['{ sec = 1791400000, usec = 0 } Wed Oct  7 09:00:00 2026', 'another start of this machine', bootId()])
-        expect(await endTree(anothers.pid, anothers.since, { ...of, boot })).toBe('unknown')
-      expect(alive(anothers.its)).toBe(true)
-      // And a run noted under another start of this machine is gone, whatever has its number
-      expect(await endTree(anothers.pid, anothers.since, { ...of, session: 'conversation-8', boot: '00000000-0000-4000-8000-000000000000' })).toBe('gone')
-      expect(alive(anothers.its)).toBe(true)
-    } finally {
-      fs.readdirSync = list
-      syncBuiltinESMExports()
-      for (const pid of left)
-        try {
-          process.kill(pid, 'SIGKILL')
-        } catch {}
-      rmSync(folder, { recursive: true, force: true })
-    }
-  }, 60_000)
-
-  test.skipIf(process.platform !== 'linux')(
-    'an unrelated process whose environment cannot be read keeps a run uncertain until inspection succeeds',
-    async () => {
-      const candidate = process.pid
-      const list = fs.readdirSync
-      const read = fs.readFileSync
-      let readable = false
-      try {
-        fs.readdirSync = new Proxy(list, {
-          apply(target, self, args) {
-            return args[0] === '/proc' ? [String(candidate)] : Reflect.apply(target, self, args)
-          },
-        })
-        fs.readFileSync = new Proxy(read, {
-          apply(target, self, args) {
-            if (args[0] === `/proc/${candidate}/stat`) return `${candidate} (tool) ${['S', ...Array(18).fill('0'), '1'].join(' ')}`
-            if (args[0] === `/proc/${candidate}/environ`) {
-              if (!readable) throw Object.assign(new Error('the environment cannot be read'), { code: 'EACCES' })
-              return 'IT_RUN=another-run\0'
-            }
-            return Reflect.apply(target, self, args)
-          },
-        })
-        // This process's directory belongs to this user. Only its environment is unreadable, as with
-        // a process that has disabled inspection; it cannot be dismissed as another user's.
-        syncBuiltinESMExports()
-        const of = { harness: 'pi', session: 'unreadable', run: 'finished-run', told: SINCE_TOLD }
-        expect(await endTree(process.pid, 'tick 0', of)).toBe('unknown')
-        readable = true
-        expect(await endTree(process.pid, 'tick 0', of)).toBe('gone')
-      } finally {
-        fs.readdirSync = list
-        fs.readFileSync = read
-        syncBuiltinESMExports()
-      }
-    },
-  )
-
-  test.skipIf(process.platform !== 'linux')(
-    'a process of the same person’s that cannot be read keeps a run uncertain only where it may be the run’s, by what the system shows of it',
-    async () => {
-      // Numbers no process can have, so that nothing real is ever looked at or signalled
-      const L = 4_400_000
-      type Fake = { ppid: number; pgrp?: number; session?: number; tick: number; cgroup?: string; env?: string[] }
-      const list = fs.readdirSync
-      const read = fs.readFileSync
-      const stat = fs.statSync
-      let table = new Map<number, Fake>()
-      const missing = () => Object.assign(new Error('no such process'), { code: 'ENOENT' })
-      const fake = (file: unknown): number | null => {
-        const m = /^\/proc\/(\d+)(?:\/|$)/.exec(String(file))
-        return m && Number(m[1]) >= L ? Number(m[1]) : null
-      }
-      try {
-        fs.readdirSync = new Proxy(list, {
-          apply(target, self, args) {
-            return args[0] === '/proc' ? [...table.keys()].map(String) : Reflect.apply(target, self, args)
-          },
-        })
-        ;(fs as { statSync: typeof fs.statSync }).statSync = new Proxy(stat, {
-          apply(target, self, args) {
-            const pid = fake(args[0])
-            if (pid === null) return Reflect.apply(target, self, args)
-            if (!table.has(pid)) throw missing()
-            return { uid: process.getuid!() }
-          },
-        })
-        fs.readFileSync = new Proxy(read, {
-          apply(target, self, args) {
-            const pid = fake(args[0])
-            if (pid === null) return Reflect.apply(target, self, args)
-            const it = table.get(pid)
-            if (!it) throw missing()
-            const what = String(args[0]).slice(String(args[0]).lastIndexOf('/') + 1)
-            if (what === 'stat') return `${pid} (tool) ${['S', it.ppid, it.pgrp ?? pid, it.session ?? pid, ...Array(15).fill('0'), it.tick].join(' ')}`
-            if (what === 'cgroup') {
-              if (it.cgroup === undefined) throw Object.assign(new Error('cannot be read'), { code: 'EACCES' })
-              return `0::${it.cgroup}\n`
-            }
-            if (what === 'environ') {
-              if (!it.env) throw Object.assign(new Error('the environment cannot be read'), { code: 'EACCES' })
-              return `${it.env.join('\0')}\0`
-            }
-            throw missing()
-          },
-        })
-        syncBuiltinESMExports()
-        // The run began at tick 1000, in It's own control group, and its own process is gone
-        const of = { harness: 'claude-code', session: 'held', run: 'the-run', told: SINCE_TOLD, cgroup: '/user.slice/it.service' }
-        const judged = async (fakes: Record<number, Fake>, noted: Parameters<typeof endTree>[2] = of) => {
-          table = new Map(Object.entries(fakes).map(([pid, f]) => [Number(pid), f]))
-          return endTree(L, 'tick 1000', noted)
-        }
-        const U = L + 1
-        // gpg-agent, started by systemd or from a terminal while the run went on: in a control group of its own
-        expect(await judged({ [U]: { ppid: L + 9, tick: 2000, cgroup: '/user.slice/app.slice/gpg-agent.service' } })).toBe('gone')
-        // A helper of a program that was running before the run began, beside it in the same control group, as a
-        // browser's or a test runner's is where It runs from a terminal: it is in that program's session, which is older than the run
-        expect(
-          await judged({
-            [U]: { ppid: L + 2, session: L + 3, tick: 2000, cgroup: '/user.slice/it.service' },
-            [L + 2]: { ppid: L + 3, session: L + 3, tick: 1500, cgroup: '/user.slice/it.service', env: ['PATH=/bin'] },
-            [L + 3]: { ppid: 1, tick: 500, cgroup: '/user.slice/it.service', env: ['PATH=/bin'] },
-          }),
-        ).toBe('gone')
-        // Taken in by an older program in the same control group after its own parent went, in a session of its own
-        // that is newer than the run: who its parent is now proves nothing, and it may be a command the run left
-        expect(
-          await judged({
-            [U]: { ppid: L + 3, tick: 2000, cgroup: '/user.slice/it.service' },
-            [L + 3]: { ppid: 1, tick: 500, cgroup: '/user.slice/it.service', env: ['PATH=/bin'] },
-          }),
-        ).toBe('unknown')
-        // Started by the run, or by something the run started, and moved into another control group since: still the run's
-        expect(await judged({ [U]: { ppid: L, tick: 2000, cgroup: '/user.slice/app.slice/elsewhere.scope' } })).toBe('unknown')
-        expect(
-          await judged({
-            [U]: { ppid: L + 6, tick: 2000, cgroup: '/user.slice/app.slice/elsewhere.scope' },
-            [L + 6]: { ppid: L, tick: 1500, cgroup: '/user.slice/it.service', env: ['PATH=/bin'] },
-          }),
-        ).toBe('unknown')
-        // A run started in the root of what can be seen, as in a container: everything is inside it
-        expect(await judged({ [U]: { ppid: 1, tick: 2000, cgroup: '/child.scope' } }, { ...of, cgroup: '/' })).toBe('unknown')
-        // In the run's own session or group, which what the run starts keeps: it may be the run's
-        expect(await judged({ [U]: { ppid: 1, session: L, tick: 2000, cgroup: '/user.slice/it.service' } })).toBe('unknown')
-        expect(await judged({ [U]: { ppid: 1, pgrp: L, tick: 2000, cgroup: '/user.slice/other.scope' } })).toBe('unknown')
-        // Left without its parent in It's control group, as a command the run started and left would be
-        expect(await judged({ [U]: { ppid: 1, tick: 2000, cgroup: '/user.slice/it.service' } })).toBe('unknown')
-        // And taken in by a program in another control group after its parent went, as systemd takes in every such process
-        expect(
-          await judged({
-            [U]: { ppid: L + 4, tick: 2000, cgroup: '/user.slice/it.service' },
-            [L + 4]: { ppid: 1, tick: 10, cgroup: '/user.slice/init.scope', env: ['PATH=/bin'] },
-          }),
-        ).toBe('unknown')
-        // Made by a process begun since the run that carries no mark of it, and was made by the run
-        expect(
-          await judged({
-            [U]: { ppid: L + 5, tick: 2000, cgroup: '/user.slice/it.service' },
-            [L + 5]: { ppid: L, tick: 1500, cgroup: '/user.slice/it.service', env: ['PATH=/bin'] },
-          }),
-        ).toBe('unknown')
-        // Nothing to tell its control group apart by: a note from before It noted one, or a group that cannot be read
-        const { cgroup: _, ...older } = of
-        expect(await judged({ [U]: { ppid: 1, tick: 2000, cgroup: '/user.slice/app.slice/gpg-agent.service' } }, older)).toBe('unknown')
-        expect(await judged({ [U]: { ppid: 1, tick: 2000 } })).toBe('unknown')
-        // Begun before the run, it is passed over as before
-        expect(await judged({ [U]: { ppid: 1, tick: 900, cgroup: '/user.slice/it.service' } })).toBe('gone')
-      } finally {
-        fs.readdirSync = list
-        fs.readFileSync = read
-        ;(fs as { statSync: typeof fs.statSync }).statSync = stat
-        syncBuiltinESMExports()
-      }
-    },
-  )
-
-  test.skipIf(process.platform !== 'linux')('the control group of the system a process is in is read as Linux says it', () => {
-    expect(cgroupOf('self')).toMatch(/^\//)
-    expect(cgroupOf(4_400_000)).toBeUndefined()
+  test('a program of the name is started itself, from the first folder of the PATH that has one, and only folders named in full are looked in', () => {
+    const { exists, read } = disk({ 'C:\\Users\\a\\.local\\bin\\claude.exe': '', 'C:\\Tools\\claude.exe': '', 'claude.exe': '', '.\\claude.exe': '' })
+    expect(windowsProgram('claude', '.;bin;C:\\Users\\a\\.local\\bin;C:\\Tools', exists, read)).toEqual(['C:\\Users\\a\\.local\\bin\\claude.exe'])
+    expect(windowsProgram('claude', '"C:\\Tools";C:\\Users\\a\\.local\\bin', exists, read)).toEqual(['C:\\Tools\\claude.exe'])
+    expect(windowsProgram('claude', '.;bin', exists, read)).toBeNull()
+    expect(windowsProgram('hermes', 'C:\\Tools', exists, read)).toBeNull()
   })
 
-  test.skipIf(process.platform !== 'linux')(
-    'a command carrying the run’s name is ended though another process of the same person’s cannot be read, and the run stays uncertain',
-    async () => {
-      const candidate = process.pid
-      const list = fs.readdirSync
-      const read = fs.readFileSync
-      // The run's own command, in a group of its own, which nothing but the run's name says is the run's
-      const command = spawn('sleep', ['300'], { detached: true, stdio: 'ignore', env: { ...process.env, IT_RUN: 'a-run-with-company' } })
-      command.unref()
-      await until(() => identity([command.pid!]).has(command.pid!))
-      try {
-        fs.readdirSync = new Proxy(list, {
-          apply(target, self, args) {
-            return args[0] === '/proc' ? [String(candidate), String(command.pid)] : Reflect.apply(target, self, args)
-          },
-        })
-        // And a process of the same person's, begun since, whose environment cannot be read
-        fs.readFileSync = new Proxy(read, {
-          apply(target, self, args) {
-            if (args[0] === `/proc/${candidate}/stat`) return `${candidate} (tool) ${['S', ...Array(18).fill('0'), '1'].join(' ')}`
-            if (args[0] === `/proc/${candidate}/environ`) throw Object.assign(new Error('the environment cannot be read'), { code: 'EACCES' })
-            return Reflect.apply(target, self, args)
-          },
-        })
-        syncBuiltinESMExports()
-        const of = { harness: 'pi', session: 'with-company', run: 'a-run-with-company', told: SINCE_TOLD }
-        expect(await endTree(process.pid, 'tick 0', of)).toBe('unknown')
-        await until(() => !identity([command.pid!]).has(command.pid!))
-      } finally {
-        fs.readdirSync = list
-        fs.readFileSync = read
-        syncBuiltinESMExports()
-        if (identity([command.pid!]).has(command.pid!)) process.kill(command.pid!, 'SIGKILL')
-      }
-    },
-  )
-})
-
-describe('a reopened run on Windows, as it is put to the system', () => {
-  const decoded = (args: string[]) => Buffer.from(args.at(-1)!, 'base64').toString('utf16le')
-
-  test('words are put on one line as a Windows program reads them back', () => {
-    expect(windowsLine(['C:\\Program Files\\nodejs\\node.exe', 'C:\\npm\\cli.js', '--session', 'ses_1', '-'])).toBe(
-      '"C:\\Program Files\\nodejs\\node.exe" C:\\npm\\cli.js --session ses_1 -',
-    )
-    // Nothing at all, a quote, and backslashes before a quote and before the closing quote
-    expect(windowsLine(['', 'say "hi"', 'a\\\\"b', 'two words\\', 'C:\\dir\\', 'Bash(it:*)'])).toBe(
-      '"" "say \\"hi\\"" "a\\\\\\\\\\"b" "two words\\\\" C:\\dir\\ Bash(it:*)',
-    )
+  test('a command script that npm or pnpm wrote is read for what it starts, which is started without the script', () => {
+    const pi = 'node_modules\\@mariozechner\\pi-coding-agent\\dist\\cli.js'
+    // npm's, with the Node on the PATH, and with a Node beside it
+    let { exists, read } = disk({ 'C:\\npm\\pi.cmd': npmScript(pi), [`C:\\npm\\${pi}`]: '', [NODE]: '' })
+    expect(windowsProgram('pi', 'C:\\npm;C:\\Program Files\\nodejs', exists, read)).toEqual([NODE, `C:\\npm\\${pi}`])
+    ;({ exists, read } = disk({ 'C:\\npm\\pi.cmd': npmScript(pi), [`C:\\npm\\${pi}`]: '', 'C:\\npm\\node.exe': '', [NODE]: '' }))
+    expect(windowsProgram('pi', 'C:\\npm;C:\\Program Files\\nodejs', exists, read)).toEqual(['C:\\npm\\node.exe', `C:\\npm\\${pi}`])
+    // A script with no extension, as OpenCode's is
+    ;({ exists, read } = disk({
+      'C:\\npm\\opencode.cmd': npmScript('node_modules\\opencode-ai\\bin\\opencode'),
+      'C:\\npm\\node_modules\\opencode-ai\\bin\\opencode': '',
+      [NODE]: '',
+    }))
+    expect(windowsProgram('opencode', 'C:\\npm;C:\\Program Files\\nodejs', exists, read)).toEqual([NODE, 'C:\\npm\\node_modules\\opencode-ai\\bin\\opencode'])
+    // pnpm's, as pnpm 8 and 9 write it, which names the script from a folder beside its own
+    const pnpm = `@SETLOCAL\r\n@IF NOT DEFINED NODE_PATH (\r\n  @SET "NODE_PATH=C:\\pnpm\\global\\5\\node_modules"\r\n) ELSE (\r\n  @SET "NODE_PATH=C:\\pnpm\\global\\5\\node_modules;%NODE_PATH%"\r\n)\r\n@IF EXIST "%~dp0\\node.exe" (\r\n  "%~dp0\\node.exe"  "%~dp0\\..\\pnpm\\global\\5\\node_modules\\pi\\dist\\cli.js" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  "%~dp0\\..\\pnpm\\global\\5\\node_modules\\pi\\dist\\cli.js" %*\r\n)\r\n`
+    ;({ exists, read } = disk({
+      'C:\\Users\\a\\AppData\\Local\\bin\\pi.CMD': pnpm,
+      'C:\\Users\\a\\AppData\\Local\\pnpm\\global\\5\\node_modules\\pi\\dist\\cli.js': '',
+      [NODE]: '',
+    }))
+    expect(windowsProgram('pi', 'C:\\Users\\a\\AppData\\Local\\bin;C:\\Program Files\\nodejs', exists, read)).toEqual([
+      NODE,
+      'C:\\Users\\a\\AppData\\Local\\pnpm\\global\\5\\node_modules\\pi\\dist\\cli.js',
+    ])
+    // One that starts a program, which is started itself
+    const exe = `@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*\r\n`
+    ;({ exists, read } = disk({ 'C:\\npm\\claude.cmd': exe, 'C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe': '' }))
+    expect(windowsProgram('claude', 'C:\\npm', exists, read)).toEqual(['C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe'])
   })
 
-  test("how a run went is read from the keeper's word alone: one of its three, or the app's code whole, and nothing else", () => {
-    const word = (said: string) => {
-      const file = path.join(scratch, `${randomUUID()}.kept`)
-      writeFileSync(file, said)
-      return keptWord(file)
-    }
-    expect(['not', 'missing', 'unstarted'].map(word)).toEqual(['not', 'missing', 'unstarted'])
-    // A code past what a byte holds is kept whole, the largest Windows has among them
-    expect(['ran 0', 'ran 2', 'ran 256', 'ran 1230241794', 'ran 4294967295'].map(word)).toEqual([0, 2, 256, 1230241794, 4294967295])
-    for (const said of ['', 'ran', 'ran -1', 'ran 01', 'ran 4294967296', 'ran 1 ', 'not\n', 'Missing', '2', 'ran 2\nnot'])
-      expect([said, word(said)]).toEqual([said, undefined])
-    // A keeper that wrote nothing said nothing
-    expect(keptWord(path.join(scratch, 'never-written.kept'))).toBeUndefined()
-  })
-
-  test('a run is started by a keeper that is told its job, its command line and who started it in its environment, with nothing of the app on its own command line', () => {
-    const run = randomUUID()
-    const started = keeper(
-      ['C:\\Users\\a b\\.local\\bin\\claude.exe', '--resume', 'x', '--allowedTools', 'Bash(it:*)'],
-      run,
-      { PSModulePath: 'C:\\mods', KEY: 'v', IT_JOB_TOLD: 'C:\\elsewhere.kept' },
-      'C:\\it\\logs\\reopened-1-1.kept',
-    )
-    if (typeof started === 'string') throw new Error(started)
-    expect(started.file).toMatch(/[\\/]System32[\\/]WindowsPowerShell[\\/]v1\.0[\\/]powershell\.exe$/)
-    expect(started.args.slice(0, -1)).toEqual(['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand'])
-    const script = decoded(started.args)
-    expect(script).toContain("Add-Type -TypeDefinition @'")
-    expect(script).toContain('$kept = [ItJob]::Keep()')
-    expect(script).toContain(`exit ${KEPT_NOT}`)
-    // Where PowerShell cannot compile the keeper, it says so in the keeper's place
-    expect(script).toContain("Set-Content -LiteralPath $env:IT_JOB_TOLD -Value 'not'")
-    expect(script).not.toContain('claude')
-    expect(started.env).toMatchObject({
-      KEY: 'v',
-      IT_JOB: `Global\\it-run-${run}`,
-      IT_JOB_LINE: '"C:\\Users\\a b\\.local\\bin\\claude.exe" --resume x --allowedTools Bash(it:*)',
-      IT_JOB_PARENT: String(process.pid),
-      IT_JOB_MODULES: '+C:\\mods',
-      // Told where to say how the run went, and never where the environment said
-      IT_JOB_TOLD: 'C:\\it\\logs\\reopened-1-1.kept',
+  test('each command script that npm 6, 7 and 10, pnpm 8 and 9 and Yarn 1 write is read for what it starts, as they wrote it', () => {
+    const { targets, scripts } = shims
+    const files = (more: Record<string, string>) => ({
+      ...Object.fromEntries(Object.values(targets).map((t) => [`C:\\npm\\${t}`, ''])),
+      'C:\\npm\\node.exe': '',
+      ...more,
     })
-    // Told of no file, it is told of none, whatever the environment held
-    expect((keeper(['C:\\x.exe'], run, { IT_JOB_TOLD: 'C:\\elsewhere.kept' }) as { env: NodeJS.ProcessEnv }).env.IT_JOB_TOLD).toBeUndefined()
-    // Windows PowerShell is given no folders for its modules, and finds its own: the app is given back the person's through the keeper
-    expect(Object.keys(started.env).filter((k) => k.toUpperCase() === 'PSMODULEPATH')).toEqual([])
-    // An environment without the folders of PowerShell's modules has none given to the app either
-    expect((keeper(['C:\\x.exe'], run, {}) as { env: NodeJS.ProcessEnv }).env.IT_JOB_MODULES).toBe('-')
-  })
-
-  test('nothing is started by a keeper for a program that is not named in full, a command script, a word Windows cannot be given, or a run with no name a job can have', () => {
-    const run = randomUUID()
-    expect(keeper(['claude', '--resume'], run, {})).toBe('where its program is on this machine is not known')
-    for (const script of ['C:\\npm\\pi.cmd', 'C:\\npm\\PI.BAT'])
-      expect(keeper([script, '--print'], run, {})).toBe('its program is a command script, which It does not start with nobody watching')
-    expect(keeper(['C:\\x.exe', 'a\0b'], run, {})).toBe('a word of its command cannot be given on Windows')
-    for (const name of ['', 'a b', 'x\\y', 'r'.repeat(65)]) {
-      expect(keeper(['C:\\x.exe'], name, {})).toBe('its run has no name a job can be given')
-      expect(jobName(name)).toBeNull()
-    }
-  })
-
-  test('on Windows a run noted before is ended by its job and by nothing else, and only the job says whether anything of it is left', async () => {
-    const platform = process.platform
-    const execFile = childProcess.execFile
-    const asked: { file: string; script: string; job?: string }[] = []
-    let answer = 'ended'
-    const kill = vi.spyOn(process, 'kill').mockImplementation(() => true)
-    try {
-      Object.defineProperty(process, 'platform', { value: 'win32' })
-      childProcess.execFile = new Proxy(execFile, {
-        apply(_target, _self, [file, args, opts, done]) {
-          asked.push({ file, script: decoded(args), job: opts.env.IT_JOB })
-          setImmediate(() => (answer === 'fails' ? done(new Error('it could not be run'), '', '') : done(null, `WARNING: something\r\n${answer}\r\n`, '')))
-          return {}
-        },
-      })
-      syncBuiltinESMExports()
-      const run = randomUUID()
-      const of = { harness: 'pi', session: 's-1', run, told: SINCE_TOLD }
-      expect(await endTree(4242, IN_JOB, of)).toBe('ended')
-      expect(asked.at(-1)!.file).toMatch(/[\\/]WindowsPowerShell[\\/]v1\.0[\\/]powershell\.exe$/)
-      expect(asked.at(-1)!.script).toContain('[ItJob]::End($env:IT_JOB, 5000)')
-      expect(asked.at(-1)!.job).toBe(`Global\\it-run-${run}`)
-      answer = 'gone'
-      expect(await endTree(4242, IN_JOB, of)).toBe('gone')
-      for (answer of ['unknown', 'something else', '', 'fails']) expect(await endTree(4242, IN_JOB, of), answer).toBe('unknown')
-      // A note that names no run, or that does not say it was kept in a job, says nothing by which to find it, and nothing is asked
-      const before = asked.length
-      expect(await endTree(4242, IN_JOB, { harness: 'pi', session: 's-1' })).toBe('unknown')
-      expect(await endTree(4242, 'tick 100', of)).toBe('unknown')
-      expect(await endJob('not a name')).toBe('unknown')
-      expect(asked.length).toBe(before)
-      // And no process was ever signalled by its number
-      expect(kill).not.toHaveBeenCalled()
-    } finally {
-      Object.defineProperty(process, 'platform', { value: platform })
-      childProcess.execFile = execFile
-      syncBuiltinESMExports()
-      kill.mockRestore()
-    }
-  })
-
-  describe('where an agent app is on Windows', () => {
-    /** A person's disk as a map of files, read as Windows reads names: with no case. */
-    const disk = (files: Record<string, string>) => {
-      const kept = new Map(Object.entries(files).map(([file, text]) => [file.toLowerCase(), text]))
-      return {
-        exists: (file: string) => kept.has(file.toLowerCase()),
-        read: (file: string) => {
-          const text = kept.get(file.toLowerCase())
-          if (text === undefined) throw Object.assign(new Error('no such file'), { code: 'ENOENT' })
-          return text
-        },
+    let seen = 0
+    for (const [by, written] of Object.entries(scripts)) {
+      for (const [app, script] of Object.entries(written)) {
+        const { exists, read } = disk(files({ [`C:\\npm\\${app}.cmd`]: script }))
+        const target = `C:\\npm\\${targets[app as keyof typeof targets]}`
+        const started = app === 'hermes-python' ? null : app === 'claude-native' ? [target] : ['C:\\npm\\node.exe', target]
+        expect([by, app, windowsProgram(app, 'C:\\npm', exists, read)]).toEqual([by, app, started])
+        seen++
       }
     }
-    // As npm writes it for a package whose command is a script for Node
-    const npmScript = (target: string) =>
-      `@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n  SET "_prog=node"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\${target}" %*\r\n`
-    const NODE = 'C:\\Program Files\\nodejs\\node.exe'
+    expect(seen).toBe(35)
+    // pnpm's without the folders for Node's packages, which it leaves out where it has none to name, and each with lines ended as Windows ends them or not, in another case, and spaced otherwise
+    const pnpm = scripts['pnpm 8.15.9 and 9.15.9 (@zkochan/cmd-shim 6.0.0, with nodePath)']
+    const without = (script: string) => script.replace(/@IF NOT DEFINED NODE_PATH \(\r\n[^)]*\) ELSE \(\r\n[^)]*\)\r\n/, '')
+    const codex = `C:\\npm\\${targets.codex}`
+    for (const script of [
+      without(pnpm.codex),
+      pnpm.codex.replaceAll('\r\n', '\n'),
+      pnpm.codex.toUpperCase().replace(targets.codex.toUpperCase(), targets.codex),
+      pnpm.codex.replaceAll('\r\n', '\r\n\r\n    ').replaceAll('  ', ' \t '),
+    ]) {
+      expect(without(pnpm.codex)).not.toContain('NODE_PATH')
+      const { exists, read } = disk(files({ 'C:\\npm\\codex.cmd': script }))
+      expect(windowsProgram('codex', 'C:\\npm', exists, read)).toEqual(['C:\\npm\\node.exe', codex])
+    }
+    const { exists, read } = disk(files({ 'C:\\npm\\claude.cmd': without(pnpm['claude-native']) }))
+    expect(windowsProgram('claude', 'C:\\npm', exists, read)).toEqual([`C:\\npm\\${targets['claude-native']}`])
+  })
 
-    test('a program of the name is started itself, from the first folder of the PATH that has one, and only folders named in full are looked in', () => {
-      const { exists, read } = disk({ 'C:\\Users\\a\\.local\\bin\\claude.exe': '', 'C:\\Tools\\claude.exe': '', 'claude.exe': '', '.\\claude.exe': '' })
-      expect(windowsProgram('claude', '.;bin;C:\\Users\\a\\.local\\bin;C:\\Tools', exists, read)).toEqual(['C:\\Users\\a\\.local\\bin\\claude.exe'])
-      expect(windowsProgram('claude', '"C:\\Tools";C:\\Users\\a\\.local\\bin', exists, read)).toEqual(['C:\\Tools\\claude.exe'])
-      expect(windowsProgram('claude', '.;bin', exists, read)).toBeNull()
-      expect(windowsProgram('hermes', 'C:\\Tools', exists, read)).toBeNull()
-    })
-
-    test('a command script that npm or pnpm wrote is read for what it starts, which is started without the script', () => {
-      const pi = 'node_modules\\@mariozechner\\pi-coding-agent\\dist\\cli.js'
-      // npm's, with the Node on the PATH, and with a Node beside it
-      let { exists, read } = disk({ 'C:\\npm\\pi.cmd': npmScript(pi), [`C:\\npm\\${pi}`]: '', [NODE]: '' })
-      expect(windowsProgram('pi', 'C:\\npm;C:\\Program Files\\nodejs', exists, read)).toEqual([NODE, `C:\\npm\\${pi}`])
-      ;({ exists, read } = disk({ 'C:\\npm\\pi.cmd': npmScript(pi), [`C:\\npm\\${pi}`]: '', 'C:\\npm\\node.exe': '', [NODE]: '' }))
-      expect(windowsProgram('pi', 'C:\\npm;C:\\Program Files\\nodejs', exists, read)).toEqual(['C:\\npm\\node.exe', `C:\\npm\\${pi}`])
-      // A script with no extension, as OpenCode's is
-      ;({ exists, read } = disk({
-        'C:\\npm\\opencode.cmd': npmScript('node_modules\\opencode-ai\\bin\\opencode'),
-        'C:\\npm\\node_modules\\opencode-ai\\bin\\opencode': '',
-        [NODE]: '',
-      }))
-      expect(windowsProgram('opencode', 'C:\\npm;C:\\Program Files\\nodejs', exists, read)).toEqual([NODE, 'C:\\npm\\node_modules\\opencode-ai\\bin\\opencode'])
-      // pnpm's, as pnpm 8 and 9 write it, which names the script from a folder beside its own
-      const pnpm = `@SETLOCAL\r\n@IF NOT DEFINED NODE_PATH (\r\n  @SET "NODE_PATH=C:\\pnpm\\global\\5\\node_modules"\r\n) ELSE (\r\n  @SET "NODE_PATH=C:\\pnpm\\global\\5\\node_modules;%NODE_PATH%"\r\n)\r\n@IF EXIST "%~dp0\\node.exe" (\r\n  "%~dp0\\node.exe"  "%~dp0\\..\\pnpm\\global\\5\\node_modules\\pi\\dist\\cli.js" %*\r\n) ELSE (\r\n  @SET PATHEXT=%PATHEXT:;.JS;=;%\r\n  node  "%~dp0\\..\\pnpm\\global\\5\\node_modules\\pi\\dist\\cli.js" %*\r\n)\r\n`
-      ;({ exists, read } = disk({
-        'C:\\Users\\a\\AppData\\Local\\bin\\pi.CMD': pnpm,
-        'C:\\Users\\a\\AppData\\Local\\pnpm\\global\\5\\node_modules\\pi\\dist\\cli.js': '',
-        [NODE]: '',
-      }))
-      expect(windowsProgram('pi', 'C:\\Users\\a\\AppData\\Local\\bin;C:\\Program Files\\nodejs', exists, read)).toEqual([
-        NODE,
-        'C:\\Users\\a\\AppData\\Local\\pnpm\\global\\5\\node_modules\\pi\\dist\\cli.js',
-      ])
-      // One that starts a program, which is started itself
-      const exe = `@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\nCALL :find_dp0\r\n"%dp0%\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe"   %*\r\n`
-      ;({ exists, read } = disk({ 'C:\\npm\\claude.cmd': exe, 'C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe': '' }))
-      expect(windowsProgram('claude', 'C:\\npm', exists, read)).toEqual(['C:\\npm\\node_modules\\@anthropic-ai\\claude-code\\bin\\claude.exe'])
-    })
-
-    test('each command script that npm 6, 7 and 10, pnpm 8 and 9 and Yarn 1 write is read for what it starts, as they wrote it', () => {
-      const { targets, scripts } = shims
-      const files = (more: Record<string, string>) => ({
-        ...Object.fromEntries(Object.values(targets).map((t) => [`C:\\npm\\${t}`, ''])),
-        'C:\\npm\\node.exe': '',
-        ...more,
-      })
-      let seen = 0
-      for (const [by, written] of Object.entries(scripts)) {
-        for (const [app, script] of Object.entries(written)) {
-          const { exists, read } = disk(files({ [`C:\\npm\\${app}.cmd`]: script }))
-          const target = `C:\\npm\\${targets[app as keyof typeof targets]}`
-          const started = app === 'hermes-python' ? null : app === 'claude-native' ? [target] : ['C:\\npm\\node.exe', target]
-          expect([by, app, windowsProgram(app, 'C:\\npm', exists, read)]).toEqual([by, app, started])
-          seen++
+  test('a setting without quotes in one of their scripts with spaces at its end, which cmd.exe would set with them, makes it a script of another kind', () => {
+    const { targets, scripts } = shims
+    const files = { [`C:\\npm\\${targets.codex}`]: '', 'C:\\npm\\node.exe': '' }
+    const starts = (script: string) => {
+      const { exists, read } = disk({ ...files, 'C:\\npm\\codex.cmd': script })
+      return windowsProgram('codex', 'C:\\npm', exists, read)
+    }
+    const started = ['C:\\npm\\node.exe', `C:\\npm\\${targets.codex}`]
+    let refused = 0
+    for (const [by, written] of Object.entries(scripts)) {
+      expect([by, starts(written.codex)]).toEqual([by, started])
+      // Spaces at the end of a line that sets nothing change nothing
+      const spaced = written.codex.replace(/^(?!\s*@?SET [^"]).*?(?=\r?\n|$)/gim, (line) => (line ? `${line} \t` : line))
+      expect(spaced).not.toBe(written.codex)
+      expect([by, starts(spaced)]).toEqual([by, started])
+      for (const setting of ['SET dp0=%~dp0', 'SET PATHEXT=%PATHEXT:;.JS;=;%']) {
+        if (!written.codex.includes(setting)) continue
+        for (const end of [' ', '\t', '  ']) {
+          expect([by, setting, end, starts(written.codex.replace(setting, `${setting}${end}`))]).toEqual([by, setting, end, null])
+          refused++
         }
       }
-      expect(seen).toBe(35)
-      // pnpm's without the folders for Node's packages, which it leaves out where it has none to name, and each with lines ended as Windows ends them or not, in another case, and spaced otherwise
-      const pnpm = scripts['pnpm 8.15.9 and 9.15.9 (@zkochan/cmd-shim 6.0.0, with nodePath)']
-      const without = (script: string) => script.replace(/@IF NOT DEFINED NODE_PATH \(\r\n[^)]*\) ELSE \(\r\n[^)]*\)\r\n/, '')
-      const codex = `C:\\npm\\${targets.codex}`
-      for (const script of [
-        without(pnpm.codex),
-        pnpm.codex.replaceAll('\r\n', '\n'),
-        pnpm.codex.toUpperCase().replace(targets.codex.toUpperCase(), targets.codex),
-        pnpm.codex.replaceAll('\r\n', '\r\n\r\n    ').replaceAll('  ', ' \t '),
-      ]) {
-        expect(without(pnpm.codex)).not.toContain('NODE_PATH')
-        const { exists, read } = disk(files({ 'C:\\npm\\codex.cmd': script }))
-        expect(windowsProgram('codex', 'C:\\npm', exists, read)).toEqual(['C:\\npm\\node.exe', codex])
-      }
-      const { exists, read } = disk(files({ 'C:\\npm\\claude.cmd': without(pnpm['claude-native']) }))
-      expect(windowsProgram('claude', 'C:\\npm', exists, read)).toEqual([`C:\\npm\\${targets['claude-native']}`])
-    })
-
-    test('a setting without quotes in one of their scripts with spaces at its end, which cmd.exe would set with them, makes it a script of another kind', () => {
-      const { targets, scripts } = shims
-      const files = { [`C:\\npm\\${targets.codex}`]: '', 'C:\\npm\\node.exe': '' }
-      const starts = (script: string) => {
-        const { exists, read } = disk({ ...files, 'C:\\npm\\codex.cmd': script })
-        return windowsProgram('codex', 'C:\\npm', exists, read)
-      }
-      const started = ['C:\\npm\\node.exe', `C:\\npm\\${targets.codex}`]
-      let refused = 0
-      for (const [by, written] of Object.entries(scripts)) {
-        expect([by, starts(written.codex)]).toEqual([by, started])
-        // Spaces at the end of a line that sets nothing change nothing
-        const spaced = written.codex.replace(/^(?!\s*@?SET [^"]).*?(?=\r?\n|$)/gim, (line) => (line ? `${line} \t` : line))
-        expect(spaced).not.toBe(written.codex)
-        expect([by, starts(spaced)]).toEqual([by, started])
-        for (const setting of ['SET dp0=%~dp0', 'SET PATHEXT=%PATHEXT:;.JS;=;%']) {
-          if (!written.codex.includes(setting)) continue
-          for (const end of [' ', '\t', '  ']) {
-            expect([by, setting, end, starts(written.codex.replace(setting, `${setting}${end}`))]).toEqual([by, setting, end, null])
-            refused++
-          }
-        }
-      }
-      // dp0 in npm 6's and in npm 7's to 10's, and PATHEXT in each of the five
-      expect(refused).toBe(3 * (3 + 5))
-    })
-
-    test('a command script that is not wholly one of theirs, or names its file anywhere but from its own folder, is read for nothing', () => {
-      const PATH = 'C:\\npm;C:\\Program Files\\nodejs'
-      const files = {
-        'C:\\npm\\node.exe': '',
-        'C:\\npm\\cli.js': '',
-        'C:\\npm\\cli.py': '',
-        'C:\\npm\\unrelated.exe': '',
-        'C:\\elsewhere\\unrelated.exe': '',
-        'C:\\npm\\!evil!.exe': '',
-        'C:\\npm\\real.exe': '',
-        '\\\\server\\share\\unrelated.exe': '',
-        [NODE]: '',
-      }
-      const starts = (script: string) => {
-        const { exists, read } = disk({ ...files, 'C:\\npm\\pi.cmd': script })
-        return windowsProgram('pi', PATH, exists, read)
-      }
-      const npm = npmScript('cli.js')
-      const yarn = (target: string) => `@"%~dp0\\${target}"   %*\r\n`
-      // Each of them as it is, to show what the rest are changed from
-      expect(starts(npm)).toEqual(['C:\\npm\\node.exe', 'C:\\npm\\cli.js'])
-      expect(starts(yarn('unrelated.exe'))).toEqual(['C:\\npm\\unrelated.exe'])
-      for (const [what, script] of <[string, string][]>[
-        // What was found to get past the reading of a script line by line
-        ['a remark that names Node, before a line that starts Python', '@rem node\r\npython "%~dp0\\cli.py" %*'],
-        ['a remark that names another file, after a line for Node', 'node "%~dp0\\cli.js" %*\r\n@rem "%~dp0\\unrelated.exe" %*'],
-        ['npm’s, with a remark after it', `${npm}@rem "%~dp0\\unrelated.exe" %*\r\n`],
-        ['npm’s, with _prog set again without quotes', npm.replace(')\r\n\r\nendLocal', ')\r\nSET _prog=python\r\nendLocal')],
-        ['npm’s, with _prog set again before something else', npm.replace('SET "_prog=node"', 'SET "_prog=python" & rem changed')],
-        ['_prog set again without quotes', 'SET "_prog=node"\r\nSET _prog=python\r\n"%_prog%" "%~dp0\\cli.py" %*'],
-        ['_prog set again before something else', 'SET "_prog=node"\r\nSET "_prog=python" & rem changed\r\n"%_prog%" "%~dp0\\cli.py" %*'],
-        ['dp0 set to another folder', 'SET dp0=C:\\elsewhere\r\n"%dp0%\\unrelated.exe" %*'],
-        ['npm’s, with dp0 set to another folder', npmScript('unrelated.exe').replace('SET dp0=%~dp0', 'SET dp0=C:\\elsewhere')],
-        ['a file from the top of the drive', yarn('\\elsewhere\\unrelated.exe')],
-        ['a file on another drive', yarn('C:\\elsewhere\\unrelated.exe')],
-        ['a file on a share', yarn('\\\\server\\share\\unrelated.exe')],
-        ['a file named by a variable', yarn('%EVIL%\\unrelated.exe')],
-        ['a file named by a variable filled in late', `@SETLOCAL EnableDelayedExpansion\r\n@SET evil=real\r\n${yarn('!evil!.exe')}`],
-        ['a file named by a variable filled in late, in a script of theirs', yarn('!evil!.exe')],
-        ...['&', '&&', '|', '||'].map((op) => [`two commands joined by ${op}`, `node "%~dp0\\cli.js" ${op} "%~dp0\\unrelated.exe" %*`]),
-        ['a quote escaped', 'node "%~dp0\\cli.js^" & "%~dp0\\unrelated.exe" %*'],
-        ['words for Node', npm.replace('"%_prog%"  "%dp0%', '"%_prog%" --flag "%dp0%')],
-        ['a line of theirs alone, without the rest', 'NoDe.ExE "%~DP0\\CLI.JS" %*'],
-        // And what their own tools write and It does not start
-        ['npm’s for Python', npm.replaceAll('node.exe', 'python.exe').replace('SET "_prog=node"', 'SET "_prog=python"')],
-        ['pnpm’s with a Node of its own named', '@SETLOCAL\r\n@"C:\\Program Files\\nodejs\\node.exe"  "%~dp0\\cli.js" %*\r\n'],
-        ['pnpm’s with folders put before the PATH', `@SETLOCAL\r\n@SET "PATH=C:\\elsewhere:%PATH%"\r\n${yarn('unrelated.exe')}`],
-        [
-          'pnpm’s with folders for Node that name a variable',
-          `@SETLOCAL\r\n@IF NOT DEFINED NODE_PATH (\r\n  @SET "NODE_PATH=%EVIL%"\r\n) ELSE (\r\n  @SET "NODE_PATH=%EVIL%;%NODE_PATH%"\r\n)\r\n${yarn('unrelated.exe')}`,
-        ],
-        ['a script for Node named as a program', yarn('cli.js')],
-        ['a program named as a script for Node', npmScript('unrelated.exe')],
-      ])
-        expect([what, starts(script)]).toEqual([what, null])
-    })
-
-    test('a command script whose program is not there, that starts something other than Node, or that cannot be read, starts nothing, and a later folder is not looked in for another', () => {
-      const pi = 'node_modules\\pi\\cli.js'
-      for (const files of <Record<string, string>[]>[
-        { 'C:\\npm\\pi.cmd': npmScript(pi), [NODE]: '' },
-        { 'C:\\npm\\pi.cmd': npmScript(pi), [`C:\\npm\\${pi}`]: '' },
-        { 'C:\\npm\\pi.cmd': '@ECHO off\r\n"%dp0%\\pi.sh" %*\r\nsh', 'C:\\npm\\pi.sh': '', [NODE]: '' },
-        { 'C:\\npm\\pi.cmd': '@ECHO off\r\ncall something-else %*\r\n', [NODE]: '' },
-      ]) {
-        const { exists, read } = disk({ ...files, 'C:\\Tools\\pi.exe': '' })
-        expect(windowsProgram('pi', 'C:\\npm;C:\\Program Files\\nodejs;C:\\Tools', exists, read)).toBeNull()
-      }
-      const { exists } = disk({ 'C:\\npm\\pi.cmd': '' })
-      expect(
-        windowsProgram('pi', 'C:\\npm', exists, () => {
-          throw new Error('it cannot be read')
-        }),
-      ).toBeNull()
-    })
-  })
-})
-
-describe.skipIf(process.platform !== 'win32')('a reopened run on Windows, kept in a job of its own', () => {
-  // A stand-in for an agent app: it writes down what it was given and how, starts something
-  // that runs until it is ended, and then ends as it is told, or waits. What it starts is
-  // started apart from it, as a command an agent leaves running in the background is: Node puts
-  // what it starts otherwise in a job of its own, which ends it with Node, and only the run's job
-  // is to be what ends it here
-  const AGENT = `const fs = require('fs')
-const path = require('path')
-const { spawn } = require('child_process')
-const [dir, mode] = process.argv.slice(2)
-let input = ''
-process.stdin.setEncoding('utf8')
-process.stdin.on('data', (piece) => { input += piece })
-process.stdin.on('end', () => {
-  const left = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', windowsHide: true, detached: true })
-  left.unref()
-  const ran = { input, pid: process.pid, left: left.pid, cwd: process.cwd(), run: process.env.IT_RUN || null, told: Object.keys(process.env).filter((k) => /^IT_JOB/i.test(k)), modules: process.env.PSModulePath === undefined ? null : process.env.PSModulePath }
-  fs.writeFileSync(path.join(dir, 'ran.part'), JSON.stringify(ran))
-  fs.renameSync(path.join(dir, 'ran.part'), path.join(dir, 'ran.json'))
-  if (mode === 'wait') setInterval(() => {}, 1000)
-  else {
-    console.log('a last line')
-    setTimeout(() => process.exit(mode === 'fail' ? 3 : 0), 50)
-  }
-})
-`
-  // A stand-in for It's service: it starts the keeper as the service does, and then waits until it is ended
-  const SERVICE = `const fs = require('fs')
-const { spawn } = require('child_process')
-const how = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
-const keeper = spawn(how.file, how.args, { cwd: how.cwd, env: { ...how.env, IT_JOB_PARENT: how.parent ?? String(process.pid) }, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true })
-keeper.on('exit', (code) => {
-  fs.writeFileSync(how.ended + '.part', String(code))
-  fs.renameSync(how.ended + '.part', how.ended)
-})
-keeper.stdin.end(how.input)
-setInterval(() => {}, 1000)
-`
-  const alive = (pid: number) => {
-    try {
-      process.kill(pid, 0)
-      return true
-    } catch {
-      return false
     }
-  }
-  const until = async (ok: () => boolean, ms = 90_000) => {
-    const by = Date.now() + ms
-    while (!ok()) {
-      if (Date.now() > by) throw new Error('it did not come to be in time')
-      await new Promise((resolve) => setTimeout(resolve, 100))
+    // dp0 in npm 6's and in npm 7's to 10's, and PATHEXT in each of the five
+    expect(refused).toBe(3 * (3 + 5))
+  })
+
+  test('a command script that is not wholly one of theirs, or names its file anywhere but from its own folder, is read for nothing', () => {
+    const PATH = 'C:\\npm;C:\\Program Files\\nodejs'
+    const files = {
+      'C:\\npm\\node.exe': '',
+      'C:\\npm\\cli.js': '',
+      'C:\\npm\\cli.py': '',
+      'C:\\npm\\unrelated.exe': '',
+      'C:\\elsewhere\\unrelated.exe': '',
+      'C:\\npm\\!evil!.exe': '',
+      'C:\\npm\\real.exe': '',
+      '\\\\server\\share\\unrelated.exe': '',
+      [NODE]: '',
     }
-  }
-  type Ran = { input: string; pid: number; left: number; cwd: string; run: string | null; told: string[]; modules: string | null }
-  const ranIn = (dir: string): Ran => JSON.parse(readFileSync(path.join(dir, 'ran.json'), 'utf8'))
-  const agentIn = (dir: string) => {
-    mkdirSync(dir, { recursive: true })
-    const file = path.join(dir, 'agent.js')
-    writeFileSync(file, AGENT)
-    return file
-  }
-  const standIn = (dir: string, mode: 'done' | 'fail' | 'wait') => ({
-    argv: [process.execPath, agentIn(dir), dir, mode],
-    input: 'what was done on the page',
-    app: 'Stand-in',
+    const starts = (script: string) => {
+      const { exists, read } = disk({ ...files, 'C:\\npm\\pi.cmd': script })
+      return windowsProgram('pi', PATH, exists, read)
+    }
+    const npm = npmScript('cli.js')
+    const yarn = (target: string) => `@"%~dp0\\${target}"   %*\r\n`
+    // Each of them as it is, to show what the rest are changed from
+    expect(starts(npm)).toEqual(['C:\\npm\\node.exe', 'C:\\npm\\cli.js'])
+    expect(starts(yarn('unrelated.exe'))).toEqual(['C:\\npm\\unrelated.exe'])
+    for (const [what, script] of <[string, string][]>[
+      // What was found to get past the reading of a script line by line
+      ['a remark that names Node, before a line that starts Python', '@rem node\r\npython "%~dp0\\cli.py" %*'],
+      ['a remark that names another file, after a line for Node', 'node "%~dp0\\cli.js" %*\r\n@rem "%~dp0\\unrelated.exe" %*'],
+      ['npm’s, with a remark after it', `${npm}@rem "%~dp0\\unrelated.exe" %*\r\n`],
+      ['npm’s, with _prog set again without quotes', npm.replace(')\r\n\r\nendLocal', ')\r\nSET _prog=python\r\nendLocal')],
+      ['npm’s, with _prog set again before something else', npm.replace('SET "_prog=node"', 'SET "_prog=python" & rem changed')],
+      ['_prog set again without quotes', 'SET "_prog=node"\r\nSET _prog=python\r\n"%_prog%" "%~dp0\\cli.py" %*'],
+      ['_prog set again before something else', 'SET "_prog=node"\r\nSET "_prog=python" & rem changed\r\n"%_prog%" "%~dp0\\cli.py" %*'],
+      ['dp0 set to another folder', 'SET dp0=C:\\elsewhere\r\n"%dp0%\\unrelated.exe" %*'],
+      ['npm’s, with dp0 set to another folder', npmScript('unrelated.exe').replace('SET dp0=%~dp0', 'SET dp0=C:\\elsewhere')],
+      ['a file from the top of the drive', yarn('\\elsewhere\\unrelated.exe')],
+      ['a file on another drive', yarn('C:\\elsewhere\\unrelated.exe')],
+      ['a file on a share', yarn('\\\\server\\share\\unrelated.exe')],
+      ['a file named by a variable', yarn('%EVIL%\\unrelated.exe')],
+      ['a file named by a variable filled in late', `@SETLOCAL EnableDelayedExpansion\r\n@SET evil=real\r\n${yarn('!evil!.exe')}`],
+      ['a file named by a variable filled in late, in a script of theirs', yarn('!evil!.exe')],
+      ...['&', '&&', '|', '||'].map((op) => [`two commands joined by ${op}`, `node "%~dp0\\cli.js" ${op} "%~dp0\\unrelated.exe" %*`]),
+      ['a quote escaped', 'node "%~dp0\\cli.js^" & "%~dp0\\unrelated.exe" %*'],
+      ['words for Node', npm.replace('"%_prog%"  "%dp0%', '"%_prog%" --flag "%dp0%')],
+      ['a line of theirs alone, without the rest', 'NoDe.ExE "%~DP0\\CLI.JS" %*'],
+      // And what their own tools write and It does not start
+      ['npm’s for Python', npm.replaceAll('node.exe', 'python.exe').replace('SET "_prog=node"', 'SET "_prog=python"')],
+      ['pnpm’s with a Node of its own named', '@SETLOCAL\r\n@"C:\\Program Files\\nodejs\\node.exe"  "%~dp0\\cli.js" %*\r\n'],
+      ['pnpm’s with folders put before the PATH', `@SETLOCAL\r\n@SET "PATH=C:\\elsewhere:%PATH%"\r\n${yarn('unrelated.exe')}`],
+      [
+        'pnpm’s with folders for Node that name a variable',
+        `@SETLOCAL\r\n@IF NOT DEFINED NODE_PATH (\r\n  @SET "NODE_PATH=%EVIL%"\r\n) ELSE (\r\n  @SET "NODE_PATH=%EVIL%;%NODE_PATH%"\r\n)\r\n${yarn('unrelated.exe')}`,
+      ],
+      ['a script for Node named as a program', yarn('cli.js')],
+      ['a program named as a script for Node', npmScript('unrelated.exe')],
+    ])
+      expect([what, starts(script)]).toEqual([what, null])
   })
-  // What a run left running is ended after each test, and waited for. It was in the scratch
-  // folder and had the run's output open, and Windows refuses to remove either while a program
-  // holds them, which it may still do for a moment after it is reported to have ended: so the
-  // folder is removed here, as soon as Windows lets it be
-  const left: number[] = []
-  afterEach(async () => {
-    const pids = left.splice(0)
-    for (const pid of pids)
-      try {
-        process.kill(pid)
-      } catch {}
-    await until(() => !pids.some(alive), 15_000)
-    await until(() => {
-      try {
-        rmSync(scratch, { recursive: true, force: true })
-        return true
-      } catch {
-        return false
-      }
-    }, 15_000)
-  })
 
-  test('is given its message on its input, in its folder, with the name of its run and with nothing the keeper was told by, and what it left running when it ended by itself is let be', async () => {
-    const run = randomUUID()
-    const noted: [number, string | undefined][] = []
-    const said: string[] = []
-    const ended = await carryOn(
-      standIn(scratch, 'done'),
-      scratch,
-      { harness: 'pi', session: 's-1', run },
-      { env: process.env, keepIn: path.join(scratch, 'logs'), said: (words) => said.push(words), began: (pid, since) => noted.push([pid, since]) },
-    )
-    expect(ended).toBeNull()
-    const ran = ranIn(scratch)
-    left.push(ran.left)
-    expect(ran.input).toBe('what was done on the page')
-    expect(realpathSync(ran.cwd).toLowerCase()).toBe(scratch.toLowerCase())
-    expect(ran.run).toBe(run)
-    expect(ran.told).toEqual([])
-    expect(ran.modules).toBe(process.env.PSModulePath ?? null)
-    expect(noted).toEqual([[expect.any(Number), IN_JOB]])
-    expect(said).toEqual([])
-    expect(alive(ran.pid)).toBe(false)
-    expect(alive(ran.left)).toBe(true)
-    process.kill(ran.left)
-    await until(() => !alive(ran.left))
-    expect(await endJob(run)).toBe('gone')
-  }, 180_000)
-
-  test('that ends badly by itself says so, with its code and the last line it printed, and what it left running is ended with its job', async () => {
-    const said: string[] = []
-    const run = randomUUID()
-    let brokeOff = 0
-    const ended = await carryOn(
-      standIn(scratch, 'fail'),
-      scratch,
-      { harness: 'pi', session: 's-1', run },
-      { env: process.env, keepIn: path.join(scratch, 'logs'), said: (words) => said.push(words), brokeOff: () => brokeOff++ },
-    )
-    const ran = ranIn(scratch)
-    left.push(ran.left)
-    expect(ended).toBe('Stand-in exited with 3')
-    expect(said).toEqual(['a last line'])
-    expect(brokeOff).toBe(1)
-    await until(() => !alive(ran.left))
-    expect(await endJob(run)).toBe('gone')
-  }, 180_000)
-
-  test('that is stopped is ended with everything it started, and its job is gone after', async () => {
-    const run = randomUUID()
-    const stop = new AbortController()
-    const unsure = vi.fn()
-    const ending = carryOn(standIn(scratch, 'wait'), scratch, { harness: 'pi', session: 's-1', run }, { env: process.env, signal: stop.signal, unsure })
-    await until(() => existsSync(path.join(scratch, 'ran.json')))
-    const ran = ranIn(scratch)
-    left.push(ran.left, ran.pid)
-    expect([alive(ran.pid), alive(ran.left)]).toEqual([true, true])
-    stop.abort()
-    expect(await ending).toBe(STOPPED)
-    expect(unsure).not.toHaveBeenCalled()
-    await until(() => !alive(ran.pid) && !alive(ran.left), 5_000)
-    expect(await endJob(run)).toBe('gone')
-  }, 180_000)
-
-  test('that was noted by a connector which started again is found by its job and ended with everything it started, by no number', async () => {
-    const run = randomUUID()
-    const ending = carryOn(standIn(scratch, 'wait'), scratch, { harness: 'pi', session: 's-1', run }, { env: process.env })
-    await until(() => existsSync(path.join(scratch, 'ran.json')))
-    const ran = ranIn(scratch)
-    left.push(ran.left, ran.pid)
-    // As a connector that started again does with what it finds noted: by a number that is nobody's, which is never signalled
-    expect(await endTree(2_000_000_000, IN_JOB, { harness: 'pi', session: 's-1', run, told: SINCE_TOLD })).toBe('ended')
-    expect([alive(ran.pid), alive(ran.left)]).toEqual([false, false])
-    expect(await ending).toMatch(/^Stand-in exited with /)
-    expect(await endTree(2_000_000_000, IN_JOB, { harness: 'pi', session: 's-1', run, told: SINCE_TOLD })).toBe('gone')
-  }, 180_000)
-
-  test('ends with the program that started it, however that ended', async () => {
-    const run = randomUUID()
-    const started = keeper(standIn(scratch, 'wait').argv, run, { ...process.env })
-    if (typeof started === 'string') throw new Error(started)
-    const how = path.join(scratch, 'how.json')
-    writeFileSync(how, JSON.stringify({ ...started, cwd: scratch, input: 'hello', ended: path.join(scratch, 'keeper-ended') }))
-    writeFileSync(path.join(scratch, 'service.js'), SERVICE)
-    const service = spawn(process.execPath, [path.join(scratch, 'service.js'), how], { stdio: 'ignore', windowsHide: true })
-    left.push(service.pid!)
-    await until(() => existsSync(path.join(scratch, 'ran.json')))
-    const ran = ranIn(scratch)
-    left.push(ran.left, ran.pid)
-    expect(ran.input).toBe('hello')
-    expect([alive(ran.pid), alive(ran.left)]).toEqual([true, true])
-    // Ended from outside, with no word to anything it started
-    service.kill()
-    await until(() => !alive(ran.pid) && !alive(ran.left), 15_000)
-    expect(await endJob(run)).toBe('gone')
-  }, 180_000)
-
-  test('what it left running when it ended by itself goes on until the program that started its keeper ends, and then ends with it', async () => {
-    const started = keeper(standIn(scratch, 'done').argv, randomUUID(), { ...process.env })
-    if (typeof started === 'string') throw new Error(started)
-    const how = path.join(scratch, 'how.json')
-    const ended = path.join(scratch, 'keeper-ended')
-    writeFileSync(how, JSON.stringify({ ...started, cwd: scratch, input: 'hello', ended }))
-    writeFileSync(path.join(scratch, 'service.js'), SERVICE)
-    const service = spawn(process.execPath, [path.join(scratch, 'service.js'), how], { stdio: 'ignore', windowsHide: true })
-    left.push(service.pid!)
-    await until(() => existsSync(ended))
-    expect(Number(readFileSync(ended, 'utf8'))).toBe(0)
-    const ran = ranIn(scratch)
-    left.push(ran.left)
-    // The run is over, and what it started is let be
-    await new Promise((resolve) => setTimeout(resolve, 1000))
-    expect(alive(ran.left)).toBe(true)
-    // Until the service ends: Node, as Bun does, ends what it started with it, and the run's job is inside what Node keeps
-    service.kill()
-    await until(() => !alive(ran.left), 15_000)
-  }, 180_000)
-
-  test('starts nothing where the program that started it cannot be made sure of, or a job of its name is there already', async () => {
-    // Told of a program that is not there
-    const run = randomUUID()
-    const started = keeper(standIn(scratch, 'done').argv, run, { ...process.env })
-    if (typeof started === 'string') throw new Error(started)
-    const how = path.join(scratch, 'how.json')
-    const ended = path.join(scratch, 'keeper-ended')
-    writeFileSync(how, JSON.stringify({ ...started, cwd: scratch, input: 'hello', ended, parent: '2000000000' }))
-    writeFileSync(path.join(scratch, 'service.js'), SERVICE)
-    const service = spawn(process.execPath, [path.join(scratch, 'service.js'), how], { stdio: 'ignore', windowsHide: true })
-    left.push(service.pid!)
-    await until(() => existsSync(ended))
-    expect(Number(readFileSync(ended, 'utf8'))).toBe(KEPT_NOT)
-    expect(existsSync(path.join(scratch, 'ran.json'))).toBe(false)
-    // And a run whose job's name another run has
-    const first = new AbortController()
-    const running = carryOn(standIn(scratch, 'wait'), scratch, { harness: 'pi', session: 's-1', run }, { env: process.env, signal: first.signal })
-    await until(() => existsSync(path.join(scratch, 'ran.json')))
-    left.push(ranIn(scratch).left, ranIn(scratch).pid)
-    const other = path.join(scratch, 'other')
-    expect(await carryOn(standIn(other, 'done'), other, { harness: 'pi', session: 's-2', run }, { env: process.env })).toBe(
-      'Stand-in could not be started: Windows would not keep it in a job of its own, which It needs to be able to end it',
-    )
-    expect(existsSync(path.join(other, 'ran.json'))).toBe(false)
-    first.abort()
-    expect(await running).toBe(STOPPED)
-  }, 180_000)
-
-  test('started where PowerShell 7 named the folders for its modules is kept all the same, and its app is given those folders back', async () => {
-    const seven = 'C:\\Program Files\\PowerShell\\7\\Modules'
-    const modules = [seven, process.env.PSModulePath].filter(Boolean).join(';')
-    const env = { ...Object.fromEntries(Object.entries(process.env).filter(([k]) => k.toUpperCase() !== 'PSMODULEPATH')), PSModulePath: modules }
-    expect(await carryOn(standIn(scratch, 'done'), scratch, { harness: 'pi', session: 's-1', run: randomUUID() }, { env })).toBeNull()
-    const ran = ranIn(scratch)
-    left.push(ran.left)
-    expect(ran.modules).toBe(modules)
-  }, 180_000)
-
-  test('whose program Windows will not start says so, and not that a job could not be made', async () => {
-    const notAProgram = path.join(scratch, 'not-a-program.exe')
-    writeFileSync(notAProgram, 'this is text, and no program Windows can run\n')
+  test('a command script whose program is not there, that starts something other than Node, or that cannot be read, starts nothing, and a later folder is not looked in for another', () => {
+    const pi = 'node_modules\\pi\\cli.js'
+    for (const files of <Record<string, string>[]>[
+      { 'C:\\npm\\pi.cmd': npmScript(pi), [NODE]: '' },
+      { 'C:\\npm\\pi.cmd': npmScript(pi), [`C:\\npm\\${pi}`]: '' },
+      { 'C:\\npm\\pi.cmd': '@ECHO off\r\n"%dp0%\\pi.sh" %*\r\nsh', 'C:\\npm\\pi.sh': '', [NODE]: '' },
+      { 'C:\\npm\\pi.cmd': '@ECHO off\r\ncall something-else %*\r\n', [NODE]: '' },
+    ]) {
+      const { exists, read } = disk({ ...files, 'C:\\Tools\\pi.exe': '' })
+      expect(windowsProgram('pi', 'C:\\npm;C:\\Program Files\\nodejs;C:\\Tools', exists, read)).toBeNull()
+    }
+    const { exists } = disk({ 'C:\\npm\\pi.cmd': '' })
     expect(
-      await carryOn(
-        { argv: [notAProgram, '--print'], input: 'x', app: 'Stand-in' },
-        scratch,
-        { harness: 'pi', session: 's-1', run: randomUUID() },
-        { env: process.env },
-      ),
-    ).toBe('Stand-in could not be started: Windows would not start its program')
-  }, 180_000)
-
-  test('whose program is not there says so', async () => {
-    expect(
-      await carryOn(
-        { argv: [path.join(scratch, 'nowhere.exe'), '--print'], input: 'x', app: 'Stand-in' },
-        scratch,
-        { harness: 'pi', session: 's-1', run: randomUUID() },
-        { env: process.env },
-      ),
-    ).toBe('Stand-in was not found')
-  }, 180_000)
+      windowsProgram('pi', 'C:\\npm', exists, () => {
+        throw new Error('it cannot be read')
+      }),
+    ).toBeNull()
+  })
 })

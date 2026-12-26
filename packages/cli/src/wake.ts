@@ -2,7 +2,7 @@
 // conversation on without a window, how that command is run and stopped, and how often a
 // conversation may be reopened. None of it is done for an app the person has not switched
 // Auto-wake on for, which is the connector's to see to.
-import { execFile, spawn, spawnSync } from 'node:child_process'
+import { type ChildProcess, spawnSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import {
   closeSync,
@@ -20,9 +20,11 @@ import {
 } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import type { Duplex } from 'node:stream'
 import { CODEX_MIN_VERSION, CONVERSATIONS_OWN, newer, WAKE_BACK_MS, WAKE_MODES, WAKES, wakeModeBelow, wakeModeOf, wakeModeRank } from '@it/protocol'
 import { printed } from './child'
 import { harnessEnv } from './lib'
+import { it } from './native'
 
 /** Why a reopened conversation ended, where a person stopped it. It is not a failure, and nothing is tried again for it. */
 export const STOPPED = 'it was stopped'
@@ -100,7 +102,7 @@ export const WAS_CUT_OFF =
 /**
  * What is said straight after `WAS_CUT_OFF`, of what the turn that was cut off had started and
  * left running. A turn that is cut off has what it left ended before its conversation is
- * reopened again (see `carryOn` and `endTree`), and an agent that is not told so takes a server
+ * reopened again (see `keep` in `packages/it`), and an agent that is not told so takes a server
  * that turn started to be up still, or a command it was in the middle of to have finished. It
  * says only what It found: something the turn started outside its process group and its marks,
  * such as a container, is not seen.
@@ -579,13 +581,9 @@ export function carryOn(
     signal?: AbortSignal
     said?: (words: string) => void
     keepIn?: string
-    /**
-     * `since` is how the run is known again, to go into its note: when it began, or on Windows
-     * `IN_JOB`. Undefined where that could not be told. `cgroup` is the control group of the
-     * system it was started in, on Linux, where that could be told: see `mayBeTheRuns`.
-     */
-    began?: (pid: number, since: string | undefined, cgroup?: string) => void
-    /** Called where the run was ended and the system would not say what of it was left: whoever noted it keeps the note. */
+    /** Called before the app is given anything to do, for whoever writes the run down. Where it throws, the run is ended. */
+    began?: () => void
+    /** Called where the run was ended and something of it may be there still: whoever noted it keeps the note. */
     unsure?: () => void
     /** Called where the run is being ended because its time is over: it was at work, and did not finish. */
     overtime?: () => void
@@ -601,32 +599,24 @@ export function carryOn(
   const patience = opts.patience ?? 15 * 60_000
   if (opts.signal?.aborted) return Promise.resolve(STOPPED)
   return new Promise((resolve) => {
-    let child: ReturnType<typeof spawn>
+    let child: ChildProcess
     // What the app prints goes to a file that is this run's alone, and is read only where the
     // app ends badly, for its last line. A file and not a pipe: something the app leaves
     // running would be ended by a pipe that nobody reads any more.
-    const numbered = `reopened-${process.pid}-${++runs}`
-    const printed = opts.keepIn ? path.join(opts.keepIn, `${numbered}.txt`) : null
+    const printed = opts.keepIn ? path.join(opts.keepIn, `reopened-${process.pid}-${++runs}.txt`) : null
     let into: number | null = null
     if (printed)
       try {
         mkdirSync(path.dirname(printed), { recursive: true, mode: 0o700 })
         into = openSync(printed, 'w', 0o600)
       } catch {}
-    const windows = process.platform === 'win32'
-    // On Windows the keeper says in a file how the run went (see `keeper`), named afresh for each
-    // run: a file of the same name that an earlier program left, and could not be removed, would
-    // otherwise be read as what this run's keeper said
-    const told = windows ? path.join(opts.keepIn ?? os.tmpdir(), `${numbered}-${randomUUID()}.kept`) : null
     const forget = () => {
-      for (const file of [printed, told])
-        if (file)
-          try {
-            rmSync(file, { force: true })
-          } catch {}
+      if (printed)
+        try {
+          rmSync(printed, { force: true })
+        } catch {}
     }
-    // On Windows what the run starts is kept in a job of the system's, named by the run: see `keeper`
-    const job = windows ? (marks.run ?? randomUUID()) : ''
+    const run = marks.run ?? randomUUID()
     const env: NodeJS.ProcessEnv = {
       ...Object.fromEntries(Object.entries(opts.env ?? harnessEnv()).filter(([k]) => k !== 'OLDPWD')),
       // The folder is said in the environment as well. This program's own PWD is wherever it
@@ -636,27 +626,24 @@ export function carryOn(
       // A run whose conversation has no id yet is given none: the pair would be believed over
       // the app's own word for the conversation it is in (see `sessionAsked`)
       ...(marks.session ? { IT_HARNESS: marks.harness, IT_SESSION: marks.session } : {}),
-      ...(marks.run ? { IT_RUN: marks.run } : {}),
+      IT_RUN: run,
       ...how.env,
       ...(marks.workspace ? { IT_WORKSPACE: marks.workspace } : {}),
     }
-    const start = windows ? keeper(how.argv, job, env, told ?? undefined) : { file: how.argv[0]!, args: how.argv.slice(1), env }
-    if (typeof start === 'string') {
-      if (into !== null) closeSync(into)
-      forget()
-      return resolve(`${how.app} could not be started: ${start}`)
-    }
     try {
-      child = spawn(start.file, start.args, {
-        cwd,
-        env: start.env,
-        stdio: ['pipe', into ?? 'ignore', into ?? 'ignore'],
-        windowsHide: true,
-        // In a group of its own, so that stopping it stops what it started as well: a command
-        // an agent is in the middle of does not run on after the agent is gone. On Windows the
-        // job does that, and the keeper shares this program's console, as any program it starts does
-        detached: !windows,
-      })
+      child = it(
+        how.argv,
+        {
+          cwd,
+          env,
+          // The app's own input and output, and then two pipes for its keeper: the hold, for as long as
+          // which the run goes on, and its word, which says at last how the run went
+          stdio: ['pipe', into ?? 'ignore', into ?? 'ignore', 'pipe', 'pipe'],
+          // Apart from this program, so that Ctrl+C in the terminal this one runs in is this one's to deal with
+          detached: process.platform !== 'win32',
+        },
+        'keep',
+      )
     } catch {
       if (into !== null) closeSync(into)
       forget()
@@ -668,6 +655,7 @@ export function carryOn(
       if (over) return
       over = true
       clearTimeout(timer)
+      clearTimeout(late)
       opts.signal?.removeEventListener('abort', stop)
       // Ended by itself and badly: what it printed last is the only word there is of why
       if (itsOwn && printed && opts.said)
@@ -678,54 +666,24 @@ export function carryOn(
       forget()
       resolve(why)
     }
-    let stopped = false
-    // The identity is captured while this child is ours. Every later signal checks it again.
-    // On Windows the run is known by its job, and its number is never signalled once it is not ours.
-    const since = windows ? IN_JOB : child.pid ? identity([child.pid]).get(child.pid) : undefined
-    // It began in this program's own control group, as every child does
-    const cgroup = windows ? undefined : cgroupOf('self')
-    /** Ends what is left of the run, by its number and by its name: see `endTree`. */
-    const endLeft = () => endTree(child.pid!, since!, { ...marks, run: windows ? job : marks.run, told: SINCE_TOLD, ...(cgroup ? { cgroup } : {}) })
+    const [, , , hold, word] = child.stdio as (Duplex | null | undefined)[]
+    /** Why this program ends the run, where it does. */
+    let quitting: string | undefined
+    let late: ReturnType<typeof setTimeout> | undefined
     const begun = Date.now()
-    let ending = false
-    const exited = new Promise<boolean>((done) => child.once('exit', () => done(true)))
-    const quit = (why: string | null) => {
-      if (ending) return
-      ending = true
-      if (!child.pid || since === undefined) {
+    const quit = (why: string) => {
+      if (quitting !== undefined) return
+      quitting = why
+      hold?.destroy()
+      // What is asked to end has five seconds for it, and is ended then. Where something outlasts
+      // that too, nobody waits for it any longer, and the run is held as one that may still be there
+      late = setTimeout(() => {
+        if (over) return
         opts.unsure?.()
-        return end(why)
-      }
-      // On Windows the keeper is ended first, while it is still this program's child, and is
-      // waited for, so that it starts nothing more: a keeper that was between making its job
-      // and going into it would otherwise go on once the job had been found empty. The job
-      // then ends everything in it, and is asked to have done so.
-      if (windows)
-        try {
-          child.kill()
-        } catch {}
-      const first = windows ? Promise.race([exited, new Promise<boolean>((done) => setTimeout(() => done(false), 10_000).unref())]) : Promise.resolve(true)
-      void first
-        .then(async (gone) => {
-          const outcome = await endLeft()
-          // A keeper that did not end when it was ended may still start something
-          return gone ? outcome : 'unknown'
-        })
-        .then(
-          (outcome) => {
-            if (outcome === 'unknown') opts.unsure?.()
-            end(why)
-          },
-          () => {
-            opts.unsure?.()
-            end(why)
-          },
-        )
+        end(why)
+      }, 10_000)
     }
-    const stop = () => {
-      stopped = true
-      quit(STOPPED)
-    }
+    const stop = () => quit(STOPPED)
     opts.signal?.addEventListener('abort', stop, { once: true })
     const quiet = opts.quiet
     const due = () => {
@@ -742,7 +700,7 @@ export function carryOn(
           now >= begun + patience ? `${how.app} had not finished in ${inWords(patience)}` : `${how.app} had said nothing through It for ${inWords(quiet.ms)}`
       }
       // Said before it is ended, to whoever keeps the notes: only where this is what ends it, and not a stop that came first
-      if (!ending && !stopped) opts.overtime?.()
+      if (quitting === undefined) opts.overtime?.()
       quit(why)
     }
     let timer = setTimeout(due, quiet ? Math.min(quiet.ms, patience) : patience)
@@ -753,7 +711,7 @@ export function carryOn(
       let read = 0
       let carry = ''
       const look = setInterval(() => {
-        if (over || ending) return clearInterval(look)
+        if (over || quitting !== undefined) return clearInterval(look)
         let why: string | undefined
         try {
           const fresh = from(printed, read)
@@ -769,107 +727,51 @@ export function carryOn(
       }, 500)
       look.unref?.()
     }
-    child.once('error', (err) =>
-      end(
-        (err as NodeJS.ErrnoException).code !== 'ENOENT'
-          ? `${how.app} could not be started`
-          : windows
-            ? `${how.app} could not be started: Windows PowerShell, which It starts it with, was not found`
-            : `${how.app} was not found`,
-      ),
-    )
-    child.once('exit', (exitCode, signal) => {
-      if (ending) return
-      if (stopped) return end(STOPPED)
-      // On Windows how the run went is the keeper's word, and never its exit code: Bun, which
-      // the installed program runs on, hands on only the lowest byte of a code, so that what
-      // the keeper would say by its code is lost or reads as the app's own, and an app that
-      // ended with 256 reads as one that ended well. Where the keeper said nothing, the run is
-      // taken for one that ended badly, whatever its code.
-      const kept = told ? keptWord(told) : undefined
-      if (kept === 'missing') return end(`${how.app} was not found`)
-      if (kept === 'unstarted') return end(`${how.app} could not be started: Windows would not start its program`)
-      if (kept === 'not') return end(`${how.app} could not be started: Windows would not keep it in a job of its own, which It needs to be able to end it`)
-      const code = told ? (kept ?? null) : exitCode
+    let said = ''
+    const ended = async () => {
+      if (over) return
+      // A keeper that says nothing was ended by force, and what it kept is found by the run's name
+      if (!said && !(await endRun(run))) opts.unsure?.()
+      if (quitting !== undefined) return end(quitting)
+      if (said === 'missing') return end(`${how.app} was not found`)
+      if (said === 'refused') return end(`${how.app} could not be started${process.platform === 'win32' ? ': Windows would not start its program' : ''}`)
+      if (said === 'unkept') return end(`${how.app} could not be started: Windows would not keep it in a job of its own, which It needs to be able to end it`)
+      const [, went, n] = /^(ran|killed) (\d+)$/.exec(said) ?? []
+      const code = went === 'ran' ? Number(n) : null
       if (code === 0) return end(null)
-      const why = `${how.app} exited with ${signal ?? code ?? exitCode ?? 'an error'}`
-      // Codex interrupted its own turn under its reviewer: the turn ran, and is not tried again
-      // (see `CODEX_REVIEW_ENDED`). What it started is let be, as after any turn that ran
-      let byCodex = false
-      try {
-        byCodex = signal === null && how.reviewed === true && printed !== null && interruptedByCodex(tail(printed))
-      } catch {}
-      if (byCodex) return end(CODEX_REVIEW_ENDED)
-      // Codex would not start in the mode it was given. That is read from what it printed, which could
-      // hold those words for another reason, so what it may have left running is ended all the same,
-      // before another mode is tried, and the run is answered for only once nothing of it is left
-      let refusedMode = false
-      try {
-        refusedMode = signal === null && how.app === 'Codex' && printed !== null && REFUSED_SAID.test(tail(printed))
-      } catch {}
-      if (refusedMode) {
-        ending = true
-        if (!child.pid || since === undefined) {
-          opts.unsure?.()
-          return end(CODEX_MODE_REFUSED)
-        }
-        void endLeft().then(
-          (outcome) => {
-            if (outcome === 'unknown') opts.unsure?.()
-            end(CODEX_MODE_REFUSED)
-          },
-          () => {
-            opts.unsure?.()
-            end(CODEX_MODE_REFUSED)
-          },
-        )
-        return
-      }
-      // Claude Code ended a turn in auto mode itself, because the mode's check could not be
-      // reached: the turn ran, and is not tried again (see `CLAUDE_AUTO_UNCHECKED`). What it
-      // started is let be, as after any turn that ran
-      let unchecked = false
-      try {
-        unchecked = signal === null && code === 1 && how.auto === true && printed !== null && autoCouldNotCheck(tail(printed))
-      } catch {}
-      if (unchecked) return end(CLAUDE_AUTO_UNCHECKED)
-      // Claude Code refused Bypass Permissions as it began, because it runs as root, and started
-      // nothing: nothing ran, so nothing of a turn is to be ended or said to be cut off
-      let asRoot = false
-      try {
-        asRoot = signal === null && code === 1 && how.mode === 'bypassPermissions' && printed !== null && refusedAsRoot(tail(printed))
-      } catch {}
-      if (asRoot) return end(CLAUDE_REFUSED_ROOT)
-      // Ended badly by itself, killed or failing, in the middle of its turn: what it was asked
-      // is tried again, and nothing it left running is to be there beside that. What it left
-      // is ended as a run that is stopped is, and the run is answered for only once nothing
-      // of it is left, or it is held as one that may still be there. A turn that ended well
-      // leaves what it started running, such as a server it was asked to start.
-      ending = true
+      if (code !== null && printed)
+        try {
+          const last = tail(printed)
+          // Codex interrupted its own turn under its reviewer: the turn ran, and is not tried again (see `CODEX_REVIEW_ENDED`)
+          if (how.reviewed && interruptedByCodex(last)) return end(CODEX_REVIEW_ENDED)
+          // Codex would not start in the mode it was given
+          if (how.app === 'Codex' && REFUSED_SAID.test(last)) return end(CODEX_MODE_REFUSED)
+          // Claude Code ended a turn in auto mode itself, because the mode's check could not be
+          // reached: the turn ran, and is not tried again (see `CLAUDE_AUTO_UNCHECKED`)
+          if (code === 1 && how.auto && autoCouldNotCheck(last)) return end(CLAUDE_AUTO_UNCHECKED)
+          // Claude Code refused Bypass Permissions as it began, because it runs as root: nothing ran
+          if (code === 1 && how.mode === 'bypassPermissions' && refusedAsRoot(last)) return end(CLAUDE_REFUSED_ROOT)
+        } catch {}
+      // Ended badly by itself, killed or failing, in the middle of its turn: what it was asked is
+      // tried again, and nothing it left running is there beside that, since its keeper ended it
       opts.brokeOff?.()
-      if (!child.pid || since === undefined) {
-        opts.unsure?.()
-        return end(why, signal === null)
-      }
-      void endLeft().then(
-        (outcome) => {
-          if (outcome === 'unknown') opts.unsure?.()
-          end(why, signal === null)
-        },
-        () => {
-          opts.unsure?.()
-          end(why, signal === null)
-        },
-      )
+      const signal = went === 'killed' ? Object.entries(os.constants.signals).find(([, number]) => number === Number(n))?.[0] : undefined
+      end(`${how.app} exited with ${signal ?? code ?? 'an error'}`, code !== null)
+    }
+    child.once('error', () => end(`${how.app} could not be started`))
+    hold?.on('error', () => {})
+    word?.on('error', () => {})
+    word?.on('data', (piece) => {
+      said += piece
     })
+    // The run is over once its keeper's word has ended: the keeper itself is there for a moment more, and has nothing of the run's. One that was never started says nothing (`error`)
+    word?.once('close', () => child.pid !== undefined && void ended())
     child.stdin?.on('error', () => {})
-    // Whoever started it is told which process it is, to write down, before it is given
-    // anything to do: a connector that dies has no other way of knowing, when it next starts,
-    // what it left running. Where it cannot be written down, the app is ended as it stands,
-    // having done nothing: a run that nobody could find again is not left to run.
+    // Written down before it is given anything to do: a connector that dies has no other way of
+    // knowing, when it next starts, what it had begun. Where that cannot be done, the app is ended as it stands
     if (child.pid && opts.began)
       try {
-        opts.began(child.pid, since, cgroup)
+        opts.began()
       } catch {
         return quit(`${how.app} was started and could not be noted down, so it was ended before it was given anything to do`)
       }
@@ -878,481 +780,18 @@ export function carryOn(
 }
 
 /**
- * Ends a process and everything it started, where it is still the process it was when it was
- * noted (`since`, as `identity` gave it): asked first, and ended for it a few seconds later.
- * Answers once nothing of it is left:
- *
- * - `ended`: it, or what it left behind, was there and is not any more.
- * - `gone`: there was nothing of it. Its number is nobody's, or is another process's by now,
- *   which is left alone; or the machine has been started again since it was noted.
- * - `unknown`: the system could not be asked which processes there are, or something of it is
- *   still there after being ended, or something is there that cannot be told to be its own.
- *   Whoever asked keeps its note, and asks again.
- *
- * The process was started in a group of its own, named by its number. Where it is gone and a
- * group of that number is there, the group may be what it started, or may belong to something
- * else that was given the number since. So each process in the group is asked which run it
- * belongs to, by the two marks every reopened run is started with and hands on to what it
- * starts (`of`), and only one that carries this run's marks is ended. Whatever in the group
- * carries none is left alone, and while it is there the answer is `unknown`: it may be a
- * command of the run's that was started with nothing handed on, or something else altogether.
- *
- * Where something of this person's cannot be read, the look for the run's name is not whole,
- * and the answer is `unknown`, only where that may be the run's (see `mayBeTheRuns`). The
- * control group the run was started in (`cgroup`) is what tells most of the rest apart.
- *
- * On Windows none of that is asked. A run there was started in a job of the system's, named by
- * the run (`since` is then `IN_JOB`), and everything in the job is ended at once: see `endJob`.
- * No process is signalled there by its number. A note that does not name its run says nothing
- * by which to find it, and the answer is `unknown`.
+ * Ends whatever is left of a run, by its name, and says whether nothing of it is there any more.
+ * A run ends with the connector that started it, or with its keeper (`keep` in `packages/it`),
+ * which this waits for. What it finds itself is what a keeper left that was ended by force: on
+ * Linux and macOS what carries the run's name in its environment, asked first and ended for it a
+ * few seconds later, and on Windows nothing, since the system ends the run with its keeper.
  */
-export async function endTree(
-  pid: number,
-  since: string,
-  of?: { harness: string; session?: string; workspace?: string; boot?: string; told?: number; run?: string; cgroup?: string },
-): Promise<'ended' | 'gone' | 'unknown'> {
-  if (process.platform === 'win32') return since === IN_JOB && of?.run ? endJob(of.run) : 'unknown'
-  // Noted before the machine was last started: nothing of it is left, whatever has its number now
-  if (fromAnotherStart(of?.boot)) return 'gone'
-  const now = processes([pid])
-  if (now === null) return 'unknown'
-  const itself = now.get(pid) === since
-  // Noted by a program that told a process's start another way than this one does: what has
-  // the number now cannot be told to be it or not to be, and is neither ended nor forgotten
-  if (!itself && now.has(pid) && of !== undefined && of.told !== SINCE_TOLD) return 'unknown'
-  // Another process has the number now: neither it nor its group is what was noted, and
-  // neither is looked at or signalled. That says nothing of what the run left elsewhere,
-  // which is found below by the run's own name where the note carries one.
-  const reused = !itself && now.has(pid)
-  let all: number[]
-  let group = false
-  // What is in its group and does not say whose it is: never signalled, and the run is not known to be over while any of it is there
-  let others: number[] = []
-  // Whatever carries this run's own name, wherever it is by now: a command the run started in
-  // a group of its own is in neither the run's family nor its group once the run is gone, and
-  // is the run's all the same. No other run has the name, so what carries it is ended with it.
-  const near: Near = { leader: pid, ...(of?.cgroup ? { cgroup: of.cgroup } : {}) }
-  const looked = of?.run ? marked(of.run, since, near) : { found: new Map<number, string>(), whole: true }
-  const markedNow = looked?.found ?? null
-  // Failed discovery leaves uncertainty, but does not prevent ending processes whose
-  // identities can still be checked. In particular, Stop still reaches a known leader, and
-  // what was found carrying the run's name is ended though another process could not be read.
-  let uncertain = !looked?.whole
-  const strays = [...(markedNow?.keys() ?? [])]
-  if (reused) {
-    if (!strays.length) return uncertain ? 'unknown' : 'gone'
-    all = strays
-  } else if (itself) {
-    const under = descendantsKnown(pid)
-    if (under === null) uncertain = true
-    all = [...new Set([pid, ...(under ?? []), ...strays])]
-    group = true
-  } else {
-    const members = inGroup(pid)
-    if (members === null) return 'unknown'
-    if (!members.length && !strays.length) return uncertain ? 'unknown' : 'gone'
-    if (!of) return 'unknown'
-    const whose = members.map((p) => [p, strays.includes(p) ? true : belongs(p, of)] as const)
-    all = [...new Set([...whose.filter(([, is]) => is === true).map(([p]) => p), ...strays])]
-    // Whatever in the group does not say it is this run's may still be: a command started
-    // with nothing handed on to it carries no mark. It is not signalled, since it may as well
-    // be something else's, and while it is there the run is not known to be over.
-    others = whose.filter(([, is]) => is !== true).map(([p]) => p)
-    if (!all.length) return 'unknown'
-  }
-  let were = processes(all)
-  if (were === null) {
-    uncertain = true
-    were = new Map([...now, ...(markedNow ?? [])].filter(([p]) => all.includes(p)))
-  }
-  for (const p of strays) if (were.get(p) !== markedNow!.get(p)) were.delete(p)
-  // A failed inspection cannot be undone by an empty later snapshot. A detached command may
-  // have lost its mark while the system would not let us read it.
-  const signalled = new Map<number, string>()
-  const left = (): Map<number, string> => {
-    const again = of?.run ? marked(of.run, since, near) : { found: new Map<number, string>(), whole: true }
-    if (!again?.whole) uncertain = true
-    for (const [p, at] of again?.found ?? []) were.set(p, at)
-    // One identity snapshot for the whole tick. On macOS each call runs ps, so asking for
-    // every process separately would keep the connector from answering while Stop runs.
-    const is = processes([...were.keys()])
-    if (is === null) uncertain = true
-    const still = new Map<number, string>()
-    for (const [p, at] of were) {
-      if (is?.get(p) === at) still.set(p, at)
-    }
-    return still
-  }
-  const signal = (how: 'SIGTERM' | 'SIGKILL', to: Map<number, string>) => {
-    // The leader's number may already belong to someone else. Its group is signalled only
-    // while the leader itself still proves whose group it is.
-    let groupSignalled = false
-    if (group && (how === 'SIGKILL' || signalled.get(pid) !== since) && to.get(pid) === since)
-      try {
-        process.kill(-pid, how)
-        groupSignalled = true
-      } catch {}
-    for (const [p, at] of to) {
-      if (groupSignalled && p === pid) {
-        signalled.set(pid, since)
-        continue
-      }
-      try {
-        process.kill(p, how)
-        signalled.set(p, at)
-      } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'ESRCH') uncertain = true
-      }
-    }
-  }
-  // Look for inherited run marks throughout both stages, including after the leader exits.
-  // Two empty looks allow a child that is still starting to expose its environment.
-  let empty = 0
-  for (let waited = 0; waited <= 7000; waited += 250) {
-    const still = left()
-    if (still.size === 0) {
-      if (++empty >= 2) {
-        const members = inGroup(pid)
-        if (members === null) return 'unknown'
-        // A zombie cannot act. Anything else in the old group that could not be identified
-        // remains a reason to keep the run, and is never signalled by its number alone.
-        const remaining = processes(members)
-        if (remaining === null || (!reused && remaining.size > 0) || others.some((p) => remaining.has(p))) return 'unknown'
-        return uncertain ? 'unknown' : 'ended'
-      }
-    } else {
-      empty = 0
-      signal(waited >= 5000 ? 'SIGKILL' : 'SIGTERM', waited >= 5000 ? still : new Map([...still].filter(([p, at]) => signalled.get(p) !== at)))
-    }
-    if (waited < 7000) await new Promise((resolve) => setTimeout(resolve, 250))
-  }
-  return 'unknown'
-}
-
-/**
- * How a reopened run is known again on Windows, where this goes into the run's note in place of
- * when it began: by the job it was started in, which is named by the run's own name with It.
- */
-export const IN_JOB = 'job'
-/**
- * What the keeper exits with where nothing was started: Windows would not give the run a job of
- * its own, or the program that started the keeper could not be made sure of, or was gone. It is
- * not how It learns that (see `keptWord`): a runtime may hand on only the lowest byte of it.
- */
-export const KEPT_NOT = 0x49540001
-/**
- * How a run that a keeper held went, by the word the keeper wrote to the file it was told of
- * (`keeper`): `not` where nothing was started, as for `KEPT_NOT`; `missing` where the app's
- * program was not there to be started; `unstarted` where Windows would not start it for another
- * reason, as where it was refused or is no program Windows can run; and the app's own exit code,
- * whole, where it ran. Undefined where the keeper said none of these, as where it was ended
- * before it could.
- */
-export function keptWord(file: string): 'not' | 'missing' | 'unstarted' | number | undefined {
-  let said: string
-  try {
-    said = readFileSync(file, 'utf8')
-  } catch {
-    return undefined
-  }
-  if (said === 'not' || said === 'missing' || said === 'unstarted') return said
-  const ran = /^ran (0|[1-9][0-9]{0,9})$/.exec(said)
-  const code = ran ? Number(ran[1]) : Number.NaN
-  return code <= 0xffffffff ? code : undefined
-}
-/**
- * The job a run is kept in on Windows, by the run's own name. It is in the namespace of the whole
- * machine, so that it is found from whichever session of Windows asks: in a session's own, a
- * service that asked from another would not find a job that is there, and take it for gone.
- */
-export const jobName = (run: string): string | null => (/^[A-Za-z0-9-]{1,64}$/.test(run) ? `Global\\it-run-${run}` : null)
-
-/**
- * What Windows is asked through: a job of the system's that ends everything in it when the last
- * hold on it is let go, the program that holds it, and the asking whether one is still there.
- * It is compiled by Windows PowerShell, which every Windows has, in the C# that the .NET
- * Framework under it compiles, which is C# 5.
- *
- * `Keep` takes what it is to do from its environment, and takes that out again before it starts
- * anything: the job's name, the app's command line, and the program that started it, which it
- * makes sure of by when that began. It puts itself in the job before it starts the app, so that
- * everything the app starts is in it from its first moment. It then waits for the app and for
- * the program that started it, whichever ends first. The app ending well by itself, the job is
- * told to end nothing more when it is let go, and what the app left running is let be, as it is
- * on Linux and macOS, until It's service ends. The app ending badly, with any code but 0, the job
- * is left as it is, so that what the app left running ends as the keeper lets go of the job, as
- * it is ended on Linux and macOS. On Windows, Node and Bun alike put every program
- * they start into a job of their own that ends them when they end, the keeper among them, and
- * the run's job is inside that one: so what a run left running ends with the service, where on
- * Linux and macOS it goes on. The program that started it ending, the job is ended at once. A
- * job is never made where one of that name is there already. Breaking away from the job is not
- * allowed, so a program the app starts that asks to be started outside it is refused.
- *
- * Where it is told of a file, `Keep` writes there how the run went, as `keptWord` reads it, just
- * before it ends, and ends with `Not` where that cannot be written. It also ends with the app's
- * code, or with one of its own where nothing was started, but those are not to be read: a
- * runtime that hands on only the lowest byte of a code has its own collide with the app's.
- *
- * `End` ends everything in a job and waits until nothing is left of it. A job of that name not
- * being there says that nothing of it is left: nobody holds it, so the system ended what was in it.
- */
-const JOB_CODE = String.raw`
-using System;
-using System.Globalization;
-using System.IO;
-using System.Runtime.InteropServices;
-using System.Text;
-using System.Text.RegularExpressions;
-using System.Threading;
-
-public static class ItJob {
-  public const int Not = 0x49540001;
-  public const int Missing = 0x49540002;
-  public const int Unstarted = 0x49540003;
-  const string Named = @"^Global\\it-run-[A-Za-z0-9-]{1,64}$";
-
-  [StructLayout(LayoutKind.Sequential)]
-  public struct Basic {
-    public long PerProcessUserTimeLimit, PerJobUserTimeLimit;
-    public uint LimitFlags;
-    public UIntPtr MinimumWorkingSetSize, MaximumWorkingSetSize;
-    public uint ActiveProcessLimit;
-    public UIntPtr Affinity;
-    public uint PriorityClass, SchedulingClass;
-  }
-  [StructLayout(LayoutKind.Sequential)]
-  public struct Extended {
-    public Basic Basic;
-    public ulong ReadOperationCount, WriteOperationCount, OtherOperationCount, ReadTransferCount, WriteTransferCount, OtherTransferCount;
-    public UIntPtr ProcessMemoryLimit, JobMemoryLimit, PeakProcessMemoryUsed, PeakJobMemoryUsed;
-  }
-  [StructLayout(LayoutKind.Sequential)]
-  public struct Accounting {
-    public long TotalUserTime, TotalKernelTime, ThisPeriodTotalUserTime, ThisPeriodTotalKernelTime;
-    public uint TotalPageFaultCount, TotalProcesses, ActiveProcesses, TotalTerminatedProcesses;
-  }
-  [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
-  public struct StartupInfo {
-    public int cb;
-    public string lpReserved, lpDesktop, lpTitle;
-    public int dwX, dwY, dwXSize, dwYSize, dwXCountChars, dwYCountChars, dwFillAttribute, dwFlags;
-    public short wShowWindow, cbReserved2;
-    public IntPtr lpReserved2, hStdInput, hStdOutput, hStdError;
-  }
-  [StructLayout(LayoutKind.Sequential)]
-  public struct ProcessInfo {
-    public IntPtr hProcess, hThread;
-    public int dwProcessId, dwThreadId;
-  }
-
-  [DllImport("kernel32.dll")] static extern void SetLastError(uint code);
-  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr CreateJobObjectW(IntPtr attributes, string name);
-  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)] static extern IntPtr OpenJobObjectW(uint access, bool inherit, string name);
-  [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetInformationJobObject(IntPtr job, int kind, ref Extended info, int size);
-  [DllImport("kernel32.dll", SetLastError = true)] static extern bool QueryInformationJobObject(IntPtr job, int kind, out Accounting info, int size, IntPtr returned);
-  [DllImport("kernel32.dll", SetLastError = true)] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
-  [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateJobObject(IntPtr job, uint code);
-  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
-  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr OpenProcess(uint access, bool inherit, int pid);
-  [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetProcessTimes(IntPtr process, out long began, out long ended, out long kernel, out long user);
-  [DllImport("kernel32.dll", SetLastError = true)] static extern IntPtr GetStdHandle(int which);
-  [DllImport("kernel32.dll", SetLastError = true)] static extern bool SetHandleInformation(IntPtr handle, uint mask, uint flags);
-  [DllImport("kernel32.dll", SetLastError = true, CharSet = CharSet.Unicode)]
-  static extern bool CreateProcessW(string application, StringBuilder line, IntPtr processAttributes, IntPtr threadAttributes, bool inherit, uint flags, IntPtr environment, string folder, ref StartupInfo startup, out ProcessInfo info);
-  [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForMultipleObjects(uint count, IntPtr[] handles, bool all, uint ms);
-  [DllImport("kernel32.dll", SetLastError = true)] static extern uint WaitForSingleObject(IntPtr handle, uint ms);
-  [DllImport("kernel32.dll", SetLastError = true)] static extern bool GetExitCodeProcess(IntPtr process, out uint code);
-  [DllImport("kernel32.dll", SetLastError = true)] static extern bool CloseHandle(IntPtr handle);
-
-  static bool Ended(IntPtr process) { return WaitForSingleObject(process, 0) == 0; }
-
-  public static int Keep() {
-    string told = Environment.GetEnvironmentVariable("IT_JOB_TOLD");
-    Environment.SetEnvironmentVariable("IT_JOB_TOLD", null);
-    string said;
-    int code = Run(out said);
-    if (string.IsNullOrEmpty(told)) return code;
-    try {
-      File.WriteAllText(told, said);
-    } catch {
-      return Not;
-    }
-    return code;
-  }
-
-  static int Run(out string said) {
-    said = "not";
-    string name = Environment.GetEnvironmentVariable("IT_JOB");
-    string line = Environment.GetEnvironmentVariable("IT_JOB_LINE");
-    string parentWord = Environment.GetEnvironmentVariable("IT_JOB_PARENT");
-    string modules = Environment.GetEnvironmentVariable("IT_JOB_MODULES");
-    foreach (string word in new string[] { "IT_JOB", "IT_JOB_LINE", "IT_JOB_PARENT", "IT_JOB_MODULES" }) Environment.SetEnvironmentVariable(word, null);
-    int parent;
-    if (name == null || !Regex.IsMatch(name, Named) || string.IsNullOrEmpty(line) || modules == null || !(modules == "-" || modules.StartsWith("+")) || !int.TryParse(parentWord, out parent)) return Not;
-    // Windows PowerShell puts folders of its own in front of this, and the app would have them
-    Environment.SetEnvironmentVariable("PSModulePath", modules == "-" ? null : modules.Substring(1));
-    // The program that started this one, made sure of by when it began: one that was given its number since began after this one did
-    IntPtr service = OpenProcess(0x00101000, false, parent);
-    if (service == IntPtr.Zero) return Not;
-    long serviceBegan, began, a, b, c;
-    if (!GetProcessTimes(service, out serviceBegan, out a, out b, out c) || !GetProcessTimes(GetCurrentProcess(), out began, out a, out b, out c) || serviceBegan > began || Ended(service)) return Not;
-    SetLastError(0);
-    IntPtr job = CreateJobObjectW(IntPtr.Zero, name);
-    if (job == IntPtr.Zero || Marshal.GetLastWin32Error() == 183) return Not;
-    Extended limits = new Extended();
-    limits.Basic.LimitFlags = 0x2000;
-    int size = Marshal.SizeOf(typeof(Extended));
-    if (!SetInformationJobObject(job, 9, ref limits, size) || !AssignProcessToJobObject(job, GetCurrentProcess()) || Ended(service)) return Not;
-    StartupInfo start = new StartupInfo();
-    start.cb = Marshal.SizeOf(typeof(StartupInfo));
-    start.dwFlags = 0x100;
-    start.hStdInput = GetStdHandle(-10);
-    start.hStdOutput = GetStdHandle(-11);
-    start.hStdError = GetStdHandle(-12);
-    foreach (IntPtr handle in new IntPtr[] { start.hStdInput, start.hStdOutput, start.hStdError })
-      if (handle != IntPtr.Zero && handle != new IntPtr(-1)) SetHandleInformation(handle, 1, 1);
-    ProcessInfo run;
-    // With no window, in a console of its own that has none, which is then what everything it starts has as well
-    if (!CreateProcessW(null, new StringBuilder(line), IntPtr.Zero, IntPtr.Zero, true, 0x08000000, IntPtr.Zero, null, ref start, out run)) {
-      int why = Marshal.GetLastWin32Error();
-      said = why == 2 || why == 3 ? "missing" : "unstarted";
-      return why == 2 || why == 3 ? Missing : Unstarted;
-    }
-    CloseHandle(run.hThread);
-    uint woke = WaitForMultipleObjects(2, new IntPtr[] { run.hProcess, service }, false, 0xFFFFFFFF);
-    if (woke != 0) {
-      TerminateJobObject(job, 1);
-      return Not;
-    }
-    uint code;
-    if (!GetExitCodeProcess(run.hProcess, out code)) code = 1;
-    if (code == 0) {
-      limits.Basic.LimitFlags = 0;
-      SetInformationJobObject(job, 9, ref limits, size);
-    }
-    said = "ran " + code.ToString(CultureInfo.InvariantCulture);
-    return unchecked((int)code);
-  }
-
-  public static string End(string name, int patience) {
-    if (name == null || !Regex.IsMatch(name, Named)) return "unknown";
-    SetLastError(0);
-    IntPtr job = OpenJobObjectW(0x000C, false, name);
-    if (job == IntPtr.Zero) return Marshal.GetLastWin32Error() == 2 ? "gone" : "unknown";
-    try {
-      Accounting now;
-      int size = Marshal.SizeOf(typeof(Accounting));
-      if (!QueryInformationJobObject(job, 1, out now, size, IntPtr.Zero)) return "unknown";
-      bool was = now.ActiveProcesses > 0;
-      if (was && !TerminateJobObject(job, 1)) return "unknown";
-      for (int waited = 0; ; waited += 100) {
-        if (!QueryInformationJobObject(job, 1, out now, size, IntPtr.Zero)) return "unknown";
-        if (now.ActiveProcesses == 0) return was ? "ended" : "gone";
-        if (waited >= patience) return "unknown";
-        Thread.Sleep(100);
-      }
-    } finally {
-      CloseHandle(job);
-    }
-  }
-}
-`
-/** A script for Windows PowerShell that has `ItJob` compiled first: `body` follows it, inside the `try` that it ends with `fails`. */
-const withJob = (body: string, fails: string): string =>
-  [
-    "$ErrorActionPreference = 'Stop'",
-    "$ProgressPreference = 'SilentlyContinue'",
-    'try {',
-    "Add-Type -TypeDefinition @'",
-    JOB_CODE.trim(),
-    "'@",
-    body,
-    `} catch { ${fails} }`,
-  ].join('\n')
-const encoded = (script: string): string => Buffer.from(script, 'utf16le').toString('base64')
-// Where PowerShell could not compile the keeper, it says so in the file it was told of, as the keeper would
-const KEEP = encoded(
-  `${withJob('$kept = [ItJob]::Keep()', `if ($env:IT_JOB_TOLD) { try { Set-Content -LiteralPath $env:IT_JOB_TOLD -Value 'not' -NoNewline -Encoding Ascii } catch {} }; exit ${KEPT_NOT}`)}\nexit $kept`,
-)
-const END = encoded(withJob('[ItJob]::End($env:IT_JOB, 5000)', "'unknown'"))
-/** Windows PowerShell, where Windows keeps it, and never as whatever a PATH finds first by that name. */
-export const powershellExe = (): string =>
-  path.win32.join(process.env.SystemRoot || process.env.windir || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
-const POWERSHELL = ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand']
-
-/**
- * How a run is started on Windows: by Windows PowerShell, as the keeper of a job of the system's
- * named by the run (see `JOB_CODE`), which starts the app inside it and holds it for as long as
- * the app runs. The app is given the keeper's own input and output, which are what this program
- * gives the keeper, and its environment without what the keeper was told by. A run there ends
- * with the program that started it, however that program ended: on Linux and macOS it goes on
- * until the next one ends it. And what a run left running when it ended well by itself ends with that
- * program too (see `JOB_CODE`). The keeper writes how the run went to `told`, which is how It
- * learns it (`keptWord`). Why it cannot be started this way, as a string.
- */
-export function keeper(argv: string[], run: string, env: NodeJS.ProcessEnv, told?: string): { file: string; args: string[]; env: NodeJS.ProcessEnv } | string {
-  const name = jobName(run)
-  if (!name) return 'its run has no name a job can be given'
-  const program = argv[0]
-  if (!program || !path.win32.isAbsolute(program)) return 'where its program is on this machine is not known'
-  // Windows would start a command script through cmd.exe, which reads the words after it as commands of its own
-  if (/\.(bat|cmd)$/i.test(program)) return 'its program is a command script, which It does not start with nobody watching'
-  if (argv.some((word) => word.includes('\0'))) return 'a word of its command cannot be given on Windows'
-  const modules = Object.entries(env).find(([k]) => k.toUpperCase() === 'PSMODULEPATH')?.[1]
-  return {
-    file: powershellExe(),
-    args: [...POWERSHELL, KEEP],
-    env: {
-      ...Object.fromEntries(Object.entries(forPowerShell(env)).filter(([k]) => k.toUpperCase() !== 'IT_JOB_TOLD')),
-      ...(told ? { IT_JOB_TOLD: told } : {}),
-      IT_JOB: name,
-      IT_JOB_LINE: windowsLine(argv),
-      IT_JOB_PARENT: String(process.pid),
-      IT_JOB_MODULES: modules === undefined ? '-' : `+${modules}`,
-    },
-  }
-}
-/**
- * An environment for Windows PowerShell, without the folders it is to load its modules from. It
- * finds its own where none are said, and PowerShell 7 says its own: a service started from
- * PowerShell 7 would have Windows PowerShell load PowerShell 7's modules, which it cannot, and
- * then it has no `Add-Type`. The app is given back what was said (`IT_JOB_MODULES`).
- */
-const forPowerShell = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(env).filter(([k]) => k.toUpperCase() !== 'PSMODULEPATH'))
-
-/**
- * Ends everything in the job a run was kept in on Windows, and answers as `endTree` does: `ended`
- * where something of it was there and is not any more, `gone` where there was nothing of it,
- * and `unknown` where Windows could not be asked, or something of it is still there.
- */
-export function endJob(run: string): Promise<'ended' | 'gone' | 'unknown'> {
-  const name = jobName(run)
-  if (!name || process.platform !== 'win32') return Promise.resolve('unknown')
-  return new Promise((resolve) => {
-    execFile(
-      powershellExe(),
-      [...POWERSHELL, END],
-      { env: { ...forPowerShell(process.env), IT_JOB: name }, timeout: 60_000, windowsHide: true, encoding: 'utf8' },
-      (err, out) => {
-        const said = String(out ?? '')
-          .trim()
-          .split(/\r?\n/)
-          .at(-1)
-          ?.trim()
-        resolve(!err && (said === 'ended' || said === 'gone') ? said : 'unknown')
-      },
-    )
+export const endRun = (run: string): Promise<boolean> =>
+  new Promise((resolve) => {
+    const asked = it([run], { stdio: 'ignore' }, 'end')
+    asked.once('error', () => resolve(false))
+    asked.once('exit', (code) => resolve(code === 0))
   })
-}
-
-/**
- * Words as one line for a program on Windows, which reads its own line back into words: a word
- * with a space, a tab or a quote in it, or with nothing in it, is put in quotes, with a backslash
- * before each quote in it and the backslashes before a quote, or before the closing one,
- * doubled. That is how the C runtime and `CommandLineToArgvW` read a line.
- */
-export const windowsLine = (argv: string[]): string =>
-  argv.map((word) => (word && !/[\s"]/.test(word) ? word : `"${word.replace(/(\\*)"/g, '$1$1\\"').replace(/(\\+)$/, '$1$1')}"`)).join(' ')
 
 /**
  * The words that start an agent app on Windows, by the name it is run by, as a person's PATH
@@ -1486,350 +925,30 @@ function shimTarget(text: string): { file: string; node: boolean } | null {
 }
 
 /**
- * How this program tells when a process was started, as a number that goes into each note of
- * a run. On Linux it is the tick at which the system itself says the process started, which no
- * setting of the clock alters. On macOS it is `ps`'s own words for the time, in English and by
- * the clock at Greenwich. A note without the number, or with another, was written by a program
- * that told it another way.
+ * Whether a Codex is one It started to carry a conversation on, by the marks every run It starts
+ * carries: read from what it was started with, as the system keeps that for the user whose process
+ * it is. Undefined for one that has gone, and null where that cannot be told.
  */
-export const SINCE_TOLD = 3
-
-/**
- * What says which start of this machine a process belongs to: one that was noted under another
- * is gone, whatever has its number now. Nothing where the system does not say.
- */
-export function bootId(): string | undefined {
+function itsCodex(pid: number, thread: string): boolean | null | undefined {
+  const marks = ['IT_HARNESS=codex', `IT_SESSION=${thread}`]
   try {
-    const said =
-      process.platform === 'linux'
-        ? readFileSync('/proc/sys/kernel/random/boot_id', 'utf8')
-        : process.platform === 'darwin'
-          ? // The name macOS gives each start of the machine. The time it started at is not asked:
-            // it is printed as a date in the time zone of the moment, and so reads differently
-            // after a change of zone, with the machine never having stopped
-            String(
-              spawnSync('/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8', timeout: 3000, stdio: ['ignore', 'pipe', 'ignore'] }).stdout ??
-                '',
-            )
-          : ''
-    const id = said.trim().toLowerCase()
-    return BOOT.test(id) ? id : undefined
-  } catch {}
-  return undefined
-}
-/** How each system names a start of the machine. Anything else that was noted as one says nothing. */
-const BOOT = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/
-/**
- * Whether a run was noted under another start of this machine than the one it is in now. Only
- * where both are known and are told the same way: a note that names the start some other way,
- * as an earlier It did on macOS, says nothing, and what it noted is looked at as any other is.
- */
-export const fromAnotherStart = (noted: string | undefined, now: string | undefined = bootId()): boolean =>
-  noted !== undefined && now !== undefined && BOOT.test(noted) && BOOT.test(now) && noted !== now
-
-/**
- * Asks `ps`, in a way that the one on macOS and the one on Linux both take. Each column is
- * asked for by an option of its own: given as one list, the `ps` of macOS takes everything
- * after the first `=` for a heading, and prints one column. And times are said the same way
- * whatever language and time zone this program was started in, since a time that is written
- * down by one start of the service is compared with what another reads. Null where it could
- * not be run, or ended in a way that is none of `ok`.
- */
-function ps(args: string[], ok: number[] = [0]): string | null {
-  const ran = spawnSync(process.platform === 'darwin' ? '/bin/ps' : 'ps', args, {
-    encoding: 'utf8',
-    timeout: 5000,
-    maxBuffer: 16 * 1024 * 1024,
-    stdio: ['ignore', 'pipe', 'ignore'],
-    env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
-  })
-  if (ran.error || ran.signal || !ok.includes(ran.status ?? -1)) return null
-  return String(ran.stdout ?? '')
-}
-
-/**
- * Whether this machine has a `ps` that lists processes as this program asks it to. Without one
- * a reopened conversation can be started and cannot be looked after: what it left running when
- * it was stopped or cut off cannot be found. A small container often has none. On Windows, whether
- * it has Windows PowerShell, through which its jobs are made and ended instead.
- */
-export const listsProcesses = (): boolean =>
-  process.platform === 'win32' ? existsSync(powershellExe()) : ps(['-A', '-o', 'pid=', '-o', 'ppid=', '-o', 'pgid=']) !== null
-/** What to do where it has none. On Windows what It looks after them with is Windows PowerShell, which is a part of Windows. */
-export const NO_PS =
-  process.platform === 'win32'
-    ? 'This machine has no Windows PowerShell where Windows keeps it, which It needs to look after the conversations it reopens. Turn it on again among the optional features of Windows, then restart It.'
-    : 'This machine has no `ps` command that It can list processes with, which it needs to look after the conversations it reopens. Install it (the package is called procps on most Linux systems, and procps-ng on some), then restart It.'
-
-/** The processes in the group of this number, and null where the system could not be asked. */
-function inGroup(group: number): number[] | null {
-  const listed = ps(['-A', '-o', 'pid=', '-o', 'pgid='])
-  if (listed === null) return null
-  const found: number[] = []
-  for (const line of listed.split('\n')) {
-    const [pid, pgid] = line.trim().split(/\s+/).map(Number)
-    if (pid && pgid === group) found.push(pid)
-  }
-  return found
-}
-
-/**
- * Whether a process carries the two marks a reopened run is started with, which say whose it
- * is: read from what the process was started with, as the system keeps it for the user whose
- * process it is. Null where that cannot be read.
- */
-function belongs(pid: number, of: { harness: string; session?: string; workspace?: string }): boolean | null {
-  // A run It started for a workspace whose conversation had no id yet is marked by the workspace
-  const marks = of.session ? [`IT_HARNESS=${of.harness}`, `IT_SESSION=${of.session}`] : of.workspace ? [`IT_WORKSPACE=${of.workspace}`] : null
-  if (!marks) return null
-  if (process.platform === 'linux')
-    try {
+    if (process.platform === 'linux') {
       const has = readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0')
       return marks.every((mark) => has.includes(mark))
-    } catch (err) {
-      // Gone since it was listed: not there to belong to anything
-      return (err as NodeJS.ErrnoException).code === 'ENOENT' ? false : null
     }
-  // With what it was started with after its words, which macOS shows of one's own processes. One that is gone is nobody's.
-  const said = ps(['-E', '-ww', '-o', 'command=', '-p', String(pid)], [0, 1])
-  if (said === null) return null
-  if (!said.trim()) return false
-  const has = ` ${said.replace(/\n/g, ' ')} `
-  return marks.every((mark) => has.includes(` ${mark} `))
-}
-
-/**
- * The processes that carry a run's own name in what they were started with, wherever they are.
- * Null where the system could not be asked. Another person's process cannot be read and is
- * passed over: it is not this run's, which runs as this person. One of this person's own that
- * cannot be read, and that may be the run's (`mayBeTheRuns`), makes the look not `whole`. One
- * that the system shows is not the run's is passed over too: a person's own programs that let
- * nobody read them, such as gpg-agent and ssh-agent, are started all the time beside a run, and
- * each would otherwise hold the run's conversation for as long as it lived. What it found is
- * found all the same, and is ended with the run, whatever other process of theirs began meanwhile.
- */
-function marked(run: string, since: string, near?: Near): { found: Map<number, string>; whole: boolean } | null {
-  const mark = `IT_RUN=${run}`
-  const found = new Map<number, string>()
-  let whole = true
-  if (process.platform === 'linux') {
-    let listed: string[]
-    try {
-      listed = readdirSync('/proc')
-    } catch {
-      return null
-    }
-    for (const name of listed) {
-      if (!/^\d+$/.test(name)) continue
-      try {
-        const pid = Number(name)
-        const before = processes([pid])
-        if (before === null) return null
-        if (!before.has(pid)) continue
-        // A child cannot predate its run. This also excludes older programs whose protected
-        // environments this user cannot read. Unknown ages stay conservative.
-        if (/^tick \d+$/.test(since) && Number(before.get(pid)!.slice(5)) < Number(since.slice(5))) continue
-        if (readFileSync(`/proc/${name}/environ`, 'utf8').split('\0').includes(mark)) {
-          const after = processes([pid])
-          if (after === null) return null
-          if (after.get(pid) === before.get(pid)) found.set(pid, before.get(pid)!)
-        }
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException).code
-        if (code === 'ENOENT' || code === 'ESRCH') continue
-        // The process may have exited between its stat and environment reads. A zombie's
-        // environment is no longer readable, but it cannot start or continue any work.
-        const after = processes([Number(name)])
-        if (after !== null && after.size === 0) continue
-        // Another user's environment is private. An unreadable process of our own may be
-        // a detached command, so it prevents a claim that the run has finished.
-        try {
-          if (statSync(`/proc/${name}`).uid !== process.getuid?.()) continue
-        } catch (gone) {
-          if (['ENOENT', 'ESRCH'].includes((gone as NodeJS.ErrnoException).code ?? '')) continue
-        }
-        if (near && !mayBeTheRuns(Number(name), near, since, mark)) continue
-        whole = false
-      }
-    }
-  } else {
-    // Read the identity and inherited marks together. Looking up each match again would
-    // start several ps commands per child; the caller checks all identities together before
-    // signalling, so a number reused since this listing is still left alone.
-    const said = ps(['-A', '-E', '-ww', '-o', 'pid=', '-o', 'lstart=', '-o', 'command='])
-    if (said === null) return null
-    for (const line of said.split('\n')) {
-      const m = /^\s*(\d+)\s+(\S+\s+\S+\s+\d+\s+\d{2}:\d{2}:\d{2}\s+\d{4})\s+(.*)$/.exec(line)
-      if (m && ` ${m[3]} `.includes(` ${mark} `)) found.set(Number(m[1]), m[2]!)
-    }
-  }
-  found.delete(process.pid)
-  return { found, whole }
-}
-
-/** What a run is known by where something cannot be read: the process it was started as, and the control group of the system it was started in, where that was told. */
-export type Near = { leader: number; cgroup?: string }
-
-/**
- * The control group of the system that a process is in, as Linux says it: the one place in the
- * single hierarchy of control groups, or else in the hierarchy systemd keeps. A process starts in
- * its parent's, and stays there unless something with the right to moves it: systemd gives each
- * service, each window of a terminal and each app a group of its own. Undefined where that cannot
- * be told, and on every other system.
- */
-export function cgroupOf(pid: number | 'self'): string | undefined {
-  if (process.platform !== 'linux') return undefined
-  try {
-    const lines = readFileSync(`/proc/${pid}/cgroup`, 'utf8').split('\n')
-    const at = lines.find((l) => l.startsWith('0::')) ?? lines.find((l) => /^\d+:name=systemd:/.test(l))
-    const group = at?.slice(at.indexOf(':', at.indexOf(':') + 1) + 1).trim()
-    return group?.startsWith('/') ? group : undefined
-  } catch {
-    return undefined
-  }
-}
-
-/** What Linux says of a process that anyone may read: its parent, its group, its session and the tick it began at. Null where it is gone, and undefined where that cannot be read. */
-function statOf(pid: number): { ppid: number; pgrp: number; session: number; tick: number } | null | undefined {
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
-    const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
-    if (fields[0] === 'Z' || fields[0] === 'X') return null
-    const [ppid, pgrp, session, tick] = [fields[1], fields[2], fields[3], fields[19]].map(Number)
-    return [ppid, pgrp, session, tick].every((n) => Number.isInteger(n)) ? { ppid: ppid!, pgrp: pgrp!, session: session!, tick: tick! } : undefined
+    // With what it was started with after its words, which macOS shows of one's own processes. One that is not there ends it with 1
+    const said = spawnSync('/bin/ps', ['-E', '-ww', '-o', 'command=', '-p', String(pid)], {
+      encoding: 'utf8',
+      timeout: 5000,
+      maxBuffer: 16 * 1024 * 1024,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+    if (said.status === 1) return undefined
+    const has = ` ${said.stdout.replace(/\n/g, ' ')} `
+    return said.status === 0 ? marks.every((mark) => has.includes(` ${mark} `)) : null
   } catch (err) {
-    const code = (err as NodeJS.ErrnoException).code
-    return code === 'ENOENT' || code === 'ESRCH' ? null : undefined
+    return ['ENOENT', 'ESRCH'].includes((err as NodeJS.ErrnoException).code ?? '') ? undefined : null
   }
-}
-
-/**
- * Whether a process of this person's whose environment cannot be read, begun since a run began,
- * may be that run's, by what Linux shows of every process. It may be where it is in the run's
- * own group or session, which a run is started with and what it starts keeps, or where any of
- * its parents, as far up as they are there, is the run itself or carries the run's name. It is
- * not where it is in a session that was made before the run began: a process stays in the
- * session it was started in, or one it makes for itself, and can join no other, so a session
- * older than the run holds nothing the run started. Who its parent is now proves nothing of the
- * kind, since a process that outlives its parent is taken in by another (systemd, the first
- * process of the system, or any program that asks to take such processes in). Nor is it the
- * run's where it is in another control group than the one the run was started in, since a
- * process starts in its parent's: a command of the run's that is moved out of it, and lets
- * nobody read it, is not found, as `docs/what-it-protects.md` says. Anything else may be.
- */
-function mayBeTheRuns(pid: number, near: Near, since: string, mark: string): boolean {
-  if (!/^tick \d+$/.test(since)) return true
-  const began = Number(since.slice(5))
-  const first = statOf(pid)
-  if (first === null) return false
-  if (first === undefined) return true
-  if (first.pgrp === near.leader || first.session === near.leader) return true
-  // Up through its parents, while they are there and began since the run: one that is the run, or carries its name
-  let at = first
-  for (let step = 0; step < 64; step++) {
-    const parent = at.ppid
-    if (parent === near.leader) return true
-    if (parent <= 1) break
-    const its = statOf(parent)
-    if (!its || its.tick < began) break
-    try {
-      if (readFileSync(`/proc/${parent}/environ`, 'utf8').split('\0').includes(mark)) return true
-    } catch {}
-    at = its
-  }
-  const group = cgroupOf(pid)
-  if (near.cgroup !== undefined && group !== undefined && !within(group, near.cgroup)) return false
-  // The session's number is its first process's, which no other process is given while the session is there
-  if (first.session > 1 && first.session !== pid) {
-    const leader = statOf(first.session)
-    if (leader && leader.tick < began) return false
-  }
-  return true
-}
-/** Whether one control group is another, or inside it. */
-const within = (group: string, of: string): boolean => group === of || group.startsWith(of.endsWith('/') ? of : `${of}/`)
-
-/**
- * Which of these processes there are now, each with when it was started: the two together are
- * one process and no other, where its number alone may come to be another's. None where the
- * system cannot be asked.
- */
-export function identity(pids: number[]): Map<number, string> {
-  return processes(pids) ?? new Map()
-}
-
-/**
- * The same, and null where the system could not be asked at all (it has no `ps`, or `ps` did
- * not answer in time): that is not the same as none of them being there, and whoever is about
- * to forget a process must know which of the two it is.
- */
-export function processes(pids: number[]): Map<number, string> | null {
-  const found = new Map<number, string>()
-  if (process.platform === 'win32') return null
-  if (pids.length === 0) return found
-  // On Linux a process is told by the tick of the machine's own count at which it started, as
-  // the system keeps it. The calendar time `ps` prints for it is worked out from when the
-  // machine started, and reads differently once the machine's clock has been set right, as a
-  // board with no clock battery sets its own when the network comes up: the same process
-  // would then be taken for another, and a run that is still going for one that is gone.
-  if (process.platform === 'linux') {
-    for (const pid of pids) {
-      try {
-        const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
-        // After the name, which stands in brackets and may hold anything, the twentieth word is the start
-        const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ')
-        if (fields[0] === 'Z' || fields[0] === 'X') continue
-        const ticks = fields[19]
-        if (!ticks || !/^\d+$/.test(ticks)) return null
-        found.set(pid, `tick ${ticks}`)
-      } catch (err) {
-        // No such process any more. Anything else is a system that would not say
-        const code = (err as NodeJS.ErrnoException).code
-        if (code !== 'ENOENT' && code !== 'ESRCH') return null
-      }
-    }
-    return found
-  }
-  // It says that none of them is there by ending with 1, with what it found before that in
-  // what it printed. Anything else is a `ps` that could not be run, or was ended
-  const listed = ps(['-o', 'pid=', '-o', 'lstart=', '-p', pids.join(',')], [0, 1])
-  if (listed === null) return null
-  for (const line of listed.split('\n')) {
-    const m = /^\s*(\d+)\s+(.+?)\s*$/.exec(line)
-    if (m) found.set(Number(m[1]), m[2]!)
-  }
-  return found
-}
-
-/**
- * Every process that descends from one, however far down, as the system lists them now. None
- * where the system cannot be asked, and none on Windows, where a process has no such family.
- */
-export function descendants(of: number): number[] {
-  return descendantsKnown(of) ?? []
-}
-
-/** The same, and null where the system could not be asked: not the same as there being none. */
-export function descendantsKnown(of: number): number[] | null {
-  if (process.platform === 'win32') return null
-  const listed = ps(['-A', '-o', 'pid=', '-o', 'ppid='])
-  if (listed === null) return null
-  const children = new Map<number, number[]>()
-  for (const line of listed.split('\n')) {
-    const [pid, ppid] = line.trim().split(/\s+/).map(Number)
-    if (!pid || !Number.isInteger(ppid)) continue
-    children.set(ppid!, [...(children.get(ppid!) ?? []), pid])
-  }
-  const out: number[] = []
-  const walk = (pid: number) => {
-    for (const child of children.get(pid) ?? []) {
-      if (out.includes(child) || out.length > 2000) continue
-      out.push(child)
-      walk(child)
-    }
-  }
-  walk(of)
-  return out
 }
 
 /**
@@ -1933,10 +1052,9 @@ export function codexHolder(
     held = locked === null ? null : locked ? 'elsewhere' : false
   } else {
     const by = openBy(lock)
-    const whose = (by ?? []).map((pid) => [pid, belongs(pid, { harness: 'codex', session: thread }) === true] as const)
-    // One that has gone since it was listed holds nothing. One that cannot be looked for is kept
-    const others = whose.filter(([pid, its]) => !its && processes([pid])?.size !== 0)
-    held = by === null ? null : others.length ? 'elsewhere' : whose.some(([, its]) => its) ? 'it' : false
+    // One that has gone since it was listed holds nothing
+    const its = by?.map((pid) => itsCodex(pid, thread)).filter((its) => its !== undefined)
+    held = !its ? null : !its.length ? false : its.every(Boolean) ? 'it' : 'elsewhere'
   }
   if (heldAsked.size > 500) heldAsked.clear()
   heldAsked.set(lock, { at: now, held })

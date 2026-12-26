@@ -17,7 +17,7 @@ import { fileURLToPath } from 'node:url'
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
 const compiler = path.join(root, 'node_modules/typescript-7/bin/tsc')
 /** Every folder with a tsconfig.json, in the order that what is wrong in them is said. */
-export const PARTS = ['packages/protocol', 'packages/runtime', 'packages/cli', 'packages/content', 'convex', 'web']
+export const PARTS = ['packages/protocol', 'packages/runtime', 'packages/cli', 'packages/it', 'convex', 'web']
 
 /** Checks one part, and gives what the compiler said and whether it passed. A compiler that could not start or was stopped has not passed. */
 function check(part, at) {

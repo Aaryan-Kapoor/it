@@ -8941,9 +8941,9 @@ async function pairingWrittenDown({ b, C, boxed, session1, delivered, connectorA
   const wholeLog = existsSync(serviceLog) ? readFileSync(serviceLog, 'utf8') : ''
   const startedTwice = (wholeLog.match(/ service started \(pid \d+\); the site is on port \d+\n/g) ?? []).length >= 2
   check(
-    'the service wrote down that it started, and that when it was asked to stop it stopped its connector, closed its door and stopped the backend program before it started again',
+    'the service wrote down that it started, and that when it was asked to stop it stopped its connector and the backend program and then closed its door before it started again',
     startedTwice &&
-      / stopping \(SIGTERM\)\n[\s\S]* door closed\n[\s\S]* backend: stopped\n[\s\S]* service stopped\n[\s\S]* backend: started \(pid \d+\)\n[\s\S]* service started/.test(
+      / stopping \(SIGTERM\)\n[\s\S]* backend: stopped\n[\s\S]* service stopped\n[\s\S]* door closed\n[\s\S]* backend: started \(pid \d+\)\n[\s\S]* service started/.test(
         wholeLog.slice(begun),
       ),
     wholeLog.slice(-800),

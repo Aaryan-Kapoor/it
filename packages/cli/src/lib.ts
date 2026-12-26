@@ -24,41 +24,23 @@ import {
 import { mkdir, open, rm } from 'node:fs/promises'
 import net from 'node:net'
 import path from 'node:path'
-import { type Harness, PORTS, TOKEN_WAIT_MS, WORKSPACE_ID } from '@it/protocol'
+import { PORTS, TOKEN_WAIT_MS, WORKSPACE_ID } from '@it/protocol'
 import { ConvexClient, ConvexHttpClient } from 'convex/browser'
 import { anyApi } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { importJWK, type JWK, SignJWT } from 'jose'
-import { agentAppsAbove } from './ancestry'
 import { CODEX_SHUT_SAID } from './codex-settings'
 import { home, inHome } from './home'
 import { keepToOwner, keepToOwnerAsync } from './owner'
 import { keepOriginal, putAbsent, removeOriginal, restoreAbsent } from './preserve'
+import { Problem } from './problem'
 import { added, shellEnv } from './shell-env'
 
 export { home, inHome } from './home'
+export { Problem } from './problem'
 
 export const VERSION = '0.1.51'
 export const api: any = anyApi
-
-/** A failure the person or agent can act on. `hint` says what to do next. */
-export class Problem extends Error {
-  /** Set by `translate` on a refusal the backend says is of what was asked, with nothing under way or made by it. */
-  settled?: boolean
-  /**
-   * Set by `token` where It itself said, asked for a token, that this machine is not one of its
-   * machines: that it was revoked, or that It holds no record of it, as after everything was
-   * erased. No other refusal carries it, whatever its code.
-   */
-  gone?: boolean
-  constructor(
-    message: string,
-    readonly code = 'error',
-    readonly hint?: string,
-  ) {
-    super(message)
-  }
-}
 
 // ---------- files on this machine ----------
 
@@ -479,23 +461,6 @@ export function written(stream: NodeJS.WriteStream, text: string): void {
   void gone.then(() => leaving.delete(gone))
 }
 /**
- * Writes as `written` does, and says whether it was written, once it has left the process.
- * For what nothing may be made of until whoever reads it has it: a hook that tells the
- * connector an agent has a click does so only after the click's words are out of its hands.
- */
-export function handed(stream: NodeJS.WriteStream, text: string): Promise<boolean> {
-  let out = true
-  const gone = new Promise<void>((resolve) => {
-    stream.write(text, (err) => {
-      out = !err
-      resolve()
-    })
-  })
-  leaving.add(gone)
-  void gone.then(() => leaving.delete(gone))
-  return gone.then(() => out)
-}
-/**
  * Resolves once everything written so far has left the process. Until then the process is kept
  * from ending by itself, which it could otherwise do with nothing else left for it to wait on.
  */
@@ -779,25 +744,6 @@ export const keptFromIt = async (err: unknown): Promise<boolean> => {
   return shutInByAsking()
 }
 /**
- * Whether It's door, asked again where it gave no answer that could be read, is kept from this
- * command as a sandbox keeps it. Only a connection that failed counts: an answer of any kind,
- * one that says the backend is busy among them, came through.
- */
-export const doorKeptFrom = async (): Promise<boolean> => {
-  let site: string
-  try {
-    site = backend().site
-  } catch {
-    // Where It is not set up here there is no door to ask, and nothing says that a sandbox is in the way
-    return false
-  }
-  const failed = await direct(`${site}/cli/config`, { signal: within(15_000) }).then(
-    () => undefined,
-    (err: unknown) => err ?? new Error('failed'),
-  )
-  return failed !== undefined && keptFromIt(failed)
-}
-/**
  * The asking half of `keptFromIt`: whether the system keeps this command from the network, or
  * It's own socket answers while its port does not.
  */
@@ -851,22 +797,6 @@ function door(): string | undefined {
   if (basePort() !== undefined) return undefined
   const given = process.env.IT_URL ? process.env.IT_SITE_URL || process.env.IT_URL : undefined
   return given ? given.replace(/\/$/, '') : readJson<Machine>(machineFile())?.at
-}
-
-/**
- * An address at It's door, as this machine reaches the door. The backend names the door as the
- * machine it runs on reaches it, which names nothing on any other machine: there the same thing
- * is asked for at the door this machine asks, however it came to know it.
- */
-export function throughDoor(address: string): string {
-  const at = door()
-  if (!at) return address
-  try {
-    const asked = new URL(address)
-    return `${at}${asked.pathname}${asked.search}`
-  } catch {
-    return address
-  }
 }
 
 /** The site's address, where a person opens It in a browser: on the machine It runs on, that machine's own, and on any other, the door it asks. Undefined where It has not been set up. */
@@ -1532,15 +1462,6 @@ export async function backendDoor(): Promise<{ takes: string[]; now?: number } |
   return { takes, ...(typeof said.now === 'number' && Number.isFinite(said.now) ? { now: said.now } : {}) }
 }
 
-/**
- * Whether the It this machine asks takes a later form of a call (one of `TAKES`), as it says at
- * its door. False only on its own word that it does not: an It of an earlier version names none
- * there. Nothing when it could not be asked.
- */
-export async function backendTakes(form: string): Promise<boolean | undefined> {
-  return (await backendDoor())?.takes.includes(form)
-}
-
 /** What a machine is told when It does not take it for one of the person's machines any more, with how it becomes one again. */
 export const notKnown = (m: Pick<Machine, 'at'>) =>
   new Problem(
@@ -2015,16 +1936,10 @@ export function shellLearned(maxAgeMs = 5 * 60_000): Promise<void> {
 
 // ---------- which conversation is asking ----------
 
-// The variable each app sets, by itself, for the commands its agent runs. In the order they are
-// guessed in when nothing better is known, which puts Claude Code last (see `sessionAsked`).
-const OWN_MARKS: [string, Harness][] = [
-  ['CODEX_THREAD_ID', 'codex'],
-  ['OPENCLAW_SESSION_ID', 'openclaw'],
-  ['HERMES_SESSION_ID', 'hermes'],
-  ['OPENCODE_SESSION_ID', 'opencode'],
-  ['PI_SESSION_ID', 'pi'],
-  ['CLAUDE_CODE_SESSION_ID', 'claude-code'],
-]
+/** The variable each agent app sets, by itself, for the commands its agent runs. */
+const OWN_MARKS = ['CODEX_THREAD_ID', 'OPENCLAW_SESSION_ID', 'HERMES_SESSION_ID', 'OPENCODE_SESSION_ID', 'PI_SESSION_ID', 'CLAUDE_CODE_SESSION_ID']
+/** Whether an agent app has marked this command as its agent's. Which conversation it runs in is the native program's to tell (`conversation.ts`). */
+export const byAgent = (e: NodeJS.ProcessEnv = process.env): boolean => OWN_MARKS.some((name) => e[name]) || Boolean(e.IT_HARNESS && e.IT_SESSION)
 /** Each agent app's name as a person knows it. */
 export const APP_NAMES: Record<string, string> = {
   'claude-code': 'Claude Code',
@@ -2035,179 +1950,15 @@ export const APP_NAMES: Record<string, string> = {
   pi: 'Pi',
 }
 
-/** The conversation a command is taken to be in, and how far that is known. */
-export interface Asking {
-  session: { harness: string; id: string }
-  /**
-   * The other apps whose marks were on the command too, when which of them ran it could not be
-   * seen and the conversation is therefore a choice among them. Empty when it is known.
-   */
-  unsettled: string[]
-}
-
-/**
- * The agent session a command is running inside, if the harness tells us.
- *
- * Each app marks the commands its agent runs. Claude Code, Codex, Pi and Hermes set a variable
- * of their own. It's add-ons for Claude Code, OpenCode and OpenClaw set the pair IT_HARNESS and
- * IT_SESSION, and so may a person or a script that wants to say which conversation it is. A
- * command also inherits every mark that was already in the environment of the app that ran it.
- * So when one app is started from inside another, the command carries the marks of both, and
- * they are the same marks whichever of the two is the inner one. What is believed, in order:
- *
- *  1. Only one app's marks are there: that app. For Claude Code its own variable is believed
- *     over the pair, because after the person resumes another conversation the add-on's note is
- *     a moment behind, and a page made in that moment would belong to the conversation just
- *     left. For any other app the pair is believed over the app's variable: nothing writes such
- *     a pair but someone who means it.
- *  2. Two apps' marks are there: the app whose process is nearest above this command. The inner
- *     app is the one that ran the command, so its process stands between the command and the
- *     outer app's. Nothing else tells the two ways round apart, and it is looked up only now.
- *     One thing is believed over it: a pair that names an app other than Claude Code, when that
- *     app is nowhere above. Someone set it by hand, or its app runs under a name that is not
- *     known. Claude Code's pair gets no such standing, because it is inherited by every app
- *     that is started from inside a Claude Code conversation, however far from it.
- *  3. None of the marked apps can be seen above (it is not looked up on Windows, and a sandbox
- *     can hide the processes above): the pair, whichever app it names, because an add-on writes
- *     it afresh for each command its own agent runs and an app's own variable is only ever
- *     inherited. With no pair, another app's variable before Claude Code's. This is a choice
- *     and not knowledge. It is wrong for an app without such an add-on that was started from
- *     inside one that has it.
- *
- * Wherever the pair is believed over what was seen above, or nothing was seen, the answer says
- * which other apps' marks were there, so that whoever ran the command can be told.
- */
-export function sessionAsked(
-  e: NodeJS.ProcessEnv = process.env,
-  /** The agent apps this command was started from, the nearest first: given by the tests. */
-  above: () => readonly string[] = agentAppsAbove,
-): Asking | undefined {
-  // Every app whose mark is there, with the conversation it names, in the order of the guess
-  const marked = new Map<string, string>()
-  const pair = e.IT_HARNESS && e.IT_SESSION ? { harness: e.IT_HARNESS, id: e.IT_SESSION } : undefined
-  if (pair && pair.harness !== 'claude-code') marked.set(pair.harness, pair.id)
-  for (const [name, harness] of OWN_MARKS) if (e[name] && !marked.has(harness)) marked.set(harness, e[name])
-  if (pair && !marked.has(pair.harness)) marked.set(pair.harness, pair.id)
-  if (marked.size === 0) return undefined
-  const as = (harness: string, known: boolean): Asking => ({
-    session: { harness, id: marked.get(harness)! },
-    unsettled: known ? [] : [...marked.keys()].filter((other) => other !== harness),
-  })
-  if (marked.size === 1) return as(marked.keys().next().value!, true)
-  const apps = above()
-  const nearest = apps.find((app) => marked.has(app))
-  if (!nearest) return as(pair?.harness ?? marked.keys().next().value!, false)
-  if (pair && pair.harness !== 'claude-code' && !apps.includes(pair.harness)) return as(pair.harness, false)
-  return as(nearest, true)
-}
-
 /** The pattern of a workspace's id, as the backend makes one. */
 export { WORKSPACE_ID }
 /**
  * The variables an agent app that It starts for a workspace is given: the workspace's id, the app
  * It started, and, where It chose the conversation's id itself (Claude Code's), that id. The `it`
- * command the agent runs reads them (`workspaceAsked`), and binds the workspace to its own
+ * command the agent runs reads them (`workspace` in packages/it/src/session.rs), and binds the workspace to its own
  * conversation only where they say that this conversation is the one It started.
  */
 export const WORKSPACE_VARS = { id: 'IT_WORKSPACE', app: 'IT_WORKSPACE_FOR', session: 'IT_WORKSPACE_SESSION' } as const
-
-/** A workspace It started, and the conversation an `it` command runs in, which the command tells It is the workspace's. */
-export interface Binding {
-  workspace: string
-  conversation: { harness: string; id: string }
-}
-
-/**
- * The workspace this command's conversation was started for, with the conversation, or nothing.
- * An app It starts for a workspace hands the variables It gave it to everything it starts, so
- * they reach commands of other conversations too: of a helper the agent starts, and of another
- * agent app started from inside this one, which runs a conversation of its own and must not take
- * the workspace. So the workspace is given with the conversation only where all of this holds:
- *
- * - its id has the shape a workspace's id has, and the app It started is named;
- * - the conversation the command runs in is known (`sessionAsked`), and is not a choice among
- *   the marks of several apps;
- * - it is a conversation of the app It started: a different app started from inside it is not;
- * - and where It chose the conversation's id itself, it is that very conversation: a second
- *   conversation of the same app, started from inside the first, has an id of its own.
- *
- * Where It could not choose the id (every app but Claude Code), a second conversation of the
- * same app started inside the first one can still be taken for it, if it runs `it` before the
- * first one ever does: the backend binds a workspace once, to the first conversation that says it
- * is the workspace's, and refuses every other.
- */
-export function workspaceAsked(e: NodeJS.ProcessEnv = process.env, ...given: [asked?: Asking | undefined]): Binding | undefined {
-  const workspace = e[WORKSPACE_VARS.id]
-  const app = e[WORKSPACE_VARS.app]
-  if (!workspace || !WORKSPACE_ID.test(workspace) || !app) return undefined
-  // Which conversation this is, asked only of a command that names a workspace: every command asks this, and most name none
-  const asked = given.length ? given[0] : sessionAsked(e)
-  if (!asked || asked.unsettled.length > 0 || asked.session.harness !== app) return undefined
-  const chosen = e[WORKSPACE_VARS.session]
-  if (chosen && chosen !== asked.session.id) return undefined
-  return { workspace, conversation: { harness: asked.session.harness, id: asked.session.id } }
-}
-
-/**
- * Whether Codex may be the agent app that ran this command: the app whose conversation it was
- * taken to be in, or one whose mark was on it too where which app ran it could not be told.
- * What is said to an agent in Codex alone is withheld only where another app is known to have
- * run the command, as one started from inside a Codex conversation, which carries Codex's mark.
- */
-export function codexMayAsk(asked: Asking | undefined): boolean {
-  return asked !== undefined && (asked.session.harness === 'codex' || asked.unsettled.includes('codex'))
-}
-
-/**
- * Whether It's add-on runs in the Claude Code conversation this command was started from.
- * Claude Code says which conversation a command is run in with CLAUDE_CODE_SESSION_ID, and
- * It's add-on, once it runs there, sets IT_HARNESS and IT_SESSION for the conversation's
- * commands, as the first thing it does when it asks the connector for clicks. Undefined where
- * the command was not started from a Claude Code conversation.
- */
-export function claudeAddonHere(e: NodeJS.ProcessEnv = process.env): boolean | undefined {
-  if (!e.CLAUDE_CODE_SESSION_ID) return undefined
-  return e.IT_HARNESS === 'claude-code' && Boolean(e.IT_SESSION)
-}
-
-/**
- * Whether It's add-on runs in the Pi conversation this command was started from. Pi says which
- * conversation a command is run in with PI_SESSION_ID, and It's add-on, once it runs there,
- * names the same conversation in IT_PI_SESSION, which Pi passes on to the commands its agent
- * runs. A conversation that was open before the add-on was installed has not loaded it, and
- * names none. Undefined where the command was not started from a Pi conversation.
- */
-export function piAddonHere(e: NodeJS.ProcessEnv = process.env): boolean | undefined {
-  if (!e.PI_SESSION_ID) return undefined
-  return e.IT_PI_SESSION === e.PI_SESSION_ID
-}
-
-/** Whether It's add-on runs in the conversation this command was started from, where its app lets that be told (`claudeAddonHere`, `piAddonHere`). */
-export function addonHere(harness: string, e: NodeJS.ProcessEnv = process.env): boolean | undefined {
-  return harness === 'claude-code' ? claudeAddonHere(e) : harness === 'pi' ? piAddonHere(e) : undefined
-}
-
-/** The agent session a command is running inside, as `sessionAsked` finds it. */
-export function currentSession(
-  e: NodeJS.ProcessEnv = process.env,
-  above: () => readonly string[] = agentAppsAbove,
-): { harness: string; id: string } | undefined {
-  return sessionAsked(e, above)?.session
-}
-
-/**
- * What a command says beside its result when the conversation it acted for was a choice among
- * several: which one was chosen (`did` begins that sentence), which other apps had marked the
- * command, and what to do if the choice is wrong (`otherwise`). Nothing when the conversation
- * is known.
- */
-export function sessionNote(asked: Asking | undefined, did: string, otherwise: string): string | undefined {
-  if (!asked?.unsettled.length) return undefined
-  const name = (harness: string) => (Object.hasOwn(APP_NAMES, harness) ? APP_NAMES[harness]! : harness)
-  const others = asked.unsettled.map(name)
-  const listed = others.length > 1 ? `${others.slice(0, -1).join(', ')} and ${others.at(-1)}` : others[0]
-  return `${did} the ${name(asked.session.harness)} conversation ${asked.session.id}. This command also carried the marks of ${listed}, and which of them ran it could not be told. If that is not the conversation you are in, ${otherwise}`
-}
 
 /**
  * Takes whole tables out of a TOML file's text: each from its header to the next header, with

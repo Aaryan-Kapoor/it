@@ -1,6 +1,5 @@
-// How a command or a hook on this machine asks the connector something, whatever it is sent
-// with: `connector.ts` sends it as the rest of the program sends what it asks, and
-// `hook-quick.ts` with Bun's own `fetch`.
+// How a command on this machine asks the connector something, whatever it is sent with:
+// `connector.ts` sends it as the rest of the program sends what it asks.
 import { readFileSync } from 'node:fs'
 import { inHome } from './home'
 

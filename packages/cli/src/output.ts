@@ -1,5 +1,5 @@
 import type { Args } from './args'
-import { type Problem, sessionAsked, written } from './lib'
+import { byAgent, type Problem, written } from './lib'
 
 const say = (line: string): void => written(process.stderr, `${line}\n`)
 
@@ -10,7 +10,7 @@ const say = (line: string): void => written(process.stderr, `${line}\n`)
  * also an agent whose app gives its commands a terminal, which is told apart by the mark the
  * app puts on the commands its agent runs.
  */
-export const forPerson = (a: Args): boolean => process.stdout.isTTY === true && a.flags.json !== true && sessionAsked() === undefined
+export const forPerson = (a: Args): boolean => process.stdout.isTTY === true && a.flags.json !== true && !byAgent()
 /** Failures follow the same output policy as successful commands, and stay on standard error. */
 export function failure(p: Problem, a: Args): void {
   if (forPerson(a)) {

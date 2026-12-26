@@ -29,7 +29,7 @@ import { release as osRelease, userInfo } from 'node:os'
 import path from 'node:path'
 import { HARNESSES, SITE_FEATURES, START_FAILURES, TIME_BANDS, timeBand } from '@it/protocol'
 import { claimLock } from './legacy-lock'
-import { inHome, Problem, VERSION } from './lib'
+import { beside, inHome, Problem, VERSION } from './lib'
 import { WAKE_WHY } from './wake-why'
 
 export const DEFAULT_URL = 'https://itcan.do/api/usage'
@@ -44,8 +44,6 @@ export const agentOf = (harness: string | null | undefined): Agent =>
   !harness || harness === 'unknown' ? 'unknown' : (HARNESSES as readonly string[]).includes(harness) ? (harness as Agent) : 'other'
 
 const SIZES = ['under 10 KB', '10 to 100 KB', '100 KB to 1 MB', '1 to 10 MB', 'over 10 MB'] as const
-export const sizeBand = (bytes: number): (typeof SIZES)[number] =>
-  bytes < 10_000 ? SIZES[0] : bytes < 100_000 ? SIZES[1] : bytes < 1_000_000 ? SIZES[2] : bytes < 10_000_000 ? SIZES[3] : SIZES[4]
 
 const TIMES = TIME_BANDS
 
@@ -57,7 +55,6 @@ export const countBand = (n: number): (typeof COUNTS)[number] =>
   n < 1 ? COUNTS[0] : n < 2 ? COUNTS[1] : n <= 5 ? COUNTS[2] : n <= 20 ? COUNTS[3] : n <= 100 ? COUNTS[4] : COUNTS[5]
 
 const FILES = ['1', '2 to 5', '6 to 20', 'over 20'] as const
-export const filesBand = (n: number): (typeof FILES)[number] => (n <= 1 ? FILES[0] : n <= 5 ? FILES[1] : n <= 20 ? FILES[2] : FILES[3])
 
 const AGES = ['under 1 day', '1 to 7 days', '8 to 30 days', '31 to 90 days', 'over 90 days'] as const
 /** How long an installation has been counting, as a band. */
@@ -534,17 +531,17 @@ function remove(file: string): void {
  */
 function putWhole(file: string, text: string): void {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
-  const beside = `${file}.${process.pid}.${randomUUID().slice(0, 8)}.tmp`
-  const fd = openSync(beside, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NO_WAIT, 0o600)
+  const whole = beside(file, process.pid)
+  const fd = openSync(whole, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | NO_WAIT, 0o600)
   try {
     try {
       writeSync(fd, text)
     } finally {
       shut(fd)
     }
-    renameSync(beside, file)
+    renameSync(whole, file)
   } catch (err) {
-    remove(beside)
+    remove(whole)
     throw err
   }
 }

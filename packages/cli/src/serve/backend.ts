@@ -34,6 +34,7 @@ import { ConvexHttpClient } from 'convex/browser'
 import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate'
 import { backendEnded, step } from '../failing'
 import { FUNCTIONS_HASH, functions } from '../functions.generated'
+import { itself } from '../installation-home'
 import { ask, awaited, backendAt, beside, direct, inHome, Problem, plainWord, psQuote, readJson, tookSaid, VERSION } from '../lib'
 import { startedAt } from '../win32'
 import {
@@ -2161,7 +2162,7 @@ async function interrupt(pid: number, gone?: Promise<unknown>): Promise<Unasked 
   if ('Bun' in globalThis) {
     const began = performance.now()
     // Started where no settings of a person's own for that runtime lie, and with none from the environment
-    const ran = await helperEnded(process.execPath, ['-e', raising(pid)], gone, {
+    const ran = await helperEnded(itself(), ['-e', raising(pid)], gone, {
       cwd: process.env.SystemRoot || 'C:\\Windows',
       env: { ...process.env, BUN_BE_BUN: '1', BUN_OPTIONS: '' },
     })

@@ -22,9 +22,11 @@ import {
   readdirSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
   statSync,
   symlinkSync,
+  truncateSync,
   utimesSync,
   writeFileSync,
 } from 'node:fs'
@@ -40,7 +42,7 @@ const results = []
 // What a failed check prints may hold anything the scripts said: cleaned of anything shaped like a credential first
 const check = (name, ok, detail = '') => {
   results.push({ name, ok: Boolean(ok) })
-  console.log(`${ok ? '  ok  ' : '  FAIL'} ${name}${ok || !detail ? '' : `\n         ${redact(String(detail)).slice(0, 600)}`}`)
+  console.log(`${ok ? '  ok  ' : '  FAIL'} ${name}${ok || !detail ? '' : `\n         ${redact(String(detail)).slice(0, 1500)}`}`)
 }
 const windows = process.platform === 'win32'
 const zshBinary = [process.env.IT_TEST_ZSH, '/bin/zsh', '/usr/bin/zsh'].find((file) => file && existsSync(file))
@@ -191,6 +193,17 @@ const proxy = await new Promise((resolve) => {
  * Runs a command to its end without stopping this process, which is also what answers its
  * downloads. `started` is given the running command, for a test that has something to do to it.
  */
+/** Does this with each, a few at a time. */
+async function inTurns(all, what, most = 8) {
+  const out = []
+  let next = 0
+  await Promise.all(
+    Array.from({ length: most }, async () => {
+      for (let n = next++; n < all.length; n = next++) out[n] = await what(all[n], n)
+    }),
+  )
+  return out
+}
 const run = (cmd, args, env, cwd, started) =>
   new Promise((resolve) => {
     const child = spawn(cmd, args, { env, cwd, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -321,11 +334,16 @@ const inPowerShell = (command, r) => run('powershell', ['-NoProfile', ...encoded
 const asPrinted = (command, r) =>
   windows ? inPowerShell(command, r) : run('sh', ['-c', command], { PATH: '/usr/bin:/bin', HOME: r.home, IT_HOME: r.folder }, r.home)
 const nothingInstalled = (r) => !existsSync(r.it) && !existsSync(path.join(r.folder, 'LICENSE.md')) && !existsSync(path.join(r.folder, 'telemetry.json'))
-const nothingLeftBehind = (r) => !existsSync(path.join(r.folder, 'bin')) || readdirSync(path.join(r.folder, 'bin')).every((f) => f === 'it' || f === 'it.exe')
+const nothingLeftBehind = (r) =>
+  !existsSync(path.join(r.folder, 'bin')) || readdirSync(path.join(r.folder, 'bin')).every((f) => ['it', 'it.exe', path.basename(full(r))].includes(f))
+/** The whole program where it has been asked anything, and has made way for the native one it carries. */
+const full = (r) => path.join(r.folder, 'bin', windows ? 'it-full.exe' : 'it-full')
+const laidOut = (r, release) =>
+  statSync(r.it).size < 32 * 1024 * 1024 && existsSync(full(r)) && readFileSync(full(r)).equals(readFileSync(path.join(release, program)))
 /** Whether a folder holds one release's program, license and notices, all three, and so nothing of any other release's. */
 const whole = (r, release) =>
   [
-    [r.it, program],
+    [existsSync(full(r)) && statSync(r.it).size < 32 * 1024 * 1024 ? full(r) : r.it, program],
     [path.join(r.folder, 'LICENSE.md'), 'LICENSE.md'],
     [path.join(r.folder, 'THIRD_PARTY_NOTICES.md'), 'THIRD_PARTY_NOTICES.md'],
   ].every(([at, name]) => existsSync(at) && readFileSync(at).equals(readFileSync(path.join(release, name))))
@@ -398,7 +416,10 @@ try {
   const one = await install('one')
   check('the install script downloads the program for this system and puts it in ~/.it/bin', one.code === 0 && existsSync(one.it), one.said)
   check('the program it installed runs', /^\d+\.\d+\.\d+$/.test(runs(one.it, one.home)), runs(one.it, one.home))
-  check('it is the program that was built, byte for byte', existsSync(one.it) && readFileSync(one.it).equals(readFileSync(path.join(built, program))))
+  check(
+    'it is the program that was built, byte for byte, which has given its place to the native one it carries now that it was asked something',
+    laidOut(one, latest),
+  )
   check(
     'the license and the notices of what the program includes are put beside it',
     // As they are in the release, which is what the checksums were made for
@@ -515,7 +536,7 @@ try {
       keptAlready.code === 0 && existsSync(keptAlready.it),
       keptAlready.said,
     )
-    check('nothing is left behind in the folder but the program', readdirSync(path.join(one.folder, 'bin')).join() === 'it')
+    check('nothing is left behind in the folder but the two programs', nothingLeftBehind(one))
     check(
       'and beside it only the terms, the notices, and the note of where it was downloaded from, since that was not the usual place',
       readdirSync(one.folder).sort().join() === 'LICENSE.md,THIRD_PARTY_NOTICES.md,bin,installation.json,releases.json',
@@ -1551,7 +1572,7 @@ try {
     // the folder first, to where temporary files are kept, and leaves Windows one line to run
     // the next time the person signs in, which deletes it there.
     const gone = await install('gone')
-    const asideIn = () => readdirSync(os.tmpdir()).filter((name) => /^it-removed-\d+-[0-9a-z]+\.exe$/.test(name))
+    const asideIn = () => readdirSync(os.tmpdir()).filter((name) => /^it-removed-\d+-[0-9a-z]+(-full)?\.exe$/.test(name))
     const asideBefore = asideIn()
     const off = await run(gone.it, ['uninstall', '--yes'], { ...plainEnv(), HOME: gone.home, USERPROFILE: gone.home, IT_HOME: gone.folder }, gone.home)
     let said = null
@@ -1559,7 +1580,7 @@ try {
       said = JSON.parse(off.said.slice(off.said.indexOf('{')))
     } catch {}
     check(
-      'the program takes It off the machine by itself: its own folder is deleted whole, the program in it included, and nothing is left for the person to do',
+      'the program takes It off the machine by itself: its own folder is deleted whole, the two programs in it included, and nothing is left for the person to do',
       gone.code === 0 && off.status === 0 && said?.removed === true && said.left === undefined && !existsSync(gone.folder),
       `${off.said}\nstill there: ${existsSync(gone.folder) ? readdirSync(gone.folder).join(' ') : 'nothing'}`,
     )
@@ -1572,30 +1593,30 @@ try {
       )
     const queue = 'HKCU\\Software\\It\\PendingRemoval'
     // The queue keeps the path as the system names it, with no short 8.3 name in it
-    const mine = leftToRun().filter(({ name }) => {
-      const value = spawnSync('reg.exe', ['query', queue, '/v', name], { encoding: 'utf8' }).stdout
-      return aside.length === 1 && value.includes(path.join(realpathSync.native(os.tmpdir()), aside[0]))
-    })
+    const kept = ({ name }) => spawnSync('reg.exe', ['query', queue, '/v', name], { encoding: 'utf8' }).stdout
+    const mine = leftToRun().filter((one) => aside.some((file) => kept(one).includes(path.join(realpathSync.native(os.tmpdir()), file))))
     check(
-      'the program it moved out of the folder to do that is where it said, and Windows is left one line that deletes it the next time the person signs in',
-      aside.length === 1 &&
-        mine.length === 1 &&
-        mine[0].line.startsWith('powershell.exe ') &&
-        mine[0].line.length <= 260 &&
-        !mine[0].line.includes(aside[0]) &&
-        said?.said?.some((line) => line.includes(path.join(os.tmpdir(), aside[0])) && /next time you sign in/.test(line)),
+      'the two programs it moved out of the folder to do that are where it said, and Windows is left a line for each that deletes it the next time the person signs in',
+      aside.length === 2 &&
+        mine.length === 2 &&
+        mine.every(({ line }) => line.startsWith('powershell.exe ') && line.length <= 260 && !aside.some((file) => line.includes(file))) &&
+        aside.every((file) => said?.said?.some((line) => line.includes(path.join(os.tmpdir(), file)) && /next time you sign in/.test(line))),
       `${aside.join(' ')}\n${JSON.stringify(leftToRun())}\n${off.said}`,
     )
-    // The line, run as Windows will run it. The runner is never signed in to again, so it is run here, and taken out of what Windows is to run
-    if (mine.length === 1) {
-      const args = mine[0].line.slice('powershell.exe '.length).replaceAll("'", "''")
+    // Each line, run as Windows will run it. The runner is never signed in to again, so it is run here, and taken out of what Windows is to run
+    for (const { line } of mine) {
+      const args = line.slice('powershell.exe '.length).replaceAll("'", "''")
       await inPowerShell(`$p = [Diagnostics.Process]::Start('powershell.exe', '${args}'); $p.WaitForExit(); exit $p.ExitCode`, gone)
     }
     for (const { name } of mine) {
       spawnSync('reg.exe', ['delete', RUN_ONCE, '/v', name, '/f'])
       spawnSync('reg.exe', ['delete', queue, '/v', name, '/f'])
     }
-    check('and that line, run as it is written, deletes it', aside.length === 1 && !existsSync(path.join(os.tmpdir(), aside[0])), asideIn().join(' '))
+    check(
+      'and each line, run as it is written, deletes one',
+      aside.length === 2 && aside.every((file) => !existsSync(path.join(os.tmpdir(), file))),
+      asideIn().join(' '),
+    )
   }
 
   // ---------- over a program that is there already, and over one that is running ----------
@@ -1633,7 +1654,7 @@ try {
     })) && running.exitCode === null
   const overRunning = await install('over')
   // Windows will not remove a program that is running, so there the old one stays, under another name
-  const aside = readdirSync(path.join(over.folder, 'bin')).filter((f) => f !== 'it' && f !== 'it.exe')
+  const aside = readdirSync(path.join(over.folder, 'bin')).filter((f) => !['it', 'it.exe', path.basename(full(over))].includes(f))
   check(
     'an install while the installed program is running replaces it all the same, and the one that is running runs on',
     wasRunning &&
@@ -1655,8 +1676,7 @@ try {
     req.on('end', () => {
       const seal = (what) => createHmac('sha256', token).update(`${req.headers['x-it-nonce']}\n${what}`).digest('hex')
       const proven = windows ? req.headers['x-it-mac'] === seal(`${req.method}\n${req.url}\n${body}`) : req.headers['x-it-token'] === token
-      // Bun's own `fetch` names itself, which is how a hook that went its own short way is told from one that did not
-      questions.push({ to: req.url.split('?')[0], body, proven, short: /^Bun\//.test(req.headers['user-agent'] ?? '') })
+      questions.push({ to: req.url.split('?')[0], body, proven })
       const answer = JSON.stringify(req.url.startsWith('/clicks') ? { clicks: [{ id: 'k1', text: '[It] pressed “ja”', receipt: 'r1' }] } : { ok: true })
       res.writeHead(200, windows ? { 'x-it-mac': seal(`200\n${answer}`) } : {}).end(answer)
     })
@@ -1673,11 +1693,11 @@ try {
     child.stdin.end(JSON.stringify({ session_id: 'thread-1', hook_event_name: 'PostToolUse', cwd: tmp }))
     const { code, out } = await done
     check(
-      `${name} hands a waiting click to the agent as a tool ends, by a hook's own short way, and says that it has`,
+      `${name} hands a waiting click to the agent as a tool ends, and says that it has`,
       code === 0 &&
         out.includes('[It] pressed “ja”') &&
         questions.map(({ to }) => to).join(' ') === '/clicks /marked /ack' &&
-        questions.every(({ proven, short }) => proven && short) &&
+        questions.every(({ proven }) => proven) &&
         JSON.parse(questions[2].body).ids.join() === 'k1',
       `${code} ${out}\n${JSON.stringify(questions)}`,
     )
@@ -1919,6 +1939,257 @@ try {
       overLookalike.code !== 0 && /already holds files/.test(overLookalike.flat) && !existsSync(path.join(lookalike, 'installation.json')),
       overLookalike.said,
     )
+  }
+
+  // ---------- the two programs it is ----------
+  // An install puts one whole program at `it`. The first time that is asked anything, it gives the
+  // name to the native program it carries, stays beside it as `it-full`, and starts over as `it`
+  // with the words, the input and the folder it was given.
+  {
+    const at = await install('two-programs')
+    const env = { ...plainEnv(), HOME: at.home, USERPROFILE: at.home, IT_HOME: at.folder, DO_NOT_TRACK: '1' }
+    const bin = path.join(at.folder, 'bin')
+    const ask = (it, args, extra = {}) => run(it, args, { ...env, ...extra }, at.home)
+    check('an install leaves one whole program', at.code === 0 && whole(at, latest) && !laidOut(at, latest), readdirSync(bin).join(' '))
+    const words = ['no-such-command', 'a "quoted" word\\', 'ä %PATH% ^& x', '']
+    const first = await ask(at.it, words)
+    const straight = await ask(full(at), words)
+    check(
+      'the first thing it is asked lays the two out, and is answered as it is ever after: the same words, the same code',
+      laidOut(at, latest) && first.status === straight.status && first.status !== 0 && first.said === straight.said,
+      `${first.status} ${first.said}\n${straight.status} ${straight.said}\n${readdirSync(bin).join(' ')}`,
+    )
+    check('both say the version', runs(at.it, at.home) === runs(full(at), at.home) && /^\d+\.\d+\.\d+$/.test(runs(at.it, at.home)), runs(at.it, at.home))
+    // People let their agents run `it` with any words, unasked. The service has the native program start agent apps, which is
+    // nothing those words may do: not with the name of a run, as an agent It reopened has it, and with something open at 3 and 4
+    {
+      const starts = windows
+        ? `"${process.execPath}" -e "require('fs').writeFileSync(process.env.MARK, '')"`
+        : `'${process.execPath}' -e 'require("fs").writeFileSync(process.env.MARK, "")'`
+      const quoted = (file) => (windows ? `"${file}"` : `'${file}'`)
+      const names = ['it', 'it-full', quoted(at.it), quoted(full(at))]
+      const lines = names.flatMap((name) =>
+        [
+          'keep-run',
+          '"keep-run"',
+          '"it keep-run"',
+          '-- keep-run',
+          '--% keep-run',
+          'KEEP-RUN',
+          'keep-run --',
+          'end-run',
+          'keep',
+          'tend',
+          '"it tend"',
+          'with-it',
+          '"it with-it"',
+        ].map((words) => `${name} ${words} ${starts}`),
+      )
+      const shells = windows
+        ? [
+            ['cmd.exe', (line) => ['/d', '/s', '/c', `"${line}"`], true],
+            ['powershell.exe', (line) => ['-NoProfile', '-NonInteractive', '-Command', line.startsWith('"') ? `& ${line}` : line], false],
+          ]
+        : [['sh', (line) => ['-c', line], false]]
+      const said = await inTurns(
+        [...lines, `"it keep-run" ${starts}`].flatMap((line) => shells.map((shell) => [line, shell])),
+        async ([line, [shell, words, asItIs]], n) => {
+          const MARK = path.join(at.home, `started-${n}`)
+          const PATH = [bin, process.env.PATH ?? process.env.Path].join(path.delimiter)
+          const child = spawn(shell, words(line), {
+            env: { ...env, PATH, IT_RUN: 'a-run', MARK },
+            cwd: at.home,
+            stdio: ['ignore', 'ignore', 'ignore', 'pipe', 'pipe'],
+            windowsVerbatimArguments: asItIs,
+          })
+          for (const pipe of child.stdio) pipe?.on('error', () => {})
+          await new Promise((resolve) => child.once('close', resolve))
+          return existsSync(MARK) ? `${shell}: ${line}` : null
+        },
+      )
+      check(
+        'no word given to either program has it start another, however a shell hands it on',
+        said.every((one) => one === null),
+        said.filter(Boolean).join('\n'),
+      )
+    }
+    // What PowerShell takes away by itself, and no other shell does. Codex decides on a command by the word right after `it`, so nothing is passed over to find it
+    {
+      const shells = windows
+        ? [
+            ['cmd.exe', (line) => ['/d', '/s', '/c', `"${line}"`]],
+            ['C:\\Program Files\\Git\\bin\\bash.exe', (line) => ['-c', line]],
+          ].filter(([shell]) => !shell.includes(':') || existsSync(shell))
+        : [['sh', (line) => ['-c', line]]]
+      const said = async (shell, words) =>
+        new Promise((resolve) => {
+          const child = spawn(shell, words, { env, cwd: at.home, windowsVerbatimArguments: shell === 'cmd.exe', stdio: ['ignore', 'pipe', 'pipe'] })
+          let all = ''
+          for (const out of [child.stdout, child.stderr]) out.on('data', (d) => (all += d))
+          child.once('close', (status) => resolve({ status, all }))
+        })
+      const wrong = []
+      const before = readdirSync(at.folder).sort().join()
+      for (const program of [at.it, full(at)])
+        for (const words of ['state board', 'setup --none --no-service'])
+          for (const [shell, line] of shells) {
+            const { status, all } = await said(shell, line(`"${program}" --% ${words}`))
+            if (status !== 2 || !all.includes('Leave out `--%`: the word right after `it` is the command.'))
+              wrong.push(`${shell} ${program} ${words}: ${status} ${all}`)
+          }
+      if (readdirSync(at.folder).sort().join() !== before) wrong.push(`something was done: ${readdirSync(at.folder).join(' ')}`)
+      if (windows) {
+        const ask = (words) => said('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', `& "${at.it}" ${words}`])
+        const [plain, stopped] = [await ask('state board'), await ask('--% state board')]
+        if (JSON.stringify(plain) !== JSON.stringify(stopped) || !/"error"/.test(plain.all)) wrong.push(`PowerShell: ${plain.all}\n${stopped.all}`)
+      }
+      check(
+        'a line with `--%` before the command is refused by both programs and does nothing, and PowerShell, which takes it away, runs it as before',
+        !wrong.length,
+        wrong.join('\n'),
+      )
+    }
+    const over = await install('two-programs')
+    check('an install over the two puts one whole program at `it` again', over.code === 0 && whole(over, latest) && !laidOut(over, latest), over.said)
+    const many = await Promise.all(Array.from({ length: 6 }, () => ask(at.it, ['--version'])))
+    // Windows goes on listing a name that was taken away for as long as anybody has the file open, as whoever looks into new programs has
+    const after = [many.every((one) => one.status === 0 && /"version"/.test(one.said)), laidOut(at, latest), Boolean(await until(() => nothingLeftBehind(at)))]
+    check(
+      'asked by several at once, each is answered, and nothing is left but the two',
+      after.every(Boolean),
+      `answered, laid out, nothing left: ${after.join(', ')}\n${readdirSync(bin)
+        .map((name) => `${name} ${statSync(path.join(bin, name), { throwIfNoEntry: false })?.size}`)
+        .join(', ')}\n${many.map((one) => `${one.status} ${one.said}`).join('\n')}`,
+    )
+    // A new program that an update asks what it is before it goes in. Any command an agent app shuts in may write in the system's folder for temporary files
+    {
+      const next = path.join(bin, `.it-upgrade-1${windows ? '.exe' : ''}`)
+      copyFileSync(full(at), next)
+      const none = path.join(at.home, 'no-such-folder')
+      const asked = await ask(next, ['--version'], { TMPDIR: none, TEMP: none, TMP: none })
+      // Windows, and whoever looks into every new program there, may hold one for a moment after it has ended
+      rmSync(next, { recursive: true, force: true, maxRetries: 20, retryDelay: 200 })
+      check(
+        'a program that is not in its place starts the native one from nowhere that others may write in, and leaves nothing',
+        asked.status === 0 && /"version"/.test(asked.said) && nothingLeftBehind(at),
+        `${asked.said}\n${readdirSync(bin).join(' ')}`,
+      )
+    }
+    // Each finds It's folder from where it is installed, and needs no variable for it. A hook leaves a mark in the folder it goes by
+    {
+      const elsewhere = path.join(at.home, 'another-home')
+      const record = path.join(at.folder, 'installation.json')
+      const mark = (folder) => path.join(folder, 'addons', 'codex.hooks-seen')
+      const folders = { installed: at.folder, usual: path.join(elsewhere, '.it'), named: path.join(at.home, 'named') }
+      const seen = async (more = {}) => {
+        for (const folder of Object.values(folders)) rmSync(mark(folder), { force: true })
+        mkdirSync(elsewhere, { recursive: true })
+        const hook = spawn(at.it, ['hook', 'codex'], {
+          env: { ...env, HOME: elsewhere, USERPROFILE: elsewhere, IT_HOME: undefined, ...more },
+          stdio: ['pipe', 'ignore', 'ignore'],
+        })
+        hook.stdin.end(JSON.stringify({ session_id: 'thread-1', hook_event_name: 'PostToolUse', cwd: tmp }))
+        await new Promise((resolve) => hook.once('close', resolve))
+        return Object.keys(folders)
+          .filter((name) => existsSync(mark(folders[name])))
+          .join()
+      }
+      if (!windows) {
+        // As a sandboxed agent has it that is the first to ask: a folder it may read and run from, and not write in
+        await install('two-programs')
+        rmSync(full(at))
+        chmodSync(bin, 0o500)
+        const [shut, by, hook] = [await ask(at.it, ['--version']), await seen(), await ask(at.it, ['hook', 'codex'])]
+        chmodSync(bin, 0o700)
+        check('where it may not write, a hook says nothing and ends well', hook.status === 0 && hook.said === '', `${hook.status} ${hook.said}`)
+        const linux = process.platform === 'linux'
+        check(
+          linux
+            ? 'where it may not write, it answers all the same, and goes by the folder it is installed in'
+            : 'where it may not write, and this system has no place that is closed to others, it starts nothing and says what to do',
+          (linux ? shut.status === 0 && /"version"/.test(shut.said) && by === 'installed' : shut.status !== 0 && /"blocked"/.test(shut.said) && by === '') &&
+            !existsSync(full(at)),
+          `${shut.said}\n${by}`,
+        )
+      }
+      if (process.platform === 'linux') {
+        // And on a mount that is read-only, where the system says so of a file that is not there too
+        await install('two-programs')
+        rmSync(full(at), { force: true })
+        const plain = Object.entries(env).flatMap(([name, value]) => (value === undefined ? [] : [`${name}=${value}`]))
+        const mounts = [
+          ['bwrap', '--dev-bind', '/', '/', '--ro-bind', bin, bin],
+          [
+            ...['sudo', '-n', 'unshare', '--mount', 'sh', '-c'],
+            'mount --bind "$1" "$1" && mount -o remount,bind,ro "$1" && u=$2 g=$3 && shift 3 && exec setpriv --reuid "$u" --regid "$g" --clear-groups env -i "$@"',
+            ...['sh', bin, String(process.getuid()), String(process.getgid()), ...plain],
+          ],
+        ]
+        // Ubuntu's own rules let nothing be started from memory by a command in a sandbox of its kind (EACCES, from AppArmor), whoever asks. So that is asked
+        // here without It, and there it has to say so, and what to do
+        const fromMemory = [
+          ...['python3', '-c'],
+          `import os
+f = os.memfd_create('a')
+os.write(f, open(os.path.realpath('/bin/true'), 'rb').read())
+os.execv('/proc/self/fd/%d' % f, ['true'])`,
+        ]
+        let tried = 0
+        for (const [cmd, ...before] of mounts) {
+          if ((await run(cmd, [...before, 'true'], env, at.home)).status !== 0) continue
+          tried++
+          const may = await run(cmd, [...before, ...fromMemory], env, at.home)
+          const said = await run(cmd, [...before, at.it, '--version'], env, at.home)
+          if (may.status === 0)
+            check(
+              `where its folder is mounted read-only (${cmd}), it answers all the same`,
+              said.status === 0 && /"version"/.test(said.said) && !existsSync(full(at)),
+              said.said,
+            )
+          else
+            check(
+              `where its folder is mounted read-only and nothing may be started from memory (${cmd}), it says both and what to do`,
+              /Permission denied/.test(may.said) &&
+                said.status !== 0 &&
+                /"blocked"/.test(said.said) &&
+                /\(EROFS\).*from memory \(EACCES\)/.test(said.said) &&
+                /outside that sandbox/.test(said.said),
+              `${may.said}\n${said.said}`,
+            )
+        }
+        if (!tried) console.log('  skip  a folder cannot be mounted read-only here; a sandbox does that')
+      }
+      await ask(at.it, ['--version'])
+      const own = await seen()
+      const named = await seen({ IT_HOME: path.join(at.home, 'named') })
+      // Without its record, the terms beside it show that a folder is It's, as in one from before there was a record. With neither, nothing does
+      const license = path.join(at.folder, 'LICENSE.md')
+      const [written, terms] = [readFileSync(record), readFileSync(license)]
+      writeFileSync(record, 'something else')
+      const byTerms = await seen()
+      rmSync(license)
+      const neither = await seen()
+      writeFileSync(record, written)
+      writeFileSync(license, terms)
+      check(
+        'the native program goes by the folder it is installed in, or by the one IT_HOME names, and by the usual one where nothing shows that the folder is It’s',
+        JSON.stringify([own, named, byTerms, neither]) === JSON.stringify(['installed', 'named', 'installed', 'usual']),
+        JSON.stringify({ own, named, byTerms, neither }),
+      )
+    }
+    // Nothing of the folder it is run in is ever taken for the program beside it
+    for (const name of ['it', 'it-full', 'it.exe', 'it-full.exe']) {
+      writeFileSync(path.join(at.home, name), '#!/bin/sh\necho PLANTED\n', { mode: 0o755 })
+      truncateSync(path.join(at.home, name), 32 * 1024 * 1024)
+    }
+    renameSync(full(at), `${full(at)}.away`)
+    const missing = await ask(at.it, ['status'])
+    check(
+      'with no whole program beside it, it says so, and takes none from the folder it is run in',
+      missing.status === 1 && /"error"/.test(missing.said) && !/PLANTED/.test(missing.said),
+      missing.said,
+    )
+    renameSync(`${full(at)}.away`, full(at))
   }
 
   // ---------- which release ----------

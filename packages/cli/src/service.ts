@@ -14,6 +14,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { STORAGE } from '@it/protocol'
 import { cutShort } from './child'
+import { address } from './installation-home'
 import { home, inHome, itFirst, PROFILE_VARS, psQuote, readJson, rename, writeFlushed } from './lib'
 import { ownSid } from './owner'
 import { holderRuns } from './serve/backend'
@@ -49,13 +50,13 @@ export function wslSaid(env: NodeJS.ProcessEnv = process.env): string {
   return `This Linux runs in WSL, and Windows stops it, and It with it, within a minute of its last window closing. Keep one ${window} open while you use It: opening one again brings It back.`
 }
 
-/** The command the service runs: this program, by the address it was started from. */
+/** The command the service runs: It, by the address it was started from. An update puts the next version there, so the system never has to be told of another. */
 export function command(): string[] {
   const script = process.argv[1]
   const underRuntime = script !== undefined && /\.(m?js|ts)$/.test(script)
   // The program is told where to write its log, and keeps that file to a sensible size itself:
   // a supervisor that appends output to a file never trims it
-  return [process.execPath, ...(underRuntime ? [path.resolve(script)] : []), 'serve', '--supervised', '--log', logFile()]
+  return [address(), ...(underRuntime ? [path.resolve(script)] : []), 'serve', '--supervised', '--log', logFile()]
 }
 export const logFile = () => inHome('logs', 'it.log')
 /** A launch argument belongs to this process alone, unlike an inherited environment marker. */
@@ -178,9 +179,12 @@ const STOP_MS = 5 * 60_000
  */
 export function askToStop(folder: string, forMs = STOP_MS): void {
   if (!runningFor(folder)) return
+  const door = readJson<{ pid?: unknown }>(path.join(folder, 'door.json'))?.pid
   writeFileSync(stopFile(folder), '', { mode: 0o600 })
   for (const until = Date.now() + forMs; runningFor(folder); sleep(200))
     if (Date.now() > until) throw new Error('It was asked to stop and is still stopping. Run this again once it has stopped')
+  // The program that has the door ends a moment after the other, and until then its file may not be taken away on Windows
+  for (const until = Date.now() + 5000; alive(door) && Date.now() < until; ) sleep(20)
 }
 
 /** What a command of the system's own gave: whether it did what it was asked, what it printed, and, where it did not, why. */

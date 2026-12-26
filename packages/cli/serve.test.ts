@@ -2,7 +2,7 @@
 // what it does with the program once it has it. Where a test starts the backend, that is the
 // real program, in a folder of its own, on ports the system gave. Nothing here reaches a
 // remote: a small server on this machine stands in for the release the program is fetched from.
-import { type ChildProcess, spawn } from 'node:child_process'
+import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
@@ -17,16 +17,18 @@ import { build } from 'esbuild'
 import { zipSync } from 'fflate'
 import { exportJWK, generateKeyPair } from 'jose'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
-import { refusedForAgent, tellWordForWord } from './src/arrives'
+import { startDoor } from '../it/tests/door'
 import { FUNCTIONS_HASH, functions } from './src/functions.generated'
 import { ask, backendAt, Problem, VERSION } from './src/lib'
 import { asAdmin, endOf, fetchProgram, type Running, startBackend } from './src/serve/backend'
 import { cannotRunHere, doorKey, instanceName, makeConfig, noteLoaded, programFile, RELEASE, readConfig, type ServiceConfig } from './src/serve/config'
-import { startDoor } from './src/serve/door'
-import { erasing, opensAnew, reopening, standsAs, taker, teller, unless } from './src/serve/index'
+import { doorNow, doorOpened } from './src/serve/door'
+import { erasing, standsAs, taker, teller, unless } from './src/serve/index'
 import { networkCards } from './src/serve/network'
 import { environment, launchdPlist, logFile, systemdUnit } from './src/service'
+import { refusedForAgent, tellWordForWord } from './src/to-agent'
 import * as usage from './src/usage'
+import { startedBy, wholeIs } from './test-native'
 import { bases } from './test-ports'
 
 // Where this machine keeps its settings is nothing to these tests, which make a person's folder
@@ -136,81 +138,28 @@ const NOT_RUNNING_HERE =
     ? 'Nothing can keep It running in the background on this machine, which has no systemd for your account that can be reached from here, as in a container. Run `it serve` in a terminal of your own and leave that terminal open, or under a supervisor of your own. `it serve` runs It only until the terminal it was started in closes, so an agent should not run it in its own session.'
     : 'Run `it setup`, which starts It and keeps it running in the background. `it serve` runs It only until the terminal it was started in closes, so an agent should not run it in its own session.'
 
-describe.skipIf(process.platform === 'win32')('the look at whether a port is free, before the service starts', () => {
-  /** Where each runtime the program runs under is on this machine. The standalone program runs under Bun, which hands a listener its connections at another moment than Node does. */
-  const bun = (process.env.PATH ?? '')
-    .split(path.delimiter)
-    .map((dir) => path.join(dir, 'bun'))
-    .find((file) => existsSync(file))
-  let scratch = ''
-  let probe = ''
-  beforeAll(async () => {
-    scratch = mkdtempSync(path.join(os.tmpdir(), 'it-look-'))
-    probe = path.join(scratch, 'probe.mjs')
-    // Looks at one port over and over for a while, as the service looks once when it starts, and says how long the slowest look took
-    const contents = `
-      import { portFree } from ${JSON.stringify(path.join(__dirname, 'src/serve/index'))}
-      const [port, forMs] = process.argv.slice(2).map(Number)
-      let looks = 0
-      let slowest = 0
-      let said = true
-      process.stdout.write('looking\\n')
-      for (const until = Date.now() + forMs; said === true && Date.now() < until; looks++) {
-        const began = Date.now()
-        said = await Promise.race([portFree(port), new Promise((held) => setTimeout(() => held('held up'), 3000))])
-        slowest = Math.max(slowest, Date.now() - began)
-      }
-      process.stdout.write(JSON.stringify({ looks, slowest, said }), () => process.exit(0))
-    `
-    await build({
-      stdin: { contents, resolveDir: __dirname, loader: 'ts' },
-      bundle: true,
-      platform: 'node',
-      format: 'esm',
-      target: 'node22',
-      outfile: probe,
-      banner: { js: "import { createRequire as __cr } from 'node:module'; const require = __cr(import.meta.url);" },
-      loader: { '.md': 'text', '.txt': 'text' },
-      logLevel: 'silent',
-    })
-  })
-  afterAll(() => rmSync(scratch, { recursive: true, force: true }))
-
-  for (const [name, runtime] of [
-    ['Node', process.execPath],
-    ['Bun', bun],
-  ] as const)
-    test.skipIf(!runtime)(
-      `under ${name}, something that connects while the port is being looked at, and waits there for an answer, never holds the look up`,
-      async () => {
-        const port = Number(process.env.IT_PORT)
-        const child = spawn(runtime!, [probe, String(port), '1500'], { stdio: ['ignore', 'pipe', 'inherit'] })
-        let out = ''
-        child.stdout.on('data', (piece) => (out += piece))
-        const ended = new Promise<void>((resolve) => child.once('exit', () => resolve()))
-        // Something that asks the port over and over, as a check of whether It is up does, and never lets go of a connection it was given
-        const sockets: net.Socket[] = []
-        let given = 0
-        const knock = setInterval(() => {
-          if (!out.startsWith('looking')) return
-          const socket = net.connect(port, '127.0.0.1')
-          sockets.push(socket)
-          socket.on('error', () => {}).once('connect', () => given++)
-        }, 1)
-        try {
-          await ended
-          const { looks, slowest, said } = JSON.parse(out.slice(out.indexOf('\n') + 1)) as { looks: number; slowest: number; said: unknown }
-          expect([said, slowest < 3000, looks > 0]).toEqual([true, true, true])
-          // Bun hands a listener its connections while the look is still under way, so some were given to it in that time
-          if (name === 'Bun') expect(given).toBeGreaterThan(0)
-        } finally {
-          clearInterval(knock)
-          for (const socket of sockets) socket.destroy()
-          child.kill('SIGKILL')
-        }
-      },
-      30_000,
+describe('the door, as the program that has it writes how it stands', () => {
+  const wrote = (more: object) =>
+    writeFileSync(
+      path.join(folder, 'door.json'),
+      JSON.stringify({ pid: process.pid, port: 4700, asked: {}, network: false, tailnet: false, internet: false, ...more }),
     )
+
+  test('a port that another program has is said before the backend is started, by its number', async () => {
+    wrote({ open: false, cannot: { port: 4701, code: 'EADDRINUSE' } })
+    const failed = await doorOpened(new AbortController().signal, 200).catch((err) => err)
+    expect([failed.code, failed.message]).toEqual(['port_taken', 'Port 4701 is already in use on this machine, so It cannot listen on it.'])
+  })
+
+  test('is waited for while it is being opened, and is not there where the program that wrote of it has ended', async () => {
+    setTimeout(() => wrote({ open: true }), 100)
+    await doorOpened(new AbortController().signal, 5000)
+    expect(doorNow()).toMatchObject({ open: true, port: 4700 })
+    const { pid } = spawnSync(process.execPath, ['-e', ''])
+    wrote({ open: true, pid })
+    expect(doorNow()).toBeNull()
+    expect(await refusal(doorOpened(new AbortController().signal, 100))).toBe('cannot_listen')
+  })
 })
 
 describe('what the service tells the backend of how it stands', () => {
@@ -346,88 +295,6 @@ describe('what the service tells the backend of how it stands', () => {
       }
     },
   )
-
-  test('the door is opened anew when the settings change, and for an asking on the site though the settings say what they said', () => {
-    const off = { network: false, tailnet: false }
-    const on = { network: true, tailnet: false }
-    const tailnet = { network: true, tailnet: true }
-    // Nothing changed and nothing asked: a door that could not listen when the service started is not tried again every second
-    expect(opensAnew(on, on, false)).toBe(false)
-    expect(opensAnew(off, off, false)).toBe(false)
-    // The settings say something else, as after `it network on`, or after turning to or from the tailnet alone
-    expect(opensAnew(on, off, false)).toBe(true)
-    expect(opensAnew(tailnet, on, false)).toBe(true)
-    expect(opensAnew(off, tailnet, false)).toBe(true)
-    // And to or from answering the internet too, which `it network internet` turns on and `it network on` off again
-    const internet = { network: true, tailnet: false, internet: true }
-    expect(opensAnew(internet, on, false)).toBe(true)
-    expect(opensAnew(on, internet, false)).toBe(true)
-    expect(opensAnew(internet, internet, false)).toBe(false)
-    // Asked for on the site: tried, though "on" is what the settings said already and what was last tried
-    expect(opensAnew(on, on, true)).toBe(true)
-    expect(opensAnew(off, off, true)).toBe(true)
-  })
-
-  test('a door opened anew is tried again for a moment where one of its ports is still taken, and any other failure is given at once', async () => {
-    const taken = () => Object.assign(new Error('Port 4700 is already in use on this machine, so It cannot listen on it.'), { code: 'port_taken' })
-    // The ports are let go of after two tries, as the door closed a moment before lets go of them
-    let tries = 0
-    const door = await reopening(
-      async () => {
-        if (++tries < 3) throw taken()
-        return 'door'
-      },
-      2_000,
-      () => false,
-      10,
-    )
-    expect([door, tries]).toEqual(['door', 3])
-    // Another failure is not waited out
-    tries = 0
-    const other = Object.assign(new Error('It could not listen on port 4700.'), { code: 'cannot_listen' })
-    await expect(
-      reopening(
-        async () => {
-          tries++
-          throw other
-        },
-        2_000,
-        () => false,
-        10,
-      ),
-    ).rejects.toBe(other)
-    expect(tries).toBe(1)
-    // A port that stays taken is the answer once the time is up
-    tries = 0
-    const began = Date.now()
-    await expect(
-      reopening(
-        async () => {
-          tries++
-          throw taken()
-        },
-        200,
-        () => false,
-        20,
-      ),
-    ).rejects.toMatchObject({ code: 'port_taken' })
-    expect(tries).toBeGreaterThan(3)
-    expect(Date.now() - began).toBeLessThan(1_000)
-    // And nothing is tried again once the service is stopping
-    tries = 0
-    await expect(
-      reopening(
-        async () => {
-          tries++
-          throw taken()
-        },
-        2_000,
-        () => true,
-        10,
-      ),
-    ).rejects.toMatchObject({ code: 'port_taken' })
-    expect(tries).toBe(1)
-  })
 
   test('what a look asks of the backend is waited for only until the door is stopped, so that a backend slow to answer does not hold the stopping up', async () => {
     let stop: () => void = () => {}
@@ -1380,12 +1247,13 @@ describe.skipIf(!program || process.platform === 'win32')('the service, run as t
     }
     // `elsewhere` is another machine's folder: a command run there is told that folder and
     // nothing of where It is, which port it counts from or which backend program it runs
-    const child = spawn(runtime, [it, ...args], {
+    const child = spawn(...startedBy(args, it, runtime), {
       cwd: from ?? elsewhere ?? folder,
       env: {
         // These fixtures use the same folder for HOME and IT_HOME. Bun must keep its
         // compilation cache elsewhere so the first setup still receives an empty folder.
         BUN_RUNTIME_TRANSPILER_CACHE_PATH: path.join(scratch, 'bun-cache'),
+        ...wholeIs(it, runtime),
         ...(elsewhere
           ? {
               PATH: commands,
@@ -2165,45 +2033,33 @@ esac
     expect(await listed(second)).toEqual(['shopping'])
   }, 180_000)
 
-  test('`it serve` where another program has one of the door’s ports says so at once, before the backend program is started', async () => {
-    makeConfig()
+  test.each([
     // The port of a page, which the door listens on beside the site's
-    const taken = (await listening(Number(process.env.IT_PORT) + 1))!
-    try {
-      const ran = run(['serve', '--log', path.join(folder, 'service.log')])
-      expect(await ran.ended).toBe(1)
-      expect(lines()).toEqual(['could not start: port_taken'])
-      // Nothing of the backend was begun: no program was started on the folder, and nothing was loaded
-      expect(readdirSync(path.join(folder, 'backend'))).toEqual([])
-      expect(readConfig()!.functions).toBeUndefined()
-    } finally {
-      await closed(taken)
-    }
-  }, 120_000)
-
-  test('a door that cannot be opened once the backend is running stops the backend, and nothing is written down of a backend that ended by itself', async () => {
-    makeConfig()
-    // Taken under IPv6 only, where the door listens as well and nothing looks beforehand. A machine without IPv6 has no such port to take.
-    const taken = await new Promise<net.Server | null>((resolve) => {
-      const server = net.createServer((socket) => socket.destroy())
-      server.once('error', () => resolve(null)).listen({ port: Number(process.env.IT_PORT), host: '::1', ipv6Only: true }, () => resolve(server))
-    })
-    if (!taken) return
-    try {
-      const ran = run(['serve', '--log', path.join(folder, 'service.log')])
-      expect(await ran.ended).toBe(1)
-      expect(lines().map((line) => line.replace(/ \(.*$/, ''))).toEqual([
-        'backend: started',
-        'backend: functions loaded',
-        'backend: stopped',
-        'could not start: port_taken',
-      ])
-      expect(log()).not.toContain('ended by itself')
-      expect(existsSync(path.join(folder, 'backend', 'lock'))).toBe(false)
-    } finally {
-      await closed(taken)
-    }
-  }, 120_000)
+    ['the port of a page', 1, '127.0.0.1'],
+    // A machine without IPv6 has no such port to take
+    ['the site’s, under IPv6 alone', 0, '::1'],
+  ])(
+    '`it serve` where another program has one of the door’s ports, %s, says so at once, before the backend program is started',
+    async (_which, beside, host) => {
+      makeConfig()
+      const taken = await new Promise<net.Server | null>((resolve) => {
+        const server = net.createServer((socket) => socket.destroy())
+        server.once('error', () => resolve(null)).listen({ port: Number(process.env.IT_PORT) + beside, host, ipv6Only: host === '::1' }, () => resolve(server))
+      })
+      if (!taken) return
+      try {
+        const ran = run(['serve', '--log', path.join(folder, 'service.log')])
+        expect(await ran.ended).toBe(1)
+        expect(lines()).toEqual(['could not start: port_taken'])
+        // Nothing of the backend was begun: no program was started on the folder, and nothing was loaded
+        expect(readdirSync(path.join(folder, 'backend'))).toEqual([])
+        expect(readConfig()!.functions).toBeUndefined()
+      } finally {
+        await closed(taken)
+      }
+    },
+    120_000,
+  )
 
   test('a connector that cannot start is written down by one fixed word, and nothing of the reason’s own words, which name the folder', async () => {
     expect(await well(run(['setup', '--none', '--no-service']))).toBe(0)
@@ -2234,7 +2090,7 @@ esac
     writeFileSync(path.join(folder, 'service.stop'), '')
     expect(await well(ran)).toBe(0)
     const after = lines().slice(lines().indexOf('asked to stop'))
-    expect(after).toEqual(['asked to stop', 'stopping (SIGTERM)', 'stopped', 'door closed', 'backend: stopped', 'service stopped'])
+    expect(after).toEqual(['asked to stop', 'stopping (SIGTERM)', 'stopped', 'backend: stopped', 'service stopped', 'door closed'])
     expect(alive(program)).toBe(false)
     expect(existsSync(path.join(folder, 'backend', 'lock'))).toBe(false)
     expect(existsSync(path.join(folder, 'service.stop'))).toBe(false)
@@ -2247,13 +2103,13 @@ esac
     ran.child.kill('SIGINT')
     expect(await ran.ended).toBe(0)
     expect(lines().map((line) => line.replace(/ \(pid.*$/, ''))).toEqual([
+      expect.stringMatching(/^door open on port \d+/),
       'backend: started',
       expect.stringMatching(/^backend: functions loaded/),
-      expect.stringMatching(/^door open on port \d+/),
       'service started',
-      'door closed',
       'backend: stopped',
       'service stopped',
+      'door closed',
     ])
   }, 120_000)
 
@@ -2268,7 +2124,8 @@ esac
     expect(after[0]).toBe('backend: ended by itself (SIGKILL); stopping')
     // The connector was told to stop, though no signal came, and did
     expect(after).toContain('stopped')
-    expect(after.at(-1)).toBe('service stopped')
+    // The door is closed last, once everything behind it has stopped
+    expect(after.slice(-2)).toEqual(['service stopped', 'door closed'])
     expect(existsSync(path.join(folder, 'backend', 'lock'))).toBe(false)
     expect(existsSync(path.join(folder, 'connector.json'))).toBe(false)
   }, 120_000)
@@ -2304,6 +2161,25 @@ esac
     }
   }, 120_000)
 
+  test('with the program that has the door killed, the other stops the connector and the backend and ends, so that the service can be started again', async () => {
+    expect(await well(run(['setup', '--yes', '--no-service']))).toBe(0)
+    const first = run(['serve', '--log', path.join(folder, 'service.log')])
+    expect(await until(() => lines().some((line) => /^connector \S+ started/.test(line)))).toBe(true)
+    const { pid, program: backend } = kept('backend/lock') as { pid: number; program: number }
+    first.child.kill('SIGKILL')
+    await first.ended
+    expect(await until(() => !alive(pid) && !alive(backend))).toBe(true)
+    expect(lines().slice(lines().indexOf('door: the program that has it is gone; stopping'))).toEqual([
+      'door: the program that has it is gone; stopping',
+      'stopping (SIGTERM)',
+      'stopped',
+      'backend: stopped',
+      'service stopped',
+    ])
+    run(['serve', '--log', path.join(folder, 'again.log')])
+    expect(await until(health)).toBe(true)
+  }, 120_000)
+
   test('a backend program left running by a service that was killed is asked to stop before another is started on its data', async () => {
     const config = makeConfig()
     const at = backendAt(config.port)
@@ -2316,9 +2192,9 @@ esac
         ),
       ),
     ).toBe(true)
-    const left = (JSON.parse(readFileSync(path.join(folder, 'backend', 'lock'), 'utf8')) as { program: number }).program
-    // Killed, the service stops nothing: the backend program goes on by itself
-    first.child.kill('SIGKILL')
+    const { pid, program: left } = JSON.parse(readFileSync(path.join(folder, 'backend', 'lock'), 'utf8')) as { pid: number; program: number }
+    // Killed, the program that keeps the backend stops nothing: the backend program goes on by itself. The one with the door ends with it
+    process.kill(pid, 'SIGKILL')
     await first.ended
     expect(alive(left)).toBe(true)
     const said: string[] = []
@@ -2395,9 +2271,10 @@ describe.skipIf(process.platform === 'win32')('a service that is the connector a
     at = `http://127.0.0.1:${(joined.address() as net.AddressInfo).port}`
     const key = await exportJWK((await generateKeyPair('ES256', { extractable: true })).privateKey)
     writeFileSync(path.join(folder, 'machine.json'), JSON.stringify({ id: 'machine-1', name: 'the laptop', key, at, issuer: at }))
-    const child = spawn(process.execPath, [it, 'serve', '--log', path.join(folder, 'service.log')], {
+    const child = spawn(...startedBy(['serve', '--log', path.join(folder, 'service.log')], it), {
       cwd: folder,
       env: {
+        ...wholeIs(it),
         PATH: path.join(scratch, 'commands'),
         HOME: folder,
         IT_HOME: folder,

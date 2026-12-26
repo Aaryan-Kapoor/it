@@ -56,7 +56,7 @@ export default defineConfig({
           name: 'node',
           include: [
             'packages/cli/**/*.test.ts',
-            'packages/content/**/*.test.ts',
+            'packages/it/**/*.test.ts',
             'addons/**/*.test.ts',
             'e2e/**/*.test.mjs',
             ...Object.keys(IN_PARTS).map((file) => `!${file}`),
