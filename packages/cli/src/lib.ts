@@ -22,7 +22,6 @@ import {
 } from 'node:fs'
 import { mkdir, open, rm } from 'node:fs/promises'
 import net from 'node:net'
-import os from 'node:os'
 import path from 'node:path'
 import { type Harness, PORTS, TOKEN_WAIT_MS, WORKSPACE_ID } from '@it/protocol'
 import { ConvexClient, ConvexHttpClient } from 'convex/browser'
@@ -31,10 +30,12 @@ import { ConvexError } from 'convex/values'
 import { importJWK, type JWK, SignJWT } from 'jose'
 import { agentAppsAbove } from './ancestry'
 import { CODEX_SHUT_SAID } from './codex-settings'
-import { installationHome } from './installation'
+import { home, inHome } from './home'
 import { keepToOwner, keepToOwnerAsync } from './owner'
 import { keepOriginal, putAbsent, removeOriginal, restoreAbsent } from './preserve'
 import { added, shellEnv } from './shell-env'
+
+export { home, inHome } from './home'
 
 export const VERSION = '0.1.51'
 export const api: any = anyApi
@@ -59,19 +60,6 @@ export class Problem extends Error {
 }
 
 // ---------- files on this machine ----------
-
-// An IT_HOME that is set and empty names no folder, and is taken for not being set. One named
-// from where the shell stands is read from there once and for all: a file's address made from
-// it is then the same file when it is written into a service or a launcher, which start from
-// somewhere else.
-let resolvedHome: { setting: string | undefined; folder: string } | undefined
-export const home = () => {
-  const setting = process.env.IT_HOME
-  if (!resolvedHome || resolvedHome.setting !== setting)
-    resolvedHome = { setting, folder: setting ? path.resolve(setting) : (installationHome() ?? path.join(os.homedir(), '.it')) }
-  return resolvedHome.folder
-}
-export const inHome = (...parts: string[]) => path.join(home(), ...parts)
 
 /**
  * A piece of text as PowerShell reads it back exactly. Between apostrophes nothing is more

@@ -118,6 +118,7 @@ import {
   end,
   enrolledHere,
   forgetMachine,
+  handed,
   hasLeft,
   home,
   inHome,
@@ -4166,7 +4167,11 @@ async function main(given: string[]): Promise<void> {
   }
   if (cmd === 'hook') {
     usage.heed()
-    return hook(rest[0] ?? '')
+    return hook(rest[0] ?? '', {
+      told: async () => (process.stdin.isTTY ? '' : textOf(process.stdin)),
+      local,
+      handed: (said) => handed(process.stdout, said),
+    })
   }
   // What the background service has the person's shell run, to learn what it gives a program
   if (cmd === 'shell-env') {

@@ -54,7 +54,10 @@ if (process.argv[2] === 'setup') {
     mkdirSync(path.join(home, 'backend'), { recursive: true })
     writeFileSync(path.join(home, 'backend', 'lock'), JSON.stringify({ pid: process.pid, program: left.pid }))
   }
-  process.on('SIGTERM', () => how === 'does not stop' || process.exit(0))
+  process.on('SIGTERM', () => {
+    if (how.startsWith('ends its backend')) console.log('2026-10-16T12:00:00.000Z backend: ' + how.split(': ')[1])
+    if (how !== 'does not stop') process.exit(0)
+  })
 }
 `,
 )
@@ -322,6 +325,29 @@ describe.skipIf(process.platform === 'win32')('stopping the stack', () => {
     ])
     expect(await until(() => !alive(left))).toBe(true)
   })
+
+  // The service then says that it stopped, and nothing is left: by its log alone is it known
+  test.each([
+    'did not stop when asked, and Windows is asked to end it (pid 4120)',
+    'could not be asked to stop, and Windows is asked to end it (pid 4120, no_console)',
+    'may not have been asked to stop, and Windows is asked to end it (pid 4120, no_helper, ended with 1 after 3 s)',
+  ])(
+    'a service that had to end its backend program by force is a failure for the stack, said once in the service’s own words: %s',
+    {
+      timeout: 60_000,
+    },
+    async (words) => {
+      const stack = await startStack(`ends its backend: ${words}`)
+      const before = stack.note().service
+      stack.child.kill('SIGUSR2')
+      expect(await until(() => /\nstarted again\n/.test(stack.said()) && stack.note().service !== before)).toBe(true)
+      started.push(stack.note().service)
+      expect((await stop(stack.logs)).status).toBe(1)
+      expect(await stack.ended).toBe(1)
+      const said = `the service had to end its backend program by force: 2026-10-16T12:00:00.000Z backend: ${words}`
+      expect(stack.note()).toMatchObject({ stopped: 'by force', forced: [said, said] })
+    },
+  )
 
   test('a backend program of another folder, which the lock names by a number that has passed to it, is left alone', { timeout: 60_000 }, async () => {
     const stack = await startStack('leaves another folder’s')
