@@ -142,6 +142,24 @@ describe('the site’s stylesheets', () => {
     expect(/\n\.page-nav > \.status \{([^}]*)\}/.exec(shared)![1]).toContain('flex-basis: 100%')
   })
 
+  test('an error is red in every place, also where the words beside it are muted', () => {
+    const rules = sheets.flatMap((s) =>
+      [...s.text.matchAll(/([^{}]+)\{([^{}]*)\}/g)].map((m) => ({
+        of: m[1]!.split(',').map((one) => one.trim()),
+        color: /(?:^|[\s;])color: ([^;]+);/.exec(m[2]!)?.[1],
+      })),
+    )
+    const colour = (selector: string) => rules.filter((r) => r.color && r.of.includes(selector)).at(-1)?.color
+    const beside = all
+      .filter((f) => f.endsWith('.tsx'))
+      .flatMap((f) => [...readFileSync(f, 'utf8').matchAll(/className="([^"]*)"/g)].map((m) => m[1]!.split(' ')))
+      // The banner of a Funnel has a red ground of its own
+      .filter((names) => names.includes('error') && !names.includes('net-exposure'))
+      .flatMap((names) => names.filter((name) => name !== 'error' && colour(`.${name}`)))
+    expect(beside).toContain('net-said')
+    expect(beside.filter((name) => colour(`.${name}.error`) !== 'var(--danger)')).toEqual([])
+  })
+
   test('an icon and an agent app’s mark are blocks of their own size in every view, by a rule that no view keeps to itself', () => {
     const shared = sheets.find((s) => s.file === 'styles.css')!.text
     const rule = /(?:^|\n)\.amark,\s*\n\.glyph \{([^}]*)\}/.exec(shared)

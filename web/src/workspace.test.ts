@@ -163,6 +163,12 @@ describe('what a workspace says of its state', () => {
     expect(folderSaid('/Users/sam')).toBe('~')
     expect(folderSaid('/srv/data')).toBe('/srv/data')
   })
+
+  test('the folder that everyone on a Mac or on Windows shares is nobody’s home', () => {
+    expect(folderSaid('/Users/Shared/site')).toBe('/Users/Shared/site')
+    expect(folderSaid('C:\\Users\\Public\\site')).toBe('C:\\Users\\Public\\site')
+    expect(folderSaid('/Users/Sharedan/site')).toBe('~/site')
+  })
 })
 
 describe('how it asks', () => {
@@ -548,15 +554,21 @@ describe('the menu of a page that an agent made from its own app', () => {
 describe('continuing in a terminal', () => {
   test('each app’s own way of resuming a conversation, in its folder', () => {
     const id = 'abc-123'
-    expect(resumeCommand('claude-code', null, id, '/home/sam/notes/money', 'linux')).toBe('cd ~/notes/money && claude --resume abc-123')
+    expect(resumeCommand('claude-code', null, id, '/home/sam/notes/money', 'linux')).toBe('cd /home/sam/notes/money && claude --resume abc-123')
     expect(resumeCommand('codex', null, id, '/srv/x', 'darwin')).toBe('cd /srv/x && codex resume abc-123')
     expect(resumeCommand('pi', null, id, '/srv/x', 'linux')).toBe('cd /srv/x && pi --session abc-123')
     expect(resumeCommand('opencode', null, id, '/srv/x', 'linux')).toBe('cd /srv/x && opencode --session abc-123')
     expect(resumeCommand('hermes', null, id, '/srv/x', 'linux')).toBe('cd /srv/x && hermes chat --resume abc-123')
   })
 
+  test('it goes into the very folder, whoever’s home that is under, and into one that was typed with ~', () => {
+    expect(resumeCommand('codex', null, 'c1', '/Users/Shared/site', 'darwin')).toBe('cd /Users/Shared/site && codex resume c1')
+    expect(resumeCommand('codex', null, 'c1', '/home/other/site', 'linux')).toBe('cd /home/other/site && codex resume c1')
+    expect(startCommand('codex', '~/My Notes', null, 'linux')).toBe("cd ~/'My Notes' && codex")
+  })
+
   test('a folder with spaces is quoted for the machine’s shell, and on Windows the drive goes with it', () => {
-    expect(resumeCommand('codex', null, 'c1', '/home/sam/My Notes', 'linux')).toBe("cd ~/'My Notes' && codex resume c1")
+    expect(resumeCommand('codex', null, 'c1', '/home/sam/My Notes', 'linux')).toBe("cd '/home/sam/My Notes' && codex resume c1")
     expect(resumeCommand('codex', null, 'c1', "/srv/it's", 'linux')).toBe("cd '/srv/it'\\''s' && codex resume c1")
   })
 
@@ -576,7 +588,7 @@ describe('continuing in a terminal', () => {
 
   test('a start that said nothing is run again as It ran it, with its mode and Claude Code’s chosen id', () => {
     expect(startCommand('claude-code', '/home/sam/notes/money', 'auto', 'linux', '6f1c2a9e-0b1d-4c2e-9f00-1234567890ab')).toBe(
-      'cd ~/notes/money && claude --permission-mode auto --session-id 6f1c2a9e-0b1d-4c2e-9f00-1234567890ab',
+      'cd /home/sam/notes/money && claude --permission-mode auto --session-id 6f1c2a9e-0b1d-4c2e-9f00-1234567890ab',
     )
     expect(startCommand('codex', '/srv/x', null, 'linux')).toBe('cd /srv/x && codex')
     expect(shortened('claude --resume 6f1c2a9e-0b1d-4c2e-9f00-1234567890ab')).toBe('claude --resume 6f1c2a9e…')

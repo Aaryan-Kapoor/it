@@ -104,6 +104,7 @@ import {
   doingNow,
   type FailureWords,
   failureOf,
+  folderSaid,
   hasSpoken,
   heldBy,
   OUT_OF_REACH,
@@ -1150,11 +1151,13 @@ function FailCard(p: FormingProps) {
   const { w } = p
   const words = p.failed
   if (!words) return null
+  // A screen that others look at has `~` for a home folder and not its person's name, but on Windows, where the command would not run with it
+  const folder = p.allowed.terminal || p.system === 'win32' ? w.folderPath : folderSaid(w.folderPath)
   // Where the agent said something, its conversation is there to continue; where it did not, the app is run again as It ran it
   const command = words.showsInTerminal
     ? hasSpoken(w)
-      ? (resumeCommand(w.harness, w.via, p.conversationId, w.folderPath, p.system) ?? startCommand(w.harness, w.folderPath, w.mode, p.system))
-      : startCommand(w.harness, w.folderPath, w.mode, p.system, w.harness === 'claude-code' && w.via === null ? p.conversationId : null)
+      ? (resumeCommand(w.harness, w.via, p.conversationId, folder, p.system) ?? startCommand(w.harness, folder, w.mode, p.system))
+      : startCommand(w.harness, folder, w.mode, p.system, w.harness === 'claude-code' && w.via === null ? p.conversationId : null)
     : null
   return (
     <div className="ws-fail">

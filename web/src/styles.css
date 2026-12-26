@@ -3677,6 +3677,9 @@ iframe.page-frame.is-loaded {
   line-height: 1.55;
   margin: 0 0 18px;
 }
+.modal-lede.error {
+  color: var(--danger);
+}
 .modal-lede code {
   font-size: var(--t-sm);
 }
@@ -5005,6 +5008,9 @@ form.row-main {
   font-size: var(--t-sm);
   line-height: 1.55;
   color: var(--fg-muted);
+}
+.net-said.error {
+  color: var(--danger);
 }
 .panel-said .mono {
   color: var(--fg);
