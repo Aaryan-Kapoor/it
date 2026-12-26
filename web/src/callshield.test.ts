@@ -264,6 +264,18 @@ const SMALL = `<!doctype html><html><head><script>window.__IT__ = { app: 'SITE',
 </script>
 </body></html>`
 
+/** That a press which was to come while a notification took none came only after, as on a computer that is slow. */
+class TooLate extends Error {}
+/** Tries a test anew where such a press came too late, ten times at most. */
+const inTime = (run: () => Promise<void>) => async () => {
+  for (let tries = 10; ; tries--)
+    try {
+      return await run()
+    } catch (err) {
+      if (!(err instanceof TooLate) || tries === 1) throw err
+    }
+}
+
 /** Where the frame of a call's small page is drawn, in each place the site draws one. */
 const FRAME = { window: '.cw-page[data-in] iframe', card: '.call iframe', seat: '.ws-seat .call iframe', page: '.mount iframe' } as const
 const PLACE = { window: 'in the window on Pages', card: 'under a page’s bar', seat: 'in the seat', page: 'that is an ordinary page' } as const
@@ -394,6 +406,8 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
   const tell = (page: Page, sel: string, what: string) =>
     page.evaluate(([f, w]) => (document.querySelector(f as string) as HTMLIFrameElement).contentWindow!.postMessage(w, '*'), [sel, what] as const)
 
+  /** How long a press on the site itself is not told from one in a frame, as attended.ts says, which cannot be imported where there is no window. */
+  const SITE_TOUCH_MS = 5250
   /** Whether this browser says, with the message a frame posts, whether the person had just acted in it, as Chromium does. */
   const saysWhose = name === 'Chromium'
   /** Waits until the site has marked so many answers. */
@@ -444,11 +458,24 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
         const page = await drawn(place)
         try {
           const yes = (await page.locator(FRAME[place]).boundingBox())!
+          // How long after the last press on the site it marks the answer, by the page's own clock, which a slow test is no part of
+          await page.evaluate(() => {
+            const w = window as unknown as { attended: boolean[]; after?: number }
+            let pressed = 0
+            window.addEventListener('click', () => (pressed = performance.now()), true)
+            w.attended = []
+            w.attended.push = (...was) => {
+              w.after = performance.now() - pressed
+              return Array.prototype.push.apply(w.attended, was)
+            }
+          })
           await page.locator('#site').click()
           await page.mouse.click(yes.x + yes.width / 2, yes.y + 15)
-          // Nothing is waited for: the browser's word on the answer itself says whose it is
-          await markedAt(page, 1, 2000)
+          await markedAt(page, 1)
           expect(await marked(page)).toEqual([true])
+          // Nothing is waited for: the browser's word on the answer itself says whose it is. Without it, the site
+          // waits until its own press has worn off
+          expect(await page.evaluate(() => (window as unknown as { after: number }).after)).toBeLessThan(SITE_TOUCH_MS)
         } finally {
           await page.close()
         }
@@ -1047,7 +1074,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
 
   test.skipIf(!installed(type))(
     'a notification’s button takes no press as the notification comes, nor as another coming above it moves it, and does once it is still',
-    async () => {
+    inTime(async () => {
       const page = await browser.newPage({ viewport: { width: 1000, height: 900 } })
       const YES = [{ label: 'Yes', action: 'yes' }]
       /** Whether the press reached the button of the notification: it says what became of it, which with no pairing here is a refusal. */
@@ -1062,6 +1089,21 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
           .boundingBox())!
         await page.mouse.click(at.x + at.width / 2, at.y + at.height / 2)
       }
+      /** The same while the notification takes none: its cover is there as the press comes down, or the press came too late to say anything. */
+      const pressTooSoon = async (id: string) => {
+        await page.evaluate((words) => {
+          const w = window as unknown as { covered?: boolean }
+          w.covered = undefined
+          const noted = () => {
+            const it = [...document.querySelectorAll('.toast')].find((t) => t.textContent?.includes(words))
+            w.covered = it?.querySelector('.note-shield') != null
+          }
+          window.addEventListener('pointerdown', noted, { capture: true, once: true })
+        }, `The words of ${id}`)
+        await pressYes(id)
+        if (!(await page.evaluate(() => (window as unknown as { covered?: boolean }).covered)))
+          throw new TooLate('the notification had settled before the press came')
+      }
       try {
         await page.goto(`${origin}/?draw=toasts`)
         await page.waitForFunction(() => typeof (window as unknown as { setNotes?: unknown }).setNotes === 'function')
@@ -1069,14 +1111,14 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
         // It comes, and a press on its button the moment it is there lands nowhere
         await page.evaluate((n) => (window as unknown as { setNotes: (n: unknown[]) => void }).setNotes([n]), note('n1', 1000, YES))
         await page.locator('.toast').first().waitFor()
-        await pressYes('n1')
+        await pressTooSoon('n1')
         await page.waitForTimeout(200)
         expect(await pressed('n1')).toBe(false)
         // Another comes above it and moves it down: a press on its button where it now is lands nowhere either
         await settled(page)
         await page.evaluate(([a, b]) => (window as unknown as { setNotes: (n: unknown[]) => void }).setNotes([a, b]), [note('n2', 2000), note('n1', 1000, YES)])
         await page.locator('.toast', { hasText: 'The words of n2' }).waitFor()
-        await pressYes('n1')
+        await pressTooSoon('n1')
         await page.waitForTimeout(200)
         expect(await pressed('n1')).toBe(false)
         // Still for a moment, its button is pressed
@@ -1086,7 +1128,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       } finally {
         await page.close()
       }
-    },
+    }),
     60_000,
   )
 })
