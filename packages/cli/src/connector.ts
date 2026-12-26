@@ -16,6 +16,8 @@ import http from 'node:http'
 import path from 'node:path'
 import {
   ALIVE,
+  APPROVE_MS,
+  APPROVES,
   briefClick,
   type Click,
   CODEX_INTERRUPTED,
@@ -96,7 +98,19 @@ import { claudeFolder, profileEnvironment, profileOf, readProfile } from './prof
 import { addonMarks, conversationFolder, conversationProfile, forgetAddonMark, noteConversation, publishedWithoutAddon } from './publish'
 import { alone, lockHeld } from './serve/backend'
 import * as service from './service'
-import { claudeFolders, codexHooksPending, detectAll, type HarnessStatus, KNOWN, newerProgramSeen, reconcile, turnBackOn } from './setup'
+import {
+  approveHooks,
+  claudeFolders,
+  codexHooksPending,
+  detectAll,
+  type HarnessStatus,
+  hooksStandOn,
+  hooksToApprove,
+  KNOWN,
+  newerProgramSeen,
+  reconcile,
+  turnBackOn,
+} from './setup'
 import {
   CLAUDE_MODELS,
   claudeSessionFor,
@@ -6896,71 +6910,159 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       )
     }
   }
+  /**
+   * Doing what the person asked for on the site of one of this machine's agent apps, once for each
+   * asking. `claim` tells It that this machine is at work on it, and answers with nothing, or
+   * false, where It has no such asking: only one that It has taken this machine's word for is
+   * acted on. `within` is how long It takes an asking to be at work. What is returned is given
+   * each asking as It says them, however often it says one.
+   */
+  const onceAsked = (claim: (harness: string) => Promise<unknown>, within: number, work: (harness: string, claimed: unknown) => Promise<void>) => {
+    const atWork = new Set<string>()
+    // The apps this connector has begun this for. One that It has down as at work, and that this
+    // connector never began, was begun by a connector that stopped before it was done, and is
+    // done again: it changes nothing where it had been done by then.
+    const begunHere = new Set<string>()
+    // The askings this connector stopped claiming once no answer came back, each by when it was
+    // asked: heard of again, as It's every report has it heard of, one is not begun again. One the
+    // person makes afresh, once It takes this one to have been cut short, is another asking.
+    const gaveUp = new Map<string, number | undefined>()
+    const begin = async (harness: string, at?: number) => {
+      if (atWork.has(harness)) return
+      atWork.add(harness)
+      begunHere.add(harness)
+      try {
+        // Nothing else has an asking taken up again until It takes it to have been cut short, so
+        // one whose answer did not come back is claimed again a few times before then, after a
+        // short wait that grows. It takes the same word twice for one asking, and the work is
+        // done once, after the answer that does come back.
+        let claimed: unknown
+        let answered = false
+        const began = steady()
+        for (let wait = 1000; ; wait = Math.min(wait * 2, 30_000)) {
+          try {
+            claimed = await claim(harness)
+            answered = true
+            break
+          } catch {}
+          if (closing || steady() - began + wait > within - 60_000) break
+          await new Promise((resolve) => setTimeout(resolve, wait).unref())
+          if (closing) break
+        }
+        // No answer came back at all: one of the claims may have reached It all the same, and It
+        // then has the asking down as at work, which this connector began and is not to begin again
+        if (!answered) {
+          if (gaveUp.size > 20) gaveUp.clear()
+          gaveUp.set(harness, at)
+          return
+        }
+        if (claimed !== true && typeof claimed !== 'string') {
+          begunHere.delete(harness)
+          return
+        }
+        await work(harness, claimed)
+      } finally {
+        atWork.delete(harness)
+      }
+    }
+    return (t: { harness: string; state: string; at?: number }) => {
+      if (t.state === 'asked' && t.at !== undefined && gaveUp.get(t.harness) === t.at) return
+      if (t.state === 'asked' || (t.state === 'working' && !begunHere.has(t.harness))) void begin(t.harness, t.at)
+    }
+  }
+  /** The machine looked at afresh, so that the site has its apps as they are now before it is told that what it asked for is over. */
+  const lookAfresh = async () => {
+    if (closing) return
+    found = await detectAll()
+    watch()
+    sayOff()
+    await report()
+  }
+  const labelOf = (harness: string) => KNOWN[harness as keyof typeof KNOWN]?.label ?? 'an agent app'
   // Turning an add-on back on, as the person asked on the site: with the app's own command,
   // for an app the person connected here whose add-on this machine finds turned off, and with
   // nothing from the site but which app. What became of it goes back to the site in a sentence.
-  const turningNow = new Set<string>()
-  // The apps this connector has begun to turn on. One that It has down as being turned on, and
-  // that this connector never began, was begun by a connector that stopped before it was done,
-  // and is done again: it changes nothing where the add-on is on by now.
-  const begunHere = new Set<string>()
-  // The askings this connector stopped claiming once no answer came back, each by when it was
-  // asked: heard of again, as It's every report has it heard of, one is not begun again. One the
-  // person makes afresh, once It takes this one to have been cut short, is another asking.
-  const gaveUp = new Map<string, number | undefined>()
-  const turnOnAsked = async (harness: string, at?: number) => {
-    if (turningNow.has(harness)) return
-    turningNow.add(harness)
-    begunHere.add(harness)
-    try {
-      // Only an asking that It answers it has taken this machine's word for is acted on: one It
-      // no longer has, or an It that does not answer so, waits. Nothing else has an asking taken
-      // up again until It takes it to have been cut short (`TURN_ON_MS`), so one whose answer did
-      // not come back is asked again a few times before then, after a short wait that grows. It
-      // takes the same word twice for one asking, and the app's command is run once, after the
-      // answer that does come back.
-      let claimed: unknown
-      let answered = false
-      const began = steady()
-      for (let wait = 1000; ; wait = Math.min(wait * 2, 30_000)) {
-        try {
-          claimed = await call('mutation', api.machines.turningOn, { harness, state: 'working' })
-          answered = true
-          break
-        } catch {}
-        if (closing || steady() - began + wait > TURN_ON_MS - 60_000) break
-        await new Promise((resolve) => setTimeout(resolve, wait).unref())
-        if (closing) break
-      }
-      // No answer came back at all: one of the claims may have reached It all the same, and It
-      // then has the asking down as at work, which this connector began and is not to begin again
-      if (!answered) {
-        if (gaveUp.size > 20) gaveUp.clear()
-        gaveUp.set(harness, at)
-        return
-      }
-      if (claimed !== true) {
-        begunHere.delete(harness)
-        return
-      }
+  const turnOnAsked = onceAsked(
+    (harness) => call('mutation', api.machines.turningOn, { harness, state: 'working' }),
+    TURN_ON_MS,
+    async (harness) => {
       const answer =
         (TURNS_ON as readonly string[]).includes(harness) && chosen(harness)
           ? await turnBackOn(harness as (typeof TURNS_ON)[number])
           : { ok: false as const, why: 'That agent app is not connected on this machine, so nothing was changed.', code: 'not_chosen' }
-      const label = KNOWN[harness as keyof typeof KNOWN]?.label ?? 'an agent app'
-      say(answer.ok ? `${label}: It’s add-on was turned back on, as asked on the site` : `${label}: turn_on_failed: ${answer.code}`)
-      // Looked at afresh, so that the site has the app as it is now before it is told this is over
-      if (!closing) {
-        found = await detectAll()
-        watch()
-        sayOff()
-        await report()
-      }
+      say(answer.ok ? `${labelOf(harness)}: It’s add-on was turned back on, as asked on the site` : `${labelOf(harness)}: turn_on_failed: ${answer.code}`)
+      await lookAfresh()
       await call('mutation', api.machines.turningOn, answer.ok ? { harness, state: 'done' } : { harness, state: 'failed', why: answer.why }).catch(() => {})
+    },
+  )
+  /** Whether It takes what waits for the person's approval here, as one from before the site could give it does not. */
+  let takesReview = false
+  /** What It was last told of that, while something waits. */
+  let reviewTold: string | undefined
+  /** What Codex's last answer rested on, and when it is asked again though that is the same. */
+  let reviewOf: string | undefined
+  let reviewNext = 0
+  let reviewing = false
+  /**
+   * Tells It which hooks of It's Codex asks the person to approve, as Codex lists them here, while
+   * it asks, and once it no longer does that nothing waits. Codex is asked when it is first found
+   * waiting, as soon as its settings or its copy of the plugin are not as they were, and otherwise
+   * every half hour, or every five minutes where it did not say.
+   */
+  const tellReview = async () => {
+    if (!takesReview || reviewing || closing) return
+    const waits = chosen('codex') && found.some((h) => h.id === 'codex' && h.addon === 'needs_approval')
+    if (!waits && reviewTold === undefined) return
+    const rests = waits ? hooksStandOn() : undefined
+    if (waits && rests === reviewOf && steady() < reviewNext) return
+    reviewing = true
+    reviewOf = rests
+    reviewNext = steady() + 30 * 60_000
+    try {
+      const r = waits ? await hooksToApprove(codexIn(harnessEnv())) : undefined
+      if (r && !r.ok) {
+        seldom('review', `Codex: hooks_not_listed: ${r.code}`)
+        reviewNext = steady() + 5 * 60_000
+      }
+      const what = !r ? {} : r.ok ? { token: r.token, hooks: r.hooks } : { why: r.why }
+      const text = JSON.stringify(what)
+      if (text === reviewTold) return
+      await call('mutation', api.machines.review, { harness: 'codex', ...what })
+      reviewTold = waits ? text : undefined
+    } catch (err) {
+      seldom('review', `could not tell It which hooks wait for approval (${why(err)}); trying again`)
+      reviewNext = steady() + 30_000
     } finally {
-      turningNow.delete(harness)
+      reviewing = false
     }
   }
+  // Handing the person's approval of It's hooks to Codex, as they gave it on the site. What was
+  // approved, It says as it takes this machine's word that it is at work: the hooks the person was
+  // shown, and Codex is given an approval of those or of none (`approveHooks`).
+  const approveAsked = onceAsked(
+    (harness) => call('mutation', api.machines.approving, { harness, state: 'working' }),
+    APPROVE_MS,
+    async (harness, shown) => {
+      const answer =
+        typeof shown !== 'string' || !(APPROVES as readonly string[]).includes(harness) || !chosen(harness)
+          ? { ok: false as const, why: 'That agent app is not connected on this machine, so nothing was approved.', code: 'not_chosen' }
+          : await approveHooks(codexIn(harnessEnv()), shown)
+      say(
+        answer.ok ? `${labelOf(harness)}: It’s hooks were approved, as the person did on the site` : `${labelOf(harness)}: hooks_not_approved: ${answer.code}`,
+      )
+      // Where they were not, what there is to approve is asked anew, so that the person looks at that
+      if (!answer.ok) {
+        reviewNext = 0
+        await tellReview()
+      }
+      await lookAfresh()
+      await call(
+        'mutation',
+        api.machines.approving,
+        answer.ok ? { harness, state: 'done', open: answer.open } : { harness, state: 'failed', why: answer.why },
+      ).catch(() => {})
+    },
+  )
   // What is installed on the machine is looked at when the connector starts, when what is
   // wanted changes, when an add-on that was found waiting for the person's yes speaks, and
   // every half hour: each look runs every harness's own command. The report in between says
@@ -7059,11 +7161,17 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       stops?: { harness: string; sessionId: string; at: number }[]
       upgrade?: { state: string; version?: string } | null
       turnOn?: { harness: string; state: string; at?: number }[]
+      review?: { harness: string }[]
+      approve?: { harness: string; state: string; at?: number }[]
     }) => {
       if (me.upgrade?.state === 'asked') void upgradeAsked(me.upgrade.version)
-      for (const t of me.turnOn ?? []) {
-        if (t.state === 'asked' && t.at !== undefined && gaveUp.get(t.harness) === t.at) continue
-        if (t.state === 'asked' || (t.state === 'working' && !begunHere.has(t.harness))) void turnOnAsked(t.harness, t.at)
+      for (const t of me.turnOn ?? []) turnOnAsked(t)
+      for (const a of me.approve ?? []) approveAsked(a)
+      takesReview = me.review !== undefined
+      // It has nothing of what it was told waits here, as after the first report of a connector of another version: told again
+      if (me.review && !me.review.length && reviewTold !== undefined && !reviewing) {
+        reviewTold = undefined
+        reviewNext = 0
       }
       // A conversation the person asked to have stopped is stopped. One that It has down as
       // running and that is not, which a connector that died leaves behind, is said to be over.
@@ -7218,6 +7326,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     try {
       if (found.some((h) => h.id === 'codex' && h.addon === 'needs_approval') && !codexHooksPending()) void lookAgain()
     } catch {}
+    void tellReview()
   }, 3_000)
   // Whether OpenCode refused to load It's add-on, which only its log says: looked at every few
   // seconds while OpenCode is connected, and as soon as the apps have been looked at

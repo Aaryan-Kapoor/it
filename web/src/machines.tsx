@@ -20,6 +20,7 @@ import {
 import { useConvex, useMutation, useQuery } from 'convex/react'
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { appName } from './appmark'
+import { type Approval, approvedHere, HooksApproved, HooksToApprove, type Review } from './approval'
 import { type Act, type ActNow, giveName, handsOn, orLetGo, switchedSaid, useAct, useChosen } from './asked'
 import { askingOf } from './composer-data'
 import { Copyable, Dialog, Why } from './dialog'
@@ -61,6 +62,9 @@ interface Machine {
   upgrade?: { at: number; state: 'asked' | 'working' | 'restarting' | 'failed' | 'installed' | 'done'; why?: string; version?: string } | null
   /** Turning It's add-on back on in an app that has it turned off, asked for here, and how far each has got. Missing from functions that do not say. */
   turnOn?: { harness: string; at: number; state: 'asked' | 'working' | 'failed' | 'done'; why?: string }[]
+  /** The hooks of It's that its apps ask the person to approve, and the approvals given here. Missing from functions that do not say. */
+  review?: Review[]
+  approve?: Approval[]
   harnesses: Harness[]
   wanted: string[]
   wakes: { harness: string; since: number }[]
@@ -550,7 +554,7 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
         usable.length > 0 && (
           <ul className="rows checks">
             {usable.map((h) => (
-              <AppRow key={h.id} m={m} h={h} online={online} act={act} refused={refused} />
+              <AppRow key={h.id} m={m} h={h} online={online} now={now} host={host} act={act} refused={refused} />
             ))}
           </ul>
         )
@@ -580,7 +584,23 @@ function MachineCard({ m, now, host }: { m: Machine; now: number; host: string |
  * how it is reopened. What the person chose of these is shown from when they choose it, so that a
  * second press takes it back, also while It cannot be reached.
  */
-function AppRow({ m, h, online, act, refused }: { m: Machine; h: Harness; online: boolean; act: Act; refused: (at: string) => ReactNode }) {
+function AppRow({
+  m,
+  h,
+  online,
+  now,
+  host,
+  act,
+  refused,
+}: {
+  m: Machine
+  h: Harness
+  online: boolean
+  now: number
+  host: string | null
+  act: Act
+  refused: (at: string) => ReactNode
+}) {
   const toggle = useMutation(api.machines.toggle)
   const setWake = useMutation(api.machines.wake)
   const chooseMode = useMutation(api.machines.wakeMode)
@@ -655,6 +675,8 @@ function AppRow({ m, h, online, act, refused }: { m: Machine; h: Harness; online
       {on.shown && h.addon === 'disabled' && (TURNS_ON as readonly string[]).includes(h.id) && (
         <TurnBackOn m={m} h={h} online={online} act={(p) => act(p, h.id)} />
       )}
+      {on.shown &&
+        (approvedHere(h) ? <HooksToApprove machine={m} app={h} online={online} now={now} host={host} /> : <HooksApproved machine={m} app={h} now={now} />)}
       {wakeable && (
         <div className="row-detail wake">
           <label className="switch-row wake-row">

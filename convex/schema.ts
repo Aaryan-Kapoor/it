@@ -312,6 +312,40 @@ export default defineSchema({
         }),
       ),
     ),
+    /**
+     * The hooks of It's that an agent app on the machine asks the person to approve, as the app
+     * itself lists them there: when each runs and what it runs, with `token`, which stands for
+     * exactly these. Or why they cannot be approved from the site, in a sentence. One entry for
+     * each app that waits, and none from an It that takes no approval from the site.
+     */
+    review: v.optional(
+      v.array(
+        v.object({
+          harness: v.string(),
+          token: v.optional(v.string()),
+          hooks: v.optional(v.array(v.object({ event: v.string(), command: v.string() }))),
+          why: v.optional(v.string()),
+        }),
+      ),
+    ),
+    /**
+     * The person's approval of those, given on the site, one entry for each app: of which hooks,
+     * by their `token`, and how far it has got, as with `turnOn`. `open` says of one that is done
+     * whether the conversations open in the app's terminals took it up as well. One that is asked
+     * for or at work and has said nothing more for `APPROVE_MS` was cut short.
+     */
+    approve: v.optional(
+      v.array(
+        v.object({
+          harness: v.string(),
+          token: v.string(),
+          at: v.number(),
+          state: v.union(v.literal('asked'), v.literal('working'), v.literal('failed'), v.literal('done')),
+          why: v.optional(v.string()),
+          open: v.optional(v.boolean()),
+        }),
+      ),
+    ),
     /** When its connector said it was stopping, if it has and has not been heard from since: the machine is off from then, and not only once it has been quiet for a while. */
     offAt: v.optional(v.number()),
     /** What the connector found installed, and what the person asked to be connected. */

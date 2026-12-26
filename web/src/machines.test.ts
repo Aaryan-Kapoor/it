@@ -217,6 +217,167 @@ describe('an agent app that has It’s add-on turned off', () => {
   })
 })
 
+describe('Codex, waiting for the person to approve It’s hooks', () => {
+  const COMMAND = 'C:\\Users\\me\\.it\\bin\\it.exe hook codex'
+  const TOKEN = 'a'.repeat(64)
+  // In the order Codex lists them, which is not the order they come in
+  const HOOKS = ['postToolUse', 'sessionStart', 'userPromptSubmit', 'stop'].map((event) => ({ event, command: COMMAND }))
+  const waits = (over: Record<string, unknown> = {}) =>
+    machine({
+      connectorVersion: '0.1.52',
+      harnesses: [{ id: 'codex', version: '0.179.0', addon: 'needs_approval', detail: 'Start Codex again, and choose "Trust all and continue".' }],
+      wanted: ['codex'],
+      review: [{ harness: 'codex', token: TOKEN, hooks: HOOKS }],
+      approve: [],
+      ...over,
+    })
+  const given = (state: string, over: Record<string, unknown> = {}) => ({ approve: [{ harness: 'codex', token: TOKEN, at: NOW - 10_000, state, ...over }] })
+  const said = () => row('Codex').querySelector('.approve')?.textContent ?? null
+  const dialog = () => document.querySelector('[role="dialog"]') as HTMLElement
+  const approve = () => [...dialog().querySelectorAll('button')].find((b) => b.textContent?.startsWith('Approve on')) as HTMLButtonElement
+  const settle = () => act(() => new Promise<void>((r) => setTimeout(r, 650)))
+  const review = async (words = 'Review and approve') => {
+    await act(async () => buttons(row('Codex'), words)[0]!.click())
+  }
+  const redraw = async () => {
+    const { Machines } = await import('./machines')
+    await act(async () => root.render(createElement(Machines)))
+  }
+  afterEach(() => {
+    online = true
+  })
+
+  test('is shown which machine, what runs there and when, before there is anything to approve with, and asks for exactly that', async () => {
+    machines = [waits()]
+    await shown()
+    expect(row('Codex').querySelector('.check-note')?.textContent).toBe('Needs your approval')
+    expect(said()).toContain('Codex runs none of It’s hooks here until you approve them')
+    // Nothing on the page itself approves
+    expect([...host.querySelectorAll('button')].filter((b) => /^Approve/.test(b.textContent ?? ''))).toEqual([])
+    await review()
+    expect(dialog().querySelector('.modal-title')?.textContent).toBe('Let Codex run It’s hooks on the laptop?')
+    expect([...dialog().querySelectorAll('.approve-command')].map((c) => c.textContent)).toEqual([COMMAND])
+    expect([...dialog().querySelectorAll('li')].map((l) => l.textContent)).toEqual([
+      'When a conversation starts',
+      'When you send a message',
+      'After each tool its agent uses',
+      'When a turn ends',
+    ])
+    expect(dialog().textContent).toContain('These 4 are It’s, and nothing else is approved.')
+    // The keyboard is on Cancel, and a press that comes with the opening does nothing
+    expect(document.activeElement?.textContent).toBe('Cancel')
+    await act(async () => approve().click())
+    expect([approve().getAttribute('aria-disabled'), asked]).toEqual(['true', []])
+    await settle()
+    await act(async () => approve().click())
+    expect(asked).toEqual([{ name: 'machines:approve', args: { machineId: 'machine-1', harness: 'codex', token: TOKEN } }])
+    expect(dialog()).toBeNull()
+  })
+
+  test('approves nothing where the question is closed, or It cannot be reached, which is said', async () => {
+    machines = [waits()]
+    await shown()
+    await review()
+    await settle()
+    await act(async () => [...dialog().querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click())
+    expect([dialog(), asked]).toEqual([null, []])
+    await review()
+    await settle()
+    online = false
+    await act(async () => approve().click())
+    expect(dialog().querySelector('[role="alert"]')?.textContent).toBe('Can’t reach It, so nothing was approved. Try again when It is back.')
+    expect(asked).toEqual([])
+  })
+
+  test('whose hooks change while they are looked at can be approved only once the new ones have been shown', async () => {
+    machines = [waits()]
+    await shown()
+    await review()
+    await settle()
+    const next = { harness: 'codex', token: 'b'.repeat(64), hooks: [{ event: 'preToolUse', command: 'something else' }, HOOKS[0]!] }
+    machines = [waits({ review: [next] })]
+    await redraw()
+    // What was being read stays as it was, and is no longer to be approved
+    expect(dialog().querySelector('.approve-command')?.textContent).toBe(COMMAND)
+    expect(dialog().querySelector('[role="alert"]')?.textContent).toContain('has changed since you opened this')
+    await act(async () => approve().click())
+    expect(asked).toEqual([])
+    await act(async () => buttons(dialog(), 'Show it as it is now')[0]!.click())
+    expect([...dialog().querySelectorAll('.approve-command')].map((c) => c.textContent)).toEqual([COMMAND, 'something else'])
+    expect(dialog().textContent).toContain('At what Codex calls preToolUse')
+    await act(async () => approve().click())
+    expect(asked).toEqual([])
+    await settle()
+    await act(async () => approve().click())
+    expect(asked).toEqual([{ name: 'machines:approve', args: { machineId: 'machine-1', harness: 'codex', token: next.token } }])
+  })
+
+  test('on a machine that is off, or goes off while the question is open, cannot be approved', async () => {
+    machines = [waits({ lastSeenAt: NOW - 60 * 60_000 })]
+    await shown()
+    expect(said()).toContain('the laptop is off. You can approve once it is on.')
+    expect(buttons(row('Codex'), 'Review and approve')[0]!.disabled).toBe(true)
+    machines = [waits()]
+    await redraw()
+    await review()
+    await settle()
+    machines = [waits({ off: true })]
+    await redraw()
+    expect(dialog().querySelector('[role="alert"]')?.textContent).toContain('is off')
+    await act(async () => approve().click())
+    expect(asked).toEqual([])
+  })
+
+  test('on a machine whose It is older says to update It there, and otherwise that Codex is being asked', async () => {
+    const host52 = machine({ id: 'machine-0', name: 'the host', connectorVersion: '0.1.52', runsIt: true, harnesses: [], wanted: [] })
+    machines = [host52, waits({ connectorVersion: '0.1.51', runsIt: false, review: undefined })]
+    await shown()
+    expect(said()).toBe('the laptop runs It 0.1.51, which cannot take an approval from here. Update It there first.')
+    machines = [host52, waits({ runsIt: false, review: [] })]
+    await redraw()
+    expect(said()).toBe('Asking Codex on the laptop what it wants approved…')
+    expect(row('Codex').querySelectorAll('.approve button')).toHaveLength(0)
+    // Which cannot be approved from here, with why
+    machines = [waits({ review: [{ harness: 'codex', why: 'Codex lists no hooks of It’s there. Run `it setup` in a terminal on that machine.' }] })]
+    await redraw()
+    expect(said()).toBe('Codex lists no hooks of It’s there. Run it setup in a terminal on that machine.')
+    expect(row('Codex').querySelectorAll('.approve button')).toHaveLength(0)
+  })
+
+  test('says how far an approval has got, and one that was not taken or never answered can be given again', async () => {
+    machines = [waits(given('working'))]
+    await shown()
+    expect(said()).toBe('Approving in Codex on the laptop…')
+    machines = [waits(given('failed', { why: 'Codex cannot read its settings file there, which has a mistake on line 39. Nothing was approved.' }))]
+    await redraw()
+    expect(said()).toContain('which has a mistake on line 39. Nothing was approved.')
+    expect(row('Codex').querySelector('.approve')?.getAttribute('data-tone')).toBe('bad')
+    expect(buttons(row('Codex'), 'Review again')).toHaveLength(1)
+    machines = [waits(given('asked', { at: NOW - 60 * 60_000 }))]
+    await redraw()
+    expect(said()).toContain('the laptop did not say whether the approval was taken.')
+    await review('Review again')
+    await settle()
+    await act(async () => approve().click())
+    expect(asked).toHaveLength(1)
+  })
+
+  test('once approved, says for a while what that changes, by whether the conversations open in a terminal took it up', async () => {
+    const on = { harnesses: [{ id: 'codex', version: '0.179.0', addon: 'connected' }], review: [] }
+    machines = [waits({ ...on, ...given('done', { open: true }) })]
+    await shown()
+    expect(row('Codex').textContent).toContain(
+      'Approved. New Codex conversations on the laptop run It’s hooks, and those open in a terminal do from their next step. If one does not, open it again.',
+    )
+    machines = [waits({ ...on, ...given('done', { open: false }) })]
+    await redraw()
+    expect(row('Codex').textContent).toContain('run It’s hooks. One that was already open does once you open it again.')
+    machines = [waits({ ...on, ...given('done', { open: true, at: NOW - 2 * 60 * 60_000 }) })]
+    await redraw()
+    expect(row('Codex').textContent).not.toContain('Approved')
+  })
+})
+
 describe('how a reopened conversation runs, chosen beside an app’s Auto-wake', () => {
   const connected = (over: Record<string, unknown> = {}) =>
     machine({

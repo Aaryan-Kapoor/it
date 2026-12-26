@@ -9,6 +9,7 @@ import { syncBuiltinESMExports } from 'node:module'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { LISTENING_MOST, MARK, PROTOCOL_VERSION, T3_CHECKING, TAKES, TURN_ON_MS, WAKE_BACK_MS } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { afterEach, beforeEach, describe, expect, vi, test as whole } from 'vitest'
@@ -27,6 +28,13 @@ const stand = vi.hoisted(() => ({
   turnOnAnswer: null as null | { ok: false; why: string; code: string },
   /** Whether Codex has yet to run It's hooks as they are now, as its settings say. */
   codexPending: true,
+  /** What Codex lists of It's hooks for the person to approve, what that rests on, and how often it was asked. */
+  codexLists: { ok: true, token: 'token-1', hooks: [{ event: 'stop', command: 'it hook codex' }] } as Record<string, unknown>,
+  codexRests: 'as it was',
+  codexListed: 0,
+  /** The approvals handed to Codex, each by the token it was of, and what becomes of one. */
+  approved: [] as string[],
+  approveAnswer: { ok: true, open: true } as Record<string, unknown>,
   /** What the connector watches the backend for, by the name of the function, and how to tell it something new. */
   watching: new Map<string, (value: any) => void>(),
   /** What it last asked to be told of, for each function it watches. */
@@ -319,6 +327,16 @@ vi.mock('./src/setup', async (original) => {
     },
     newerProgramSeen: () => false,
     codexHooksPending: () => stand.codexPending,
+    hooksStandOn: () => stand.codexRests,
+    hooksToApprove: async () => {
+      stand.codexListed++
+      return stand.codexLists
+    },
+    approveHooks: async (_command: unknown, token: string) => {
+      stand.approved.push(token)
+      if (stand.approveAnswer.ok) stand.found = stand.found.map((h) => (h.id === 'codex' ? { ...h, addon: 'connected' } : h))
+      return stand.approveAnswer
+    },
     turnBackOn: async (id: string) => {
       stand.turnedOn.push(id)
       if (stand.turnOnAnswer) return stand.turnOnAnswer
@@ -417,6 +435,8 @@ vi.mock('./src/lib', async (original) => {
       if (name === 'delivery:handedOff') return { already: false }
       // It takes a machine's word that it is at work on turning an add-on back on, as it does where it was asked
       if (name === 'machines:turningOn') return true
+      // And at an approval, with the token of the hooks that the person approved
+      if (name === 'machines:approving') return 'token-1'
       return null
     },
   }
@@ -608,6 +628,11 @@ afterEach(async () => {
   stand.turnedOn.length = 0
   stand.turnOnAnswer = null
   stand.codexPending = true
+  stand.codexLists = { ok: true, token: 'token-1', hooks: [{ event: 'stop', command: 'it hook codex' }] }
+  stand.codexRests = 'as it was'
+  stand.codexListed = 0
+  stand.approved.length = 0
+  stand.approveAnswer = { ok: true, open: true }
   stand.claudeFolders.length = 0
   stand.claudeScans = 0
   stand.claudeKept = []
@@ -9721,6 +9746,127 @@ describe('an agent app that has It’s add-on turned off', () => {
     await until(() => turning().some((t) => t.state === 'failed'))
     expect(stand.turnedOn).toEqual([])
     expect(turning().at(-1)).toMatchObject({ harness: 'claude-code', state: 'failed', why: expect.stringContaining('not connected on this machine') })
+  })
+})
+
+describe('the hooks of It’s that Codex asks the person to approve', () => {
+  const WAITS = [{ id: 'codex', version: '0.179.0', addon: 'needs_approval' }]
+  const me = (over: Record<string, unknown> = {}) => stand.watching.get('machines:me')!({ wanted: ['codex'], review: [], approve: [], ...over })
+  const told = () => stand.calls.filter((c) => c.name === 'machines:review').map((c) => c.args)
+  const answered = () => stand.calls.filter((c) => c.name === 'machines:approving').map((c) => c.args)
+  const asked = (over: Record<string, unknown> = {}) =>
+    me({ review: [{ harness: 'codex' }], approve: [{ harness: 'codex', at: Date.now(), state: 'asked', ...over }] })
+  const waiting = async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    await start('socket', { wanted: ['codex'], found: WAITS })
+  }
+
+  test('are told to It as Codex lists them, once, and again only when what that rests on has changed, and nothing once nothing waits', async () => {
+    await waiting()
+    me()
+    await pass(4)
+    expect(told()).toEqual([{ harness: 'codex', token: 'token-1', hooks: [{ event: 'stop', command: 'it hook codex' }] }])
+    me({ review: [{ harness: 'codex' }] })
+    await pass(60)
+    expect([told().length, stand.codexListed]).toEqual([1, 1])
+    // It's add-on, or Codex's settings, changed: Codex is asked again, and the site has what it says now
+    stand.codexRests = 'otherwise'
+    stand.codexLists = { ok: false, why: 'Codex cannot read its settings file there.', code: 'settings' }
+    await pass(4)
+    expect(told().at(-1)).toEqual({ harness: 'codex', why: 'Codex cannot read its settings file there.' })
+    expect(said.filter((line) => line.includes('hooks_not_listed'))).toEqual(['Codex: hooks_not_listed: settings'])
+    // Approved in Codex itself
+    stand.found = [{ ...WAITS[0]!, addon: 'connected' }]
+    stand.codexPending = false
+    await pass(8)
+    expect(told().at(-1)).toEqual({ harness: 'codex' })
+    expect(told()).toHaveLength(3)
+    expect(stand.approved).toEqual([])
+  })
+
+  test('are told again to an It that has nothing of them, and not at all to one that takes nothing of them', async () => {
+    await waiting()
+    stand.watching.get('machines:me')!({ wanted: ['codex'] })
+    await pass(10)
+    expect([told().length, stand.codexListed]).toEqual([0, 0])
+    me()
+    await pass(4)
+    expect(told()).toHaveLength(1)
+    // As after the first report of a connector of another version, which has It let go of what an earlier one said
+    me()
+    await pass(4)
+    expect(told()).toHaveLength(2)
+  })
+
+  test('are approved in Codex only where It says that the person approved them, and as It names them, once', async () => {
+    await waiting()
+    me()
+    await pass(4)
+    expect(stand.approved).toEqual([])
+    // A token beside the asking is not gone by: what counts is what It answers this machine with
+    asked({ token: 'another' })
+    await pass(2)
+    expect(stand.approved).toEqual(['token-1'])
+    expect(answered()).toEqual([
+      { harness: 'codex', state: 'working' },
+      { harness: 'codex', state: 'done', open: true },
+    ])
+    expect(said).toContain('Codex: It’s hooks were approved, as the person did on the site')
+    // The site has Codex as it is now before it is told that this is over
+    const reported = stand.calls.findIndex((c) => c.name === 'machines:report' && c.args.harnesses.some((h: { addon: string }) => h.addon === 'connected'))
+    expect(reported).toBeGreaterThan(-1)
+    expect(reported).toBeLessThan(stand.calls.findIndex((c) => c.name === 'machines:approving' && c.args.state === 'done'))
+    asked({ state: 'working' })
+    await pass(2)
+    expect(stand.approved).toHaveLength(1)
+  })
+
+  test.each([[false], [null], [true], [undefined]])('are not approved where It answers with no hooks that the person approved (%s)', async (answer) => {
+    await waiting()
+    stand.answer = (name) => (name === 'machines:approving' ? (answer ?? null) : undefined)
+    asked()
+    await pass(3)
+    expect(stand.approved).toEqual([])
+  })
+
+  test('are not approved in a Codex that the person has not connected on this machine', async () => {
+    await waiting()
+    stand.watching.get('machines:me')!({ wanted: [], review: [], approve: [{ harness: 'codex', at: Date.now(), state: 'asked' }] })
+    await pass(2)
+    expect(stand.approved).toEqual([])
+    expect(answered().at(-1)).toMatchObject({ state: 'failed', why: expect.stringContaining('nothing was approved') })
+  })
+
+  test('that Codex did not take the approval of are said so with why, and are listed anew before that', async () => {
+    await waiting()
+    me()
+    await pass(4)
+    stand.approveAnswer = { ok: false, why: 'It’s hooks there changed after you looked at them, so nothing was approved. Look at them again.', code: 'changed' }
+    stand.codexLists = { ok: true, token: 'token-2', hooks: [{ event: 'stop', command: 'it hook codex' }] }
+    asked()
+    await pass(2)
+    expect(answered().at(-1)).toEqual({ harness: 'codex', state: 'failed', why: stand.approveAnswer.why })
+    expect(told().at(-1)).toMatchObject({ token: 'token-2' })
+    expect(stand.calls.findLastIndex((c) => c.name === 'machines:review')).toBeLessThan(stand.calls.findLastIndex((c) => c.name === 'machines:approving'))
+    // The log has the word for it, and not the sentence
+    expect(said).toContain('Codex: hooks_not_approved: changed')
+    expect(said.join('\n')).not.toContain('Look at them again')
+  })
+
+  test('cannot be approved by anything on this machine: no command and no address of the connector’s does it', async () => {
+    await waiting()
+    me()
+    await pass(4)
+    for (const address of ['/approve?harness=codex', '/approve?harness=codex&token=token-1', '/hooks/approve', '/machines/approve'])
+      await local(address).catch(() => null)
+    await pass(2)
+    expect([stand.approved, answered()]).toEqual([[], []])
+    // Nothing in the program but the connector, on It's word, calls what hands Codex an approval
+    const src = path.join(path.dirname(fileURLToPath(import.meta.url)), 'src')
+    const callers = readdirSync(src)
+      .filter((f) => f.endsWith('.ts') && !f.includes('generated'))
+      .filter((f) => /\bapprove(Codex)?Hooks\(/.test(readFileSync(path.join(src, f), 'utf8')))
+    expect(callers.sort()).toEqual(['codex-approval.ts', 'connector.ts', 'setup.ts'])
   })
 })
 

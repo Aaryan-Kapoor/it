@@ -4699,6 +4699,47 @@ form.row-main {
   padding: 0 10px;
   margin-top: 4px;
 }
+/* What an app asks the person to approve, and the button that shows it, drawn as Turn back on is */
+.approve[data-tone="bad"] {
+  color: var(--danger);
+}
+.approve-why {
+  display: block;
+  margin-bottom: 6px;
+}
+.row .approve > button.link {
+  height: var(--ctl-h);
+  color: var(--fg);
+  border: 1px solid var(--line-strong);
+  background: var(--control);
+  padding: 0 12px;
+}
+.modal-panel .approve-command {
+  display: block;
+  margin: 0 0 8px;
+  padding: 11px 13px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+  background: var(--sunken);
+  font-family: var(--mono);
+  font-size: var(--t-sm);
+  line-height: 1.6;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+.approve-hooks ul {
+  list-style: none;
+  margin: 0 0 14px;
+  font-size: var(--t-base);
+}
+.approve-hooks li {
+  padding: 7px 0;
+  border-bottom: 1px solid var(--line-soft);
+}
+.modal-panel.approving .error .link {
+  color: inherit;
+  text-decoration: underline;
+}
 .switch-row {
   flex-direction: row;
   align-items: center;
