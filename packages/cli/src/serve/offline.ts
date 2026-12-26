@@ -871,8 +871,8 @@ export interface PageToDraw {
   version: number
   revision: number
   state: unknown
-  /** Told whether the page is still at work and how high it is laid out, each time it says other than it did (`WATCH`). */
-  heard?(atWork: boolean, height: number): void
+  /** Told whether the page is still at work and, where it says so, how high it is laid out, each time it says other than it did (`WATCH`). */
+  heard?(atWork: boolean, height?: number): void
   /** Told once something that came in has been put at its end, before the page is heard. */
   cameIn?(): void
 }
@@ -1072,7 +1072,7 @@ export async function draw(
     heard: (atWork, at) => {
       working = atWork
       told = true
-      height = at
+      height = at ?? height
     },
     cameIn: () => {
       cameIn = true
