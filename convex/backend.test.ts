@@ -6477,7 +6477,7 @@ describe('displays and machines', () => {
     })
 
     test('that was not taken says why until the app asks no more, and one that was is said for a while', async () => {
-      const { approve, answers, onSite, report } = await waiting()
+      const { approve, answers, onSite, report, says } = await waiting()
       await approve()
       await answers({ state: 'working' })
       await answers({ state: 'failed', why: 'y'.repeat(1000) })
@@ -6485,6 +6485,11 @@ describe('displays and machines', () => {
       expect((await onSite()).approve).toMatchObject([{ state: 'failed', why: 'y'.repeat(300) }])
       expect(await code(approve())).toBe('rate_limited')
       await vi.advanceTimersByTimeAsync(APPROVE_AGAIN_MS)
+      expect(await code(approve())).toBe('ok')
+      // Nor for longer than what it was said of stands: put right on the machine, it is looked at afresh
+      await answers({ state: 'failed', why: 'What Codex has there is not as It wrote it.' })
+      await says({ token: SHOWN, hooks: HOOKS })
+      expect((await onSite()).approve).toEqual([])
       expect(await code(approve())).toBe('ok')
       await answers({ state: 'working' })
       await answers({ state: 'done', open: false })

@@ -47,6 +47,8 @@ const MOMENTS: [event: string, when: string][] = [
   ['postToolUse', 'After each tool its agent uses'],
   ['stop', 'When a turn ends'],
 ]
+/** How many there are, in a word where there are few. */
+const COUNT = ['no', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']
 const placeOf = (event: string) => MOMENTS.findIndex(([e]) => e === event) + 1 || MOMENTS.length + 1
 const whenOf = (event: string, app: string) => MOMENTS.find(([e]) => e === event)?.[1] ?? `At what ${app} calls ${event}`
 
@@ -190,8 +192,8 @@ function Approve({
   return (
     <Dialog title={`Let ${name} run It’s hooks on ${theirs(machine.name)}?`} onClose={close} className="approving" held={held}>
       <p className="modal-lede">
-        {name} asks before it runs an add-on’s hooks. {hooks.length === 1 ? 'This one is' : `These ${hooks.length} are`} It’s, and nothing else is approved.{' '}
-        {hooks.length === 1 ? 'It' : 'Each'} runs this on {on}, as you and outside {name}’s sandbox:
+        {name} asks before it runs an add-on’s hooks. {hooks.length === 1 ? 'This one is' : `These ${COUNT[hooks.length] ?? hooks.length} are`} It’s, and
+        nothing else is approved. {hooks.length === 1 ? 'It' : 'Each'} runs this on {on}, as you and outside {name}’s sandbox:
       </p>
       {commands.map((command) => (
         <div key={command} className="approve-hooks">
@@ -226,7 +228,7 @@ function Approve({
       {said}
       <div className="modal-actions">
         <button type="button" className="primary" aria-disabled={!ready || undefined} onClick={() => void approve()}>
-          Approve on {on}
+          <span>Approve on {on}</span>
         </button>
         {/* biome-ignore lint/a11y/noAutofocus: the safe choice has the keyboard as the question opens */}
         <button type="button" autoFocus aria-disabled={held || undefined} onClick={() => held || close()}>

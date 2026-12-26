@@ -1,6 +1,6 @@
 // It's Codex add-on, against the real Codex program, with no account and no real model.
 //
-//   node e2e/apps/codex.mjs <the codex program> [--version <x.y.z>]
+//   node e2e/apps/codex.mjs <the codex program> [--version <x.y.z>] [--no-daemon]
 //
 // Everything runs in a folder of its own: a home, a CODEX_HOME and an It folder that nothing
 // else uses, so that the Codex and the It of whoever runs it are never read or written. It is
@@ -22,7 +22,10 @@
 //    hooks are trusted, has the very same noted in its settings as after its own question, and
 //    leaves a hook of the person's own unapproved, which never runs. With a file of the plugin
 //    changed by another program while the person reads, Approve approves nothing. Step 2 then goes
-//    on in the terminal that was open all along, where It's hooks now run.
+//    on in the terminal that was open all along, where It's hooks now run. Where Codex's terminals
+//    share no server, as with `--no-daemon` and where Windows runs Codex as an administrator, as
+//    GitHub's runners do, the page says that such a conversation has to be opened again: it is seen
+//    to go on without the hooks until it is, and to run them then.
 // 2. With a stand-in for the model. Codex is pointed at a stand-in on this machine through its
 //    own settings (`model_providers.<id>.base_url`, with a made-up key), and a prompt is typed into
 //    that same terminal. The stand-in answers with a command that runs `it create --open`, and the
@@ -85,6 +88,8 @@ const CODEX = windows ? [process.execPath, path.join(path.dirname(program), '..'
 /** The folder the Codex under test is installed in: each of its programs is in it. */
 const codexPackages = path.resolve(path.dirname(program), '..', '@openai')
 const wanted = option('--version')
+/** With `--no-daemon`, Codex's terminal is given that: it then holds its conversation itself, and shares no server, as where Windows runs Codex as an administrator. */
+const ALONE = args.includes('--no-daemon') ? ['--no-daemon'] : []
 const base = Number(process.env.IT_PORT || 5700)
 const modelPort = base + 90
 const CLI = process.env.IT_CLI ? path.resolve(process.env.IT_CLI) : path.join(root, 'packages', 'cli', 'dist', 'it.mjs')
@@ -274,9 +279,9 @@ const pluginLine = async () => {
  * Codex's own terminal interface, in a terminal of its own, as a person runs `codex` in a
  * window. What it shows is kept, and read with its terminal's codes taken out.
  */
-function terminal() {
+function terminal(words = []) {
   const python = process.env.IT_E2E_PYTHON || (windows ? 'python' : 'python3')
-  const child = spawn(python, [path.join(here, 'codex', windows ? 'terminal-windows.py' : 'terminal.py'), '120', '40', ...CODEX], {
+  const child = spawn(python, [path.join(here, 'codex', windows ? 'terminal-windows.py' : 'terminal.py'), '120', '40', ...CODEX, ...ALONE, ...words], {
     env,
     cwd: work,
     stdio: ['pipe', 'pipe', 'pipe'],
@@ -724,6 +729,10 @@ trust_level = "trusted"
   await sleep(2000)
   check('in a conversation opened without trusting them, Codex runs none of It’s hooks', hello?.thread && !existsSync(hookSeen), JSON.stringify(hello))
 
+  // Whether the conversation is in the server Codex's terminals share, or in the terminal's own
+  const sharing = codexServers().some(({ command }) => command.includes('--listen') && !command.includes('stdio://'))
+  if (ALONE.length) check('and Codex’s terminal holds that conversation itself', !sharing, JSON.stringify(codexServers()))
+
   // The person's own step on It's site, with that conversation left open: Codex on the Machines
   // page needs their approval, and what they press shows them what it is of
   await tab.goto(`${siteAt}/machines`)
@@ -802,10 +811,27 @@ trust_level = "trusted"
     JSON.stringify({ site: noted(settingsAfter), byCodex }),
   )
   check(
-    'the page says that conversations open in a terminal took it up, and it status that the add-on is connected',
-    /those open in a terminal do from their next step/.test(taken) && (await codexState())?.addon === 'connected',
-    JSON.stringify({ taken, state: await codexState() }),
+    sharing
+      ? 'the page says that conversations open in a terminal took it up, and it status that the add-on is connected'
+      : 'the page says that a conversation that was already open has to be opened again, and it status that the add-on is connected',
+    (sharing ? /those open in a terminal do from their next step/ : /One that was already open does once you open it again/).test(taken) &&
+      (await codexState())?.addon === 'connected',
+    JSON.stringify({ sharing, taken, state: await codexState() }),
   )
+  // What the page says of a conversation that no shared server holds is so: it goes on without the
+  // hooks, and runs them once it is opened again
+  if (!sharing) {
+    const STILL = 'Say when you are still there.'
+    await say(STILL, /Saywhenyouarestillthere/)
+    const still = await model.until((r) => r.newest.trim() === STILL, 60_000)
+    await sleep(3000)
+    check('and until then Codex runs none of them in it', still?.thread === hello?.thread && !existsSync(hookSeen), JSON.stringify(still))
+    await left()
+    // Codex asks again as it starts, for the hook of the person's own, and it is again not approved
+    tui = terminal(['resume', '--last'])
+    await answered('Continue without trusting', /›3\.Continuewithouttrusting/)
+    await sleep(2000)
+  }
 
   // ---------------------------------------------------------------------------------------
   // 2. A click comes back into the conversation as a new turn
@@ -813,9 +839,9 @@ trust_level = "trusted"
   const first = await model.until((r) => r.newest.trim() === PROMPT, 60_000)
   const thread = first?.thread
   check('the prompt reaches the stand-in model, in a conversation Codex names', first && thread, JSON.stringify(model.seen.slice(-3)))
-  // Nothing of Codex was started again since the approval: this is the conversation that was open all along
+  // Where a server is shared, nothing of Codex was started again since the approval: this is the conversation that was open all along
   check(
-    'in the conversation that was open before the approval, Codex runs It’s hooks from its next turn, with nothing started again',
+    `in the conversation that was open before the approval, Codex runs It’s hooks from its next turn, ${sharing ? 'with nothing started again' : 'once it is opened again'}`,
     thread === hello?.thread && existsSync(hookSeen),
     JSON.stringify({ thread, before: hello?.thread, ran: existsSync(hookSeen) }),
   )

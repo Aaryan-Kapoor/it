@@ -396,7 +396,9 @@ export const turningOn = mutation({
  * itself lists them, or why they cannot be approved from the site, or, with neither, that nothing
  * waits. This is what the person is shown before they approve, so nothing of it is cut short or
  * made over: one that is too much, or that holds a character which could make it read as
- * something else, is refused whole, and then nothing can be approved.
+ * something else, is refused whole, and then nothing can be approved. An approval that was not
+ * taken is said of what there was then, and no longer once the machine says something else: it
+ * says what there is now before it says that one was not taken.
  */
 export const review = mutation({
   args: {
@@ -422,7 +424,8 @@ export const review = mutation({
     const others = (machine.review ?? []).filter((r) => r.harness !== harness)
     const now = token && hooks ? [{ harness, token, hooks }] : why ? [{ harness, why: why.slice(0, 300) }] : []
     const all = [...others, ...now]
-    await ctx.db.patch(machine._id, { review: all.length ? all : undefined })
+    const approvals = (machine.approve ?? []).filter((a) => a.harness !== harness || a.state !== 'failed')
+    await ctx.db.patch(machine._id, { review: all.length ? all : undefined, approve: approvals.length ? approvals : undefined })
     return null
   },
 })

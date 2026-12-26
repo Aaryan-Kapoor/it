@@ -263,7 +263,7 @@ describe('Codex, waiting for the person to approve It’s hooks', () => {
       'After each tool its agent uses',
       'When a turn ends',
     ])
-    expect(dialog().textContent).toContain('These 4 are It’s, and nothing else is approved.')
+    expect(dialog().textContent).toContain('These four are It’s, and nothing else is approved.')
     // The keyboard is on Cancel, and a press that comes with the opening does nothing
     expect(document.activeElement?.textContent).toBe('Cancel')
     await act(async () => approve().click())
