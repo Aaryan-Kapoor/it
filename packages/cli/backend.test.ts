@@ -3930,7 +3930,7 @@ describe.skipIf(!program || windows)('what is written, as the disk has it when i
       // in for the disk counts the writes as Linux makes them, so this half is held there
       if (process.platform === 'linux') {
         const short = inBackend('bin', 'another-release', 'convex-local-backend')
-        expect(await does({ most: 2 }, 'fetch', ...from, short)).toEqual([1, 'ERROR backend_program'])
+        expect(await does({ most: 2 }, 'fetch', ...from, short)).toEqual([1, 'ERROR EFBIG'])
         expect(readdirSync(path.dirname(short))).toEqual([])
       }
     } finally {

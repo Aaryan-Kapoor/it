@@ -2475,7 +2475,8 @@ async function settingUpLed(a: Args, begunAlready = false) {
       say: quiet,
       background: inBackground,
       name: text(a, 'name'),
-      progress: (got, of) => at.say(flow.bar(got, of)),
+      // All of it here, it is checked and unpacked, which takes a moment more
+      progress: (got, of) => at.say(got === of ? 'unpacking' : flow.bar(got, of)),
       stage: (stage, how) => {
         if (stage === 'program') fetched = how === 'fetching'
         else if (stage === 'service') {

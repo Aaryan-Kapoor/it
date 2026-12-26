@@ -29,6 +29,7 @@ import {
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
+import { createInflateRaw } from 'node:zlib'
 import { STORAGE } from '@it/protocol'
 import { ConvexHttpClient } from 'convex/browser'
 import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate'
@@ -268,7 +269,20 @@ export async function fetchProgram(
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
   const part = `${file}.${process.pid}.part`
   try {
-    await unpack(pieces, path.basename(file), part)
+    const name = path.basename(file)
+    try {
+      await unpack(pieces, name, part, RuntimeInflate)
+    } catch (err) {
+      // A disk that would not take the program takes it no better a second time. The system's own
+      // reason goes up, also where it would not have the file made at all: that may be over in a
+      // moment, and a service that is told so tries again by itself
+      if (err instanceof Problem || (err as NodeJS.ErrnoException | null)?.syscall === 'open') throw err
+      // Where the runtime's own zlib does not give the program, the archive's reader inflates it
+      // itself: slower, and with nothing of the runtime in it
+      await unpack(pieces, name, part, UnzipInflate).catch((again) => {
+        throw again instanceof Problem ? again : new Problem('The archive of the backend program could not be unpacked.', 'backend_program')
+      })
+    }
     // The program is the person's alone, to run as well as to read, whatever the file was made as
     chmodSync(part, 0o700)
     renameSync(part, file)
@@ -277,43 +291,119 @@ export async function fetchProgram(
   }
 }
 
+/** How long the runtime's zlib may give nothing before the archive's reader does its work instead. */
+const INFLATE_QUIET_MS = 20_000
+/**
+ * Inflates a file of an archive with the zlib of the runtime this program runs on, for the reader
+ * of the archive, which otherwise does it in JavaScript. For a file as large as the backend
+ * program that takes a fraction of the time, and goes on beside whatever else this program does.
+ *
+ * It ends well only where it gave as many bytes as the archive says the file has, where the
+ * archive says so before the file. One that falls silent ends as a failure does.
+ */
+class RuntimeInflate {
+  static readonly compression = 8
+  /** Set by the archive's reader before it hands over the first piece. */
+  ondata!: import('fflate').AsyncFlateStreamHandler
+  private readonly inflate = createInflateRaw({ chunkSize: 256 * 1024 })
+  private readonly quiet: NodeJS.Timeout
+  constructor(_name: string, _packed?: number, whole?: number) {
+    let given = 0
+    const end = (err: Error | null) => {
+      clearTimeout(this.quiet)
+      this.ondata(err as import('fflate').FlateError | null, new Uint8Array(), true)
+    }
+    this.quiet = setTimeout(() => end(new Error('nothing came of the inflating')), INFLATE_QUIET_MS)
+    this.inflate.on('data', (piece: Uint8Array<ArrayBuffer>) => {
+      given += piece.length
+      this.ondata(null, piece, false)
+      this.quiet.refresh()
+    })
+    this.inflate.on('error', end)
+    this.inflate.on('end', () => end(whole !== undefined && given !== whole ? new Error('the file is not as long as its archive says') : null))
+  }
+  push(piece: Uint8Array, last: boolean): void {
+    if (last) this.inflate.end(piece)
+    else this.inflate.write(piece)
+  }
+  terminate(): void {
+    clearTimeout(this.quiet)
+    this.inflate.destroy()
+  }
+}
+
+/** What is said where the disk would not take the program, by the system's code for why. */
+function notTaken(err: unknown): Problem {
+  const said = (err as NodeJS.ErrnoException | null)?.code
+  const code = typeof said === 'string' && /^E[A-Z0-9_]{2,30}$/.test(said) ? said : undefined
+  if (code === 'ENOSPC' || code === 'EDQUOT')
+    return new Problem('There is no room on this disk for the backend program.', code, 'It takes about 200 MB. Make room for it, then try again.')
+  return new Problem(`The backend program could not be written to the disk${code ? ` (${code})` : ''}.`, code ?? 'backend_program')
+}
+
 /**
  * Writes one file of an archive to `to`, a piece at a time, so that the program is never held
  * in memory whole beside its archive, and has every byte of it on the disk before it is done.
+ * `inflate` is what inflates it. A file that could not be written is said to be that, as a
+ * `Problem`. Anything else that goes wrong is the archive's or the inflating's.
  */
-async function unpack(archive: Uint8Array[], name: string, to: string): Promise<void> {
+async function unpack(archive: Uint8Array[], name: string, to: string, inflate: import('fflate').UnzipDecoderConstructor): Promise<void> {
   const out = openSync(to, 'w', 0o700)
-  let found = false
-  let failed = false
+  let stop = () => {}
   try {
-    const unzip = new Unzip((entry) => {
-      if (entry.name !== name) return
-      found = true
-      entry.ondata = (err, piece) => {
-        if (err) failed = true
-        else writeAll(out, piece)
+    await new Promise<void>((resolve, reject) => {
+      // Nothing is written once this is over, whatever is still on its way from the inflating:
+      // the file is closed by then, and its number may be another's
+      let over = false
+      const end = (err?: unknown) => {
+        if (over) return
+        over = true
+        if (err === undefined) resolve()
+        else reject(err)
       }
-      entry.start()
+      let found = false
+      const unzip = new Unzip((entry) => {
+        if (entry.name !== name) return
+        found = true
+        stop = () => entry.terminate()
+        entry.ondata = (err, piece, last) => {
+          if (over) return
+          if (err) return end(err)
+          try {
+            writeAll(out, piece)
+          } catch (failed) {
+            return end(notTaken(failed))
+          }
+          if (last) end()
+        }
+        entry.start()
+      })
+      unzip.register(inflate)
+      unzip.register(UnzipPassThrough)
+      const read = async () => {
+        // The archive is given over a megabyte at a time, however large the pieces it arrived in,
+        // and between one and the next whatever else this program is doing gets its turn
+        const step = 1024 * 1024
+        for (let n = 0; n < archive.length; n++) {
+          const piece = archive[n]!
+          for (let at = 0; at < piece.length && !over; at += step) {
+            unzip.push(piece.subarray(at, at + step), n === archive.length - 1 && at + step >= piece.length)
+            await new Promise((next) => setImmediate(next))
+          }
+        }
+        if (!found) throw new Error('the archive does not hold the program')
+      }
+      read().catch(end)
     })
-    unzip.register(UnzipInflate)
-    unzip.register(UnzipPassThrough)
-    // The archive is given over a megabyte at a time, however large the pieces it arrived in,
-    // and between one and the next whatever else this program is doing gets its turn
-    const step = 1024 * 1024
-    for (let n = 0; n < archive.length; n++) {
-      const piece = archive[n]!
-      for (let at = 0; at < piece.length; at += step) {
-        unzip.push(piece.subarray(at, at + step), n === archive.length - 1 && at + step >= piece.length)
-        await new Promise((resolve) => setImmediate(resolve))
-      }
+    try {
+      fsyncSync(out)
+    } catch (err) {
+      throw notTaken(err)
     }
-    fsyncSync(out)
-  } catch {
-    failed = true
   } finally {
+    stop()
     closeSync(out)
   }
-  if (failed || !found) throw new Problem('The archive of the backend program could not be unpacked.', 'backend_program')
 }
 
 /** Where the backend program is, having fetched and checked it first if it is not on this machine yet. */
