@@ -519,7 +519,8 @@ describe('the cards', () => {
     // The two pages changed within the two hours this browser has kept, and nobody opened them; the cards with a chip have no dot
     expect(dotted()).toEqual(['This morning’s brief', 'Outage note to customers'])
     const { noteSeen, pageCard } = await import('./grid-data')
-    noteSeen(pageCard('outage'), NOW)
+    localStorage.setItem('it.person', 'ann')
+    noteSeen(pageCard('outage'), NOW, 'ann')
     act(() => root.unmount())
     host.remove()
     await draw()
