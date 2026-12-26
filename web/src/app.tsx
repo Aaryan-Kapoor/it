@@ -64,7 +64,7 @@ import {
 import { Machines } from './machines'
 import { forgetGrants } from './media'
 import { closeMenus, useMenu } from './menu'
-import { type Opening, offerThrough, openFromCard } from './mount'
+import { askForPage, type Opening, offerThrough } from './mount'
 import { AskForPush, Bell, connectionBy, orWaits, say, Toasts } from './notifications'
 import {
   abandonOutbox,
@@ -676,7 +676,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useTitle(path === '/settings' ? 'Settings' : owner && path === '/machines' ? 'Machines' : owner && path === '/displays' ? 'Displays' : null)
   // A click starts the ordinary request for a showing while the page's details load.
   // Only the matching page on this display can take that request, and only once.
-  const clicked = useRef<{ path: string; scope: string; id: string; request: ReturnType<typeof openFromCard>; timing: ReturnType<typeof pageTiming> } | null>(
+  const clicked = useRef<{ path: string; scope: string; id: string; request: ReturnType<typeof askForPage>; timing: ReturnType<typeof pageTiming> } | null>(
     null,
   )
   const scope = JSON.stringify([session, key, display?.epoch])
@@ -685,7 +685,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       if (card.version === null) return
       const path = `/p/${card.slug}`
       const timing = pageTiming()
-      const request = openFromCard(convex, card.id as Id<'artifacts'>, () => location.pathname === path)
+      const request = askForPage(convex, card.id as Id<'artifacts'>, () => location.pathname === path)
       // The person may leave before the view takes the request and handles its failure.
       void request.catch(() => {})
       clicked.current = { path, scope, id: card.id, request, timing }

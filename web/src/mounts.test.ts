@@ -22,6 +22,10 @@ let advance: (mountId: string) => unknown
 let handsOn: (args: { from: string; to: string }) => unknown
 /** Whether It cannot make a showing just now. */
 let createFails = false
+function made(asked: string) {
+  if (createFails) throw new ConvexError({ code: 'conflict', message: 'x' })
+  return { mountId: `mount-${calls.filter((c) => c.fn === asked).length}`, version: newest }
+}
 const client = {
   query: vi.fn(async (fn: unknown, args: { from: string; to: string }) => {
     const name = getFunctionName(fn as never)
@@ -33,15 +37,19 @@ const client = {
     const name = getFunctionName(fn as never)
     if (name === 'actions:replayGrant') return { until: Date.now() + 6 * 86400_000 }
     calls.push({ fn: name, args })
-    if (name === 'mounts:create' && createFails) throw new ConvexError({ code: 'conflict', message: 'x' })
     if (name === 'actions:submit') return { actionId: 'action-1' }
-    if (name === 'mounts:create') return { mountId: `mount-${calls.filter((c) => c.fn === name).length}`, version: newest }
+    if (name === 'mounts:create') return made(name)
     return null
   }),
   action: vi.fn(async (fn: unknown, args: { mountId: string }) => {
     const name = getFunctionName(fn as never)
     calls.push({ fn: name, args })
     if (name === 'mounts:advance') return advance(args.mountId)
+    // The showing and its ticket together
+    if (name === 'mounts:openPage') {
+      const m = made(name)
+      return { ...m, ticket: `ticket-for-${m.mountId}` }
+    }
     return { ticket: `ticket-for-${args.mountId}` }
   }),
 }
@@ -179,9 +187,9 @@ describe('a page published again while it is on the screen', () => {
     expect(Object.keys(doc.asks('it:version')[0]).sort()).toEqual(['changed', 'requestId', 'styles', 'type', 'version'])
     // The same frame, with the same address: nothing was loaded
     expect(frames()).toEqual([frame])
-    expect(asked('mounts:create').length).toBe(1)
+    expect(asked('mounts:openPage').length).toBe(1)
     // The backend is told nothing on the page's word, and what the person does from now on is said to be on the new version
-    expect([...new Set(calls.map((c) => c.fn))].sort()).toEqual(['mounts:advance', 'mounts:create', 'mounts:ticket'])
+    expect([...new Set(calls.map((c) => c.fn))].sort()).toEqual(['mounts:advance', 'mounts:openPage'])
     await doc.send(click('click-0001'))
     expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0001', contentVersion: 2 })
     // And on to the next, from there
@@ -212,7 +220,7 @@ describe('a page published again while it is on the screen', () => {
       behind!.hasAttribute('inert'),
       behind!.getAttribute('aria-hidden'),
     ]).toEqual([false, true, true, 'true'])
-    expect(asked('mounts:create').length).toBe(2)
+    expect(asked('mounts:openPage').length).toBe(2)
     // What the person does meanwhile is still said to be on the version they are looking at
     await doc.send(click('click-0002'))
     expect(submitted().at(-1)).toMatchObject({ clientActionId: 'click-0002', contentVersion: 1 })
@@ -570,7 +578,7 @@ describe('a page published again while it is on the screen', () => {
     // The backend refuses the new showing its ticket
     const ticket = client.action.getMockImplementation()!
     client.action.mockImplementation(async (fn: unknown, args: { mountId: string }) => {
-      if (getFunctionName(fn as never) === 'mounts:ticket') throw new ConvexError({ code: 'conflict', message: 'No ticket is available for that.' })
+      if (getFunctionName(fn as never) === 'mounts:openPage') throw new ConvexError({ code: 'conflict', message: 'No ticket is available for that.' })
       return ticket(fn, args)
     })
     newest = 2
@@ -703,7 +711,7 @@ describe('a page whose showing is over with nobody having asked for it', () => {
     // One that is over again at once is not shown a third time at once
     await next.send({ type: 'it:lapsed' })
     await settled()
-    expect(asked('mounts:create').length).toBe(2)
+    expect(asked('mounts:openPage').length).toBe(2)
   })
 
   test('is given what was typed in it however long the computer slept, or the page stood open, before that was found out', async () => {
@@ -822,11 +830,11 @@ describe('a page whose frame the browser ended, as where it had used up its memo
     expect([frames().length, note(), offered]).toEqual([0, STOPPED, [['This page stopped working.', 'Two adults']]])
     expect(reported.at(-1)).toEqual(['failed', 'mount-1'])
     await later(5000)
-    expect(asked('mounts:create').length).toBe(2)
+    expect(asked('mounts:openPage').length).toBe(2)
     await documentIn(frames()[0]!)
     expect([frames().length, note(), reported.at(-1)]).toEqual([1, null, ['shown', 'mount-2']])
     await later(600_000)
-    expect(asked('mounts:create').length).toBe(2)
+    expect(asked('mounts:openPage').length).toBe(2)
   })
 
   test('is not taken for one that is busy for a while, is out of view, or runs on a computer that has too much to do', async () => {
@@ -885,11 +893,11 @@ describe('a page whose frame the browser ended, as where it had used up its memo
     for (let n = 0; n < 5; n++) expect([n, await ends()]).toEqual([n, STOPPED])
     expect(await ends()).toBe(EACH_TIME)
     await later(86_400_000)
-    expect([frames().length, asked('mounts:create').length]).toEqual([0, 6])
+    expect([frames().length, asked('mounts:openPage').length]).toEqual([0, 6])
     newest = 2
     await render(2)
     await settled()
-    expect([frames().length, asked('mounts:create').length]).toEqual([1, 7])
+    expect([frames().length, asked('mounts:openPage').length]).toEqual([1, 7])
     // Counted from the first again
     for (let n = 0; n < 5; n++) expect([n, await ends()]).toEqual([n, STOPPED])
     expect(await ends()).toBe(EACH_TIME)
