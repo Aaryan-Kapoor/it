@@ -30,6 +30,8 @@ function load(html = '', before: (w: any) => void = () => {}) {
     pretendToBeVisual: true,
   })
   const w = dom.window as any
+  // Nothing scrolls in the stand-in, which has no way to ask an element to
+  w.Element.prototype.scrollTo = () => {}
   // A browser names a frame's window after the frame, which the stand-in does not
   for (const frame of w.document.querySelectorAll('iframe[name]')) frame.contentWindow.name = frame.getAttribute('name')
   const hellos: any[] = []

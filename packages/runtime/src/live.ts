@@ -20,6 +20,8 @@
 // person had done to the old document is read from it as it leaves (`carried`) and put back in
 // the new one (`putBack`).
 
+import { hear } from './hear'
+
 /** Said where a change was begun and could not be finished: the document is neither version, and has to be replaced. */
 export const HALF_DONE = 'the change could not be finished'
 
@@ -484,9 +486,12 @@ export function carried(doc: Document, keyboard = false): Carry {
       dialogs.push([wayTo(el), modal])
     }
   if (dialogs.length) carry.dialogs = dialogs
-  for (const el of doc.querySelectorAll<HTMLElement>('body *')) {
+  // The body too: where the document itself cuts or scrolls what does not fit, it is a box that scrolls as any other is
+  // It is carried at its top as well, as the window is: this may be the second time it is asked for,
+  // by a person who has gone back up meanwhile
+  for (const el of doc.querySelectorAll<HTMLElement>('body, body *')) {
     if (carry.scrolls.length >= CARRIED_MOST) break
-    if (el.scrollTop > 0 || el.scrollLeft > 0) carry.scrolls.push([wayTo(el), el.localName, el.scrollLeft, el.scrollTop])
+    if (el === doc.body || el.scrollTop > 0 || el.scrollLeft > 0) carry.scrolls.push([wayTo(el), el.localName, el.scrollLeft, el.scrollTop])
   }
   // Where the keyboard is, if it is in this document at all: a field the person left for somewhere else is not gone back to
   const held = doc.activeElement
@@ -520,10 +525,10 @@ const BACK_MS = 250
 export function keepsKeyboard(win: Window): void {
   const doc = win.document
   let left: { el: Element; at: number } | null = null
-  doc.addEventListener('focusout', (e) => {
+  hear(doc, ['focusout'], (e) => {
     left = { el: e.target as Element, at: Date.now() }
   })
-  win.addEventListener('focus', () => {
+  hear(win, ['focus'], () => {
     if (!left || Date.now() - left.at > BACK_MS || doc.activeElement !== doc.body || !left.el.isConnected) return
     ;(left.el as HTMLElement).focus({ preventScroll: true })
   })
@@ -655,15 +660,16 @@ export function putBack(doc: Document, carry: unknown, behind = false): void {
       if (paused === false && el.paused) void el.play().catch(() => {})
     } catch {}
   }
+  // At once, whatever the page's styles say: it is scrolled more than once here, and a smooth one that is begun again gets nowhere
   const scroll = () => {
     if (touched.has(doc)) return
     for (const [way, kind, left, top] of list(c.scrolls)) {
       const el = find(way, kind)
       if (!el || typeof left !== 'number' || typeof top !== 'number') continue
-      el.scrollLeft = left
-      el.scrollTop = top
+      el.scrollTo({ left, top, behavior: 'instant' })
     }
-    if (Array.isArray(c.scroll) && typeof c.scroll[0] === 'number' && typeof c.scroll[1] === 'number') win.scrollTo(c.scroll[0], c.scroll[1])
+    if (Array.isArray(c.scroll) && typeof c.scroll[0] === 'number' && typeof c.scroll[1] === 'number')
+      win.scrollTo({ left: c.scroll[0], top: c.scroll[1], behavior: 'instant' })
   }
   scroll()
   // Pictures that load later make the page longer, and where it was scrolled to is further down than it could go before
