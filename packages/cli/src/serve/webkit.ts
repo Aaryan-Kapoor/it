@@ -219,7 +219,7 @@ class Helper {
     return new Promise((resolve, reject) => {
       this.answer = (said) => {
         this.answer = null
-        if (said === null) reject(new Error(`WebKit ended: ${this.told.trim().slice(0, 300)}`))
+        if (said === null) reject(new Error(`WebKit ended: ${this.told.trim()}`))
         else resolve(said)
       }
       if (this.over) this.answer(null)

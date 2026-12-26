@@ -667,12 +667,21 @@ const WITHOUT_WEBRTC = 'delete globalThis.RTCPeerConnection; delete globalThis.w
 /**
  * Of what the browser wrote as it ended, the line that says why: where its own sandbox could not be
  * set up, that one. Where PowerShell was to start it (`mark`) and had not yet, that is PowerShell's
- * first error, which it writes as XML to a program that reads it.
+ * first error, which it writes as XML to a program that reads it, and broken at a width, within a
+ * path as anywhere: all of it up to the line that says where in the script it was. What is written
+ * down of any of this goes through `withoutFolders`.
  */
 export function whyNotStarted(told: string, mark?: string): { line: string; sandbox: boolean } {
   if (mark && stepOf(told, mark).browser === null) {
-    const errors = [...told.matchAll(/<S S="Error">([^<]*)<\/S>/g)].map(([, said]) => said!.replace(/_x000D__x000A_/g, ' ').trim())
-    return { line: (errors.find(Boolean) ?? '').slice(0, 300), sandbox: false }
+    const errors = [...told.matchAll(/<S S="Error">([^<]*)<\/S>/g)].map(([, said]) => said!.replace(/_x000D__x000A_/g, '').replace(/&amp;/g, '&'))
+    const where = errors.findIndex((l) => /:\s*\d+\D+\d+\s*$/.test(l))
+    return {
+      line: errors
+        .slice(0, where > 0 ? where : undefined)
+        .join('')
+        .trim(),
+      sandbox: false,
+    }
   }
   const lines = told
     .split('\n')
@@ -680,7 +689,26 @@ export function whyNotStarted(told: string, mark?: string): { line: string; sand
     .filter((l) => l && !(mark && l.includes(mark)))
   const sandbox = lines.find((l) => /FATAL:(sandbox\/|[^\]]*zygote_host)/.test(l) || l.includes('No usable sandbox'))
   const line = sandbox ?? lines.findLast((l) => l.includes('FATAL') || l.startsWith('bwrap:')) ?? lines.at(-1) ?? ''
-  return { line: line.slice(0, 300), sandbox: sandbox !== undefined }
+  return { line, sandbox: sandbox !== undefined }
+}
+
+/** Where in Chrome's own source a line of Chrome's was written, as such a line begins: `[1:1:1225/175734.163020:FATAL:sandbox/linux/a.cc:172]`. No folder of this computer's. */
+const CHROMES_OWN = String.raw`\[[\d:./]+[A-Z]+\d*:\w[\w./\\-]*[:(]\d+\)?\]`
+/** From the first folder that is named to the last, with whatever is between: a folder's name can have spaces in it, so nothing says where a path ends. */
+const FOLDERS = new RegExp(String.raw`(${CHROMES_OWN})|(?<![^\s'"=(\]])[^\s'"=(\]]*[\\/](?:.*[\\/])?`, 'gs')
+/**
+ * What a browser or the system said, as it may be written down, 300 characters of it at most: a file
+ * by its last name alone, and the name of the person's home folder nowhere. It is only read by people:
+ * what is decided by such words is decided by them as they came.
+ */
+export function withoutFolders(said: string): string {
+  const cut = said.normalize().replace(FOLDERS, (_, own?: string) => own ?? '')
+  const name = os.homedir().normalize().split(/[\\/]/).findLast(Boolean)
+  // The system's own word, which Chrome says for another reason, and no person's name
+  if (!name || name === 'root') return cut.slice(0, 300)
+  // As it is, and as it is in an address
+  const names = [name, encodeURI(name.replace(/\p{Cs}/gu, ''))].map((one) => one.replace(/[\\^$.*+?()[\]{}|]/g, '\\$&').replace(/\s+/g, '\\s+'))
+  return cut.replace(new RegExp(`(?<![\\p{L}\\p{N}])(?:${names.join('|')})(?![\\p{L}\\p{N}])`, 'giu'), '~').slice(0, 300)
 }
 
 /**
@@ -1117,6 +1145,8 @@ async function openIn(browser: Browser, page: PageToDraw, scheme: 'light' | 'dar
       show,
       layOut: async () => {
         await size(DOWN + 1)
+        // Long enough to be drawn: with the two at once, a busy browser may never show the page at the other size
+        await new Promise((resolve) => setTimeout(resolve, 100))
         await size(DOWN)
       },
       glance: () => shoot(0.25, { format: 'png' }),
@@ -1301,7 +1331,7 @@ export function startOffline({
     void sweep()
     const up = await start(made, begin).catch((err) => {
       if (!(err instanceof NoSandbox) || !made.bwrap || stopped) throw err
-      without = `, as bubblewrap could not hold it: ${err.message}`
+      without = `, as bubblewrap could not hold it: ${withoutFolders(err.message)}`
       return start({ browser: made.browser }, begin)
     })
     const by = made.bwrap && !without ? 'bubblewrap, which gives it no network, and by its own walls' : `its own walls alone${without}`
@@ -1408,7 +1438,7 @@ export function startOffline({
           const waits = slow ? SLOW_MS : RETRY_MS
           const wait = waits[Math.min(notStarted, waits.length) - 1]!
           startAt = Date.now() + wait
-          const why = err instanceof Error ? err.message : String(err)
+          const why = withoutFolders(err instanceof Error ? err.message : String(err))
           say(`pictures: ${err instanceof WallsDown ? `${browserName(renderer.browser)} was ${why}` : why} (tried again in ${Math.round(wait / 60_000)} min)`)
           await tell(!cannot)
           return false
@@ -1432,7 +1462,7 @@ export function startOffline({
           if ('why' in came && came.why === 'slow') await endBrowser()
           return came
         } catch (err) {
-          if (err instanceof WallsDown) say(`pictures: ${browserName(renderer.browser)} was ${err.message}`)
+          if (err instanceof WallsDown) say(`pictures: ${browserName(renderer.browser)} was ${withoutFolders(err.message)}`)
           await endBrowser()
           return { why: 'browser' }
         }
