@@ -1097,8 +1097,8 @@ export const unpin = mutation({
  * which no longer has a command to ask one with, is told nothing. An answer the person chose to
  * one, kept among the workspace's messages, is written as the answer to a call is kept, with the
  * question's words as the call's sentence and the answer's own words as its text, so that the
- * conversation goes on saying what was asked and what was answered. Run every minute: once
- * nothing of that It's is left, it reads nothing.
+ * conversation goes on saying what was asked and what was answered. Run once these functions are
+ * loaded, and every hour: once nothing of that It's is left, it reads nothing.
  */
 export const settleOld = internalMutation({
   args: {},

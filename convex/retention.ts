@@ -469,3 +469,27 @@ export const sweep = internalMutation({
     return null
   },
 })
+
+/** When each look for what an earlier It left is made: at once, and again a minute and five minutes later. */
+const LOOKS_MS = [0, 60_000, 5 * 60_000]
+
+/**
+ * Asks for the looks for what an earlier It left in its own way of keeping it, which are each a
+ * step of their own and go on by themselves until none of it is left: the time a waiting click
+ * was made, what a stop took, and a workspace's questions. Run once these functions are loaded,
+ * and every hour. The backend program ends a step after a second of its own work and does not
+ * run it again, and a step that was ended leaves nothing that asks for another. So each is asked
+ * for again a little later, and a click does not wait for the hour because a slow computer was
+ * busy as It started. A look that finds nothing reads nothing.
+ */
+export const seeToEarlier = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    for (const after of LOOKS_MS) {
+      await ctx.scheduler.runAfter(after, internal.delivery.dateOld, {})
+      await ctx.scheduler.runAfter(after, internal.artifacts.clearOldStops, {})
+      await ctx.scheduler.runAfter(after, internal.workspaces.settleOld, {})
+    }
+    return null
+  },
+})
