@@ -2058,6 +2058,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     // What is written down is the thread its clicks go to, which is the one a search found first where it did
     const holding = t3Known.get(key)
     if (holding !== undefined && holding !== 'asking' && holding.thread) noteThread(key, holding.thread)
+    // A workspace whose thread this is, and whose conversation is still looked for, is looked at now
+    for (const [workspace, launched] of t3Launched) if (launched.thread === runs.thread) bindSooner.get(workspace)?.()
     return { ...answer, thread: 'held' }
   }
   /**
@@ -2263,8 +2265,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       })
     return openAsking
   }
-  // The notice alone may go by a look at Windows' processes that is a few minutes old, since it
-  // decides nothing about a click. A routing pass's scan, under way or a moment old, is used as it is.
+  // The notice alone may go by a look at Windows' or a Mac's processes that is a few minutes old,
+  // since it decides nothing about a click. A routing pass's scan, under way or a moment old, is used as it is.
   const openForNotice = (): Promise<OpenClaude[]> => {
     if (discovery.stopped) return Promise.resolve([])
     if (openAsking || performance.now() - openChecked < OPEN_CACHE_MS) return openNow()
@@ -5134,6 +5136,12 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   }
   /** How long after its launch a thread's conversation is looked for. */
   const T3_BIND_MS = 24 * 3_600_000
+  /**
+   * And for how long that is every second. T3 Code makes the thread's worktree and starts its app
+   * first, which takes seconds or a minute, and until the conversation is found nothing its agent
+   * says or shows is the workspace's.
+   */
+  const T3_BIND_SOON_MS = 2 * 60_000
   const keepLaunched = () => {
     if (over || recovery.erased) return
     try {
@@ -5152,8 +5160,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   const threadBound = new Map<string, string>()
   /** The workspaces whose thread's conversation is being looked for now. */
   const binding = new Set<string>()
+  /** By the workspace, has the next look for it made now, while one is waited for. */
+  const bindSooner = new Map<string, () => void>()
   /**
-   * Looks, every few seconds, for the conversation T3 Code runs in a workspace's thread, and once
+   * Looks, every second at first and then less and less often, and as soon as a command of its
+   * agent's shows that the thread runs it, for the conversation T3 Code runs in a workspace's thread, and once
    * it has one binds the workspace to it and notes that the thread holds it, so that everything
    * typed to the workspace goes to the thread and nowhere else. Looked for until it is found, for
    * a day after the launch at most, while this connector runs.
@@ -5162,7 +5173,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     if (binding.has(key)) return
     binding.add(key)
     try {
-      for (let wait = 1000; !closing && !over; wait = Math.min(wait * 2, 30_000)) {
+      for (let wait = 1000; !closing && !over; ) {
         const launched = t3Launched.get(key)
         if (!launched?.thread || Date.now() - launched.at > T3_BIND_MS) break
         if (!t3Seen || Date.now() - t3Seen.at > 5000) t3Seen = { at: Date.now(), server: t3Server() }
@@ -5186,10 +5197,16 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
             break
           }
         }
-        await new Promise((r) => setTimeout(r, wait).unref?.())
+        await new Promise<void>((looked) => {
+          bindSooner.set(key, looked)
+          setTimeout(looked, wait).unref?.()
+        })
+        // Where T3 Code gave no session its command is run again for each look, so those come seldom
+        wait = Date.now() - launched.at < T3_BIND_SOON_MS && t3Refusal() === undefined ? 1000 : Math.min(wait * 2, 30_000)
       }
     } finally {
       binding.delete(key)
+      bindSooner.delete(key)
     }
   }
   /**

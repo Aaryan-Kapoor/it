@@ -13,6 +13,7 @@ import { artifactBySlug, ownArtifact, requireMachine } from './lib/authz'
 import { endCallOn } from './lib/calls'
 import { askingUntil, overClashes } from './lib/clash'
 import { fail } from './lib/errors'
+import { heldAtMost, holdAtMost } from './lib/held'
 import { quota, rateLimit } from './lib/limits'
 import { kind, log } from './lib/log'
 import { mint } from './lib/signing'
@@ -31,6 +32,7 @@ const beginArgs = {
   slug: v.optional(v.string()),
   title: v.string(),
   files: v.array(fileEntry),
+  /** Which repository or folder an older command ran in. It is kept with a new page, and nothing asks for it. */
   project: v.optional(v.object({ key: v.string(), name: v.string() })),
   session: v.optional(session),
   agent: v.optional(v.string()),
@@ -210,12 +212,13 @@ export const _begin = internalMutation({
     }
 
     // Workspaces' own records are read with the pages and are none: they count against workspaces, and not here
-    const mine = (
-      await ctx.db
-        .query('artifacts')
-        .withIndex('by_user_slug', (q) => q.eq('userId', user._id))
-        .take(QUOTA.artifacts + LIMITS.workspaces + 1)
-    ).filter((a) => a.workspace === undefined)
+    const readPages = async () =>
+      (
+        await ctx.db
+          .query('artifacts')
+          .withIndex('by_user_slug', (q) => q.eq('userId', user._id))
+          .take(QUOTA.artifacts + LIMITS.workspaces + 1)
+      ).filter((a) => a.workspace === undefined)
 
     const now = Date.now()
     // Making a page of one's own is a conversation's to do: from a plain terminal there is none to keep a page for
@@ -245,17 +248,19 @@ export const _begin = internalMutation({
       log('publish.refused', { reason: 'anothers', userId: user._id, artifactId: artifact._id }, 'warn')
       fail('conflict', ANOTHERS, { anothers: true })
     }
+    // Every page is read only where a new one is made, or where what they come to is not known or is too much (see held.ts)
+    const pages = artifact ? null : await readPages()
     if (!artifact) {
       // Said to the agent with what to do, which it passes on: only the person, or the agent whose pages they are, makes room
       quota(
-        mine.length,
+        pages!.length,
         QUOTA.artifacts,
         'pages',
         user._id,
         'Tell the user, who can delete pages they no longer need from a card’s menu on Pages, or delete pages of yours that are done with `it delete <id>`.',
       )
       let slug = args.slug ?? slugify(title)
-      if (!args.slug) while (mine.some((a) => a.slug === slug)) slug = `${slugify(title)}-${crypto.randomUUID().slice(0, 6)}`
+      if (!args.slug) while (pages!.some((a) => a.slug === slug)) slug = `${slugify(title)}-${crypto.randomUUID().slice(0, 6)}`
       const id = await ctx.db.insert('artifacts', {
         tour: args.tour === undefined ? null : { name: args.tour, identity: crypto.randomUUID() },
         userId: user._id,
@@ -289,8 +294,9 @@ export const _begin = internalMutation({
     // What is stored, plus what has been declared and not yet finished, plus this. Counted after
     // anything stale was cleared away just above, so an abandoned attempt does not block its own retry.
     const totals = await tally(ctx, user._id)
-    const used = mine.reduce((sum, a) => sum + a.bytes, 0) + totals.stagingBytes
     const most = pagesBytes()
+    let used = pages ? null : await heldAtMost(ctx, user._id, now)
+    if (used === null || used + bytes > most) used = (pages ?? (await readPages())).reduce((sum, a) => sum + a.bytes, 0) + totals.stagingBytes
     if (used + bytes > most) {
       log('quota.reached', { what: 'storage', who: user._id, have: used, max: most }, 'warn')
       fail(
@@ -299,6 +305,7 @@ export const _begin = internalMutation({
       )
     }
     quota(totals.stagingCount, QUOTA.staging, 'publishes in progress', user._id)
+    await holdAtMost(ctx, user._id, used + bytes, now)
     await ctx.db.patch(artifact._id, { lastVersion: n })
     const operation = args.operation ?? crypto.randomUUID()
     const publicationId = await ctx.db.insert('publications', {

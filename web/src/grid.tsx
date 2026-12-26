@@ -947,7 +947,7 @@ export function Card({
       <div className="card-frame-box" title={c.sentence ?? undefined}>
         <a
           // `cover` is the name every card's link has had, which scripts find a page's card by
-          className="cover card-preview"
+          className={`cover card-preview${c.sentence || c.mark ? ' card-preview--said' : ''}`}
           href={c.href}
           data-key={c.key}
           // Named for the page, how it stands, and what its badges say, which a name in place of the link's content would hide

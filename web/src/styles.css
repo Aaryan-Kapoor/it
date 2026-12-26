@@ -376,13 +376,33 @@ body.is-grabbing-scrollbar {
   user-select: none;
 }
 
+/* A dot fades down and up in forty small steps, along the curve of ease-in-out. A smooth fade has
+   the whole window put together anew for every frame of the screen, for as long as the dot is there,
+   which was most of what a page left open cost. No step is larger than a twenty-fourth of its light */
 @keyframes dot-breathe {
   0%,
   100% {
     opacity: 1;
+    animation-timing-function: steps(5);
+  }
+  12.5%,
+  87.5% {
+    opacity: 0.929;
+    animation-timing-function: steps(5);
+  }
+  25%,
+  75% {
+    opacity: 0.725;
+    animation-timing-function: steps(5);
+  }
+  37.5%,
+  62.5% {
+    opacity: 0.521;
+    animation-timing-function: steps(5);
   }
   50% {
     opacity: 0.45;
+    animation-timing-function: steps(5);
   }
 }
 @keyframes spin {
@@ -1883,7 +1903,7 @@ a.card-preview {
   }
 }
 /* The mark of how its agent stands takes the foot of the picture, and its app is named under it */
-.card-preview:has(.card-state) .card-fallback-kind {
+.card-preview.card-preview--said .card-fallback-kind {
   display: none;
 }
 
@@ -1909,7 +1929,8 @@ a.card-preview {
   -webkit-backdrop-filter: blur(12px) saturate(160%);
   padding: 0 8px;
   border-radius: var(--r-pill);
-  animation: pill-in 0.28s var(--ease-out) both;
+  /* Not held on to once it is over, as it ends in how the chip is anyway: held, it kept the browser a surface for each chip */
+  animation: pill-in 0.28s var(--ease-out) backwards;
 }
 
 .card-live {
@@ -1973,7 +1994,7 @@ a.card-preview {
   padding: 0 6px;
   z-index: 5;
   box-shadow: 0 0 0 2px var(--bg);
-  animation: badge-pop 0.36s var(--ease-out) both;
+  animation: badge-pop 0.36s var(--ease-out) backwards;
 }
 
 @keyframes badge-pop {
@@ -2002,13 +2023,15 @@ a.card-preview {
   background: var(--chip-bg);
   border: 1px solid var(--chip-line);
   box-shadow: var(--chip-shadow);
-  backdrop-filter: blur(14px) saturate(160%);
-  -webkit-backdrop-filter: blur(14px) saturate(160%);
   opacity: 0;
   transform: translateY(4px) scale(0.96);
+  /* What is under it is blurred until it has faded away, and only while it is there to be seen: a
+     tray that blurs is a surface of its own to the browser, seen or not, and every card has one */
   transition:
     opacity 0.16s var(--ease-swift),
-    transform 0.2s var(--ease-out);
+    transform 0.2s var(--ease-out),
+    backdrop-filter 0s linear 0.2s,
+    -webkit-backdrop-filter 0s linear 0.2s;
   z-index: 6;
   pointer-events: none;
 }
@@ -2018,6 +2041,10 @@ a.card-preview {
   opacity: 1;
   transform: none;
   pointer-events: auto;
+  backdrop-filter: blur(14px) saturate(160%);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  /* The last is of a screen that cannot hover, below: how long a tray that a tap closes is there to fade */
+  transition-delay: 0s, 0s, 0s, 0s, 0.2s;
 }
 
 .card-action {
@@ -2207,6 +2234,8 @@ input.card-title::selection {
     transition:
       opacity 0.16s var(--ease-swift),
       transform 0.2s var(--ease-out),
+      backdrop-filter 0s linear 0.2s,
+      -webkit-backdrop-filter 0s linear 0.2s,
       visibility 0s linear 0.2s;
   }
   .page-card.is-menu-open .card-actions {
@@ -2214,6 +2243,8 @@ input.card-title::selection {
     transform: none;
     pointer-events: auto;
     visibility: visible;
+    backdrop-filter: blur(14px) saturate(160%);
+    -webkit-backdrop-filter: blur(14px) saturate(160%);
     transition-delay: 0s;
   }
   .card-action {
@@ -3986,8 +4017,10 @@ iframe.page-frame.is-loaded {
   bottom: auto;
 }
 /* Where the button of a workspace's seat rests at the top of the page, a notice rises from the foot
-   instead, and does not cover it: under the line of an archived workspace too, so this comes after that */
-.shell[data-view="page"]:has(.ws-seat--button[data-corner^="t"]) .toast-stack {
+   instead, and does not cover it: under the line of an archived workspace too, so this comes after that.
+   Told by a class and not by its corner: an attribute asked for in `:has()` of the whole site, and so a
+   `:not()`, has Chrome look through all of it each time anything at all is put in or taken out */
+.shell[data-view="page"]:has(.ws-seat--button.ws-seat--high) .toast-stack {
   --from: calc(12px + env(safe-area-inset-bottom, 0px));
   top: auto;
   bottom: var(--from);
@@ -4000,7 +4033,7 @@ iframe.page-frame.is-loaded {
   .shell:has(.page-talk--open, .ws-seat--open, .ws-cap-call) .toast-stack {
     width: min(380px, calc(100vw - 488px));
   }
-  .shell:has(.page-talk--open, .ws-seat--open, .ws-seat:not([data-corner$="l"]) > .ws-cap-call) .toast-stack {
+  .shell:has(.page-talk--open, .ws-seat--open, .ws-seat.ws-seat--cap > .ws-cap-call, .ws-seat.ws-seat--right > .ws-cap-call) .toast-stack {
     left: max(16px, env(safe-area-inset-left, 0px));
     right: auto;
     align-items: flex-start;
@@ -5214,9 +5247,14 @@ form.row-main {
     gap: 4px;
   }
 }
-/* While It is waited for, the mark breathes */
+/* While It is waited for, the mark breathes: smoothly, and not in steps as the dots do, since a step is seen sooner on something large */
+@keyframes mark-breathe {
+  50% {
+    opacity: 0.45;
+  }
+}
 .splash[role="status"] .mark {
-  animation: dot-breathe 2.4s ease-in-out infinite;
+  animation: mark-breathe 2.4s ease-in-out infinite;
 }
 
 .door-card {
@@ -6806,13 +6844,14 @@ fieldset.media-bar {
    or a photo is taken, all of those and the bar's own buttons. The way back, what is live with its
    Stop, and a question's own words and buttons never do: a question that has no room beside what is
    live goes onto a row of its own, whole. That offer by itself has the room of the mark and of what
-   the name can spare */
+   the name can spare. The buttons beside the take-back question are told by what stands before them: anything
+   at all (`:not()`) under a `:has()` has the browser style the whole document anew when any `:has()` of the page comes true */
 @media (max-width: 720px) {
   .page-nav:has(.media-ask, .media-waiting, .media-photo, .media-takeback, .media-live) :is(.page-nav-mark, .need-others, .updated-ask),
   .page-nav:has(.updated-ask) :is(.page-nav-mark, .lock-mark-said),
   .page-nav:has(.media-ask, .media-waiting, .media-photo, .media-takeback) .page-nav-mid,
   .page-nav:has(.media-ask, .media-waiting, .media-photo) .page-nav-actions,
-  .page-nav-actions:has(.media-takeback) > :not(.media-takeback) {
+  .page-nav-actions > .media-takeback ~ :not(.media-takeback) {
     display: none;
   }
   .page-nav:has(.media-live, .updated-ask) :is(.page-nav-mid, .page-nav-titlewrap) {
@@ -6970,9 +7009,10 @@ fieldset.media-bar {
     display: none;
   }
 }
-/* The offer of an update takes the words of the count, and what the bar reminds of, which Displays and Settings have themselves */
+/* The offer of an update takes the words of the count, and what the bar reminds of, which Displays and Settings have themselves.
+   The words and the arrow have classes for this: about any `span` at all, a rule with `:has()` has the browser look at every one of the grid */
 @media (max-width: 1100px) {
-  .grid-end:has(.update-top, .updated-ask) .need-others span {
+  .grid-end:has(.update-top, .updated-ask) .need-others-words {
     display: none;
   }
 }
@@ -6992,12 +7032,12 @@ fieldset.media-bar {
   }
 }
 @media (max-width: 340px) {
-  .grid-end:has(.updated-ask) .need-others svg {
+  .grid-end:has(.updated-ask) .need-others-go {
     display: none;
   }
 }
 @media (max-width: 300px), (min-width: 521px) and (max-width: 620px) {
-  .grid-end:has(.update-top, .updated-ask, .grid-meta:not(.online)) .need-others svg,
+  .grid-end:has(.update-top, .updated-ask, .grid-meta:not(.online)) .need-others-go,
   .grid-header:has(.need-others) .grid-header-spacer {
     display: none;
   }

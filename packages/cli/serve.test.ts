@@ -24,6 +24,7 @@ import { asAdmin, endOf, fetchProgram, type Running, startBackend } from './src/
 import { cannotRunHere, doorKey, instanceName, makeConfig, noteLoaded, programFile, RELEASE, readConfig, type ServiceConfig } from './src/serve/config'
 import { startDoor } from './src/serve/door'
 import { erasing, opensAnew, reopening, standsAs, taker, teller, unless } from './src/serve/index'
+import { networkCards } from './src/serve/network'
 import { environment, launchdPlist, logFile, systemdUnit } from './src/service'
 import * as usage from './src/usage'
 import { bases } from './test-ports'
@@ -249,6 +250,39 @@ describe('what the service tells the backend of how it stands', () => {
     expect(standsAs({ network: false, internet: true }, true, 21000)).not.toHaveProperty('internet')
     expect(standsAs({ network: true, tailnet: true, internet: true }, true, 21000)).not.toHaveProperty('internet')
     expect(standsAs({ network: false, tailnet: true }, false, 21000).tailnet).toBe(false)
+  })
+
+  test('it lists this machine’s interfaces once in five seconds and not at every look, and says within that time what has changed', () => {
+    let clock = 1_000_000
+    const now = vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    const card = (address: string) => ({ address, family: 'IPv4' as const, internal: false, netmask: '255.255.255.0', mac: '00:00:00:00:00:01', cidr: null })
+    const home = { eth0: [card('192.168.1.20')] }
+    const away = { eth0: [card('203.0.113.9')], tailscale0: [card('100.101.42.17')] }
+    const listed = vi.spyOn(os, 'networkInterfaces').mockReturnValue(home)
+    /** What is said of this machine's networks at a look, as the service makes one each second. */
+    const look = (network = false) => {
+      clock += 1000
+      const { canTailnet, exposed, addresses } = standsAs({ network, internet: true }, network, 21000, () => undefined)
+      return [canTailnet, exposed?.startsWith('has a public address') === true, addresses]
+    }
+    try {
+      networkCards(0)
+      listed.mockClear()
+      for (let n = 0; n < 40; n++) expect(look()).toEqual([false, false, []])
+      expect(listed).toHaveBeenCalledTimes(8)
+      // Tailscale comes on and the internet reaches the machine, a moment after a reading: the fifth look says so
+      listed.mockReturnValue(away)
+      expect(Array.from({ length: 5 }, () => look().slice(0, 2))).toEqual([...Array(4).fill([false, false]), [true, true]])
+      // And with the network on, where another device reaches it, as soon as anything has read the list anew
+      expect(look(true)[2]).toEqual(['http://203.0.113.9:21000', 'http://100.101.42.17:21000'])
+      listed.mockReturnValue(home)
+      networkCards(0)
+      expect(look(true)).toEqual([false, false, ['http://192.168.1.20:21000']])
+    } finally {
+      listed.mockRestore()
+      now.mockRestore()
+      networkCards(0)
+    }
   })
 
   test('it says the machine’s name on the tailnet only where the door answers to it, and asks Tailscale for it nowhere else', () => {

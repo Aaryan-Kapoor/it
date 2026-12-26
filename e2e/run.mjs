@@ -8621,7 +8621,15 @@ async function agents({ page }) {
       const shownFrom = Date.now()
       await sleep(3000)
       // The person looks at another tab of the same window for six seconds, and comes back
-      const other = await context.newPage()
+      // The page's tab opens the other itself, as a link does. A tab that the browser is asked for comes
+      // to the window opened last, and that may be another one: the browser's first window can come up
+      // only after the run is attached and has opened its own, and then neither tab hides the other
+      const [other] = await Promise.all([
+        context.waitForEvent('page'),
+        tab.evaluate(() => {
+          window.open('about:blank', '_blank', 'noopener')
+        }),
+      ])
       await other.goto(`${APP}/settings`)
       const windowOf = async (one) => (await (await context.newCDPSession(one)).send('Browser.getWindowForTarget').catch(() => ({}))).windowId
       /**

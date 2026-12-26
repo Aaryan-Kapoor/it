@@ -108,7 +108,7 @@ describe('the site’s stylesheets', () => {
     // But for a seat whose button rests at the top, archived or not: one rule, of the same weight as that one and after it
     const places = rules.map((r) => r.selector.replace(/\/\*[\s\S]*?\*\//g, '').trim())
     const atTop = places.filter((s) => s.includes('.ws-seat--button'))
-    expect(atTop).toEqual(['.shell[data-view="page"]:has(.ws-seat--button[data-corner^="t"]) .toast-stack'])
+    expect(atTop).toEqual(['.shell[data-view="page"]:has(.ws-seat--button.ws-seat--high) .toast-stack'])
     expect(places.indexOf(atTop[0]!)).toBe(places.indexOf('.shell[data-view="page"]:has(.page-view > .notice) .toast-stack') + 1)
     expect(rules[places.indexOf(atTop[0]!)]!.rule).toMatch(/--from: calc\(12px[^;]*;\s*top: auto;/)
     const beside = rules.filter((r) => /right: auto/.test(r.rule)).map((r) => r.selector)
@@ -501,5 +501,59 @@ describe('the site’s stylesheets', () => {
 
   test('nothing is measured by 100vh, which on a phone is taller than what is in view', () => {
     expect(sheets.filter((s) => /\b100vh\b/.test(s.text)).map((s) => s.file)).toEqual([])
+  })
+})
+
+describe('a rule with `:has()`', () => {
+  /** Where the bracket that opens just before `from` is closed. */
+  const closes = (text: string, from: number) => {
+    let at = from
+    for (let open = 1; open && at < text.length; at++) open += text[at] === '(' ? 1 : text[at] === ')' ? -1 : 0
+    return at - 1
+  }
+  /** The selectors of a rule, parted at the commas that are in no bracket. */
+  const each = (selectors: string) => {
+    const parts = ['']
+    let deep = 0
+    for (const c of selectors) {
+      deep += c === '(' ? 1 : c === ')' ? -1 : 0
+      if (c === ',' && !deep) parts.push('')
+      else parts[parts.length - 1] += c
+    }
+    return parts.map((one) => one.trim())
+  }
+  /** What each `:has()` asks for, and what comes after it in its selector. */
+  const asked = sheets.flatMap(({ file, text }) =>
+    [...text.replace(/\/\*[\s\S]*?\*\//g, '').matchAll(/([^{};]+)\{/g)]
+      .map((m) => m[1]!.trim())
+      .filter((rule) => !rule.startsWith('@') && rule.includes(':has('))
+      .flatMap(each)
+      .flatMap((selector) =>
+        [...selector.matchAll(/:has\(/g)].map((m) => {
+          const from = m.index + m[0].length
+          const end = closes(selector, from)
+          return { file, selector, what: selector.slice(from, end), after: selector.slice(end + 1) }
+        }),
+      ),
+  )
+
+  // Chrome answers `:has()` anew for whatever is put in the page or taken out. That costs next to nothing where a class
+  // is asked for, and a look at everything there is, hundreds of cards with it, where what holds it all is asked for an attribute or for what something is not
+  test('about what holds the whole site asks for no attribute and nothing that is not so', () => {
+    expect(asked.length).toBeGreaterThan(80)
+    expect(asked.filter((a) => /^(html|body|main|\.shell|\.site)\b/.test(a.selector) && /\[|:not\(/.test(a.what))).toEqual([])
+  })
+
+  // The same look is taken as a card's agent starts or asks, where a rule asks for what the card gets then
+  test('asks for nothing that comes and goes on a card of the grid', () => {
+    const comes = ['.card-state', '.card-live', '.card-badge', '.card-unseen', '.card-pin', '.card-screen', '.card-words']
+    const grid = readFileSync(path.join(here, 'grid.tsx'), 'utf8')
+    for (const name of comes) expect(grid, name).toMatch(new RegExp(`className="[^"]*\\b${name.slice(1)}\\b`))
+    expect(asked.filter((a) => a.what.split(/[\s,>+~()]+/).some((w) => comes.includes(w)))).toEqual([])
+  })
+
+  // The rules of every `:has()` are one to Chrome: where one of them is about anything at all, the whole document is styled anew as another comes true, and where one is about any `span`, every one there is
+  test('says by name what it is about', () => {
+    expect(asked.filter((a) => /(^|[\s>+~])(\*|[a-z]+|:not\([^)]*\))\s*$/.test(a.after))).toEqual([])
   })
 })
