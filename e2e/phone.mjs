@@ -5,6 +5,7 @@
 //   node e2e/phone.mjs [webkit|chromium]     both, one after the other, unless one is named
 //
 // It needs the stack running (node e2e/stack.mjs).
+import { execFileSync } from 'node:child_process'
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -89,8 +90,30 @@ $('pad').onpointermove = (e) => { if (e.buttons) { pen.lineTo(e.offsetX, e.offse
 $('send').onclick = () => $('pad').toBlob((picture) => It.action('drawing', { picture, inked: pen.getImageData(150, 50, 1, 1).data[3] > 0 }))
 </script>${version > 1 ? '<script>window.second = true</script>' : ''}`
 
+/**
+ * The processes this script's WebKit has for the network, by number. On Linux that process now and then
+ * ends by a fault of its own: every live connection closes, and the cookies are gone, so that the site
+ * rightly says it cannot reach It, and then asks to be paired. Empty for any other browser.
+ */
+function networkProcesses() {
+  if (process.platform !== 'linux') return []
+  const all = execFileSync('ps', ['-eo', 'pid=,ppid=,comm='], { encoding: 'utf8' })
+    .split('\n')
+    .map((line) => line.trim().split(/\s+/))
+  const ours = new Set([String(process.pid)])
+  for (let more = true; more; ) {
+    const found = all.filter(([pid, parent]) => ours.has(parent) && !ours.has(pid))
+    for (const [pid] of found) ours.add(pid)
+    more = found.length > 0
+  }
+  return all.filter(([pid, , name]) => ours.has(pid) && /^WPENetwork/.test(name)).map(([pid]) => pid)
+}
+
+/** Goes through it all once. Gives how each check went, and what of the browser itself broke meanwhile, if anything did. */
 async function onAPhone(kind) {
   const phone = PHONES[kind]
+  const results = []
+  let broke = ''
   const check = (name, ok, detail = '') => {
     results.push(Boolean(ok))
     console.log(verdict(name, ok, detail, 900))
@@ -103,9 +126,13 @@ async function onAPhone(kind) {
   await new Promise((resolve) => elsewhere.listen(0, '127.0.0.1', resolve))
   const link = `http://127.0.0.1:${elsewhere.address().port}/`
   let opened
+  let network = []
   try {
     await it(at.home, ['create', title, '--id', id, '--html', html(link, 1)])
+    const before = networkProcesses()
     opened = await open('owner', { kind, context: devices[phone] })
+    network = networkProcesses().filter((pid) => !before.includes(pid))
+    opened.page.on('crash', () => (broke = 'the tab crashed'))
     const { page, context, problems, leaked } = opened
     const card = page.locator('.page-card', { hasText: title })
     const more = card.getByRole('button', { name: /^More for / })
@@ -263,19 +290,32 @@ async function onAPhone(kind) {
   } catch (err) {
     check(`the check on the ${phone} came to its end (${err.message.split('\n')[0]})`, false, err.stack)
   } finally {
+    const now = networkProcesses()
+    if (network.some((pid) => !now.includes(pid))) broke = 'its process for the network ended'
     // WebKit can take half a minute to close. It is not waited for: Playwright ends it with this script
     await Promise.race([opened?.browser.close().catch(() => {}), sleep(3000)])
     await it(at.home, ['delete', id]).catch(() => {})
     elsewhere.close()
     rmSync(folder, { recursive: true, force: true })
   }
+  return { went: results, broke }
 }
 
-for (const kind of kinds) {
-  const begun = Date.now()
-  stoodStill = 0
-  await onAPhone(kind)
-  console.log(`  ${((Date.now() - begun) / 1000).toFixed(1)} s, at ${APP}. The site stood still for ${(stoodStill / 1000).toFixed(1)} s of it as taps waited`)
-}
+for (const kind of kinds)
+  for (let again = false; ; again = true) {
+    const begun = Date.now()
+    stoodStill = 0
+    const { went, broke } = await onAPhone(kind)
+    console.log(`  ${((Date.now() - begun) / 1000).toFixed(1)} s, at ${APP}. The site stood still for ${(stoodStill / 1000).toFixed(1)} s of it as taps waited`)
+    // Begun anew once, and only where something failed and the browser itself is known to have broken: a
+    // failure in a browser that is whole is It's until it is shown not to be
+    if (broke && !again && !went.every(Boolean)) {
+      console.log(`::warning::The browser of the ${PHONES[kind]} broke (${broke}), and not It. What failed in it is not counted, and the phone is begun anew`)
+      continue
+    }
+    if (broke) console.log(`  the browser broke meanwhile: ${broke}`)
+    results.push(...went)
+    break
+  }
 console.log(`\n${results.filter(Boolean).length} of ${results.length} passed`)
 process.exit(results.every(Boolean) ? 0 : 1)
