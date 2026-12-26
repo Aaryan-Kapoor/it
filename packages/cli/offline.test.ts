@@ -1510,7 +1510,7 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
 
   test.each([
     ['is not laid out anew, which it could notice, where nothing comes in', '', [0, 0, 255]],
-    ['is laid out anew, in the size it had, where something was put at its end', 'animation: in 1s forwards', [0, 200, 255]],
+    ['is laid out anew, in the size it had, where something was put at its end', 'animation: in 2.8s forwards', [0, 200, 255]],
   ] as const)(
     '%s',
     async (_, moves, colour) => {
@@ -1518,8 +1518,8 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
         read: filesOf({
           'index.html': `<!doctype html><style>@keyframes in { from { opacity: 0 } to { opacity: 1 } } body { margin: 0; background: rgb(0, 0, 255) }
             p { margin: 0; height: 60px; background: rgb(250, 120, 0); ${moves} }</style><body><p></p>
-            <script>const from = innerHeight; let other = false
-              addEventListener('resize', () => { if (innerHeight !== from) other = true; else if (other) document.body.style.background = 'rgb(0, 200, 255)' })</script>`,
+            <script>let other = false
+              addEventListener('resize', () => { if (innerHeight !== 800) other = true; else if (other) document.body.style.background = 'rgb(0, 200, 255)' })</script>`,
         }),
         version: 1,
         revision: 0,
@@ -1541,11 +1541,11 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
       const came = await draw(browser, {
         read: filesOf({
           'index.html': `<!doctype html><style>@keyframes in { from { opacity: 0 } to { opacity: 1 } } body { margin: 0 } canvas { display: block }
-            p { margin: 0; height: 60px; background: rgb(250, 120, 0); animation: in 1s forwards }</style><body><p></p><canvas></canvas>
+            p { margin: 0; height: 60px; background: rgb(250, 120, 0); animation: in 2.8s forwards }</style><body><p></p><canvas></canvas>
             <script>const on = document.querySelector('canvas'); let soon
-              const again = () => { const to = on.getContext('2d'); to.fillStyle = 'rgb(0, 200, 255)'; to.fillRect(0, 0, on.width, on.height) }
+              const again = (colour = 'rgb(0, 200, 255)') => { const to = on.getContext('2d'); to.fillStyle = colour; to.fillRect(0, 0, on.width, on.height) }
               const clear = () => { on.width = innerWidth; on.height = innerHeight }
-              clear(); again(); addEventListener('resize', () => { clear(); ${then} })</script>`,
+              clear(); again('rgb(90, 90, 90)'); addEventListener('resize', () => { clear(); ${then} })</script>`,
         }),
         version: 1,
         revision: 0,
