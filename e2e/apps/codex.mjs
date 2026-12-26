@@ -581,7 +581,9 @@ trust_level = "trusted"
     Array.isArray(hooks) && hooks.length === 4 && hooks.every((h) => h.trustStatus === 'untrusted'),
     Array.isArray(hooks) ? hooks.map((h) => h.trustStatus).join() : '',
   )
-  check('it status says the same: the hooks need approval', (await codexState())?.addon === 'needs_approval', JSON.stringify(await codexState()))
+  // `it status` takes long on Windows, so each answer is read once, and shown where it was not the one expected
+  const unapproved = await codexState()
+  check('it status says the same: the hooks need approval', unapproved?.addon === 'needs_approval', JSON.stringify(unapproved))
 
   // Turned off in Codex's own settings, written as Codex's clients write them
   const settings = await appServer()
@@ -592,13 +594,16 @@ trust_level = "trusted"
   )
   const offLine = await pluginLine()
   check('turned off in Codex’s settings, Codex lists It’s plugin as off', !off && /^it-bridge@it\s+installed, disabled\b/.test(offLine), off ?? offLine)
-  check('and it status says it is turned off', (await codexState())?.addon === 'disabled', JSON.stringify(await codexState()))
+  const turnedOff = await codexState()
+  check('and it status says it is turned off', turnedOff?.addon === 'disabled', JSON.stringify(turnedOff))
   await enabled(true).catch(() => {})
   await settings.close()
+  const onLine = await pluginLine()
+  const turnedOn = await codexState()
   check(
     'turned on again, both say it is on and its hooks still need approval',
-    /^it-bridge@it\s+installed, enabled\b/.test(await pluginLine()) && (await codexState())?.addon === 'needs_approval',
-    JSON.stringify(await codexState()),
+    /^it-bridge@it\s+installed, enabled\b/.test(onLine) && turnedOn?.addon === 'needs_approval',
+    JSON.stringify({ onLine, turnedOn }),
   )
 
   // It's own It, and a browser paired as the owner's, for the page to come up on. Started before
@@ -661,7 +666,8 @@ trust_level = "trusted"
     Array.isArray(hooks) && hooks.length === 4 && hooks.every((h) => h.trustStatus === 'trusted'),
     Array.isArray(hooks) ? hooks.map((h) => h.trustStatus).join() : hooks.message,
   )
-  check('and it status says the add-on is connected', (await codexState())?.addon === 'connected', JSON.stringify(await codexState()))
+  const approved = await codexState()
+  check('and it status says the add-on is connected', approved?.addon === 'connected', JSON.stringify(approved))
 
   // ---------------------------------------------------------------------------------------
   // 2. A click comes back into the conversation as a new turn
