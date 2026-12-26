@@ -28,7 +28,7 @@ export function keepIn(store: Storage, name: string, value: string): boolean {
 }
 
 const DISPLAY = 'it.display'
-/** The key of a browser that had no room to keep it yet, which this tab goes by until it has. */
+/** The key of a browser that had no room to keep it yet, or was let go of, which this tab goes by until it is kept. */
 let unkept: string | null = null
 const REGISTERED = 'it.display.session'
 /**
@@ -45,7 +45,9 @@ export function displayKey(): string {
       .replace(/=+$/, '')
     unkept = key
   }
-  if (key === unkept && keepIn(localStorage, DISPLAY, key)) unkept = null
+  // Not where everything was let go of: a tab that has yet to hear that it is not paired any more,
+  // as while It cannot be reached, goes on drawing itself, and nothing of the site's is to be left here
+  if (key === unkept && !letGoOfAll && keepIn(localStorage, DISPLAY, key)) unkept = null
   return key
 }
 
@@ -127,6 +129,8 @@ export const keptFor = (): string | null => {
 // nothing is begun for a person whose things were let go of: a tab may go on taking itself for
 // theirs a moment longer than the browser is.
 let everything = 0
+/** Whether everything was let go of here, and the browser is paired for nobody since. */
+let letGoOfAll = false
 const lettings = new Map<string, number>()
 const gone = new Set<string>()
 const tellers = new Set<(person: string | null, whole: boolean) => void>()
@@ -143,6 +147,7 @@ export const whenLetGo = (fn: (person: string | null, whole: boolean) => void): 
 /** The browser is paired for this person, on the backend's own word: what it keeps from now on is kept for them. */
 export function keepFor(person: string): void {
   gone.delete(person)
+  letGoOfAll = false
   // Whatever was erased from here before, a browser that is paired has nothing to say of it
   erased = false
   try {
@@ -180,8 +185,10 @@ const allTheirs = (person: string | null): boolean => {
  * `whole` says that everything here was theirs.
  */
 function letGoHere(person: string | null, whole: boolean): void {
-  if (whole) everything++
-  else if (person !== null) lettings.set(person, (lettings.get(person) ?? 0) + 1)
+  if (whole) {
+    everything++
+    letGoOfAll = true
+  } else if (person !== null) lettings.set(person, (lettings.get(person) ?? 0) + 1)
   if (person !== null) gone.add(person)
   emptied(sessionStorage, whole ? undefined : namedFor(person))
   for (const fn of tellers) fn(person, whole)

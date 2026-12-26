@@ -2674,6 +2674,14 @@ describe('the owner, where It has workspaces', () => {
     }
     let taken: (said: { actionId: string }) => void
     let n = 0
+    /** What was pressed in a test, and what ends it: a press that waits behind another goes by itself half a minute later, while another test looks. */
+    const pressed: Promise<unknown>[] = []
+    const ends: (() => void)[] = []
+    afterEach(async () => {
+      for (const what of ['actions:submit', 'actions:message', 'notifications:answer']) answers[what] = () => ({ actionId: 'action-1' })
+      for (const end of ends.splice(0)) end()
+      await act(async () => void (await Promise.allSettled(pressed.splice(0))))
+    })
     /** A press on the page, which It takes when the test says so, or a message to its agent. */
     const press = async (kind: 'click' | 'message' | 'answer' = 'click') => {
       const { answerNotification, message, submit } = await import('./outbox')
@@ -2689,6 +2697,7 @@ describe('the owner, where It has workspaces', () => {
               ? message(client, 'user-1', 'page-1', id, 'Hello')
               : submit(client, 'user-1', 'page-1', envelope, () => true)
         sent.catch(() => {})
+        pressed.push(sent)
         await tick(5)
       })
       return { sent }
@@ -2696,8 +2705,12 @@ describe('the owner, where It has workspaces', () => {
     beforeEach(async () => {
       cookie = CODES.ownercode00000000001!
       watched['artifacts:get'] = { ...PAGES[0]!, machineSeenAt: Date.now(), said: null }
-      const held = () => new Promise((resolve) => (taken = resolve as typeof taken))
-      Object.assign(answers, { 'actions:submit': held, 'actions:message': held })
+      const held = () =>
+        new Promise((resolve) => {
+          taken = resolve as typeof taken
+          ends.push(() => resolve({ actionId: 'action-1' }))
+        })
+      Object.assign(answers, { 'actions:submit': held, 'actions:message': held, 'notifications:answer': held })
       await start('/')
       await go('/p/plan')
       expect(asks()).toEqual([true, true])
@@ -2895,7 +2908,6 @@ describe('the owner, where It has workspaces', () => {
     })
 
     test('go on being asked for where the answer is to a notification, which may be on Pages', async () => {
-      answers['notifications:answer'] = () => new Promise(() => {})
       await press('answer')
       expect(asks()).toEqual([true, true])
     })
@@ -4319,6 +4331,103 @@ describe('erasing everything', () => {
     expect(host.textContent).toContain('This browser was signed out from another tab or another of your browsers')
     expect(kept()).toEqual([])
     expect(errors).toEqual([])
+  })
+
+  test.each(['in this tab', 'in another tab, with It out of reach of this one'])(
+    'with presses, a message and a retry on their way, erased %s: nothing of it is in the browser then, nor in the minute after',
+    async (where) => {
+      const here = where === 'in this tab'
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = [
+        { id: 'page-1', slug: 'plan', title: 'Plan', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', pending: 0, pinned: false },
+      ]
+      watched['artifacts:get'] = { ...(watched['artifacts:list'] as object[])[0], machineSeenAt: Date.now(), said: null }
+      const unanswered = () => new Promise(() => {})
+      Object.assign(answers, {
+        'actions:submit': ({ artifactId }: { artifactId: string }) => (artifactId === 'page-1' ? unanswered() : Promise.reject(new Error('Server Error'))),
+        'actions:message': unanswered,
+        'account:requestDeletion': () => {
+          cookie = null
+          return null
+        },
+      })
+      await start(here ? '/settings' : '/p/plan')
+      const { message, submit } = await import('./outbox')
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date', 'performance'] })
+      const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+      try {
+        const press = (page: string, n: number, there = true) =>
+          void submit(
+            client as never,
+            'user-1',
+            page,
+            { v: 1, clientActionId: `click-000${n}`, name: 'pick', payload: '{}', contentVersion: 1 },
+            () => there,
+          ).catch(() => {})
+        // The first is not answered, the second and the message wait behind it, and the page of the third has gone, so that it is tried again by itself
+        press('page-1', 1)
+        press('page-1', 2)
+        void message(client as never, 'user-1', 'page-1', 'click-0003', 'Hello').catch(() => {})
+        press('page-2', 4, false)
+        await pass(200)
+        expect(kept().filter((name) => name.startsWith('it.outbox.')).length).toBe(4)
+        if (here) {
+          const erasing = confirmErasing()
+          for (let i = 0; i < 40; i++) await vi.advanceTimersByTimeAsync(50)
+          await erasing
+          expect(host.textContent).toContain('Everything It held is being erased')
+        } else {
+          expect(unasked.has('artifacts:list')).toBe(true)
+          vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => Promise.reject(new TypeError('no connection'))),
+          )
+          for (const name of Object.keys(localStorage)) if (name.startsWith('it.')) localStorage.removeItem(name)
+          window.dispatchEvent(new StorageEvent('storage', { key: 'it.letgo', newValue: 'user-1' }))
+          await pass(50)
+        }
+        for (let second = 0; second < 60; second++) {
+          expect([second, ...kept()]).toEqual([second])
+          await pass(1000)
+        }
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  test('another tab that cannot reach It just then, and goes on drawing the site, keeps nothing of it, and has a name again only once it is paired again', async () => {
+    cookie = CODES.ownercode00000000001!
+    const session = await start('/settings')
+    const { displayKey, navigate } = await import('./lib')
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => {
+        throw new TypeError('no connection')
+      }),
+    )
+    for (const name of Object.keys(localStorage)) if (name.startsWith('it.')) localStorage.removeItem(name)
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'it.letgo', newValue: 'user-1' }))
+      await tick()
+    })
+    // It is still the paired site, as the tab was told of nothing else, and the person goes about in it
+    for (const path of ['/', '/machines', '/settings'])
+      await act(async () => {
+        navigate(path)
+        await tick()
+      })
+    expect(host.textContent).not.toContain('Pair this browser')
+    expect(kept()).toEqual([])
+    // It goes by one name all the while, which is kept by nothing but the tab
+    const name = displayKey()
+    expect([displayKey(), kept()]).toEqual([name, []])
+    // Back, and paired anew
+    cookie = { session: 'session-9', role: 'owner', user: 'user-2' }
+    vi.stubGlobal('fetch', vi.fn(door))
+    await act(async () => void (await session.recheck()))
+    await settle()
+    expect(localStorage.getItem('it.display')).toBe(displayKey())
   })
 
   test('another tab that is open says that It has to be set up again, until the browser is paired again, and keeps nothing to say it by', async () => {
