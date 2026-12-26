@@ -2361,6 +2361,29 @@ describe('the owner, where It has workspaces', () => {
       expect(toast()).toBeNull()
     })
 
+    test('is noted as seen where it is archived too, and in no list, and one that is not this person’s is not', async () => {
+      watched['workspaces:list'] = []
+      watched['workspaces:get'] = open({ archivedAt: Date.now() })
+      await start(`/w/${KEY}`)
+      expect(localStorage.getItem('it.grid.seen')).toContain(`w:${KEY}`)
+      const { ConvexError } = await import('convex/values')
+      watched['workspaces:get'] = () => {
+        throw new ConvexError({ code: 'not_found', message: 'No such workspace.' })
+      }
+      const { navigate } = await import('./lib')
+      await act(async () => {
+        navigate('/')
+        await tick()
+      })
+      localStorage.removeItem('it.grid.seen')
+      await act(async () => {
+        navigate('/w/wnoneofhersaaaaaaaa')
+        await tick()
+      })
+      await settle()
+      expect(localStorage.getItem('it.grid.seen') ?? '').not.toContain('wnoneofhers')
+    })
+
     test('says that the page it shows was deleted, and stays where it is', async () => {
       await start(`/w/${KEY}`)
       const { ConvexError } = await import('convex/values')
