@@ -3570,6 +3570,62 @@ describe('large files', () => {
     }
   })
 
+  test('what has arrived of a file waits a day for the rest, and goes then', async () => {
+    clock.start()
+    const small = randomBytes(30)
+    const [slept, left] = [filmPrefix('slept'), filmPrefix('left')]
+    for (const prefix of [slept, left]) {
+      await stage(prefix, [entry('film.webm', small)])
+      expect((await part(prefix, small, 0, 20)).json()).toEqual({ ok: true, next: 20 })
+    }
+    // A phone that slept through the night
+    clock.pass(23 * 3600)
+    expect((await part(slept, small, 20, 5)).json()).toEqual({ ok: true, next: 25 })
+    // A day and more after the last of it, and an hour less after the last of the other
+    clock.pass(2 * 3600)
+    expect((await part(slept, small, 25, 5)).json()).toEqual({ ok: true })
+    expect((await part(left, small, 20, 10)).json()).toEqual({ error: 'out_of_order', next: 0 })
+  })
+
+  test('where the disk has no room for a file, what has waited ten minutes for the rest of another makes way, and nothing else does', async () => {
+    clock.start()
+    const real = (await vi.importActual<typeof import('node:fs/promises')>('node:fs/promises')).statfs
+    const own = make()
+    const small = randomBytes(30)
+    const [old, late, none] = [filmPrefix('way-old'), filmPrefix('way-late'), filmPrefix('way-none')]
+    const tmp = path.join(own.settings.dir, 'tmp')
+    // Room for nothing more, until one of the files that wait here has gone
+    let waits = Number.POSITIVE_INFINITY
+    vi.mocked(fsp.statfs).mockImplementation((async () => ({
+      bavail: 2 * 1024 ** 3 + (arrivingUnder(tmp).length < waits ? 30 : 0),
+      bsize: 1,
+    })) as unknown as typeof real)
+    const declare = (prefix: string) => control('stage', { prefix, files: [entry('film.webm', small)] }, undefined, { on: own.content })
+    try {
+      for (const prefix of [old, late]) {
+        expect((await declare(prefix)).status).toBe(200)
+        expect((await part(prefix, small, 0, 20, { on: own.content })).status).toBe(200)
+        if (prefix === old) clock.pass(599)
+      }
+      waits = 2
+      expect(arrivingUnder(tmp)).toHaveLength(2)
+      // A second short of ten minutes nothing goes
+      expect((await declare(none)).status).toBe(507)
+      expect(arrivingUnder(tmp)).toHaveLength(2)
+      clock.pass(1)
+      // Its own file does not make way for itself
+      expect((await declare(old)).status).toBe(507)
+      expect(arrivingUnder(tmp)).toHaveLength(2)
+      expect((await declare(none)).status).toBe(200)
+      expect(arrivingUnder(tmp)).toHaveLength(1)
+      expect((await part(late, small, 20, 10, { on: own.content })).json()).toEqual({ ok: true })
+      expect((await part(old, small, 20, 10, { on: own.content })).json()).toEqual({ error: 'out_of_order', next: 0 })
+    } finally {
+      vi.mocked(fsp.statfs).mockImplementation(real)
+      await own.content.close()
+    }
+  })
+
   test('a file arriving in parts that is declared again, for a fresh grant, is asked room only for what is still to come of it', async () => {
     // A disk with room for the file and the 2 GB It leaves free, and a little more: as each part
     // arrives, it has that much less

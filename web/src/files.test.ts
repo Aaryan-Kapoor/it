@@ -268,6 +268,50 @@ describe('a click with files', () => {
     expect([b.state.submitted.length, c.state.submitted.length]).toEqual([1, 1])
   }, 30_000)
 
+  test('left by a tab that has gone goes on, in the next, from the part of a large file that had arrived, and is whole where only its last byte was missing', async () => {
+    const part = UPLOAD.partBytes
+    for (const [id, over] of [
+      ['click-film-0003', 100],
+      ['click-film-0004', 1],
+    ] as const) {
+      const b = it()
+      const film = new File([new Uint8Array(2 * part + over).fill(over)], 'film.webm', { type: 'video/webm' })
+      let there = true
+      let held = 0
+      let gone = false
+      const asked: (number | undefined)[] = []
+      // As the door takes parts: the one that comes next, or the first, which begins the file afresh
+      b.state.door = (_n, offset) => {
+        asked.push(offset)
+        if (held === 2 * part && !gone) return 'offline'
+        if (offset === 0) held = 0
+        if (offset !== held) return { next: held }
+        held = Math.min(held + part, film.size)
+        return 200
+      }
+      const done = submit(b.client, 'alice', 'page1', envelope(id, '{"film":{"file":1}}'), () => there, undefined, [film])
+      await vi.waitFor(() => expect(asked).toEqual([0, part, 2 * part]))
+      // That tab does no more
+      b.state.prepare = () => new ConvexError({ code: 'unavailable', message: 'gone' })
+      there = false
+      await expect(done).rejects.toBeInstanceOf(ConvexError)
+      // Another tab, which has only what was kept
+      gone = true
+      asked.length = 0
+      vi.resetModules()
+      const [kept, lib, next] = [await import('./kept'), await import('./lib'), await import('./outbox')]
+      kept.keepBytesIn(bytes)
+      lib.keepFor('alice')
+      next.outboxBelongsTo('alice')
+      const c = it()
+      c.state.door = b.state.door
+      await next.drain(c.client, 'alice')
+      await vi.waitFor(() => expect(c.state.submitted).toHaveLength(1))
+      expect([over, asked]).toEqual([over, over === 1 ? [2 * part] : [film.size - 1, 2 * part]])
+      await vi.waitFor(() => expect(stored()).toEqual([]))
+    }
+  }, 30_000)
+
   test('goes on uploading once the connection is back, however often it dropped before', async () => {
     const b = it()
     // The connection drops in the middle of two uploads in a row, and is then back

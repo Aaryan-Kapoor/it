@@ -729,7 +729,8 @@ async function attach(
         return taken.id
       }
       if (!mine()) throw new Error('This browser’s pairing has ended.')
-      const bytes = inHand.get(key) ?? (await kept_().get(key))
+      const here = inHand.get(key)
+      const bytes = here ?? (await kept_().get(key))
       if (!bytes || bytes.length !== files.length)
         throw new ConvexError({ code: 'invalid', message: 'The files of this action are not kept in this browser any more, so it cannot be sent.' })
       // Only those It does not have whole yet
@@ -740,7 +741,7 @@ async function attach(
         const total = files.reduce((t, f) => t + f.size, 0)
         // How far a message's files have got is shown under it while they go; a page's click shows its own
         const heard = 'workspace' in to ? (sent: number) => noteProgress(key, before + sent, total) : undefined
-        if ((await upload(n, bytes[n - 1]!, files[n - 1]!, taken.grant!, heard)) === 'again') break
+        if ((await upload(n, bytes[n - 1]!, files[n - 1]!, taken.grant!, heard, !here)) === 'again') break
       }
       if (++rounds > 2) throw new ConvexError({ code: 'unavailable', message: 'The files were not all taken.' })
     } catch (err) {
@@ -756,10 +757,11 @@ async function attach(
 /**
  * Sends one file to the door, under the grant It gave for exactly its bytes: whole, where one
  * request carries it, and otherwise in parts. 'again' where the grant has run out and another
- * is to be asked for.
+ * is to be asked for. `left` says that another tab may have sent some of it, or this one before
+ * it was loaded again.
  */
-export async function upload(n: number, file: Blob, what: Carried, grant: string, onSent?: (bytes: number) => void): Promise<'done' | 'again'> {
-  if (file.size > UPLOAD.requestBytes) return inParts(n, file, what, grant, onSent)
+export async function upload(n: number, file: Blob, what: Carried, grant: string, onSent?: (bytes: number) => void, left = false): Promise<'done' | 'again'> {
+  if (file.size > UPLOAD.requestBytes) return inParts(n, file, what, grant, onSent, left)
   let answered: Response
   try {
     answered = await putBytes(`/upload/${n}`, { authorization: `Bearer ${grant}`, 'x-it-sha256': what.sha256 }, file, onSent)
@@ -774,13 +776,26 @@ export async function upload(n: number, file: Blob, what: Carried, grant: string
  * Sends a file in parts, one after another, each saying where in the file it begins, and going
  * on from wherever the door says the next is to begin. A file whose grant runs out part of the
  * way goes on, under the next, from where it had got to.
+ *
+ * How far one had got that was `left` is not known in this tab, and one begun from its start is
+ * begun afresh, with what had arrived of it gone. So its last byte alone is offered first: the
+ * door says which part comes next, and that is hardly ever this one. Where it is, the file is
+ * whole.
  */
-async function inParts(n: number, file: Blob, what: Carried, grant: string, onSent?: (bytes: number) => void): Promise<'done' | 'again'> {
+async function inParts(
+  n: number,
+  file: Blob,
+  what: Carried,
+  grant: string,
+  onSent: ((bytes: number) => void) | undefined,
+  left: boolean,
+): Promise<'done' | 'again'> {
   const which = `${what.sha256}:${n}`
+  let asks = left && !reached.has(which)
   // Told to go on from somewhere else, as where a part's answer was lost: so many times in a row and no more
   let elsewhere = 0
   try {
-    for (let offset = reached.get(which) ?? 0; offset < file.size; ) {
+    for (let offset = reached.get(which) ?? (asks ? file.size - 1 : 0); offset < file.size; ) {
       const length = Math.min(UPLOAD.partBytes, file.size - offset)
       let answered: Response
       try {
@@ -789,7 +804,8 @@ async function inParts(n: number, file: Blob, what: Carried, grant: string, onSe
           `/upload/${n}`,
           { authorization: `Bearer ${grant}`, 'x-it-sha256': what.sha256, 'x-it-offset': String(offset) },
           file.slice(offset, offset + length),
-          onSent && ((sent) => onSent(from + sent)),
+          // The last byte alone says nothing of how much has gone
+          asks ? undefined : onSent && ((sent) => onSent(from + sent)),
         )
       } catch {
         throw cannotSend()
@@ -808,6 +824,7 @@ async function inParts(n: number, file: Blob, what: Carried, grant: string, onSe
       else if (++elsewhere > 5) throw new ConvexError({ code: 'unavailable', message: 'The file could not be sent just now.' })
       offset = next ?? offset + length
       reached.set(which, offset)
+      asks = false
     }
     reached.delete(which)
     return 'done'

@@ -991,6 +991,9 @@ async function room(it: Service, bytes: number): Promise<boolean> {
     return true
   }
 }
+/** Whether there is, once what waits here for the rest of some other file has made way where there is not. */
+const roomFor = async (it: Service, prefix: string, bytes: number): Promise<boolean> =>
+  (await room(it, bytes)) || ((await it.files.makeRoom(prefix)) && room(it, bytes))
 /** The answer where there is not: it says how much It leaves free, for whoever asked to say so. */
 const noRoom = (it: Service, prefix: string, bytes: number) => {
   it.log.seldom('disk.full', prefix.split('/')[1] ?? '', { prefix, bytes, keepFree: it.keepFree }, 'warn')
@@ -1055,7 +1058,7 @@ async function upload(it: Service, request: Request): Promise<Response> {
   // A file may be empty, and a request for one may arrive with no body at all
   if (!request.body && declared.size !== 0) return refuse(400, 'no_body')
   // What is still to come of the file has to fit on the disk beside what It leaves free
-  if (!(await room(it, declared.size - (part?.offset ?? 0)))) return noRoom(it, prefix, declared.size - (part?.offset ?? 0))
+  if (!(await roomFor(it, prefix, declared.size - (part?.offset ?? 0)))) return noRoom(it, prefix, declared.size - (part?.offset ?? 0))
   // The bytes are checked against the size and the checksum as they arrive, and a file is put
   // in place only when it is whole and right. Bytes that are not what was declared are the
   // caller's mistake. Anything else is the disk's trouble, and the caller is told to try again.
@@ -1268,7 +1271,7 @@ async function control(it: Service, request: Request, asked: Asked): Promise<Res
     // of one that is coming in parts, as it is when the same files are declared again for a fresh grant
     const there = await it.files.stored(prefix)
     const toCome = clean.reduce((n, f) => n + (there.get(nameOf(f.path)) === f.size ? 0 : f.size - it.files.nextPart(prefix, f.path, f)), 0)
-    if (!(await room(it, toCome))) return noRoom(it, prefix, toCome)
+    if (!(await roomFor(it, prefix, toCome))) return noRoom(it, prefix, toCome)
     await it.files
       .declare(prefix, clean, (move) =>
         it.records.together(() => {
