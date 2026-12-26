@@ -357,6 +357,29 @@ const pi = (m: { home: string; bin: string }) => {
   return () => (existsSync(path.join(m.home, 'pi-was-run')) ? readFileSync(path.join(m.home, 'pi-was-run'), 'utf8').trim().split('\n') : [])
 }
 
+/** A stand-in for Hermes's own command, at a version: it lists It's plugin once its files are in Hermes's folder, as enabled once it was told to enable it. */
+const hermes = (m: { bin: string }, version: string) =>
+  writeFileSync(
+    path.join(m.bin, 'hermes'),
+    [
+      '#!/bin/sh',
+      'PATH=/bin:/usr/bin',
+      'folder="$HOME/.hermes"',
+      'case "$*" in',
+      `  --version) echo "Hermes Agent v${version}" ;;`,
+      '  "plugins enable it-bridge") : > "$HOME/hermes-on" ;;',
+      '  "plugins disable it-bridge") rm -f "$HOME/hermes-on" ;;',
+      '  "plugins list --json --no-bundled")',
+      '    if [ ! -f "$folder/plugins/it-bridge/plugin.yaml" ]; then echo "[]"',
+      '    elif [ -f "$HOME/hermes-on" ]; then echo \'[{"name":"it-bridge","status":"enabled"}]\'',
+      '    else echo \'[{"name":"it-bridge","status":"disabled"}]\'; fi ;;',
+      'esac',
+      'exit 0',
+      '',
+    ].join('\n'),
+    { mode: 0o755 },
+  )
+
 /**
  * It's program as a command that the program gives an agent names it, on a machine of a test's:
  * `it`, and on Windows its whole path in that machine's It folder or `it.exe` (`itForAgent`).
@@ -7355,6 +7378,35 @@ describe.skipIf(process.platform !== 'linux' || !python)('a setup that leads a p
     }
   }, 60_000)
 
+  test('leaves out a connected Hermes that is older than the oldest It takes, says to update it and takes its add-on out, which a setup with nobody at the terminal, as an update of It runs it, does not', async () => {
+    let wanted: string[] = []
+    const here = await setUpHere((asked) => {
+      if (asked.path === 'machines:me') return { id: 'machine-1', name: 'the desk', wanted }
+      if (asked.path !== 'machines:choose') return null
+      wanted = asked.args.harnesses as string[]
+      return { wakes: [] }
+    })
+    const addon = path.join(here.m.home, '.hermes', 'plugins', 'it-bridge', 'plugin.yaml')
+    try {
+      hermes(here.m, '0.20.5')
+      await atTerminal(here.m, ['setup', '--only', 'hermes'], here.env)
+      expect([wanted, existsSync(addon)]).toEqual([['hermes'], true])
+      // As one that was connected by an It from before, which took older ones
+      hermes(here.m, '0.20.4')
+      await run(here.m, ['setup'], here.env)
+      expect([wanted, existsSync(addon)]).toEqual([['hermes'], true])
+      const shown = standing((await atTerminal(here.m, ['setup'], here.env)).shown)
+      expect(shown).toContain('! Hermes Agent: It needs Hermes Agent 0.20.5 or newer, and this one is 0.20.4. Update Hermes Agent, then run `it setup` again.')
+      expect([wanted, existsSync(addon)]).toEqual([[], false])
+      // Updated, it is connected again
+      hermes(here.m, '0.20.5')
+      await atTerminal(here.m, ['setup', '--only', 'hermes'], here.env)
+      expect([wanted, existsSync(addon)]).toEqual([['hermes'], true])
+    } finally {
+      await here.close()
+    }
+  }, 120_000)
+
   test('ends, where an agent app was found and left unconnected, by naming it and saying that `it setup` connects it', async () => {
     const here = await setUpHere((asked) => (asked.path === 'machines:choose' ? { wakes: [] } : null))
     try {
@@ -8762,27 +8814,8 @@ describe.skipIf(process.platform === 'win32')('`it setup`, and which agent apps 
 
   test('run from a Hermes conversation, it tells the agent to pass on Hermes’s note, whole: to restart it, the command that lets clicks in, and to send a message in a saved conversation opened again', async () => {
     const m = machine()
-    // A stand-in for Hermes's own command, of a Hermes that says nothing when a saved conversation is opened again: it lists It's plugin once its files are in Hermes's folder, as enabled once it was told to enable it
-    writeFileSync(
-      path.join(m.bin, 'hermes'),
-      [
-        '#!/bin/sh',
-        'PATH=/bin:/usr/bin',
-        'folder="$HOME/.hermes"',
-        'case "$*" in',
-        '  --version) echo "Hermes Agent v0.23.0" ;;',
-        '  "plugins enable it-bridge") : > "$HOME/hermes-on" ;;',
-        '  "plugins disable it-bridge") rm -f "$HOME/hermes-on" ;;',
-        '  "plugins list --json --no-bundled")',
-        '    if [ ! -f "$folder/plugins/it-bridge/plugin.yaml" ]; then echo "[]"',
-        '    elif [ -f "$HOME/hermes-on" ]; then echo \'[{"name":"it-bridge","status":"enabled"}]\'',
-        '    else echo \'[{"name":"it-bridge","status":"disabled"}]\'; fi ;;',
-        'esac',
-        'exit 0',
-        '',
-      ].join('\n'),
-      { mode: 0o755 },
-    )
+    // A Hermes that says nothing when a saved conversation is opened again
+    hermes(m, '0.23.0')
     const b = await mine(m)
     try {
       const setup = await run(m, ['setup', '--no-service', '--only', 'hermes'], { ...b.env, HERMES_SESSION_ID: '20261110_120000_abcd' })
