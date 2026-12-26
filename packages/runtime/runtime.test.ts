@@ -3436,6 +3436,59 @@ describe('a newer version of the page', () => {
     expect(told()).toEqual([])
   })
 
+  test('a field is told of by its label, however the page gives it one, in a page that changes as the person types', async () => {
+    const { p, port } = shown(
+      `<h2>Trip</h2><label for="a">Name</label><input id="a">
+       <label>Town <input id="b"></label>
+       <label for="c">Street</label><label for="c">and number</label><input id="c">
+       <input id="d" aria-label="Post code"><p>Anything else</p><input id="e">
+       <ul><li><label><input type="checkbox" id="f"> Milk</label></li><li><input type="checkbox" id="g"> <span>Eggs</span></li></ul>`,
+    )
+    const { document } = p.w
+    const at = (id: string) =>
+      port.sent
+        .filter((m) => m.type === 'it:carry')
+        .at(-1)
+        .carry.typed.fields.find((f: any) => f.name === `#${id}`)
+        .at.split('\n')
+    const put = (id: string, value: string | boolean) => typeIn(p, document.getElementById(id), value)
+    for (const id of ['a', 'b', 'c', 'd', 'e']) put(id, 'x')
+    for (const id of ['f', 'g']) put(id, true)
+    // Its own words first; for one with none, those before it; and the row and the heading it is in
+    expect(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => [at(id)[0], at(id)[2], at(id)[3], at(id)[5]])).toEqual([
+      ['Name', '', '', 'Trip'],
+      ['Town', '', '', 'Trip'],
+      ['Street and number', '', '', 'Trip'],
+      ['Post code', '', '', 'Trip'],
+      ['', '', 'Anything else', 'Trip'],
+      ['Milk', 'Milk', '', 'Trip'],
+      ['Eggs', 'Eggs', '', 'Trip'],
+    ])
+    // Another label for it, one taken away, and one with other words: each is told as it is by then
+    document.querySelector('[for=a]').textContent = 'Full name'
+    document.querySelector('[for=c]').remove()
+    document.querySelector('p').outerHTML = '<label for="e">Remarks</label>'
+    put('b', 'xy')
+    expect(['a', 'c', 'e'].map((id) => at(id)[0])).toEqual(['Full name', 'and number', 'Remarks'])
+  })
+
+  test('a tick in a long list does not have the browser look for the labels of each field', async () => {
+    const { p, port } = shown(Array.from({ length: 300 }, (_, i) => `<label><input type="checkbox" id="k${i}"> Item ${i}</label>`).join(''))
+    const own = Object.getOwnPropertyDescriptor(p.w.HTMLInputElement.prototype, 'labels') as PropertyDescriptor
+    let looks = 0
+    Object.defineProperty(p.w.HTMLInputElement.prototype, 'labels', {
+      ...own,
+      get() {
+        looks++
+        return own.get?.call(this)
+      },
+    })
+    typeIn(p, p.w.document.getElementById('k7'), true)
+    await p.advance(150)
+    expect(port.sent.filter((m) => m.type === 'it:carry').at(-1).carry.typed.fields).toMatchObject([{ name: '#k7', now: 'true' }])
+    expect(looks).toBe(0)
+  })
+
   test('a new version has no tick on the item that has come into the place of the one ticked, and goes on telling what stands', async () => {
     const list = (items: string[]) => `${items.map((x) => `<div><input type="checkbox"> <span>${x}</span></div>`).join('')}<input id="a">`
     const old = shown(list(['Milk', 'Eggs', 'Tea']))
