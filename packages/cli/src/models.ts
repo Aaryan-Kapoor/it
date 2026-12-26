@@ -8,7 +8,7 @@
 // server says what its threads can be given (t3.ts). Hermes Agent names its models only inside a
 // conversation, so it is not asked at all.
 import { type ChildProcess, spawn } from 'node:child_process'
-import { statSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { newer, type StartModelOffer, startModelsOf } from '@it/protocol'
 import { claudeFolder, profileOf } from './profiles'
@@ -287,13 +287,38 @@ export function opencodeOfferPrinted(printed: string): Said {
 /** Whether this OpenCode is of its second major version, whose commands are others. */
 export const secondOpenCode = (version: string | null | undefined): boolean => Boolean(version) && !newer('2.0.0', version!)
 
+/** The folder of the project that OpenCode was used in last, of those it lists, where it is still there. */
+export function lastProject(said: unknown, there: (folder: string) => boolean = existsSync): string | null {
+  const at = (p: any): number => Number(p?.time?.active ?? p?.time?.updated ?? 0) || 0
+  const listed = (Array.isArray(said) ? said : []).filter((p) => typeof p?.canonical === 'string' && path.isAbsolute(p.canonical) && there(p.canonical))
+  return listed.sort((a, b) => at(b) - at(a))[0]?.canonical ?? null
+}
+
+/**
+ * OpenCode is asked by its first version's own command. Its second is asked through its server's
+ * interface, by a server that is started for it and ends with it, since the one it would start
+ * otherwise stays. That version notes every folder it is asked in as one of the person's projects,
+ * and as the one used last, so it is asked in the project that was: its list of them stays as it
+ * is. Where it has none, it has not been used yet, and is given a database in memory to note it in.
+ * That is not done where it has, since who is signed in is kept in its own.
+ */
 async function askOpenCode(how: How): Promise<Said> {
-  const second = secondOpenCode(how.version)
-  // With a server of its own, which ends with it: the background server that it would start otherwise stays
-  const said = await asked<Exclude<Said, null>>(how, second ? ['api', '--standalone', 'GET', '/api/model'] : ['models', '--verbose'], '', {
-    all: (printed) => (second ? opencodeOffer(parsed(printed)) : opencodeOfferPrinted(printed)) ?? undefined,
-  })
-  return said === 'late' || said === 'failed' ? { why: said } : said
+  if (!secondOpenCode(how.version)) {
+    const said = await asked<Exclude<Said, null>>(how, ['models', '--verbose'], '', { all: (printed) => opencodeOfferPrinted(printed) ?? undefined })
+    return said === 'late' || said === 'failed' ? { why: said } : said
+  }
+  const get = (what: string, env = how.env) =>
+    asked<{ said: unknown }>({ ...how, env }, ['api', '--standalone', 'GET', what], '', { all: (printed) => ({ said: parsed(printed) }) })
+  const projects = await get('/api/project')
+  if (projects === null) return null
+  if (projects === 'late' || projects === 'failed') return { why: projects }
+  if (!Array.isArray(projects.said)) return { why: 'failed' }
+  const folder = lastProject(projects.said)
+  const models = await (folder
+    ? get(`/api/model?${new URLSearchParams({ 'location[directory]': folder })}`)
+    : get('/api/model', { ...how.env, OPENCODE_DB: ':memory:' }))
+  if (models === null) return null
+  return models === 'late' || models === 'failed' ? { why: models } : opencodeOffer(models.said)
 }
 
 const ASKS: Record<AskedApp, (how: How) => Promise<Said>> = { 'claude-code': askClaude, pi: askPi, opencode: askOpenCode }

@@ -1200,11 +1200,12 @@ export async function modelsInMenu(page, app, enough, { thread = false, ms = 90_
     await tab.waitForTimeout(1200)
     if (thread) {
       await tab.locator('.cp [data-menu="machine"]').click()
-      await tab.locator('.pop-switch').click()
+      await tab.locator('.pop-switch').click({ timeout: ms })
       await tab.keyboard.press('Escape')
     }
     await tab.locator('.cp [data-menu="model"]').click()
-    await tab.locator(`.pop-side-b[aria-label="${app}${thread ? ' in T3 Code' : ''}"]`).click()
+    // Its row is dim until its machine has said that it can start it
+    await tab.locator(`.pop-side-b[aria-label="${app}${thread ? ' in T3 Code' : ''}"]:not([aria-disabled])`).click({ timeout: ms })
     for (const end = Date.now() + ms; ; await sleep(500)) {
       seen.names = await tab.locator('.pop-list .pop-name').allInnerTexts()
       seen.said = (await tab.locator('.pop-list-said').allInnerTexts()).join(' ')

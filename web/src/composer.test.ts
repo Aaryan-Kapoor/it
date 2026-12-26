@@ -874,6 +874,15 @@ describe('the model', () => {
     expect(starts()[0]!.args).toMatchObject({ harness: 'claude-code', via: 't3', model: 'claude-opus-5-6' })
   })
 
+  test('a model chosen before of an app that never said which it has is said not to be known of, and the default is used', async () => {
+    offers = [{ id: 'm1', startModels: { 'claude-code': { models: [], efforts: [], why: 'late' } } }]
+    localStorage.setItem('it.start.choices', JSON.stringify({ model: { 'claude-code': 'opus' } }))
+    await shown()
+    await open()
+    expect(control('model')!.textContent).toBe('Claude Code’s default')
+    expect(composer()!.textContent).toContain('Which models Claude Code has on studio is not known now, so Claude Code’s default is used instead of opus.')
+  })
+
   test('a model chosen before of an app whose list is still on its way is what a start asks for, and not the app’s default', async () => {
     const all = {
       ...machine,

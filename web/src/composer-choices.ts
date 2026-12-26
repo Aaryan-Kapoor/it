@@ -84,6 +84,8 @@ export interface Choices {
   machineGone: string | null
   /** The model chosen last for this app, by its id, where the chosen machine does not offer it and the app's default is used. */
   modelGone: string | null
+  /** Whether that is only because the app has not said which models it has. */
+  modelsUnsaid: boolean
   /** The apps of the model menu's side list. */
   rows: AppRow[]
   /** The model chosen, or nothing for the app's own default. */
@@ -388,6 +390,7 @@ export function useChoices(those: readonly MachineRow[], now: number, { follows 
     instead,
     machineGone,
     modelGone,
+    modelsUnsaid: Boolean(offered?.why && offered.why !== 'none' && !offered.models.length),
     rows: appRows(machines, machine, now),
     // One that is remembered, of an app whose models are still on their way, is asked for by its own name meanwhile
     model: chosenModel

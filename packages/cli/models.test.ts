@@ -197,10 +197,11 @@ describe('asking an app', () => {
     expect(offered(await ask('pi', words)).models.map((m) => m.id)).toEqual(['local/llama'])
   })
 
-  test('OpenCode is asked by the command its version has, the second with a server that ends with it', async () => {
+  test('OpenCode is asked by the command its version has', async () => {
     const words = app(`
       if (args.join(' ') === 'models --verbose') console.log('opencode/a\\n' + JSON.stringify({ id: 'a', providerID: 'opencode', name: 'First' }, null, 2))
-      else if (args.join(' ') === 'api --standalone GET /api/model') say({ data: [{ id: 'a', providerID: 'opencode', name: 'Second' }] })
+      else if (args.join(' ') === 'api --standalone GET /api/project') say([])
+      else if (args.slice(0, 3).join(' ') === 'api --standalone GET') say({ data: [{ id: 'a', providerID: 'opencode', name: 'Second' }] })
       else process.exit(3)`)
     for (const [version, name] of [
       ['1.18.32', 'First'],
@@ -211,6 +212,31 @@ describe('asking an app', () => {
         offered(await ask('opencode', words, { version })).models.map((m) => m.label),
         version,
       ).toEqual([name])
+  })
+
+  test('OpenCode 2, which notes a folder it is asked in as a project, is asked in the one used last, and with nothing of its own to note it in where it has none', async () => {
+    const [older, newest] = ['older', 'the newest & last'].map((n) => path.join(dir, n))
+    const words = app(`
+      const url = new URL(args.at(-1), 'http://x')
+      if (args.slice(0, 3).join(' ') !== 'api --standalone GET') process.exit(3)
+      if (url.pathname === '/api/project') say(JSON.parse(process.env.PROJECTS))
+      else say({ data: [{ id: 'a', providerID: 'x', name: url.searchParams.get('location[directory]') + ' ' + (process.env.OPENCODE_DB ?? 'its own') }] })`)
+    const asks = async (projects: unknown) => {
+      const said = await ask('opencode', words, { version: '2.2.5', env: { ...process.env, PROJECTS: JSON.stringify(projects) } })
+      return said && 'offer' in said ? said.offer.models[0]!.label : said
+    }
+    mkdirSync(older!)
+    const projects = [
+      { canonical: older, time: { updated: 5, active: 10 } },
+      { canonical: newest, time: { updated: 1, active: 20 } },
+      { canonical: 'not/whole', time: { active: 30 } },
+    ]
+    // One that is not there any more is passed over
+    expect(await asks(projects)).toBe(`${older} its own`)
+    mkdirSync(newest!)
+    expect(await asks(projects)).toBe(`${newest} its own`)
+    expect(await asks([])).toBe('null :memory:')
+    expect(await asks({ odd: true })).toEqual({ why: 'failed' })
   })
 
   test('one that does not answer in time is late, and one that is missing, fails, refuses or says something else has failed', async () => {
@@ -228,7 +254,7 @@ describe('asking an app', () => {
     ).toEqual(failed)
     expect(await ask('pi', listens(`say({ id: m.id, type: 'response', success: false, error: 'no' })`))).toEqual(failed)
     // What was printed by a command that then failed is no list
-    expect(await ask('opencode', app(`say({ data: [] }); process.exitCode = 1`), { version: '2.2.5' })).toEqual(failed)
+    expect(await ask('opencode', app(`say([]); process.exitCode = 1`), { version: '2.2.5' })).toEqual(failed)
   })
 
   test('one that has answered and stays is ended, and one that is broken off says nothing', async () => {

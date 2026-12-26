@@ -148,6 +148,9 @@ export const machineInstead = (gone: string, machine: string): string =>
 /** The same of a model chosen last for an app, on this machine or another, that this one does not offer: by its own name, since what it was called is said only where it is offered. */
 export const defaultInstead = (model: string, harness: string, machine: string): string =>
   `${model} is not offered on ${theirs(machine)}, so ${defaultName(harness)} is used instead.`
+/** The same where it is not known whether it is offered, since the app has never said which it has. */
+export const defaultUnsaid = (model: string, harness: string, machine: string): string =>
+  `Which models ${appName(harness)} has on ${theirs(machine)} is not known now, so ${defaultName(harness)} is used instead of ${model}.`
 
 /** And of a screen chosen for a start that cannot show a page now: its name, where it is still one of the person's, and why. */
 export const shownHereInstead = (screen: ScreenChoice | undefined): string =>
