@@ -320,7 +320,7 @@ describe('installation ownership', () => {
       'addons/pi.json',
       'backend/erased.json',
     ])
-      put(clean, `${record}.${dead}.tmp`, '{')
+      for (const beside of ['', '.0123456789abcdef']) put(clean, `${record}.${dead}${beside}.tmp`, '{')
     expect(removeInstallationFiles(clean, false)).toEqual([])
     expect(existsSync(clean)).toBe(false)
 
@@ -328,6 +328,9 @@ describe('installation ownership', () => {
     markInstallation(kept)
     const names = [
       `machine.json.${process.pid}.tmp`,
+      `service.json.${process.pid}.0123456789abcdef.tmp`,
+      `service.json.${dead}.0123456789abcde.tmp`,
+      `notes.json.${dead}.0123456789abcdef.tmp`,
       `notes.json.${dead}.tmp`,
       `LICENSE.md.${dead}.tmp`,
       `machine.json.${dead}.tmp.notes`,

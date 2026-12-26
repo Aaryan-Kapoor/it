@@ -190,7 +190,7 @@ export function removeInstallationFiles(folder: string, keepAddons: boolean): st
     ...(!keepAddons ? [INSTALLATION_FILE] : []),
   ]
   for (const name of readdirSync(folder)) {
-    const sidecar = /^(.*)\.([1-9]\d*)\.tmp$/.exec(name)
+    const sidecar = /^(.*?)\.([1-9]\d*)(?:\.[0-9a-f]{16})?\.tmp$/.exec(name)
     if (sidecar && records.includes(sidecar[1]!) && abandoned(sidecar[2]!)) remove(name)
     // The shell installer records the process and machine that made each staging folder.
     // Apply its own cleanup rule here too: only a dead local owner proves the downloads

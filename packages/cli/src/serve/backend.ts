@@ -34,7 +34,7 @@ import { ConvexHttpClient } from 'convex/browser'
 import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate'
 import { backendEnded, step } from '../failing'
 import { FUNCTIONS_HASH, functions } from '../functions.generated'
-import { ask, awaited, backendAt, direct, inHome, Problem, plainWord, psQuote, readJson, tookSaid, VERSION } from '../lib'
+import { ask, awaited, backendAt, beside, direct, inHome, Problem, plainWord, psQuote, readJson, tookSaid, VERSION } from '../lib'
 import { startedAt } from '../win32'
 import {
   backendFolder,
@@ -577,13 +577,13 @@ function see(file: string): Seen | undefined {
  * given its name, so it is never seen half written. Whether it was made.
  */
 function make(file: string, lock: Lock): boolean {
-  const whole = `${file}.${lock.holder}.tmp`
+  const whole = beside(file)
   writeFlushed(whole, JSON.stringify(lock))
   return makeOnce(whole, file)
 }
 /** Puts a lock in the place of the one that is there, whole. */
 function put(file: string, lock: Lock): void {
-  const whole = `${file}.${lock.holder}.tmp`
+  const whole = beside(file)
   writeFlushed(whole, JSON.stringify(lock))
   rename(whole, file)
 }
