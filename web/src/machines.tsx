@@ -17,13 +17,14 @@ import {
   wakeModeOf,
   wakesOn,
 } from '@it/protocol'
-import { useConvex, useMutation, useQuery } from 'convex/react'
+import { useConvex, useMutation } from 'convex/react'
 import { type KeyboardEvent, type ReactNode, useCallback, useEffect, useId, useRef, useState } from 'react'
 import { appName } from './appmark'
 import { type Approval, approvedHere, HooksApproved, HooksToApprove, type Review } from './approval'
 import { type Act, type ActNow, giveName, handsOn, orLetGo, switchedSaid, useAct, useChosen } from './asked'
 import { askingOf } from './composer-data'
 import { Copyable, Dialog, Why } from './dialog'
+import { useMachineList } from './heard'
 import { composing } from './keys'
 import { ago, api, type Id, opensChosen, switchMade, useNow, useOpener } from './lib'
 import { Full, NoAddress, NoCode, OtherAddresses, useCode, useWhere } from './network'
@@ -140,7 +141,7 @@ function standing(h: Harness, wanted: boolean, online: boolean): { word: string;
 }
 
 export function Machines() {
-  const machines = useQuery(api.machines.list, {}) as Machine[] | undefined
+  const machines = useMachineList() as Machine[] | undefined
   const now = useNow(15_000)
   const [adding, setAdding] = useState(false)
   const done = useCallback(() => setAdding(false), [])

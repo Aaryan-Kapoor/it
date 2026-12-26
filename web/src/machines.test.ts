@@ -2,7 +2,7 @@
 // browser with a stand-in backend. What it must get right: such an app is said to be turned off
 // and never to be connecting, Turn back on asks the machine with nothing but the app's name, and
 // what the machine answers is said beside it.
-import { CONVERSATIONS_OWN, TAKES, WAKE_MODES } from '@it/protocol'
+import { ALIVE, CONVERSATIONS_OWN, TAKES, WAKE_MODES } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { act, createElement } from 'react'
@@ -13,6 +13,9 @@ const NOW = Date.UTC(2026, 10, 11, 12)
 type Turn = { harness: string; at: number; state: 'asked' | 'working' | 'failed' | 'done'; why?: string }
 let machines: Record<string, unknown>[]
 const asked: { name: string; args: unknown }[] = []
+/** When each machine was last heard from, as the backend tells it apart from the list, and what was asked for of the machines. */
+let heard: Record<string, number> = {}
+const queried = new Set<string>()
 /** What the stand-in backend refuses everything with, where it does. */
 let refuses = ''
 /** Whether another machine has the name that is given, as It then refuses it. */
@@ -29,7 +32,12 @@ vi.mock('convex/react', () => ({
     if (refuses) throw new ConvexError({ code: 'invalid', message: refuses })
     if (taken) throw new ConvexError({ code: 'conflict', message: 'Another machine already has that name. Pick another name.', nameTaken: true })
   },
-  useQuery: (fn: unknown) => (getFunctionName(fn as never) === 'machines:list' ? machines : undefined),
+  useQuery: (fn: unknown, args: unknown) => {
+    const name = getFunctionName(fn as never)
+    if (args === 'skip' || !name.startsWith('machines:')) return undefined
+    queried.add(`${name} ${JSON.stringify(args)}`)
+    return name === 'machines:list' ? machines : name === 'machines:heard' ? heard : undefined
+  },
 }))
 // What is asked now or not at all goes by itself, and not over the connection
 vi.mock('./backend', async (original) => {
@@ -347,6 +355,44 @@ describe('Codex, waiting for the person to approve It’s hooks', () => {
     await redraw()
     expect(said()).toBe('Codex lists no hooks of It’s there. Run it setup in a terminal on that machine.')
     expect(row('Codex').querySelectorAll('.approve button')).toHaveLength(0)
+  })
+
+  test('is shown in an open tab as each thing changes, where the list comes only with something new in it and when the machine was heard from comes apart', async () => {
+    const { learnTakes } = await import('./lib')
+    // The list says the machine was last heard from an hour ago, which is when it last had anything new to say
+    const old = NOW - 60 * 60_000
+    const tab = async (over: Record<string, unknown>) => {
+      machines = [waits({ lastSeenAt: old, ...over })]
+      await redraw()
+    }
+    try {
+      learnTakes([TAKES.heard])
+      queried.clear()
+      heard = { 'machine-1': NOW - 20_000 }
+      machines = [waits({ lastSeenAt: old })]
+      await shown()
+      expect([...queried].sort()).toEqual(['machines:heard {}', 'machines:list {"heard":false}'])
+      expect(row('Codex').querySelector('.check-note')?.textContent).toBe('Needs your approval')
+      expect(buttons(row('Codex'), 'Review and approve')[0]!.disabled).toBe(false)
+      // Nothing but the list changes from here on: no time comes with any of it
+      await tab(given('asked'))
+      expect(said()).toBe('Approving in Codex on the laptop…')
+      await tab(given('failed', { why: 'Codex refused to note the approval.' }))
+      expect(said()).toContain('Codex refused to note the approval.')
+      await tab({ harnesses: [{ id: 'codex', version: '0.180.0', addon: 'connected' }], review: [], ...given('done', { open: true }) })
+      expect(row('Codex').textContent).toContain('Approved. New Codex conversations on the laptop run It’s hooks')
+      await tab({ off: true })
+      expect(said()).toContain('the laptop is off. You can approve once it is on.')
+      // And one that goes quiet without a word is off by when it was heard from alone
+      await tab({})
+      expect(buttons(row('Codex'), 'Review and approve')[0]!.disabled).toBe(false)
+      heard = { 'machine-1': NOW - ALIVE.onlineMs - 1 }
+      await redraw()
+      expect(said()).toContain('the laptop is off. You can approve once it is on.')
+      expect(buttons(row('Codex'), 'Review and approve')[0]!.disabled).toBe(true)
+    } finally {
+      learnTakes([])
+    }
   })
 
   test('says how far an approval has got, and one that was not taken or never answered can be given again', async () => {
