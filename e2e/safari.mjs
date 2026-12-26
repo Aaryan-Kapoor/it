@@ -2,8 +2,9 @@
 // the one in an iOS Simulator, each driven through safaridriver, which speaks WebDriver and which
 // Playwright cannot drive. The browser is paired as the owner's with the address `it site`
 // prints, a page is opened, and it is held to rendering in its frame with It's script in it, and
-// to being drawn. Its button is then pressed as a person presses it, and the action is to be
-// accepted, and to be one that It holds for the page.
+// to being drawn. Its button is then pressed, on a Mac by the driver's click and in the simulator
+// from a script where no tap is heard, and the action is to be accepted, and to be one that It
+// holds for the page. On a Mac the page is also typed in while a new version of it comes.
 //
 //   node e2e/safari.mjs [--simulator <udid>] [--driver <address>] [--out <folder>] [--tries <n>] [--within <seconds>]
 //
@@ -141,11 +142,12 @@ async function attempt(n) {
     if (!drawn) throw new Error('nothing of the page is drawn: two pictures of it, taken in two colours, are the same')
     said('drawn')
     // WebDriver's own click, as a person's click on a Mac, and on iOS as a tap. On the simulator
-    // it has more often than not arrived as a long press, which selects the button's text and is
-    // no click, and so has a short tap with a finger made through WebDriver's actions. So on the
-    // simulator, where neither is heard, the button's own click() is called from a script: that
-    // runs the page's handler and It's action as a press would, though no finger made it, and the
-    // run says so. On a Mac the click is to be heard, and nothing stands in for it.
+    // neither it nor a short tap made through WebDriver's actions was heard on any of the nine
+    // nights from 12 to 23 December 2026 that got this far: the finger comes down on the button,
+    // and is lifted only with the driver's next command, which makes it a long press and no click.
+    // So on the simulator the button's own click() is then called from a script: that runs the
+    // page's handler and It's action as a press would, though no finger made it, and the run says
+    // so. On a Mac the click is to be heard, and nothing stands in for it.
     const press = await driver('POST', s('/element'), { using: 'css selector', value: '#press' })
     await driver('POST', s(`/element/${press[ELEMENT]}/click`), {})
     const heard = async () => {
@@ -237,7 +239,7 @@ for (let n = 1; n <= TRIES && left(60_000) >= 60_000; n++) {
     console.log(`  passed in ${got.seconds.toFixed(1)} s`)
     if (got.pressedBy === 'a script')
       console.log(
-        `::warning::${WHICH} rendered the page and It took its action, but neither WebDriver's click nor a tap reached the page, so its button was pressed from a script`,
+        `::warning::${WHICH} rendered the page and It took its action, but neither WebDriver's click nor a tap was heard as a press, so its button was pressed from a script`,
       )
     if (got.typed !== undefined && got.typed !== 'hello again')
       console.log(

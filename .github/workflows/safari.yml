@@ -3,8 +3,10 @@ name: Safari
 # Safari itself, which the other workflows cannot run: Playwright's WebKit is the engine Safari is
 # built on, and not Safari. On one of GitHub's Macs, the Safari that comes with it and the Safari
 # of an iPhone in Xcode's iOS Simulator are each paired with a test It, shown a page, held to
-# drawing it, and made to press its button, through safaridriver (e2e/safari.mjs). The action is
-# to be accepted and held by It.
+# drawing it, and held to sending the action of its button, which It is to accept and hold
+# (e2e/safari.mjs, through safaridriver). On the Mac the button is pressed by the driver's click.
+# In the simulator it is pressed from a script: no tap was heard there on any of the nine nights
+# from 12 to 23 December 2026 that got as far as the button, so a finger's press is not tested.
 #
 # It is run every night and when asked for, and blocks nothing: the simulator takes from one to
 # four minutes to boot, and safaridriver does not always find its Safari at the first ask, which
@@ -101,7 +103,7 @@ jobs:
       # the second the first driver is ended, and the simulator's Safari with it. On a Mac still
       # busy with the simulator a driver has been seen never to answer, where the next one did at
       # once, so one that does not is started again. Each try ends itself within 7 minutes
-      - name: Safari pairs, shows a page, and a press of its button reaches It
+      - name: Safari pairs and draws a page, and the action of its button reaches It
         timeout-minutes: 20
         run: |
           end_driver() {
