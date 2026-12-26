@@ -28,7 +28,6 @@ import {
   IconLeaveFullscreen,
   IconLink,
   IconLock,
-  IconPin,
   IconSay,
   IconSend,
   IconSettings,
@@ -43,8 +42,8 @@ import { type Asked, useAsk } from './dialog'
 import { barEdge, noticesEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen, useFullscreen } from './fullscreen'
 import { Go } from './go'
-import { Card as GridCard, useKeysBack, usePlaces, useSettled } from './grid'
-import { asLeft, found, newsOf, type PageCardRow, SORTS, type Sort, screenCards, standsSaidOver, stepFrom, type WorkspaceCardRow } from './grid-data'
+import { Card as GridCard, useActs, useHeardOf, useKeysBack, usePlaces, useSameCards, useSettled } from './grid'
+import { asLeft, found, newsOf, type PageCardRow, SORTS, type Sort, screenCards, standsSaidOver, stepOf, type WorkspaceCardRow } from './grid-data'
 import { useMachineList } from './heard'
 import { hearFrame } from './keyboard'
 import { composing, DIALOG_OR_MENU, openInSight, slashToType } from './keys'
@@ -178,7 +177,7 @@ export function Grid({
   query: string
   onQuery: (q: string) => void
 }) {
-  const now = useNow()
+  const { acts, does } = useActs()
   const [sort, setSort] = useState<Sort>('newest')
   const [by, setBy] = useState<string | null>(null)
   // The card whose actions are open, on a screen that cannot hover to show them
@@ -199,12 +198,7 @@ export function Grid({
       cards[0]!.focus()
       return true
     }
-    const to = stepFrom(
-      cards.map((el) => el.getBoundingClientRect()),
-      at,
-      key as 'ArrowLeft',
-    )
-    if (to !== null) cards[to]?.focus()
+    stepOf(cards, at, key)?.focus()
     return true
   }
   useEffect(() => {
@@ -216,10 +210,10 @@ export function Grid({
     return () => document.removeEventListener('keydown', fromNowhere)
   })
   // How an agent stands is said as it was last heard, as on the owner's Pages, for as long as It cannot be reached
-  const heard = heardBy(now)
+  const heard = useHeardOf(pages, workspaces)
   const ended = useEndedHere()
   const connected = useConnected()
-  const cards = useMemo(() => asLeft(screenCards(pages ?? [], workspaces, heard), ended, connected), [pages, workspaces, heard, ended, connected])
+  const cards = useSameCards(useMemo(() => asLeft(screenCards(pages ?? [], workspaces, heard), ended, connected), [pages, workspaces, heard, ended, connected]))
   // The agent apps that made these pages, offered as a filter when there is more than one
   const agents = useMemo(() => [...new Set(cards.map((c) => c.agent).filter((a): a is string => a !== null))].sort(), [cards])
   // A card names the machine its page came from only where the pages come from more than one: the same name on every card says nothing
@@ -261,6 +255,20 @@ export function Grid({
     close(from)
     return orWaits(p).catch((err) => say(refusal(err).message, 'error'))
   }
+  does.current = {
+    ...does.current,
+    tray: (c, opening) => setMenu(opening ? c.key : null),
+    copy: (c, e) => {
+      close(e.currentTarget)
+      void copyLink(c.href)
+    },
+    pin: (c, e) => void act(e.currentTarget, organize({ artifactId: c.page!.id as Id<'artifacts'>, pinned: !c.pinned })),
+    remove: async (c, e) => {
+      const from = e.currentTarget
+      await askDelete({ id: c.page!.id, title: c.title })
+      close(from)
+    },
+  }
   return (
     <main className="grid-view">
       <PagesHeading />
@@ -298,65 +306,9 @@ export function Grid({
         }}
       >
         {shown.length === 0 && <NoneFound query={query} filtered={filter !== null} onClear={() => onQuery('')} onAll={() => setBy(null)} />}
-        {shown.map((c) => {
-          const p = c.page!
-          return (
-            <GridCard
-              key={c.key}
-              c={c}
-              now={now}
-              onOpen={onOpen}
-              machines={machines}
-              tray={
-                owner
-                  ? {
-                      open: menu === p.id,
-                      onToggle: (opening) => setMenu(opening ? p.id : null),
-                      actions: (
-                        <>
-                          <button
-                            type="button"
-                            className="card-action"
-                            title="Copy link"
-                            aria-label={`Copy link to ${theirs(c.title)}`}
-                            onClick={(e) => {
-                              close(e.currentTarget)
-                              void copyLink(`/p/${p.slug}`)
-                            }}
-                          >
-                            <IconLink />
-                          </button>
-                          <button
-                            type="button"
-                            className="card-action"
-                            data-on={p.pinned || undefined}
-                            title={p.pinned ? 'Unpin' : 'Pin'}
-                            aria-label={`${p.pinned ? 'Unpin' : 'Pin'} ${theirs(c.title)}`}
-                            onClick={(e) => act(e.currentTarget, organize({ artifactId: p.id as Id<'artifacts'>, pinned: !p.pinned }))}
-                          >
-                            <IconPin />
-                          </button>
-                          <button
-                            type="button"
-                            className="card-action card-action--danger"
-                            title="Delete"
-                            aria-label={`Delete ${theirs(c.title)}`}
-                            onClick={async (e) => {
-                              const from = e.currentTarget
-                              await askDelete(p)
-                              close(from)
-                            }}
-                          >
-                            <IconX />
-                          </button>
-                        </>
-                      ),
-                    }
-                  : undefined
-              }
-            />
-          )
-        })}
+        {shown.map((c) => (
+          <GridCard key={c.key} c={c} onOpen={onOpen} named={machines > 1} acts={owner ? acts : undefined} open={menu === c.key} plain />
+        ))}
       </ul>
       {asking}
     </main>

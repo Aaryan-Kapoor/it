@@ -22,16 +22,20 @@ import {
   type PageCardRow,
   pageCard,
   type SeenKept,
+  sameCards,
   screenCards,
   seenAt,
   seenKept,
   sorted,
+  stepAmong,
   stepFrom,
+  turnsAt,
   type WorkspaceCardRow,
   workspaceCard,
 } from './grid-data'
 import type { ScreenRow } from './start-data'
 
+const NO_SCREENS: ScreenRow[] = []
 const NOW = new Date(2026, 11, 5, 18, 42).getTime()
 const MIN = 60_000
 const HOUR = 60 * MIN
@@ -679,6 +683,162 @@ describe('the arrows among the cards', () => {
     expect(stepFrom(boxes, 7, 'ArrowDown')).toBe(9)
     expect(stepFrom(boxes, 2, 'ArrowUp')).toBeNull()
     expect(stepFrom(boxes, 8, 'ArrowDown')).toBeNull()
+  })
+})
+
+describe('the arrows, measuring only the cards between', () => {
+  test('go where they go with every card measured, from every card of grids of every width', () => {
+    for (let count = 1; count <= 23; count++)
+      for (let across = 1; across <= 6; across++) {
+        const boxes: Box[] = Array.from({ length: count }, (_, i) => ({
+          left: 40 + (i % across) * 340,
+          top: 120 + Math.floor(i / across) * 280,
+          width: 320,
+          height: 250,
+        }))
+        for (let at = 0; at < count; at++)
+          for (const key of ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown'] as const) {
+            let measured = 0
+            const to = stepAmong(count, at, key, (i) => {
+              measured++
+              return boxes[i]!
+            })
+            expect([count, across, at, key, to]).toEqual([count, across, at, key, stepFrom(boxes, at, key)])
+            // The rest of its row, the row it goes to, and the first of the one after
+            expect(measured).toBeLessThanOrEqual(2 * across + 1)
+          }
+      }
+    expect(stepAmong(3, -1, 'ArrowRight', () => ({ left: 0, top: 0, width: 1, height: 1 }))).toBeNull()
+  })
+})
+
+describe('the cards as they were', () => {
+  const said = (over: { pages?: PageCardRow[]; spaces?: WorkspaceCardRow[]; now?: number } = {}) =>
+    cardsOf(
+      over.pages ?? [page('a'), page('b', { work: { turn: { since: NOW - MIN, endedAt: null }, machineSeenAt: NOW, stoppedAt: null } } as never), page('f')],
+      over.spaces ?? [ws('wa', { face: { slug: 'f', title: 'Page f', version: 1 } }), ws('wb')],
+      NO_SCREENS,
+      over.now ?? NOW,
+      { since: NOW - HOUR, at: {} },
+    )
+
+  test('are the very ones they were while they say the same, however often the backend says them, and so is the whole list', () => {
+    const before = sameCards([], said())
+    const after = sameCards(before, said())
+    expect(after).toBe(before)
+    // With the time gone on, and nothing standing otherwise for it
+    expect(sameCards(before, said({ now: NOW + 5_000 }))).toBe(before)
+  })
+
+  test('one that says something else is another, and the rest are the ones they were', () => {
+    const before = sameCards([], said())
+    const pages = [page('a', { title: 'Another name' }), page('b', { pending: 3 }), page('f', { version: 2 })]
+    const after = sameCards(before, said({ pages }))
+    expect(after).not.toBe(before)
+    const kept = after.filter((c) => before.includes(c)).map((c) => c.key)
+    expect(kept).toEqual(['w:wb'])
+    expect(after.find((c) => c.id === 'a')?.title ?? after.find((c) => c.title === 'Another name')?.title).toBe('Another name')
+  })
+
+  describe('one that differs in a single thing is another, whichever that is', () => {
+    const call = { id: 'c1', sentence: 'Which week?', at: NOW, framed: false }
+    const cards = said({
+      pages: [page('a', { call, workspace: 'wb', session: { harness: 'codex', id: 's1' } } as never), page('f')],
+      spaces: [ws('wa', { face: { slug: 'f', title: 'Page f', version: 1 }, call } as never), ws('wb', { said: { text: 'Done.', at: NOW } } as never)],
+    })
+    const other = (v: unknown): unknown =>
+      typeof v === 'boolean'
+        ? !v
+        : typeof v === 'number'
+          ? v + 1
+          : typeof v === 'string'
+            ? `${v}, and more`
+            : Array.isArray(v)
+              ? [...v, 'One more line']
+              : 'something'
+    /** Within what a card was made from, only what the card and its grid go by: the rest says nothing that a field of the card does not. */
+    const within: Record<string, string[]> = {
+      picture: ['id', 'title', 'version'],
+      call: ['id'],
+      workspace: ['face.slug'],
+      page: ['id', 'version', 'face', 'workspace', 'session.harness', 'session.id'],
+    }
+    const changed = (o: Record<string, unknown>, [at, ...rest]: string[]): Record<string, unknown> => ({
+      ...o,
+      [at!]: rest.length ? changed(o[at!] as Record<string, unknown>, rest) : other(o[at!]),
+    })
+    const things = Object.keys(cards[0]!)
+      .filter((k) => k !== 'key')
+      .flatMap((k) => within[k]?.map((path) => `${k}.${path}`) ?? [k])
+    test.each(things)('its %s', (thing) => {
+      const [field] = thing.split('.') as [keyof GridCard]
+      const has = cards.filter((c) => !within[field] || (c[field] !== null && (thing !== 'workspace.face.slug' || c.workspace?.face)))
+      expect(has.length).toBeGreaterThan(0)
+      for (const c of has) {
+        const now = changed(c as never, thing.split('.')) as never as GridCard
+        expect(sameCards([c], [now])[0]).toBe(now)
+        // And one that differs in nothing is the one it was
+        expect(sameCards([c], [{ ...c }])[0]).toBe(c)
+      }
+    })
+
+    // The oldest of its lines goes as a new one comes: there are as many as before
+    test('its words, where there are as many', () => {
+      const c = { ...cards[0]!, words: ['One', 'Two', 'Three', 'Four'] }
+      const now = { ...c, words: ['Two', 'Three', 'Four', 'Five'] }
+      expect(sameCards([c], [now])[0]).toBe(now)
+      expect(sameCards([c], [{ ...c, words: [...c.words] }])[0]).toBe(c)
+    })
+  })
+
+  test('one that came or left makes another list of the same cards', () => {
+    const before = sameCards([], said())
+    const more = sameCards(before, said({ spaces: [ws('wa', { face: { slug: 'f', title: 'Page f', version: 1 } }), ws('wb'), ws('wc')] }))
+    expect([more.length, before.every((c) => more.includes(c))]).toEqual([before.length + 1, true])
+    const less = sameCards(more, said())
+    expect([less.length, less.every((c) => more.includes(c)), less === more]).toEqual([before.length, true, false])
+  })
+})
+
+describe('when a card stands otherwise by the time alone', () => {
+  test('is when a page that was just put up is a card of its own, where its workspace shows none', () => {
+    const put = page('new', { workspace: 'wa', version: 1, updatedAt: NOW - 3_000 } as never)
+    const at = turnsAt([put, page('b')], [ws('wa', { facts: facts({ turn: { since: NOW - MIN, endedAt: null } }) })])
+    expect(at.sort()).toEqual([NOW + 7_000, NOW - 5_000 + ALIVE.onlineMs])
+    const cards = (now: number) =>
+      cardsOf([put], [ws('wa', { facts: facts({ turn: { since: NOW - MIN, endedAt: null } }) })], NO_SCREENS, now, { since: NOW, at: {} }).length
+    expect([cards(NOW + 6_999), cards(NOW + 7_000)]).toEqual([1, 2])
+  })
+
+  test('is when a machine with something at work on it has not been heard from for so long, each once', () => {
+    const turn = { since: NOW - MIN, endedAt: null }
+    const times = turnsAt(
+      [
+        page('a', { work: { turn, machineSeenAt: NOW - 5_000, stoppedAt: null } } as never),
+        page('b', { work: { turn, machineSeenAt: NOW - 5_000, stoppedAt: null } } as never),
+        page('c', { work: { turn: null, machineSeenAt: NOW - 7_000, stoppedAt: null } } as never),
+      ],
+      [ws('wa', { facts: facts({ turn }) }), ws('wb'), ws('wc', { facts: facts({ turn, machine: { seenAt: NOW - 9_000, off: false, revoked: false } }) })],
+    )
+    expect(times.sort()).toEqual([NOW - 9_000 + ALIVE.onlineMs, NOW - 5_000 + ALIVE.onlineMs])
+  })
+
+  test('and no card stands otherwise a moment before the first of those than it does now', () => {
+    const turn = { since: NOW - MIN, endedAt: null }
+    const pages = [page('a', { work: { turn, machineSeenAt: NOW - 5_000, stoppedAt: null } } as never), page('b')]
+    const spaces = [
+      ws('wa', { facts: facts({ turn }) }),
+      ws('wb'),
+      ws('wc', { facts: facts({ start: 'pending', machine: { seenAt: NOW - 20_000, off: false, revoked: false } }) }),
+    ]
+    const states = (now: number) =>
+      cardsOf(pages, spaces, NO_SCREENS, now, { since: NOW - HOUR, at: {} }).map((c) => [c.key, c.state, c.sentence, c.mark, c.unseen])
+    const first = Math.min(...turnsAt(pages, spaces))
+    expect(states(first - 1)).toEqual(states(NOW))
+    expect(states(first + 1)).not.toEqual(states(NOW))
+    // And after the last of them, none ever does again
+    const last = Math.max(...turnsAt(pages, spaces))
+    expect(states(last + DAY)).toEqual(states(last + 1))
   })
 })
 

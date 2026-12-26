@@ -7,6 +7,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import {
   ago,
+  agoUntil,
   backendTakes,
   connectionIs,
   displayKey,
@@ -36,6 +37,53 @@ import {
 beforeEach(() => {
   localStorage.clear()
   sessionStorage.clear()
+})
+
+describe('until when what is said of how long ago something was holds', () => {
+  const NOW = new Date(2026, 11, 5, 18, 42).getTime()
+  const [S, M, H, D] = [1000, 60_000, 3_600_000, 86_400_000]
+
+  test('is the very moment it says something else, however long ago it was', () => {
+    const ages = [
+      0,
+      1,
+      499,
+      500,
+      44 * S,
+      44_499,
+      44_500,
+      45 * S,
+      89 * S,
+      90 * S,
+      59 * M,
+      59.6 * M,
+      H - 1,
+      H,
+      1.5 * H,
+      23.7 * H,
+      D - 1,
+      D,
+      1.5 * D,
+      29.6 * D,
+      30 * D - S,
+    ]
+    // And as many more between, further apart the longer ago
+    for (let age = 700; age < 300 * D; age *= 1.07) ages.push(Math.round(age))
+    for (const age of ages) {
+      const at = NOW - age
+      const until = agoUntil(at, NOW)
+      expect(until).toBeGreaterThan(NOW)
+      expect([age, ago(at, until - 1)]).toEqual([age, ago(at, NOW)])
+      expect([age, ago(at, until) === ago(at, NOW)]).toEqual([age, false])
+    }
+  })
+
+  test('is the new year where it says a day of this one, for good where it says the year, and not before the thing itself where that is a moment ahead', () => {
+    expect(agoUntil(NOW - 40 * D, NOW)).toBe(new Date(2027, 0, 1).getTime())
+    expect(agoUntil(NOW - 400 * D, NOW)).toBe(Number.POSITIVE_INFINITY)
+    expect(ago(NOW + 5 * S, NOW)).toBe('just now')
+    expect(agoUntil(NOW + 5 * S, NOW)).toBe(NOW + 5 * S + 44_500)
+  })
 })
 
 describe('the address another screen opens to pair itself', () => {
