@@ -712,15 +712,43 @@ describe('the outbox', () => {
   })
 
   test('not being paired at that moment, or the backend being in trouble, removes nothing', async () => {
-    keep('alice', 'click-0010')
-    keep('alice', 'click-0011')
-    await drain(backend([refuse('unauthenticated'), refuse('unauthenticated')]).client, 'alice')
-    await drain(backend([new Error('Server Error'), new Error('Server Error')]).client, 'alice')
+    // Made at one moment: where the second is made later, it stands behind the first, as in the next test
+    const at = Date.now() - 60_000
+    keep('alice', 'click-0010', at)
+    keep('alice', 'click-0011', at)
+    // Refused each time it is tried, however often that is
+    const both = (why: Error) => byId({ 'click-0010': why, 'click-0011': why })
+    await drain(both(refuse('unauthenticated')), 'alice')
+    expect(stored().length).toBe(2)
+    await drain(both(new Error('Server Error')), 'alice')
     expect(stored().length).toBe(2)
     // A week on, nobody wants them any more
     keep('alice', 'click-0010', Date.now() - 8 * 86_400_000)
     keep('alice', 'click-0011', Date.now() - 8 * 86_400_000)
     await drain(backend([]).client, 'alice')
+    expect(stored()).toEqual([])
+  })
+
+  test('a click that is refused for now is tried again and removed only once it is taken, and one made after it on the page is not sent before', async () => {
+    const at = Date.now() - 60_000
+    keep('alice', 'click-0010', at)
+    keep('alice', 'click-0011', at + 1)
+    const tried: { id: string; left: number }[] = []
+    const client = {
+      connectionState: () => ({ isWebSocketConnected: true }),
+      mutation: vi.fn((fn: unknown, args: { envelope: Sent }) => {
+        if (getFunctionName(fn as never) === 'actions:replayGrant') return Promise.resolve({ until: Date.now() + 6 * 86400_000 })
+        tried.push({ id: args.envelope.clientActionId, left: stored().length })
+        return tried.length < 3 ? Promise.reject(refuse('unauthenticated')) : Promise.resolve({ actionId: 'a1' })
+      }),
+    } as never
+    await drain(client, 'alice')
+    expect(tried).toEqual([
+      { id: 'click-0010', left: 2 },
+      { id: 'click-0010', left: 2 },
+      { id: 'click-0010', left: 2 },
+      { id: 'click-0011', left: 1 },
+    ])
     expect(stored()).toEqual([])
   })
 
