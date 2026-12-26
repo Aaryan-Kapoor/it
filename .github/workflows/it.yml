@@ -469,7 +469,7 @@ jobs:
         run: npm ci && npm run generate && bun test ./packages/cli/wake-windows.test.ts ./packages/cli/two-names.test.ts
       - name: What the standalone program asks Windows itself, under Bun
         if: runner.os == 'Windows'
-        run: bun test ./packages/cli/win32.test.ts
+        run: bun test ./packages/cli/win32.test.ts ./packages/cli/ctrl-c.test.ts
 
   # Everything together on the runner, as a person has it: It running as one
   # service, which starts the backend program, opens the door and runs the
