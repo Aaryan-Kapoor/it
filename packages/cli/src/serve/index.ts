@@ -33,7 +33,7 @@ import { asAdmin, type Backend, endOf, removeCopies, startBackend } from './back
 import { backendFolder, noteNetwork, readConfig, type ServiceConfig } from './config'
 import { makeContent, startDoor } from './door'
 import { KEEP_MS, keepItsFolder } from './kept'
-import { onTheInternet, reachable } from './network'
+import { networkCards, onTheInternet, reachable } from './network'
 import { startOffline } from './offline'
 import { recoverStartup } from './startup'
 import { funnelNow, tailnetAddresses, tailnetName } from './tailnet'
@@ -364,7 +364,9 @@ export const standsAs = (
   port: number,
   named: () => string | undefined = tailnetName,
 ) => {
-  const onTailnet = tailnetAddresses().length > 0
+  const cards = networkCards()
+  const onTailnet = tailnetAddresses(cards).length > 0
+  const exposed = onTheInternet(cards)?.why
   const internet = door.network && door.tailnet !== true && door.internet === true
   // Nothing is said of a Funnel until Tailscale has first been heard
   const funnel = funnelNow([port, contentPort(port)])
@@ -374,7 +376,7 @@ export const standsAs = (
     ...(funnel ? { funnel } : {}),
     on: door.network,
     wanted,
-    addresses: door.network ? reachable(port, undefined, door.tailnet === true, tailnetName, internet) : [],
+    addresses: door.network ? reachable(port, cards, door.tailnet === true, tailnetName, internet) : [],
     background: startsByItself(),
     usage: counting(),
     // What the site needs to offer the network as a switch: whether the door answers the tailnet
@@ -383,7 +385,7 @@ export const standsAs = (
     tailnet: door.network && door.tailnet === true,
     canTailnet: onTailnet,
     ...(internet ? { internet: true } : {}),
-    ...(onTheInternet() ? { exposed: onTheInternet()!.why } : {}),
+    ...(exposed ? { exposed } : {}),
     ...(name ? { tailnetName: name } : {}),
     ...(door.https ? { https: door.https } : {}),
   }
@@ -631,6 +633,8 @@ async function keptDoor(
    * is waited for a moment before that is taken as the answer.
    */
   const open = async (network: boolean, tailnet: boolean, internet: boolean, again = false) => {
+    // What is said of a door that was just opened goes by the addresses the machine has at that moment
+    networkCards(0)
     const only = network && tailnet
     const wide = network && !only && internet
     const secure = https === undefined ? { https: undefined } : { https }

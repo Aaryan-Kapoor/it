@@ -23,6 +23,7 @@
 // grants, control messages) is signed, and checked here against the backend's public keys.
 import { createHash, randomBytes } from 'node:crypto'
 import { statfs } from 'node:fs/promises'
+import { gzipSync } from 'node:zlib'
 import {
   ATTENTION,
   AUDIENCE,
@@ -857,6 +858,44 @@ async function advance(
   return { moved: true, styles }
 }
 
+/** Whether a caller says that it takes gzip: by its name or by `*`, and not with a weight of nothing. */
+const takesGzip = (said: string | null): boolean => {
+  const weights = new Map(
+    (said ?? '')
+      .split(',')
+      .map((one) => one.toLowerCase().split(';'))
+      .map(([name, weight]) => [name!.trim(), weight]),
+  )
+  const weight = weights.has('gzip') ? weights.get('gzip') : weights.has('*') ? weights.get('*') : 'q=0'
+  return !/^\s*q\s*=\s*0(\.0*)?\s*$/.test(weight ?? '')
+}
+
+/**
+ * One of It's own scripts, as it is answered. It is the same for every page, and named after what
+ * is in it: the one answer a browser may keep. A browser keeps nothing for a sandboxed page all
+ * the same, and asks for it again with every page that is opened. So it goes out packed, two fifths
+ * of its size, to whoever takes that. It is packed once, as it is first asked for. Nothing of a
+ * page or a person is in it, so its length tells nobody anything.
+ */
+const ownScript = (text: string) => {
+  let packed: Uint8Array<ArrayBuffer> | undefined
+  return (request: Request, says: Record<string, string>): Response => {
+    const headers: Record<string, string> = {
+      ...says,
+      'content-type': 'text/javascript; charset=utf-8',
+      'cache-control': 'public, max-age=31536000, immutable',
+      vary: 'accept-encoding',
+    }
+    const gzip = takesGzip(request.headers.get('accept-encoding'))
+    if (gzip) headers['content-encoding'] = 'gzip'
+    if (request.method === 'HEAD') return new Response(null, { headers })
+    if (gzip) packed ??= new Uint8Array(gzipSync(text))
+    return new Response(gzip ? packed : text, { headers })
+  }
+}
+const runtimeScript = ownScript(RUNTIME)
+const stillScript = ownScript(STILL)
+
 async function showing(it: Service, request: Request, asked: Asked, bare: Bare, says: Record<string, string>, site: string | null): Promise<Response> {
   // A page is told where the site is, from the name the request was sent to. What is no host
   // name is written nowhere, so a request without one is answered with nothing.
@@ -866,16 +905,9 @@ async function showing(it: Service, request: Request, asked: Asked, bare: Bare, 
   const path = new URL(request.url).pathname
   const reads = method !== 'OPTIONS'
 
-  if (reads && path === `/__it/runtime.${RUNTIME_VERSION}.js`) {
-    // The same for every page, and named after what is in it: the one answer a browser may keep
-    const headers = { ...says, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' }
-    return new Response(method === 'HEAD' ? null : RUNTIME, { headers })
-  }
-  if (reads && path === `/__it/still.${STILL_VERSION}.js`) {
-    // The script of a still copy's document, kept as the script It puts in a page is
-    const headers = { ...says, 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'public, max-age=31536000, immutable' }
-    return new Response(method === 'HEAD' ? null : STILL, { headers })
-  }
+  if (reads && path === `/__it/runtime.${RUNTIME_VERSION}.js`) return runtimeScript(request, says)
+  // The script of a still copy's document, kept as the script It puts in a page is
+  if (reads && path === `/__it/still.${STILL_VERSION}.js`) return stillScript(request, says)
 
   const ticket = method === 'GET' ? path.match(/^\/open\/([^/]+)$/)?.[1] : undefined
   if (ticket) return open(it, ticket, bare)

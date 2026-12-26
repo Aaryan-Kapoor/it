@@ -1627,10 +1627,10 @@ type Answers = 'it' | 'another program' | 'nothing' | 'not let ask'
  * It. What is said by It's own door when it cannot or will not pass the question on is no other
  * program, and no running It either.
  */
-async function asked(at: string): Promise<Answers> {
+async function asked(at: string, within = 3000): Promise<Answers> {
   let answer: Response
   try {
-    answer = await direct(`${at}/health`, { signal: AbortSignal.timeout(3000) })
+    answer = await direct(`${at}/health`, { signal: AbortSignal.timeout(within) })
   } catch (err) {
     if (await keptFromIt(err)) return 'not let ask'
     // What answered otherwise than as It answers anything, or at more length than is read, is a program all the same
@@ -1649,11 +1649,16 @@ const healthy = async (at: string): Promise<boolean> => (await asked(at)) === 'i
  * machine can reach it. The backend program answering at its own port is not It running. `it
  * setup` runs that program by itself for as long as it takes, with no site in front of it and
  * nothing to get a click to an agent.
+ *
+ * It's own door is waited for a good while, since a machine that is busy may take some seconds
+ * over it, and an It that is only slow is not to be called stopped. Where nothing listens at the
+ * port the system says so at once. An address elsewhere may be of a machine that is switched
+ * off, of which nothing says so, and is given only the usual few seconds.
  */
 async function answers(): Promise<Answers> {
   try {
     const port = elsewhere() ? undefined : basePort()
-    return await asked(port === undefined ? backend().site : `http://127.0.0.1:${port}`)
+    return port === undefined ? await asked(backend().site) : await asked(`http://127.0.0.1:${port}`, 15_000)
   } catch {
     return 'nothing'
   }
@@ -3557,7 +3562,8 @@ async function status(a: Args) {
   const blocked = found === 'not let ask'
   const learned = (machine as { latest?: unknown } | null | undefined)?.latest
   const newerOut = typeof learned === 'string' && newer(learned, VERSION) ? learned : null
-  const connector = blocked ? { running: null } : ((await connectorHealth()) ?? { running: false })
+  // What the running service was told of its scheduled task is for this command alone (`service.status`)
+  const { task, ...connector }: Record<string, unknown> = blocked ? { running: null } : ((await connectorHealth()) ?? { running: false })
   const runtimes = connector.addons as Record<string, HarnessStatus['runtime']> | undefined
   // Where the add-ons reach the connector at a port, as on Windows, a proxy that this
   // environment names for this machine's own address keeps Claude Code's add-on from asking
@@ -3593,7 +3599,7 @@ async function status(a: Args) {
     network: await networkAsItStands(running && !blocked, !blocked),
     ...(database ? { database } : {}),
     connector,
-    background: service.status(),
+    background: service.status(task),
     harnesses: (await detectAll())
       .map((h) => asLoaded({ ...h, ...(runtimes?.[h.id] ? { runtime: runtimes[h.id] } : {}) }))
       .map((h) => (behindProxy && h.id === 'claude-code' && inApp(h) ? { ...h, proxied: true as const } : h)),
@@ -3766,7 +3772,8 @@ async function serviceCommand(a: Args) {
     // Where It was never set up there is no It to speak of, here or joined: a person is told that, as `it status` tells it
     if (forPerson(a) && !enrolledHere() && !here) return tell(['It is not set up on this machine. Run `it setup`.'])
     const found = await answers()
-    const stands = { ...service.status(), running: found === 'it', connector: (await connectorHealth()) ?? { running: false } }
+    const { task, ...connector }: Record<string, unknown> = (await connectorHealth()) ?? { running: false }
+    const stands = { ...service.status(task), running: found === 'it', connector }
     if (!forPerson(a)) return out(stands)
     return tell([
       stands.running

@@ -154,7 +154,9 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then "$RUNNER_TEMP/claude-code/node_modules/@anthropic-ai/claude-code/bin/claude.exe" --version; else "$RUNNER_TEMP/claude-code/bin/claude" --version; fi
       - name: It's add-on in the real Claude Code, and a click that comes back as a turn
         timeout-minutes: ${{ runner.os == 'Windows' && 25 || 10 }}
-        run: node e2e/apps/claude-code.mjs "$RUNNER_TEMP/claude-code"
+        # Git's bash starts what it runs on Windows with Ctrl-C switched off, and It's database stops on
+        # that alone: it is switched on again first, as it is for a person
+        run: ${{ runner.os == 'Windows' && 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File e2e/hears-ctrl-c.ps1 ' || '' }}node e2e/apps/claude-code.mjs "$RUNNER_TEMP/claude-code"
       # As a person runs it: in its own terminal, with the settings and the key in the home folder, and
       # already open when it installs It. It is run on Windows only as above: Python has no terminal to give there
       - name: The same in Claude Code's own terminal, in the conversation that installs It

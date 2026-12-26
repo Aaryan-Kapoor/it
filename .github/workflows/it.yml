@@ -73,6 +73,10 @@ jobs:
       - name: The version is the same everywhere it is written
         if: ${{ !cancelled() }}
         run: npm run check:version
+      # The backend refuses a version's functions for one stored row that does not fit its schema
+      - name: The schema takes everything an earlier release could have stored
+        if: ${{ !cancelled() }}
+        run: npm run check:schema
       - if: ${{ !cancelled() }}
         run: npm run typecheck
       - name: Nothing that git tracks was changed by the build
@@ -399,10 +403,9 @@ jobs:
       # What macOS itself makes of the program's signature, printed before the program is
       # started, so that a run in which it does not start says what it carried: no signature at
       # all on the Intel Mac, and on Apple silicon one that no one signed. The first line says
-      # what the signature is and the second whether macOS finds it sound. Neither decides
-      # anything here, since codesign ends as a failure for a program that has no signature,
-      # which is what the Intel one is meant to be. Whether each program runs is the next step's
-      # to say.
+      # what the signature is and the second whether macOS finds it sound, which on Apple
+      # silicon it must. The Intel program is meant to have none, and codesign ends as a failure
+      # for that, so there it decides nothing.
       - name: Say what signature the program carries
         if: runner.os == 'macOS'
         working-directory: ${{ runner.temp }}/it-programs
@@ -410,7 +413,7 @@ jobs:
           PROGRAM: ${{ matrix.program }}
         run: |
           codesign -dv "./$PROGRAM" || true
-          codesign --verify --strict --verbose=4 "./$PROGRAM" || true
+          codesign --verify --strict --verbose=4 "./$PROGRAM" || [ "$PROGRAM" = it-darwin-x64 ]
       # It says its version and its commands. It is not set up here, and starts no service.
       - name: Start it, in a folder of its own
         working-directory: ${{ runner.temp }}/it-programs
@@ -527,6 +530,10 @@ jobs:
       - name: Install the browser
         # Fetching a browser fails on a runner now and then, before anything of It has run: it is tried three times
         run: for n in 1 2 3; do npx playwright install --with-deps chromium && exit 0; sleep 20; done; exit 1
+      # The engine Safari is built on, for the check on a phone
+      - name: Install WebKit
+        if: matrix.cli == 'standalone program' && matrix.part == 'agents'
+        run: for n in 1 2 3; do npx playwright install --with-deps webkit && exit 0; sleep 20; done; exit 1
       # The Node bundle, with the site and the backend's functions inside it, named so that
       # every script of the suite runs this one
       - name: Build the Node bundle, and use it
@@ -564,6 +571,11 @@ jobs:
       - name: Notifications, as a browser with the site closed gets them
         if: ${{ !cancelled() && matrix.cli == 'node bundle' && matrix.part == 'agents' && steps.stack.outcome == 'success' }}
         run: node e2e/push.mjs
+      # Search, sort, pin, delete, the finder, a display's own settings and the tour's first
+      # page, pressed as a person presses them. In the job of the quick suite, which ends first
+      - name: The site's own controls, and the tour's first page
+        if: ${{ !cancelled() && matrix.cli == 'standalone program' && matrix.part == 'agents' && steps.stack.outcome == 'success' }}
+        run: node e2e/controls.mjs
       # It as it answers its tailnet over https with `it https on`: a stand-in for Tailscale's own
       # server hands each request to the door over plain http, saying that it came over https,
       # and the site, the pages' port and the live connection are asked through it; then a
@@ -575,6 +587,11 @@ jobs:
       - name: Over https, as Tailscale hands a request to the door
         if: ${{ !cancelled() && matrix.part == 'agents' && steps.stack.outcome == 'success' }}
         run: node e2e/https.mjs
+      # What a person does on a phone, by taps at a phone's size: in WebKit as an iPhone and in
+      # Chromium as a Pixel. Run in one of the shorter of these jobs, so that the gate waits no longer for it
+      - name: On a phone, in the engine of Safari and in Chromium
+        if: ${{ !cancelled() && matrix.cli == 'standalone program' && matrix.part == 'agents' && steps.stack.outcome == 'success' }}
+        run: node e2e/phone.mjs
       # Nothing is read while it can still be written to. The stack is asked to stop and waited
       # for, and it asks the service in its turn: the service stops its connector, closes its
       # door, and asks the backend program to stop. The step waits longer than the stack itself
@@ -624,6 +641,27 @@ jobs:
           path: ${{ runner.temp }}/it-kept/
           retention-days: 7
           if-no-files-found: warn
+      # What a person's upgrade comes to: an earlier release, as it was published, fills a
+      # database, and the program just built starts on it. Last, when the stack has stopped, and
+      # in the part that is over first.
+      #
+      # That release never changes, so its program is kept between runs and not fetched for each.
+      # Only a run on master keeps it, since what master keeps is found by every pull request, and
+      # what a pull request keeps by none but itself.
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: older
+        if: ${{ !cancelled() && matrix.cli == 'standalone program' && matrix.part == 'agents' }}
+        with:
+          path: ${{ runner.temp }}/it-older
+          key: it-linux-x64-v0.1.36
+      - name: The database of an earlier release is opened, with all that is in it
+        if: ${{ !cancelled() && matrix.cli == 'standalone program' && matrix.part == 'agents' && env.IT_BIN != '' }}
+        run: node e2e/older.mjs "$RUNNER_TEMP/it-older"
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: ${{ !cancelled() && matrix.cli == 'standalone program' && matrix.part == 'agents' && github.ref == 'refs/heads/master' && steps.older.outputs.cache-hit != 'true' }}
+        with:
+          path: ${{ runner.temp }}/it-older
+          key: it-linux-x64-v0.1.36
 
   audit:
     name: Dependency audit

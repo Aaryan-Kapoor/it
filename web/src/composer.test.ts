@@ -1576,7 +1576,8 @@ describe('what goes with it', () => {
     await drop([new File(['sketch'], 'hero-sketch.png', { type: 'image/png' }), new File(['# home'], 'home.md', { type: 'text/markdown' })])
     await type('Lay out three looks, using the sketch for the first')
     await key(area(), 'Enter')
-    await settle()
+    // From when the browser has made their checksums, in time of its own
+    for (let i = 0; i < 100 && asked.length < 4; i++) await settle()
     expect(asked.map((a) => a.name)).toEqual(['workspaces:start', 'files:prepare', 'files:prepare', 'workspaces:start'])
     const [first, prepare, , made] = asked
     const id = first!.args.clientId
@@ -1595,7 +1596,7 @@ describe('what goes with it', () => {
   })
 
   test('a start with files is seen to be under way from the moment it is pressed, before any of them has gone', async () => {
-    let make = () => {}
+    let make: (() => void) | undefined
     answer = async (name) => (name === 'workspaces:start' ? new Promise((ok) => (make = () => ok({ key: 'wabcdefghijklmnop' }))) : undefined)
     await shown()
     await drop([new File(['x'.repeat(4096)], 'video.bin')])
@@ -1604,7 +1605,9 @@ describe('what goes with it', () => {
     // The files are read, and the start asked for, with nothing sent yet
     expect(host.querySelector('.cp-att')!.hasAttribute('data-sending')).toBe(true)
     expect(host.querySelector('.cp-att-bar')!.hasAttribute('data-reading')).toBe(true)
-    await act(async () => make())
+    // It is asked for once the browser has made their checksums, in time of its own, and answered then
+    await act(async () => void (await vi.waitFor(() => expect(make).toBeDefined())))
+    await act(async () => make!())
     await settle()
   })
 
@@ -1897,7 +1900,8 @@ describe('a start', () => {
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
       try {
         await key(area(), 'Enter')
-        for (let i = 0; i < 40 && starts().length === 0; i++) await act(async () => new Promise<void>((r) => setImmediate(r)))
+        // The browser makes the file's checksum in time of its own, which no clock here stands for
+        for (const until = Date.now() + 5000; Date.now() < until && starts().length === 0; ) await act(async () => new Promise<void>((r) => setImmediate(r)))
         if (there) expect(said()).toBeNull()
         await act(async () => void vi.advanceTimersByTime(4100))
         expect(said()).toBe(

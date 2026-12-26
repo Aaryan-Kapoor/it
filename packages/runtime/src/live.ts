@@ -379,11 +379,14 @@ export function words(within: Node | null | undefined): string {
     if (!/^(option|textarea|script|style)$/.test(at.parentElement?.localName ?? '')) out.push(at.nodeValue ?? '')
   return out.join(' ').replace(/\s+/g, ' ').trim().slice(0, 300)
 }
-/** The words that say what a tick is of: its label, or the nearest there are around it. */
-export function itemOf(el: Element): string {
-  const own = Array.from((el as HTMLInputElement).labels ?? [], words).join(' ') || el.getAttribute('aria-label')
+/**
+ * The words that say what a tick is of: its label, or the nearest there are around it. Whoever asks
+ * it of many ticks at once gives the labels of each, and what remembers the words it has read.
+ */
+export function itemOf(el: Element, labels: Iterable<Element> = (el as HTMLInputElement).labels ?? [], read = words): string {
+  const own = Array.from(labels, (label) => read(label)).join(' ') || el.getAttribute('aria-label')
   if (own) return own
-  for (let at = el.parentElement; at && at.localName !== 'body'; at = at.parentElement) if (words(at)) return words(at)
+  for (let at = el.parentElement; at && at.localName !== 'body'; at = at.parentElement) if (read(at)) return read(at)
   return ''
 }
 /** The words of the row of a list or a table an element is in. */

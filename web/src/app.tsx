@@ -17,7 +17,9 @@ import { leaveFullscreen } from './fullscreen'
 import { Go } from './go'
 import { noteOpen, PagesGrid } from './grid'
 import { findable, noteSeen, type PageCardRow, pageCard, type WorkspaceCardRow, workspaceCard } from './grid-data'
+import { keepAskingMachines } from './heard'
 import { composing, guardTyping, openInSight, scrollByKeys, stillTyping } from './keys'
+import { usePageList } from './lately'
 import {
   api,
   backendTakes,
@@ -62,7 +64,7 @@ import {
 import { Machines } from './machines'
 import { forgetGrants } from './media'
 import { closeMenus, useMenu } from './menu'
-import { type Opening, offerThrough, openFromCard } from './mount'
+import { askForPage, type Opening, offerThrough } from './mount'
 import { AskForPush, Bell, connectionBy, orWaits, say, Toasts } from './notifications'
 import {
   abandonOutbox,
@@ -84,7 +86,7 @@ import { useFits } from './pop'
 import { backendClock, lastWord, startReports } from './presence'
 import { guardPresses } from './press'
 import { dropPushHere, mendPush, turnOffPush } from './push'
-import { keepAsking, useKept, useOld, useUnanswered } from './quietly'
+import { keepAsking, listsBack, useKept, useListsNow, useOld, useUnanswered } from './quietly'
 import { ReloadNotice } from './reload'
 import { ServiceNotice, Updated } from './service'
 import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, tryCodeAgain, useSession, wasScreen } from './session'
@@ -625,10 +627,11 @@ function useKeptAsked(on: boolean): void {
   const archived = useBackendTakes(TAKES.archived)
   const calls = useBackendTakes(TAKES.attention)
   const reloads = useBackendTakes(TAKES.reloadReport)
+  const heard = useBackendTakes(TAKES.heard)
   useEffect(() => {
     if (!on) return
     const stops = [
-      keepAsking(convex, api.machines.list, {}),
+      keepAskingMachines(convex, heard),
       keepAsking(convex, api.deletions.list, {}),
       ...(screens ? [keepAsking(convex, api.displays.screens, { key: displayKey() })] : []),
       ...(archived ? [keepAsking(convex, api.workspaces.archived, { numItems: 0 })] : []),
@@ -638,7 +641,7 @@ function useKeptAsked(on: boolean): void {
     return () => {
       for (const stop of stops) stop()
     }
-  }, [convex, on, screens, archived, calls, reloads])
+  }, [convex, on, screens, archived, calls, reloads, heard])
 }
 
 /** Everything a paired browser shows. A screen is shown what a screen may use, and the owner the rest as well. */
@@ -659,7 +662,11 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(guardPresses, [])
   useEffect(guardTyping, [])
   useEffect(scrollByKeys, [])
-  const pages = useKept(api.artifacts.list, {}, !onPages)
+  const pages = usePageList(!onPages)
+  // What was pressed on a page a moment ago holds the lists back no longer once another view is opened
+  const listsNow = useListsNow()
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each change of the address is a reason
+  useEffect(listsBack, [path])
   useEffect(() => {
     if (pages) dropGoneDrafts(user, pages)
   }, [pages, user])
@@ -673,7 +680,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useTitle(path === '/settings' ? 'Settings' : owner && path === '/machines' ? 'Machines' : owner && path === '/displays' ? 'Displays' : null)
   // A click starts the ordinary request for a showing while the page's details load.
   // Only the matching page on this display can take that request, and only once.
-  const clicked = useRef<{ path: string; scope: string; id: string; request: ReturnType<typeof openFromCard>; timing: ReturnType<typeof pageTiming> } | null>(
+  const clicked = useRef<{ path: string; scope: string; id: string; request: ReturnType<typeof askForPage>; timing: ReturnType<typeof pageTiming> } | null>(
     null,
   )
   const scope = JSON.stringify([session, key, display?.epoch])
@@ -682,7 +689,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       if (card.version === null) return
       const path = `/p/${card.slug}`
       const timing = pageTiming()
-      const request = openFromCard(convex, card.id as Id<'artifacts'>, () => location.pathname === path)
+      const request = askForPage(convex, card.id as Id<'artifacts'>, () => location.pathname === path)
       // The person may leave before the view takes the request and handles its failure.
       void request.catch(() => {})
       clicked.current = { path, scope, id: card.id, request, timing }
@@ -1073,8 +1080,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       shownAt.current = showing.at
       return
     }
-    // Not before the pages are known, which say whether it is a workspace's page, to be shown as that
-    if (pages === undefined) return
+    // Not before the pages are known as they are now, which say whether it is a workspace's page, to be shown as that
+    if (pages === undefined || !listsNow) return listsBack()
     waited.current = false
     opening.current = false
     shownAt.current = showing.at
@@ -1098,7 +1105,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     const had = pageAt(location.pathname, pages)
     if (had) sayBroughtOver(had)
     navigate(workspace ? `/w/${workspace}` : `/p/${encodeURIComponent(showing.slug)}`)
-  }, [display, shownKey, pages, inView])
+  }, [display, shownKey, pages, listsNow, inView])
 
   const signOut = async () => {
     // The paired view goes at once. Then, as far as each can be done: nothing more is pushed
@@ -1238,7 +1245,14 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   }, [path])
   // The page a workspace shows is at the workspace's address, in the owner's browser on a display that is not locked
   const pagesUnknown = useUnanswered(api.artifacts.list, {})
-  const holding = useOneAddress(path, pages ?? (pagesUnknown ? null : undefined), owner && display !== undefined && lockedTo === undefined, workspaces)
+  // One that the list had a moment ago is gone by as it was then. Any other may have been made since
+  const inList = listsNow || pages?.some((p) => p.slug === slugAt) === true
+  const holding = useOneAddress(
+    path,
+    inList ? (pages ?? (pagesUnknown ? null : undefined)) : undefined,
+    owner && display !== undefined && lockedTo === undefined,
+    workspaces,
+  )
   // An address with a slash at its end, as some apps add to a link they pass on, is the address without it
   useEffect(() => {
     if (path.length > 1 && path.endsWith('/')) navigate(path.replace(/\/+$/, '') || '/', true)

@@ -13,7 +13,7 @@ const here = path.dirname(fileURLToPath(import.meta.url))
 /** Each call, and the files that may make it because they check that it is there. */
 const SECURE_ONLY: { call: RegExp; name: string; checkedIn: string[] }[] = [
   { call: /\brandomUUID\b/, name: 'crypto.randomUUID', checkedIn: [] },
-  { call: /\.subtle\b/, name: 'crypto.subtle', checkedIn: [] },
+  { call: /\.subtle\b/, name: 'crypto.subtle', checkedIn: ['sha256.ts'] },
   { call: /\bnavigator\.locks\b/, name: 'navigator.locks', checkedIn: [] },
   { call: /\bnavigator\.storage\b/, name: 'navigator.storage', checkedIn: [] },
   { call: /\bnavigator\.credentials\b/, name: 'navigator.credentials', checkedIn: [] },
