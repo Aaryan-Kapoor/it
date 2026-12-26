@@ -41,6 +41,7 @@ import {
   itFirst,
   joinLine,
   notReached,
+  overBusy,
   overClashes,
   Problem,
   sessionAsked,
@@ -48,6 +49,7 @@ import {
   siteAddress,
   textOf,
   throughDoor,
+  translate,
   wasAt,
   windowsPathCommand,
   windowsPathRemoval,
@@ -465,6 +467,63 @@ describe('a call the backend gave up on because another touched the same record'
       }, pause),
     ).rejects.toThrow('fetch failed')
     expect(asked).toBe(1)
+  })
+})
+
+describe('a call the backend turned away because it was too busy', () => {
+  const SENTENCES = ['Too many concurrent requests in a short period of time.', 'Too many concurrent commits in a short period of time.']
+
+  test('is asked again for a quarter of a minute, and no other failure is', async () => {
+    let clock = 0
+    const pause = async (ms: number) => {
+      clock += ms
+    }
+    for (const sentence of SENTENCES) {
+      clock = 0
+      let asked = 0
+      // As the backend answers it: the sentence inside JSON
+      const busy = () => new Error(JSON.stringify({ code: 'TooManyConcurrentRequests', message: sentence }))
+      // More tries than a clash is given: a busy machine is not done in a second or two
+      expect(
+        await overBusy(
+          async () => {
+            if (++asked < 9) throw busy()
+            return 'done'
+          },
+          pause,
+          () => clock,
+        ),
+      ).toBe('done')
+      expect(asked).toBe(9)
+      clock = 0
+      await expect(
+        overBusy(
+          async () => {
+            throw busy()
+          },
+          pause,
+          () => clock,
+        ),
+      ).rejects.toThrow(sentence)
+      expect(clock).toBeGreaterThan(13_000)
+      expect(clock).toBeLessThan(15_000)
+    }
+    let asked = 0
+    await expect(
+      overBusy(async () => {
+        asked++
+        throw new Error('fetch failed')
+      }, pause),
+    ).rejects.toThrow('fetch failed')
+    expect(asked).toBe(1)
+  })
+
+  test('is told as It being busy, and not in the backend’s own words', async () => {
+    for (const sentence of SENTENCES)
+      await expect(translate(new Error(JSON.stringify({ code: 'TooManyConcurrentRequests', message: sentence })))).rejects.toMatchObject({
+        code: 'unavailable',
+        message: 'It is busy just now. Try again in a moment.',
+      })
   })
 })
 

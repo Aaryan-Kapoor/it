@@ -5630,6 +5630,8 @@ describe('displays and machines', () => {
         'displays.used',
         'pictures.index.older',
         'notifications.seen.opened',
+        'machines.heard',
+        'artifacts.lately',
       ],
       now: expect.any(Number),
     })
@@ -6359,11 +6361,11 @@ describe('displays and machines', () => {
     expect(await onSite()).toMatchObject({ off: false, connectorVersion: '0.1.0' })
     expect((await page()).machineSeenAt).toBe(heardAt)
     // Said again too soon to be the next of them, it is not written a second time
-    await vi.advanceTimersByTimeAsync(10_000)
+    await vi.advanceTimersByTimeAsync(4_000)
     await report()
     expect((await onSite()).lastSeenAt).toBe(heardAt)
     // The next of them, half a minute after the first and a moment early, is
-    await vi.advanceTimersByTimeAsync(ALIVE.everyMs - 10_000 - 500)
+    await vi.advanceTimersByTimeAsync(ALIVE.everyMs - 4_000 - 500)
     await report()
     expect((await onSite()).lastSeenAt).toBe(heardAt + ALIVE.everyMs - 500)
     // So a machine that goes on saying so is never quiet for as long as the site takes to call it off

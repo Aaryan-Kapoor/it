@@ -433,10 +433,15 @@ export const index = query({
       .collect()
     const out: { artifactId: Id<'artifacts'>; scheme: 'light' | 'dark'; file: Id<'pictureFiles'>; type: string; current: boolean }[] = []
     const kept = new Set(all.map((p) => `${p.artifactId}:${p.scheme}`))
+    // Each page and its revision once, for its pictures in both schemes, and all of them asked for at
+    // once: one after another, each reading waits for the one before it
+    const pages = new Map(
+      await Promise.all([...new Set(all.map((p) => p.artifactId))].map(async (id) => [id, await Promise.all([ctx.db.get(id), revisionNow(ctx, id)])] as const)),
+    )
     for (const p of all) {
-      const artifact = await ctx.db.get(p.artifactId)
+      const [artifact, revision] = pages.get(p.artifactId)!
       if (!artifact || artifact.userId !== c.user._id || artifact.currentVersion === undefined) continue
-      const current = artifact.currentVersion === p.version && (await revisionNow(ctx, p.artifactId)) === p.revision
+      const current = artifact.currentVersion === p.version && revision === p.revision
       if (!current && (older !== true || p.by === undefined || p.owner !== ownerOf(artifact))) continue
       out.push({ artifactId: p.artifactId, scheme: p.scheme, file: p.file, type: p.type, current })
       // The picture for both schemes is given as the one of the other too, so that no screen draws one of its own in its place

@@ -2596,12 +2596,14 @@ describe('files a version is given from an earlier one', () => {
     })
     const given = have(`${page}/3/`, files)
     // How many files were left each time somebody else had a turn. The folder goes at some moment
-    // too, and under Bun not in this thread, so it is looked at once and may not be there
+    // too, and under Bun not in this thread, so it is looked at once and may not be there. Windows
+    // says of one that is being removed, while anything still has it open, that it may not be read
     const leftNow = () => {
       try {
         return readdirSync(old).length
       } catch (err) {
-        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
+        const { code } = err as NodeJS.ErrnoException
+        if (code !== 'ENOENT' && !(code === 'EPERM' && process.platform === 'win32')) throw err
         return 0
       }
     }

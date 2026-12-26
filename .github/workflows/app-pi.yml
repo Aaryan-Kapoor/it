@@ -132,4 +132,6 @@ jobs:
         env:
           IT_PI_ROOT: ${{ runner.temp }}
           IT_PORT: 5800
-        run: node e2e/apps/pi.mjs --version ${{ matrix.version }}
+        # Git's bash starts what it runs on Windows with Ctrl-C switched off, and It's database stops on
+        # that alone: it is switched on again first, as it is for a person
+        run: ${{ runner.os == 'Windows' && 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File e2e/hears-ctrl-c.ps1 ' || '' }}node e2e/apps/pi.mjs --version ${{ matrix.version }}

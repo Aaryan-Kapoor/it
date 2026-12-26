@@ -912,6 +912,16 @@ describe('what a conversation is told after the person stopped it', () => {
 })
 
 describe('whether some Codex has a conversation open', () => {
+  /** Asked again a second later for as long as the system does not say: on a Mac that is busy, `lsof` is cut off after three seconds. */
+  const holder = (thread: string, codexHome: string, now?: number) => {
+    let held = codexHolder(thread, codexHome, now)
+    for (let tries = 0; held === null && process.platform === 'darwin' && tries < 5; tries++) {
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 1000)
+      held = codexHolder(thread, codexHome, now, true)
+    }
+    return held
+  }
+
   test('says so by the file Codex keeps for each conversation that is being written, and only while a program has that file open', () => {
     const codexHome = path.join(scratch, 'codex-home')
     const locks = path.join(codexHome, 'thread-writer-locks')
@@ -925,7 +935,7 @@ describe('whether some Codex has a conversation open', () => {
     writeFileSync(lock('thread-open'), '')
     const held = openSync(lock('thread-open'), 'r')
     try {
-      expect(codexHolder('thread-open', codexHome)).toBe(process.platform === 'win32' ? false : 'elsewhere')
+      expect(holder('thread-open', codexHome)).toBe(process.platform === 'win32' ? false : 'elsewhere')
     } finally {
       closeSync(held)
     }
@@ -933,12 +943,12 @@ describe('whether some Codex has a conversation open', () => {
     // open, or who holds a lock on it, that is not taken for an open conversation. Elsewhere the
     // file is all there is to go by.
     writeFileSync(lock('thread-left'), '')
-    expect(codexHolder('thread-left', codexHome)).toBe(['linux', 'darwin', 'win32'].includes(process.platform) ? false : null)
+    expect(holder('thread-left', codexHome)).toBe(['linux', 'darwin', 'win32'].includes(process.platform) ? false : null)
     // What was found is good for a moment only: closed a moment later, it is found closed
     const t = Date.now()
     writeFileSync(lock('thread-then'), '')
     const then = openSync(lock('thread-then'), 'r')
-    expect(codexHolder('thread-then', codexHome, t)).toBe(process.platform === 'win32' ? false : 'elsewhere')
+    expect(holder('thread-then', codexHome, t)).toBe(process.platform === 'win32' ? false : 'elsewhere')
     closeSync(then)
     rmSync(lock('thread-then'))
     expect(codexHolder('thread-then', codexHome, t + 500)).toBe(process.platform === 'win32' ? false : 'elsewhere')
@@ -2567,7 +2577,10 @@ process.stdin.on('end', () => {
 const { spawn } = require('child_process')
 const how = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'))
 const keeper = spawn(how.file, how.args, { cwd: how.cwd, env: { ...how.env, IT_JOB_PARENT: how.parent ?? String(process.pid) }, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true })
-keeper.on('exit', (code) => fs.writeFileSync(how.ended, String(code)))
+keeper.on('exit', (code) => {
+  fs.writeFileSync(how.ended + '.part', String(code))
+  fs.renameSync(how.ended + '.part', how.ended)
+})
 keeper.stdin.end(how.input)
 setInterval(() => {}, 1000)
 `

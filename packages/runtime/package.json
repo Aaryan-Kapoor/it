@@ -7,8 +7,10 @@
   "scripts": {
     "build": "node build.mjs"
   },
+  "dependencies": {
+    "@zumer/snapdom": "^3.10.0"
+  },
   "devDependencies": {
-    "@zumer/snapdom": "^3.10.0",
     "esbuild": "^0.25.0"
   }
 }
