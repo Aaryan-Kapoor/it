@@ -5939,6 +5939,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           ...(unfitting && unfitting !== NOT_ASKED ? { unfit: `${unfitting.message} ${unfitting.hint ?? ''}`.trim() } : {}),
           ...(unfitting === NOT_ASKED ? { unchecked: true } : {}),
           ...(unread || unsettled.size ? { heldRuns: (unread ? 1 : 0) + unsettled.size } : {}),
+          ...(service.askedOfWindows() ? { task: service.askedOfWindows() } : {}),
           version: VERSION,
           pid: process.pid,
           waiting: inbox.length,
