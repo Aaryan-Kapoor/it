@@ -43,6 +43,42 @@ test('every ordinary reload waits for work started before or during its connecti
   expect(reload).toHaveBeenCalledTimes(1)
 })
 
+test('a load at another address keeps what the person had typed first, and has the browser ask about nothing but what is on its way', async () => {
+  const { holdPending } = await import('./pending')
+  const { api, beforeReload, loadAt, loads } = await import('./lib')
+  const { connect } = await import('./backend')
+  const did: string[] = []
+  beforeReload(() => did.push('kept'))
+  vi.spyOn(loads, 'at').mockImplementation((to) => void did.push(to))
+  // The site's own client, over a line that opens and then carries nothing: it has the browser ask for whatever It has not answered
+  const sent: string[] = []
+  const deaf = class {
+    onopen?: () => void
+    constructor() {
+      queueMicrotask(() => this.onopen?.())
+    }
+    close() {}
+    send(message: string) {
+      sent.push(message)
+    }
+  }
+  const client = connect('http://localhost:39000', { webSocketConstructor: deaf as never })
+  void client.mutation(api.displays.heartbeat, { key: 'k' })
+  await vi.waitFor(() => expect(sent.join()).toContain('displays:heartbeat'))
+  /** Whether the browser is to ask the person whether to leave, as the site is left now. */
+  const asks = () => !window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+  expect(asks()).toBe(true)
+  const done = holdPending('person')
+  loadAt('/p/plan')
+  expect([did, asks()]).toEqual([['kept', '/p/plan'], true])
+  done()
+  loadAt('/p/chess')
+  expect([did.slice(2), asks()]).toEqual([['kept', '/p/chess'], false])
+  // That once alone
+  expect(asks()).toBe(true)
+  void client.close()
+})
+
 test('revocation deliberately clears pending work and late completions cannot clear newer work', async () => {
   const { holdPending, hasPending, discardPending } = await import('./pending')
   const old = holdPending('old-person')
