@@ -146,13 +146,16 @@ jobs:
               echo "They are not all the files that run $run built: < is the release's, > is the run's."
             done
           done
+          # CI does not yet build one commit the same every time, and only a build that the release
+          # was made from is sure to match
+          again="Two builds of one commit can still differ, so programs built again by hand on the tag may differ from good files."
           if [ "$compared" = yes ]; then
-            echo "::error::The files of $TAG are not the ones CI built from its source. Publish the it-programs files of a run named above."
+            echo "::error::The files of $TAG are not the ones CI built from its source. Publish the it-programs files of a run named above. $again"
             exit 1
           fi
           why="CI has no programs built from its source: it no longer keeps them, or has not built them yet"
           if [ "$GITHUB_EVENT_NAME" = release ]; then
-            echo "::error::The files of $TAG were not compared, which does not say that they are wrong. $why. Run the workflow It by hand on the tag $TAG, which builds them again from its very commit, and then run this job again."
+            echo "::error::The files of $TAG were not compared, which does not say that they are wrong. $why. Run the workflow It by hand on the tag $TAG, which builds them again from its very commit, and then run this job again. $again"
             exit 1
           fi
           echo "::notice::The files of $TAG were not compared, which does not say that they are wrong. $why."

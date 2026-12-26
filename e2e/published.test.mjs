@@ -70,6 +70,7 @@ unzip() { cp -R "$(cat "$2")" "$4"; }
 }
 const same = (run) => ({ ended: 0, last: `Each of them is the file that run ${run} built.` })
 const WRONG = '::error::The files of v1.2.3 are not the ones CI built from its source.'
+const AGAIN = 'programs built again by hand on the tag may differ from good files.'
 const UNKNOWN = 'The files of v1.2.3 were not compared, which does not say that they are wrong.'
 
 describe.skipIf(!able)('the files of a release', () => {
@@ -84,7 +85,7 @@ describe.skipIf(!able)('the files of a release', () => {
 
   test('are refused where they are others, be it one file', () => {
     const { ended, last } = checked({ runs: [own('it')], notes: [note()], built: { 7: others, 8: others } })
-    expect([ended, last.startsWith(WRONG)]).toEqual([1, true])
+    expect([ended, last.startsWith(WRONG), last.endsWith(AGAIN)]).toEqual([1, true, true])
     const { 'latest.json': _, ...fewer } = files
     expect(checked({ runs: [own('it')], built: { 7: fewer } }).last.startsWith(WRONG)).toBe(true)
   })
@@ -119,7 +120,9 @@ describe.skipIf(!able)('the files of a release', () => {
   test('are not called wrong where CI no longer keeps what it built', () => {
     const gone = { runs: [own('master')], notes: [note()], built: { 7: 'gone', 8: 'gone' } }
     const { ended, last } = checked(gone)
-    expect([ended, last.startsWith(`::error::${UNKNOWN} CI has no programs built from its source: it no longer keeps them, or`)]).toEqual([1, true])
+    expect([ended, last.startsWith(`::error::${UNKNOWN} CI has no programs built from its source: it no longer keeps them, or`), last.endsWith(AGAIN)]).toEqual(
+      [1, true, true],
+    )
     expect(checked({ ...gone, event: 'workflow_dispatch' })).toEqual({
       ended: 0,
       last: `::notice::${UNKNOWN} CI has no programs built from its source: it no longer keeps them, or has not built them yet.`,
