@@ -681,7 +681,7 @@ export function carryOn(
     let stopped = false
     // The identity is captured while this child is ours. Every later signal checks it again.
     // On Windows the run is known by its job, and its number is never signalled once it is not ours.
-    const since = windows ? IN_JOB : child.pid ? identity([child.pid]).get(child.pid) : undefined
+    const since = windows ? IN_JOB : child.pid ? identityOf(child.pid) : undefined
     // It began in this program's own control group, as every child does
     const cgroup = windows ? undefined : cgroupOf('self')
     /** Ends what is left of the run, by its number and by its name: see `endTree`. */
@@ -1756,6 +1756,20 @@ const within = (group: string, of: string): boolean => group === of || group.sta
  */
 export function identity(pids: number[]): Map<number, string> {
   return processes(pids) ?? new Map()
+}
+
+/**
+ * The same of one process that this program has just started. It is asked again, at once, where
+ * nothing is said of it: on macOS `ps` has now and then said nothing of a child that was there.
+ * That is five times at the most, and not once a second has gone by, since everything else this
+ * program does waits meanwhile.
+ */
+function identityOf(pid: number): string | undefined {
+  const from = performance.now()
+  for (let n = 1; ; n++) {
+    const since = identity([pid]).get(pid)
+    if (since !== undefined || n === 5 || performance.now() - from > 1000) return since
+  }
 }
 
 /**

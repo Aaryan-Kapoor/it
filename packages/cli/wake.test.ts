@@ -851,6 +851,77 @@ describe.skipIf(process.platform === 'win32')('a reopened conversation that is s
     }
   })
 
+  /**
+   * Runs something as on a Mac whose `ps` says nothing of any process the first `silent` times it is asked when one began,
+   * and takes so many milliseconds each time. Gives how often it was asked.
+   */
+  const withSilentPs = async (silent: number, takes: number, run: () => Promise<void>) => {
+    const { platform } = process
+    const { spawnSync } = childProcess
+    let asked = 0
+    try {
+      Object.defineProperty(process, 'platform', { value: 'darwin' })
+      childProcess.spawnSync = new Proxy(spawnSync, {
+        apply(target, self, given: Parameters<typeof spawnSync>) {
+          if (given[0] !== '/bin/ps' || !given[1]?.includes('lstart=') || ++asked > silent) return Reflect.apply(target, self, given)
+          if (takes) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, takes)
+          return { pid: 1, status: 1, signal: null, stdout: '', stderr: '', output: [null, '', ''] }
+        },
+      })
+      syncBuiltinESMExports()
+      await run()
+    } finally {
+      Object.defineProperty(process, 'platform', { value: platform })
+      childProcess.spawnSync = spawnSync
+      syncBuiltinESMExports()
+    }
+    return asked
+  }
+
+  test('an app of which the system says nothing at first is asked after again, and runs', async () => {
+    await withSilentPs(2, 0, async () => {
+      const given = path.join(scratch, 'given')
+      const known: (string | undefined)[] = []
+      const ended = await carryOn(
+        { argv: ['/bin/sh', '-c', `cat > "${given}"`], input: 'a click', app: 'Codex' },
+        scratch,
+        { harness: 'codex', session: 'x' },
+        { began: (_pid, since) => void known.push(since) },
+      )
+      expect([ended, known, readFileSync(given, 'utf8')]).toEqual([null, [expect.any(String)], 'a click'])
+    })
+  })
+
+  test.each([
+    ['is asked after five times at the most', 0, 5],
+    ['is not asked after again once a second has gone by', 600, 2],
+  ])('an app of which the system goes on saying nothing %s, and its start is said to have failed', async (_, takes, times) => {
+    let app = 0
+    try {
+      const asked = await withSilentPs(Number.POSITIVE_INFINITY, takes, async () => {
+        const ended = await carryOn(
+          { argv: ['/bin/sh', '-c', 'cat'], input: 'a click', app: 'Codex' },
+          scratch,
+          { harness: 'codex', session: 'x' },
+          {
+            began: (pid, since) => {
+              app = pid
+              if (since === undefined) throw new Error('which process it is could not be told')
+            },
+          },
+        )
+        expect(ended).toBe('Codex was started and could not be noted down, so it was ended before it was given anything to do')
+      })
+      expect(asked).toBe(times)
+    } finally {
+      // It is left running, as nothing tells which process it is
+      if (app)
+        try {
+          process.kill(-app, 'SIGKILL')
+        } catch {}
+    }
+  })
+
   test('the app is told the folder it is in, and not the one this program was started in', async () => {
     // OpenCode believes PWD over the folder it is started in. Left with this program's own, it
     // held the conversation in one folder, waited for it in another, and never ended.
