@@ -39,6 +39,7 @@ import {
 } from './src/serve/offline'
 import { OSASCRIPT, WebKit } from './src/serve/webkit'
 import { stepOf } from './src/serve/windows-pictures'
+import { native } from './test-native'
 
 /** What stands in for `rm`, for a test. */
 const refusing = vi.hoisted(() => ({ rm: null as typeof import('node:fs/promises').rm | null }))
@@ -1514,6 +1515,45 @@ while [ "$1" != -- ]; do shift; done; shift; exec "$@"`)
 })
 
 describe('the files of a page', () => {
+  // As on the site: put into the page itself, it let the page's own scripts run before the page's frame had its size, and on a Mac some
+  // pages then drew themselves a second time as they opened, and were drawn half empty
+  test('are given It’s script by its address and before their own, and it is answered there, for every page the same', async () => {
+    const answer = answers(
+      { read: async () => new TextEncoder().encode('<script>mine()</script>'), version: 1, state: {}, revision: 0 },
+      'https://page.invalid',
+    )
+    const text = async (url: string, document: boolean) => {
+      const given = await answer({ url: `https://page.invalid${url}`, method: 'GET', document, first: false })
+      return [given?.headers['content-type'], Buffer.from(given!.body).toString()] as const
+    }
+    const [, page] = await text('/index.html', true)
+    const at = /<script src="(\/__it\/runtime\.\w+\.js)"><\/script><script>mine\(\)<\/script>$/.exec(page)?.[1]
+    expect(at).toBeDefined()
+    expect(page.length).toBeLessThan(10_000)
+    const [type, script] = await text(at!, false)
+    expect(type).toMatch(/^text\/javascript/)
+    expect(script.length).toBeGreaterThan(20_000)
+    expect(await text(at!, false)).toEqual([type, script])
+  })
+
+  // An update on Windows takes It's other program away a moment before it puts the next in its place
+  test('a page whose script could not be put in it, since there was no program to do that, is not answered, and the service goes on', async () => {
+    const was = process.env.IT_NATIVE
+    const nowhere = path.join(os.tmpdir(), `it-nowhere-${process.pid}`)
+    process.env.IT_NATIVE = nowhere
+    const answer = answers({ read: async () => new TextEncoder().encode('<p>hi</p>'), version: 1, state: {}, revision: 0 }, 'https://page.invalid')
+    const asked = { url: 'https://page.invalid/index.html', method: 'GET', document: true, first: false }
+    try {
+      expect(await answer(asked)).toBeNull()
+      // And where it comes back in the meantime, the page has it
+      setTimeout(() => (process.env.IT_NATIVE = was ?? native), 500)
+      expect(Buffer.from((await answer(asked))!.body).toString()).toMatch(/window\.__IT__=.*<p>hi<\/p>/s)
+    } finally {
+      if (was === undefined) delete process.env.IT_NATIVE
+      else process.env.IT_NATIVE = was
+    }
+  })
+
   test('are read one at a time, and no more of them than a page is given, however many it asks for at once', async () => {
     let reading = 0
     let most = 0

@@ -46,15 +46,15 @@ process.dlopen = (_, file) => {
 }, 60_000)
 afterAll(() => rmSync(scratch, { recursive: true, force: true }))
 
-/** Asks the program its version, and gives the files it went to load as native code. */
+/** Asks the program for its help, which says its version, and gives the files it went to load as native code. */
 function loadedBy(settings: Record<string, string>): string[] {
   rmSync(notes, { force: true })
   const env: NodeJS.ProcessEnv = { ...process.env, IT_HOME: path.join(scratch, 'home'), DO_NOT_TRACK: '1' }
   delete env.WS_NO_BUFFER_UTIL
   delete env.WS_NO_UTF_8_VALIDATE
-  const ran = spawnSync(process.execPath, ['--import', pathToFileURL(noting).href, program, '--version'], { env: { ...env, ...settings }, encoding: 'utf8' })
+  const ran = spawnSync(process.execPath, ['--import', pathToFileURL(noting).href, program, 'help'], { env: { ...env, ...settings }, encoding: 'utf8' })
   expect(ran.status, ran.stderr).toBe(0)
-  expect(JSON.parse(ran.stdout).version).toBe(VERSION)
+  expect(ran.stdout).toContain(`it ${VERSION}:`)
   return existsSync(notes) ? readFileSync(notes, 'utf8').trim().split('\n') : []
 }
 

@@ -18,18 +18,20 @@ The agreement is a second check, `license/cla`, which CLA assistant reports from
 
 ## Building It
 
-Use Node 24, as CI does. Nothing here needs an account or a setting.
+Use Node 24, as CI does, and [Rust](https://rustup.rs): rustup fetches the version It is built with by itself. On Windows, Rust asks for the C++ build tools of Visual Studio, and on a Mac for Xcode's command line tools. Nothing here needs an account or a setting.
 
 ```sh
 npm install
-npm run generate        # everything the program carries, and then the program
+npm run generate        # everything the programs carry, and then the programs
 ```
 
-The program carries the other parts inside it. `npm run generate` builds the script that is placed in every page, packs the add-ons, builds the site, bundles the backend's functions, and then builds the `it` command with all four in it, as `packages/cli/dist/it.mjs`. Run it again after changing any of the four.
+It is two programs, and every command is one of the two's to do. `it` is the native one, in Rust (`packages/it`): what is asked of an It that is running, and what stands between It and the outside, which is the door and the content service (`it serve`). The other is in TypeScript (`packages/cli`): what looks after the installation, the backend and the agent apps, and it runs beside the door for as long as that does. Which one a command is follows from its first word, by the one list both read, `NATIVE_COMMANDS` in `packages/protocol`. A release is one file, the second program with the first inside it. Once installed, it gives the name `it` to the native one and stays beside it as `it-full` (`packages/cli/src/native.ts`).
 
-The program as it is built for Node runs on Node 22.13 or a later Node 22, on Node 23.4 or a later Node 23, and on any Node after that: it uses `node:sqlite`, which those have without a flag. Run under another Node, it says in a sentence which one it needs, and does nothing else. The standalone programs that people install are built with `node packages/cli/release.mjs`, which takes the build of Bun 1.4.5 that the third-party notices describe, and refuses any other.
+The two programs carry the other parts inside them. `npm run generate` packs the add-ons, bundles the backend's functions, and builds the TypeScript program with both in it, as `packages/cli/dist/it.mjs`. Then it builds the scripts that are placed in a page and the site, and the native program for your own system with those in it, as `packages/it/dist/it`, which is what the tests start and what `it.mjs` runs for the commands that are its. That takes a minute or two the first time, and nothing where the source is as it was. Run it again after changing any of these. Such a build of the native program runs only with `IT_HOME` set, so that it never touches an It you use.
 
-Those programs start in `packages/cli/src/entry.ts`. A hook of an agent app runs after every tool its agent uses, and the agent waits for it, so there it goes straight to `hooks.ts` and hears and asks with Bun's own means (`hook-quick.ts`). Every other command, and a hook that anything is unusual about, goes to `main.ts`, which is also where the program for Node starts. `packages/cli/entry.test.ts` fails when a hook starts to load more than its own code.
+The program as it is built for Node runs on Node 22.13 or a later one. Run under an older Node, it says in a sentence which one it needs, and does nothing else. The standalone programs that people install are built on Linux, with `node packages/it/build.mjs`, which builds the native program for all five systems and fetches the linker for macOS and Windows itself, and then `node packages/cli/release.mjs`, which takes the build of Bun 1.4.5 that the third-party notices describe, and refuses any other. A new package in `packages/it/Cargo.toml`, or another Rust or linker, needs its license kept too: after such a build, `node scripts/notices-native.mjs ~/.cargo packages/it/.zig/<version>` and `npm run notices`.
+
+Those programs start in `packages/cli/src/entry.ts`, which goes on to `main.ts`, where the program for Node starts. The hook an agent app runs after every tool its agent uses is `it hook`, which the native program does (`packages/it/src/hook.rs`).
 
 ## Running It from a checkout
 
@@ -70,7 +72,7 @@ The types are checked by TypeScript 7, installed as `typescript-7`. The package 
 - The tests that start Convex's real backend program find it by `IT_BACKEND_BIN`. A first run in a folder of its own fetches it: `IT_HOME=/tmp/it-first-run node packages/cli/dist/it.mjs setup --none --no-service`, and then `export IT_BACKEND_BIN="$(find /tmp/it-first-run/backend/bin -type f -name 'convex-local-backend*')"`.
 - The tests that run a page in a real browser need Playwright's browsers: `npx playwright install chromium firefox`.
 - The test that loads the Claude Code add-on in a real Claude Code runs each Claude Code program that `IT_CLAUDE_BINS` names, separated as a PATH is, headless and with a config folder of its own, so that it needs no account. Claude Code's own program for a version is in npm: `npm pack @anthropic-ai/claude-code-linux-x64@2.1.287`, then `tar xzf` the archive, and the program is `package/claude`. Without `IT_CLAUDE_BINS`, only the reading of the add-on's code for what Claude Code refuses is run.
-- The door's, the service's and the content service's tests are run a second time under Bun, with `bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts ./packages/cli/serve.test.ts` and `npm run test:bun -w @it/content`, since the standalone program runs under it. On Windows, `bun test ./packages/cli/win32.test.ts` holds what that program asks Windows itself against what Windows' own tools say, which Node cannot do.
+- The tests of the service, of notifications and of how It asks itself are run a second time under Bun, with `bun test ./packages/cli/push.test.ts ./packages/cli/direct.test.ts ./packages/cli/serve.test.ts`, since the standalone program runs under it. On Windows, `bun test ./packages/cli/win32.test.ts` holds what that program asks Windows itself against what Windows' own tools say, which Node cannot do.
 
 The end-to-end suite runs everything together in a real browser. `node e2e/stack.mjs` starts It in a folder of its own, `node e2e/ready.mjs` waits for it, `node e2e/run.mjs --quick` runs the suite in about five minutes, and `node e2e/stop.mjs` stops the stack. CI runs all of this on every pull request, and `.github/workflows/it.yml` is what it runs.
 

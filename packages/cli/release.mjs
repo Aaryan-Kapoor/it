@@ -1,5 +1,7 @@
 // Builds the standalone programs: one file for each system, with nothing else to install.
-//   node packages/cli/release.mjs [--tag=v0.2.0]
+//   node packages/cli/release.mjs --native=packages/it/dist/release [--tag=v0.2.0]
+// Each carries It's native program for its system, out of the folder packages/it/build.mjs leaves
+// them in, and puts it at its place once it is installed (`src/native.ts`).
 // With a tag, the release is refused unless the tag is the version the source says it is.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
@@ -7,6 +9,7 @@ import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSy
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { signature, unsign } from '../../scripts/unsign.mjs'
+import { wrongWith } from '../it/built.mjs'
 import { stamp } from './stamp.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
@@ -49,6 +52,24 @@ if (tag !== undefined && tag !== `v${VERSION}`) {
   console.error(`the tag of a release is "v" and its version, and the source says it is ${VERSION}, which the tag ${tag} is not`)
   process.exit(1)
 }
+// Every native program is looked at before anything is built: one that was left out, or was built
+// from another version or for another system, would be found only by whoever installs that system's program.
+const natives = {}
+const given = process.argv.find((word) => word.startsWith('--native='))?.slice(9)
+for (const target of TARGETS) {
+  const file = path.resolve(given ?? path.join(here, '../it/dist/release'), `it-native-${target}${target.startsWith('windows') ? '.exe' : ''}`)
+  let fault
+  try {
+    natives[target] = readFileSync(file)
+    fault = wrongWith(natives[target], target, VERSION)
+  } catch (e) {
+    fault = `it cannot be read: ${e.message}. Build it with node packages/it/build.mjs`
+  }
+  if (fault) {
+    console.error(`${file}: ${fault}`)
+    process.exit(1)
+  }
+}
 // Each install script must take this release's tag, which is found out before anything is built
 const scripts = {}
 try {
@@ -57,12 +78,9 @@ try {
   console.error(e.message)
   process.exit(1)
 }
-// What each program carries inside it is written first: the add-ons, the tour, the site, and
-// the backend functions. The site and the script every page is given are built here, from the
-// source as it is now: a site built before the last change to it would be packed as it was.
+// What each program carries inside it is written first: the add-ons, the tour, and the backend
+// functions. The site and the scripts of a page are the native program's, and built with it.
 const top = path.join(here, '../..')
-execFileSync(process.execPath, [path.join(top, 'packages/runtime/build.mjs')], { cwd: top, stdio: ['ignore', 'ignore', 'inherit'] })
-execFileSync('npm', ['run', '-s', 'build', '-w', 'web'], { cwd: top, stdio: ['ignore', 'ignore', 'inherit'], shell: process.platform === 'win32' })
 const { codexPluginKept } = await import('./addons.mjs')
 // Codex ties its approval of It's hooks to every file in the plugin folder, so a release that
 // changes one turns the hooks off for everyone who upgrades. That is done only on purpose, by
@@ -74,7 +92,7 @@ if (!codexPluginKept) {
   process.exit(1)
 }
 await import('./tour.mjs')
-await import('./site.mjs')
+const { carry, packed } = await import('./native.mjs')
 const { FUNCTIONS_HASH } = await import('../../scripts/functions.mjs')
 const out = path.join(here, 'dist/bin')
 rmSync(out, { recursive: true, force: true })
@@ -82,6 +100,7 @@ mkdirSync(out, { recursive: true })
 const sums = []
 for (const target of TARGETS) {
   const name = `it-${target}${target.startsWith('windows') ? '.exe' : ''}`
+  carry(natives[target])
   // On Intel and AMD processors Bun has one runtime for each system, which needs SSE4.2 and
   // POPCNT, and the backend program needs no more: both use AVX2 and anything newer only where
   // the processor says it has them. docs/install.md has these minimums, and the install scripts
@@ -174,9 +193,20 @@ for (const target of TARGETS) {
     console.error(`${name} does not carry the backend functions`)
     process.exit(1)
   }
+  // A smaller one would be taken for a native program where it is installed (`installation-home.ts`)
+  if (program.length < 32 * 1024 * 1024) {
+    console.error(`${name} is too small to be a whole program`)
+    process.exit(1)
+  }
   sums.push(`${createHash('sha256').update(program).digest('hex')}  ${name}`)
-  console.log(`built ${name}`)
+  if (!program.includes(packed(natives[target]))) {
+    console.error(`${name} does not carry the native program`)
+    process.exit(1)
+  }
+  console.log(`built ${name}, with a native program of ${Math.ceil(natives[target].length / 1024)} KB`)
 }
+// The source is left as it is everywhere else, where none is carried
+carry()
 // The terms and the notices of what the programs include go beside them, so that whoever takes
 // a program from here takes those too, and so do the two install scripts. All are in the
 // checksums like the programs. The install scripts are given this release's tag, so that each

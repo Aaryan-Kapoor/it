@@ -11,7 +11,6 @@
     "build": "node build.mjs"
   },
   "dependencies": {
-    "@it/content": "*",
     "@it/protocol": "*",
     "convex": "^1.51.2",
     "fflate": "^0.8.3",

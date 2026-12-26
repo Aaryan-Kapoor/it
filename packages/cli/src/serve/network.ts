@@ -76,34 +76,6 @@ export function isPrivate(address: string): boolean {
   return plain === '::1' || /^f[cd][0-9a-f]{2}:/.test(plain) || /^fe[89ab][0-9a-f]:/.test(plain)
 }
 
-/**
- * Where the door listens with the network on for the network this machine is on: each of the
- * machine's own addresses that is private (`isPrivate`), and none of the internet's, so that a
- * device that asks at one of those is refused by the system before the door hears of it. A
- * browser that was given several addresses for the machine's name then goes on to the next, as
- * it does for a name looked up on the home network that has an address of the internet's too.
- * Loopback is not among them, since the door listens there whatever the network. An address of
- * one link is written with the link it is on, by its name, or on Windows by its number, which is
- * how each system takes it; one on a bridge to the machine's own containers is left out, since
- * a machine may have dozens of those, one for each container, and no screen is behind any.
- */
-export function listenAt(interfaces: Interfaces = os.networkInterfaces(), windows = process.platform === 'win32'): string[] {
-  const found = new Set<string>()
-  for (const [name, addresses] of Object.entries(interfaces))
-    for (const a of addresses ?? []) {
-      if (a.internal) continue
-      const address = a.address.split('%')[0]!.toLowerCase()
-      if (!isPrivate(address) || address === '::1' || address.startsWith('127.')) continue
-      if (a.family === 'IPv6' && /^fe[89ab]/.test(address)) {
-        if (BRIDGE.test(name)) continue
-        const link = windows ? a.scopeid : name
-        if (link === undefined || link === '' || link === 0) continue
-        found.add(`${address}%${link}`)
-      } else found.add(address)
-    }
-  return [...found].sort()
-}
-
 /** How likely an address is to be the one a screen on the home network can open: the lower the likelier, and nothing for one that no other device can use. */
 function rank(name: string, a: Listed): number | undefined {
   if (a.internal || BRIDGE.test(name)) return undefined

@@ -14,6 +14,7 @@
 import { spawn } from 'node:child_process'
 import os from 'node:os'
 import path from 'node:path'
+import { address } from './installation-home'
 
 const MARK = 'it-env-7c1d9e42'
 /** Variables a shell sets for itself, and those this asking sets: never taken for the person's. */
@@ -135,7 +136,7 @@ export async function shellEnv(
   const ways = shellFlags(shell)
   if (!ways) return null
   const script = process.argv[1]
-  const self = opts.self ?? [process.execPath, ...(script !== undefined && /\.(m?js|ts)$/.test(script) ? [path.resolve(script)] : [])]
+  const self = opts.self ?? [address(), ...(script !== undefined && /\.(m?js|ts)$/.test(script) ? [path.resolve(script)] : [])]
   for (const flags of ways) {
     const found = await ask(shell, flags, self, env, opts.timeoutMs ?? 8_000)
     if (found) return found

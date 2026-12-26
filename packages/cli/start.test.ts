@@ -1,12 +1,11 @@
 // Starting a workspace's agent app: the command each app is started with, the environment it is
-// given and what it is cleared of, how the `it` command its agent runs binds the workspace, the
-// folders a machine offers, and how long a started run may go on.
+// given and what it is cleared of, the folders a machine offers, and how long a started run may go on.
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { CODEX_MIN_VERSION, WAKE_MODES } from '@it/protocol'
-import { afterEach, beforeEach, describe, expect, test } from 'vitest'
-import { harnessEnv, SESSION_MARKS, sessionAsked, WORKSPACE_ID, WORKSPACE_VARS, withoutMarks, workspaceAsked } from './src/lib'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { byAgent, harnessEnv, SESSION_MARKS, withoutMarks } from './src/lib'
 import {
   CLAUDE_MODELS,
   claudeSessionFor,
@@ -27,7 +26,7 @@ import {
   startedPatience,
   starting,
 } from './src/start'
-import { CODEX_NOT_REVIEWED, CODEX_REVIEWED, carryOn, endTree, identity, inWords, SINCE_TOLD, WOKEN_POWERSHELL } from './src/wake'
+import { CODEX_NOT_REVIEWED, CODEX_REVIEWED, carryOn, endRun, inWords, WOKEN_POWERSHELL } from './src/wake'
 
 const W = 'wq3k9x2m7p4a8b6c1d5e'
 const FOLDER = '/work/site'
@@ -366,74 +365,13 @@ describe('the environment of an app It starts', () => {
       '/work/pi',
     ])
     // And with them gone, a command run in the started app's environment is in no conversation at all
-    expect(sessionAsked(env, () => [])).toBeUndefined()
+    expect(byAgent(env)).toBe(false)
   })
 
   test('is cleared of the marks however their names are written on Windows, and only there', () => {
     expect(withoutMarks({ Codex_Thread_Id: 't', it_workspace: W, PATH: '/bin' }, 'win32')).toEqual({ PATH: '/bin' })
     expect(withoutMarks({ Codex_Thread_Id: 't', PATH: '/bin' }, 'linux')).toEqual({ Codex_Thread_Id: 't', PATH: '/bin' })
     for (const name of SESSION_MARKS) expect(withoutMarks({ [name]: 'x' }, 'linux'), name).toEqual({})
-  })
-})
-
-describe('the workspace an `it` command binds', () => {
-  const started = (harness: string, session?: string) => ({
-    [WORKSPACE_VARS.id]: W,
-    [WORKSPACE_VARS.app]: harness,
-    ...(session ? { [WORKSPACE_VARS.session]: session } : {}),
-  })
-  const none = () => []
-  const CLAUDE = claudeSessionFor(W)
-
-  test('is the workspace It started, with the conversation the command runs in, for each app', () => {
-    const cases: [NodeJS.ProcessEnv, string, string][] = [
-      [{ ...started('claude-code', CLAUDE), CLAUDE_CODE_SESSION_ID: CLAUDE, IT_HARNESS: 'claude-code', IT_SESSION: CLAUDE }, 'claude-code', CLAUDE],
-      [{ ...started('codex'), CODEX_THREAD_ID: '01a10f7c-062c-7010-8d57-8e1007169551' }, 'codex', '01a10f7c-062c-7010-8d57-8e1007169551'],
-      [{ ...started('pi'), PI_SESSION_ID: 'a1b2c3d4-0000-4000-8000-000000000001' }, 'pi', 'a1b2c3d4-0000-4000-8000-000000000001'],
-      [{ ...started('opencode'), IT_HARNESS: 'opencode', IT_SESSION: 'ses_6f2a9c01ffe4' }, 'opencode', 'ses_6f2a9c01ffe4'],
-      [{ ...started('hermes'), HERMES_SESSION_ID: '20261006_005959_a9a014' }, 'hermes', '20261006_005959_a9a014'],
-    ]
-    for (const [env, harness, id] of cases)
-      expect(workspaceAsked(env, sessionAsked(env, none)), harness).toEqual({ workspace: W, conversation: { harness, id } })
-  })
-
-  test('is not taken by a conversation of another app started from inside the one It started, which inherits what It gave', () => {
-    // Claude Code started from inside the Codex It started: its commands carry Codex's mark too, and Claude Code is the nearer
-    const claudeInCodex = { ...started('codex'), CODEX_THREAD_ID: 'codex-thread', CLAUDE_CODE_SESSION_ID: 'inner-claude' }
-    expect(
-      workspaceAsked(
-        claudeInCodex,
-        sessionAsked(claudeInCodex, () => ['claude-code', 'codex']),
-      ),
-    ).toBeUndefined()
-    // And where which of them ran the command cannot be told, nothing is bound either way
-    expect(workspaceAsked(claudeInCodex, sessionAsked(claudeInCodex, none))).toBeUndefined()
-    // OpenCode's add-on writes its pair inside a Claude Code that It started
-    const openInClaude = { ...started('claude-code', CLAUDE), CLAUDE_CODE_SESSION_ID: CLAUDE, IT_HARNESS: 'opencode', IT_SESSION: 'ses_inner' }
-    expect(
-      workspaceAsked(
-        openInClaude,
-        sessionAsked(openInClaude, () => ['opencode', 'claude-code']),
-      ),
-    ).toBeUndefined()
-  })
-
-  test('is not taken by another Claude Code conversation started from inside the one It started, which has an id of its own', () => {
-    const inner = { ...started('claude-code', CLAUDE), CLAUDE_CODE_SESSION_ID: '3f6c2f0e-1a2b-4c3d-9e8f-000000000009' }
-    expect(workspaceAsked(inner, sessionAsked(inner, none))).toBeUndefined()
-  })
-
-  test('is nothing where the command is in no conversation, where the workspace’s id is not of its shape, or where the app It started is not named', () => {
-    expect(workspaceAsked(started('codex'), sessionAsked(started('codex'), none))).toBeUndefined()
-    for (const id of ['', 'w123', 'wABCDEFGHIJKLMNOPQ', `w${'a'.repeat(33)}`, 'w1234567890123456\n']) {
-      const env = { ...started('codex'), IT_WORKSPACE: id, CODEX_THREAD_ID: 't' }
-      expect(workspaceAsked(env, sessionAsked(env, none)), id).toBeUndefined()
-      expect(WORKSPACE_ID.test(id)).toBe(false)
-    }
-    const unnamed = { IT_WORKSPACE: W, CODEX_THREAD_ID: 't' }
-    expect(workspaceAsked(unnamed, sessionAsked(unnamed, none))).toBeUndefined()
-    expect(WORKSPACE_ID.test('w1234567890abcdef')).toBe(true)
-    expect(WORKSPACE_ID.test(`w${'0'.repeat(32)}`)).toBe(true)
   })
 })
 
@@ -584,33 +522,20 @@ describe.skipIf(process.platform === 'win32')('a run It starts for a workspace',
     ).toBe('it was stopped')
   })
 
-  test('what it left in its group is known for its own by the workspace, where its conversation had no id, and is ended with it', async () => {
-    // A stand-in that leaves a command running in its group and ends well, as a turn that started a server does
-    const app = standIn('sleep 30 &\nexit 0')
+  test('what it left running when it ended well is known for its own by the run’s name, where its conversation had no id', async () => {
+    // A stand-in that leaves a command running and ends well, as a turn that started a server does
+    const mark = path.join(scratch, 'left.pid')
+    const app = standIn(`sleep 30 &\necho $! > "${mark}"\nexit 0`)
     const how = started(
       starting('codex', { ...has, folder, isFolder: undefined, platform: process.platform, text: PROMPT, command: app.command, mode: 'full-access' }),
     )
-    let pid = 0
-    let since: string | undefined
-    expect(
-      await carryOn(
-        how,
-        folder,
-        { harness: 'codex', workspace: W },
-        {
-          began: (p, s) => {
-            pid = p
-            since = s
-          },
-        },
-      ),
-    ).toBeNull()
-    expect(pid).toBeGreaterThan(0)
-    // The run's leader is gone, and what is left in its group carries no conversation's marks: only the workspace says it is the run's.
-    // Told neither, It cannot say whose it is, and leaves it alone
-    expect(await endTree(pid, since!, { harness: 'codex', told: SINCE_TOLD })).toBe('unknown')
-    expect(await endTree(pid, since!, { harness: 'codex', workspace: W, told: SINCE_TOLD })).toBe('ended')
-    expect(identity([pid]).size).toBe(0)
+    expect(await carryOn(how, folder, { harness: 'codex', workspace: W, run: 'run-left' })).toBeNull()
+    const left = Number(readFileSync(mark, 'utf8'))
+    // Another run's name says nothing of it, and it is left alone
+    expect(await endRun('run-lef')).toBe(true)
+    expect(() => process.kill(left, 0)).not.toThrow()
+    expect(await endRun('run-left')).toBe(true)
+    await vi.waitFor(() => expect(() => process.kill(left, 0)).toThrow())
   }, 20_000)
 
   test('started limits are an hour of quiet and eight hours at most, said as such', () => {

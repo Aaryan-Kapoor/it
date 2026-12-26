@@ -4,6 +4,7 @@ import { lstatSync, readdirSync, readFileSync, realpathSync, renameSync, rmdirSy
 import os from 'node:os'
 import path from 'node:path'
 import { INSTALLATION_FILE } from './installation'
+import { FULL } from './installation-home'
 import { withInstallerLock } from './installer-lock'
 import { claimLeft, claimLock } from './legacy-lock'
 import { Problem, RUN_ONCE, WINDOWS_CLEANUP, windowsDeletionCommand } from './lib'
@@ -26,6 +27,9 @@ export const ROOT_FILES = [
   'connector.json',
   'connector.sock',
   'connector.new',
+  'door.json',
+  'door.lock',
+  'backed.json',
   'heard.json',
   'journal.jsonl',
   'delivery-recovery.json',
@@ -57,7 +61,13 @@ export const ROOT_FILES = [
 // These folders hold only It's own files. The top level can also hold a person's files
 // if IT_HOME was set to a project by mistake, so only that level uses a file list.
 export const ROOT_FOLDERS = ['backend', 'content', 'content-data', 'logs', 'publication-pending', 'addons', 'bin', 'tour-pictures']
-const LOCK_SUFFIX = /^(?:\.after\.(?:[0-9a-f]{16}|unread-\d+-\d+))?(?:\.[0-9a-f]{16}\.tmp)?$/
+/**
+ * A file on its way to its name, by any part of It that writes one: its name, the number of the
+ * program that writes it, and a mark that is another each time (`beside` in `lib.ts`, and in
+ * `packages/it/src/files.rs`). It may hold what the file does, the key of this machine too.
+ */
+const ON_ITS_WAY = /^(.*?)\.([1-9]\d*)(?:\.[0-9a-f]{16})?\.tmp$/
+const LOCK_SUFFIX = /^(?:\.after\.(?:[0-9a-f]{16}|unread-\d+-\d+))?(?:(?:\.[1-9]\d*)?\.[0-9a-f]{16}\.tmp)?$/
 export const ROOT_LOCKS = ['connector.lock', 'setup.lock', 'enrol.lock']
 /**
  * The locks a command takes beside a note of conversations, or the note of when a browser was
@@ -66,7 +76,7 @@ export const ROOT_LOCKS = ['connector.lock', 'setup.lock', 'enrol.lock']
  */
 export const NOTE_LOCKS = ['conversations.json.lock', 'opencode-unclaimed.json.lock', 'tour-pictures.json.lock', 'browser-opened.json.lock']
 /** What follows such a lock's name in a claim made beside it, with a recovering command's mark or a left empty lock's, or in its record on its way to its name. */
-const NOTE_SUFFIX = /^(?:\.after\.(?:[0-9a-f]{16}|legacy-[0-9a-f]{64}))?(?:\.[0-9a-f]{16}\.tmp)?$/
+const NOTE_SUFFIX = /^(?:\.after\.(?:[0-9a-f]{16}|legacy-[0-9a-f]{64}))?(?:(?:\.[1-9]\d*)?\.[0-9a-f]{16}\.tmp)?$/
 const LOCKS: Record<string, string[]> = {
   '': ROOT_LOCKS,
   addons: ['setup.lock'],
@@ -190,7 +200,7 @@ export function removeInstallationFiles(folder: string, keepAddons: boolean): st
     ...(!keepAddons ? [INSTALLATION_FILE] : []),
   ]
   for (const name of readdirSync(folder)) {
-    const sidecar = /^(.*?)\.([1-9]\d*)(?:\.[0-9a-f]{16})?\.tmp$/.exec(name)
+    const sidecar = ON_ITS_WAY.exec(name)
     if (sidecar && records.includes(sidecar[1]!) && abandoned(sidecar[2]!)) remove(name)
     // The shell installer records the process and machine that made each staging folder.
     // Apply its own cleanup rule here too: only a dead local owner proves the downloads
@@ -311,7 +321,7 @@ export function stepOutOf(
   const inside = path.relative(really(folder), really(program))
   // Run as a script, the program is Node's and is not in the folder
   if (!inside || inside.startsWith('..') || path.isAbsolute(inside)) return undefined
-  const name = `it-removed-${process.pid}-${Date.now().toString(36)}.exe`
+  const name = `it-removed-${process.pid}-${Date.now().toString(36)}${path.basename(program).toLowerCase() === FULL ? '-full' : ''}.exe`
   for (const where of places) {
     const at = path.join(where, name)
     try {

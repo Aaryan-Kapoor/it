@@ -14,13 +14,13 @@
 import './node.mjs'
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { holdBase } from '../packages/cli/test-ports.ts'
 
-const program = process.env.IT_BIN
-if (!program || !existsSync(program)) {
+const released = process.env.IT_BIN
+if (!released || !existsSync(released)) {
   console.error('IT_BIN has to name the standalone program to run.')
   process.exit(2)
 }
@@ -30,6 +30,15 @@ if (!process.env.CI && process.env.IT_E2E_SERVICE !== '1') {
 }
 const windows = process.platform === 'win32'
 const home = mkdtempSync(path.join(os.tmpdir(), 'it-service-'))
+// As an install script leaves it. The first thing it is asked makes it the two programs It is
+// (`packages/cli/src/native.ts`), so what the system starts here is what it starts for people
+const program = path.join(home, 'bin', windows ? 'it.exe' : 'it')
+mkdirSync(path.dirname(program))
+copyFileSync(released, program)
+chmodSync(program, 0o755)
+// The record as the scripts write it. Nothing of the source is built where this runs, so it is not taken from there
+const record = /'(\{"product":"It".*\})\\n'/.exec(readFileSync(new URL('../packages/cli/src/installation-home.ts', import.meta.url), 'utf8'))[1]
+writeFileSync(path.join(home, 'installation.json'), `${record}\n`)
 const heldPorts = await holdBase(Number(process.env.IT_PORT ?? 27_000), process.env.IT_PORT ? 1 : 20)
 const port = heldPorts.base
 const env = { ...process.env, IT_HOME: home, IT_PORT: String(port), IT_TELEMETRY_ENABLED: 'false' }
@@ -112,6 +121,11 @@ try {
   }
   console.log(
     `${process.platform} ${process.arch}, ${it(['--version'], 60_000).json?.version ?? 'a program that did not say its version'}, It's folder ${home}`,
+  )
+
+  check(
+    'what was installed is the two programs, the small one under the name the system starts',
+    statSync(program).size < 32 * 1024 * 1024 && existsSync(path.join(path.dirname(program), windows ? 'it-full.exe' : 'it-full')),
   )
 
   // ---------- setup registers it, and it comes up ----------
@@ -204,13 +218,16 @@ try {
     await sleep(10_000)
     const running = ours()
     const launchers = running.filter((line) => /^cmd\.exe /i.test(line)).length
-    const services = running.filter((line) => / serve --supervised /.test(line) && !/^(cmd|conhost)\.exe /i.test(line)).length
+    // The service is two programs: the one that has the door, which the launcher starts, and the one that one starts
+    const services = [/^it\.exe .* serve --supervised /i, /^it-full\.exe "it tend" --supervised /i].map(
+      (one) => running.filter((line) => one.test(line)).length,
+    )
     check(
-      'started again from Task Scheduler, exactly one launcher and one service run, and its site answers',
-      started.status === 0 && Boolean(back) && launchers === 1 && services === 1 && (await answers()),
+      'started again from Task Scheduler, exactly one launcher and one each of the service’s two programs run, and its site answers',
+      started.status === 0 && Boolean(back) && launchers === 1 && services.join() === '1,1' && (await answers()),
       `${started.stderr ?? ''}\n${running.join('\n')}`,
     )
-    if (!back || launchers !== 1 || services !== 1) why('after the task was started again from Task Scheduler')
+    if (!back || launchers !== 1 || services.join() !== '1,1') why('after the task was started again from Task Scheduler')
 
     // The running service was told of its task by Windows, and `it service status` goes by that
     // while nothing has changed the task. Where no PowerShell is to be found, which it asks
@@ -470,7 +487,7 @@ process.once('SIGTERM', () => {
       try {
         // The program keeps a lock beside its own file, so the account is given a copy in a folder of its own
         const handed = path.join(shared, 'it')
-        writeFileSync(handed, readFileSync(program), { mode: 0o755 })
+        writeFileSync(handed, readFileSync(released), { mode: 0o755 })
         spawnSync('chmod', ['755', shared, handed])
         const theirs = sudo('-u', account, '-H', 'sh', '-c', 'echo "$HOME"').out.trim()
         const copy = `${theirs}/it-program/it`

@@ -4,6 +4,56 @@
 
 export const PROTOCOL_VERSION = 1
 /**
+ * The commands of the program named `it`, which is small and starts at once: those agents run all
+ * day. Any other first word is for the larger program beside it, `it-full`, and no word is for both.
+ */
+export const NATIVE_COMMANDS = [
+  'state',
+  'read',
+  'patch',
+  'set',
+  'say',
+  'doing',
+  'title',
+  'attention',
+  'ack',
+  'action',
+  'actions',
+  'save',
+  'list',
+  'displays',
+  'whoami',
+  'open',
+  'notify',
+  'create',
+  'update',
+  'delete',
+  'rollback',
+  'wait',
+  'hook',
+  'version',
+  '--version',
+  '-v',
+  'serve',
+] as const
+/**
+ * What one of the two programs has the other do, and nobody else is to have done: keep a run of an
+ * agent app, and end what is left of one; be the part of the service that the one with the door starts
+ * beside itself; put It into a page that a picture is drawn of; say which conversation it is run in, and
+ * how what the person does gets there; and do a command as a part of one of its own. It is said as the first word the other is started with,
+ * where the name stands by which a program was called, and never among the words after it. People
+ * let their agents run `it` with whatever words, unasked and outside of the app's sandbox. A shell
+ * gives the first word itself, as the path or the name that was typed, and these are neither.
+ */
+export const FIRST_WORDS = {
+  keep: 'it keep-run',
+  end: 'it end-run',
+  tend: 'it tend',
+  page: 'it with-it',
+  stands: 'it conversation',
+  within: 'it within',
+} as const
+/**
  * Later forms of a call that a backend takes, which it names at `/cli/config` beside its
  * protocol. A machine may be a version ahead of the It it joined, and a backend refuses a form it
  * does not take without saying why: a command that is refused such a call asks there, and where
@@ -308,16 +358,6 @@ export function actionCursor(cursor: string): { page?: string; place: ActionPlac
   const old = /^o(\d{1,16}(?:\.\d{1,20})?):([A-Za-z0-9_;-]{1,64})$/.exec(rest)
   return old ? { page: m[1]!, place: { at: Number(old[1]), id: old[2]! } } : undefined
 }
-/** Which of two places comes first: below zero where `a` does, above where `b` does, zero where they are one. */
-export function comparePlaces(a: ActionPlace | null, b: ActionPlace | null): number {
-  const rank = (p: ActionPlace | null) => (p === null ? 0 : 'seq' in p ? 2 : 1)
-  if (rank(a) !== rank(b)) return rank(a) - rank(b)
-  if (a === null || b === null) return 0
-  if ('seq' in a && 'seq' in b) return a.seq - b.seq
-  const x = a as { at: number; id: string }
-  const y = b as { at: number; id: string }
-  return x.at !== y.at ? x.at - y.at : x.id < y.id ? -1 : x.id > y.id ? 1 : 0
-}
 
 /** The word the interface uses for a thing shown on a display. It is said in one place so that it can be changed in one. */
 export const NOUN = { one: 'page', many: 'pages', One: 'Page', Many: 'Pages' } as const
@@ -375,25 +415,6 @@ export const contentPort = (base: number): number => base + PORTS.content
  * tailnet, and the door may listen on every address the machine has.
  */
 export const httpsPort = (port: number): number => port + PORTS.https
-
-/**
- * A host's name as a policy can say it. A policy names a host only in letters, digits, dots and
- * hyphens, and a browser passes over any other name written there: an IPv6 address, or a
- * machine's name with an underscore in it. For such a name the nearest a policy comes is every
- * host under the longest ending of the name that it can say, `*.kitchen.local` for
- * `my_tv.kitchen.local`, and where it can say no ending of it, every host. The site's policy
- * and the pages' are both written from this, so that each names the other as narrowly as a
- * browser takes.
- */
-export function policyHost(name: string): string {
-  const said = name.toLowerCase()
-  const parts = said.split('.')
-  const sayable = (part: string) => /^[a-z0-9-]+$/.test(part)
-  if (parts.every(sayable)) return said
-  let from = parts.length
-  while (from > 1 && sayable(parts[from - 1]!)) from--
-  return from < parts.length ? `*.${parts.slice(from).join('.')}` : '*'
-}
 
 /**
  * What a page may do in a browser, as the words of a sandbox. The server says them in a header
@@ -574,10 +595,10 @@ export const LIMITS = {
  * of the same size. A page's files are shown from the other port, where they are given out no
  * faster than they are taken, and a browser asks there for whatever part of a file it wants.
  */
-export const UPLOAD = { requestBytes: 25 * MB, partBytes: 16 * MB } as const
+export const UPLOAD = { requestBytes: 25 * MB, partBytes: 16 * MB, seconds: 60, bytesPerSecond: 20_000 } as const
 
 /** One file, or one part of one, gets a minute plus its size at 20,000 bytes per second. */
-export const uploadBudgetMs = (bytes: number): number => 60_000 + Math.ceil(bytes / 20_000) * 1000
+export const uploadBudgetMs = (bytes: number): number => (UPLOAD.seconds + Math.ceil(bytes / UPLOAD.bytesPerSecond)) * 1000
 /** All layers use this finite publication lifetime, including retries. */
 export const PUBLICATION = {
   budgetMs: 30 * 60_000,
@@ -2630,7 +2651,8 @@ export function deepMerge(base: unknown, patch: unknown): unknown {
   return out
 }
 
-const TYPES: Record<string, string> = {
+/** What a browser is told each kind of file is, by how its name ends. */
+export const TYPES: Record<string, string> = {
   html: 'text/html; charset=utf-8',
   htm: 'text/html; charset=utf-8',
   js: 'text/javascript; charset=utf-8',
@@ -2663,11 +2685,4 @@ export function contentType(path: string): string {
   // `constructor`, and what an object has by nature under that name is no kind of file.
   const ending = path.split('.').pop()?.toLowerCase() ?? ''
   return Object.hasOwn(TYPES, ending) ? TYPES[ending]! : 'application/octet-stream'
-}
-
-/** A file in a version, as the CLI declares it and the backend records it. */
-export interface FileEntry {
-  path: string
-  size: number
-  sha256: string
 }

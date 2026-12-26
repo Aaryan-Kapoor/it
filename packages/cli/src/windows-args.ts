@@ -6,7 +6,7 @@
  * PowerShell 5.1 (and PowerShell 7 before 7.3) builds that line from each argument as it is,
  * without writing its double quotes so that the program keeps them, and puts quotes round the
  * whole argument only where it has a space that its count of double quotes puts outside them. So
- * `it patch board '{"note":"two words"}'` reaches the line as `{"note":"two words"}`, and the
+ * `it tour answer <id> '{"note":"two words"}'` reaches the line as `{"note":"two words"}`, and the
  * program's own reading of the line takes the quotes for its own: It is given `{note:two words}`,
  * and where a space falls outside the quotes as it counts them, two words. The JSON is spoilt only
  * in that reading. On the line it is whole, as the agent
@@ -24,7 +24,7 @@
  */
 import { spawnSync } from 'node:child_process'
 import path from 'node:path'
-import { BOOLEAN, quotesTakenOut, VALUED } from './args'
+import { BOOLEAN, VALUED } from './args'
 
 /** The rules a program on Windows splits its command line by: the C runtime's since 2008, or `CommandLineToArgvW`'s, which read `""` inside quotes differently. */
 type Rules = 'crt' | 'shell32'
@@ -175,21 +175,17 @@ const oneArgument = (stretch: string) =>
 
 /**
  * Where a command takes JSON, by the place of the word among those the program was given: the
- * patch of `it patch <id> <json>`, the answer of `it tour answer <id> <json>`, the value of
- * `--state`, and the value of `it set <id> <key> <value>` where `it set` would refuse it as given
- * (a value that begins and ends as JSON does and has lost its quotes). Each only where nothing
- * the command reads as a word of its own comes after it, so that the JSON is the whole of what
- * the command takes there. Anywhere else, a word that looks like JSON may be a key, a file's
- * name or text, which cmd reads with its quotes as quoting, and nothing is taken there.
+ * answer of `it tour answer <id> <json>`, and up to the last word the command reads there. Only
+ * where nothing it reads as a word of its own comes after it, so that the JSON is the whole of
+ * what the command takes there. Anywhere else, a word that looks like JSON may be a file's name or
+ * text, which cmd reads with its quotes as quoting, and nothing is taken there. (The commands
+ * that change a page's state take JSON too, and are the native program's, which does the same.)
  */
 export function jsonPlaces(given: readonly string[]): Map<number, number> {
-  const places = new Map<number, number>()
   // The words as `main` reads them: the first is the command, and the rest as `parse` reads them,
   // where only a word that begins with two dashes is an option, `--name=value` is one word, and
   // an option `parse` does not know, or one left without its value, stops the command anyway
-  const command = given[0]
   const words: number[] = []
-  let state: number | undefined
   for (let k = 1; k < given.length; k++) {
     const word = given[k]!
     if (word === '--') {
@@ -203,36 +199,14 @@ export function jsonPlaces(given: readonly string[]): Map<number, number> {
     const eq = word.indexOf('=')
     const name = eq === -1 ? word.slice(2) : word.slice(2, eq)
     if (!BOOLEAN.has(name) && !VALUED.has(name)) return new Map()
-    if (eq !== -1 || BOOLEAN.has(name)) {
-      // `--state=…` is a --state as well, and the last one is the one read: none before it is a place
-      if (name === 'state') state = undefined
-      continue
-    }
+    if (eq !== -1 || BOOLEAN.has(name)) continue
     const value = given[k + 1]
     if (value === undefined || (value.startsWith('--') && value.length > 2)) return new Map()
-    // The value of --state is JSON, and is the whole of it; the value of any other option is not
-    if (name === 'state') state = k + 1
     k++
   }
-  // Only the last --state, which is the one `parse` keeps: a value given before it is never read, so that taking it would change nothing that fails into what runs
-  if (state !== undefined) places.set(state, state)
-  const second = words[0] === undefined ? undefined : given[words[0]]
-  const last = words[words.length - 1]!
-  // The place where the JSON begins: after the id, after `answer` and the action's id, or after the id and the key
-  const json = command === 'patch' ? words[1] : command === 'tour' && second === 'answer' ? words[2] : command === 'set' ? words[2] : undefined
-  if (json === undefined) return places
-  if (
-    command === 'set' &&
-    !quotesTakenOut(
-      words
-        .slice(2)
-        .map((k) => given[k])
-        .join(' '),
-    )
-  )
-    return places
-  places.set(json, last)
-  return places
+  // After `answer` and the action's id
+  const json = given[0] === 'tour' && given[words[0] ?? -1] === 'answer' ? words[2] : undefined
+  return json === undefined ? new Map() : new Map([[json, words[words.length - 1]!]])
 }
 
 /**

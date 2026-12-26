@@ -9,13 +9,13 @@ import { syncBuiltinESMExports } from 'node:module'
 import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { LISTENING_MOST, MARK, PROTOCOL_VERSION, T3_CHECKING, TAKES, TURN_ON_MS, WAKE_BACK_MS } from '@it/protocol'
+import { FIRST_WORDS, LISTENING_MOST, MARK, PROTOCOL_VERSION, T3_CHECKING, TAKES, TURN_ON_MS, WAKE_BACK_MS } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
 import { afterEach, beforeEach, describe, expect, vi, test as whole } from 'vitest'
 import { ADDONS } from './src/addons.generated'
-import { arrives } from './src/arrives'
 import { KEPT_FOR_NOTICE_MS } from './src/claude-open'
-import { conversationFolder, conversationProfile, noteConversation } from './src/publish'
+import { standsNow } from './src/conversation'
+import { conversationFolder, conversationProfile, noteConversation } from './src/notes'
 import * as wake from './src/wake'
 import { inParts } from './test-parts'
 
@@ -442,8 +442,9 @@ import { DeliveryRecovery, eraseDeliveryRecovery } from './src/delivery-recovery
 import { claimLock } from './src/legacy-lock'
 import * as files from './src/lib'
 import { Problem, readJson, VERSION } from './src/lib'
+import { nativeAt } from './src/native'
 import { alone, startOf } from './src/serve/backend'
-import { identity, LEFT_ENDED, LEFT_MAY_RUN, SINCE_TOLD, WAS_CUT_OFF, WAS_STOPPED } from './src/wake'
+import { LEFT_ENDED, LEFT_MAY_RUN, WAS_CUT_OFF, WAS_STOPPED } from './src/wake'
 
 // Each part of this file runs the tests that are its own (test-parts.ts)
 const test = inParts(whole)
@@ -2601,7 +2602,7 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     30_000,
   )
 
-  test.skipIf(process.platform !== 'linux').each([false, true])(
+  test.skipIf(process.platform === 'win32').each([false, true])(
     'failed run and cutoff writes preserve the record, and restart holds it only while inspection still fails: %s',
     async (inspectionFails) => {
       const bin = mkdtempSync(path.join(os.tmpdir(), 'it-codex-bin-'))
@@ -2617,28 +2618,19 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
       await until(() => existsSync(path.join(bin, 'given')) && readFileSync(path.join(bin, 'given'), 'utf8').length > 0)
       const file = path.join(home, 'runs.json')
       const original = readFileSync(file, 'utf8')
-      const record = JSON.parse(original)['codex:thread-1'] as { pid: number; unsure: boolean }
-      expect(record.unsure).toBe(true)
+      expect(JSON.parse(original)['codex:thread-1']).toEqual({ run: expect.any(String), unsure: true })
       const previousHome = home
-      const read = fs.readdirSync
+      const inspected = vi.spyOn(wake, 'endRun')
       try {
         stand.failedWrites.add('runs.json')
         stand.failedWrites.add('cut-off.json')
-        fs.readdirSync = ((where: unknown, ...args: unknown[]) => {
-          if (where === '/proc') throw Object.assign(new Error('inspection failed'), { code: 'EIO' })
-          return (read as any)(where, ...args)
-        }) as typeof fs.readdirSync
-        syncBuiltinESMExports()
         await stop?.()
         stop = null
         expect(readFileSync(file, 'utf8')).toBe(original)
         stand.failedWrites.clear()
         stand.calls.length = 0
         stand.watching.clear()
-        if (!inspectionFails) {
-          fs.readdirSync = read
-          syncBuiltinESMExports()
-        }
+        if (inspectionFails) inspected.mockResolvedValue(false)
         await start('socket', {}, () => {}, previousHome)
         if (inspectionFails) {
           expect((await local<{ held: { key: string }[] }>('/runs'))!.held.map((r) => r.key)).toEqual(['codex:thread-1'])
@@ -2658,38 +2650,25 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
         }
         expect((await local<{ held: unknown[] }>('/runs'))!.held).toEqual([])
       } finally {
-        fs.readdirSync = read
-        syncBuiltinESMExports()
+        inspected.mockRestore()
         stand.failedWrites.clear()
-        // The test ends the process whose inspection it made fail, by that process's own id.
-        if (identity([record.pid]).has(record.pid)) process.kill(record.pid, 'SIGTERM')
-        await until(() => !identity([record.pid]).has(record.pid))
       }
     },
     30_000,
   )
 
-  test.each(['ended', 'gone', 'unknown'] as const)(
-    'a run saved before a connector crash is held only when recovery answers unknown, rather than %s',
-    async (outcome) => {
-      const ended = vi.spyOn(wake, 'endTree').mockResolvedValue(outcome)
+  test.each([true, false])(
+    'a run saved before a connector crash is held only where something of it may be there still, by its name: that nothing is, %s',
+    async (nothing) => {
+      const ended = vi.spyOn(wake, 'endRun').mockResolvedValue(nothing)
       try {
         await start('socket', {}, (home) => {
-          writeFileSync(
-            path.join(home, 'runs.json'),
-            JSON.stringify({ 'codex:thread-1': { pid: 900_001, since: 'tick 1', told: SINCE_TOLD, run: 'interrupted-run', unsure: true } }),
-          )
+          writeFileSync(path.join(home, 'runs.json'), JSON.stringify({ 'codex:thread-1': { run: 'interrupted-run', unsure: true } }))
         })
-        expect(ended).toHaveBeenCalledWith(900_001, 'tick 1', {
-          harness: 'codex',
-          session: 'thread-1',
-          run: 'interrupted-run',
-          told: SINCE_TOLD,
-          boot: undefined,
-        })
-        expect((await local<{ held: unknown[] }>('/runs'))!.held).toHaveLength(outcome === 'unknown' ? 1 : 0)
-        expect(existsSync(path.join(home, 'runs.json'))).toBe(outcome === 'unknown')
-        if (outcome !== 'unknown') expect(readJson(path.join(home, 'cut-off.json'))).toEqual(['codex:thread-1'])
+        expect(ended).toHaveBeenCalledWith('interrupted-run')
+        expect((await local<{ held: unknown[] }>('/runs'))!.held).toHaveLength(nothing ? 0 : 1)
+        expect(existsSync(path.join(home, 'runs.json'))).toBe(!nothing)
+        if (nothing) expect(readJson(path.join(home, 'cut-off.json'))).toEqual(['codex:thread-1'])
       } finally {
         ended.mockRestore()
       }
@@ -2702,33 +2681,28 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
       const bin = mkdtempSync(path.join(os.tmpdir(), 'it-codex-bin-'))
       const folder = mkdtempSync(path.join(os.tmpdir(), 'it-held-'))
       made.push(bin, folder)
-      // The second run leaves a command in its group that carries no mark of it, and is killed: what it left cannot be told to be its own.
-      // The command writes its own number only once it has shed the marks, and the run waits for that, so that the run is never over while what it left still carries them and would rightly be ended with it.
-      writeFileSync(
-        path.join(bin, 'codex'),
-        `#!/bin/sh\ncat > ${bin}/given\nenv -u IT_RUN -u IT_HARNESS -u IT_SESSION sh -c 'echo $$ > ${bin}/pid; exec sleep 120' &\nwhile [ ! -s ${bin}/pid ]; do sleep 0.01; done\nkill -KILL $$\n`,
-        { mode: 0o755 },
-      )
+      // The second run's keeper is ended by force beside it, so that it says nothing of what is left
+      writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\ncat > ${bin}/given\nwhile [ ! -e ${bin}/go ]; do sleep 0.01; done\nkill -KILL $PPID $$\n`, {
+        mode: 0o755,
+      })
       process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
       // The look at the first run waits for this test to say how it came out
-      let answerFirst: (outcome: 'gone') => void = () => {}
+      let answerFirst: (nothing: true) => void = () => {}
       let looked = 0
-      const ended = vi.spyOn(wake, 'endTree').mockImplementation(async (_pid, _since, of) => {
-        if (of?.run !== 'the-first-run') return 'unknown'
-        if (++looked === 1) return 'unknown'
+      const ended = vi.spyOn(wake, 'endRun').mockImplementation(async (run) => {
+        if (run !== 'the-first-run') return false
+        if (++looked === 1) return false
         return new Promise((resolve) => {
           answerFirst = resolve
         })
       })
       const now = Date.now
+      const native = process.env.IT_NATIVE
       let clock: ReturnType<typeof vi.spyOn> | null = null
       try {
         await start('socket', {}, (home) => {
           noteConversation({ harness: 'codex', id: 'thread-1' }, folder)
-          writeFileSync(
-            path.join(home, 'runs.json'),
-            JSON.stringify({ 'codex:thread-1': { pid: 2 ** 22 + 9, since: 'tick 1', told: SINCE_TOLD, run: 'the-first-run', unsure: true } }),
-          )
+          writeFileSync(path.join(home, 'runs.json'), JSON.stringify({ 'codex:thread-1': { run: 'the-first-run', unsure: true } }))
         })
         expect((await local<{ held: unknown[] }>('/runs'))!.held).toHaveLength(1)
         // A minute on, the first run is looked at again, and the look takes its time
@@ -2742,11 +2716,14 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
         const on = { wanted: ['codex'], wakes: [{ harness: 'codex', since: now() - 60_000 }] }
         stand.watching.get('machines:me')!(on)
         offered(click(1))
-        await until(() => existsSync(path.join(bin, 'pid')) && readFileSync(path.join(bin, 'pid'), 'utf8').trim() !== '')
+        await until(() => existsSync(path.join(bin, 'given')))
+        // Nor can what is left be looked for, with the program that does it gone
+        process.env.IT_NATIVE = path.join(bin, 'nowhere')
+        writeFileSync(path.join(bin, 'go'), '')
         const second = stand.calls.find((c) => c.name === 'machines:runBegan')!.args.run
         await until(async () => ((await local<{ held: { key: string }[] }>('/runs'))?.held.length ?? 0) === 1)
         // The look at the first run comes out now, as having found nothing of it
-        answerFirst('gone')
+        answerFirst(true)
         await new Promise((r) => setTimeout(r, 500))
         const held = readJson<Record<string, { run?: string; unsure?: boolean }>>(path.join(home, 'runs.json'))?.['codex:thread-1']
         expect(held).toMatchObject({ run: second, unsure: true })
@@ -2754,28 +2731,22 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
       } finally {
         clock?.mockRestore()
         ended.mockRestore()
-        const pid = Number(readFileSync(path.join(bin, 'pid'), 'utf8'))
-        if (identity([pid]).has(pid)) process.kill(pid, 'SIGKILL')
+        if (native === undefined) delete process.env.IT_NATIVE
+        else process.env.IT_NATIVE = native
       }
     },
     30_000,
   )
 
-  test('a held run whose agent is gone is said to It to be over, so the page says why each click waits and not that the agent works, and is let go of once a later look finds nothing of it', async () => {
-    let outcome: 'unknown' | 'gone' = 'unknown'
-    const ended = vi.spyOn(wake, 'endTree').mockImplementation(async () => outcome)
+  test('a held run is said to It to be over, so the page says why each click waits and not that the agent works, and is let go of once a later look finds nothing of it', async () => {
+    let nothing = false
+    const ended = vi.spyOn(wake, 'endRun').mockImplementation(async () => nothing)
     const now = Date.now
     try {
-      // The agent's own process is gone (no process can have this number), and something that may be its is not known to be
       await start('socket', {}, (home) => {
-        writeFileSync(
-          path.join(home, 'runs.json'),
-          JSON.stringify({
-            'codex:thread-1': { pid: 2 ** 22 + 7, since: 'tick 1', told: SINCE_TOLD, run: 'the-held-run', unsure: true, cgroup: '/it.service' },
-          }),
-        )
+        writeFileSync(path.join(home, 'runs.json'), JSON.stringify({ 'codex:thread-1': { run: 'the-held-run', unsure: true } }))
       })
-      expect(ended).toHaveBeenCalledWith(2 ** 22 + 7, 'tick 1', expect.objectContaining({ run: 'the-held-run', cgroup: '/it.service' }))
+      expect(ended).toHaveBeenCalledWith('the-held-run')
       expect((await local<{ held: unknown[] }>('/runs'))!.held).toHaveLength(1)
       expect((await local<{ heldRuns?: number }>('/health'))!.heldRuns).toBe(1)
       // It still has it down as running, as it does after a service that died is started again
@@ -2783,7 +2754,7 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
       await until(() => stand.calls.some((c) => c.name === 'machines:runEnded' && c.args.run === 'the-held-run'))
       expect((await local<{ held: unknown[] }>('/runs'))!.held).toHaveLength(1)
       // A minute on, it is looked at again, and nothing of it is left by now
-      outcome = 'gone'
+      nothing = true
       const clock = vi.spyOn(Date, 'now').mockImplementation(() => now() + 61_000)
       try {
         await until(async () => (await local<{ held: unknown[] }>('/runs'))!.held.length === 0)
@@ -2844,7 +2815,7 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
         await until(() => said.some((line) => line.includes('Codex exited with SIGKILL')))
         // What the killed turn left running was ended before it was answered for
         const left = Number(readFileSync(path.join(bin, 'pid'), 'utf8'))
-        expect(identity([left]).has(left)).toBe(false)
+        expect(() => process.kill(left, 0)).toThrow()
         expect(readJson(path.join(home, 'cut-off.json'))).toEqual(['codex:thread-1'])
         // Tried again a few seconds on, the turn is told both that the one before was cut off and what became of what it had started
         await until(() => existsSync(path.join(bin, 'given-1')) && readFileSync(path.join(bin, 'given-1'), 'utf8').length > 0, 30_000)
@@ -2853,8 +2824,9 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
         expect(given).not.toContain(LEFT_MAY_RUN)
         await until(() => !existsSync(path.join(home, 'cut-off.json')))
       } finally {
-        const pid = existsSync(path.join(bin, 'pid')) ? Number(readFileSync(path.join(bin, 'pid'), 'utf8')) : 0
-        if (pid && identity([pid]).has(pid)) process.kill(pid, 'SIGKILL')
+        try {
+          process.kill(Number(readFileSync(path.join(bin, 'pid'), 'utf8')), 'SIGKILL')
+        } catch {}
       }
     },
     45_000,
@@ -2867,14 +2839,11 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\ncat > ${bin}/given\nexit 0\n`, { mode: 0o755 })
     process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
     // Nothing can be told of what the run from before left
-    const ended = vi.spyOn(wake, 'endTree').mockImplementation(async () => 'unknown')
+    const ended = vi.spyOn(wake, 'endRun').mockResolvedValue(false)
     try {
       await start('socket', {}, (home) => {
         noteConversation({ harness: 'codex', id: 'thread-1' }, folder)
-        writeFileSync(
-          path.join(home, 'runs.json'),
-          JSON.stringify({ 'codex:thread-1': { pid: 2 ** 22 + 7, since: 'tick 1', told: SINCE_TOLD, run: 'the-held-run', unsure: true } }),
-        )
+        writeFileSync(path.join(home, 'runs.json'), JSON.stringify({ 'codex:thread-1': { run: 'the-held-run', unsure: true } }))
       })
       expect((await local<{ held: unknown[] }>('/runs'))!.held).toHaveLength(1)
       // The person lets it go, and the word of that is written down with the word that the turn was cut off
@@ -2914,29 +2883,11 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     expect(readFileSync(told('thread-2'), 'utf8')).toContain(`${WAS_CUT_OFF} ${LEFT_MAY_RUN}`)
   }, 90_000)
 
-  test('a held run whose agent may still be there is still said to be running, also where its note told a process’s start another way', async () => {
-    await start('socket', {}, (home) => {
-      // This very process, as a note from before told processes: whether it is the run's agent cannot be said
-      writeFileSync(
-        path.join(home, 'runs.json'),
-        JSON.stringify({ 'codex:thread-1': { pid: process.pid, since: 'Thu Oct  8 09:00:00 2026', told: 2, run: 'a-run-from-before', unsure: true } }),
-      )
-    })
-    expect((await local<{ held: unknown[] }>('/runs'))!.held).toHaveLength(1)
-    stand.watching.get('machines:me')!({ wanted: ['codex'], runs: [{ harness: 'codex', sessionId: 'thread-1', run: 'a-run-from-before' }] })
-    await new Promise((r) => setTimeout(r, 2500))
-    expect(stand.calls.filter((c) => c.name === 'machines:runEnded')).toEqual([])
-    expect(await local('/runs', { method: 'POST', body: { clear: true, of: ['codex:thread-1'] } })).toEqual({ cleared: 1 })
-  })
-
   test('a held run that a person stopped just before It was told it was over is told, the next time, that it was stopped', async () => {
-    const ended = vi.spyOn(wake, 'endTree').mockResolvedValue('unknown')
+    const ended = vi.spyOn(wake, 'endRun').mockResolvedValue(false)
     try {
       await start('socket', {}, (home) => {
-        writeFileSync(
-          path.join(home, 'runs.json'),
-          JSON.stringify({ 'codex:thread-1': { pid: 2 ** 22 + 11, since: 'tick 1', told: SINCE_TOLD, run: 'a-held-run', unsure: true } }),
-        )
+        writeFileSync(path.join(home, 'runs.json'), JSON.stringify({ 'codex:thread-1': { run: 'a-held-run', unsure: true } }))
       })
       // The stop reached It after the connector last heard, and goes with the run as It takes the run away
       stand.answer = (name) => (name === 'machines:runEnded' ? { stopped: true } : undefined)
@@ -2949,13 +2900,11 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     }
   })
 
-  test('an uncertain legacy run without a run mark stays held when its leader is gone', async () => {
+  test('a note that names no run says nothing by which to find one, and holds its conversation until the person lets go of it', async () => {
     await start('socket', {}, (home) => {
       writeFileSync(
         path.join(home, 'runs.json'),
-        JSON.stringify({
-          'codex:thread-1': { pid: process.pid, since: 'Thu Jan  1 00:00:00 1970', told: SINCE_TOLD, unsure: true, boot: wake.bootId() },
-        }),
+        JSON.stringify({ 'codex:thread-1': { pid: process.pid, since: 'Thu Jan  1 00:00:00 1970', told: 3, unsure: true } }),
       )
     })
     expect((await local<{ held: { key: string }[] }>('/runs'))!.held.map((run) => run.key)).toEqual(['codex:thread-1'])
@@ -2964,35 +2913,37 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     expect((await local<{ held: unknown[] }>('/runs'))!.held).toEqual([])
   })
 
-  test.skipIf(process.platform === 'win32')('recovery leaves a legacy run alive when its conservative checkpoint cannot be saved', async () => {
-    const leader = spawn('sleep', ['300'], { detached: true, stdio: 'ignore' })
+  test.skipIf(process.platform === 'win32')('recovery leaves a run alive when its conservative checkpoint cannot be saved', async () => {
+    const leader = spawn('sleep', ['300'], { detached: true, stdio: 'ignore', env: { ...process.env, IT_RUN: 'a-run-from-before' } })
     const exited = new Promise((resolve) => leader.once('exit', resolve))
-    const record = { 'codex:thread-1': { pid: leader.pid!, since: identity([leader.pid!]).get(leader.pid!)!, told: SINCE_TOLD } }
+    const record = { 'codex:thread-1': { run: 'a-run-from-before' } }
     try {
       await start('socket', {}, (home) => {
         writeFileSync(path.join(home, 'runs.json'), JSON.stringify(record))
         stand.failedWrites.add('runs.json')
       })
-      expect(identity([leader.pid!]).has(leader.pid!)).toBe(true)
+      expect(leader.exitCode ?? leader.signalCode).toBeNull()
       expect(readJson(path.join(home, 'runs.json'))).toEqual(record)
       expect((await local<{ held: unknown[] }>('/runs'))!.held).toHaveLength(1)
     } finally {
       stand.failedWrites.clear()
-      if (identity([leader.pid!]).has(leader.pid!)) leader.kill('SIGKILL')
+      leader.kill('SIGKILL')
       await exited
     }
   })
 
-  test.skipIf(process.platform !== 'linux')('a known reboot releases uncertainty while keeping the Stop notice', async () => {
+  test('a run of which nothing is there any more, as after the computer was started again, is let go of while its Stop notice is kept', async () => {
     await start('socket', {}, (home) => {
       writeFileSync(
         path.join(home, 'runs.json'),
         JSON.stringify({
+          // As an earlier It wrote it, by a number that is another process's by now
           'codex:thread-1': {
             pid: process.pid,
-            since: identity([process.pid]).get(process.pid),
-            told: SINCE_TOLD,
+            since: 'tick 1',
+            told: 3,
             boot: '00000000-0000-4000-8000-000000000000',
+            run: 'a-run-from-before',
             unsure: true,
             stopped: true,
           },
@@ -3012,7 +2963,11 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
     // What the connector before left: an agent in a group of its own, in the middle of a command of its own
     const mark = path.join(folder, 'its-command.pid')
-    const left = spawn('sh', ['-c', `sh -c 'echo $$ > "${mark}"; exec sleep 300' & wait`], { detached: true, stdio: 'ignore' })
+    const left = spawn('sh', ['-c', `sh -c 'echo $$ > "${mark}"; exec sleep 300' & wait`], {
+      detached: true,
+      stdio: 'ignore',
+      env: { ...process.env, IT_RUN: 'a-run-from-before' },
+    })
     left.unref()
     await until(() => existsSync(mark) && readFileSync(mark, 'utf8').trim() !== '')
     const its = Number(readFileSync(mark, 'utf8'))
@@ -3030,8 +2985,8 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
       writeFileSync(
         path.join(home, 'runs.json'),
         JSON.stringify({
-          'codex:thread-1': { pid: left.pid, since: identity([left.pid!]).get(left.pid!), told: SINCE_TOLD },
-          'codex:thread-2': { pid: process.pid, since: 'Thu Jan  1 00:00:00 1970', told: SINCE_TOLD },
+          'codex:thread-1': { run: 'a-run-from-before' },
+          'codex:thread-2': { pid: process.pid, since: 'Thu Jan  1 00:00:00 1970', told: 3, run: 'another-from-before' },
         }),
       )
     })
@@ -3040,7 +2995,6 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     expect(existsSync(path.join(home, 'runs.json'))).toBe(false)
     // The first recovery checkpoint still names every run that has not been examined.
     expect(Object.keys(stand.savedRuns[0]!)).toEqual(['codex:thread-1', 'codex:thread-2'])
-    expect(said.some((line) => /^a codex conversation \([0-9a-f]{8}\) was still running from before this started/.test(line))).toBe(true)
     // Reopened for the same thing, it is told that its turn was cut off
     stand.closed.add('thread-1')
     stand.watching.get('machines:me')!({ wanted: ['codex'], wakes: [{ harness: 'codex', since: Date.now() - 60_000 }] })
@@ -3111,7 +3065,7 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     // The connector before died with a run noted, which is gone by now
     await start('socket', {}, (home) => {
       noteConversation({ harness: 'codex', id: 'thread-1' }, folder)
-      writeFileSync(path.join(home, 'runs.json'), JSON.stringify({ 'codex:thread-1': { pid: 2 ** 22 - 3, since: 'tick 1', told: SINCE_TOLD } }))
+      writeFileSync(path.join(home, 'runs.json'), JSON.stringify({ 'codex:thread-1': { run: 'the-run-before' } }))
     })
     expect(readJson(path.join(home, 'cut-off.json'))).toEqual(['codex:thread-1'])
     // It still has the run down, and as one a person asked to have stopped: they pressed Stop while this machine's connector was away
@@ -3142,10 +3096,7 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     // A note of a run that is long gone, and a folder where the word of cut-off turns is kept, so that no file can be given that name
     await start('socket', {}, (home) => {
       noteConversation({ harness: 'codex', id: 'thread-1' }, folder)
-      writeFileSync(
-        path.join(home, 'runs.json'),
-        JSON.stringify({ 'codex:thread-1': { pid: 2 ** 22 - 3, since: 'Thu Jan  1 00:00:00 1970', told: SINCE_TOLD } }),
-      )
+      writeFileSync(path.join(home, 'runs.json'), JSON.stringify({ 'codex:thread-1': { run: 'the-run-before' } }))
       mkdirSync(path.join(home, 'cut-off.json', 'in-the-way'), { recursive: true })
     })
     // The run is gone, and the note of it is all that says a turn was cut off: it is kept, and the conversation is held
@@ -3178,10 +3129,7 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     // The connector before wrote down that the run was let go of, and stopped before it could let go of the note of the run
     await start('socket', {}, (home) => {
       noteConversation({ harness: 'codex', id: 'thread-1' }, folder)
-      writeFileSync(
-        path.join(home, 'runs.json'),
-        JSON.stringify({ 'codex:thread-1': { pid: 2 ** 22 + 7, since: 'tick 1', told: SINCE_TOLD, run: 'the-held-run', unsure: true } }),
-      )
+      writeFileSync(path.join(home, 'runs.json'), JSON.stringify({ 'codex:thread-1': { run: 'the-held-run', unsure: true } }))
       writeFileSync(path.join(home, 'cut-off.json'), JSON.stringify([{ key: 'codex:thread-1', left: 'unknown' }]))
     })
     stand.closed.add('thread-1')
@@ -3453,7 +3401,13 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     )
     process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
     const pidIn = (name: string) => (existsSync(path.join(bin, name)) ? Number(readFileSync(path.join(bin, name), 'utf8')) : 0)
-    const there = (pid: number) => pid > 0 && identity([pid]).has(pid)
+    const there = (pid: number) => {
+      try {
+        return pid > 0 && process.kill(pid, 0)
+      } catch {
+        return false
+      }
+    }
     try {
       await start('socket', {}, () => noteConversation({ harness: 'codex', id: 'thread-1' }, folder))
       stand.closed.add('thread-1')
@@ -8969,7 +8923,7 @@ process.stdin.on('end', () => {
   const begun = () => stand.calls.filter((c) => c.name === 'machines:runBegan').map((c) => c.args.run as string)
   const ended = () => stand.calls.filter((c) => c.name === 'machines:runEnded').map((c) => c.args.run as string)
 
-  test('is started through the keeper, noted by the job that is named by its run, given the click, and let go of when it ends', async () => {
+  test('is started, noted by the name of its run, given the click, and let go of when it ends', async () => {
     const at = installed('codex', 'done')
     await start('port', {}, () => noteConversation({ harness: 'codex', id: 'thread-1' }, at.folder))
     stand.closed.add('thread-1')
@@ -8979,8 +8933,7 @@ process.stdin.on('end', () => {
     expect(readFileSync(at.given(0), 'utf8')).toContain('[action click-1]')
     const name = begun()[0]!
     expect(name).toMatch(/^[0-9a-f-]{36}$/)
-    // Noted before it was given anything, by its job, and never by when its process began
-    expect(stand.savedRuns.some((runs) => (runs['codex:thread-1'] as { since?: string; run?: string } | undefined)?.since === 'job')).toBe(true)
+    // Noted before it was given anything
     expect(stand.savedRuns.map((runs) => (runs['codex:thread-1'] as { run?: string } | undefined)?.run).filter(Boolean)).toContain(name)
     await until(() => ended().includes(name), 90_000)
     await until(() => !existsSync(path.join(home, 'runs.json')))
@@ -9025,22 +8978,21 @@ process.stdin.on('end', () => {
     expect(said.at(-1)).toBe('stopped')
   }, 180_000)
 
-  test('that a connector which died left noted is found by its job when the next one starts, ended with what it started if it is there, and told that its turn was cut off', async () => {
+  test('that a connector which died left noted is found by its name when the next one starts, ended with what it started if it is there, and told that its turn was cut off', async () => {
     const at = installed('codex', 'wait')
     // What the connector before left: a keeper whose job is still there, since the program that
     // started it is, and a run whose job is long gone
     const run = randomUUID()
     const codex = [process.execPath, path.join(at.bin, 'node_modules', '@openai', 'codex', 'bin', 'codex.js')]
-    const started = wake.keeper(codex, run, { ...process.env, PWD: at.folder })
-    if (typeof started === 'string') throw new Error(started)
     const serviceJs = path.join(at.folder, 'service.js')
     writeFileSync(
       serviceJs,
-      "const { spawn } = require('child_process')\nconst how = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'))\nconst k = spawn(how.file, how.args, { cwd: how.cwd, env: { ...how.env, IT_JOB_PARENT: String(process.pid) }, stdio: ['pipe', 'ignore', 'ignore'], windowsHide: true })\nk.stdin.end('what it was reopened for')\nsetInterval(() => {}, 1000)\n",
+      "const [it, ...words] = process.argv.slice(2)\nconst k = require('child_process').spawn(it, words, { argv0: '" +
+        FIRST_WORDS.keep +
+        "', stdio: ['pipe', 'ignore', 'ignore', 'pipe', 'pipe'], windowsHide: true })\nk.stdin.end('what it was reopened for')\nsetInterval(() => {}, 1000)\n",
     )
-    const howFile = path.join(at.folder, 'how.json')
-    writeFileSync(howFile, JSON.stringify({ ...started, cwd: at.folder }))
-    const before = spawn(process.execPath, [serviceJs, howFile], { stdio: 'ignore', windowsHide: true })
+    const env = { ...process.env, PWD: at.folder, IT_RUN: run }
+    const before = spawn(process.execPath, [serviceJs, nativeAt(), ...codex], { cwd: at.folder, env, stdio: 'ignore', windowsHide: true })
     pids.push(before.pid!)
     await until(() => existsSync(at.pids(0)), 90_000)
     const { own, left } = JSON.parse(readFileSync(at.pids(0), 'utf8')) as { own: number; left: number }
@@ -9050,15 +9002,14 @@ process.stdin.on('end', () => {
       writeFileSync(
         path.join(home, 'runs.json'),
         JSON.stringify({
-          'codex:thread-1': { pid: before.pid, since: 'job', told: SINCE_TOLD, run, unsure: true },
-          'codex:thread-2': { pid: 2_000_000_000, since: 'job', told: SINCE_TOLD, run: randomUUID(), unsure: true },
+          'codex:thread-1': { run, unsure: true },
+          'codex:thread-2': { pid: 2_000_000_000, since: 'job', told: 3, run: randomUUID(), unsure: true },
         }),
       )
     })
     // By the time it is up, the run that was there is ended with what it started, and neither is held
     expect([alive(own), alive(left)]).toEqual([false, false])
     expect(existsSync(path.join(home, 'runs.json'))).toBe(false)
-    expect(said.some((line) => /^a codex conversation \([0-9a-f]{8}\) was still running from before this started/.test(line))).toBe(true)
     expect(said.some((line) => line.includes('could not be checked on or ended'))).toBe(false)
     // It is told so, for the workspace of an app that tells nothing of its turns
     await until(() => stand.calls.some((c) => c.name === 'turns:say' && c.args.cut === true), 90_000)
@@ -9090,6 +9041,15 @@ process.stdin.on('end', () => {
   }, 180_000)
 })
 
+/** What a command of the conversation with these marks is told of what arrives there: the native program asks the connector itself. */
+const arrives = async (marks: Record<string, string>) => {
+  Object.assign(process.env, marks)
+  try {
+    return (await standsNow()).arrives
+  } finally {
+    for (const name of Object.keys(marks)) delete process.env[name]
+  }
+}
 describe('how what is done on a conversation’s pages would reach it, as the connector answers `it create` and `it status`', () => {
   const claude = '11111111-2222-4333-8444-555555555555'
   const way = (harness: string, session: string) => local<Route>(`/route?harness=${harness}&session=${session}`, { timeoutMs: 6000 })
@@ -9122,7 +9082,7 @@ describe('how what is done on a conversation’s pages would reach it, as the co
     try {
       const route = await way('codex', 'thread-1')
       expect(route).toMatchObject({ listening: true })
-      expect(arrives({ session: { harness: 'codex', id: 'thread-1' }, addonHere: undefined, route: route! })).toMatchObject({ byItself: true, via: 'addon' })
+      expect(await arrives({ CODEX_THREAD_ID: 'thread-1' })).toMatchObject({ byItself: true, via: 'addon' })
     } finally {
       clock.mockRestore()
     }
@@ -9548,15 +9508,14 @@ describe('how what is done on a conversation’s pages would reach it, as the co
   test('a conversation that a thread of T3 Code holds is said to arrive there with the add-on turned off, and not once the person has not chosen its app', async () => {
     stand.t3.running = true
     stand.t3.threads.set(claude, 't3-thread-a')
-    const session = { harness: 'claude-code', id: claude }
+    const marks = { CLAUDE_CODE_SESSION_ID: claude }
     const found = [{ id: 'claude-code', version: '2.1.322', addon: 'disabled' }]
     await start('socket', { wanted: ['claude-code'], found })
-    const off = await way('claude-code', claude)
-    expect(off).toMatchObject({ connected: false, chosen: true, thread: 'held' })
-    expect(arrives({ session, addonHere: false, route: off! })).toMatchObject({ byItself: true, via: 't3' })
+    expect(await way('claude-code', claude)).toMatchObject({ connected: false, chosen: true, thread: 'held' })
+    expect(await arrives(marks)).toMatchObject({ byItself: true, via: 't3' })
     stand.watching.get('machines:me')!({ wanted: [] })
     await until(async () => (await way('claude-code', claude))?.chosen === false)
-    expect(arrives({ session, addonHere: false, route: (await way('claude-code', claude))! })).toMatchObject({ byItself: false })
+    expect(await arrives(marks)).toMatchObject({ byItself: false })
   })
 })
 
@@ -10195,19 +10154,11 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     made.push(folder)
     const left = spawn('sh', ['-c', 'exec sleep 300'], { detached: true, stdio: 'ignore', env: { ...process.env, IT_WORKSPACE: KEY, IT_RUN: 'run-before' } })
     left.unref()
-    await until(() => identity([left.pid!]).get(left.pid!) !== undefined)
     await start('socket', { wanted: ['codex'] }, (home) =>
       writeFileSync(
         path.join(home, 'runs.json'),
         JSON.stringify({
-          [`codex:${KEY}`]: {
-            pid: left.pid,
-            since: identity([left.pid!]).get(left.pid!),
-            told: SINCE_TOLD,
-            run: 'run-before',
-            workspace: KEY,
-            click: 'start-1',
-          },
+          [`codex:${KEY}`]: { run: 'run-before', workspace: KEY, click: 'start-1' },
         }),
       ),
     )

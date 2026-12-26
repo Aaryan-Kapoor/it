@@ -12,7 +12,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 const stand = vi.hoisted(() => ({
   calls: [] as { name: string; args: any }[],
   action: null as any,
-  saved: [] as { id: string; number: number; to: string }[],
+  saved: [] as { id: string; to: string }[],
   save: null as null | ((to: string) => void),
   /** What the file an action carried holds, as It would hand it over. */
   bytes: Buffer.alloc(0),
@@ -81,13 +81,14 @@ vi.mock('./src/lib', async (original) => {
     },
   }
 })
-// Reads the file an action carried into a file that is made anew, as the real one does, with what `stand.bytes` holds
-vi.mock('./src/files', () => ({
-  saveAttached: async (id: string, number: number, to: string) => {
-    stand.saved.push({ id, number, to })
-    if (stand.save) stand.save(to)
-    writeFileSync(to, stand.bytes, { flag: 'wx', mode: 0o600 })
-    return { file: to, number, name: 'sheet.png', type: 'image/png', bytes: stand.bytes.length }
+// The native program's `it save <action> <file>`, which writes into a file that is made anew: what `stand.bytes` holds
+vi.mock('./src/by-native', () => ({
+  byNative: async ([command, id, to]: string[]) => {
+    expect(command).toBe('save')
+    stand.saved.push({ id: id!, to: to! })
+    if (stand.save) stand.save(to!)
+    writeFileSync(to!, stand.bytes, { flag: 'wx', mode: 0o600 })
+    return {}
   },
 }))
 

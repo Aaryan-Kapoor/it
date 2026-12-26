@@ -15,7 +15,6 @@ import {
   funnelSaid,
   inspectFunnel,
   inTailnet,
-  isLoopback,
   noSuchService,
   type System,
   servedAs,
@@ -76,11 +75,6 @@ describe('a tailnet’s addresses', () => {
       'localhost',
     ])
       expect(inTailnet(address), address).toBe(false)
-  })
-
-  test('this machine itself is told from every other caller', () => {
-    for (const address of ['127.0.0.1', '127.8.8.8', '::1', '::ffff:127.0.0.1', '[::1]']) expect(isLoopback(address), address).toBe(true)
-    for (const address of ['100.101.42.17', '10.0.0.1', '::', '1.127.0.0', '']) expect(isLoopback(address), address).toBe(false)
   })
 
   test('the machine’s own are found whatever its interfaces are called, IPv4 first, and none where it is on no tailnet', () => {

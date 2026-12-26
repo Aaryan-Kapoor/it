@@ -18,6 +18,7 @@ import {
   statSync,
   symlinkSync,
   truncateSync,
+  utimesSync,
   writeFileSync,
 } from 'node:fs'
 import http from 'node:http'
@@ -25,7 +26,8 @@ import net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
-import { behindMark, LIMITS, MARK, PORTS, TAKES, UPLOAD, WHEN } from '@it/protocol'
+import { promisify } from 'node:util'
+import { behindMark, FIRST_WORDS, LIMITS, MARK, PORTS, TAKES, UPLOAD, WHEN } from '@it/protocol'
 
 // What setup says last to an agent, as the program has it: said here in the program's own words, so that a change of them is a change here
 const AFTER_SETUP =
@@ -41,15 +43,19 @@ import { build } from 'esbuild'
 import { exportJWK, generateKeyPair } from 'jose'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { BOOLEAN } from './src/args'
-import { CODEX_RESTART, itForAgent, PI_RELOAD, refusedForAgent, reloadLine, T3_CODEX, t3ClaudeLine, tellWordForWord } from './src/arrives'
 import { noScreen } from './src/browser'
+import { codexRulesIn, decided } from './src/codex-rules'
+import { CODEX_RULES } from './src/codex-settings'
 import { INSTALLATION, INSTALLATION_FILE } from './src/installation'
-import { VERSION } from './src/lib'
+import { textOf, VERSION } from './src/lib'
 import { aloneAt } from './src/serve/backend'
 import { instanceName } from './src/serve/config'
 import { afterHermes } from './src/setup'
+import { itForAgent, refusedForAgent, tellWordForWord } from './src/to-agent'
 import { GUIDE } from './src/tour'
+import { native, startedBy, wholeIs } from './test-native'
 import { bases, holdBase } from './test-ports'
+import { CLAUDE, CODEX, PI } from './test-words'
 import { standInZsh, zsh } from './test-zsh'
 
 /**
@@ -184,9 +190,19 @@ function run(
 ): Promise<Ran> {
   return new Promise((resolve) => {
     const child = execFile(
-      runtime,
-      [...before, program, ...args],
-      { cwd: m.home, env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage', ...env }, timeout: 60_000 },
+      ...startedBy(args, program, runtime, before),
+      {
+        cwd: m.home,
+        env: {
+          ...wholeIs(program, runtime, before),
+          PATH: m.bin,
+          HOME: m.home,
+          IT_HOME: m.it,
+          IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage',
+          ...env,
+        },
+        timeout: 60_000,
+      },
       (err, out, stderr) =>
         resolve({
           code: err ? ((err as { code?: number }).code ?? null) : 0,
@@ -195,7 +211,8 @@ function run(
           err: String(stderr),
         }),
     )
-    child.stdin?.end(input)
+    // One that needs nothing of it may have ended before it is written
+    child.stdin?.on('error', () => {}).end(input)
   })
 }
 
@@ -377,23 +394,57 @@ const python = (process.env.PATH ?? '')
   .split(path.delimiter)
   .map((dir) => path.join(dir, 'python3'))
   .find((file) => existsSync(file))
+/**
+ * Has the system refuse this program, and what it becomes, every connection and every port to
+ * listen on, as Codex’s sandbox does on Linux, and becomes the program it is given.
+ */
+const WITHOUT_NETWORK = `
+import ctypes, os, platform, struct, sys
+calls = {'x86_64': (42, 49, 50), 'aarch64': (203, 200, 201)}[platform.machine()]
+rules = [(0x20, 0, 0, 0)] + [(0x15, len(calls) - i, 0, n) for i, n in enumerate(calls)] + [(6, 0, 0, 0x7fff0000), (6, 0, 0, 0x00050001)]
+code = ctypes.create_string_buffer(b''.join(struct.pack('HBBI', *rule) for rule in rules))
+class Filter(ctypes.Structure):
+    _fields_ = [('len', ctypes.c_ushort), ('filter', ctypes.c_void_p)]
+libc = ctypes.CDLL(None)
+if libc.prctl(38, 1, 0, 0, 0) or libc.prctl(22, 2, ctypes.byref(Filter(len(rules), ctypes.addressof(code)))): sys.exit('the system would not')
+os.execv(sys.argv[1], sys.argv[1:])
+`
+/** Whether a test can have a command run without the network. */
+const canShutIn = process.platform === 'linux' && python !== undefined
+/**
+ * Something else stays at the terminal until all of it was read, as the shell does that a person typed the command
+ * into. A Mac throws away what a terminal still holds as the last to have it goes, which a quick command soon does.
+ */
 const AT_A_TERMINAL = `
-import os, pty, sys
+import os, pty, select, subprocess, sys
+ended, says = os.pipe()
+read, reads = os.pipe()
 pid, fd = pty.fork()
 if pid == 0:
-    os.execvp(sys.argv[1], sys.argv[1:])
+    os.close(reads)
+    os.write(says, str(subprocess.call(sys.argv[1:])).encode())
+    os.read(read, 1)
+    os._exit(0)
+os.close(says)
 shown = b''
+code = None
 while True:
-    try:
-        piece = os.read(fd, 65536)
-    except OSError:
+    ready = select.select([fd] if code is not None else [fd, ended], [], [], None if code is None else 0.1)[0]
+    if fd in ready:
+        try:
+            piece = os.read(fd, 65536)
+        except OSError:
+            break
+        if not piece:
+            break
+        shown += piece
+    elif ended in ready:
+        code = int(os.read(ended, 16) or b'1')
+    else:
         break
-    if not piece:
-        break
-    shown += piece
-status = os.waitpid(pid, 0)[1]
+os.close(reads)
 sys.stdout.buffer.write(shown)
-sys.exit(os.waitstatus_to_exitcode(status))
+sys.exit(1 if code is None else code)
 `
 /**
  * Says how a text that was shown differs from the one that was expected: the length of each,
@@ -422,8 +473,12 @@ function atTerminal(m: { home: string; it: string; bin: string }, args: string[]
   return new Promise<{ code: number | null; shown: string }>((resolve) => {
     const child = execFile(
       python!,
-      ['-c', AT_A_TERMINAL, runtime, program, ...args],
-      { cwd: m.home, env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_ENABLED: 'false', ...env }, timeout: 60_000 },
+      ['-c', AT_A_TERMINAL, ...startedBy(args, program, runtime).flat()],
+      {
+        cwd: m.home,
+        env: { ...wholeIs(program, runtime), PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_ENABLED: 'false', ...env },
+        timeout: 60_000,
+      },
       (err, out) => resolve({ code: err ? ((err as { code?: number }).code ?? null) : 0, shown: String(out).replace(/\r+\n/g, '\n') }),
     )
     child.stdin?.end()
@@ -442,7 +497,17 @@ describe('help respects persistent telemetry opt-outs', () => {
       }
     })
   test('a word that names no command is refused before any file is written', async () => {
-    for (const args of [['--save=x', 'action', 'a1'], ['--save', 'x', 'action', 'a1'], ['nonsense'], ['tour show'], ['tour clear'], ['runs clear']]) {
+    for (const args of [
+      ['--save=x', 'action', 'a1'],
+      ['--save', 'x', 'action', 'a1'],
+      ['nonsense'],
+      ['tour show'],
+      ['tour clear'],
+      ['runs clear'],
+      ['keep-run', 'sh'],
+      ['end-run', 'r'],
+      [FIRST_WORDS.keep, 'sh'],
+    ]) {
       const m = machine(false)
       const ran = await run(m, args)
       expect(ran.code).toBe(2)
@@ -451,6 +516,48 @@ describe('help respects persistent telemetry opt-outs', () => {
       expect(existsSync(path.join(m.it, 'usage.jsonl'))).toBe(false)
       expect(existsSync(path.join(m.it, 'telemetry-off'))).toBe(false)
     }
+  })
+  // Codex decides by the word after `it` whether to ask the person, so It must take no other word for the command. Reporting stands
+  // for every command that is asked about: that it was turned off is seen in a file
+  test('a command that Codex asks the person about is done only where it is written so that Codex asks', async () => {
+    const rules = codexRulesIn(CODEX_RULES)!
+    const off = ['telemetry', 'off']
+    const written = [
+      off,
+      ['telemetry', '--', 'off'],
+      ['telemetry', '--json', 'off'],
+      ...['--%', '--', '-', '', ' ', '--json', '--json=false', '--yes', '--id=x', '-h', '--help', 'help', 'it', 'version'].map((word) => [word, ...off]),
+      ['--%', '--%', ...off],
+      ['--id', 'x', ...off],
+      [' telemetry', 'off'],
+      ['telemetry\n', 'off'],
+      ['TELEMETRY', 'off'],
+      ['--telemetry', 'off'],
+      ['"telemetry"', 'off'],
+      ['telemetry off'],
+      ['telemetry=off'],
+    ]
+    const done = await Promise.all(
+      written.map(async (words) => {
+        const m = machine(false)
+        await run(m, words)
+        return { words, done: existsSync(path.join(m.it, 'telemetry-off')) }
+      }),
+    )
+    expect(done).toEqual(written.map((words) => ({ words, done: decided(rules, ['it', ...words]) === 'prompt' })))
+    expect(done.filter((one) => one.done)).toHaveLength(3)
+    for (const words of [['--%', 'version'], ['--%', '--%', 'version'], ['--%', 'nonsense', '--nor-this'], ['--%']]) {
+      const ran = await run(machine(false), words)
+      expect([ran.code, ran.out, error(ran)]).toEqual([2, '', { code: 'invalid', message: 'Leave out `--%`: the word right after `it` is the command.' }])
+    }
+    // The native program, which is asked first, takes none of these for a command of its own: it hands them on, here to a larger program that is not beside it
+    const handed = [['--%', 'version'], ['--', 'version'], ['--json', 'version'], [' version'], ['VERSION']].map(async (words) => {
+      const m = machine(false)
+      const own = spawn(native, words, { env: { HOME: m.home, IT_HOME: m.it, DO_NOT_TRACK: '1' }, stdio: ['ignore', 'pipe', 'pipe'] })
+      const [out, said] = await Promise.all([textOf(own.stdout), textOf(own.stderr)])
+      return [words, out, JSON.parse(said).error.code]
+    })
+    for (const [words, ...said] of await Promise.all(handed)) expect([words, ...said]).toEqual([words, '', 'backend_program'])
   })
   test('invalid options still make no reporting changes', async () => {
     const m = machine(false)
@@ -667,8 +774,7 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
         // Keep standard input open: even patch and create must reject without trying to read it.
         const ran = await new Promise<Ran>((resolve) => {
           const child = execFile(
-            process.execPath,
-            [program, ...args],
+            ...startedBy(args, program),
             {
               cwd: m.home,
               env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_ENABLED: 'false', ...b.env },
@@ -1031,6 +1137,11 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
       expect((await shown('next')).slug).toBe('tour-done')
       seen = []
       expect((await shown('next')).slug).toBe('tour-whiteboard')
+      // Which page is the tour's is for the tour to say: an agent's own words cannot make one so, and with it take the tour's page from another conversation
+      b.asked.length = 0
+      const own = ['create', 'Chess', '--id', 'tour-chess', '--tour', 'chess', '--state', '{}', '--html', '<p>mine</p>']
+      expect(error(await run(m, own, b.env)).message).toBe('--tour is not something `it` knows.')
+      expect(b.asked).toEqual([])
     } finally {
       await b.close()
     }
@@ -1133,12 +1244,39 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
     }
   })
 
+  test('It’s folder named by a way through a folder that is not there is the folder that name comes to, and nothing is made on the way', async () => {
+    const m = machine()
+    const event = JSON.stringify({ session_id: 'thread-1', hook_event_name: 'PostToolUse', cwd: m.home })
+    const ran = await run(m, ['hook', 'codex'], { IT_HOME: `${m.home}/not-there/../.it/` }, process.execPath, [], event)
+    expect([ran.code, ran.out, ran.err]).toEqual([0, '', ''])
+    // The hook leaves its note that the person approved it, which is the first thing It writes in many a conversation
+    expect([existsSync(path.join(m.it, 'addons', 'codex.hooks-seen')), existsSync(path.join(m.home, 'not-there'))]).toEqual([true, false])
+  })
+
+  test('a folder with a file whose name has a backslash, which Windows would take for a folder, is refused before anything is begun, and the file is named', async () => {
+    const m = machine()
+    const b = await backend(m)
+    try {
+      const dir = path.join(m.home, 'site')
+      for (const name of ['a\\b.txt', '..\\b.txt']) {
+        mkdirSync(dir)
+        writeFileSync(path.join(dir, 'index.html'), '<p>hi</p>')
+        writeFileSync(path.join(dir, name), 'x')
+        const ran = await run(m, ['create', 'Plan', '--id', 'plan', '--dir', dir], b.env)
+        expect([ran.code, error(ran), b.asked, b.uploads]).toEqual([2, { code: 'invalid', message: `Not a usable file path: ${name}` }, [], []])
+        rmSync(dir, { recursive: true })
+      }
+    } finally {
+      await b.close()
+    }
+  })
+
   test('Codex is told when a page is the answer as a conversation starts, also where no connector is there to hear of it', async () => {
     const m = machine()
     /** Runs Codex's hook as Codex does, with what it says of the event on standard input. */
     const hooked = (event: Record<string, unknown>) =>
       new Promise<string>((resolve) => {
-        const child = spawn(process.execPath, [program, 'hook', 'codex'], {
+        const child = spawn(native, ['hook', 'codex'], {
           cwd: m.home,
           env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage' },
           stdio: ['pipe', 'pipe', 'ignore'],
@@ -1192,7 +1330,7 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
     writeFileSync(path.join(m.it, 'connector.json'), JSON.stringify({ socket, token: 'a'.repeat(48), pid: process.pid, version: '0.0.0' }))
     const hooked = (event: Record<string, unknown>) =>
       new Promise<string>((resolve) => {
-        const child = spawn(process.execPath, [program, 'hook', 'codex'], {
+        const child = spawn(native, ['hook', 'codex'], {
           cwd: m.home,
           env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage' },
           stdio: ['pipe', 'pipe', 'ignore'],
@@ -1236,7 +1374,7 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
       for (const event of ['UserPromptSubmit', 'PostToolUse']) {
         behind = many
         taken.length = 0
-        const slow = spawn(process.execPath, [program, 'hook', 'codex'], {
+        const slow = spawn(native, ['hook', 'codex'], {
           cwd: m.home,
           env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage' },
           stdio: ['pipe', 'pipe', 'ignore'],
@@ -1443,6 +1581,12 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
       expect((await run(m, ['tour', 'show', 'menu'], { ...b.env, IT_HARNESS: 'pi', IT_SESSION: 'conversation-1' })).code).toBe(0)
       const taken = b.asked.find((x) => x.path === 'publish:begin')!.args
       expect([taken.session, taken.take]).toEqual([{ harness: 'pi', id: 'conversation-1' }, true])
+      // It is shown for nobody: shown for the conversation, it would take the place of what that built in the workspace's view
+      expect(b.asked.filter((x) => x.path === 'displays:show').map((x) => x.args)).toEqual([{ slug: 'tour-menu' }])
+      // A display may be called anything, and is asked for by its name as it was given
+      b.asked.length = 0
+      expect((await run(m, ['tour', 'show', 'menu', '--on=--desk'], b.env)).code).toBe(0)
+      expect(b.asked.find((x) => x.path === 'displays:show')!.args).toEqual({ slug: 'tour-menu', display: '--desk' })
     } finally {
       await b.close()
     }
@@ -2306,37 +2450,9 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
     }
   })
 
-  test('a publication tried with a leading `--%` that another shell handed on is found again by the same line from PowerShell, which takes it', async () => {
-    const m = machine()
-    const args = ['create', 'Plan', '--id', 'plan', '--html', '<p>hi</p>']
-    const gone = await backend(m)
-    await gone.close()
-    expect((await run(m, ['--%', ...args], gone.env)).code).toBe(1)
-    const folder = path.join(m.it, 'publication-pending')
-    const receipts = () => readdirSync(folder).filter((name) => name.endsWith('.json'))
-    expect(receipts()).toHaveLength(1)
-    const operation = JSON.parse(readFileSync(path.join(folder, receipts()[0]!), 'utf8')).operation
-    const b = await backend(m, ({ path: fn }) =>
-      fn === 'publish:resume'
-        ? new Refusal({ code: 'not_found', message: 'That publication is not recorded.' })
-        : fn === 'publish:begin'
-          ? { artifactId: 'artifact-1', slug: 'plan', version: 1, upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
-          : fn === 'publish:finish'
-            ? { slug: 'plan', version: 1, url: `${b.url}/p/plan` }
-            : null,
-    )
-    try {
-      expect((await run(m, args, b.env)).code).toBe(0)
-      expect(b.asked.filter((x) => x.path === 'publish:begin').map((x) => x.args.operation)).toEqual([operation])
-      expect(receipts()).toEqual([])
-    } finally {
-      await b.close()
-    }
-  })
-
   test('a publication begun again after recovery found nothing reports a refusal of what was asked as it is, and lets its receipt go', async () => {
     const m = machine()
-    const args = ['tour', 'show', 'checklist']
+    const args = ['create', 'Plan', '--id', 'plan', '--html', '<p>hi</p>']
     const gone = await backend(m)
     await gone.close()
     expect((await run(m, args, gone.env)).code).toBe(1)
@@ -2537,8 +2653,8 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
       writeFileSync(path.join(m.home, 'patch.json'), '{"a":1}')
       const ran = await new Promise<Ran>((resolve) => {
         execFile(
-          process.execPath,
-          [program, 'patch', 'plan', '--file', 'patch.json'],
+          native,
+          ['patch', 'plan', '--file', 'patch.json'],
           { cwd: m.home, env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_ENABLED: 'false', ...b.env }, timeout: 10_000 },
           (err, out, stderr) => resolve({ code: err ? ((err as { code?: number }).code ?? null) : 0, signal: null, out, err: stderr }),
         )
@@ -3108,6 +3224,52 @@ describe.skipIf(process.platform === 'win32' || !python)('failures at a terminal
     } finally {
       await b.close()
     }
+  })
+})
+
+describe.skipIf(process.platform === 'win32' || !python)('a terminal that a program gave a command, as an agent app may', () => {
+  /** The command is the only program that has it open. What was shown to whoever reads it after half a second or never, how the command ended, and after how many seconds. */
+  const alone = async (m: ReturnType<typeof machine>, args: string[], reads: 'late' | 'never') => {
+    const at = `
+import json, os, pty, sys, time
+pid, fd = pty.fork()
+if pid == 0:
+    os.execvp(sys.argv[2], sys.argv[2:])
+began, shown = time.time(), b''
+if sys.argv[1] == 'late':
+    time.sleep(0.5)
+    while True:
+        try:
+            piece = os.read(fd, 65536)
+        except OSError:
+            break
+        if not piece:
+            break
+        shown += piece
+code = os.waitstatus_to_exitcode(os.waitpid(pid, 0)[1])
+print(json.dumps({'code': code, 'took': time.time() - began, 'shown': shown.decode()}))
+`
+    const env = { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_ENABLED: 'false' }
+    const { stdout } = await promisify(execFile)(python!, ['-c', at, reads, native, ...args], { env, timeout: 30_000 })
+    return JSON.parse(stdout) as { code: number; took: number; shown: string }
+  }
+  const words = (text: string) => text.trim().replace(/\s+/g, ' ')
+
+  // macOS throws away what is still on its way there as the last program that has it open ends
+  test('has all the command said, however late it is read', async () => {
+    const m = machine(false)
+    for (const args of [['version'], ['read', 'missing'], ['state', '--help']]) {
+      const [piped, late] = await Promise.all([run(m, args), alone(m, args, 'late')])
+      const [shown, expected] = [words(late.shown), words(piped.out || inWords(error(piped)))]
+      expect(late.code).toBe(piped.code)
+      expect(shown === expected, howTheyDiffer(shown, expected)).toBe(true)
+    }
+  })
+
+  test('does not hold the command for long where nobody reads it', async () => {
+    const never = await alone(machine(false), ['version'], 'never')
+    expect(never.code).toBe(0)
+    expect(never.took).toBeLessThan(10)
   })
 })
 
@@ -4326,53 +4488,32 @@ test.each([false, true])('saving rejects obsolete and ambiguous forms before con
 })
 
 describe.skipIf(process.platform === 'win32')('a command that runs where It’s folder may not be written, as an agent app’s sandbox keeps it', () => {
-  /** A file the runtime loads ahead of the program, which has the system refuse what `refuse` names as Codex’s sandbox on Linux refuses it. */
-  const sandboxed = (m: { home: string }, refuse: { mkdir?: boolean; network?: boolean }) => {
-    const preload = path.join(m.home, 'sandbox.mjs')
-    writeFileSync(
-      preload,
-      `import fs from 'node:fs'
-import net from 'node:net'
-import path from 'node:path'
-import { syncBuiltinESMExports } from 'node:module'
-const inside = (file) => !path.relative(process.env.IT_HOME, path.resolve(String(file))).startsWith('..')
-${
-  refuse.mkdir
-    ? `const make = fs.mkdirSync
-// A folder that may not be written, made with Node's recursive mkdir, is said to be missing
-fs.mkdirSync = (dir, options) => {
-  if (inside(dir) && !fs.existsSync(dir)) throw Object.assign(new Error('ENOENT: no such file or directory, mkdir ' + JSON.stringify(String(dir))), { code: 'ENOENT', syscall: 'mkdir', path: String(dir) })
-  return make(dir, options)
-}
-const access = fs.accessSync
-// And asked whether a folder there may be written into, the system says no, as for a read-only file system
-fs.accessSync = (file, mode) => {
-  if (inside(file) && mode !== undefined && (mode & fs.constants.W_OK)) throw Object.assign(new Error('EROFS: read-only file system, access ' + JSON.stringify(String(file))), { code: 'EROFS', syscall: 'access', path: String(file) })
-  return access(file, mode)
-}
-const open = fs.openSync
-fs.openSync = (file, flags, mode) => {
-  if (inside(file) && /[wa+]/.test(String(flags ?? 'r'))) throw Object.assign(new Error('EROFS: read-only file system, open ' + JSON.stringify(String(file))), { code: 'EROFS', syscall: 'open', path: String(file) })
-  return open(file, flags, mode)
-}`
-    : ''
-}
-${
-  refuse.network
-    ? `net.Socket.prototype.connect = function () {
-  queueMicrotask(() => this.destroy(Object.assign(new Error('connect EPERM'), { code: 'EPERM', syscall: 'connect' })))
-  return this
-}
-net.Server.prototype.listen = function () {
-  queueMicrotask(() => this.emit('error', Object.assign(new Error('listen EPERM'), { code: 'EPERM', syscall: 'listen' })))
-  return this
-}`
-    : ''
-}
-syncBuiltinESMExports()
-`,
-    )
-    return ['--import', pathToFileURL(preload).href]
+  /**
+   * Runs a command as a sandbox that gives it no network does: the system refuses every
+   * connection it makes, and to listen, to the command itself and to all it starts. Only Linux lets a test have that.
+   */
+  const withoutNetwork = (m: ReturnType<typeof machine>, args: string[], env: Record<string, string> = {}) =>
+    new Promise<Ran>((resolve) => {
+      execFile(
+        python!,
+        ['-c', WITHOUT_NETWORK, ...startedBy(args, program).flat()],
+        {
+          cwd: m.home,
+          env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_NATIVE: native, IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage', ...env },
+          timeout: 60_000,
+        },
+        (err, out, stderr) => resolve({ code: err ? ((err as { code?: number }).code ?? null) : 0, signal: null, out, err: stderr }),
+      )
+    })
+  /** Runs a command while neither It's folder nor what is in it may be written. */
+  const closed = async (m: ReturnType<typeof machine>, args: string[], env: Record<string, string>) => {
+    const folders = [m.it, path.join(m.it, 'publication-pending')].filter((folder) => existsSync(folder))
+    for (const folder of folders) chmodSync(folder, 0o500)
+    try {
+      return await run(m, args, env)
+    } finally {
+      for (const folder of folders) chmodSync(folder, 0o700)
+    }
   }
   const page = (m: { home: string }) => {
     const file = path.join(m.home, 'p.html')
@@ -4380,88 +4521,66 @@ syncBuiltinESMExports()
     return file
   }
 
-  test('`it create` answers `blocked`, asks It nothing, and names no folder, where the system refuses It’s folder', async () => {
-    const m = machine()
-    const b = await backend(m, () => ({ artifactId: 'a1', slug: 'p', version: 1, upload: { url: '', grant: '' } }))
-    try {
-      const ran = await run(m, ['create', 'A page', '--id', 'p', '--file', page(m)], b.env, process.execPath, sandboxed(m, { mkdir: true }))
-      const said = error(ran)
-      expect([ran.code, said.code]).toEqual([1, 'blocked'])
-      expect(said.message).toBe(
-        'It could not be asked from here: this command runs where It’s folder may not be written, as an agent app’s sandbox keeps it. It may well be running.',
-      )
-      expect(said.hint).toBe('Run `it` outside that sandbox. Do not start It again.')
-      expect(ran.err).not.toContain(m.it)
-      expect(ran.err).not.toMatch(/ENOENT|EROFS/)
-      expect(b.asked).toEqual([])
-      // The same with the folder there already, where what is refused is the file written in it
-      mkdirSync(path.join(m.it, 'publication-pending'))
-      const again = await run(m, ['create', 'A page', '--id', 'p', '--file', page(m)], b.env, process.execPath, sandboxed(m, { mkdir: true }))
-      expect([again.code, error(again).code, b.asked]).toEqual([1, 'blocked', []])
-    } finally {
-      await b.close()
-    }
-  })
+  test.skipIf(process.getuid?.() === 0)(
+    '`it create` answers `blocked`, asks It nothing, and names no folder, where the system refuses It’s folder',
+    async () => {
+      const m = machine()
+      const b = await backend(m, () => ({ artifactId: 'a1', slug: 'p', version: 1, upload: { url: '', grant: '' } }))
+      const words = ['create', 'A page', '--id', 'p', '--file', page(m)]
+      try {
+        const ran = await closed(m, words, b.env)
+        const said = error(ran)
+        expect([ran.code, said.code]).toEqual([1, 'blocked'])
+        expect(said.message).toBe(
+          'It could not be asked from here: this command runs where It’s folder may not be written, as an agent app’s sandbox keeps it. It may well be running.',
+        )
+        expect(said.hint).toBe('Run `it` outside that sandbox. Do not start It again.')
+        expect(ran.err).not.toContain(m.it)
+        expect(ran.err).not.toMatch(/os error|EACCES|denied/i)
+        expect(b.asked).toEqual([])
+        // The same with the folder there already, where what is refused is the file written in it
+        mkdirSync(path.join(m.it, 'publication-pending'))
+        const again = await closed(m, words, b.env)
+        expect([again.code, error(again).code, b.asked]).toEqual([1, 'blocked', []])
+        // In Codex, the answer tells the agent the words of Codex’s own tool for running the command outside the sandbox
+        const inCodex = error(await closed(m, words, { ...b.env, CODEX_THREAD_ID: 'thread-1' }))
+        expect(inCodex.code).toBe('blocked')
+        expect(inCodex.hint).toContain('give it again with `sandbox_permissions` set to `"require_escalated"` and a one-sentence `justification`')
+        expect(inCodex.hint).toContain('prefix_rule(pattern=["it", "save"], decision="prompt"')
+      } finally {
+        await b.close()
+      }
+    },
+  )
 
-  test.skipIf(process.getuid?.() === 0)('`it create` answers `blocked` where It’s folder is closed to writing by its permissions', async () => {
-    const m = machine()
-    const b = await backend(m)
-    chmodSync(m.it, 0o500)
-    try {
-      const ran = await run(m, ['create', 'A page', '--id', 'p', '--file', page(m)], b.env)
-      expect([ran.code, error(ran).code, b.asked]).toEqual([1, 'blocked', []])
-      expect(ran.err).not.toContain('EACCES')
-    } finally {
-      chmodSync(m.it, 0o700)
-      await b.close()
-    }
-  })
-
-  test('in Codex, the answer tells the agent the words of Codex’s own tool for running the command outside the sandbox', async () => {
-    const m = machine()
-    const b = await backend(m)
-    try {
-      const ran = await run(
-        m,
-        ['create', 'A page', '--id', 'p', '--file', page(m)],
-        { ...b.env, CODEX_THREAD_ID: 'thread-1' },
-        process.execPath,
-        sandboxed(m, { mkdir: true }),
-      )
-      const said = error(ran)
-      expect(said.code).toBe('blocked')
-      expect(said.hint).toContain('give it again with `sandbox_permissions` set to `"require_escalated"` and a one-sentence `justification`')
-      expect(said.hint).toContain('prefix_rule(pattern=["it", "save"], decision="prompt"')
-    } finally {
-      await b.close()
-    }
-  })
-
-  test('in Codex, `it save` stopped by the sandbox says to give every `it save` outside it from the start, and `it action` does not', async () => {
-    const m = machine()
-    // A token is at hand, so that what the system refuses is the asking itself
-    const b = await backend(m)
-    try {
-      const env = { ...b.env, CODEX_THREAD_ID: 'thread-1' }
-      const saved = await run(m, ['save', 'k1', path.join(m.home, 'x.png')], env, process.execPath, sandboxed(m, { network: true }))
-      const said = error(saved)
-      expect(said.code).toBe('blocked')
-      expect(said.hint).toMatch(
-        /^Codex asks the user before every `it save`, and runs the command they approve inside its sandbox, where `it` cannot reach It, unless you asked for it outside\. Give every `it save` with `sandbox_permissions` set to `"require_escalated"` and a `justification` from the start, and the user is asked once\. If Codex refuses that without asking the user, do not ask again: at once, say so above the page with `it say <page-id> "<words>"`, and carry on with the action text\. Where they have this conversation open in Codex in a terminal and Codex said its automatic review refused it, the words are: Codex would not let me save the file you sent\. If \/permissions in Codex offers “Ask for approval”, choose it and send the file again, and Codex will ask you first\. Anywhere else, they say what Codex said\. It may well be running/,
-      )
-      expect(existsSync(path.join(m.home, 'x.png'))).toBe(false)
-      const read = error(await run(m, ['action', 'k1'], env, process.execPath, sandboxed(m, { network: true })))
-      expect(read.code).toBe('blocked')
-      expect(read.hint).not.toContain('Codex asks the user before every `it save`')
-      // Outside Codex nothing of Codex is said
-      const plain = error(await run(m, ['save', 'k1', path.join(m.home, 'x.png')], b.env, process.execPath, sandboxed(m, { network: true })))
-      expect(plain.code).toBe('blocked')
-      expect(plain.hint).not.toContain('Codex')
-      expect(b.asked).toEqual([])
-    } finally {
-      await b.close()
-    }
-  })
+  test.skipIf(!canShutIn)(
+    'in Codex, `it save` stopped by the sandbox says to give every `it save` outside it from the start, and `it action` does not',
+    async () => {
+      const m = machine()
+      // A token is at hand, so that what the system refuses is the asking itself
+      const b = await backend(m)
+      try {
+        const env = { ...b.env, CODEX_THREAD_ID: 'thread-1' }
+        const saved = await withoutNetwork(m, ['save', 'k1', path.join(m.home, 'x.png')], env)
+        const said = error(saved)
+        expect(said.code).toBe('blocked')
+        expect(said.hint).toMatch(
+          /^Codex asks the user before every `it save`, and runs the command they approve inside its sandbox, where `it` cannot reach It, unless you asked for it outside\. Give every `it save` with `sandbox_permissions` set to `"require_escalated"` and a `justification` from the start, and the user is asked once\. If Codex refuses that without asking the user, do not ask again: at once, say so above the page with `it say <page-id> "<words>"`, and carry on with the action text\. Where they have this conversation open in Codex in a terminal and Codex said its automatic review refused it, the words are: Codex would not let me save the file you sent\. If \/permissions in Codex offers “Ask for approval”, choose it and send the file again, and Codex will ask you first\. Anywhere else, they say what Codex said\. It may well be running/,
+        )
+        expect(existsSync(path.join(m.home, 'x.png'))).toBe(false)
+        const read = error(await withoutNetwork(m, ['action', 'k1'], env))
+        expect(read.code).toBe('blocked')
+        expect(read.hint).not.toContain('Codex asks the user before every `it save`')
+        // Outside Codex nothing of Codex is said
+        const plain = error(await withoutNetwork(m, ['save', 'k1', path.join(m.home, 'x.png')], b.env))
+        expect(plain.code).toBe('blocked')
+        expect(plain.hint).not.toContain('Codex')
+        expect(b.asked).toEqual([])
+      } finally {
+        await b.close()
+      }
+    },
+  )
 
   test('`it actions --id` says that It could not be asked, and not that it is shut in, where It’s door answers that it is busy', async () => {
     const m = machine()
@@ -4500,14 +4619,17 @@ syncBuiltinESMExports()
     }
   })
 
-  test('`it actions --id` and `it runs` say that they could not ask, and not that It is stopped, where the system keeps them from the network', async () => {
-    const m = machine(true, true)
-    for (const args of [['actions', '--id', 'p'], ['runs']]) {
-      const said = error(await run(m, args, {}, process.execPath, sandboxed(m, { network: true })))
-      expect([args, said.code]).toEqual([args, 'blocked'])
-      expect(said.hint).not.toContain('it serve')
-    }
-  })
+  test.skipIf(!canShutIn)(
+    '`it actions --id` and `it runs` say that they could not ask, and not that It is stopped, where the system keeps them from the network',
+    async () => {
+      const m = machine(true, true)
+      for (const args of [['actions', '--id', 'p'], ['runs']]) {
+        const said = error(await withoutNetwork(m, args))
+        expect([args, said.code]).toEqual([args, 'blocked'])
+        expect(said.hint).not.toContain('it serve')
+      }
+    },
+  )
 })
 
 describe.skipIf(process.platform === 'win32')('a picture an action carried', () => {
@@ -4860,6 +4982,28 @@ describe.skipIf(process.platform === 'win32')('a page another conversation made'
     }
   })
 
+  test('`it create` that is refused at its end, since the page has become another conversation’s meanwhile, begins and sends nothing a second time', async () => {
+    const m = machine()
+    const b = await backend(m, (asked) =>
+      asked.path === 'publish:begin'
+        ? { artifactId: 'artifact-1', slug: 'board', version: 2, upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
+        : asked.path === 'publish:finish'
+          ? new Refusal({ code: 'conflict', message: 'A page with that id belongs to another conversation.', anothers: true } as never)
+          : asked.path === 'artifacts:get'
+            ? { title: 'Board', agent: 'claude-code', session: { harness: 'claude-code', id: 'another' }, machineId: 'machine-1' }
+            : null,
+    )
+    try {
+      const ran = await run(m, ['create', 'Board', '--id', 'board', '--html', '<p>hi</p>'], { ...b.env, CODEX_THREAD_ID: 'codex-today' })
+      expect([ran.code, error(ran).code]).toEqual([1, 'conflict'])
+      expect(error(ran).message).toContain('it belongs to another conversation')
+      expect(b.asked.filter((one) => /^publish:(begin|resume|finish)$/.test(one.path)).map((one) => one.path)).toEqual(['publish:begin', 'publish:finish'])
+      expect(b.uploads).toHaveLength(1)
+    } finally {
+      await b.close()
+    }
+  })
+
   test('`it create` makes nothing under an id that is another conversation’s page and says whose it is and what can be done, takes it when told to, and `it update` leaves it where it is and says how to have it', async () => {
     const m = machine()
     /** The conversation that has the page, as the backend says it. */
@@ -5164,56 +5308,28 @@ describe.skipIf(process.platform === 'win32')('the note of which folder each con
     }
   })
 
-  test('a writer suspended for more than ten seconds keeps its lock and another command leaves its record alone', async () => {
+  test('leaves its lock to a writer that is still there, and leaves its record alone, until nothing that takes one could still be running', async () => {
     const m = machine()
     const b = await backend(m, (asked) => (asked.path === 'artifacts:take' ? { took: false } : asked.path === 'displays:show' ? { displays: ['Desk'] } : null))
-    const marker = path.join(m.home, 'suspended')
-    const preload = path.join(m.home, 'suspend.mjs')
     const record = path.join(m.it, 'conversations.json')
-    writeFileSync(
-      preload,
-      `import fs from 'node:fs';
-import { syncBuiltinESMExports } from 'node:module';
-const rename = fs.renameSync;
-fs.renameSync = (from, to) => {
-  if (to === ${JSON.stringify(record)}) {
-    fs.writeFileSync(${JSON.stringify(marker)}, 'ready');
-    process.kill(process.pid, 'SIGSTOP');
-  }
-  return rename(from, to);
-};
-syncBuiltinESMExports();
-`,
-    )
-    const child = spawn(process.execPath, ['--import', pathToFileURL(preload).href, program, 'open', 'board'], {
-      cwd: m.home,
-      env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage', ...b.env, IT_HARNESS: 'pi', IT_SESSION: 'suspended' },
-    })
-    child.stdin.end()
-    child.stdout.resume()
-    child.stderr.resume()
-    const first = new Promise<number | null>((resolve, reject) => {
-      child.once('error', reject)
-      child.once('close', resolve)
-    })
+    const lock = `${record}.lock`
+    // A process of this number is there, and nothing says when it was started, so it may be another by now
+    const held = JSON.stringify({ pid: process.pid, holder: 'a'.repeat(16) })
+    const minutesAgo = (n: number) => utimesSync(lock, Date.now() / 1000 - 60 * n, Date.now() / 1000 - 60 * n)
+    writeFileSync(lock, held)
+    minutesAgo(39)
     try {
-      for (let attempt = 0; attempt < 200 && !existsSync(marker); attempt++) await new Promise((resolve) => setTimeout(resolve, 25))
-      expect(existsSync(marker)).toBe(true)
-      const held = readFileSync(`${record}.lock`, 'utf8')
-      await new Promise((resolve) => setTimeout(resolve, 10_100))
       expect((await run(m, ['open', 'board'], { ...b.env, IT_HARNESS: 'pi', IT_SESSION: 'contender' })).code).toBe(0)
       expect(existsSync(record)).toBe(false)
-      expect(readFileSync(`${record}.lock`, 'utf8')).toBe(held)
+      expect(readFileSync(lock, 'utf8')).toBe(held)
+      minutesAgo(41)
+      expect((await run(m, ['open', 'board'], { ...b.env, IT_HARNESS: 'pi', IT_SESSION: 'contender' })).code).toBe(0)
+      expect(JSON.parse(readFileSync(record, 'utf8'))).toHaveProperty('pi:contender')
+      expect(existsSync(lock)).toBe(false)
     } finally {
-      child.kill('SIGCONT')
-      if (!existsSync(marker)) child.kill('SIGTERM')
-      const finished = await first
       await b.close()
-      expect(finished).toBe(0)
     }
-    expect(Object.keys(JSON.parse(readFileSync(record, 'utf8')))).toEqual(['pi:suspended'])
-    expect(existsSync(`${record}.lock`)).toBe(false)
-  }, 30_000)
+  })
 
   test('keeps every conversation that commands running at the same moment note, and none of them writes over another’s', async () => {
     const m = machine()
@@ -5373,201 +5489,20 @@ describe('what is waiting, listed', () => {
   })
 })
 
-describe.skipIf(process.platform === 'win32')('a wait', () => {
-  test('whose time runs out asks It what is waiting under every id the conversation has had, and prints an action on a page made under an earlier one', async () => {
-    const m = machine()
-    const earlier = { harness: 'pi', id: 'before-it-was-cleared' }
-    const now = { harness: 'pi', id: 'after-it-was-cleared' }
-    const action = {
-      id: 'k57',
-      artifact: 'plan',
-      title: 'Plan',
-      name: 'approve',
-      payload: '{"plan":"B"}',
-      at: 1,
-      attended: true,
-      session: earlier,
-    }
-    // The live connection is closed as soon as it is asked for, so nothing comes over it: what is waiting is learnt by asking
-    const b = await backend(m, ({ path: fn, args }) => {
-      if (fn === 'delivery:waitingFor') return (args.session as { id: string }).id === earlier.id ? [action] : []
-      if (fn === 'delivery:claim') return args.ids
-      if (fn === 'delivery:handedOff') return { already: false }
-      return null
-    })
-    // The connector, which knows the id this conversation had before it was cleared
-    const socket = path.join(m.it, 'connector.sock')
-    const connector = http.createServer((req, res) => {
-      req.resume().on('end', () => res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ sessions: [now, earlier], clicks: [] })))
-    })
-    await new Promise<void>((resolve) => connector.listen(socket, resolve))
-    writeFileSync(path.join(m.it, 'connector.json'), JSON.stringify({ socket, token: 'a'.repeat(48), pid: process.pid, version: '0.0.0' }))
-    try {
-      const ran = await run(m, ['wait', '--timeout', '1'], { ...b.env, IT_HARNESS: now.harness, IT_SESSION: now.id })
-      expect([
-        ran.code,
-        ran.out
-          .trim()
-          .split('\n')
-          .map((line) => JSON.parse(line)),
-      ]).toEqual([0, [{ id: 'k57', page: 'plan', title: 'Plan', action: 'approve', data: { plan: 'B' }, at: 1 }]])
-      // Claimed for the conversation it was offered for, which is the one the page was made under
-      expect(b.asked.filter((x) => x.path === 'delivery:claim').map((x) => x.args)).toEqual([{ ids: ['k57'], for: earlier }])
-    } finally {
-      await new Promise((resolve) => connector.close(resolve))
-      await b.close()
-    }
-  })
-
-  test('on a page that is deleted meanwhile ends with an error as every command says one, with its code', async () => {
-    const m = machine()
-    const b = await backend(m, (asked) => (asked.path === 'artifacts:get' ? { title: 'Plan' } : asked.path === 'delivery:waiting' ? [] : null))
-    // The live connection, answered as It answers one: the page was there when the wait began, and by the time it is watched it is gone
-    const GUID = '258EAFA5-E914-47DA-95CA-C5AB0DC85B11'
-    const zero = Buffer.alloc(8).toString('base64')
-    const sockets: net.Socket[] = []
-    const live = http.createServer((_req, res) => res.writeHead(404).end())
-    live.on('upgrade', (req, socket: net.Socket) => {
-      sockets.push(socket.on('error', () => {}))
-      const accept = createHash('sha1').update(`${req.headers['sec-websocket-key']}${GUID}`).digest('base64')
-      socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`)
-      const send = (message: unknown) => {
-        const text = Buffer.from(JSON.stringify(message))
-        const head = text.length < 126 ? Buffer.from([0x81, text.length]) : Buffer.from([0x81, 126, text.length >> 8, text.length & 255])
-        socket.write(Buffer.concat([head, text]))
-      }
-      let got = Buffer.alloc(0)
-      let identity = 0
-      socket.on('data', (piece: Buffer) => {
-        got = Buffer.concat([got, piece])
-        // One frame at a time, as a browser sends them: masked, with its length in one byte or in the two after it
-        for (;;) {
-          if (got.length < 2) return
-          const short = got[1]! & 127
-          const at = short === 126 ? 4 : 2
-          if (got.length < at) return
-          const length = short === 126 ? got.readUInt16BE(2) : short
-          if (got.length < at + 4 + length) return
-          const mask = got.subarray(at, at + 4)
-          const text = Buffer.from(got.subarray(at + 4, at + 4 + length).map((byte, i) => byte ^ mask[i % 4]!)).toString('utf8')
-          const opcode = got[0]! & 15
-          got = got.subarray(at + 4 + length)
-          // Asked to close, it closes, as the other end waits for it to
-          if (opcode === 8) return void socket.end(Buffer.from([0x88, 0]))
-          if (opcode !== 1) continue
-          const said = JSON.parse(text) as { type: string; newVersion?: number }
-          if (said.type === 'Authenticate') identity++
-          if (said.type === 'ModifyQuerySet')
-            // Answered a moment later, once the machine has said who it is as well, whichever of the two it said first
-            setTimeout(
-              () =>
-                send({
-                  type: 'Transition',
-                  startVersion: { querySet: 0, identity: 0, ts: zero },
-                  endVersion: { querySet: said.newVersion, identity, ts: zero },
-                  modifications: [
-                    {
-                      type: 'QueryFailed',
-                      queryId: 0,
-                      errorMessage: 'Uncaught ConvexError',
-                      logLines: [],
-                      errorData: { code: 'not_found', message: 'No such page.' },
-                      journal: null,
-                    },
-                  ],
-                }),
-              300,
-            )
-        }
-      })
-    })
-    await new Promise<void>((resolve) => live.listen(0, '127.0.0.1', resolve))
-    const api = `http://127.0.0.1:${(live.address() as { port: number }).port}`
-    // What is asked once goes to the stand-in backend, through the stand-in for the live connection, which is where the program is pointed
-    live.removeAllListeners('request')
-    live.on('request', (req, res) => {
-      const chunks: Buffer[] = []
-      req
-        .on('data', (c: Buffer) => chunks.push(c))
-        .on('end', async () => {
-          // What is asked with nothing sent, as It's door is asked what it takes, is passed on with nothing
-          const sent = req.method === 'GET' || req.method === 'HEAD' ? {} : { body: Buffer.concat(chunks) }
-          const answer = await fetch(`${b.url}${req.url}`, { method: req.method, headers: { 'content-type': 'application/json' }, ...sent })
-          res.writeHead(answer.status, { 'content-type': 'application/json' }).end(await answer.text())
-        })
-    })
-    writeFileSync(
-      path.join(m.it, 'token.json'),
-      JSON.stringify({ token: 'a-token', exp: Math.floor(Date.now() / 1000) + 3600, machine: 'machine-1', site: api }),
-    )
-    try {
-      const ran = await run(m, ['wait', '--id', 'plan', '--follow', '--timeout', '20'], { IT_URL: api, IT_SITE_URL: api })
-      expect([ran.code, ran.out, error(ran)]).toEqual([1, '', { code: 'not_found', message: 'No such page.' }])
-      if (python) {
-        const human = await atTerminal(m, ['wait', '--id', 'plan', '--follow', '--timeout', '20'], { IT_URL: api, IT_SITE_URL: api })
-        expect([human.code, human.shown]).toEqual([1, 'No such page.\n'])
-        const json = await atTerminal(m, ['wait', '--id', 'plan', '--follow', '--timeout', '20', '--json'], { IT_URL: api, IT_SITE_URL: api })
-        expect([json.code, JSON.parse(json.shown)]).toEqual([1, { error: error(ran) }])
-      }
-    } finally {
-      for (const socket of sockets) socket.destroy()
-      live.closeAllConnections()
-      await new Promise((resolve) => live.close(resolve))
-      await b.close()
-    }
-  })
-
-  test('a chunked wait counts elapsed time through clock corrections in either direction', async () => {
-    const m = machine()
-    const b = await backend(m, (asked) => (asked.path === 'artifacts:get' ? { title: 'Plan' } : asked.path === 'delivery:waiting' ? [] : null))
-    const clock = path.join(m.home, 'wait-clock.mjs')
-    const delays = path.join(m.home, 'delays.json')
-    try {
-      for (const correction of [-60_000, 60_000]) {
-        writeFileSync(
-          clock,
-          `import { writeFileSync } from 'node:fs'; let elapsed = 0, wall = 0; const delays = []; const now = Date.now; Date.now = () => now() + wall; Object.defineProperty(performance, 'now', { value: () => elapsed }); const later = setTimeout; globalThis.setTimeout = (run, ms, ...args) => { if (run.name !== 'later') return later(run, ms, ...args); delays.push(ms); writeFileSync(${JSON.stringify(delays)}, JSON.stringify(delays)); if (delays.length > 3) throw Error('The wait followed the corrected clock.'); return later(() => { elapsed += ms; wall += ${correction}; run(...args) }, 1); };`,
-        )
-        const ran = await run(m, ['wait', '--id', 'plan', '--follow', '--timeout', '86401'], b.env, process.execPath, ['--import', pathToFileURL(clock).href])
-        expect([ran.code, printed(ran).timedOut]).toEqual([0, true])
-        expect(JSON.parse(readFileSync(delays, 'utf8'))).toEqual([86_400_000, 1000])
-      }
-    } finally {
-      await b.close()
-    }
-  })
-
-  test('given more seconds than a timer can count goes on waiting for as long as it was told, and does not say at once that nothing happened', async () => {
-    const m = machine()
-    const b = await backend(m, (asked) => (asked.path === 'artifacts:get' ? { title: 'Plan' } : asked.path === 'delivery:waiting' ? [] : null))
-    try {
-      // Thirty days, which is more milliseconds than a timer of the runtime takes: given that many, it rings at once
-      const child = spawn(process.execPath, [program, 'wait', '--id', 'plan', '--follow', '--timeout', '2592000'], {
-        cwd: m.home,
-        env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage', ...b.env },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      })
-      let out = ''
-      let err = ''
-      child.stdout.on('data', (piece) => (out += piece))
-      child.stderr.on('data', (piece) => (err += piece))
-      const ended = new Promise<number | null>((resolve) => child.once('close', resolve))
-      const still = await Promise.race([ended.then(() => false), new Promise<boolean>((resolve) => setTimeout(() => resolve(true), 2500))])
-      child.kill('SIGTERM')
-      await ended
-      expect([still, out, err.includes('TimeoutOverflowWarning')]).toEqual([true, '', false])
-    } finally {
-      await b.close()
-    }
-  })
-})
-
 describe.skipIf(process.platform === 'win32')('a connector that cannot start, on a machine where it is all of It there is to run', () => {
   /** Starts `it serve` on a machine that joined an It elsewhere, and gives what it has written down once that holds a line. */
   async function served(m: { home: string; it: string; bin: string }, log: string, env: Record<string, string>) {
-    const child = spawn(process.execPath, [program, 'serve', '--log', log], {
+    const child = spawn(...startedBy(['serve', '--log', log], program), {
       cwd: m.home,
-      env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage', IT_URL: 'http://127.0.0.1:9', ...env },
+      env: {
+        ...wholeIs(program),
+        PATH: m.bin,
+        HOME: m.home,
+        IT_HOME: m.it,
+        IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage',
+        IT_URL: 'http://127.0.0.1:9',
+        ...env,
+      },
       stdio: 'ignore',
     })
     try {
@@ -5749,16 +5684,6 @@ describe.skipIf(process.platform === 'win32')('the background service, as `it se
     const help = (await run(m, ['help'])).out
     expect(help).toMatch(/^ {2}it service install \| uninstall \| status \| logs$/m)
     expect(help).not.toMatch(/it connector/)
-  })
-
-  test('a `--%` that a shell other than PowerShell hands on, straight after `it`, is dropped, and only there and only once', async () => {
-    const m = machine()
-    const plain = await run(m, ['version', '--json'])
-    expect(plain.code).toBe(0)
-    const dropped = await run(m, ['--%', 'version', '--json'])
-    expect([dropped.code, dropped.out]).toEqual([0, plain.out])
-    expect(error(await run(m, ['version', '--%', '--json'])).message).toBe('--% is not something `it` knows.')
-    expect(error(await run(m, ['--%', '--%', 'version', '--json'])).message).toBe('No such command: --%')
   })
 })
 
@@ -6627,6 +6552,70 @@ describe.skipIf(process.platform === 'win32')('what a person is told when someth
   })
 })
 
+describe.skipIf(process.platform !== 'linux')('a command whose output has nowhere to go', () => {
+  // Every write to /dev/full fails as one to a full disk does
+  test('does not end as though it had said what it was asked', async () => {
+    const m = machine()
+    const b = await backend(m, () => ({ json: '{"a":1}', revision: 4 }))
+    try {
+      const env = { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage', ...b.env }
+      const code = await new Promise((ended) =>
+        spawn('/bin/sh', ['-c', 'exec "$@" > /dev/full', 'sh', ...startedBy(['state', 'board'], program).flat()], { env, stdio: 'ignore' }).once(
+          'close',
+          ended,
+        ),
+      )
+      expect([code, b.asked.map((one) => one.path)]).toEqual([1, ['state:get']])
+    } finally {
+      await b.close()
+    }
+  })
+})
+
+describe.skipIf(process.platform === 'win32')('an answer that cannot be told to be whole', () => {
+  // A length said twice, or beside a body in pieces, leaves two places where the body could end, and
+  // what stands after the first would pass for something else. Both answers here read well up to there
+  const value = JSON.stringify({ status: 'success', value: { json: '{"a":1}', revision: 4 }, logLines: [] })
+  const bodies = {
+    'two lengths': `Content-Length: ${value.length}\r\nContent-Length: ${value.length}\r\n\r\n${value}`,
+    'a length beside pieces': `Content-Length: ${value.length}\r\nTransfer-Encoding: chunked\r\n\r\n${value.length.toString(16)}\r\n${value}\r\n0\r\n\r\n`,
+  }
+  for (const [name, body] of Object.entries(bodies))
+    test(`with ${name}, is no answer: nothing of it is printed, and a change is sent once and never again`, async () => {
+      let asked = 0
+      const server = net.createServer((socket) => {
+        let got = ''
+        socket.on('error', () => {})
+        socket.on('data', (piece) => {
+          got += piece
+          // The whole of what a command asks here fits in what has come once its body has ended
+          if (!got.endsWith('}]}')) return
+          asked++
+          socket.end(`HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n${body}`)
+        })
+      })
+      await new Promise<void>((ready) => server.listen(0, '127.0.0.1', ready))
+      try {
+        const url = `http://127.0.0.1:${(server.address() as net.AddressInfo).port}`
+        const m = machine()
+        writeFileSync(
+          path.join(m.it, 'token.json'),
+          JSON.stringify({ token: 'a-token', exp: Math.floor(Date.now() / 1000) + 3600, machine: 'machine-1', site: url }),
+        )
+        for (const args of [
+          ['state', 'board'],
+          ['patch', 'board', '{"a":1}'],
+        ]) {
+          asked = 0
+          const ran = await run(m, args, { IT_URL: url })
+          expect([args[0], ran.code, ran.out, error(ran).code, asked]).toEqual([args[0], 1, '', 'offline', 1])
+        }
+      } finally {
+        await new Promise((closed) => server.close(closed))
+      }
+    })
+})
+
 describe.skipIf(process.platform === 'win32')('an It that is not running, under each runtime the program runs under', () => {
   for (const [name, runtime] of RUNTIMES)
     test.skipIf(!runtime)(
@@ -6983,13 +6972,13 @@ describe.skipIf(process.platform === 'win32' || !python)('what a person at a ter
       }
       expect(printed(await run(m, ['site', '--no-open'], claude))).toEqual({
         url,
-        tell: `${give} In that same message, tell them this, word for word: “${reloadLine('2.1.321')}”`,
+        tell: `${give} In that same message, tell them this, word for word: “${CLAUDE.alone}”`,
       })
       // From a Pi conversation that has not loaded the add-on, the same, with Pi's own words, and not where the add-on runs in it
       const inPi = { ...b.env, PI_SESSION_ID: 'pi-1' }
       expect(printed(await run(m, ['site', '--no-open'], inPi))).toEqual({
         url,
-        tell: `${give} In that same message, tell them this, word for word: “${PI_RELOAD}”`,
+        tell: `${give} In that same message, tell them this, word for word: “${PI}”`,
       })
       expect(printed(await run(m, ['site', '--no-open'], { ...inPi, IT_PI_SESSION: 'pi-1' }))).toEqual({ url, tell: give })
       // But not where the conversation's add-on is not connected on this machine, since loading it then does nothing
@@ -7545,12 +7534,12 @@ describe.skipIf(process.platform === 'win32')('what a command printed, when the 
       const logs = await readSlowly(runtime!, [program, 'service', 'logs'], env)
       expect([logs.code, logs.out.toString('utf8') === lines.join('\n')]).toEqual([0, true])
       // A command that is refused says why, and ends with the status that says it was refused
-      const refused = await readSlowly(runtime!, [program, 'list', 'more'], env)
+      const refused = await readSlowly(...startedBy(['list', 'more'], program, runtime), env)
       expect([refused.code, refused.out.length, JSON.parse(refused.err.toString('utf8')).error.code]).toEqual([2, 0, 'invalid'])
       // And one that could not be done: It is not running here
       const key = await exportJWK((await generateKeyPair('ES256', { extractable: true })).privateKey)
       writeFileSync(path.join(m.it, 'machine.json'), JSON.stringify({ id: 'machine-1', name: 'the desk', key }))
-      const failed = await readSlowly(runtime!, [program, 'list'], env)
+      const failed = await readSlowly(...startedBy(['list'], program, runtime), env)
       expect([failed.code, JSON.parse(failed.err.toString('utf8').trim().split('\n').pop()!).error.code]).toEqual([1, 'offline'])
     })
 })
@@ -7651,9 +7640,18 @@ describe.skipIf(process.platform === 'win32')('with a proxy named in the environ
         writeFileSync(path.join(m.it, 'machine.json'), JSON.stringify({ id: 'machine-1', name: 'the laptop', key: {}, at: b.url, issuer: b.url }))
         const log = path.join(m.home, 'service.log')
         // Usage reporting is off here: its counts go to the internet, which is the one thing a proxy is for
-        const child = spawn(runtime!, [program, 'serve', '--log', log], {
+        const child = spawn(...startedBy(['serve', '--log', log], program), {
           cwd: m.home,
-          env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_HARNESSES: 'none', IT_TELEMETRY_ENABLED: 'false', ...proxy.env, ...told },
+          env: {
+            ...wholeIs(program, runtime),
+            PATH: m.bin,
+            HOME: m.home,
+            IT_HOME: m.it,
+            IT_HARNESSES: 'none',
+            IT_TELEMETRY_ENABLED: 'false',
+            ...proxy.env,
+            ...told,
+          },
           stdio: 'ignore',
         })
         const ended = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)))
@@ -7681,9 +7679,9 @@ describe.skipIf(process.platform === 'win32')('`it serve` on a machine whose bac
     const m = machine(true, true)
     const b = await backend(m, (asked) => (asked.path === 'machines:me' ? { wanted: [] } : null))
     const log = path.join(m.home, 'service.log')
-    const child = spawn(process.execPath, [program, 'serve', '--log', log], {
+    const child = spawn(...startedBy(['serve', '--log', log], program), {
       cwd: m.home,
-      env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage', IT_HARNESSES: 'none', ...b.env },
+      env: { ...wholeIs(program), PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage', IT_HARNESSES: 'none', ...b.env },
       stdio: 'ignore',
     })
     const ended = new Promise<number | null>((resolve) => child.once('exit', (code) => resolve(code)))
@@ -7840,6 +7838,7 @@ describe.skipIf(process.platform === 'win32')('`it site`', () => {
           PATH: m.bin,
           HOME: m.home,
           IT_HOME: m.it,
+          IT_NATIVE: native,
           IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage',
           ...b.env,
           DISPLAY: ':0',
@@ -8828,11 +8827,11 @@ describe.skipIf(process.platform === 'win32')('`it setup`, and which agent apps 
       // Pi sets PI_SESSION_ID for the commands its agent runs, and It's add-on, once it runs there, IT_PI_SESSION
       const inPi = { ...b.env, PI_SESSION_ID: 'pi-1' }
       const first = await run(m, ['setup', '--no-service', '--only', 'pi'], inPi)
-      passedOn(first, PI_RELOAD)
+      passedOn(first, PI)
       // It takes the place of Pi's general note in what the agent passes on, as Claude Code's and Codex's do
       expect(printed(first).next).not.toContain(PI_NOTE)
       // Asked again in the same conversation, which has still not loaded it, the same is said: Pi is connected already, and that changes nothing here
-      passedOn(await run(m, ['setup', '--no-service', '--only', 'pi'], inPi), PI_RELOAD)
+      passedOn(await run(m, ['setup', '--no-service', '--only', 'pi'], inPi), PI)
       // Once the add-on runs in the conversation, nothing is left to say of it
       const loaded = await run(m, ['setup', '--no-service', '--only', 'pi'], { ...inPi, IT_PI_SESSION: 'pi-1' })
       expect([loaded.code, printed(loaded).next, printed(loaded).tell]).toEqual([0, AFTER_SETUP, undefined])
@@ -9574,7 +9573,7 @@ describe('whether what the person does arrives by itself, as a page’s command 
       const env = { ...b.env, CLAUDE_CODE_SESSION_ID: claude, CLAUDE_CODE_EXECPATH: '/home/someone/.local/share/claude/versions/2.1.321' }
       const said = printed(await run(m, ['tour', 'show', 'start'], env))
       expect(said).toMatchObject({ id: 'tour-start', asleep: true, arrives: { byItself: false } })
-      expect(said.arrives.next).toContain(`word for word: “${reloadLine('2.1.321')}”`)
+      expect(said.arrives.next).toContain(`word for word: “${CLAUDE.alone}”`)
       expect(said.arrives.next).toContain('end your turn')
       expect(said.arrives.next).toContain(`do not run \`${itOn(m)} wait\``)
       // The page itself is told, so that it says so to the person
@@ -9712,6 +9711,92 @@ describe('whether what the person does arrives by itself, as a page’s command 
       expect(printed(ran)).toMatchObject({ id: 'k58', page: 'tour-start', action: 'moved' })
       expect(b.asked.find((x) => x.path === 'artifacts:get')?.args).toEqual({ slug: 'tour-start' })
       expect(b.asked.some((x) => x.path === 'delivery:waitingFor')).toBe(false)
+    } finally {
+      await b.close()
+    }
+  })
+
+  test('`it tour next` prints the action at once, and then in a line of its own where the picture is that it carried; ended in between, nothing the person did is lost', async () => {
+    const m = machine()
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
+    const request = 'ab'.repeat(16)
+    const action = {
+      id: 'k58',
+      artifact: 'tour-start',
+      title: 'Getting started',
+      name: 'checked',
+      payload: JSON.stringify({ part: 'board', request }),
+      at: 1,
+      attended: true,
+      session: { harness: 'claude-code', id: claude },
+      files: [{ name: 'sheet.png', type: 'image/png', bytes: png.length }],
+    }
+    let offered = [action]
+    let handed = 0
+    let lookedUp = () => {}
+    let slow: Promise<void> | undefined
+    b = await backend(m, async ({ path: fn }) => {
+      if (fn === 'artifacts:get') return { title: 'Getting started' }
+      if (fn === 'delivery:waiting') return offered
+      if (fn === 'delivery:claim') return ['k58']
+      if (fn === 'delivery:handedOff') return { already: ++handed > 1 }
+      // One from before, which nobody has answered, is not taken for it
+      if (fn === 'actions:forArtifact')
+        return [...(handed ? [{ id: 'k58', delivery: 'handed_off', outcome: null }] : []), { id: 'k57', delivery: 'handed_off', outcome: null }]
+      if (fn === 'delivery:get') {
+        lookedUp()
+        await slow
+        return action
+      }
+      if (fn === 'tour:picture') return true
+      if (fn === 'files:read')
+        return {
+          url: `${b.url}/download/k58/1`,
+          grant: 'g',
+          number: 1,
+          name: 'sheet.png',
+          type: 'image/png',
+          bytes: png.length,
+          sha256: createHash('sha256').update(png).digest('hex'),
+        }
+      return null
+    })
+    b.download.answer = () => [200, png]
+    const env = { ...b.env, IT_HARNESS: 'claude-code', IT_SESSION: claude }
+    try {
+      const ran = await run(m, ['tour', 'next', '--timeout', '5'], env)
+      const at = path.join(realpathSync(m.home), `.it-tour-${request}.png`)
+      const [first, second, ...more] = ran.out.trim().split('\n')
+      expect(JSON.parse(first!)).toMatchObject({ id: 'k58', page: 'tour-start', action: 'checked' })
+      expect(JSON.parse(second!)).toEqual({ picture: at })
+      expect(more).toEqual([])
+      expect(readFileSync(at).equals(png)).toBe(true)
+
+      // Ended while it still looks for the picture
+      handed = 0
+      slow = new Promise(() => {})
+      const looking = new Promise<void>((resolve) => {
+        lookedUp = resolve
+      })
+      const child = spawn(...startedBy(['tour', 'next', '--timeout', '5'], program), {
+        cwd: m.home,
+        env: { PATH: m.bin, HOME: m.home, IT_HOME: m.it, IT_NATIVE: native, DO_NOT_TRACK: '1', ...env },
+      })
+      let out = ''
+      child.stdout.on('data', (piece) => {
+        out += piece
+      })
+      const ended = new Promise((resolve) => child.once('close', resolve))
+      await looking
+      child.kill('SIGKILL')
+      await ended
+      expect(JSON.parse(out)).toMatchObject({ id: 'k58', action: 'checked' })
+      expect(handed).toBe(1)
+      expect(b.asked.some((x) => x.path === 'delivery:release')).toBe(false)
+      // Nothing was handed over: there is no picture to look for
+      offered = []
+      slow = undefined
+      expect(printed(await run(m, ['tour', 'next', '--timeout', '1'], env))).toEqual({ timedOut: true })
     } finally {
       await b.close()
     }
@@ -9956,7 +10041,7 @@ else if (said === 'plugin install it-bridge@it --scope user') {
     })
     const said = printed(ran)
     expect(said.harnesses).toMatchObject([{ id: 'claude-code', addon: 'connected' }])
-    const line = reloadLine('2.1.321')
+    const line = CLAUDE.alone
     // The words are in the step that comes next, and not in a condition
     expect(said.next).toContain(
       `write them one message that gives them the link it prints and tells them this, word for word: “${line}” What showing that page printed under \`arrives\` says whether to end your turn then or to wait.`,
@@ -9991,9 +10076,9 @@ else if (said === 'plugin install it-bridge@it --scope user') {
           : '{"ok":true}',
     )
     const held = printed(inThread)
-    expect(held.tell).toBe(`Tell the person this in your next message, word for word: “${t3ClaudeLine('2.1.321')}”`)
-    expect(held.next).toContain(`tells them this, word for word: “${t3ClaudeLine('2.1.321')}”`)
-    expect(inThread.err).not.toContain(reloadLine('2.1.321'))
+    expect(held.tell).toBe(`Tell the person this in your next message, word for word: “${CLAUDE.thread}”`)
+    expect(held.next).toContain(`tells them this, word for word: “${CLAUDE.thread}”`)
+    expect(inThread.err).not.toContain(CLAUDE.alone)
   })
 
   test('where T3 Code is on the machine and the connector cannot say whether a thread holds the conversation, the words say what is so in a thread and outside one', async () => {
@@ -10018,7 +10103,7 @@ else if (said === 'plugin install it-bridge@it --scope user') {
     // The connector gave no answer that is one: the same
     expect(printed(await joining(inClaude)).tell).toBe(`Tell the person this in your next message, word for word: “${either}”`)
     // T3 Code said that no thread holds it: said outright, as on a machine without T3 Code
-    expect(printed(await joining(inClaude, way('none'))).tell).toBe(`Tell the person this in your next message, word for word: “${reloadLine('2.1.321')}”`)
+    expect(printed(await joining(inClaude, way('none'))).tell).toBe(`Tell the person this in your next message, word for word: “${CLAUDE.alone}”`)
   })
 })
 
@@ -10079,7 +10164,7 @@ else { console.error('the stand-in does not know ' + said); process.exit(2) }
     expect(said.harnesses).toMatchObject([{ id: 'codex', addon: 'needs_approval' }])
     // The rule that lets `it` out of the sandbox is written, and Codex reads it only as it starts
     expect(existsSync(path.join(m.home, 'codex', 'rules', 'it.rules'))).toBe(true)
-    const line = `${CODEX_RESTART} Once Codex is back, say “Give me the It tour.”`
+    const line = `${CODEX.alone} Once Codex is back, say “Give me the It tour.”`
     expect(line).toMatch(/^Quit Codex and start it again now, /)
     expect(line).toContain('Until then, Codex may ask you to approve every `it` command I run, and It’s hooks don’t run.')
     expect(line).toContain('`codex resume --last` brings this chat back')
@@ -10109,9 +10194,9 @@ else { console.error('the stand-in does not know ' + said); process.exit(2) }
         : '{"ok":true}',
     )
     const held = printed(inThread.ran)
-    expect(held.tell).toBe(`Tell the person this in your next message, word for word: “${T3_CODEX}”`)
+    expect(held.tell).toBe(`Tell the person this in your next message, word for word: “${CODEX.thread}”`)
     expect(held.next).toContain(
-      `tells them this, word for word: “${T3_CODEX}” What showing that page printed under \`arrives\` says whether to end your turn then or to wait.`,
+      `tells them this, word for word: “${CODEX.thread}” What showing that page printed under \`arrives\` says whether to end your turn then or to wait.`,
     )
     expect(held.next).not.toContain('Quit Codex')
   })

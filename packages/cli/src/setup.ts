@@ -34,6 +34,7 @@ import { ADDONS, LICENSE } from './addons.generated'
 import { claudeDefaultFolder } from './claude-open'
 import { CODEX_RULES, CODEX_RULES_REL, codexConfig, codexRulesWarning } from './codex-settings'
 import { hookSeenFile } from './home'
+import { address } from './installation-home'
 import { harnessEnv, home, inHome, Problem, readJson, rename, VERSION, writePrivate } from './lib'
 import { checkHardLinks, keepOriginal, putAbsent, removeOriginal, removeOwnOriginals, restoreAbsent, withoutFileWait } from './preserve'
 import { alone as oneAtATime } from './serve/backend'
@@ -452,7 +453,7 @@ function oneFile(a: string, b: string): boolean {
 export function shim(): string {
   const windows = process.platform === 'win32'
   let file = inHome('bin', windows ? 'it.cmd' : 'it')
-  const self = process.execPath
+  const self = address()
   const script = process.argv[1]
   // A standalone build is the program itself; under Node or Bun it is the runtime plus a script
   const standalone = !script || !/\.(m?js|ts)$/.test(script) || /^it(\.exe)?$/.test(path.basename(self))

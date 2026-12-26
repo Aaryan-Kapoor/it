@@ -24,6 +24,7 @@ import { fileURLToPath } from 'node:url'
 import { gunzipSync } from 'node:zlib'
 import { build as esbuild } from 'esbuild'
 import { build as vite } from 'vite'
+import { nativeNotice } from './notices-native.mjs'
 import { fence, keptFor, runtimeNotice } from './notices-runtime.mjs'
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -494,6 +495,7 @@ const lines = [
   ...perPart.map(([part, names]) => `| ${part} | ${names.length ? names.map((n) => `\`${n}\``).join(', ') : 'None'} |`),
   '',
   ...runtimeLines,
+  ...nativeNotice(),
   '## The backend program, which is fetched and not included',
   '',
   `It runs Convex's backend program, \`convex-local-backend\`, on the person's own machine. That program is in nothing It gives out. The \`it\` program fetches it the first time It is set up on a machine, from the release \`${release}\` at <${releases}/releases>, or from a mirror of those releases where the person names one with \`IT_BACKEND_RELEASES\`, and keeps what it fetched only if it matches a SHA-256 checksum written in It's own source.`,

@@ -1,0 +1,213 @@
+{
+  "src/call.rs": {
+    "packages/cli/src/lib.ts": {
+      "call": "7b12c241fbc5",
+      "translate": "eec82d30515b",
+      "clashed": "27686e0be855",
+      "unexplained": "e8a18a927d45",
+      "overClashes": "95f03ba6ce39",
+      "turnedAway": "fa51ddf6a56d",
+      "TURNED_AWAY_MS": "62a7aaf868c6",
+      "overBusy": "3e9e7f2d50f6",
+      "doorRefusal": "856bae44378c",
+      "door": "f4c2da9f833f",
+      "notReached": "628ef4dc20f3"
+    }
+  },
+  "src/token.rs": {
+    "packages/cli/src/lib.ts": {
+      "issuerAt": "826cde5fe678",
+      "backendDoor": "0bf57e36116c",
+      "token": "00f6c3984dc3"
+    }
+  },
+  "src/place.rs": {
+    "packages/cli/src/lib.ts": {
+      "settingsFile": "f9de17e07f93",
+      "asPort": "c4f17f05bf79",
+      "portAsked": "28c156d15c60",
+      "basePort": "592a9f366b7b",
+      "backendAt": "bfb4a88bf0ea",
+      "backend": "0002e3c989b5",
+      "siteAddress": "0171a033e7a7"
+    }
+  },
+  "src/http.rs": {
+    "packages/cli/src/lib.ts": {
+      "HEAD_MOST": "318b42db1b1d",
+      "LINE_MOST": "fae38e02f647",
+      "headerIn": "c87c7a8cb622",
+      "headIn": "1e412ad911b2",
+      "bodyOf": "9279562c8073"
+    }
+  },
+  "src/service.rs": {
+    "packages/cli/src/lib.ts": {
+      "notRunningHint": "4df727a57e26",
+      "unreachable": "9ba2318e5dc1",
+      "silent": "222d59d505a1",
+      "shutIn": "dbb278ed2167",
+      "keptOut": "b66d9fe1c7f6",
+      "readOnlyHere": "3e53598b985b",
+      "writeRefused": "c1245ace3077",
+      "outOfTheSandbox": "ec2d67d34de7",
+      "keptFromHome": "bf4d3ea8f840",
+      "notLet": "b5299be43d70",
+      "keptFromIt": "04502d1ca4f6"
+    },
+    "packages/cli/src/service.ts": {
+      "installedHere": "5e13a218f13f",
+      "definedHere": "272fb490841f",
+      "reachable": "b1c2f38f0d53"
+    }
+  },
+  "src/session.rs": {
+    "packages/cli/src/lib.ts": {
+      "OWN_MARKS": "ab1e04762896",
+      "SESSION_MARKS": "6b7050b1bac3",
+      "byAgent": "8aadc710a848",
+      "APP_NAMES": "42310200bfcb",
+      "WORKSPACE_VARS": "e38f996f38b4"
+    }
+  },
+  "src/files.rs": {
+    "packages/cli/src/lib.ts": {
+      "rename": "8ce81f57d056",
+      "writePrivate": "a5048ae6ee04",
+      "beside": "f8424f57065e"
+    },
+    "packages/cli/src/legacy-lock.ts": {
+      "HOLDER": "21901f1628de",
+      "ownerOf": "ed584b8abeaf",
+      "abandoned": "7861b3b16461",
+      "claimLeft": "4a958d3a3e34",
+      "claimLock": "6630dc78766f"
+    },
+    "packages/cli/src/serve/backend.ts": {
+      "startOf": "7befdbff797c",
+      "sameStart": "54990e4f0d1a",
+      "lockFile": "1103def3b502",
+      "see": "f875cad5906f",
+      "fateOf": "4b72888d5baa",
+      "takeLock": "3b170bb665df",
+      "make": "4d4a07a718bd",
+      "put": "b13de0b606a1"
+    }
+  },
+  "src/notes.rs": {
+    "packages/cli/src/notes.ts": {
+      "conversationsFile": "973dc63b83c6",
+      "CONVERSATIONS": "f5c6778099ac",
+      "NOTED_FOR_MS": "3098671111a4",
+      "noteConversation": "eda2c2a8840f"
+    }
+  },
+  "src/home.rs": {
+    "packages/cli/src/home.ts": {
+      "home": "16f6edb21cc8"
+    },
+    "packages/cli/src/profiles.ts": {
+      "homeFor": "ef82f730842f",
+      "claudeFolder": "e42f11df89a9",
+      "profileOf": "07b127551bf4"
+    },
+    "packages/cli/src/installation-home.ts": {
+      "itself": "0a1242948335",
+      "installationRecord": "48c78ba023da",
+      "installationHome": "b6f2fbc79b48",
+      "legacyInstallation": "cc9b6e77802a"
+    }
+  },
+  "src/connector.rs": {
+    "packages/cli/src/asking.ts": {
+      "infoFile": "5eb96c085a83",
+      "textOfBytes": "321413d8b7a5",
+      "asking": "0211d5dc1aeb"
+    }
+  },
+  "src/windows_args.rs": {
+    "packages/cli/src/windows-args.ts": {
+      "programName": "85356bd14db3",
+      "wordAt": "160db28a1ba9",
+      "commandLineWords": "03dcc0a1908f",
+      "jsonEnd": "d8b2a57b0bd6",
+      "parsed": "cc9f5cd61bb2",
+      "spoilt": "a6444eecf6b3",
+      "rendered": "6fa737300168",
+      "oneArgument": "8169fc21b861",
+      "jsonPlaces": "c67df5b8820f",
+      "wholeJson": "bac75e878655",
+      "recoveredArgs": "b1f395e61b17"
+    }
+  },
+  "src/args.rs": {
+    "packages/cli/src/args.ts": {
+      "optionsFor": "34883593a40e",
+      "onOrOff": "daa98b45ec18",
+      "parse": "041ab0fcca0a",
+      "text": "c98815e255ac",
+      "need": "28aa9884fc75",
+      "quotesTakenOut": "50b9910a9c5b",
+      "inAFile": "366ab7405f48",
+      "SHELL_TOOK": "74a0c030a01a",
+      "quotesKept": "e788404451e6",
+      "strayBackslash": "4a9477b1344f",
+      "TWICE": "1224af92ef85",
+      "json": "839b64e85bcd",
+      "fileText": "148ad702062f",
+      "decoded": "2f50bcb378ea",
+      "loose": "2fc89404b181",
+      "helpWord": "5d28cb80459a",
+      "askHelp": "19b3b4f2a9c1"
+    }
+  },
+  "src/arrives.rs": {
+    "packages/cli/src/setup.ts": {
+      "codexPluginHash": "f7f59daf55c8",
+      "CONTENT_KEY": "dce25097234e",
+      "CONTENT_IN_TABLE": "b029f3831466",
+      "codexApproved": "fafce054a06d",
+      "codexPluginFolder": "d14c5334d3fe",
+      "codexLegacyBaseline": "591db2864f4b",
+      "codexHooksPending": "6b128c11b42f",
+      "t3Here": "49fbf4bef25e"
+    },
+    "packages/cli/src/to-agent.ts": {
+      "itForAgent": "2c1d411a888b",
+      "onWindows": "7c0652590ae6"
+    }
+  },
+  "src/usage.rs": {
+    "packages/cli/src/usage.ts": {
+      "agentOf": "8f306ff12e59",
+      "SIZES": "d63b0069f858",
+      "TIMES": "10c9fc386c98",
+      "resultOf": "a96e31e20127",
+      "held": "c113515f2050",
+      "said": "0eb426c7a87f",
+      "offInEnvironment": "6f775747f4f2",
+      "standing": "cc5c23616d1e",
+      "settingsFile": "b26352e174f9",
+      "heed": "a8f8e73388ad",
+      "begin": "42fb46a89e26",
+      "queue": "95f2da35faae",
+      "record": "f649f86bdc97"
+    }
+  },
+  "src/problem.rs": {
+    "packages/cli/src/output.ts": {
+      "forPerson": "d9053156a3fe",
+      "failure": "d894edaab470"
+    }
+  },
+  "src/actions.rs": {
+    "packages/protocol/src/index.ts": {
+      "withoutFiles": "1bbd7ecdfb6b",
+      "describeClick": "d94860fd26e7",
+      "describeStart": "668441460ab6"
+    },
+    "packages/cli/src/connector.ts": {
+      "conversationIds": "866c64ba0372"
+    }
+  }
+}

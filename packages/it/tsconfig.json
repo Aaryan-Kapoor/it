@@ -1,0 +1,5 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": { "lib": ["ES2023", "DOM", "DOM.Iterable"], "types": ["node"], "composite": false, "noEmit": true },
+  "files": ["../cli/src/bun-ffi.d.ts", "tests/assets.ts", "tests/content.ts", "tests/door.ts", "tests/lab.ts"]
+}

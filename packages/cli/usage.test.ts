@@ -1059,17 +1059,7 @@ describe('what an event may hold', () => {
     expect(usage.agentOf(null)).toBe('unknown')
     expect(usage.agentOf('unknown')).toBe('unknown')
   })
-  test('sizes and times are bands', () => {
-    expect([0, 9_999, 10_000, 99_999, 100_000, 999_999, 1_000_000, 10_000_000].map(usage.sizeBand)).toEqual([
-      'under 10 KB',
-      'under 10 KB',
-      '10 to 100 KB',
-      '10 to 100 KB',
-      '100 KB to 1 MB',
-      '100 KB to 1 MB',
-      '1 to 10 MB',
-      'over 10 MB',
-    ])
+  test('times are bands', () => {
     // A clock that is behind gives a time before the click was made: the shortest band, never an error
     expect([-5000, 0, 999, 1000, 59_999, 60_000, 3_599_999, 3_600_000, 86_400_000].map(usage.timeBand)).toEqual([
       'under 1 second',
@@ -1118,7 +1108,7 @@ describe('what an event may hold', () => {
       vi.doUnmock('./src/lib')
     }
   })
-  test('how many, how many files and how old are bands, and never the number', () => {
+  test('how many and how old are bands, and never the number', () => {
     expect([0, 1, 2, 5, 6, 20, 21, 100, 101, 5000].map(usage.countBand)).toEqual([
       '0',
       '1',
@@ -1131,7 +1121,6 @@ describe('what an event may hold', () => {
       'over 100',
       'over 100',
     ])
-    expect([1, 2, 5, 6, 20, 21].map(usage.filesBand)).toEqual(['1', '2 to 5', '2 to 5', '6 to 20', '6 to 20', 'over 20'])
     const day = 86_400_000
     expect([0, day - 1, day, 7 * day, 8 * day, 30 * day, 31 * day, 90 * day, 91 * day, 400 * day].map(usage.ageBand)).toEqual([
       'under 1 day',

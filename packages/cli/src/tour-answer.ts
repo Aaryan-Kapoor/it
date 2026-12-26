@@ -13,7 +13,7 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { closeSync, constants, fstatSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, rmSync, writeSync } from 'node:fs'
 import path from 'node:path'
 import { parseJson, TOUR } from '@it/protocol'
-import { saveAttached } from './files'
+import { byNative } from './by-native'
 import { claimLock } from './legacy-lock'
 import { api, call, dropName, inHome, Problem, writePrivate } from './lib'
 import { keepToOwnerAsync } from './owner'
@@ -284,7 +284,7 @@ export async function keepPicture(c: Carried, folder: string | undefined, ownTou
   if (made) await keepToOwnerAsync(made, true)
   const staged = path.join(stagingFolder(), `${randomUUID()}.png`)
   try {
-    await saveAttached(c.id, 1, staged)
+    await byNative(['save', c.id, staged])
     const read = readOwn(staged, MOST_BYTES)
     if (!read || !isPng(read.bytes)) return undefined
     return await placed(at, staged, read, written)

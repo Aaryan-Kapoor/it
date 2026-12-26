@@ -14,7 +14,8 @@ const lines = workflow.split('\n')
 
 describe('the workflow that runs the real Claude Code', () => {
   test('pins every action to a commit, keeps no checkout credentials, can only read, and is given no secret', () => {
-    const uses = lines.filter((line) => /^\s*-?\s*uses:/.test(line))
+    // But the repository's own, whose own are held to the same where it is (e2e/workflow.test.mjs)
+    const uses = lines.filter((line) => /^\s*-?\s*uses:/.test(line) && !line.endsWith('uses: ./.github/actions/generate'))
     expect(uses.length).toBeGreaterThan(0)
     for (const line of uses) expect(line, line.trim()).toMatch(/uses: [\w./-]+@[0-9a-f]{40} # v\d/)
     const checkouts = lines.flatMap((line, i) => (/uses: actions\/checkout@/.test(line) ? [lines.slice(i, i + 3).join('\n')] : []))

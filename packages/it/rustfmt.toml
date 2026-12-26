@@ -1,0 +1,3 @@
+# As the rest of the repository is written: lines of up to 160 characters, and no line broken before it has to be
+max_width = 160
+use_small_heuristics = "Max"
