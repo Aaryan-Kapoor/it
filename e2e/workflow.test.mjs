@@ -695,8 +695,10 @@ describe.skipIf(!shell || process.platform === 'win32').each([
     const standIn = [
       '#!/bin/sh',
       '[ "$1" = e2e/stack.mjs ] || exit 0',
+      asked === 'at once' ? '' : asked === 'never' ? `trap '' TERM` : `trap 'exit ${asked}' TERM`,
+      // Said once it knows what to do when it is asked to stop, and not before
       'echo "ready" > "$IT_STACK_LOGS/service.log"',
-      asked === 'at once' ? 'exit 3' : asked === 'never' ? `trap '' TERM` : `trap 'exit ${asked}' TERM`,
+      asked === 'at once' ? 'exit 3' : '',
       // It ends by itself within the minute, so that none is left running whatever becomes of the test
       'n=0; while [ $n -lt 600 ]; do sleep 0.1; n=$((n + 1)); done',
       '',
@@ -714,9 +716,11 @@ describe.skipIf(!shell || process.platform === 'win32').each([
     }
     const began = asRunner(start, { env, cwd: temp, stdio: ['ignore', 'pipe', 'pipe'] })
     expect(began.status, began.stderr).toBe(0)
-    // The stack is started behind the step, and has written its process id down a moment later
+    // The stack is started behind the step, and has written its process id down and is ready a moment later
     const noted = path.join(temp, 'it-stack.pid')
-    for (const end = Date.now() + 10_000; !(existsSync(noted) && readFileSync(noted, 'utf8').trim()) && Date.now() < end; ) spawnSync('sleep', ['0.05'])
+    const said = (file) => existsSync(file) && readFileSync(file, 'utf8').trim()
+    const ready = path.join(env.IT_STACK_LOGS, 'service.log')
+    for (const end = Date.now() + 10_000; !(said(noted) && said(ready)) && Date.now() < end; ) spawnSync('sleep', ['0.05'])
     const pid = Number(readFileSync(noted, 'utf8'))
     expect(pid).toBeGreaterThan(1)
     started.push(pid)
