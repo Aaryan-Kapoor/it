@@ -25,6 +25,7 @@ let recent: {
   heldBack?: string | null
   sequence?: number | null
   stoppedSequence?: number | null
+  answersCall?: string
 }[]
 /** The person's machines as the backend gives them to the owner's browser, with the agent apps chosen on each. */
 let machines: { id: string; name?: string; wanted: string[]; harnesses?: { id: string; addon: string; version?: string }[] }[] | undefined
@@ -69,13 +70,22 @@ const retriesAsked: { input: { artifactId: string; expectedSession?: string }; a
 const askedToRetry = (input: { artifactId: string; expectedSession?: string }) =>
   new Promise<{ retried: number }>((answer, refuse) => void retriesAsked.push({ input, answer: () => answer({ retried: 1 }), refuse }))
 const queries: { name: string; args: unknown }[] = []
+/** What the person changed from the page, in the order they did. */
+const changed: { name: string; args: unknown }[] = []
 /** Whether the backend has answered what the page is yet. */
 let pageAnswered = true
 vi.mock('convex/react', () => ({
   useAction: () => async () => ({ revoked: true }),
   useConvex: () => client,
-  useMutation: (fn: unknown) =>
-    getFunctionName(fn as never) === 'artifacts:stop' ? askedToStop : getFunctionName(fn as never) === 'actions:retry' ? askedToRetry : async () => null,
+  useMutation: (fn: unknown) => {
+    const name = getFunctionName(fn as never)
+    if (name === 'artifacts:stop') return askedToStop
+    if (name === 'actions:retry') return askedToRetry
+    return async (args: unknown) => {
+      changed.push({ name, args })
+      return null
+    }
+  },
   useQuery: (fn: unknown, args: unknown) => {
     const name = getFunctionName(fn as never)
     if (name === 'artifacts:get') pageQueries.push(args)
@@ -85,13 +95,25 @@ vi.mock('convex/react', () => ({
       ? undefined
       : {
           'artifacts:get': pageAnswered ? PAGE : undefined,
-          'artifacts:list': [{ slug: 'plan', title: 'Plan, as the grid has it' }],
           'actions:forArtifact': recent,
           'machines:list': machines,
           'attention:open': openCalls,
         }[name]
   },
 }))
+// What is asked now or not at all goes by itself, and not over the connection: to the same stand-in backend, and to none while the connection is gone
+vi.mock('./backend', async (original) => {
+  const real = await original<typeof import('./backend')>()
+  return {
+    ...real,
+    askNow: (async (client, fn, args, asker) => {
+      if (!connected) return real.askNow(client, fn, args, asker)
+      asker?.gone()
+      changed.push({ name: getFunctionName(fn as never), args })
+      return null
+    }) as typeof real.askNow,
+  }
+})
 // The frame a page is shown in has tests of its own
 /** What the frame was last given: where what was done on the page has got to, as it is to tell the page, and how to say that the page's script failed. */
 const mounted = vi.hoisted(() => ({
@@ -99,16 +121,19 @@ const mounted = vi.hoisted(() => ({
   onFault: undefined as ((message: string, agentTold: boolean) => void) | undefined,
   /** The version the page's showings were last told is the newest, and how many times they were made anew. */
   version: undefined as number | null | undefined,
+  /** The name the page asks for the microphone and the camera by. */
+  title: undefined as string | undefined,
   made: 0,
 }))
 vi.mock('./mount', async () => {
   const { useState } = await import('react')
   return {
-    Mounts: (props: { version?: number | null; progress?: string | null; onFault?: (message: string, agentTold: boolean) => void }) => {
+    Mounts: (props: { version?: number | null; title?: string; progress?: string | null; onFault?: (message: string, agentTold: boolean) => void }) => {
       useState(() => mounted.made++)
       mounted.progress = props.progress
       mounted.onFault = props.onFault
       mounted.version = props.version
+      mounted.title = props.title
       return null
     },
   }
@@ -126,21 +151,23 @@ const working = () => {
 }
 /** Everything the bar says beside whether the agent is working, in the order it says it. */
 const allSaid = () => [...host.querySelectorAll('.status')].map((s) => s.textContent)
-/** The button that stops the page's agent, where it is offered. */
-const stops = () => [...host.querySelectorAll('button')].filter((b) => b.getAttribute('aria-label') === 'Stop the agent')
+/** The button that stops the page's agent, named by its app, where it is offered. */
+const stops = () => [...host.querySelectorAll('button')].filter((b) => /^Stop (Claude Code|Pi)$/.test(b.getAttribute('aria-label') ?? ''))
 /** The buttons on the bar that have these words on them. */
 const buttons = (words: string) => [...host.querySelectorAll('button')].filter((b) => b.textContent === words)
 const envelope = (id: string): Sent => ({ v: 1, clientActionId: id, name: 'approve', payload: '{"n":1}', contentVersion: 1 })
 const tick = () => act(async () => new Promise<void>((r) => setTimeout(r, 0)))
 /** Longer than a stop is on its way before the bar says so. */
+/** The Stop that is there while one is on its way: said to be off, and not made so, which would take the keyboard from it. */
+const heldStops = () => stops().filter((b) => b.ariaDisabled === 'true' && !b.disabled).length
 const aWhile = () => act(async () => new Promise<void>((r) => setTimeout(r, 800)))
-async function shown(owner = true) {
+async function shown(owner = true, given: { name?: string; face?: boolean; display?: unknown } = {}) {
   const { PageView } = await import('./pages')
   const outbox = await import('./outbox')
   outbox.outboxBelongsTo('user-1', 'session-1')
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
-  await act(async () => root.render(createElement(PageView, { slug: 'plan', user: 'user-1', owner })))
+  await act(async () => root.render(createElement(PageView, { slug: 'plan', user: 'user-1', owner, ...(given as object) })))
   return outbox
 }
 /** Draws the page again where it is, as it is drawn when the backend has something new to say of it. */
@@ -183,6 +210,14 @@ afterEach(async () => {
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
+/** The sentence of a call is in front of the person for as long as it takes to be seen, on a site that knows the backend's clock. */
+async function sentenceSeen(): Promise<void> {
+  const { learnClock, readClocks } = await import('./lib')
+  const { SEEN_MS } = await import('./call')
+  const asked = readClocks()
+  await act(async () => void learnClock(Date.now(), { sent: asked, back: asked }))
+  await act(() => new Promise<void>((r) => setTimeout(r, SEEN_MS + 100)))
+}
 /** Lets so much time pass, on a clock the test holds. */
 const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
 /** The connection says that it has gone, or that it is there again, to whatever asked to be told. */
@@ -202,7 +237,19 @@ describe('what the page’s bar says of the last thing the person did', () => {
     recent = [{ at: NOW - 2000, delivery: 'pending', outcome: null }]
     await drawnAgain(owner)
     expect(pageQueries()).toEqual([{ slug: 'plan', history: false }])
-    expect(said()).toBe('Sent. Waiting for your agent')
+    expect(said()).toBe('Sent. Waiting for Claude Code')
+  })
+
+  test('an answer given elsewhere to a call that the person was answering here is said to be that, and one given here is said to be sent', async () => {
+    const { endedElsewhere } = await import('./call')
+    recent = [{ at: NOW - 2000, delivery: 'pending', outcome: null, answersCall: 'call1' }]
+    await shown()
+    expect(said()).toBe('Sent. Waiting for Claude Code')
+    await act(async () => void endedElsewhere('call1'))
+    expect(said()).toBe('Answered elsewhere. Waiting for Claude Code')
+    recent = [{ at: NOW - 1000, delivery: 'pending', outcome: null }]
+    await drawnAgain()
+    expect(said()).toBe('Sent. Waiting for Claude Code')
   })
 
   test('when It has not been reachable for a few seconds the bar says so, whatever was last done, and stops saying so when It is back', async () => {
@@ -225,7 +272,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     recent = [{ at: NOW - 5000, delivery: 'handed_off', outcome: 'running' }]
     Object.assign(PAGE, { answeredAt: NOW - 9000 })
     await shown()
-    expect(said()).toBe('Your agent has it')
+    expect(said()).toBe('Claude Code has it')
     await act(async () => root.unmount())
     host.remove()
     // The agent wrote the page's state three seconds after the click
@@ -237,7 +284,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     host.remove()
     recent = [{ at: NOW - 5000, delivery: 'handed_off', outcome: 'failed' }]
     await shown()
-    expect(said()).toBe('Your agent could not do that')
+    expect(said()).toBe('Claude Code could not do that')
     Object.assign(PAGE, { answeredAt: 0 })
   })
 
@@ -245,7 +292,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     Object.assign(PAGE, { machineSeenAt: NOW, agent: 'pi' })
     recent = [{ at: NOW - 2000, delivery: 'pending', outcome: null }]
     await shown()
-    expect(said()).toBe('Sent. Waiting for your agent')
+    expect(said()).toBe('Sent. Waiting for Pi')
     await act(async () => root.unmount())
     host.remove()
     recent = [{ at: NOW - 8000, delivery: 'pending', outcome: null }]
@@ -264,19 +311,19 @@ describe('what the page’s bar says of the last thing the person did', () => {
     // With no turn known to run, the conversation may as well have just closed, which looks the same for a few seconds: said as either
     Object.assign(PAGE, { turn: { since: NOW - 60_000, endedAt: NOW - 30_000 } })
     await shown()
-    expect(said()).toBe('Sent. Pi has not taken it yet. It may be busy, or its conversation may have just closed')
+    expect(said()).toBe('Sent. Pi has not taken it yet. The agent may be busy, or its conversation may have just closed')
     await act(async () => root.unmount())
     host.remove()
     Object.assign(PAGE, { turn: null })
     await shown()
-    expect(said()).toBe('Sent. Pi has not taken it yet. It may be busy, or its conversation may have just closed')
+    expect(said()).toBe('Sent. Pi has not taken it yet. The agent may be busy, or its conversation may have just closed')
     await act(async () => root.unmount())
     host.remove()
     Object.assign(PAGE, { wakeFailed: { at: NOW - 1000, why: 'the folder its conversation was held in is not known on this machine, or is gone' } })
     await shown()
     // With what the person can do about it last: the app's own words are no help to act on
     expect(said()).toBe(
-      'Couldn’t wake Pi: the folder its conversation was held in is not known on this machine, or is gone. Open its conversation in Pi yourself, and what you did reaches it there',
+      'Couldn’t reopen Pi: the folder its conversation was held in is not known on this machine, or is gone. Open its conversation in Pi yourself, and what you did reaches it there',
     )
     // As a Claude Code that is not signed in said it, which sent a person to type /login on the page
     Object.assign(PAGE, {
@@ -285,7 +332,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     })
     await drawnAgain()
     expect(said()).toBe(
-      'Couldn’t wake Claude Code: Claude Code exited with 1, and its last words were: Not logged in · Please run /login. Open its conversation in Claude Code yourself, and what you did reaches it there',
+      'Couldn’t reopen Claude Code: Claude Code exited with 1, and its last words were: Not logged in · Please run /login. Open its conversation in Claude Code yourself, and what you did reaches it there',
     )
     Object.assign(PAGE, { agent: 'pi', wakeFailed: null })
   })
@@ -296,7 +343,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     Object.assign(PAGE, { machineSeenAt: NOW, agent: 'claude-code', wakeFailed: null })
     recent = [{ at: NOW - 2000, delivery: 'pending', outcome: null, heldBack: WHY }]
     await shown()
-    expect(said()).toBe(`Couldn’t wake Claude Code: ${WHY}`)
+    expect(said()).toBe(`Couldn’t reopen Claude Code: ${WHY}`)
     await act(async () => root.unmount())
     host.remove()
     // Long after, with the machine's own failures for other conversations gone, it is still said, and counted
@@ -306,7 +353,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     ]
     Object.assign(PAGE, { pending: 2 })
     await shown()
-    expect(said()).toBe(`Couldn’t wake Claude Code (2): ${WHY}`)
+    expect(said()).toBe(`Couldn’t reopen Claude Code (2): ${WHY}`)
     await act(async () => root.unmount())
     host.remove()
     // Taken by an agent, it is on its way, and is not said to be held back
@@ -355,7 +402,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     await shown()
     expect(day(NOW - 8000 + MONTH)).toContain('14')
     expect(said()).toBe(
-      `Couldn’t hand it to Pi. It won’t try again until its conversation next runs, and deletes it on ${day(NOW - 8000 + MONTH)} if that hasn’t happened by then`,
+      `Couldn’t hand it to Pi. It does not try again until its conversation next runs, and deletes it on ${day(NOW - 8000 + MONTH)} if that has not happened by then`,
     )
     expect(host.querySelector('.status')?.getAttribute('data-tone')).toBe('bad')
     // The conversation was heard from again (or its page changed hands), and its machine has the click back to try
@@ -381,7 +428,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     try {
       await shown()
       expect(said()).toBe(
-        `Couldn’t wake Pi (2): its command ended with an error. It won’t try again until its conversation next runs, and starts deleting them on ${day(NOW - 3 * 86_400_000 + MONTH)} if that hasn’t happened by then. Open its conversation in Pi yourself, and what you did reaches it there`,
+        `Couldn’t reopen Pi (2): its command ended with an error. It does not try again until its conversation next runs, and starts deleting them on ${day(NOW - 3 * 86_400_000 + MONTH)} if that has not happened by then. Open its conversation in Pi yourself, and what you did reaches it there`,
       )
     } finally {
       Object.assign(PAGE, { wakeFailed: null })
@@ -397,17 +444,17 @@ describe('what the page’s bar says of the last thing the person did', () => {
     try {
       await shown()
       expect(buttons('Wake it')).toHaveLength(1)
-      expect(buttons('Retry')).toHaveLength(0)
-      // Set aside: Auto-wake would bring back nothing that no machine is offered, and Retry is what does
+      expect(buttons('Try again')).toHaveLength(0)
+      // Set aside: Auto-wake would bring back nothing that no machine is offered, and Try again is what does
       recent = [{ ...recent[0]!, parked: true }]
       await drawnAgain()
-      expect(said()).toMatch(/^Couldn’t hand it to Pi\. It won’t try again until its conversation next runs/)
-      expect(buttons('Retry')).toHaveLength(1)
+      expect(said()).toMatch(/^Couldn’t hand it to Pi\. It does not try again until its conversation next runs/)
+      expect(buttons('Try again')).toHaveLength(1)
       expect(buttons('Wake it')).toHaveLength(0)
       // A paired screen is told the same, and offered neither
       await drawnAgain(false)
       expect(said()).toMatch(/^Couldn’t hand it to Pi\./)
-      expect(buttons('Retry')).toHaveLength(0)
+      expect(buttons('Try again')).toHaveLength(0)
       // Nor is it offered where It runs older functions, kept while this program's would not load, or where the door does not say which
       for (const which of ['retained', undefined] as const) {
         await act(async () => root.unmount())
@@ -415,14 +462,14 @@ describe('what the page’s bar says of the last thing the person did', () => {
         functions = which
         await shown()
         expect(said()).toMatch(/^Couldn’t hand it to Pi\./)
-        expect(buttons('Retry')).toHaveLength(0)
+        expect(buttons('Try again')).toHaveLength(0)
       }
     } finally {
       Object.assign(PAGE, { agent: 'claude-code', wake: null, pending: 0 })
     }
   })
 
-  test('Retry asks first, says once it has been on its way a moment that it is, is not offered twice meanwhile, and goes once what was set aside is back', async () => {
+  test('Try again asks first, says once it has been on its way a moment that it is, is not offered twice meanwhile, and goes once what was set aside is back', async () => {
     const MONTH = 30 * 86_400_000
     Object.assign(PAGE, { machineSeenAt: NOW, agent: 'pi', pending: 1 })
     recent = [{ at: NOW - 60_000, delivery: 'pending', outcome: null, parked: true, expiresAt: NOW - 60_000 + MONTH }]
@@ -438,31 +485,34 @@ describe('what the page’s bar says of the last thing the person did', () => {
     try {
       await shown()
       // Not asked of It until the person says yes
-      await act(async () => buttons('Retry')[0]!.click())
+      await act(async () => buttons('Try again')[0]!.click())
       expect(question()).toMatch(/Try again to hand this to Pi\?the laptop tries it/)
       await answer(false)
       expect(retriesAsked).toHaveLength(0)
-      await act(async () => buttons('Retry')[0]!.click())
+      await act(async () => buttons('Try again')[0]!.click())
       await answer(true)
       expect(retriesAsked.map((r) => r.input)).toEqual([{ artifactId: 'page-1', expectedSession: 'session-1' }])
-      expect(buttons('Retry')).toHaveLength(0)
+      // Said to be off meanwhile, and not made so, which would take the keyboard from it: pressed, it asks for nothing
+      expect(buttons('Try again').map((b) => [b.ariaDisabled, b.disabled])).toEqual([['true', false]])
+      await act(async () => buttons('Try again')[0]!.click())
+      expect(question()).toBeNull()
       // For the moment an answer usually takes, nothing more is said
       expect(allSaid()).toHaveLength(1)
       await aWhile()
-      expect(allSaid().at(-1)).toBe('Sending the retry. Keep this tab open until it is sent')
+      expect(allSaid().at(-1)).toBe('Asking to try again. Keep this tab open until it is sent')
       await act(async () => retriesAsked[0]!.answer())
       expect(allSaid()).toHaveLength(1)
       // It has them back to try: the bar says what it says of anything waiting, with nothing to try again
       recent = [{ ...recent[0]!, parked: false }]
       await drawnAgain()
       expect(said()).toBe('Sent. Pi is not listening. Open its conversation and check the add-on under Machines')
-      expect(buttons('Retry')).toHaveLength(0)
+      expect(buttons('Try again')).toHaveLength(0)
     } finally {
       Object.assign(PAGE, { agent: 'claude-code', pending: 0 })
     }
   })
 
-  test('Retry is offered beside Couldn’t wake where an earlier click was set aside, and not while a run It reopened is working, where Stop is', async () => {
+  test('Try again is offered beside Couldn’t reopen where an earlier click was set aside, and not while a run It reopened is working, where Stop is', async () => {
     const MONTH = 30 * 86_400_000
     Object.assign(PAGE, { machineSeenAt: NOW, agent: 'pi', pending: 2, wakeFailed: { at: NOW - 1000, why: 'its command ended with an error' } })
     functions = 'current'
@@ -473,24 +523,24 @@ describe('what the page’s bar says of the last thing the person did', () => {
         { at: NOW - 3_600_000, delivery: 'pending', outcome: null, parked: true, expiresAt: NOW - 3_600_000 + MONTH },
       ]
       await shown()
-      expect(said()).toBe('Couldn’t wake Pi (2): its command ended with an error. Open its conversation in Pi yourself, and what you did reaches it there')
-      expect(buttons('Retry')).toHaveLength(1)
+      expect(said()).toBe('Couldn’t reopen Pi (2): its command ended with an error. Open its conversation in Pi yourself, and what you did reaches it there')
+      expect(buttons('Try again')).toHaveLength(1)
       // With nothing set aside, It is still trying by itself, and there is nothing to try again
       recent = [recent[0]!]
       await drawnAgain()
-      expect(said()).toBe('Couldn’t wake Pi (2): its command ended with an error. Open its conversation in Pi yourself, and what you did reaches it there')
-      expect(buttons('Retry')).toHaveLength(0)
+      expect(said()).toBe('Couldn’t reopen Pi (2): its command ended with an error. Open its conversation in Pi yourself, and what you did reaches it there')
+      expect(buttons('Try again')).toHaveLength(0)
       // Set aside after it could not be reopened for, it is said so, and can be tried again
       recent = [{ ...recent[0]!, parked: true }]
       await drawnAgain()
-      expect(said()).toMatch(/^Couldn’t wake Pi: its command ended with an error\. It won’t try again/)
-      expect(buttons('Retry')).toHaveLength(1)
+      expect(said()).toMatch(/^Couldn’t reopen Pi: its command ended with an error\. It does not try again/)
+      expect(buttons('Try again')).toHaveLength(1)
       // A run of its conversation is working: the bar is about that, with Stop
       Object.assign(PAGE, { run: { stopping: false } })
       await drawnAgain()
       expect(host.querySelector('.working')?.textContent).toContain('Working')
       expect(stops()).toHaveLength(1)
-      expect(buttons('Retry')).toHaveLength(0)
+      expect(buttons('Try again')).toHaveLength(0)
     } finally {
       Object.assign(PAGE, { agent: 'claude-code', pending: 0, wakeFailed: null, run: null })
     }
@@ -554,7 +604,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     // The machine was removed from the person's machines: nothing is waited for there, and what would get it to the agent is said
     Object.assign(PAGE, { machineGone: true })
     await shown()
-    expect(said()).toBe('the laptop was removed from It. Your agent gets this when its conversation is open on one of your machines (2)')
+    expect(said()).toBe('the laptop was removed from It. Pi gets this when its conversation is open on one of your machines (2)')
     Object.assign(PAGE, { machineSeenAt: NOW, machineGone: false, agent: 'claude-code' })
   })
 
@@ -571,7 +621,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     recent = [{ at: NOW, delivery: 'pending' }, ...recent]
     await act(async () => answers[0]!({ actionId: 'action-2' }))
     await tick()
-    expect(said()).toBe('Sent. Waiting for your agent')
+    expect(said()).toBe('Sent. Waiting for Claude Code')
   })
 
   test('a click made with a connection is said to be on its way, and to be saved in this browser the moment the connection is known to have gone', async () => {
@@ -610,7 +660,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     recent = [{ at: Date.now(), delivery: 'pending' }, ...recent]
     await act(async () => answers[0]!({ actionId: 'action-6' }))
     await pass(10)
-    expect(said()).toBe('Sent. Waiting for your agent')
+    expect(said()).toBe('Sent. Waiting for Claude Code')
     Object.assign(PAGE, { machineSeenAt: NOW })
   })
 
@@ -766,6 +816,29 @@ describe('what the page’s bar says of the last thing the person did', () => {
     Object.assign(PAGE, { wake: null, pending: 0 })
   })
 
+  test('the question before Auto-wake stays until it is answered, whatever the bar comes to say meanwhile, and does not come back by itself', async () => {
+    Object.assign(PAGE, { wake: { machineId: 'machine-1', harness: 'claude-code', on: false }, pending: 1 })
+    const waiting = [{ at: NOW - 60_000, delivery: 'pending', outcome: null }]
+    recent = waiting
+    try {
+      await shown()
+      await act(async () => [...host.querySelectorAll('button')].find((b) => b.textContent === 'Wake it')!.click())
+      const question = () => document.querySelector('.asking')
+      expect(question()!.textContent).toContain('Turn on Auto-wake')
+      // Its conversation is opened meanwhile, and takes the click
+      recent = [{ at: NOW - 60_000, delivery: 'handed_off', outcome: 'succeeded' }]
+      Object.assign(PAGE, { pending: 0 })
+      await drawnAgain()
+      expect([said(), question() !== null]).toEqual(['Done', true])
+      await act(async () => [...question()!.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click())
+      recent = waiting
+      await drawnAgain()
+      expect(question()).toBeNull()
+    } finally {
+      Object.assign(PAGE, { wake: null, pending: 0 })
+    }
+  })
+
   test('a paired screen says of a click not yet taken what the owner’s browser says, with Auto-wake on or off, and is not offered the switch', async () => {
     const { PageView } = await import('./pages')
     const outbox = await import('./outbox')
@@ -789,8 +862,8 @@ describe('what the page’s bar says of the last thing the person did', () => {
     // On: It is reopening the conversation, or it waits its turn among those being reopened
     Object.assign(PAGE, { wake: { machineId: 'machine-1', harness: 'claude-code', on: true }, pending: 1 })
     expect(await each()).toEqual([
-      ['Sent. Waiting for your agent', false],
-      ['Sent. Waiting for your agent', false],
+      ['Sent. Waiting for Claude Code', false],
+      ['Sent. Waiting for Claude Code', false],
     ])
     await act(async () => root.unmount())
     host.remove()
@@ -800,7 +873,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     const OFF = 'Sent. Auto-wake is off for Claude Code on the laptop, so this waits until its conversation is open.'
     expect(await each()).toEqual([
       [`${OFF} You can turn Auto-wake on under Machines`, true],
-      [`${OFF} It can be turned on under Machines, in a browser paired as yours`, false],
+      [`${OFF} Auto-wake can be turned on under Machines, in a browser paired as yours`, false],
     ])
     Object.assign(PAGE, { wake: null, pending: 0 })
   })
@@ -894,7 +967,13 @@ describe('what the page’s bar says of the last thing the person did', () => {
         expect(said()).toContain(message)
         expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Wake it')).toBe(false)
         expect(said()).not.toContain('conversation looks closed')
+        // A screen has no Machines page, and wherever it is sent there it is told where that is
+        if (said()!.includes('Machines')) expect(said()!.includes('Machines, in a browser paired as yours')).toBe(!owner)
       }
+      // Also in the middle of a sentence
+      Object.assign(PAGE, { connection: { harness: 'openclaw', state: 'connecting', queue: false } })
+      await act(async () => root.render(createElement(PageView, { slug: 'plan', user: 'user-1', owner })))
+      expect(said()).toMatch(owner ? /Check Machines if it does not finish$/ : /Check Machines, in a browser paired as yours, if it does not finish$/)
     } finally {
       Object.assign(PAGE, { agent: 'claude-code', pending: 0, connection: undefined })
     }
@@ -909,7 +988,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     })
     try {
       await shown()
-      expect(said()).toContain('open conversation can still receive queued clicks')
+      expect(said()).toContain('A conversation that is open there still gets what you do.')
       // What to do, as a person who runs Codex in a terminal does it, and with no app to look for
       expect(said()).toContain('Start Codex again, and choose “Trust all and continue” when it asks to review hooks')
       expect(said()).not.toContain('Open the app')
@@ -979,7 +1058,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     }))
     try {
       await shown()
-      expect(said()).toContain("has not confirmed OpenClaw's connection")
+      expect(said()).toContain('has not confirmed OpenClaw’s connection')
       expect(said()).not.toContain('conversation looks closed')
       expect(said()).not.toContain('could not connect')
     } finally {
@@ -993,7 +1072,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     recent = [{ at: NOW - 60_000, delivery: 'handed_off', outcome: 'failed', route: 'addon', handedAt: NOW - 59_000, settledAt: NOW - 40_000 }]
     Object.assign(PAGE, { answeredAt: NOW - 41_000 })
     await shown()
-    expect(said()).toBe('Your agent could not do that')
+    expect(said()).toBe('Claude Code could not do that')
     await act(async () => root.unmount())
     host.remove()
     // It went on and put an answer on the page: that is later than the failure, and is on the page
@@ -1025,6 +1104,14 @@ describe('what the page’s bar says of the last thing the person did', () => {
     expect(host.querySelector('.page-nav .status')?.getAttribute('data-tone')).toBe('bad')
     await act(async () => root.unmount())
     host.remove()
+    // Where the archive is only with it so far, the two are one sentence, with its name in it once
+    const [archive, pay] = recent
+    recent = [{ ...archive!, outcome: 'running', settledAt: null }, pay!]
+    await shown()
+    expect(said()).toBe('Claude Code has it, and could not do something else done here just before')
+    await act(async () => root.unmount())
+    host.remove()
+    recent = [archive!, pay!]
     // Once the agent has changed the page since, its answer is there
     Object.assign(PAGE, { answeredAt: NOW - 1_000 })
     await shown()
@@ -1042,7 +1129,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     host.remove()
     recent = [{ at: NOW - 60_000, delivery: 'handed_off', outcome: 'failed', route: 'addon', handedAt: NOW - 59_000 }]
     await shown()
-    expect(said()).toBe('Your agent could not do that')
+    expect(said()).toBe('Claude Code could not do that')
     await act(async () => root.unmount())
     host.remove()
     // What its agent had and had not finished when it was stopped is said as stopped, as before
@@ -1130,7 +1217,7 @@ describe('what the page’s bar says of the last thing the person did', () => {
     Object.assign(PAGE, { machineSeenAt: NOW, agent: 'pi', pending: 1, wake: { machineId: 'machine-1', harness: 'pi', on: false }, machinePaused: 'unfit' })
     await shown()
     expect(said()).toBe(
-      'Sent. the laptop and It are of versions that do not work together, so Pi gets it once the one that is behind is updated. The Machines page says more',
+      'Sent. the laptop and It are of versions that do not work together, so Pi gets it once the one that is behind is updated. Machines says more',
     )
     expect([...host.querySelectorAll('button')].some((b) => b.textContent === 'Wake it')).toBe(false)
     await act(async () => root.unmount())
@@ -1194,6 +1281,31 @@ describe('what the page’s bar says of the last thing the person did', () => {
     Object.assign(PAGE, { run: null, machineSeenAt: NOW })
   })
 
+  test('once It has not been reachable for a few seconds the bar says that, as over any page, and nothing of the agent or its machine, however long it lasts', async () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(NOW)
+    recent = []
+    const AWAY = 'Can’t reach It. What you do here is saved on this browser, and sent when It is back'
+    Object.assign(PAGE, { run: { stopping: false }, machineSeenAt: NOW })
+    await shown()
+    const words = () => host.querySelector('.working-words')?.textContent ?? null
+    expect([words(), host.querySelector('.page-progress') !== null]).toEqual(['Working', true])
+    await connection(false)
+    await pass(5500)
+    expect([words(), allSaid(), host.querySelector('.page-progress')]).toEqual([null, [AWAY], null])
+    // Past the time after which a machine that is not heard from is not answering: it is It that is not heard from
+    await pass(200_000)
+    expect(allSaid()).toEqual([AWAY])
+    // A stop can still be asked, and is said to be on its way with the tab to keep open
+    await act(async () => stops()[0]!.click())
+    await pass(800)
+    expect(allSaid()).toEqual([AWAY, 'Sending the stop. Keep this tab open until it is sent'])
+    Object.assign(PAGE, { machineSeenAt: Date.now() })
+    await connection(true)
+    expect(words()).toBe('Working')
+    Object.assign(PAGE, { run: null, machineSeenAt: NOW })
+  })
+
   test('a stop It has not answered is said to be on its way, with the tab to keep open, and to be kept for a quiet machine only once It has answered', async () => {
     Object.assign(PAGE, { run: { stopping: false }, machineSeenAt: NOW - 200_000 })
     await shown()
@@ -1201,15 +1313,25 @@ describe('what the page’s bar says of the last thing the person did', () => {
     // Nothing is kept anywhere yet: the machine is not said to be told, and the stop is not asked a second time.
     // For the moment an answer usually takes, nothing more is said either, so that no sentence comes and goes with it
     expect(allSaid()).toEqual(['the laptop is not answering. Whether Claude Code is still at work there is not known'])
-    expect(stops().length).toBe(0)
+    expect(heldStops()).toBe(1)
+    await act(async () => stops()[0]!.click())
     await aWhile()
     expect(allSaid()).toEqual([
       'the laptop is not answering. Whether Claude Code is still at work there is not known',
       'Sending the stop. Keep this tab open until it is sent',
     ])
-    expect(stops().length).toBe(0)
+    expect(heldStops()).toBe(1)
     expect(stopsAsked.length).toBe(1)
+    // Left and come back to meanwhile, the page says it still, and offers no second
+    act(() => root.unmount())
+    host.remove()
+    await shown()
+    expect(heldStops()).toBe(1)
+    await aWhile()
+    expect(allSaid()).toContain('Sending the stop. Keep this tab open until it is sent')
+    Object.assign(PAGE, { run: { stopping: true } })
     await act(async () => stopsAsked[0]!.answer({ stopping: true }))
+    await drawnAgain()
     expect(allSaid()).toEqual(['Asked to stop. the laptop is not answering, and is told when it is back'])
     expect(stops().length).toBe(0)
     Object.assign(PAGE, { run: null, machineSeenAt: NOW })
@@ -1231,24 +1353,34 @@ describe('what the page’s bar says of the last thing the person did', () => {
   test('a stop that It answers by saying nothing was running, or refuses, is offered again, and the agent is not said to be stopping', async () => {
     Object.assign(PAGE, { run: { stopping: false }, machineSeenAt: NOW })
     await shown()
+    stops()[0]!.focus()
     await act(async () => stops()[0]!.click())
     // On its way: the agent is at work still, for all that is known
-    expect(host.querySelector('.working')?.textContent).toBe('Working')
+    expect(host.querySelector('.working-words')?.textContent).toBe('Working')
     await aWhile()
     expect(allSaid()).toEqual(['Sending the stop. Keep this tab open until it is sent'])
-    expect(stops().length).toBe(0)
+    expect(heldStops()).toBe(1)
     // The run had ended by the time It had the stop, which the page has yet to hear
+    const { Toasts } = await import('./notifications')
+    const toasts = document.body.appendChild(document.createElement('div'))
+    const over = createRoot(toasts)
+    await act(async () => over.render(createElement(Toasts)))
     await act(async () => stopsAsked[0]!.answer({ stopping: false }))
     expect(host.querySelector('.working')?.textContent).not.toContain('Stopping')
     expect(allSaid()).toEqual([])
     expect(stops().length).toBe(1)
+    // That nothing was running is said, in the words a workspace has for it
+    expect(toasts.textContent).toContain('Nothing was running to stop.')
+    await act(async () => over.unmount())
+    toasts.remove()
     // And one It refuses is no more kept than that
     await act(async () => stops()[0]!.click())
-    expect(stops().length).toBe(0)
+    expect(heldStops()).toBe(1)
     await act(async () => stopsAsked[1]!.refuse(new Error('It could not take it')))
     expect(host.querySelector('.working')?.textContent).not.toContain('Stopping')
     expect(allSaid()).toEqual([])
-    expect(stops().length).toBe(1)
+    // With the keyboard on it still, to be pressed again
+    expect([stops().length, heldStops(), document.activeElement === stops()[0]]).toEqual([1, 0, true])
     Object.assign(PAGE, { run: null })
   })
 
@@ -1485,7 +1617,7 @@ describe('the line that moves under a page’s bar', () => {
       // A turn that ended before the click was handed over says nothing of the click: the agent has it
       Object.assign(PAGE, { agent: 'claude-code', turn: { since: NOW - 5 * 60_000, endedAt: NOW - 2 * 60_000 } })
       await drawnAgain()
-      expect([said(), host.querySelector('.page-progress') !== null]).toEqual(['Your agent has it', true])
+      expect([said(), host.querySelector('.page-progress') !== null]).toEqual(['Claude Code has it', true])
       // And what the agent itself said became of it is said as it was
       recent = [{ at: NOW - 60_000, delivery: 'handed_off', outcome: 'succeeded', handedAt: NOW - 59_000 }]
       Object.assign(PAGE, { turn: { since: NOW - 58_000, endedAt: NOW - 20_000 } })
@@ -1503,7 +1635,7 @@ describe('the line that moves under a page’s bar', () => {
     try {
       await shown()
       expect((PAGE as { turn?: unknown }).turn).toBeUndefined()
-      expect([said(), host.querySelector('.page-progress') !== null]).toEqual(['Your agent has it', true])
+      expect([said(), host.querySelector('.page-progress') !== null]).toEqual(['Claude Code has it', true])
       Object.assign(PAGE, { answeredAt: NOW - 30_000 })
       await drawnAgain()
       expect([said(), host.querySelector('.page-progress')]).toEqual([null, null])
@@ -1565,7 +1697,7 @@ describe('the bar while a turn of the page’s conversation runs, which It did n
     // Still the failure: the agent has not changed the page since it said so
     await withTurn({ turn: RUNNING, answeredAt: NOW - 41_000 }, async () => {
       await shown()
-      expect([working(), allSaid()]).toEqual([null, ['Your agent could not do that']])
+      expect([working(), allSaid()]).toEqual([null, ['Claude Code could not do that']])
     })
     await act(async () => root.unmount())
     host.remove()
@@ -1704,7 +1836,7 @@ describe('the bar while a turn of the page’s conversation runs, which It did n
       for (const [last, words] of [
         [{ at: NOW - 2000, delivery: 'pending', outcome: null, heldBack: CODEX_INTERRUPTED }, `Not handed to Claude Code yet: ${CODEX_INTERRUPTED}`],
         [{ at: NOW - 60_000, delivery: 'leased', outcome: null }, 'Sent. Claude Code is busy, and gets it when it is free'],
-        [{ at: NOW - 40_000, delivery: 'handed_off', outcome: 'failed', handedAt: NOW - 39_000 }, 'Your agent could not do that'],
+        [{ at: NOW - 40_000, delivery: 'handed_off', outcome: 'failed', handedAt: NOW - 39_000 }, 'Claude Code could not do that'],
       ] as const) {
         recent = [last]
         await shown()
@@ -1800,11 +1932,182 @@ describe('the other pages that need the person, in a page’s bar', () => {
   })
 })
 
+describe('the call of the workspace that shows this page', () => {
+  const OVER = { id: 'call-over', sentence: 'Which week suits you?', at: NOW - 60_000, framed: true }
+  const OWN = { id: 'call-own', sentence: 'Is the plan right?', at: NOW - 60_000, framed: false }
+  const calls = () =>
+    [...host.querySelectorAll('.page-call')].map((c) => [c.querySelector('.call-sentence')?.textContent, c.querySelector('.call-elsewhere')?.textContent])
+  const aloud = () => host.querySelector('main > .sr-only[role="status"]')!.textContent
+  const locked = { display: { id: 'display-1', epoch: 0, lockedTo: { id: 'page-1', slug: 'plan', title: 'Plan' } } }
+  afterEach(() => {
+    delete (PAGE as Record<string, unknown>).workspaceCall
+    delete (PAGE as Record<string, unknown>).call
+  })
+
+  test('is said under the bar of a screen, as its card says it, with where it is answered, and is neither shown whole nor put away there', async () => {
+    Object.assign(PAGE, { workspaceCall: OVER })
+    await shown(false)
+    expect(calls()).toEqual([['Which week suits you?', 'This screen shows the question. A browser paired as yours answers it.']])
+    expect(aloud()).toBe('Needs you. Which week suits you?')
+    expect(host.querySelector('.page-call iframe, .page-call button')).toBeNull()
+  })
+
+  test('answered or put away with the keyboard in it, the page’s own hands the keyboard to the button that opens the box to its agent, as a sentence that was kept does', async () => {
+    Object.assign(PAGE, { call: OWN })
+    await shown()
+    await sentenceSeen()
+    const talk = host.querySelector('.talk-btn')
+    host.querySelector<HTMLElement>('.page-call')!.focus()
+    Object.assign(PAGE, { call: null })
+    await drawnAgain()
+    expect([host.querySelector('.page-call'), document.activeElement === talk]).toEqual([null, true])
+    const away = host.querySelector<HTMLButtonElement>('.call-seen button')!
+    away.focus()
+    await act(async () => away.click())
+    expect([host.querySelector('.call-seen'), document.activeElement === talk]).toEqual([null, true])
+  })
+
+  test('is said so on a screen though it is its sentence alone, and beside the page’s own', async () => {
+    Object.assign(PAGE, { workspaceCall: { ...OVER, framed: false }, call: OWN })
+    await shown(false)
+    expect(calls()).toEqual([
+      ['Which week suits you?', 'This screen shows the question. A browser paired as yours answers it.'],
+      ['Is the plan right?', undefined],
+    ])
+    expect(aloud()).toBe('Needs you. Which week suits you? Is the plan right?')
+  })
+
+  test('is said on a display of the owner’s that is locked to the page, with what lets them answer, and not ended by being there', async () => {
+    Object.assign(PAGE, { workspaceCall: { ...OVER, framed: false } })
+    changed.length = 0
+    await shown(true, locked)
+    expect(calls()).toEqual([['Which week suits you?', 'This display is locked to this page. Unlock it to answer, or answer in another browser of yours.']])
+    expect(changed.filter((c) => c.name === 'attention:seen')).toEqual([])
+  })
+
+  test('is not said over the page in the owner’s own browser, whose bar leads to the workspace', async () => {
+    Object.assign(PAGE, { workspaceCall: OVER })
+    await shown(true)
+    expect(calls()).toEqual([])
+    expect(aloud()).toBe('')
+  })
+})
+
+describe('the workspace that shows this page, over the page at its own address', () => {
+  const face = { name: 'A week in Lisbon', face: true }
+  const age = () => [...host.querySelectorAll('.page-nav-meta-part')].at(-1)!.textContent
+  afterEach(() => {
+    for (const more of ['shownBy', 'said', 'updatedAt']) delete (PAGE as Record<string, unknown>)[more]
+  })
+
+  test('is said to be archived, under the name the page had, with nothing to bring it back by', async () => {
+    Object.assign(PAGE, { shownBy: { updatedAt: NOW - 60_000, archived: false } })
+    await shown(false, face)
+    expect(host.querySelector('.page-view > .notice')).toBeNull()
+    Object.assign(PAGE, { shownBy: { updatedAt: NOW - 60_000, archived: true } })
+    act(() => root.unmount())
+    host.remove()
+    await shown(false, face)
+    expect(host.querySelector('.page-view > .notice')?.textContent).toBe('This page is archived.')
+    expect(host.querySelector('.page-view > .notice button')).toBeNull()
+    expect([host.querySelector('.page-nav-title')?.textContent, document.title]).toEqual(['A week in Lisbon', 'A week in Lisbon · It'])
+  })
+
+  test('has it as new as itself, and any page is as new as the last words of its agent', async () => {
+    Object.assign(PAGE, { shownBy: { updatedAt: NOW - 2 * 60_000, archived: false } })
+    Object.assign(PAGE, { updatedAt: NOW - 23 * 60_000 })
+    await shown(false, face)
+    expect(age()).toBe('2 min ago')
+    act(() => root.unmount())
+    host.remove()
+    Object.assign(PAGE, { shownBy: null, said: { text: 'The boat leaves at ten.', at: NOW - 5 * 60_000 } })
+    await shown(true)
+    expect(age()).toBe('5 min ago')
+  })
+
+  test('gives the page its name to ask for the microphone and the camera by', async () => {
+    await shown(false, face)
+    expect(mounted.title).toBe('A week in Lisbon')
+    act(() => root.unmount())
+    host.remove()
+    await shown(true)
+    expect(mounted.title).toBe(PAGE.title)
+  })
+})
+
+describe('how the agent of the workspace that shows this page stands', () => {
+  const FACTS = {
+    start: 'handed_off',
+    startStopped: false,
+    bound: true,
+    via: null,
+    run: null,
+    turn: null,
+    ended: { at: NOW - 60_000, outcome: 'failed', failure: 'exited' },
+    stoppedAt: null,
+    machine: { seenAt: NOW, off: false, revoked: false },
+    heard: true,
+    woke: null,
+  }
+  const STANDS = {
+    harness: 'claude-code',
+    via: null,
+    facts: FACTS,
+    milestones: { asked: 1, claimed: 1, began: 1, bound: 1, heard: 1, ended: { at: NOW - 60_000, outcome: 'failed', failure: 'exited', code: 1 } },
+  }
+  const OVER = { id: 'call-over', sentence: 'Which week suits you?', at: NOW - 60_000, framed: true }
+  const tone = () => host.querySelector<HTMLElement>('.page-nav-said .status')?.dataset.tone
+  beforeEach(() => {
+    recent = []
+  })
+  afterEach(() => {
+    delete (PAGE as Record<string, unknown>).workspaceStands
+    delete (PAGE as Record<string, unknown>).workspaceCall
+  })
+
+  test('is said in the bar of a screen in the words of its card, in red where it failed, beside a call too', async () => {
+    Object.assign(PAGE, { workspaceStands: STANDS })
+    await shown(false)
+    expect([allSaid(), tone()]).toEqual([['Stopped with an error'], 'bad'])
+    Object.assign(PAGE, { workspaceCall: OVER })
+    await drawnAgain(false)
+    expect(allSaid()).toEqual(['Stopped with an error'])
+    // What else a card says is left to the call where there is one, as on the card
+    Object.assign(PAGE, { workspaceStands: { ...STANDS, facts: { ...FACTS, ended: null, stoppedAt: NOW - 1000 } } })
+    await drawnAgain(false)
+    expect(allSaid()).toEqual([])
+    delete (PAGE as Record<string, unknown>).workspaceCall
+    await drawnAgain(false)
+    expect([allSaid(), tone()]).toEqual([['Stopped'], undefined])
+  })
+
+  test('is said on a display of the owner’s that is locked to the page, and is not where the seat of the workspace says it', async () => {
+    Object.assign(PAGE, { workspaceStands: STANDS })
+    await shown(true, { display: { id: 'display-1', epoch: 0, lockedTo: { id: 'page-1', slug: 'plan', title: 'Plan' } } })
+    expect(allSaid()).toEqual(['Stopped with an error'])
+    await act(async () => root.unmount())
+    host.remove()
+    await shown(true)
+    expect(allSaid()).toEqual([])
+  })
+
+  test('gives way to what became of something done here, and is nothing where the agent finished', async () => {
+    Object.assign(PAGE, { workspaceStands: STANDS })
+    recent = [{ at: NOW - 5000, delivery: 'handed_off', outcome: 'succeeded' }]
+    await shown(false)
+    expect(allSaid()).toEqual(['Done'])
+    recent = []
+    Object.assign(PAGE, { workspaceStands: { ...STANDS, facts: { ...FACTS, ended: { at: NOW - 60_000, outcome: 'ok', failure: null } } } })
+    await drawnAgain(false)
+    expect(allSaid()).toEqual([])
+  })
+})
+
 test('while It is asked what the page is, the bar is there with the way back and the page’s name as the grid has it', async () => {
   pageAnswered = false
   try {
     history.replaceState(null, '', '/p/plan')
-    await shown()
+    await shown(true, { name: 'Plan, as the grid has it' })
     expect(host.querySelector('.page-nav .page-nav-title')?.textContent).toBe('Plan, as the grid has it')
     expect(host.querySelector('main.page-view')?.getAttribute('aria-busy')).toBe('true')
     await act(async () => host.querySelector<HTMLButtonElement>('.page-nav .back-btn')!.click())
@@ -1812,6 +2115,23 @@ test('while It is asked what the page is, the bar is there with the way back and
   } finally {
     pageAnswered = true
   }
+})
+
+test('a page goes by the name its card has in the bar and the tab too, on a screen and on a display locked to it', async () => {
+  const names = () => [host.querySelector('.page-nav .page-nav-title')?.textContent, document.title]
+  await shown(false, { name: 'Plan a week in Lisbon' })
+  expect(names()).toEqual(['Plan a week in Lisbon', 'Plan a week in Lisbon · It'])
+  await act(async () => root.unmount())
+  host.remove()
+  // Locked, the display is told the name with the lock, though its page has no card of its own in the owner's browser
+  const lockedTo = { id: 'page-1', slug: 'plan', title: 'Plan a week in Porto' }
+  await shown(true, { display: { id: 'display-1', epoch: 0, lockedTo } })
+  expect(names()).toEqual(['Plan a week in Porto', 'Plan a week in Porto · It'])
+  await act(async () => root.unmount())
+  host.remove()
+  // Until its name in the grid is known, the page's own title stands for it
+  await shown()
+  expect(names()).toEqual([PAGE.title, `${PAGE.title} · It`])
 })
 
 test('opened while It cannot be reached, a page says so in the place of the page, at once where that has gone on for a while, until It is back', async () => {
@@ -1852,6 +2172,27 @@ describe('Escape on a page', () => {
     expect(host.querySelector('.notif-panel')).not.toBeNull()
     await pressed()
     expect(host.querySelector('.notif-panel')).toBeNull()
+    expect(location.pathname).toBe('/p/plan')
+    await pressed()
+    expect(location.pathname).toBe('/')
+  })
+
+  test('is Not now where It asks for the microphone or the camera in the bar, and stays on the page, on a display locked to it too', async () => {
+    history.replaceState(null, '', '/p/plan')
+    await shown(true, { display: { id: 'd1', epoch: 1, lockedTo: { id: 'page-1', slug: 'plan', title: 'Plan' } } })
+    const { askPerson, currentQuestion } = await import('./media')
+    const ask = () => askPerson({ page: 'page-1', title: 'Plan', agent: null, machine: null, kinds: ['mic'] })
+    let asked = ask()
+    await pressed()
+    expect(await asked.answer).toBe(false)
+    expect(currentQuestion()).toBeNull()
+    expect(location.pathname).toBe('/p/plan')
+    await act(async () => root.unmount())
+    host.remove()
+    await shown()
+    asked = ask()
+    await pressed()
+    expect(await asked.answer).toBe(false)
     expect(location.pathname).toBe('/p/plan')
     await pressed()
     expect(location.pathname).toBe('/')
@@ -1955,7 +2296,7 @@ describe('fullscreen from the bar', () => {
 test('a refused pre-upgrade request stays visible after reopening without being sent again', async () => {
   const outbox = await shown()
   const key = 'it.outbox.user-1.page-1.legacy-request'
-  const message = 'Reload It before sending new requests. This saved request has no replay deadline. Check what your agent received before sending it again.'
+  const message = 'This tab still has the site of an older It. Reload it, and check what your agent received before you do this again.'
   localStorage.setItem(key, JSON.stringify({ user: 'user-1', artifactId: 'page-1', envelope: envelope('legacy-request'), at: NOW - 60_000 }))
   const mutation = vi.fn(async () => {
     throw new ConvexError({ code: 'conflict', message })
@@ -2054,5 +2395,79 @@ describe('how near It is to the most pages it keeps', () => {
     // The test's own afterEach unmounts what it drew: something is left for it
     host = document.body.appendChild(document.createElement('div'))
     root = createRoot(host)
+  })
+})
+
+describe('the page’s More, at the end of its bar', () => {
+  const more = () => host.querySelector<HTMLButtonElement>('.page-nav [aria-label="More"]')
+  const rows = () => [...host.querySelectorAll('.ws-menu [role="menuitem"]')].map((b) => b.querySelector('span')!.textContent)
+  const choose = (words: string) =>
+    act(async () => [...host.querySelectorAll<HTMLButtonElement>('.ws-menu [role="menuitem"]')].find((b) => b.textContent?.startsWith(words))!.click())
+  beforeEach(() => {
+    changed.length = 0
+    history.replaceState(null, '', '/p/plan')
+  })
+
+  test('pins the page, and deletes it once the person has said so, as its card does, and goes back to Pages', async () => {
+    await shown()
+    await act(async () => more()!.click())
+    expect(rows()).toContain('Pin')
+    await choose('Pin')
+    expect(changed).toEqual([{ name: 'artifacts:organize', args: { artifactId: PAGE.id, pinned: true } }])
+    await act(async () => more()!.click())
+    await choose('Delete')
+    // Asked first, in the words its card asks it in, and left as it is where the answer is no
+    const box = () => document.querySelector('.modal-panel.asking')
+    expect(box()!.textContent).toContain(`Delete “${PAGE.title}”?`)
+    await act(async () => [...box()!.querySelectorAll('button')].find((b) => b.textContent === 'Cancel')!.click())
+    expect(changed).toHaveLength(1)
+    expect(location.pathname).toBe('/p/plan')
+    await act(async () => more()!.click())
+    await choose('Delete')
+    // While It cannot be reached the page is neither deleted nor left, and the question is there to be answered again
+    connected = false
+    await act(async () => box()!.querySelector<HTMLButtonElement>('.danger')!.click())
+    expect(box()!.querySelector('[role="alert"]')!.textContent).toBe('Can’t reach It, so nothing was deleted. Try again when It is back.')
+    expect([location.pathname, changed.length]).toEqual(['/p/plan', 1])
+    connected = true
+    await act(async () => box()!.querySelector<HTMLButtonElement>('.danger')!.click())
+    await tick()
+    expect(changed.at(-1)).toEqual({ name: 'artifacts:remove', args: { artifactId: PAGE.id } })
+    expect(location.pathname).toBe('/')
+  })
+
+  test('offers neither for the page a workspace shows, which is pinned and archived with it: the list of pages says that it is one, and the page itself does not', async () => {
+    await shown(true, { face: true })
+    await act(async () => more()!.click())
+    expect(rows()).not.toContain('Pin')
+    expect(rows()).not.toContain('Delete')
+  })
+
+  test('offers a paired screen neither', async () => {
+    await shown(false)
+    await act(async () => more()!.click())
+    expect(rows()).not.toContain('Pin')
+    expect(rows()).not.toContain('Delete')
+  })
+
+  test('a slash opens the box to type to its agent in, as over a workspace', async () => {
+    await shown()
+    expect(host.querySelector('.page-talk--open')).toBeNull()
+    const slash = () => act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })))
+    // Not under More while it is open, which has the keyboard
+    await act(async () => more()!.click())
+    await slash()
+    expect([host.querySelector('.ws-menu') !== null, host.querySelector('.page-talk--open')]).toEqual([true, null])
+    await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    await slash()
+    expect(host.querySelector('.page-talk--open')).not.toBeNull()
+    // Open already, with the keyboard elsewhere, it gets the keyboard, and where that is in it the slash is typed
+    const box = host.querySelector<HTMLTextAreaElement>('.page-talk--open textarea')!
+    await act(async () => box.blur())
+    await slash()
+    expect(document.activeElement).toBe(box)
+    const typed = new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })
+    await act(async () => void box.dispatchEvent(typed))
+    expect(typed.defaultPrevented).toBe(false)
   })
 })

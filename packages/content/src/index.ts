@@ -450,6 +450,15 @@ function itTags(site: string, token: string, s: Showing): Uint8Array {
   return enc.encode(`<script>window.__IT__=${config}</script><script src="/__it/runtime.${RUNTIME_VERSION}.js"></script>`)
 }
 
+/** Whether a request is of a browser that opens what it asks for as a document, as it says by taking HTML. */
+const opensDocument = (request: Request): boolean => (request.headers.get('accept') ?? '').includes('text/html')
+/** What stands in a page's frame where the page led to a file it has not got, with the way back to its first document. Nothing of the address asked for is in it. */
+const noSuchFile = (
+  back: string,
+): string => `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>No such file</title>
+<style>:root{color-scheme:light dark}body{margin:0;min-height:100vh;display:grid;place-content:center;justify-items:center;gap:12px;padding:16px;box-sizing:border-box;font:15px/1.5 system-ui,sans-serif;text-align:center}p{margin:0}</style></head>
+<body><p>This page has no such file.</p><a href="${back}">Back to the page</a></body></html>`
+
 /** One of a showing's files, or as much of it as was asked for. */
 async function serveBytes(
   it: Service,
@@ -470,7 +479,14 @@ async function serveBytes(
   }
   if (!isSafePath(file)) return at.bare(404)
   const stored = await it.files.open(s.prefix, file)
-  if (!stored) return at.bare(404)
+  // A link in the page to a file it has not got leaves the page's frame with nothing in it, so what a browser opens there says so
+  if (!stored)
+    return !s.still && opensDocument(request)
+      ? new Response(request.method === 'HEAD' ? null : noSuchFile(`/s/${at.token}/v/${version}/index.html`), {
+          status: 404,
+          headers: { ...at.says, 'content-type': 'text/html; charset=utf-8' },
+        })
+      : at.bare(404)
   const type = contentType(file)
   const html = type.startsWith('text/html')
   const headers: Record<string, string> = { ...at.says, 'content-type': type, 'accept-ranges': html ? 'none' : 'bytes', etag: stored.etag }
@@ -499,7 +515,7 @@ async function serveBytes(
   // page. A page that fetches one of its own HTML files is given the file as it was published.
   // A still copy opens no document of the page's: it is given It's own, which reads the page as
   // text, under a policy that lets that document's one script run, by a value made for this answer
-  if (html && s.still && (request.headers.get('accept') ?? '').includes('text/html')) {
+  if (html && s.still && opensDocument(request)) {
     await stored.close()
     const nonce = randomBytes(24).toString('base64url')
     const stillHeaders = {
@@ -516,7 +532,7 @@ async function serveBytes(
     }
     return new Response(request.method === 'HEAD' ? null : stillDocument(at.site, nonce), { status: 200, headers: stillHeaders })
   }
-  if (html && (request.headers.get('accept') ?? '').includes('text/html')) {
+  if (html && opensDocument(request)) {
     const tags = itTags(at.site, at.token, s)
     // What is sent is the file with It in it, which the file's own mark does not describe. Nor is
     // it said how long it is: that is known only once the whole page has been read.
@@ -919,18 +935,21 @@ async function showing(it: Service, request: Request, asked: Asked, bare: Bare, 
  * that it could not say is written down: It refuses nothing it cannot tell is too much.
  *
  * An answer that cannot be right says nothing either: a block size that is no positive number,
- * free blocks that are no number, or free space that comes to none. Bun before the fix for
- * oven-sh/bun#31133 reads the answer on an Intel Mac in another layout than macOS writes it,
- * with a block size of 0, so that every disk there would be taken for a full one and every
- * write refused.
+ * free blocks that are no number or less than none, or free space that comes to none. Bun before
+ * the fix for oven-sh/bun#31133 reads the answer on an Intel Mac in another layout than macOS
+ * writes it, with a block size of 0, so that every disk there would be taken for a full one and
+ * every write refused.
+ *
+ * The numbers are asked for as bigints: before the fix for oven-sh/bun#31510, Bun cuts a plain
+ * count to 32 bits, so that a disk with 9 TB free can seem to have less than nothing free.
  */
 async function room(it: Service, bytes: number): Promise<boolean> {
   if (bytes <= 0) return true
   try {
-    const disk = await statfs(it.settings.dir)
+    const disk = await statfs(it.settings.dir, { bigint: true })
     const [blocks, size] = [Number(disk.bavail), Number(disk.bsize)]
     const free = blocks * size
-    if (!Number.isFinite(blocks) || !Number.isFinite(size) || size <= 0 || !Number.isFinite(free)) {
+    if (!Number.isFinite(blocks) || blocks < 0 || !Number.isFinite(size) || size <= 0 || !Number.isFinite(free)) {
       it.log.seldom('disk.unknown', 'statfs_shape', { kind: 'statfs_shape' }, 'warn')
       return true
     }
@@ -1244,8 +1263,19 @@ async function control(it: Service, request: Request, asked: Asked): Promise<Res
         return true
       }),
     )
-    it.log.log('control.stage', { prefix, files: clean.length, ...(left ? { left } : {}) })
-    return json(200, { ok: true })
+    // What the page's versions before this one have already need not be sent. Which of the files
+    // those are is said by their places among the ones declared
+    const have = VERSION_PREFIX.test(prefix)
+      ? await it.files.reuse(prefix, clean, (move) =>
+          it.records.together(() => {
+            if (it.records.wasDeleted(prefix)) return false
+            move()
+            return true
+          }),
+        )
+      : new Set<string>()
+    it.log.log('control.stage', { prefix, files: clean.length, ...(left ? { left } : {}), ...(have.size > 0 ? { have: have.size } : {}) })
+    return json(200, { ok: true, have: clean.flatMap((f, i) => (have.has(f.path) ? [i] : [])) })
   }
 
   if (op === 'verify') {

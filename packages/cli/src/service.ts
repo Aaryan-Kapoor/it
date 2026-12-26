@@ -8,12 +8,14 @@
 // program itself, last: by asking and by nothing else on Linux and macOS, and on Windows, where
 // that program cannot be counted on to hear, by ending it once it has been asked. What stops
 // the service is held to asking, on every system.
+import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { STORAGE } from '@it/protocol'
-import { cutShort, runSync } from './child'
+import { cutShort } from './child'
 import { home, inHome, itFirst, PROFILE_VARS, psQuote, readJson, rename, writeFlushed } from './lib'
+import { ownSid } from './owner'
 import { holderRuns } from './serve/backend'
 import { storageAsked } from './serve/config'
 import { failure } from './serve/ended'
@@ -202,7 +204,7 @@ function run(cmd: string, args: string[], forMs?: number): Ran {
   // the path it started with unless it is given one, and Node along the path as it is now.
   // Given it, both find the system's command where this program would be told to look.
   const began = Date.now()
-  const r = runSync(cmd, args, {
+  const r = spawnSync(cmd, args, {
     encoding: 'utf8',
     windowsHide: true,
     env: process.env,
@@ -212,8 +214,7 @@ function run(cmd: string, args: string[], forMs?: number): Ran {
   const ok = r.status === 0 && !r.error
   const ms = Date.now() - began
   const name = path.win32.basename(cmd).replace(/\.exe$/i, '')
-  // Ended at its limit. One that the limit ended before its time has been run once more by
-  // `runSync`, so a limit that ended this one is believed, and it is not asked again.
+  // Ended at its limit, and then it is not asked again. A signal before that came from elsewhere.
   const timedOut = forMs !== undefined && ((r.error as NodeJS.ErrnoException | undefined)?.code === 'ETIMEDOUT' || (!!r.signal && !cutShort(ms, forMs)))
   return { ok, out, status: r.status, timedOut, why: ok ? '' : failure(name === 'powershell' ? 'PowerShell' : name, { ...r, out }, ms, forMs) }
 }
@@ -458,7 +459,10 @@ export function windowsScript(folder: string, launcher: string): string {
     `$action = New-ScheduledTaskAction -Execute 'conhost.exe' -Argument ${ps(`--headless cmd.exe /d /c .\\${launcher}`)} -WorkingDirectory ${ps(folder)}`,
     '$trigger = New-ScheduledTaskTrigger -AtLogOn -User $sid',
     '$principal = New-ScheduledTaskPrincipal -UserId $sid -LogonType Interactive -RunLevel Limited',
-    '$settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)',
+    // Task Scheduler runs a task that says nothing of its priority as background work, which stands still while anything else
+    // keeps the processor busy. 4 is what a program a person starts has. The service sees to it as well (`./priority`), for a
+    // task registered before this was said here
+    '$settings = New-ScheduledTaskSettingsSet -Priority 4 -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1)',
     "Register-ScheduledTask -TaskPath '\\' -TaskName $name -Action $action -Trigger $trigger -Principal $principal -Settings $settings -Force | Out-Null",
     // Keep the old registration until the account's new one exists. If migration fails,
     // remove the new registration so two launchers are not left for the next sign-in.
@@ -507,9 +511,7 @@ export type Asked = { ok: boolean; out: string; why?: string }
  * PowerShell, asked something it only has to answer. A question it did not answer is put to it
  * once more, unless it was ended at its time limit, which a second try would only wait out
  * again: a question changes nothing, and one that failed once has been seen to be answered the
- * next time. One that a limit ended before its time is not counted here: `runSync` has already
- * run it once more, so that one question can start PowerShell three times, and never more.
- * Where it fails twice, both failures are said.
+ * next time. Where it fails twice, both failures are said.
  */
 export function askedTwice(ask: (script: string) => Ran, script: string): Ran {
   const first = ask(script)
@@ -936,13 +938,18 @@ let enabledWhen: { file: string; at: number; enabled: boolean } | undefined
  *
  * On Windows only the task can say, and asking it starts a PowerShell. Nothing registers or
  * removes the task there without first asking this folder's service to stop, so there it is
- * asked once and the answer is kept for as long as the service runs.
+ * asked once and the answer is kept for as long as the service runs. `it status` goes by that
+ * answer as well, where nothing has changed the task since (`toldBefore`).
  */
 export function startsByItself(): boolean {
   if (process.platform === 'win32') {
-    // An answer is kept. A question that failed is not one, and is asked again next time
-    registeredOnWindows ??= installedHereOr(undefined)
-    return registeredOnWindows ?? false
+    // An answer is kept. A question that failed is not one, says why in its note, and is asked again next time
+    if (!onWindows) {
+      const files = taskFiles()
+      const said = windowsStatus()
+      if (said.note === undefined) onWindows = toHandOn(said, files)
+    }
+    return onWindows?.said.registered ?? false
   }
   if (!definedHere()) return false
   if (process.platform !== 'linux' && process.platform !== 'darwin') return true
@@ -958,7 +965,58 @@ export function startsByItself(): boolean {
     enabledWhen = { file, at: Date.now(), enabled: linux ? enabled() : launchdStarts() }
   return enabledWhen.enabled
 }
-let registeredOnWindows: boolean | undefined
+/** What Windows said of this folder's task, and the files it keeps such tasks in as they were just before (`taskFiles`), where that could be told. */
+interface OnWindows {
+  said: ServiceStatus
+  files?: string
+}
+let onWindows: OnWindows | undefined
+/**
+ * What is kept of an answer, with the files where a command may go by it. Whether a task runs is
+ * in no file. Of a service that the task runs it is known all the same: that ends with its task
+ * (see `serve/task.ts`). One that was started by hand beside a task does not see the task
+ * started, so a command then asks Windows itself.
+ */
+export const toHandOn = (said: ServiceStatus, files: string | undefined, byTask = supervised()): OnWindows => ({
+  said,
+  ...(files !== undefined && (byTask || !said.registered) ? { files } : {}),
+})
+/** That, for a command that asks this service how it stands: starting PowerShell again to be told the same is most of what `it status` would take. Nothing where it has not been asked, or not away from Windows. */
+export const askedOfWindows = (): OnWindows | undefined => onWindows
+
+/**
+ * Which file Windows keeps the account's own task in, and which a task of the name an earlier It
+ * gave it, each by what changes when it does: a task that is made, changed, switched off or taken
+ * away, by whatever program, is another file or none. Undefined where that cannot be told, as
+ * where this account may not look.
+ */
+export function taskFiles(sid = ownSid(), folder = path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'Tasks')): string | undefined {
+  if (!sid) return undefined
+  try {
+    // Without the folder, that a file is not in it would say nothing
+    if (!statSync(folder).isDirectory()) return undefined
+    return [`it-${sid}`, 'it']
+      .map((name) => {
+        const seen = statSync(path.join(folder, name), { bigint: true, throwIfNoEntry: false })
+        return seen ? `${seen.ino}:${seen.size}:${seen.mtimeNs}` : 'none'
+      })
+      .join(' ')
+  } catch {
+    return undefined
+  }
+}
+/**
+ * What the running service was told of this folder's task (`askedOfWindows`), where it holds yet:
+ * the files are as they were then, and there is one of the account's own task just where it was
+ * told of a task. Undefined otherwise, and Windows is then asked.
+ */
+export function toldBefore(told: unknown, files: string | undefined = taskFiles()): ServiceStatus | undefined {
+  const { said, files: then } = (told ?? {}) as { said?: Partial<ServiceStatus>; files?: unknown }
+  if (files === undefined || then !== files) return undefined
+  if (typeof said?.registered !== 'boolean' || typeof said.state !== 'string' || typeof said.where !== 'string') return undefined
+  if ((said.state === 'not registered') !== files.startsWith('none ')) return undefined
+  return { registered: said.registered, state: said.state, where: said.where }
+}
 
 /**
  * Whether systemd's services for this person can be reached from here. They cannot in a
@@ -1209,10 +1267,11 @@ export function uninstall(patience = STOP_MS): void {
  * where launchd holds it still and it runs, or where there is no login for it to be loaded in:
  * `state` then says `disabled`, which is why. Where what launchd answered is not known, the
  * definition's file is the registration, and `state` says `not loaded` unless launchd holds
- * the agent.
+ * the agent. `told` is what a running service of this folder was told by Windows, which is gone
+ * by where it holds yet (`toldBefore`).
  */
-export function status(): ServiceStatus {
-  const system = systemStatus()
+export function status(told?: unknown): ServiceStatus {
+  const system = systemStatus(told)
   const startup = startupStatus()
   // Inside WSL, what Windows does with the Linux It runs in is said beside a service that starts
   // by itself, and not beside one whose starting was stopped after it failed: opening a window
@@ -1221,7 +1280,7 @@ export function status(): ServiceStatus {
   return { ...system, ...wsl, ...(startup ? { startup } : {}) }
 }
 
-function systemStatus(): ServiceStatus {
+function systemStatus(told: unknown): ServiceStatus {
   // A machine has one definition. Where it is another folder's, the service it speaks of runs
   // that folder's It: of this one, nothing is registered, however that other stands. On Windows
   // an account may have two tasks, and each is asked which folder it is started in
@@ -1236,7 +1295,7 @@ function systemStatus(): ServiceStatus {
     const { has, state } = launchdHas()
     return { registered: existsSync(plistPath()) && launchdStarts(has), state: state ?? (has === 'disabled' ? 'disabled' : 'not loaded'), where: plistPath() }
   }
-  if (process.platform === 'win32') return windowsStatus()
+  if (process.platform === 'win32') return (told ? toldBefore(told) : undefined) ?? windowsStatus()
   return { registered: false, state: 'unsupported', where: home() }
 }
 

@@ -23,7 +23,10 @@ export function keysLeft(send: (message: PageToSite) => void) {
   let telling = false
   // Heard last, once the page's own listeners have had the key and said whether they used it
   function pressed(e: KeyboardEvent): void {
-    if (!telling || !e.isTrusted || e.defaultPrevented || e.isComposing || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
+    // Nor one of an input method's, by which Japanese and Chinese among others are typed. Safari says that a word is ended
+    // before it gives the key that ended it, and that one is known by its code alone, as the site knows it (web/src/keys.ts)
+    if (e.isComposing || e.keyCode === 229) return
+    if (!telling || !e.isTrusted || e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey || e.shiftKey) return
     const key = e.key as CallKey
     if (!CALL_KEYS.includes(key)) return
     const at = e.target instanceof Element ? e.target : null

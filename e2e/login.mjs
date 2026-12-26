@@ -10,11 +10,11 @@ import { printCleanly } from './logs.mjs'
  * An invite for one machine: a code that is good once, for ten minutes. A machine that is
  * already one of the person's may ask for it, and here the machine It runs on does. The code
  * is one of the credentials a run holds. `wait` is how long it waits before asking again
- * when it is told to try again shortly.
+ * when it is told to try again in a moment.
  */
 export async function inviteMachine({ home = STACK?.home, token = machineToken, asked = ask, wait = 2000 } = {}) {
   const as = await token(home)
-  // Asked again where It says to try again shortly: It makes only so many codes in a minute
+  // Asked again where It says to try again in a moment: It makes only so many codes in a minute
   const made = await patiently(() => asked('mutation', 'sessions:inviteMachine', {}, as), { wait })
   if (!made.ok || typeof made.value?.code !== 'string') throw new Error(`no invite was made for a machine (${made.code ?? 'the answer held no code'})`)
   noteSecret('an invite for a machine', made.value.code)

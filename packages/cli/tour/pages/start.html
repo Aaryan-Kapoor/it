@@ -114,7 +114,7 @@
     <div class="what"><h1 id="title"></h1><p id="line"></p></div>
     <nav class="nav" aria-label="The tour"><button class="btn ghost small" id="back" type="button">Back</button><button class="btn small" id="next" type="button">Next <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></button><button class="skip" id="skip" type="button">Skip the tour</button></nav>
   </header>
-  <div class="asleep" id="asleep" role="status" hidden><i></i><p><b>Your agent cannot hear this page yet.</b> In the Claude Code chat that put it up, type <code>/reload-plugins</code>. What you do here is kept, and the answers come once it has loaded.</p></div>
+  <div class="asleep" id="asleep" role="status" hidden><i></i><p><b>Your agent cannot hear this page yet.</b> In the Claude Code conversation that put it up, type <code>/reload-plugins</code>. What you do here is kept, and the answers come once it has loaded.</p></div>
   <main class="stage" id="stage">
 
 <!--parts.html-->
@@ -434,7 +434,7 @@ var Shell = (() => {
   function count(n) {
     $("count").innerHTML = "<span>" + (n + 1) + " of " + NAMES.length + "</span>" + NAMES.map((_, i) => '<i class="' + (i <= n ? "on" : "") + '"></i>').join("");
   }
-  function go(to) {
+  function go(to, resumed) {
     var n = typeof to === "string" ? NAMES.indexOf(to) : to;
     n = Math.max(0, Math.min(NAMES.length - 1, n));
     var was = at, last = n === NAMES.length - 1;
@@ -445,7 +445,7 @@ var Shell = (() => {
     p.el.classList.remove("swap");
     void p.el.offsetWidth;
     // The part the page opens on is simply there: only a part gone to comes in
-    if (!calm && was >= 0) p.el.classList.add("swap");
+    if (!calm && was >= 0 && !resumed) p.el.classList.add("swap");
     $("title").textContent = p.title;
     $("line").textContent = p.line;
     $("back").hidden = n === 0;
@@ -453,6 +453,23 @@ var Shell = (() => {
     count(n);
     draw(p.box.model);
     p.enter.forEach((fn) => fn());
+    if (was >= 0 && !resumed) keepPlace();
+  }
+  // The tour is left and come back to: by the way back in the bar, by loading it again, and by a
+  // phone, which lets go of a tab that was put away. So the part it was left at is kept with the
+  // page. It is kept with the version it was left in, since an agent that shows the tour again puts
+  // up another version, and that one begins at the beginning. What was kept arrives with the page's
+  // state, a moment after the page is drawn, and moves nobody who has gone on by themselves by then.
+  var placed = false;
+  function keepPlace() {
+    placed = true;
+    if (It.store && typeof It.store.set === "function") Promise.resolve(It.store.set("place", { version: It.version, part: NAMES[at] })).catch(() => {});
+  }
+  function resume() {
+    if (placed) return;
+    placed = true;
+    var kept = It.store && typeof It.store.get === "function" ? It.store.get("place") : null;
+    if (kept && typeof kept === "object" && kept.version === It.version && NAMES.indexOf(kept.part) > 0) go(kept.part, true);
   }
   $("back").addEventListener("click", () => go(at - 1));
   $("next").addEventListener("click", () => go(at + 1));
@@ -519,7 +536,7 @@ var Shell = (() => {
     part: part,
     wear: wear,
     /** Shows the first part. Called once every part has been handed over. */
-    start: () => { NAMES.forEach(kept); go(0); },
+    start: () => { NAMES.forEach(kept); go(0); listen(resume); },
     go: go,
     names: () => NAMES.slice(),
     at: () => NAMES[at],

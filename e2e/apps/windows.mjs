@@ -38,7 +38,20 @@ export function homeOnWindows(home) {
     PATHEXT: process.env.PATHEXT ?? '.COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC',
     OS: 'Windows_NT',
     ...Object.fromEntries(
-      ['PROCESSOR_ARCHITECTURE', 'NUMBER_OF_PROCESSORS', 'ProgramFiles', 'ProgramFiles(x86)', 'ProgramW6432', 'ProgramData', 'CommonProgramFiles']
+      [
+        'PROCESSOR_ARCHITECTURE',
+        'NUMBER_OF_PROCESSORS',
+        'ProgramFiles',
+        'ProgramFiles(x86)',
+        'ProgramW6432',
+        'ProgramData',
+        'CommonProgramFiles',
+        // Where Windows PowerShell keeps its list of which module has which command, where the
+        // machine names a file for it, as GitHub's runners do. It names no one's own folder. Without
+        // it PowerShell looks in LOCALAPPDATA, which is new and empty here, and reads every module
+        // on the machine each time It asks it something: over 20 seconds on such a runner
+        'PSModuleAnalysisCachePath',
+      ]
         .filter((k) => process.env[k])
         .map((k) => [k, process.env[k]]),
     ),
@@ -107,6 +120,51 @@ export function processesIn(folder) {
           .includes(at),
     )
     .map((p) => ({ pid: p.ProcessId, command: p.CommandLine ?? p.ExecutablePath ?? '' }))
+}
+
+/**
+ * The numbers of a process and of all that it started, and those started in turn, from Windows's list
+ * of what runs (`ProcessId`, `ParentProcessId`, and `Started`, a time as a number). Windows gives a
+ * number that has come free to another process, and goes on naming it as the parent of those the
+ * first one started, its own `winlogon.exe` among them: so one older than its parent is no child of it.
+ */
+export function startedFrom(all, pid) {
+  const startedAt = new Map(all.map((p) => [p.ProcessId, p.Started]))
+  const found = new Set([pid])
+  for (let grew = true; grew; ) {
+    grew = false
+    for (const p of all)
+      if (!found.has(p.ProcessId) && found.has(p.ParentProcessId) && !(p.Started < startedAt.get(p.ParentProcessId))) {
+        found.add(p.ProcessId)
+        grew = true
+      }
+  }
+  return found
+}
+
+/**
+ * What is still running, once it has had up to `ms` to go by itself. A program that has been stopped
+ * can leave helpers that end a moment after it, as the browser that draws It's pictures does. `look`
+ * gives what runs now, each as `{ pid, command }`. Where that took longer than a second, one line
+ * says what was waited for and how long, so that one that gets slower is seen.
+ */
+export async function goneByItself(look, { ms = 10_000, every = 250, say = console.log } = {}) {
+  const first = look()
+  if (!first.length) return first
+  const from = Date.now()
+  let left = first
+  do {
+    await new Promise((r) => setTimeout(r, every))
+    left = look()
+  } while (left.length && Date.now() - from < ms)
+  const took = Date.now() - from
+  if (took > 1000) {
+    const words = first.map(({ pid, command }) => `${pid} ${[command].flat().join(' ').slice(0, 200)}`).join('; ')
+    say(
+      `waited ${(took / 1000).toFixed(1)} s for what was still running to go by itself, and ${left.length ? `${left.length} stayed` : 'all of it went'}: ${words}`,
+    )
+  }
+  return left
 }
 
 /**

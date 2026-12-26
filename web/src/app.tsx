@@ -1,67 +1,69 @@
 // The site: pairing, this display's registration, and the frame around everything else.
 
-import { isFindKey, isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
-import { useConvex, useConvexAuth, useMutation, useQuery } from 'convex/react'
-import {
-  Activity,
-  Component,
-  type KeyboardEvent as ReactKeyboardEvent,
-  type ReactNode,
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-  useSyncExternalStore,
-} from 'react'
+import { isApple, isFindKey, isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
+import { useConvex, useConvexAuth, useMutation } from 'convex/react'
+import { Activity, Component, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { version } from '../package.json'
+import { Aloud } from './aloud'
+import { giveName } from './asked'
 import { askTwice } from './backend'
 import { IconGuide, IconMore, Mark } from './brand'
+import { OthersNeed } from './calls'
 import { stayedOn } from './composer-data'
 import { Copyable } from './dialog'
-import { barEdge, noticesEdge } from './edges'
-import { Finder } from './finder'
+import { barEdge, keepKeyboardEdge, noticesEdge } from './edges'
+import { FIND_PAGE, Finder } from './finder'
 import { leaveFullscreen } from './fullscreen'
+import { Go } from './go'
 import { noteOpen, PagesGrid } from './grid'
 import { findable, noteSeen, type PageCardRow, pageCard, type WorkspaceCardRow, workspaceCard } from './grid-data'
+import { composing, guardTyping, openInSight, scrollByKeys, stillTyping } from './keys'
 import {
   api,
   backendTakes,
+  connectionIs,
   displayKey,
   doneLeaving,
+  FIND_KEY,
   forgetDisplayKey,
   hasSignOutToken,
   type Id,
   isLeaving,
+  keepIn,
   keepSignOutToken,
   keepTo,
   learnClock,
   learnTakes,
   navigate,
   noteRegistered,
+  opensChosen,
   pairedSinceRegistering,
   presentPendingSignOut,
   readClocks,
   refusal,
+  reloadComes,
   reloadWhenThere,
-  renaming,
   serverNow,
   setClockAsker,
   signOutConfirmed,
   signOutLater,
   signOutTokenSpent,
   startLeaving,
+  Titled,
   useBackendTakes,
+  useOpener,
   usePath,
-  useStored,
+  userAgent,
+  useTitle,
   wasErasedHere,
   watchErased,
+  watchSleep,
 } from './lib'
 import { Machines } from './machines'
 import { forgetGrants } from './media'
-import { type Opening, openFromCard } from './mount'
-import { Bell, connectionBy, Toasts } from './notifications'
+import { closeMenus, useMenu } from './menu'
+import { type Opening, offerThrough, openFromCard } from './mount'
+import { AskForPush, Bell, connectionBy, orWaits, say, Toasts } from './notifications'
 import {
   abandonOutbox,
   anyUnsaved,
@@ -76,20 +78,24 @@ import {
   thisPairing,
   watchOutbox,
 } from './outbox'
-import { type Card, dropGoneDrafts, Grid, PagesKept, PageView, sayDeleted, wasShown } from './pages'
+import { type Card, dropGoneDrafts, Grid, nearFull, PagesKept, PageView, sayBroughtOver, sayDeleted, useUnreachable, wasShown } from './pages'
 import { hasPending, watchPending } from './pending'
+import { useFits } from './pop'
 import { backendClock, lastWord, startReports } from './presence'
-import { dropPushHere, mendPush, pushSupport, turnOffPush, turnOnPush } from './push'
+import { guardPresses } from './press'
+import { dropPushHere, mendPush, turnOffPush } from './push'
+import { keepAsking, useKept, useOld, useUnanswered } from './quietly'
 import { ReloadNotice } from './reload'
-import { ServiceNotice } from './service'
-import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, useSession } from './session'
+import { ServiceNotice, Updated } from './service'
+import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, tryCodeAgain, useSession, wasScreen } from './session'
 import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
 import { StillsProvider } from './stills'
 import { tabBelongsTo } from './tab'
-import { UpdateBar, UpdateTop } from './update'
+import { theirs } from './theirs'
+import { UnlessBarReloads, UpdateBar, UpdateTop } from './update'
 import { pageTiming, useUsedSender } from './used'
-import { TourDialog, useTourOpens } from './welcome'
+import { TourDialog, tourUp, useTourOpens } from './welcome'
 import { openWhatsNew, useWhatsNew, WhatsNew } from './whatsnew'
 import { WorkspaceView } from './workspace'
 
@@ -165,7 +171,7 @@ function Connecting({ stuck }: { stuck: boolean }) {
         t = setTimeout(reload, 60_000 - since + 250)
         return
       }
-      sessionStorage.setItem('it.reconnectedAt', String(Date.now()))
+      keepIn(sessionStorage, 'it.reconnectedAt', String(Date.now()))
       reloadWhenThere()
     }
     t = setTimeout(reload, 20_000)
@@ -177,9 +183,6 @@ function Connecting({ stuck }: { stuck: boolean }) {
   }, [stuck])
   return <Splash note="Connecting…" waits />
 }
-
-/** The keys that open the finder, as they are named on this system's keyboard */
-const FIND_KEYS = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform || navigator.userAgent) ? '⌘K' : 'Ctrl K'
 
 /** How long a wait for It is shown as the mark alone before the person is told what is waited for. */
 const QUIET_MS = 8000
@@ -206,7 +209,7 @@ function Splash({ note, waits = false }: { note?: string; waits?: boolean }) {
       {/* What to do, as the two commands to run, each with what it is for */}
       {long && (
         <div className="splash-help">
-          <p>It is not answering yet. This goes on trying, and carries on by itself as soon as it does.</p>
+          <p>Can’t reach It yet. This goes on trying, and carries on by itself as soon as it answers.</p>
           <p className="splash-help-head">If it never does, on the machine It was set up on:</p>
           <ul className="splash-help-steps">
             <li>
@@ -234,6 +237,42 @@ const waitFirst = (seconds: number): string =>
     seconds >= 55 ? 'a minute' : seconds === 1 ? '1 second' : `${seconds} seconds`
   }, and then try it again.`
 
+/** Said where It was in trouble as it was asked of a code, which says nothing of the code. */
+const NOT_CHECKED = 'That code could not be checked just now.'
+const CHECK_AGAIN = `${NOT_CHECKED} Try again in a moment.`
+
+/**
+ * Said where the code this browser was opened with could not be checked. It is nowhere on the
+ * screen, having been taken out of the address as it came: it is kept (session.ts), and is tried
+ * again by itself, or here at once.
+ */
+function CodeKept() {
+  const [busy, setBusy] = useState(false)
+  return (
+    <div className="offer" role="status">
+      {busy ? (
+        <span>Checking the code…</span>
+      ) : (
+        <span className="error" role="alert">
+          {NOT_CHECKED} It will try again by itself.
+        </span>
+      )}
+      <button
+        type="button"
+        // Not disabled while it is asked, which would take the keyboard from it: it is pressed again where It is still in trouble
+        aria-disabled={busy || undefined}
+        onClick={() => {
+          if (busy) return
+          setBusy(true)
+          void tryCodeAgain().finally(() => setBusy(false))
+        }}
+      >
+        Try again now
+      </button>
+    </div>
+  )
+}
+
 /**
  * Said in a browser that was opened at an address with a screen's code in it. The code is not
  * used by the address being opened: an address can be opened anywhere, and in the owner's own
@@ -244,17 +283,19 @@ const waitFirst = (seconds: number): string =>
 function ScreenOffered({ onDecline, already }: { onDecline?: () => void; already?: string | null }) {
   const { wait } = useSession()
   const [busy, setBusy] = useState(false)
+  /** It could not be asked of the code when this was last pressed: the code is held still, and is as good as it was. */
+  const [trouble, setTrouble] = useState(false)
   return (
     <div className={onDecline ? 'notice' : 'offer'} role="status">
       {/* A browser that is a screen already is most likely not the screen the address was sent to: it is told so, and leaving the code for that one comes first */}
       <span>
         {onDecline
-          ? `This browser is already ${already ? `the screen “${already}”` : 'a screen of It'}. This address pairs one other screen, once: leave it for that screen, unless this browser is to be paired again.`
+          ? `This browser is already ${already ? `the screen “${theirs(already)}”` : 'a screen of It'}. This address pairs one other screen, once: leave it for that screen, unless this browser is to be paired again.`
           : 'This address pairs one screen, once. Use it here only if this browser is that screen.'}
       </span>
-      {wait !== null && !busy && (
+      {(wait !== null || trouble) && !busy && (
         <span className="error" role="alert">
-          {waitFirst(wait)}
+          {wait !== null ? waitFirst(wait) : CHECK_AGAIN}
         </span>
       )}
       {onDecline && (
@@ -265,10 +306,14 @@ function ScreenOffered({ onDecline, already }: { onDecline?: () => void; already
       <button
         type="button"
         className={onDecline ? 'link' : undefined}
-        disabled={busy}
+        // Not disabled, which would take the keyboard from it: it is pressed again where the code was not tried
+        aria-disabled={busy || undefined}
         onClick={() => {
+          if (busy) return
           setBusy(true)
-          void pairAsScreen().finally(() => setBusy(false))
+          void pairAsScreen()
+            .then((asked) => setTrouble(!asked))
+            .finally(() => setBusy(false))
         }}
       >
         {busy ? 'Pairing…' : onDecline ? 'Pair this browser again' : 'Make this browser a screen of It'}
@@ -296,16 +341,24 @@ function NotPaired() {
   const [busy, setBusy] = useState(false)
   // Opened with a screen's code, it offers that alone, and the owner's way in only when asked for
   const [asOwner, setAsOwner] = useState(false)
-  const screenOnly = code === 'screen' && !asOwner
+  // (and not taken away where the person is typing another code already, as they may be while the one they came with is still being asked about)
+  const screenOnly = code === 'screen' && !asOwner && !typed
   // Heard of from another tab too, which erased everything while this one was open
   const erased = useSyncExternalStore(watchErased, wasErasedHere)
+  // What was a screen is led back as one, and to the owner's way only when asked for too: followed on a forgotten television, that made it the owner's browser
+  const again = code !== 'screen' && !asOwner && !erased && wasScreen()
+  const instead = (
+    <button type="button" className="link door-instead" onClick={() => setAsOwner(true)}>
+      Pair this browser as yours instead
+    </button>
+  )
   return (
     <main className="door">
       <div className="door-card">
         <h1 className="mark door-mark">
           <Mark />
         </h1>
-        <p className="door-line">Connect this browser</p>
+        <p className="door-line">Pair this browser</p>
         {note === '1' && (
           <p className="door-note" role="status">
             This browser is signed out. A page that was open on this display may go on working for a moment yet; close its tab to be sure.
@@ -323,26 +376,29 @@ function NotPaired() {
           </p>
         )}
         {code === 'screen' && <ScreenOffered />}
-        {screenOnly && (
-          <button type="button" className="link door-instead" onClick={() => setAsOwner(true)}>
-            Pair this browser as yours instead
-          </button>
-        )}
+        {code === 'kept' && <CodeKept />}
+        {screenOnly && instead}
         {!screenOnly && (
           <ol className="door-steps">
             <li>
               <span className="door-n">1</span>
-              <div className="door-step">
-                <h2>Run this on the computer where It is installed</h2>
-                {/* After an erasing, two commands, one after the other: joined with &&, they were one line that Windows PowerShell refuses whole */}
-                {erased && <Copyable prompt text="it setup" />}
-                <Copyable prompt text="it site" />
-              </div>
+              {again ? (
+                <div className="door-step">
+                  <h2>On a browser that is paired as yours, open Displays and choose Add a display</h2>
+                </div>
+              ) : (
+                <div className="door-step">
+                  <h2>Run this on the machine It runs on</h2>
+                  {/* After an erasing, two commands, one after the other: joined with &&, they were one line that Windows PowerShell refuses whole */}
+                  {erased && <Copyable prompt text="it setup" />}
+                  <Copyable prompt text="it site" />
+                </div>
+              )}
             </li>
             <li>
               <span className="door-n">2</span>
               <div className="door-step">
-                <h2>Open the link it prints, or type its code here</h2>
+                <h2>{again ? 'Open the address it shows, or type its code here' : 'Open the link it prints, or type its code here'}</h2>
                 <form
                   className="inline"
                   onSubmit={(e) => {
@@ -379,15 +435,15 @@ function NotPaired() {
         ) : (
           code &&
           code !== 'screen' &&
+          code !== 'kept' &&
           !busy && (
             <p className="error" role="alert">
-              {code === 'refused'
-                ? 'That code is wrong, has already been used, or has run out. Get a new one and try again.'
-                : 'That code could not be checked just now. Try it again in a moment.'}
+              {code === 'refused' ? 'That code is wrong, has already been used, or has run out. Get a new one where it came from, and try again.' : CHECK_AGAIN}
             </p>
           )
         )}
-        {!screenOnly && (
+        {again && instead}
+        {!screenOnly && !again && (
           <p className="door-foot">Pairing a phone or another screen? On a browser that is already paired, open Displays and choose Add a display.</p>
         )}
       </div>
@@ -408,7 +464,7 @@ function Paired() {
     if (isLeaving() || !session) return
     void tries
     // Its answer names what the backend takes, which is known then before anything kept here is sent
-    const register = () => convex.mutation(api.displays.register, { key: displayKey(), userAgent: navigator.userAgent }).then((r) => learnTakes(r.takes))
+    const register = () => convex.mutation(api.displays.register, { key: displayKey(), userAgent: userAgent() }).then((r) => learnTakes(r.takes))
     ;(async () => {
       try {
         await register()
@@ -497,7 +553,7 @@ function Paired() {
   )
 }
 
-/** Said on a display whose lock ended because the page it was locked to was deleted, until it is read. */
+/** Said on a display whose lock ended because the page it was locked to was deleted, until it is read or another page is opened there. */
 function LockEnded({ onSeen }: { onSeen: () => void }) {
   return (
     <p className="notice" role="status">
@@ -517,7 +573,7 @@ function LockEnded({ onSeen }: { onSeen: () => void }) {
 function CodeForAnotherScreen() {
   return (
     <p className="notice" role="status">
-      <span>This browser is already paired with It as the owner’s, so the code was not used here. Open the address on the other screen.</span>
+      <span>This browser is already paired as yours, so the code was not used here. Open the address on the other screen.</span>
       <button type="button" onClick={codeSeen}>
         OK
       </button>
@@ -534,21 +590,55 @@ function CodeForAnotherScreen() {
 function GivenUp({ user }: { user: string }) {
   useSyncExternalStore(watchOutbox, outboxChanges)
   const given = givenUpFor(user)
-  if (!given) return null
+  if (!given) return <Aloud now>{''}</Aloud>
   const counted = (n: number, what: string) => (n === 1 ? `a ${what}` : `${n} ${what}s`)
   const what = [given.clicks && counted(given.clicks, 'click'), given.messages && counted(given.messages, 'typed message')].filter(Boolean).join(' and ')
   const one = given.clicks + given.messages === 1
+  const said = `${what.charAt(0).toUpperCase() + what.slice(1)} from this browser could not be sent, and ${one ? 'was' : 'were'} given up. ${
+    one ? 'Do it again if it is still wanted.' : 'Do them again if they are still wanted.'
+  }`
+  // What was given up is lost, and is said aloud from a region that was there before it
   return (
-    <p className="notice" data-tone="bad" role="status">
-      <span>
-        {what.charAt(0).toUpperCase() + what.slice(1)} from this browser could not be sent, and {one ? 'was' : 'were'} given up.{' '}
-        {one ? 'Do it again if it is still wanted.' : 'Do them again if they are still wanted.'}
-      </span>
-      <button type="button" onClick={() => seenGivenUp(user)}>
-        OK
-      </button>
-    </p>
+    <>
+      <Aloud now>{said}</Aloud>
+      <p className="notice" data-tone="bad">
+        <span>{said}</span>
+        <button type="button" onClick={() => seenGivenUp(user)}>
+          OK
+        </button>
+      </p>
+    </>
   )
+}
+
+/**
+ * Goes on asking for what the owner's Pages asks for, while Pages is drawn and hidden, as it is
+ * under a page and under the other sections. What is hidden asks for nothing, and what nobody asks
+ * for is let go of: shown again, Pages would be without its pill, the bar of a newer It, the names
+ * of the screens and the way to what was archived until each was answered afresh, and its cards
+ * would move as each of them went and came. It is little beside the workspaces, which are asked
+ * for all along.
+ */
+function useKeptAsked(on: boolean): void {
+  const convex = useConvex()
+  const screens = useBackendTakes(TAKES.screens)
+  const archived = useBackendTakes(TAKES.archived)
+  const calls = useBackendTakes(TAKES.attention)
+  const reloads = useBackendTakes(TAKES.reloadReport)
+  useEffect(() => {
+    if (!on) return
+    const stops = [
+      keepAsking(convex, api.machines.list, {}),
+      keepAsking(convex, api.deletions.list, {}),
+      ...(screens ? [keepAsking(convex, api.displays.screens, { key: displayKey() })] : []),
+      ...(archived ? [keepAsking(convex, api.workspaces.archived, { numItems: 0 })] : []),
+      ...(calls ? [keepAsking(convex, api.attention.open, {})] : []),
+      ...(reloads ? [keepAsking(convex, api.artifacts.notLoaded, {})] : []),
+    ]
+    return () => {
+      for (const stop of stops) stop()
+    }
+  }, [convex, on, screens, archived, calls, reloads])
 }
 
 /** Everything a paired browser shows. A screen is shown what a screen may use, and the owner the rest as well. */
@@ -557,18 +647,30 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const { code, session } = useSession()
   const path = usePath()
   const key = displayKey()
-  const display = useQuery(api.displays.mine, { key })
+  // What everything here stands on is kept as it was last answered where the backend fails to answer
+  // it for a moment, as on a busy computer: what is open stays, with what is typed in it. Pages alone
+  // needs the lists, and what else is open goes on without one that has not come yet
+  const display = useKept(api.displays.mine, { key })
+  const onPages = path === '/' || path === '/pages'
   // The site's own controls say they were used under what this display was told of the counts (used.ts)
   useUsedSender(convex, display?.counting)
-  const pages = useQuery(api.artifacts.list, {})
+  useEffect(offerThrough, [])
+  useEffect(keepKeyboardEdge, [])
+  useEffect(guardPresses, [])
+  useEffect(guardTyping, [])
+  useEffect(scrollByKeys, [])
+  const pages = useKept(api.artifacts.list, {}, !onPages)
   useEffect(() => {
     if (pages) dropGoneDrafts(user, pages)
   }, [pages, user])
-  // Keep a grid the person has visited for Back. A direct link to a page needs no grid.
-  const fromGrid = useRef(false)
+  // Keep a grid the person has visited, for when they come back to it from a page or from another
+  // section. A direct link to a page or a section needs no grid.
+  const beenOnGrid = useRef(false)
   useEffect(() => {
-    if (!path.startsWith('/p/') && !path.startsWith('/w/')) fromGrid.current = path === '/' || path === '/pages'
+    if (path === '/' || path === '/pages') beenOnGrid.current = true
   }, [path])
+  // The browser's tab is named for the section that is open, as a page and a workspace name theirs. Pages, the front of the site, is It itself
+  useTitle(path === '/settings' ? 'Settings' : owner && path === '/machines' ? 'Machines' : owner && path === '/displays' ? 'Displays' : null)
   // A click starts the ordinary request for a showing while the page's details load.
   // Only the matching page on this display can take that request, and only once.
   const clicked = useRef<{ path: string; scope: string; id: string; request: ReturnType<typeof openFromCard>; timing: ReturnType<typeof pageTiming> } | null>(
@@ -608,20 +710,27 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     return () => document.removeEventListener('visibilitychange', away)
   }, [])
   // The tour's first page, put up before this browser was paired, is gone to as the browser first comes to its pages, on a display agents may use
-  useTourOpens(pages, path, display)
-  // Where the backend has workspaces, the owner's front screen is the grid of their pages and workspaces, with the pill that starts an agent. A screen's is still its pages
+  useTourOpens(pages, path, display, owner)
+  // Where the backend has workspaces, the owner's front screen is the grid of their pages and workspaces, with the pill that starts an agent. A screen's is their pages, with the workspaces that have none yet beside them, and no pill
   const workspaces = useBackendTakes(TAKES.workspaces)
   const ownersGrid = workspaces && owner
-  const workspaceList = useQuery(api.workspaces.list, ownersGrid ? {} : 'skip') as WorkspaceCardRow[] | undefined
+  // A screen that is locked to a page has no use for them: the lock says the page's name, and neither its pages nor the finder is offered there
+  const workspaceList = useKept(api.workspaces.list, workspaces && (owner || !display?.lockedTo) ? {} : 'skip', !onPages) as WorkspaceCardRow[] | undefined
+  // A screen's pages wait for the workspaces, which say which of them have a card and which were put away, as the owner's grid waits for them
+  const gridPages = owner || !workspaces || workspaceList ? pages : undefined
   // What the grid has a card for, which the bar counts and the finder lists: with workspaces, each of them and every page that is no workspace's face
-  const listed = useMemo(
-    () => (pages ? findable(pages as PageCardRow[], ownersGrid ? workspaceList : undefined) : undefined),
-    [pages, ownersGrid, workspaceList],
-  )
+  const listed = useMemo(() => gridPages && findable(gridPages as PageCardRow[], workspaceList), [gridPages, workspaceList])
+  /** The address of a page or a workspace that is not there, for as long as it is open. That is said under the site's bar, as of an address that is none of the site's: there is no page to have one over it. One that comes to be there is shown, as where an agent makes the page it gave the link of: `listed` says that It named one there all the while, which is asked for no second time. */
+  const [noneAt, setNoneAt] = useState<{ path: string; listed: boolean } | null>(null)
+  const slugAt = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
+  const listedAt = slugAt !== undefined ? pages?.some((p) => p.slug === slugAt) === true : workspaceList?.some((w) => path === `/w/${w.key}`) === true
+  if (noneAt !== null && (noneAt.path !== path || (listedAt && !noneAt.listed))) setNoneAt(null)
   const [leaving, setLeaving] = useState(false)
   const [stillIn, setStillIn] = useState(false)
   // What is typed into the search, the finder and the tour's dialog, which the bar opens and the shell shows
   const [query, setQuery] = useState('')
+  /** Whether Pages shows what was archived, which is searched though nothing else may be left on Pages. */
+  const [inArchived, setInArchived] = useState(false)
   const [finding, setFinding] = useState(false)
   const [tour, setTour] = useState(false)
   const closeFinder = useCallback(() => setFinding(false), [])
@@ -632,12 +741,11 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (!isFindKey(e)) return
-      // Not over a dialog, which keeps the keyboard to itself: Tab in the finder would go to the dialog under it
-      if (document.querySelector('[role="dialog"]')) {
-        e.preventDefault()
-        return
-      }
       e.preventDefault()
+      // Not over a dialog, which keeps the keyboard to itself: Tab in the finder would go to the dialog under it
+      if (openInSight()) return
+      // Before it, so that one Escape closes the finder alone, and the keyboard is then on what had opened the menu
+      closeMenus()
       setFinding(true)
     }
     document.addEventListener('keydown', key)
@@ -645,6 +753,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   }, [])
   // Where the owner's grid has workspaces among its cards, and the views beside it
   const owners = ownersGrid && !display?.lockedTo
+  useKeptAsked(owners && (beenOnGrid.current || path === '/' || path === '/pages'))
 
   // Presence, so a notification knows whether this display is open. The answer carries the
   // backend's clock, which is what "recent" is judged by everywhere on the site.
@@ -686,8 +795,16 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     document.addEventListener('visibilitychange', beat)
     // A tab that cannot say when it said something, as after the machine slept, asks at once
     const unask = setClockAsker(beat)
+    // It may have been stopped to put another version of it back: what that one takes is asked as
+    // the connection returns, and not up to a minute later, when it would refuse what this tab sends
+    let connected = convex.connectionState().isWebSocketConnected
+    const deaf = convex.subscribeToConnectionState((s) => {
+      if (s.isWebSocketConnected && !connected) beat()
+      connected = s.isWebSocketConnected
+    })
     return () => {
       live = false
+      deaf()
       clearInterval(t)
       document.removeEventListener('visibilitychange', beat)
       unask()
@@ -730,8 +847,17 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     )
   }, [convex, key, epoch, session])
 
-  // What is pressed while It cannot be reached is said to wait
-  useEffect(() => connectionBy(() => convex.connectionState().isWebSocketConnected), [convex])
+  // What is pressed while It cannot be reached is said to wait, and a machine is judged by what was last heard of it
+  useEffect(() => {
+    connectionBy(() => convex.connectionState().isWebSocketConnected)
+    connectionIs(convex.connectionState().isWebSocketConnected)
+    const deaf = convex.subscribeToConnectionState((s) => connectionIs(s.isWebSocketConnected))
+    const unwatch = watchSleep()
+    return () => {
+      deaf()
+      unwatch()
+    }
+  }, [convex])
 
   // Clicks that were waiting to be sent go when the connection comes back: when the browser
   // says it is online again, and when the connection to the backend itself is made again,
@@ -818,11 +944,38 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const lockedTo = display?.lockedTo?.slug
   keepTo(lockedTo === undefined ? null : `/p/${encodeURIComponent(lockedTo)}`)
   useEffect(() => () => keepTo(null), [])
+  // It is offered no other page to find either: the finder's keys pressed on it, or the finder open
+  // as it is locked, are forgotten, and do not bring the finder up once the display is unlocked
+  useEffect(() => {
+    if (finding && lockedTo !== undefined) setFinding(false)
+  }, [finding, lockedTo])
   useEffect(() => {
     if (lockedTo === undefined) return
     const page = `/p/${encodeURIComponent(lockedTo)}`
-    if (path !== page && path !== '/settings') navigate(page, true)
-  }, [lockedTo, path])
+    if (path === page || path === '/settings') return
+    // Locked from another screen while the person was typing in another page: as where an agent brings one up over it
+    const had = pageAt(path, pages)
+    if (had && had !== lockedTo) {
+      stillTyping()
+      sayBroughtOver(had)
+    }
+    navigate(page, true)
+  }, [lockedTo, path, pages])
+
+  // That its lock ended with its page is said until it is read, or whoever is at the display opens
+  // another page, which it would else lie over. An agent's page that comes up there puts it away as
+  // it is asked for (`askedOnto` in the backend)
+  const lockEnded = display?.lockEnded === true
+  const lockEndedSeen = useCallback(() => void convex.mutation(api.displays.lockEndedSeen, { key }).catch(() => {}), [convex, key])
+  const endedAt = useRef<string | null>(null)
+  useEffect(() => {
+    if (!lockEnded) {
+      endedAt.current = null
+      return
+    }
+    endedAt.current ??= path
+    if (path !== endedAt.current && /^\/[pw]\//.test(path)) lockEndedSeen()
+  }, [lockEnded, path, lockEndedSeen])
 
   // This display was forgotten from somewhere else: it is signed out here too
   const wasRegistered = useRef(false)
@@ -851,7 +1004,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
             // Tried until it works: registering can be refused for a while (too many at once,
             // or no room yet), and a display left unregistered can show nothing
             const again = (tries: number) =>
-              void convex.mutation(api.displays.register, { key, userAgent: navigator.userAgent }).catch((err) => {
+              void convex.mutation(api.displays.register, { key, userAgent: userAgent() }).catch((err) => {
                 // A key that is refused for good is not asked with again: it was forgotten, or is another browser's
                 if (refusal(err).forgotten || refusal(err).code === 'not_found' || !shellHere.current) return
                 setTimeout(() => again(tries + 1), Math.min(5000 * 2 ** tries, 300_000))
@@ -884,11 +1037,16 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const shownAt = useRef<number | null>(localStorage.getItem(shownKey) === null ? null : Number(localStorage.getItem(shownKey)))
   /** Whether what was asked onto this display before the site was opened is still to be looked at. */
   const opening = useRef(true)
+  // Only a tab in view goes to it. One out of sight stays at what it has, with what is typed there,
+  // and goes to it as it is next looked at, unless another tab has brought it up by then
+  const inView = useSyncExternalStore(watchView, () => document.visibilityState !== 'hidden')
+  const waited = useRef(false)
   useEffect(() => {
     if (display === undefined || display === null) return
     const showing = display.showing
-    // Another tab may have taken up a later one meanwhile: what is kept only goes forward
-    const taken = (at: number) => localStorage.setItem(shownKey, String(Math.max(at, Number(localStorage.getItem(shownKey) ?? 0))))
+    // Another tab may have taken up a later one meanwhile: what is kept only goes forward. Where the
+    // browser has no room for it, this tab goes by its own, and one opened afresh starts from there
+    const taken = (at: number) => void keepIn(localStorage, shownKey, String(Math.max(at, Number(localStorage.getItem(shownKey) ?? 0))))
     if (shownAt.current === null) {
       shownAt.current = showing?.at ?? 0
       taken(shownAt.current)
@@ -905,8 +1063,19 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       opening.current = false
       return
     }
+    if (!inView) {
+      waited.current = true
+      return
+    }
+    if (waited.current && showing.at <= Number(localStorage.getItem(shownKey) ?? 0)) {
+      waited.current = false
+      opening.current = false
+      shownAt.current = showing.at
+      return
+    }
     // Not before the pages are known, which say whether it is a workspace's page, to be shown as that
     if (pages === undefined) return
+    waited.current = false
     opening.current = false
     shownAt.current = showing.at
     taken(showing.at)
@@ -916,18 +1085,20 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     // The page asked for is already in front at its own address: nothing moves, and the version
     // that comes is taken where it stands, with what the person has typed in it
     if (location.pathname === `/p/${encodeURIComponent(showing.slug)}`) return
+    // What the person is typing now was not meant for what comes up
+    stillTyping()
     // The page a workspace shows is shown as that workspace, with its agent's seat, and the workspace
     // already open stays as it is. Another of the workspace's pages is shown as itself
-    const asked = pages?.find((p) => p.slug === showing.slug) as { workspace?: string | null; face?: boolean } | undefined
-    const workspace = asked?.face ? asked.workspace : null
+    const workspace = facesOf(pages).find((p) => p.slug === showing.slug)?.workspace
     if (workspace) {
       // One the person started here and stayed on Pages for takes them nowhere while they are on Pages or a view beside it: its card shows the page
       if (stayedOn(workspace) && BESIDE_PAGES.includes(location.pathname)) return
-      if (location.pathname !== `/w/${workspace}`) navigate(`/w/${workspace}`)
-      return
+      if (location.pathname === `/w/${workspace}`) return
     }
-    navigate(`/p/${encodeURIComponent(showing.slug)}`)
-  }, [display, shownKey, pages])
+    const had = pageAt(location.pathname, pages)
+    if (had) sayBroughtOver(had)
+    navigate(workspace ? `/w/${workspace}` : `/p/${encodeURIComponent(showing.slug)}`)
+  }, [display, shownKey, pages, inView])
 
   const signOut = async () => {
     // The paired view goes at once. Then, as far as each can be done: nothing more is pushed
@@ -993,7 +1164,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     localStorage.removeItem('it.pushAsked')
     // What this screen allowed pages to record ends with its pairing, and what records stops
     forgetGrants(user)
-    if (!ended) sessionStorage.setItem('it.signout.note', '1')
+    if (!ended) keepIn(sessionStorage, 'it.signout.note', '1')
     // The one step that matters most. If it cannot be done, the person is told so plainly:
     // someone who walks away believing they signed out, and did not, is worse off than before.
     const out = await Promise.race([endSession(), new Promise<boolean>((r) => setTimeout(() => r(false), 15_000))])
@@ -1010,9 +1181,9 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     // there is nothing to say on the pairing screen, which is not where this browser is
     else if (current().paired) sessionStorage.removeItem('it.signout.note')
   }
-  // It's fullscreen is a page's: going from the page to the rest of the site leaves it, and going
-  // on to another page, as an agent may bring one up, keeps it
-  const onPage = /^\/p\/[^/]+$/.test(path)
+  // It's fullscreen is a page's, a workspace's too: going from the page to the rest of the site
+  // leaves it, and going on to another page, as an agent may bring one up, keeps it
+  const onPage = /^\/[pw]\/[^/]+$/.test(path)
   useEffect(
     () =>
       onPage
@@ -1024,37 +1195,50 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     [onPage],
   )
 
-  // The card that is open is noted for the grid: as seen, when it is opened and again when it is
-  // left, since what its agent did while the person looked at it they saw; and as the one the keys
-  // go back to. A page that is a workspace's face is that workspace's card too
+  /** The workspace It last gave this tab. An archived one is in no list here, and is this person's all the same. */
+  const [givenHere, setGivenHere] = useState<string | null>(null)
+  // The card that is open is noted for the grid, as the one the keys go back to, on a screen too,
+  // whose remote has only the arrows. And for the owner's as seen, when it is opened and again when
+  // it is left, since what its agent did while the person looked at it they saw. A page that is a
+  // workspace's face is that workspace's card too. One that is not among this person's is none of
+  // theirs, as where the browser was paired anew under a tab that had another's open
   const openWorkspace = workspaces ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
   const openSlug = openWorkspace ? undefined : safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
-  const openPage = openSlug ? (pages?.find((p) => p.slug === openSlug) as { workspace?: string | null; face?: boolean } | undefined) : undefined
+  const openPage = openSlug
+    ? (pages?.find((p) => p.slug === openSlug) as { title: string; workspace?: string | null; face?: boolean; shownAs?: string } | undefined)
+    : undefined
   const openFaceOf = openPage?.face ? (openPage.workspace ?? undefined) : undefined
+  const openFace = openWorkspace
+    ? (pages as { slug: string; workspace?: string | null; face?: boolean }[] | undefined)?.find((p) => p.face && p.workspace === openWorkspace)?.slug
+    : undefined
   useEffect(() => {
-    if (!owners || !(openWorkspace || openSlug)) return
+    if (openWorkspace || openSlug) noteOpen(openWorkspace ? { workspace: openWorkspace } : { slug: openSlug })
+  }, [openWorkspace, openSlug])
+  const openIsTheirs = listedAt || (openWorkspace !== undefined && givenHere === openWorkspace)
+  useEffect(() => {
+    if (!owners || !openIsTheirs || !(openWorkspace || openSlug)) return
     const cards = [
       ...(openWorkspace ? [workspaceCard(openWorkspace)] : []),
       ...(openSlug ? [pageCard(openSlug)] : []),
       ...(openFaceOf ? [workspaceCard(openFaceOf)] : []),
     ]
     const seen = () => {
-      for (const card of cards) noteSeen(card, serverNow())
+      for (const card of cards) noteSeen(card, serverNow(), user)
     }
     seen()
-    noteOpen(openWorkspace ? { workspace: openWorkspace } : { slug: openSlug })
     window.addEventListener('pagehide', seen)
     return () => {
       seen()
       window.removeEventListener('pagehide', seen)
     }
-  }, [owners, openWorkspace, openSlug, openFaceOf])
-  // The grid of pages answers at `/pages` too, and is shown at `/`
+  }, [owners, openIsTheirs, openWorkspace, openSlug, openFaceOf, user])
+  // The grid of pages answers at `/pages` too, and is shown at `/`, unless a page was brought up here meanwhile, just above
   useEffect(() => {
-    if (owners && path === '/pages') navigate('/', true)
-  }, [owners, path])
+    if (path === '/pages' && location.pathname === path) navigate('/', true)
+  }, [path])
   // The page a workspace shows is at the workspace's address, in the owner's browser on a display that is not locked
-  const holding = useOneAddress(path, pages, owner && display !== undefined && lockedTo === undefined, workspaces)
+  const pagesUnknown = useUnanswered(api.artifacts.list, {})
+  const holding = useOneAddress(path, pages ?? (pagesUnknown ? null : undefined), owner && display !== undefined && lockedTo === undefined, workspaces)
   // An address with a slash at its end, as some apps add to a link they pass on, is the address without it
   useEffect(() => {
     if (path.length > 1 && path.endsWith('/')) navigate(path.replace(/\/+$/, '') || '/', true)
@@ -1068,8 +1252,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
           <Mark />
         </span>
         <p>
-          This browser could not be signed out, because It could not be reached to end its pairing. It is still paired with It: try again when the connection is
-          back, or stay paired.
+          This browser could not be signed out, because It could not be reached to end its pairing. The browser is still paired: try again when the connection
+          is back, or stay paired.
         </p>
         <button
           type="button"
@@ -1086,62 +1270,89 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       </main>
     )
 
+  /** Whether nothing was found at the address that is open. */
+  const none = noneAt?.path === path
   // Nothing that leads anywhere is drawn before this display is known, since it may be locked to
   // a page: the grid would otherwise come up on a locked screen for a moment.
   // Nor is it drawn at an address a locked display is about to be taken from to its page
-  if (display === undefined) return <Splash />
+  // It is It that is waited for here, as it was while the browser registered, and that is said the same way
+  if (display === undefined) return <Splash note="Connecting…" waits />
   if (lockedTo !== undefined && path !== `/p/${encodeURIComponent(lockedTo)}` && path !== '/settings') return <Splash />
-  const slug = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
+  const slug = none ? undefined : safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
   // A workspace has the window to itself, as a page does
-  const workspace = workspaces ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
-  const onPages = path === '/' || path === '/pages'
+  const workspace = workspaces && !none ? /^\/w\/([^/]+)$/.exec(path)?.[1] : undefined
+  // A screen that was given an address of the owner's is shown its pages, and told why
+  const ownersOnly = !owner && (path === '/machines' || path === '/displays')
   const showing = Boolean(slug || (workspace && isWorkspaceId(workspace)))
-  const keepGrid = fromGrid.current && lockedTo === undefined
+  const onGrid = onPages || ownersOnly
+  const keepGrid = beenOnGrid.current && lockedTo === undefined
   const view = (
-    <Guard key={showing || onPages ? '/' : path}>
-      {owners && (onPages || showing) ? (
-        <PagesGrid pages={pages} query={query} onQuery={setQuery} onOpen={openCard} active={!showing} />
-      ) : owner && path === '/machines' ? (
-        <Machines />
-      ) : owner && path === '/displays' ? (
-        <Displays thisDisplay={display?.id} />
-      ) : path === '/settings' ? (
-        <Settings user={user} owner={owner} display={display ?? null} onSignOut={signOut} starting={owners} />
-      ) : !showing && !KNOWN.includes(path) && !path.endsWith('/') ? (
-        // An address that is none of the site's is said to be that, as a page that is not there is
-        <main className="empty" role="alert">
-          <h2>No such {NOUN.one}</h2>
-          <p className="muted">This address is not one of It’s.</p>
-          <button type="button" className="primary" onClick={() => navigate('/')}>
-            Back to your {NOUN.many}
-          </button>
-        </main>
-      ) : (
-        <>
-          {/* A screen that was given an address of the owner's is shown its pages, and told why */}
-          {!owner && (path === '/machines' || path === '/displays') && (
-            <p className="notice" role="status">
-              <span>
-                This browser is paired as a screen, which can open every page and answer on it. {path === '/machines' ? 'Machines' : 'Displays'} is shown in a
-                browser paired as yours: run <code>it site</code> where It runs to pair one.
-              </span>
-            </p>
-          )}
-          <Grid onOpen={openCard} pages={pages} owner={owner} query={query} onQuery={setQuery} />
-        </>
+    <>
+      {/* Under a page and under the other sections the grid is drawn and hidden, with its filter, its order and what is open in it as they were left */}
+      {(onGrid || keepGrid) && (
+        <Activity mode={onGrid ? 'visible' : 'hidden'}>
+          <Guard>
+            {owners ? (
+              <PagesGrid pages={pages} query={query} onQuery={setQuery} onArchived={setInArchived} onOpen={openCard} active={onGrid} />
+            ) : (
+              <Grid
+                onOpen={openCard}
+                pages={gridPages as PageCardRow[] | undefined}
+                workspaces={workspaceList}
+                owner={owner}
+                query={query}
+                onQuery={setQuery}
+              />
+            )}
+          </Guard>
+        </Activity>
       )}
-    </Guard>
+      {!onGrid && !showing && (
+        <Guard key={path}>
+          {path === '/machines' ? (
+            <Machines />
+          ) : path === '/displays' ? (
+            <Displays thisDisplay={display?.id} />
+          ) : path === '/settings' ? (
+            <Settings user={user} owner={owner} display={display ?? null} onSignOut={signOut} starting={owners} />
+          ) : path.endsWith('/') ? null : (
+            // An address that is none of the site's is said to be that, as a page and a workspace that are not there are
+            <NoSuchPage
+              why={
+                !none
+                  ? 'This address is not one of It’s.'
+                  : openWorkspace
+                    ? 'It may have been removed to make room for a new one, or the address is wrong.'
+                    : NOT_THERE
+              }
+              onBack={() => navigate('/')}
+            />
+          )}
+        </Guard>
+      )}
+    </>
   )
   const barHere = owner && onPages && lockedTo === undefined
   const notices = (
     <>
       <ServiceNotice />
-      {display?.lockEnded && <LockEnded onSeen={() => void convex.mutation(api.displays.lockEndedSeen, { key }).catch(() => {})} />}
-      <ReloadNotice slug={slug ?? undefined} />
+      {lockEnded && (
+        <LockEnded onSeen={() => void orWaits(convex.mutation(api.displays.lockEndedSeen, { key })).catch((err) => say(refusal(err).message, 'error'))} />
+      )}
+      {/* Over what is open, only of that: a page, or the page a workspace shows, and nothing over a workspace that has none */}
+      {(!openWorkspace || openFace) && <ReloadNotice slug={slug ?? openFace} />}
       <GivenUp user={user} />
       {code === 'owner' && <CodeForAnotherScreen />}
       {code === 'screen' && <ScreenOffered onDecline={codeSeen} already={display?.name ?? null} />}
       {owner && <PagesKept count={pages?.length} onPages={!showing && (path === '/' || path === '/pages')} />}
+      {ownersOnly && (
+        <p className="notice" role="status">
+          <span>
+            This browser is paired as a screen, which can open every page and answer on it. {path === '/machines' ? 'Machines' : 'Displays'} is shown in a
+            browser paired as yours: run <code>it site</code> where It runs to pair one.
+          </span>
+        </p>
+      )}
     </>
   )
   return (
@@ -1150,14 +1361,26 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
         <>
           {notices}
           <div className="page-container">
-            <Guard key={path} shown={slug}>
+            <p className="paper-note">
+              Only what fits on one sheet is printed from here. To print all of a longer page, ask its agent for a button that prints the page.
+            </p>
+            <Guard key={path} shown={slug} onNone={() => setNoneAt({ path, listed: listedAt })}>
               {workspace && isWorkspaceId(workspace) ? (
-                <WorkspaceView workspaceKey={workspace} />
+                <WorkspaceView workspaceKey={workspace} onGiven={setGivenHere} />
               ) : slug && holding ? (
                 // Not drawn as a page until it is known whether it is a workspace's, which is shown as that
                 <main className="page-view" role="status" aria-busy="true" />
               ) : slug ? (
-                <PageView opening={takeOpening} slug={slug} user={user} owner={owner} display={display ?? null} />
+                <PageView
+                  opening={takeOpening}
+                  slug={slug}
+                  // The workspace's own name, for the page one shows, though it is archived and has no card
+                  name={openPage?.shownAs ?? openPage?.title}
+                  face={openFaceOf !== undefined}
+                  user={user}
+                  owner={owner}
+                  display={display ?? null}
+                />
               ) : null}
             </Guard>
           </div>
@@ -1165,17 +1388,17 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       )}
       {(!showing || keepGrid) && (
         <Activity mode={showing ? 'hidden' : 'visible'}>
-          <Site>
+          <Site at={showing ? null : onGrid ? '/' : path}>
             <TopBar
               display={display ?? null}
               owner={owner}
               locked={lockedTo !== undefined}
               count={listed?.length}
+              counted={owner && nearFull(pages?.length)}
               onSignOut={signOut}
               search={
-                (path === '/' || (owners && path === '/pages')) && (listed?.length ?? 0) > 0
-                  ? { query, onQuery: setQuery, onFind: () => setFinding(true) }
-                  : null
+                // Wherever the grid is drawn: what was typed goes on narrowing it there
+                (onPages || ownersOnly) && ((listed?.length ?? 0) > 0 || inArchived) ? { query, onQuery: setQuery, onFind: () => setFinding(true) } : null
               }
               onTour={() => setTour(true)}
               barHere={barHere}
@@ -1193,21 +1416,36 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       )}
       {/* A display locked to a page is offered no other page to find */}
       {finding && listed && lockedTo === undefined && <Finder pages={listed} onClose={closeFinder} />}
-      {tour && <TourDialog owner={owner} onClose={closeTour} />}
+      {tour && <TourDialog owner={owner} up={tourUp(pages)} onClose={closeTour} />}
       {news && <WhatsNew onClose={closeNews} owner={owner} />}
       <Toasts />
     </div>
   )
 }
 
-/** The addresses of the site's own views, beside a page's and a workspace's. */
-const KNOWN = ['/', '/pages', '/machines', '/displays', '/settings']
-
-/** Everything of the site but a page that is shown: it scrolls under its own bar, which draws a line once something has passed under it. */
-function Site({ children }: { children: ReactNode }) {
+/**
+ * Everything of the site but a page that is shown: it scrolls under its own bar, which draws a line
+ * once something has passed under it. `at` is the section that is open, `/` where it is Pages, or
+ * null while a page is shown over the site. The sections scroll in the one place: each opens at its
+ * top, and Pages, which is kept as it was left, where it was scrolled to.
+ */
+function Site({ at, children }: { at: string | null; children: ReactNode }) {
   const [scrolled, setScrolled] = useState(false)
+  const site = useRef<HTMLDivElement>(null)
+  const pagesAt = useRef(0)
+  useLayoutEffect(() => {
+    if (site.current) site.current.scrollTop = at === '/' ? pagesAt.current : 0
+  }, [at])
   return (
-    <div className={`site${scrolled ? ' is-scrolled' : ''}`} onScroll={(e) => setScrolled(e.currentTarget.scrollTop > 4)}>
+    <div
+      ref={site}
+      className={`site${scrolled ? ' is-scrolled' : ''}`}
+      onScroll={(e) => {
+        const top = e.currentTarget.scrollTop
+        setScrolled(top > 4)
+        if (at === '/') pagesAt.current = top
+      }}
+    >
       {children}
     </div>
   )
@@ -1232,6 +1470,7 @@ function TopBar({
   owner,
   locked = false,
   count,
+  counted = false,
   search,
   onSignOut,
   onTour,
@@ -1242,6 +1481,8 @@ function TopBar({
   /** Whether this display is locked to a page: the bar then offers no other part of the site. */
   locked?: boolean
   count: number | undefined
+  /** Whether the notice under the bar counts the pages, as It comes near the most it keeps. The bar's own count, which is of cards, would be another number beside that one. */
+  counted?: boolean
   search: Search | null
   onSignOut: () => void
   onTour: () => void
@@ -1257,63 +1498,53 @@ function TopBar({
     useCallback((fn: () => void) => convex.subscribeToConnectionState(fn), [convex]),
     () => convex.connectionState().isWebSocketConnected,
   )
-  const box = useRef<HTMLDivElement>(null)
-  const more = useRef<HTMLButtonElement>(null)
+  // Out of reach for longer than a moment, or too slow to answer for the lists: what is shown is what It last said
+  const unreachable = useUnreachable()
+  const old = useOld() || unreachable
   const list = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!menu) return
-    const away = (e: MouseEvent) => box.current && !box.current.contains(e.target as Node) && setMenu(false)
-    document.addEventListener('mousedown', away)
-    return () => document.removeEventListener('mousedown', away)
-  }, [menu])
-  // The menu takes the keys as a menu does (menu.tsx): its first item has them once it opens, the
-  // arrows move among its items, and Escape or Tab closes it and gives them back to More
-  useEffect(() => {
-    if (menu) list.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true })
-  }, [menu])
-  const menuKeys = (e: ReactKeyboardEvent) => {
-    const all = [...(list.current?.querySelectorAll<HTMLElement>('button') ?? [])]
-    const n = all.indexOf(document.activeElement as HTMLElement)
-    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-      e.preventDefault()
-      all[(n + (e.key === 'ArrowDown' ? 1 : all.length - 1)) % all.length]?.focus()
-    } else if (e.key === 'Home' || e.key === 'End') {
-      e.preventDefault()
-      all[e.key === 'Home' ? 0 : all.length - 1]?.focus()
-    } else if (e.key === 'Escape' || e.key === 'Tab') {
-      e.preventDefault()
-      e.stopPropagation()
-      setMenu(false)
-      more.current?.focus()
-    }
-  }
+  const shutMenu = useMenu(list, menu, () => setMenu(false))
   const tab = (href: string, label: string) => (
-    <a
-      className="grid-chip"
-      href={href}
-      aria-current={path === href ? 'page' : undefined}
-      onClick={(e) => {
-        e.preventDefault()
-        navigate(href)
-      }}
-    >
+    <Go className="grid-chip" href={href} aria-current={path === href ? 'page' : undefined}>
       {label}
-    </a>
+    </Go>
   )
+  // On a narrower window the search has a row of its own under the bar's others (styles.css), and Tab comes to it after them. What is typed in it stays, and the keyboard, as it goes from one place to the other
+  const searchUnder = useFits('(max-width: 1100px)')
+  const searchBox = search && (
+    <span key="search" className="grid-search-wrap">
+      <input
+        type="search"
+        className="grid-search"
+        dir="auto"
+        placeholder={`Search ${NOUN.many}`}
+        aria-label={`Search ${NOUN.many}`}
+        spellCheck={false}
+        autoComplete="off"
+        value={search.query}
+        onChange={(e) => search.onQuery(e.target.value)}
+      />
+      {/* The keys as this system has them: Command on a Mac, whose fields have Control K for something of their own, and Control elsewhere */}
+      <button
+        type="button"
+        className="grid-kbd"
+        title={`${FIND_PAGE} (${FIND_KEY})`}
+        aria-label={`${FIND_PAGE} (${FIND_KEY})`}
+        aria-keyshortcuts={isApple() ? 'Meta+K' : 'Control+K'}
+        onClick={search.onFind}
+      >
+        {FIND_KEY}
+      </button>
+    </span>
+  )
+  // Settings is a section too, and the way into it is the menu, which is marked as the tab of another is
+  const onSettings = path === '/settings' ? 'page' : undefined
   return (
     // Measured, for what is placed under it: it takes more than one row on a narrower window
     <header ref={barEdge} className="bar grid-header">
       <div className="grid-brand">
-        <a
-          className="mark grid-title"
-          href="/"
-          onClick={(e) => {
-            e.preventDefault()
-            navigate('/')
-          }}
-        >
+        <Go className="mark grid-title" href="/">
           <Mark />
-        </a>
+        </Go>
         {!locked && (
           <nav aria-label="Sections">
             {tab('/', NOUN.Many)}
@@ -1323,46 +1554,31 @@ function TopBar({
         )}
       </div>
       <div className="grid-header-spacer">
-        <StarAsk pages={count} owner={owner} locked={locked} path={path} pairing={code !== null} live={live} />
+        <StarAsk pages={count} owner={owner} locked={locked} path={path} pairing={code !== null} live={live && !old} />
       </div>
-      {search && (
-        <span className="grid-search-wrap">
-          <input
-            type="search"
-            className="grid-search"
-            placeholder={`Search ${NOUN.many}`}
-            aria-label={`Search ${NOUN.many}`}
-            spellCheck={false}
-            autoComplete="off"
-            value={search.query}
-            onChange={(e) => search.onQuery(e.target.value)}
-          />
-          {/* The keys as this system has them: Command on a Mac, Control elsewhere, and either opens it */}
-          <button
-            type="button"
-            className="grid-kbd"
-            title={`Find a ${NOUN.one} (${FIND_KEYS})`}
-            aria-label={`Find a ${NOUN.one} (${FIND_KEYS})`}
-            aria-keyshortcuts="Meta+K Control+K"
-            onClick={search.onFind}
-          >
-            {FIND_KEYS}
-          </button>
-        </span>
-      )}
+      {!searchUnder && searchBox}
       {/* How things stand and the few buttons are one end of the bar, and go to a second row together where the first has no room for them */}
       <div className="grid-end">
-        <div className={`grid-meta${live ? ' online' : ''}`}>
-          {newer(service?.version, version) && <Updated to={service?.version as string} />}
+        <div className={`grid-meta${live ? ' online' : ''}${old ? ' is-old' : ''}`}>
+          {newer(service?.version, version) && (
+            <UnlessBarReloads barHere={barHere}>
+              <Updated to={service?.version as string} />
+            </UnlessBarReloads>
+          )}
           {display && <Reminders display={display} />}
-          {search && count !== undefined && <span className="grid-meta-count">{`${count} ${count === 1 ? NOUN.one : NOUN.many}`}</span>}
+          {search && count !== undefined && !counted && <span className="grid-meta-count">{`${count} ${count === 1 ? NOUN.one : NOUN.many}`}</span>}
           <span className="grid-meta-live" role="status">
             <span className="live-dot" />
             {/* The word shown is drawn by the stylesheet; this one is there to be said, and changes as the connection does */}
-            <span className="sr-only">{live ? 'Connected' : 'Offline'}</span>
+            <span className="sr-only">{live ? 'Online' : 'Offline'}</span>
+          </span>
+          <span className="grid-meta-old" role="status">
+            {old && 'May be out of date'}
           </span>
         </div>
         <div className="grid-actions">
+          {/* How many pages need the person, as over a page, wherever the pill is not there to say it */}
+          {owner && !locked && !barHere && <OthersNeed mine={() => false} />}
           {owner && !locked && path !== '/machines' && <UpdateTop barHere={barHere} empty={!count} />}
           <Bell />
           {/* The tour, which is worth taking, by its name where the bar has room for it */}
@@ -1374,13 +1590,13 @@ function TopBar({
               </span>
             </button>
           )}
-          <div className="menu" ref={box}>
+          <div className="menu">
             <button
-              ref={more}
               type="button"
               className="icon grid-icon-btn"
               aria-haspopup="menu"
               aria-expanded={menu}
+              aria-current={onSettings}
               aria-label="More"
               title="More"
               onClick={() => setMenu(!menu)}
@@ -1388,11 +1604,12 @@ function TopBar({
               <IconMore />
             </button>
             {menu && (
-              <div ref={list} className="menu-list" role="menu" onClick={() => setMenu(false)} onKeyDown={menuKeys}>
+              // biome-ignore lint/a11y/useKeyWithClickEvents: its keys are those of every menu (menu.tsx)
+              <div ref={list} className="menu-list" role="menu" aria-label="More" onClick={shutMenu}>
                 <button type="button" role="menuitem" onClick={openWhatsNew}>
                   What’s new
                 </button>
-                <button type="button" role="menuitem" onClick={() => navigate('/settings')}>
+                <button type="button" role="menuitem" aria-current={onSettings} onClick={() => navigate('/settings')}>
                   Settings
                 </button>
                 <button type="button" role="menuitem" onClick={onSignOut}>
@@ -1403,38 +1620,29 @@ function TopBar({
           </div>
         </div>
       </div>
+      {searchUnder && searchBox}
     </header>
   )
 }
 
-/**
- * It was updated while this tab was open, and the tab still runs the site from before: said as
- * one quiet ask beside the bar's others, with Reload. Nothing else reloads such a tab, and its
- * version beside the bar went on naming the old one, which left a person unsure whether the
- * update had happened at all.
- */
-function Updated({ to }: { to: string }) {
-  return (
-    <button type="button" className="chip ask" title={`It ${to} is running. This tab still has the site of It ${version}.`} onClick={() => location.reload()}>
-      It was updated · Reload
-    </button>
-  )
-}
+/** The pages that workspaces show, of the pages there are, each with its workspace. */
+const facesOf = (pages: readonly unknown[] | undefined) =>
+  ((pages ?? []) as { slug: string; workspace?: string | null; face?: boolean }[]).filter((p) => p.face)
+/** The page open at an address of the site, by itself or as the page its workspace shows. */
+const pageAt = (path: string, pages: readonly unknown[] | undefined): string | undefined =>
+  safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1]) ?? facesOf(pages).find((p) => path === `/w/${p.workspace}`)?.slug
 
 /** The small asks that live in the top bar: a name for this display, and permission to notify. */
 function Reminders({ display }: { display: DisplayView }) {
-  const convex = useConvex()
   const rename = useMutation(api.displays.rename)
   const [editing, setEditing] = useState(false)
   const [name, setName] = useState('')
   const [error, setError] = useState('')
-  const [pushAsked, setPushAsked] = useStored('it.pushAsked')
-  const [pushNote, setPushNote] = useState('')
-  const support = pushSupport()
+  const naming = useOpener<HTMLButtonElement>(editing, () => setEditing(false))
 
   const save = async () => {
     try {
-      await renaming(rename({ displayId: display.id as never, name }), name)
+      await orWaits(giveName('display', display, name, (over) => rename({ displayId: display.id as never, name, ...over })))
       setEditing(false)
       setError('')
     } catch (err) {
@@ -1454,54 +1662,45 @@ function Reminders({ display }: { display: DisplayView }) {
           <input
             // biome-ignore lint/a11y/noAutofocus: opened by the person a moment ago
             autoFocus
-            aria-label="Name for this display"
+            ref={opensChosen}
+            aria-label="Display name"
+            dir="auto"
             placeholder="Kitchen TV"
             maxLength={60}
             value={name}
             onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Escape' && setEditing(false)}
+            onKeyDown={(e) => e.key === 'Escape' && !composing(e) && setEditing(false)}
           />
           <button type="submit" disabled={!name.trim()}>
             Save
           </button>
-          {error && <span className="error name-refused">{error}</span>}
+          <button type="button" className="link" onClick={() => setEditing(false)}>
+            Cancel
+          </button>
+          {error && (
+            <span className="error name-refused" role="alert">
+              {error}
+            </span>
+          )}
         </form>
       ) : (
         <button
+          ref={naming}
           type="button"
+          dir="auto"
           className={display.named ? 'chip' : 'chip ask'}
           // A long name is cut short in the bar, and is whole here
-          title={display.named ? `${display.name}. Rename this display` : 'Agents send pages to a display by its name'}
+          title={display.named ? `${theirs(display.name)}. Rename this display` : 'Agents send pages to a display by its name'}
           onClick={() => {
             setName(display.named ? display.name : '')
+            setError('')
             setEditing(true)
           }}
         >
           {display.named ? display.name : 'Name this display'}
         </button>
       )}
-      {/* Offered whenever notifications are off here and the person has not said no: also after the backend had to drop a subscription that stopped working */}
-      {!display.push && pushAsked !== 'no' && support !== 'unsupported' && support !== 'denied' && (
-        <span className="chip-pair">
-          <button
-            type="button"
-            className="chip ask"
-            title={
-              support === 'needs-install' ? 'On an iPhone or iPad, add this site to the Home Screen first' : 'Get a notification here when the site is closed'
-            }
-            onClick={async () => {
-              const result = await turnOnPush(convex)
-              if (result === 'on') setPushAsked('yes')
-              else setPushNote(result)
-            }}
-          >
-            {pushNote || 'Turn on notifications'}
-          </button>
-          <button type="button" className="chip x" aria-label="Not now" onClick={() => setPushAsked('no')}>
-            ×
-          </button>
-        </span>
-      )}
+      <AskForPush on={display.push} />
     </div>
   )
 }
@@ -1516,11 +1715,13 @@ function Reminders({ display }: { display: DisplayView }) {
  * in it. What was typed to the page's agent in its bar and not sent is the workspace's then
  * (workspace.tsx). A display locked to the page keeps to it, a screen opens the page as
  * itself, and so does a backend that does not say which page a workspace shows; a page the
- * workspace has moved on from is its own. Says whether the view waits for that to be decided.
+ * workspace has moved on from is its own. Where the backend cannot say which pages there are
+ * (`null`), the page is shown as itself, and stays so. Says whether the view waits for that to be
+ * decided.
  */
 function useOneAddress(
   path: string,
-  pages: readonly { id: string; slug: string; workspace?: string | null; face?: boolean }[] | undefined,
+  pages: readonly { id: string; slug: string; workspace?: string | null; face?: boolean }[] | undefined | null,
   on: boolean,
   workspaces: boolean,
 ): boolean {
@@ -1540,6 +1741,12 @@ function useOneAddress(
     if (to) navigate(`/w/${to}`, true)
   })
   return waits || to !== null
+}
+
+/** Hears of the tab coming into view or going out of sight. */
+const watchView = (fn: () => void): (() => void) => {
+  document.addEventListener('visibilitychange', fn)
+  return () => document.removeEventListener('visibilitychange', fn)
 }
 
 /** The owner's pages and the views beside them: a page an agent brings up for something the person started and stayed on Pages for does not take them away from any of these. */
@@ -1590,6 +1797,8 @@ export function refusals(clock: () => number = Date.now) {
   }
 }
 
+/** How often the site is loaded afresh by itself at the most, where something in it fails that takes everything off the screen. */
+const RELOAD_EVERY_MS = 600_000
 /**
  * Around everything a paired browser shows. If the backend refuses a query as coming from
  * nobody (the session was ended from another display, say, or everything was erased, or the
@@ -1604,6 +1813,7 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
   private here = false
   /** The reload that puts the site right by itself is due, and waits only for what it would lose. */
   private due = false
+  private timer: ReturnType<typeof setTimeout> | undefined
   private unwatch: (() => void) | undefined
   static getDerivedStateFromError(error: unknown) {
     return { error }
@@ -1614,7 +1824,29 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
   }
   override componentWillUnmount() {
     this.here = false
+    clearTimeout(this.timer)
     this.unwatch?.()
+  }
+  /**
+   * A display nobody is standing at puts itself right: the site is loaded afresh, and not a second
+   * time within ten minutes, so that something that fails every time does not have it do so over
+   * and over. What fails again sooner waits out the rest of them, and is not left on the screen for
+   * good: It may be well again long before anybody comes by.
+   */
+  private startAgainLater() {
+    const since = Date.now() - Number(sessionStorage.getItem('it.reloadedAt') ?? 0)
+    // Not longer than that where the browser's clock was set back since
+    const wait = Math.min(Math.max(5000, RELOAD_EVERY_MS - since), RELOAD_EVERY_MS)
+    clearTimeout(this.timer)
+    const start = () => {
+      this.due = true
+      this.look()
+    }
+    this.timer = setTimeout(() => {
+      if (keepIn(sessionStorage, 'it.reloadedAt', String(Date.now()))) return start()
+      // Where the browser has no room to note it, the site that begins would know nothing of it and do the same in a moment: all of the time is waited out first
+      this.timer = setTimeout(start, RELOAD_EVERY_MS)
+    }, wait)
   }
   /**
    * Something done on a page that this browser would not store is in this tab alone, and
@@ -1641,7 +1873,10 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
       // something else, is left for the person to see, and is written down as the error it is
       if (isLeaving()) return
       const longer = this.refused.again()
-      if (longer === null) return console.error(error)
+      if (longer === null) {
+        console.error(error)
+        return this.startAgainLater()
+      }
       this.setState({ asking: true })
       // Paired still, and as the session this was shown under: what was refused is shown again,
       // a little later each time it has been refused again
@@ -1655,19 +1890,11 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
         })
       return
     }
-    // A display nobody is standing at puts itself right: one reload, and not a second within
-    // ten minutes, so that something that fails every time does not reload for ever
-    if (Date.now() - Number(sessionStorage.getItem('it.reloadedAt') ?? 0) > 600_000) {
-      sessionStorage.setItem('it.reloadedAt', String(Date.now()))
-      setTimeout(() => {
-        this.due = true
-        this.look()
-      }, 5000)
-    }
+    this.startAgainLater()
   }
   override render() {
     if (!this.state.error) return this.props.children
-    if (this.state.asking) return <Splash note="Connecting…" />
+    if (this.state.asking) return <Splash note="Connecting…" waits />
     // On its way out by its own doing, as when everything was just erased here: what it is refused
     // meanwhile is no fault, and nothing is said of one before the screen that says how to pair
     if (isLeaving()) return <Splash />
@@ -1678,7 +1905,13 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
         </span>
         <p className="muted">Something went wrong.</p>
         {anyUnsaved() && <p>Something you did here has not been sent yet. Starting again now would lose it.</p>}
-        <button type="button" onClick={() => location.assign('/')}>
+        <button
+          type="button"
+          onClick={() => {
+            reloadComes()
+            location.assign('/')
+          }}
+        >
           Start again
         </button>
       </main>
@@ -1686,8 +1919,24 @@ class Root extends Component<{ children: ReactNode; onRefused: () => Promise<voi
   }
 }
 
-/** Catches a refusal thrown while showing a view, such as a page that does not exist. */
-export class Guard extends Component<{ children: ReactNode; shown?: string }, { error: unknown }> {
+/** Why a page may not be there. */
+const NOT_THERE = 'It may have been deleted, or the address is wrong.'
+/** What is said in place of a view where there is nothing to show at the address, and why that may be. */
+function NoSuchPage({ why, onBack }: { why: string; onBack: () => void }) {
+  return (
+    <main className="empty" role="alert">
+      <Titled name={`No such ${NOUN.one}`} />
+      <h1>No such {NOUN.one}</h1>
+      <p className="muted">{why}</p>
+      <button type="button" className="primary" onClick={onBack}>
+        Back to your {NOUN.many}
+      </button>
+    </main>
+  )
+}
+
+/** Catches a refusal thrown while showing a view. That there is no such page, or no such workspace, is told with `onNone` where whoever holds the view says it. */
+export class Guard extends Component<{ children: ReactNode; shown?: string; onNone?: () => void }, { error: unknown }> {
   override state = { error: null as unknown }
   static getDerivedStateFromError(error: unknown) {
     return { error }
@@ -1706,6 +1955,7 @@ export class Guard extends Component<{ children: ReactNode; shown?: string }, { 
   private timer: ReturnType<typeof setTimeout> | undefined
   private unwatch: (() => void) | undefined
   private due = false
+  private wasAway = false
   private retry = () => {
     if (!this.due || hasPending()) return
     this.due = false
@@ -1717,17 +1967,25 @@ export class Guard extends Component<{ children: ReactNode; shown?: string }, { 
       this.retry()
     })
     window.addEventListener('online', this.reconnected)
+    // Come back to, as the grid is from a page or another section, which keep it hidden: what failed is tried again
+    if (this.wasAway && this.state.error) {
+      this.retries = 0
+      this.due = true
+      this.retry()
+    }
   }
   override componentWillUnmount() {
+    this.wasAway = true
     clearTimeout(this.timer)
     this.unwatch?.()
     window.removeEventListener('online', this.reconnected)
   }
   override componentDidCatch(error: unknown) {
     const code = refusal(error).code
+    if (code === 'not_found' && !this.gone()) this.props.onNone?.()
     if (['not_found', 'unauthenticated', 'forbidden', 'invalid', 'conflict'].includes(code)) return
-    const wait = [1000, 5000, 15_000, 60_000][this.retries++]
-    if (wait === undefined) return
+    // Less and less often, and never given up: a display nobody is standing at puts itself right once It is
+    const wait = [1000, 5000, 15_000, 60_000][this.retries++] ?? 300_000
     this.timer = setTimeout(() => {
       this.due = true
       this.retry()
@@ -1741,7 +1999,8 @@ export class Guard extends Component<{ children: ReactNode; shown?: string }, { 
   override componentDidUpdate() {
     if (!this.state.error) this.retries = 0
     if (this.state.error && this.gone()) {
-      navigate('/')
+      // In its place, so that the way back does not lead to a page that is not there
+      navigate('/', true)
       sayDeleted(this.props.shown!)
     }
   }
@@ -1757,26 +2016,22 @@ export class Guard extends Component<{ children: ReactNode; shown?: string }, { 
       this.due = true
       this.retry()
     }
+    // Let go of here too: where it was the pages that failed, going to them changes nothing by itself
+    const back = () => {
+      again()
+      navigate('/')
+    }
+    // What is not there is not there the next time either: only what may have passed is offered again
+    if (r.code === 'not_found') return this.props.onNone ? null : <NoSuchPage why={NOT_THERE} onBack={back} />
     return (
       <main className="empty" role="alert">
-        <h2>{r.code === 'not_found' ? `No such ${NOUN.one}` : 'That did not work'}</h2>
-        <p className="muted">{r.code === 'not_found' ? 'It may have been deleted, or the address is wrong.' : r.message}</p>
-        {hasPending() && <p>Waiting for your pending request before trying this view again.</p>}
-        {/* A page that is not there is not there the next time either: only what may have passed is offered again */}
-        {r.code !== 'not_found' && (
-          <button type="button" className="primary" onClick={again} disabled={hasPending()}>
-            Try again
-          </button>
-        )}
-        <button
-          type="button"
-          className={r.code === 'not_found' ? 'primary' : undefined}
-          onClick={() => {
-            // Let go of here too: where it was the pages that failed, going to them changes nothing by itself
-            again()
-            navigate('/')
-          }}
-        >
+        <h1>That did not work</h1>
+        <p className="muted">{r.message}</p>
+        {hasPending() && <p>Something you did here has not been sent yet. You can try again once it has.</p>}
+        <button type="button" className="primary" onClick={again} disabled={hasPending()}>
+          Try again
+        </button>
+        <button type="button" onClick={back}>
           Back to your {NOUN.many}
         </button>
       </main>

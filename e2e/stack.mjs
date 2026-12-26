@@ -32,7 +32,7 @@
 // it stops the service and starts it again on the same folder, which is how a run sees that It
 // keeps what it holds.
 import { spawn } from 'node:child_process'
-import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import {
@@ -113,7 +113,9 @@ const release = archives ? await backendRelease(archives) : null
 // What the stack's own It counts of its use goes to a stand-in here, for as long as the stack
 // stands, and what it is sent is kept beside its log: what happens between a browser and the
 // backend is counted by this It's service and by none of the programs a run starts
-rmSync(path.join(logs, 'usage.received.jsonl'), { force: true })
+// The file is there from the start, and empty, so that a run which finds none knows that no stack
+// started its It, and does not take counts that have not come yet for that
+writeFileSync(path.join(logs, 'usage.received.jsonl'), '')
 const usage = await usageReceiver(path.join(logs, 'usage.received.jsonl'))
 process.env.IT_E2E_USAGE_URL = usage.url
 if (release) process.env.IT_BACKEND_RELEASES = release.url
@@ -179,17 +181,30 @@ async function noBackend() {
 }
 
 let service
+/**
+ * Asks the service to stop. By a signal where a program can be asked by one. On Windows that would
+ * end it at once, with nothing it does as it stops ever tried: there it is asked as whatever
+ * keeps it running asks it, by a file in its folder that it looks for.
+ */
+const askToStop = (child) => (process.platform === 'win32' ? writeFileSync(path.join(home, 'service.stop'), '') : void child.kill('SIGTERM'))
+/** What the service writes of a backend program that it had to end, or that it could not ask: it is then ended by force, as nothing should be that is asked. */
+const ENDED_BY_FORCE = /^.* backend: (?:did not stop when asked|could not be asked to stop|may not have been asked to stop)\b.*$/gm
+/** How many such lines have been told of. */
+let forcedTold = 0
 /** Stops the service and waits until it has gone, and its backend program with it. Whether nothing of it is left running. */
 async function halt() {
   const child = service
   if (child && child.exitCode === null && child.signalCode === null) {
     const closed = new Promise((resolve) => child.once('close', resolve))
-    child.kill('SIGTERM')
+    askToStop(child)
     if (!(await Promise.race([closed.then(() => true), sleep(STOP_MS).then(() => false)]))) {
       notStopped(`the service did not stop within ${STOP_MS / 1000} seconds of being asked, and was made to (pid ${child.pid})`)
       child.kill('SIGKILL')
       await closed
     }
+    const byForce = readFileSync(log, 'utf8').match(ENDED_BY_FORCE) ?? []
+    for (const line of byForce.slice(forcedTold)) notStopped(`the service had to end its backend program by force: ${line}`)
+    forcedTold = byForce.length
   }
   return noBackend()
 }

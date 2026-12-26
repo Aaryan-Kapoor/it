@@ -188,7 +188,7 @@ Do not answer `make` with `it tour answer`: the page that opens is the answer. O
 it tour answer <the action's id> '{"say":"<one sentence about why you could not build it>"}'
 ```
 
-"Go to my pages" arrives as `finish`. Remove the tour's pages, which sends their screen back to their own pages:
+"Go to your pages" arrives as `finish`. Remove the tour's pages, which sends their screen back to their own pages:
 
 ```sh
 it tour clear

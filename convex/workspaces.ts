@@ -22,10 +22,11 @@
 import {
   ALIVE,
   type AttentionCall,
+  againId,
+  againOf,
   fileName,
   fileType,
   HARNESSES,
-  isWorkspaceId,
   LIMITS,
   MESSAGE,
   type MessageFate,
@@ -42,7 +43,6 @@ import {
   startPayloadOf,
   startRoute,
   timeBand,
-  type WorkspaceFacts,
   type WorkspaceWaitsOn,
   wakeModeOf,
   workspaceStatus,
@@ -51,19 +51,20 @@ import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
 import { internalMutation, type MutationCtx, mutation, type QueryCtx, query } from './_generated/server'
-import { behindArg, dropStopped, madeAt, madeOf, noLongerWaiting, record, replayAllowed, stoppedSince } from './actions'
+import { behindArg, cameSince, dropMissed, dropStopped, madeAt, madeOf, noLongerWaiting, pressedAt, record, replayAllowed, stoppedSince } from './actions'
 import { prefixOf, STOPS_KEPT, stopConversation } from './artifacts'
 import { removeLater } from './content'
 import { asked, takeFiles } from './files'
 import { stillPaired } from './lib/aim'
 import { findDisplay, ownDisplay, ownMachine, requireBrowser, requireMachine, requireOwner } from './lib/authz'
-import { callSaid, endCallOn, openCall } from './lib/calls'
+import { callSaid, endCallOn, MOST_OPEN, openCall } from './lib/calls'
 import { agentWord, counted } from './lib/counted'
 import { fail } from './lib/errors'
 import { forgetCounts, rateLimit } from './lib/limits'
 import { log } from './lib/log'
+import { factsOf, lastOf, milestonesOf, noted, type Running } from './lib/stands'
 import { bump } from './lib/tally'
-import { faceOf, faceOnBinding, pageSlugOf, showOnDisplay, UNBOUND, workspaceByKey, workspaceOf } from './lib/workspace'
+import { addMessage, faceOf, faceOnBinding, nowOf, pageSlugOf, saidIn, setNow, showOnDisplay, UNBOUND, workspaceByKey, workspaceOf } from './lib/workspace'
 import { RUNS_MOST } from './machines'
 import { session, startModelOffer } from './schema'
 import { turnOf } from './turns'
@@ -81,6 +82,8 @@ const isConversation = (id: string): boolean => id.length >= 1 && id.length <= 2
 const ACTIONS_SHOWN = 30
 /** How many of a workspace's messages, or of what waits on its record, one step removes. */
 const BATCH = 100
+/** How many starts one after another are followed from one that failed to the last. */
+const AGAIN_FOLLOWED = 20
 
 const nameOfFolder = (path: string): string =>
   path
@@ -101,26 +104,43 @@ async function byKey(ctx: QueryCtx, userId: Id<'users'>, key: string): Promise<D
 async function ownWorkspace(ctx: QueryCtx, userId: Id<'users'>, key: string): Promise<Doc<'workspaces'>> {
   return (await byKey(ctx, userId, key)) ?? fail('not_found', 'No such workspace.')
 }
-async function nowOf(ctx: QueryCtx, workspaceId: Id<'workspaces'>): Promise<Doc<'workspaceNow'> | null> {
-  return ctx.db
-    .query('workspaceNow')
-    .withIndex('by_workspace', (q) => q.eq('workspaceId', workspaceId))
-    .unique()
-}
-/** Writes what changes as a workspace's agent works onto its one record of that, making the record where it has none yet. */
-async function setNow(ctx: MutationCtx, ws: Doc<'workspaces'>, now: Doc<'workspaceNow'> | null, fields: Partial<Doc<'workspaceNow'>>): Promise<void> {
-  if (now) await ctx.db.patch(now._id, fields)
-  else await ctx.db.insert('workspaceNow', { userId: ws.userId, workspaceId: ws._id, ...fields })
+/**
+ * What a workspace that failed was started again as, or nothing where it was not: known by the id
+ * the start that followed it was sent under (`againId`). Of several, as where something else was
+ * added to what each asked, the newest; and where that one was started again as well, what came of
+ * that, so that whoever still has the first open is led to the one there is now.
+ */
+async function startedAgainAs(ctx: QueryCtx, userId: Id<'users'>, key: string): Promise<string | null> {
+  let last: string | null = null
+  for (let n = 0; n < AGAIN_FOLLOWED; n++) {
+    const of = againId(last ?? key)
+    const after = await ctx.db
+      .query('workspaces')
+      // Its own id, and those with something after a hyphen: a full stop is the character after that
+      .withIndex('by_user_client', (q) => q.eq('userId', userId).gte('clientId', of).lt('clientId', `${of}.`))
+      .take(BATCH)
+    const newest = after.filter((w) => !w.held).sort((a, b) => b._creationTime - a._creationTime)[0]
+    if (!newest) break
+    last = newest.key
+  }
+  return last
 }
 /**
  * The call a workspace shows: the one its agent made for the workspace itself, or else the one it
  * made for the page the workspace shows. None for one that is archived, or whose machine was
  * removed: such a call ends with that (`archive`, `revokeMachine`), and one an It from before left
- * open is not shown.
+ * open is not shown. `calls` are all that are open, by the page of each, where they were read already.
  */
-async function callOf(ctx: QueryCtx, ws: Doc<'workspaces'>, face: Doc<'artifacts'> | null, machine: Doc<'machines'> | null): Promise<AttentionCall | null> {
+async function callOf(
+  ctx: QueryCtx,
+  ws: Doc<'workspaces'>,
+  face: Doc<'artifacts'> | null,
+  machine: Doc<'machines'> | null,
+  calls?: ReadonlyMap<string, Doc<'calls'>>,
+): Promise<AttentionCall | null> {
   if (ws.archivedAt !== undefined || !machine || machine.revoked) return null
-  const c = (await openCall(ctx, ws.page)) ?? (face ? await openCall(ctx, face._id) : null)
+  const open = (page: Id<'artifacts'>) => (calls ? (calls.get(page) ?? null) : openCall(ctx, page))
+  const c = (await open(ws.page)) ?? (face ? await open(face._id) : null)
   return c ? callSaid(c) : null
 }
 /**
@@ -133,69 +153,6 @@ export const answeredOf = (answers: Doc<'workspaceMessages'>['answers']): { call
 const doingsOf = (now: Doc<'workspaceNow'> | null) => now?.doings ?? (now?.doing ? [now.doing] : [])
 /** Whether a machine is there to take a start now: it has a connector, which has not said it is stopping and has been heard from lately. */
 const isOn = (m: Doc<'machines'>) => !m.revoked && m.connectorVersion !== undefined && m.offAt === undefined && Date.now() - m.lastSeenAt < ALIVE.onlineMs
-
-/** The conversation a workspace's runs are noted under on its machine: its own, or its id until It knows that. */
-const noted = (ws: Doc<'workspaces'>) => ({ harness: ws.harness, sessionId: ws.conversation ?? ws.key })
-
-/** What a workspace's status is worked out from (`workspaceStatus`). */
-async function factsOf(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machines'> | null, now: Doc<'workspaceNow'> | null): Promise<WorkspaceFacts> {
-  const start = ws.start ? await ctx.db.get(ws.start) : null
-  const at = noted(ws)
-  const live = machine && !machine.revoked ? machine : null
-  const run = live ? (live.runs ?? []).find((r) => r.harness === at.harness && r.sessionId === at.sessionId) : undefined
-  const turn = ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }, true) : null
-  // What its machine last said of not being able to reopen it: the page's bar says the same (`artifacts.list`)
-  const woke = live ? (live.fails ?? []).find((f) => f.harness === at.harness && f.sessionId === at.sessionId) : undefined
-  return {
-    ...(start?.delivery === 'pending' && live ? { ahead: await startsRunning(ctx, live) } : {}),
-    start: start ? start.delivery : null,
-    startStopped: start?.route === 'stopped',
-    bound: ws.conversation !== undefined,
-    via: ws.via ?? null,
-    run: run ? { since: run.since, stopping: run.stop === true } : null,
-    turn,
-    ended: ws.ended
-      ? {
-          at: ws.ended.at,
-          outcome: ws.ended.outcome,
-          failure: ws.ended.failure
-            ? (START_FAILURES as readonly string[]).includes(ws.ended.failure)
-              ? (ws.ended.failure as StartFailure)
-              : 'unknown'
-            : null,
-        }
-      : null,
-    stoppedAt: ws.stoppedAt ?? null,
-    machine: {
-      seenAt: machine && machine.connectorVersion !== undefined ? machine.lastSeenAt : null,
-      off: machine?.offAt !== undefined,
-      revoked: !machine || machine.revoked,
-    },
-    // Its agent ran `it`: said something or what it was doing, opened a page, or bound its
-    // conversation itself, once its run had begun. A conversation It chose the id of, as Claude
-    // Code's, is bound before its app begins, which says nothing of its agent
-    heard:
-      now?.firstHeardAt !== undefined ||
-      ws.face !== undefined ||
-      (ws.boundAt !== undefined && (ws.beganAt === undefined || ws.boundAt >= ws.beganAt) && ws.via !== 't3'),
-    woke: woke ? { at: woke.at, why: woke.why } : null,
-  }
-}
-
-/**
- * How many workspaces' starts a machine is running now: the runs it noted that are a workspace's
- * start run (`began`), and not a conversation it reopened. A start that comes while
- * `STARTS_AT_ONCE` of them run waits to be taken until one ends.
- */
-async function startsRunning(ctx: QueryCtx, machine: Doc<'machines'>): Promise<number> {
-  let n = 0
-  for (const r of machine.runs ?? []) {
-    if (!r.run) continue
-    const ws = isWorkspaceId(r.sessionId) ? await workspaceByKey(ctx, machine.userId, r.sessionId) : await workspaceOf(ctx, machine._id, r.harness, r.sessionId)
-    if (ws && ws.machineId === machine._id && ws.run?.name === r.run) n++
-  }
-  return n
-}
 
 /**
  * What a workspace waits on the person for (`WorkspaceWaitsOn`): a call its agent made that is
@@ -226,13 +183,19 @@ async function waitsOnOf(
   return answered > heard ? 'page' : null
 }
 
-/** A workspace as Pages lists it, and as the top of its own view says it, with the newest `doings` of the lines its agent gave of what it was doing. */
-async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machines'> | null, doings = 2) {
-  const now = await nowOf(ctx, ws._id)
-  const facts = await factsOf(ctx, ws, machine, now)
+/** A workspace as Pages lists it, and as the top of its own view says it, with the newest `doings` of the lines its agent gave of what it was doing. `read` is what was read once for all of a list. */
+async function summary(
+  ctx: QueryCtx,
+  ws: Doc<'workspaces'>,
+  machine: Doc<'machines'> | null,
+  doings = 2,
+  read: { calls?: ReadonlyMap<string, Doc<'calls'>>; running?: Running } = {},
+) {
+  // Side by side, and not each after the last: a list of many workspaces waited for some hundreds of
+  // small readings one by one, which on a computer that is busy took longer than a question may
+  const [now, face] = await Promise.all([nowOf(ctx, ws._id), faceOf(ctx, ws)])
+  const [facts, call] = await Promise.all([factsOf(ctx, ws, machine, now, read.running), callOf(ctx, ws, face, machine, read.calls)])
   const { status, failure, stopping } = workspaceStatus(facts, Date.now())
-  const face = await faceOf(ctx, ws)
-  const call = await callOf(ctx, ws, face, machine)
   const waitsOn = await waitsOnOf(ctx, ws, now, face, status, call)
   return {
     key: ws.key,
@@ -257,56 +220,12 @@ async function summary(ctx: QueryCtx, ws: Doc<'workspaces'>, machine: Doc<'machi
     pinned: ws.pinned === true,
     // The screen the person chose for it to appear on, which is asked to show its page when its agent opens one
     showOn: ws.showOn ?? null,
-    // The steps of its start, each when it first happened: the person asked (the start was made),
-    // its machine took the start, the start's run began, It learned the conversation, its agent
-    // first said something through It, and how the start's run ended, with the app's exit code
-    milestones: {
-      asked: ws.createdAt,
-      claimed: ws.claimedAt ?? null,
-      began: ws.beganAt ?? null,
-      bound: ws.boundAt ?? null,
-      heard: now?.firstHeardAt ?? null,
-      ended: ws.ended ? { at: ws.ended.at, outcome: ws.ended.outcome, failure: ws.ended.failure ?? null, code: ws.ended.code ?? null } : null,
-    },
+    milestones: milestonesOf(ws, now),
     face: face ? { slug: face.slug, title: face.title, version: face.currentVersion! } : null,
     createdAt: ws.createdAt,
-    updatedAt: Math.max(ws.updatedAt, now?.said?.at ?? 0, now?.doing?.at ?? 0, call?.at ?? 0),
+    updatedAt: lastOf(ws, now, call),
     archivedAt: ws.archivedAt ?? null,
   }
-}
-
-/** Notes one of a workspace's messages, and lets go of the oldest past what is kept. */
-export async function addMessage(
-  ctx: MutationCtx,
-  ws: Doc<'workspaces'>,
-  who: 'person' | 'agent',
-  text: string,
-  actionId?: Id<'actions'>,
-  answers?: Doc<'workspaceMessages'>['answers'],
-  files?: Doc<'attachments'>['files'],
-) {
-  const at = Date.now()
-  await ctx.db.insert('workspaceMessages', {
-    userId: ws.userId,
-    workspaceId: ws._id,
-    who,
-    text,
-    at,
-    ...(actionId ? { actionId } : {}),
-    ...(answers ? { answers } : {}),
-    ...(files?.length ? { files: files.map((f) => ({ name: f.name, type: f.type, size: f.size })) } : {}),
-  })
-  const now = await nowOf(ctx, ws._id)
-  const count = (now?.messages ?? 0) + 1
-  const over = Math.max(0, count - LIMITS.workspaceMessages)
-  if (over) {
-    const oldest = await ctx.db
-      .query('workspaceMessages')
-      .withIndex('by_workspace', (q) => q.eq('workspaceId', ws._id))
-      .take(over)
-    for (const m of oldest) await ctx.db.delete(m._id)
-  }
-  await setNow(ctx, ws, now, { messages: count - over, ...(who === 'person' ? { heardAt: at } : {}) })
 }
 
 /**
@@ -314,7 +233,9 @@ export async function addMessage(
  * connected there, in a folder of that machine, in one of the app's modes or its default. The
  * workspace is made with its own record and its start, an action addressed to that machine,
  * which the machine's connector takes from its inbox and runs with the app's own command. The
- * same `clientId` sent again, as after a lost answer, is the same start.
+ * same `clientId` sent again, as after a lost answer, is the same start. One that starts again what
+ * failed, just as it was (`againId`), is answered with the start that followed that already, where
+ * one did: pressed in two browsers, or late by one that was cut off, it is one start.
  *
  * Files the person sent with what they asked go with the start as files go with a page's action
  * (files.ts). The first asking names them (`files`): the workspace is made with its record, and
@@ -353,6 +274,9 @@ export const start = mutation({
     const c = await requireOwner(ctx, args.expectedSession)
     const userId = c.user._id
     if (!CLIENT_ID.test(args.clientId)) fail('invalid', 'That is not a start id.')
+    const failed = againOf(args.clientId)
+    const followed = failed && (await startedAgainAs(ctx, userId, failed))
+    if (followed) return { key: followed }
     const again = await ctx.db
       .query('workspaces')
       .withIndex('by_user_client', (q) => q.eq('userId', userId).eq('clientId', args.clientId))
@@ -407,7 +331,7 @@ export const start = mutation({
     if (args.showOn !== undefined) {
       const d = await ownDisplay(ctx, userId, args.showOn)
       if (!(await stillPaired(ctx, d))) fail('unavailable', 'That screen is not paired now. Pair it again to show pages there.', { notPaired: true })
-      if (d.lockedTo) fail('conflict', 'That screen is locked to another page. Unlock it there first.', { locked: true })
+      if (d.lockedTo) fail('conflict', 'That screen is locked to another page. Unlock it under Displays.', { locked: true })
     }
     const sent = args.files?.length ? args.files : undefined
     const payload: StartPayload = {
@@ -513,8 +437,10 @@ async function begin(ctx: MutationCtx, ws: Doc<'workspaces'>, page: Doc<'artifac
   const now = Date.now()
   await ctx.db.patch(ws._id, { start: actionId, held: undefined, updatedAt: now })
   await addMessage(ctx, ws, 'person', prompt, actionId, undefined, files?.files)
+  // Written only where another folder heads the list: every report of the machine's writes the same
+  // record, and starts and reports that write it in one moment are in each other's way
   const machine = await ctx.db.get(ws.machineId)
-  if (machine)
+  if (machine && machine.folders?.[0]?.path !== ws.folder)
     await ctx.db.patch(machine._id, {
       folders: [{ path: ws.folder, name: nameOfFolder(ws.folder), at: now }, ...(machine.folders ?? []).filter((f) => f.path !== ws.folder)].slice(
         0,
@@ -553,7 +479,7 @@ async function makeRoom(ctx: MutationCtx, userId: Id<'users'>): Promise<void> {
     .first()
   if (!oldest) {
     log('quota.reached', { what: 'workspaces', who: userId, max: LIMITS.workspaces }, 'warn')
-    fail('limit', `You have ${LIMITS.workspaces} workspaces. Archive one to make room for another.`)
+    fail('limit', `It has ${LIMITS.workspaces} workspaces, the most it keeps, and none is archived. Archive one to make room for another.`)
   }
   await removeWorkspace(ctx, oldest)
   log('workspace.removed', { userId, workspaceId: oldest._id, why: 'room' })
@@ -632,6 +558,22 @@ export const forgetMessages = internalMutation({
   },
 })
 
+/** Workspaces as a list has them, in the order given: what several of them share, their machines and the calls that are open, is read once. */
+async function listed(ctx: QueryCtx, userId: Id<'users'>, all: Doc<'workspaces'>[]) {
+  if (!all.length) return []
+  const machines = new Map<string, Doc<'machines'> | null>()
+  const [open] = await Promise.all([
+    ctx.db
+      .query('calls')
+      .withIndex('by_user_open', (q) => q.eq('userId', userId).eq('open', true))
+      .take(MOST_OPEN),
+    ...[...new Set(all.map((ws) => ws.machineId))].map(async (id) => machines.set(id, await ctx.db.get(id))),
+  ])
+  const calls = new Map<string, Doc<'calls'>>(open.map((c) => [c.artifactId, c]))
+  const running: Running = new Map()
+  return Promise.all(all.map((ws) => summary(ctx, ws, machines.get(ws.machineId) ?? null, 2, { calls, running })))
+}
+
 /** Every workspace of the person's that is not archived, the one most lately active first. */
 export const list = query({
   args: {},
@@ -642,14 +584,9 @@ export const list = query({
       .withIndex('by_user_archived', (q) => q.eq('userId', user._id).eq('archivedAt', undefined))
       .order('desc')
       .take(LIMITS.workspaces)
-    const machines = new Map<string, Doc<'machines'> | null>()
-    const out = []
-    for (const ws of all) {
-      // Its start waits for the files sent with it, and it is nobody's to see yet
-      if (ws.held) continue
-      if (!machines.has(ws.machineId)) machines.set(ws.machineId, await ctx.db.get(ws.machineId))
-      out.push(await summary(ctx, ws, machines.get(ws.machineId) ?? null))
-    }
+    // One whose start waits for the files sent with it is nobody's to see yet
+    const shown = all.filter((ws) => !ws.held)
+    const out = await listed(ctx, user._id, shown)
     return out.sort((a, b) => b.updatedAt - a.updatedAt)
   },
 })
@@ -663,7 +600,7 @@ const archivedCursor = (ws: Doc<'workspaces'>) => `${ws.archivedAt}.${ws.key}`
 /**
  * The person's archived workspaces, the one archived most lately first, a page at a time, each as
  * `list` gives a workspace; and how many there are. `numItems` of 0 gives the count alone, which
- * is all the foot of Pages needs until the list is opened. `next` carries on from where a page
+ * is all Pages needs until the list is opened. `next` carries on from where a page
  * ended, and is null after the last: a workspace archived or brought back meanwhile shifts what
  * is left, and nothing is given twice.
  */
@@ -689,12 +626,7 @@ export const archived = query({
       from = after === -1 ? sorted.length : after
     }
     const shown = sorted.slice(from, from + n)
-    const machines = new Map<string, Doc<'machines'> | null>()
-    const workspaces = []
-    for (const ws of shown) {
-      if (!machines.has(ws.machineId)) machines.set(ws.machineId, await ctx.db.get(ws.machineId))
-      workspaces.push(await summary(ctx, ws, machines.get(ws.machineId) ?? null))
-    }
+    const workspaces = await listed(ctx, user._id, shown)
     const last = shown.at(-1)
     return { count: all.length, workspaces, next: n > 0 && last && from + n < sorted.length ? archivedCursor(last) : null }
   },
@@ -720,7 +652,13 @@ export const prompt = query({
     const itsOwn = first && ws.start !== undefined && first.actionId === ws.start ? first : null
     const said = start ? startPayloadOf(start.payload)?.prompt : undefined
     const files = start?.files ?? itsOwn?.files ?? []
-    return { prompt: said ?? itsOwn?.text ?? null, files: files.map((f) => ({ name: f.name, type: f.type, size: f.size })) }
+    return {
+      prompt: said ?? itsOwn?.text ?? null,
+      files: files.map((f) => ({ name: f.name, type: f.type, size: f.size })),
+      // The model and the effort chosen for it, for a start again to be made with them
+      model: ws.model ?? null,
+      effort: ws.effort ?? null,
+    }
   },
 })
 
@@ -745,15 +683,132 @@ export const showOn = mutation({
     if (face) {
       const came = await showOnDisplay(ctx, d, face)
       if (came === 'notPaired') fail('unavailable', 'That screen is not paired now. Pair it again to show pages there.', { notPaired: true })
-      if (came === 'locked') fail('conflict', 'That screen is locked to another page. Unlock it there first.', { locked: true })
+      if (came === 'locked') fail('conflict', 'That screen is locked to another page. Unlock it under Displays.', { locked: true })
       if (ws.showOn !== undefined) await ctx.db.patch(ws._id, { showOn: undefined })
       log('display.shown_by_person', { userId: user._id, displayId: d._id })
       return { shown: true, waiting: false }
     }
     if (!(await stillPaired(ctx, d))) fail('unavailable', 'That screen is not paired now. Pair it again to show pages there.', { notPaired: true })
-    if (d.lockedTo) fail('conflict', 'That screen is locked to another page. Unlock it there first.', { locked: true })
+    if (d.lockedTo) fail('conflict', 'That screen is locked to another page. Unlock it under Displays.', { locked: true })
     if (ws.showOn !== d._id) await ctx.db.patch(ws._id, { showOn: d._id })
     return { shown: false, waiting: true }
+  },
+})
+
+/** Which run this is among all there are of any conversation, as the site is told it and names it in a stop. */
+const runIdentity = (machineId: Id<'machines'>, r: { harness: string; sessionId: string; run?: string; since: number }): string =>
+  JSON.stringify([machineId, r.harness, r.sessionId, r.run ?? r.since])
+
+/** A workspace's conversation as the site shows it, the oldest first. `actions` are the newest things sent to it. */
+async function messagesOf(ctx: QueryCtx, ws: Doc<'workspaces'>, actions: Doc<'actions'>[]) {
+  const messages = (
+    await ctx.db
+      .query('workspaceMessages')
+      .withIndex('by_workspace', (q) => q.eq('workspaceId', ws._id))
+      .order('desc')
+      .take(LIMITS.workspaceMessages)
+  ).reverse()
+  // The action each of the person's messages went as: among the newest read above, or else by
+  // itself. One whose record has gone was handed over more than a week ago, or never taken in a month
+  const sent = new Map<string, Doc<'actions'> | null>(actions.map((x) => [x._id, x]))
+  for (const m of messages) if (m.actionId && !sent.has(m.actionId)) sent.set(m.actionId, await ctx.db.get(m.actionId))
+  return messages.map((m) => {
+    const x = m.actionId ? (sent.get(m.actionId) ?? null) : null
+    return {
+      id: m._id,
+      who: m.who,
+      text: m.text,
+      at: m.at,
+      actionId: m.actionId ?? null,
+      // Where it has got to, for one of the person's that It still keeps the record of
+      fate: x ? fateOf(x) : null,
+      handedAt: x?.delivery === 'handed_off' && x.route !== 'stopped' ? (x.handedAt ?? null) : null,
+      // The call it answers, where it is what the small page of a call sent when the person answered there
+      answers: answeredOf(m.answers),
+      // The files sent with it, by their names, kinds and sizes, numbered from 1 in this order
+      files: m.files ?? null,
+    }
+  })
+}
+/** The newest things sent to a workspace. */
+const actionsOf = (ctx: QueryCtx, ws: Doc<'workspaces'>) =>
+  ctx.db
+    .query('actions')
+    .withIndex('by_artifact', (q) => q.eq('artifactId', ws.page))
+    .order('desc')
+    .take(ACTIONS_SHOWN)
+
+/** A workspace's conversation by itself: read again, and sent again, only where something in it changes. */
+export const messages = query({
+  args: { key: v.string() },
+  handler: async (ctx, { key }) => {
+    const { user } = await requireBrowser(ctx)
+    const ws = await ownWorkspace(ctx, user._id, key)
+    return messagesOf(ctx, ws, await actionsOf(ctx, ws))
+  },
+})
+
+/** A workspace but for its conversation: its pages, the one it shows, and how its agent stands. `actions` are the newest things sent to it. */
+async function standingOf(ctx: QueryCtx, user: Doc<'users'>, ws: Doc<'workspaces'>, actions: Doc<'actions'>[]) {
+  const machine = await ctx.db.get(ws.machineId)
+  const pages = ws.conversation
+    ? (
+        await ctx.db
+          .query('artifacts')
+          .withIndex('by_user_conversation', (q) => q.eq('userId', user._id).eq('session.harness', ws.harness).eq('session.id', ws.conversation))
+          .take(QUOTA.artifacts)
+      )
+        .filter((a) => a.machineId === ws.machineId && a.currentVersion !== undefined && a.workspace === undefined)
+        .sort((a, b) => b.updatedAt - a.updatedAt)
+    : []
+  const at = noted(ws)
+  const run = machine && !machine.revoked ? (machine.runs ?? []).find((r) => r.harness === at.harness && r.sessionId === at.sessionId) : undefined
+  return {
+    ...(await summary(ctx, ws, machine, LIMITS.workspaceDoings)),
+    // With the system it runs on, by which a command for its terminal is written: a screen is not given the machines, and is shown the same command
+    machine: { id: ws.machineId, name: machine?.name ?? null, system: machine?.system ?? null },
+    bound: ws.conversation !== undefined,
+    // The agent app's own id for the conversation, as a page gives its conversation's: what resumes it in a terminal
+    conversation: ws.conversation ?? null,
+    machineSeenAt: machine && !machine.revoked && machine.connectorVersion !== undefined && machine.offAt === undefined ? machine.lastSeenAt : null,
+    machineGone: !machine || machine.revoked,
+    pages: pages.map((a) => ({ slug: a.slug, title: a.title, version: a.currentVersion!, updatedAt: a.updatedAt })),
+    turn: ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }) : null,
+    run: run ? { since: run.since, stopping: run.stop === true, identity: runIdentity(ws.machineId, run) } : null,
+    // Where what was sent to the workspace has got to, newest first, in the shape `actions.forArtifact` gives for a page
+    actions: actions.map((x) => ({
+      id: x._id,
+      name: x.name,
+      at: x.createdAt,
+      madeAt: madeOf(x),
+      delivery: x.delivery,
+      route: x.route ?? null,
+      outcome: x.outcome ?? null,
+      handedAt: x.handedAt ?? null,
+      settledAt: x.settledAt ?? null,
+    })),
+    startedOn: ws.startedOn ?? null,
+    stoppedAt: ws.stoppedAt ?? null,
+    // What it was started again as, for a browser that still has it open to lead there
+    again: await startedAgainAs(ctx, user._id, ws.key),
+  }
+}
+
+/**
+ * One workspace without its conversation, which `messages` gives by itself. `newest` is the last
+ * message of that conversation, by which whoever puts the two together sees that they belong together.
+ */
+export const standing = query({
+  args: { key: v.string() },
+  handler: async (ctx, { key }) => {
+    const { user } = await requireBrowser(ctx)
+    const ws = await ownWorkspace(ctx, user._id, key)
+    const newest = await ctx.db
+      .query('workspaceMessages')
+      .withIndex('by_workspace', (q) => q.eq('workspaceId', ws._id))
+      .order('desc')
+      .first()
+    return { ...(await standingOf(ctx, user, ws, await actionsOf(ctx, ws))), newest: newest?._id ?? null }
   },
 })
 
@@ -763,79 +818,8 @@ export const get = query({
   handler: async (ctx, { key }) => {
     const { user } = await requireBrowser(ctx)
     const ws = await ownWorkspace(ctx, user._id, key)
-    const machine = await ctx.db.get(ws.machineId)
-    const messages = (
-      await ctx.db
-        .query('workspaceMessages')
-        .withIndex('by_workspace', (q) => q.eq('workspaceId', ws._id))
-        .order('desc')
-        .take(LIMITS.workspaceMessages)
-    ).reverse()
-    const pages = ws.conversation
-      ? (
-          await ctx.db
-            .query('artifacts')
-            .withIndex('by_user_conversation', (q) => q.eq('userId', user._id).eq('session.harness', ws.harness).eq('session.id', ws.conversation))
-            .take(QUOTA.artifacts)
-        )
-          .filter((a) => a.machineId === ws.machineId && a.currentVersion !== undefined && a.workspace === undefined)
-          .sort((a, b) => b.updatedAt - a.updatedAt)
-      : []
-    const actions = await ctx.db
-      .query('actions')
-      .withIndex('by_artifact', (q) => q.eq('artifactId', ws.page))
-      .order('desc')
-      .take(ACTIONS_SHOWN)
-    const at = noted(ws)
-    const run = machine && !machine.revoked ? (machine.runs ?? []).find((r) => r.harness === at.harness && r.sessionId === at.sessionId) : undefined
-    // The action each of the person's messages went as: among the newest read above, or else by
-    // itself. One whose record has gone was handed over more than a week ago, or never taken in a month
-    const sent = new Map<string, Doc<'actions'> | null>(actions.map((x) => [x._id, x]))
-    for (const m of messages) if (m.actionId && !sent.has(m.actionId)) sent.set(m.actionId, await ctx.db.get(m.actionId))
-    return {
-      ...(await summary(ctx, ws, machine, LIMITS.workspaceDoings)),
-      bound: ws.conversation !== undefined,
-      // The agent app's own id for the conversation, as a page gives its conversation's: what resumes it in a terminal
-      conversation: ws.conversation ?? null,
-      machineSeenAt: machine && !machine.revoked && machine.connectorVersion !== undefined && machine.offAt === undefined ? machine.lastSeenAt : null,
-      machineGone: !machine || machine.revoked,
-      messages: messages.map((m) => {
-        const x = m.actionId ? (sent.get(m.actionId) ?? null) : null
-        return {
-          id: m._id,
-          who: m.who,
-          text: m.text,
-          at: m.at,
-          actionId: m.actionId ?? null,
-          // Where it has got to, for one of the person's that It still keeps the record of
-          fate: x ? fateOf(x) : null,
-          handedAt: x?.delivery === 'handed_off' && x.route !== 'stopped' ? (x.handedAt ?? null) : null,
-          // The call it answers, where it is what the small page of a call sent when the person answered there
-          answers: answeredOf(m.answers),
-          // The files sent with it, by their names, kinds and sizes, numbered from 1 in this order
-          files: m.files ?? null,
-        }
-      }),
-      pages: pages.map((a) => ({ slug: a.slug, title: a.title, version: a.currentVersion!, updatedAt: a.updatedAt })),
-      turn: ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }) : null,
-      run: run
-        ? { since: run.since, stopping: run.stop === true, identity: JSON.stringify([ws.machineId, run.harness, run.sessionId, run.run ?? run.since]) }
-        : null,
-      // Where what was sent to the workspace has got to, newest first, in the shape `actions.forArtifact` gives for a page
-      actions: actions.map((x) => ({
-        id: x._id,
-        name: x.name,
-        at: x.createdAt,
-        madeAt: madeOf(x),
-        delivery: x.delivery,
-        route: x.route ?? null,
-        outcome: x.outcome ?? null,
-        handedAt: x.handedAt ?? null,
-        settledAt: x.settledAt ?? null,
-      })),
-      startedOn: ws.startedOn ?? null,
-      stoppedAt: ws.stoppedAt ?? null,
-    }
+    const actions = await actionsOf(ctx, ws)
+    return { ...(await standingOf(ctx, user, ws, actions)), messages: await messagesOf(ctx, ws, actions) }
   },
 })
 
@@ -914,11 +898,27 @@ export const message = mutation({
  * among its machine's stops (`machines.me`), under its conversation or, until It knows that, under
  * the workspace's id, and its machine's connector puts it to the thread as T3 Code's own Stop.
  * What is typed afterwards sets it going again. Answers whether there was anything to stop.
+ *
+ * `expectedRun` and `expectedTurn` say what was at work as Stop was pressed, by the run's name and
+ * by when the turn began, each nothing where there was none. A stop pressed while It cannot be
+ * reached comes once it can, and what has begun since is none of what the person stopped: it goes
+ * on, and the answer is that there was nothing to stop, as of Stop above a page. The start's own
+ * work is what every stop was pressed after, whatever had been said of it by then. `madeAt` says
+ * when it was pressed, and what the person typed or did after that is kept, wherever they did it.
  */
 export const stop = mutation({
-  args: { key: v.string(), expectedSession: v.optional(v.string()) },
-  handler: async (ctx, { key, expectedSession }) => {
-    const { user } = await requireOwner(ctx, expectedSession)
+  args: {
+    key: v.string(),
+    expectedRun: v.optional(v.union(v.string(), v.null())),
+    expectedTurn: v.optional(v.union(v.number(), v.null())),
+    madeAt: v.optional(v.number()),
+    madeWithin: v.optional(v.number()),
+    expectedSession: v.optional(v.string()),
+  },
+  handler: async (ctx, { key, expectedRun, expectedTurn, madeAt: said, madeWithin, expectedSession }) => {
+    const c = await requireOwner(ctx, expectedSession)
+    const { user } = c
+    const pressed = pressedAt(c, said, madeWithin)
     const ws = await ownWorkspace(ctx, user._id, key)
     await rateLimit(ctx, 'workspaceEdit', user._id)
     const page = (await ctx.db.get(ws.page)) ?? fail('not_found', 'No such workspace.')
@@ -928,24 +928,30 @@ export const stop = mutation({
     const turn = ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }) : null
     const start = ws.start ? await ctx.db.get(ws.start) : null
     const begun = !start || start.delivery === 'handed_off'
+    const lastHeard = (await nowOf(ctx, ws._id))?.heardAt ?? 0
+    const turning = turn !== null && turn.endedAt === null
+    if (begun && expectedRun !== undefined && (run || turning)) {
+      // The run its start began, and of a thread of T3 Code, whose runs It does not hold, whatever came of the start before the person sent more
+      const ofStart = run ? ws.run !== undefined && ws.run.name === run.run : ws.via === 't3' && lastHeard <= (start?.createdAt ?? 0)
+      if (!ofStart && (run ? runIdentity(ws.machineId, run) !== expectedRun : turn?.since !== expectedTurn)) return { stopping: false }
+    }
     // A thread of T3 Code is no run of It's, and It cannot tell whether it is at work: once T3 Code
     // has launched it, a stop is always put to it, through the stops its machine is told of
     const inThread = ws.via === 't3' && begun && ws.ended !== undefined && ws.ended.outcome !== 'failed'
-    if (begun && !run && !inThread && !(turn && turn.endedAt === null) && !page.waiting && !(await pagesWait(ctx, ws))) return { stopping: false }
     const now = Date.now()
+    if (begun && !run && !inThread && !turning && !(await waitsSince(ctx, ws, page, pressed))) return { stopping: false }
     // A stop asked again before anything was typed to it or ran since the last one is the same stop: it is counted once
-    const lastHeard = ws.stoppedAt !== undefined ? ((await nowOf(ctx, ws._id))?.heardAt ?? 0) : 0
     const stoppedBefore = ws.stoppedAt !== undefined && Math.max(turn?.since ?? 0, run?.since ?? 0, lastHeard) <= ws.stoppedAt
     if (start && !begun) await dropStopped(ctx, start)
     await ctx.db.patch(ws._id, { stoppedAt: now, updatedAt: now })
     // Counted: that the person asked a workspace that had something to stop to stop, and in which agent app
     if (!stoppedBefore) await counted(ctx, 'workspace.stop_requested', { agent: agentWord(ws.harness) })
-    await ctx.db.patch(page._id, { stoppedThrough: now })
+    await ctx.db.patch(page._id, { stoppedThrough: pressed })
     // A call its agent had open is about what the stop ends, and ends unanswered: the workspace's
     // own here, and those of its conversation's pages with the conversation (`stopConversation`)
     await endCallOn(ctx, page._id, 'stopped')
     let dropped = 0
-    if (machine && !machine.revoked && ws.conversation) dropped = await stopConversation(ctx, user._id, machine, page)
+    if (machine && !machine.revoked && ws.conversation) dropped = await stopConversation(ctx, user._id, machine, page, pressed)
     else {
       // Its conversation is not known yet: the run noted under its id is told to end, and what was
       // typed meanwhile goes. A thread of T3 Code launched for it is stopped by its machine, which
@@ -955,24 +961,41 @@ export const stop = mutation({
           runs: (machine.runs ?? []).map((r) => (r === run ? { ...r, stop: true } : r)),
           stops: [
             ...(machine.stops ?? []).filter((r) => r.harness !== at.harness || r.sessionId !== at.sessionId),
-            { ...at, at: now, ...(run?.run ? { run: run.run } : {}) },
+            { ...at, at: now, ...(pressed < now ? { pressed } : {}), ...(run?.run ? { run: run.run } : {}) },
           ].slice(-STOPS_KEPT),
         })
-      dropped = await dropOwnWaiting(ctx, page._id, now)
+      dropped = await dropOwnWaiting(ctx, page._id, pressed)
+      // And what was typed before the press in a browser that waited for It, which came after it
+      await dropMissed(ctx, await cameSince(ctx, user._id, pressed))
     }
     log('workspace.stop_asked', { userId: user._id, workspaceId: ws._id, running: run !== undefined, dropped })
     return { stopping: true }
   },
 })
 
-/** Whether anything waits on a page of a workspace's conversation, which would reopen it as what is typed to it does. */
-async function pagesWait(ctx: QueryCtx, ws: Doc<'workspaces'>): Promise<boolean> {
-  if (ws.conversation === undefined) return false
-  const pages = await ctx.db
-    .query('artifacts')
-    .withIndex('by_user_conversation', (q) => q.eq('userId', ws.userId).eq('session.harness', ws.harness).eq('session.id', ws.conversation))
-    .take(QUOTA.artifacts)
-  return pages.some((p) => p.machineId === ws.machineId && p.workspace === undefined && (p.waiting ?? 0) > 0)
+/** Whether anything from before a moment waits for a workspace: on its own record, or on a page of its conversation, which would reopen it as what is typed to it does. */
+async function waitsSince(ctx: QueryCtx, ws: Doc<'workspaces'>, own: Doc<'artifacts'>, before: number): Promise<boolean> {
+  const pages =
+    ws.conversation === undefined
+      ? []
+      : await ctx.db
+          .query('artifacts')
+          .withIndex('by_user_conversation', (q) => q.eq('userId', ws.userId).eq('session.harness', ws.harness).eq('session.id', ws.conversation))
+          .take(QUOTA.artifacts)
+  // By when it was made too: what a browser held while it waited for It comes after that moment, and just before the stop it held with it
+  const held = (await cameSince(ctx, ws.userId, before)).filter((x) => madeOf(x) <= before)
+  for (const p of [own, ...pages.filter((p) => p.machineId === ws.machineId && p.workspace === undefined)]) {
+    if (!p.waiting) continue
+    if (before >= Date.now() || held.some((x) => x.artifactId === p._id)) return true
+    for (const delivery of ['pending', 'leased'] as const) {
+      const first = await ctx.db
+        .query('actions')
+        .withIndex('by_artifact_delivery', (q) => q.eq('artifactId', p._id).eq('delivery', delivery).lte('createdAt', before))
+        .first()
+      if (first) return true
+    }
+  }
+  return false
 }
 
 /** Drops one batch of what waits on a workspace's own record from before a stop, and asks for the next. Answers how many it dropped. */
@@ -997,16 +1020,19 @@ export const dropRest = internalMutation({
   },
 })
 
-/** The person names a workspace. A name they gave is not replaced by one its agent gives. */
+/** The person names a workspace. A name they gave is not replaced by one its agent gives. What it was last active at stays as it was: that is news of its agent, and this is none. */
 export const rename = mutation({
-  args: { key: v.string(), title: v.string(), expectedSession: v.optional(v.string()) },
-  handler: async (ctx, { key, title, expectedSession }) => {
+  args: { key: v.string(), title: v.string(), over: v.optional(v.string()), expectedSession: v.optional(v.string()) },
+  handler: async (ctx, { key, title, over, expectedSession }) => {
     const { user } = await requireOwner(ctx, expectedSession)
     const ws = await ownWorkspace(ctx, user._id, key)
-    const clean = title.replace(/\s+/g, ' ').trim()
+    const named = (name: string) => name.replace(/\s+/g, ' ').trim()
+    const clean = named(title)
     if (!clean || clean.length > LIMITS.workspaceTitle) fail('invalid', `A workspace's name is 1 to ${LIMITS.workspaceTitle} characters.`)
     await rateLimit(ctx, 'workspaceEdit', user._id)
-    await ctx.db.patch(ws._id, { title: clean, titledBy: 'person', updatedAt: Date.now() })
+    if (over !== undefined && ws.titledBy === 'person' && ws.title !== named(over) && ws.title !== clean)
+      fail('conflict', `It was named “${ws.title}” on another screen meanwhile, and keeps that name and not “${clean}”.`)
+    await ctx.db.patch(ws._id, { title: clean, titledBy: 'person' })
     return null
   },
 })
@@ -1015,7 +1041,8 @@ export const rename = mutation({
  * The person puts a workspace away from Pages, or brings it back. Nothing about its agent's run
  * changes. A call its agent had open, for the workspace or for the page it shows, is put away with
  * it, unanswered, and is not brought back with it: the person put the question away. Its agent
- * calls for it no more until it is brought back (`attention.call`).
+ * calls for it no more until it is brought back (`attention.call`). What it was last active at
+ * stays as it was, put away or brought back.
  */
 export const archive = mutation({
   args: { key: v.string(), expectedSession: v.optional(v.string()) },
@@ -1037,7 +1064,7 @@ export const unarchive = mutation({
     const { user } = await requireOwner(ctx, expectedSession)
     const ws = await ownWorkspace(ctx, user._id, key)
     await rateLimit(ctx, 'workspaceEdit', user._id)
-    if (ws.archivedAt !== undefined) await ctx.db.patch(ws._id, { archivedAt: undefined, updatedAt: Date.now() })
+    if (ws.archivedAt !== undefined) await ctx.db.patch(ws._id, { archivedAt: undefined })
     return null
   },
 })
@@ -1176,10 +1203,7 @@ export const say = mutation({
     await rateLimit(ctx, 'workspaceSay', ws._id)
     const words = text.trim()
     if (words.length > LIMITS.workspaceSaid) fail('limit', `What is said is at most ${LIMITS.workspaceSaid} characters. Put anything longer on a page.`)
-    const now = await nowOf(ctx, ws._id)
-    const at = Date.now()
-    await setNow(ctx, ws, now, { said: words ? { text: words, at } : undefined, ...(words && now?.firstHeardAt === undefined ? { firstHeardAt: at } : {}) })
-    if (words) await addMessage(ctx, ws, 'agent', words)
+    await saidIn(ctx, ws, words, Date.now())
     return { said: words !== '' }
   },
 })

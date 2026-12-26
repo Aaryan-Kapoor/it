@@ -17,11 +17,11 @@ import {
   renameSync,
   rmSync,
   statSync,
+  unlinkSync,
   writeSync,
 } from 'node:fs'
 import { mkdir, open, rm } from 'node:fs/promises'
 import net from 'node:net'
-import os from 'node:os'
 import path from 'node:path'
 import { type Harness, PORTS, TOKEN_WAIT_MS, WORKSPACE_ID } from '@it/protocol'
 import { ConvexClient, ConvexHttpClient } from 'convex/browser'
@@ -30,12 +30,14 @@ import { ConvexError } from 'convex/values'
 import { importJWK, type JWK, SignJWT } from 'jose'
 import { agentAppsAbove } from './ancestry'
 import { CODEX_SHUT_SAID } from './codex-settings'
-import { installationHome } from './installation'
+import { home, inHome } from './home'
 import { keepToOwner, keepToOwnerAsync } from './owner'
 import { keepOriginal, putAbsent, removeOriginal, restoreAbsent } from './preserve'
 import { added, shellEnv } from './shell-env'
 
-export const VERSION = '0.1.50'
+export { home, inHome } from './home'
+
+export const VERSION = '0.1.51'
 export const api: any = anyApi
 
 /** A failure the person or agent can act on. `hint` says what to do next. */
@@ -58,19 +60,6 @@ export class Problem extends Error {
 }
 
 // ---------- files on this machine ----------
-
-// An IT_HOME that is set and empty names no folder, and is taken for not being set. One named
-// from where the shell stands is read from there once and for all: a file's address made from
-// it is then the same file when it is written into a service or a launcher, which start from
-// somewhere else.
-let resolvedHome: { setting: string | undefined; folder: string } | undefined
-export const home = () => {
-  const setting = process.env.IT_HOME
-  if (!resolvedHome || resolvedHome.setting !== setting)
-    resolvedHome = { setting, folder: setting ? path.resolve(setting) : (installationHome() ?? path.join(os.homedir(), '.it')) }
-  return resolvedHome.folder
-}
-export const inHome = (...parts: string[]) => path.join(home(), ...parts)
 
 /**
  * A piece of text as PowerShell reads it back exactly. Between apostrophes nothing is more
@@ -208,6 +197,22 @@ export function rename(from: string, to: string): void {
       if (process.platform !== 'win32' || tries >= 30 || !['EPERM', 'EACCES', 'EBUSY'].includes((err as NodeJS.ErrnoException).code ?? '')) throw err
       Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100)
     }
+  }
+}
+
+/**
+ * Takes away one of the two names of a file that was just given its second by `linkSync`. Where
+ * there is no such name nothing is done.
+ *
+ * It is done by `unlinkSync`, and with nothing asked about the file first. Windows can come to
+ * refuse for good that a file be replaced which was looked up (`stat`) while it had two names,
+ * and `rmSync` looks a file up before it removes it, in Node and in Bun from 1.4 on.
+ */
+export function dropName(file: string): void {
+  try {
+    unlinkSync(file)
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw err
   }
 }
 
@@ -1267,6 +1272,11 @@ function piecesOf(stream: ReadableStream<Uint8Array>): Pieces {
   }
 }
 
+/** How many requests this program has sent by `direct` to each place, by its origin, that have not been answered yet. */
+const unanswered = new Map<string, number>()
+/** How many requests this program has sent by `direct` to the place an address is at that have not been answered yet. */
+export const awaited = (address: string): number => unanswered.get(new URL(address).origin) ?? 0
+
 /**
  * One request to It's backend or its door, taken and answered as `fetch` takes and answers one,
  * and sent as `ask` sends it: on a connection of this program's own, which no proxy named in
@@ -1303,22 +1313,30 @@ export async function direct(
     throw unsendable('a header of it cannot be one')
   }
   headers.set('host', url.host)
-  const answered = await ask(
-    // An address that names no port means the one plain http is asked at. One that names a port means that port and no other
-    { host: url.hostname.replace(/^\[|\]$/g, ''), port: url.port === '' ? 80 : Number(url.port) },
-    {
-      method: init.method?.toUpperCase(),
-      path: `${url.pathname}${url.search}`,
-      headers,
-      body:
-        body instanceof ArrayBuffer
-          ? new Uint8Array(body)
-          : stream
-            ? piecesOf(body as ReadableStream<Uint8Array>)
-            : (body as string | Uint8Array | Pieces | undefined),
-      signal: init.signal ?? undefined,
-    },
-  )
+  unanswered.set(url.origin, (unanswered.get(url.origin) ?? 0) + 1)
+  let answered: Answered
+  try {
+    answered = await ask(
+      // An address that names no port means the one plain http is asked at. One that names a port means that port and no other
+      { host: url.hostname.replace(/^\[|\]$/g, ''), port: url.port === '' ? 80 : Number(url.port) },
+      {
+        method: init.method?.toUpperCase(),
+        path: `${url.pathname}${url.search}`,
+        headers,
+        body:
+          body instanceof ArrayBuffer
+            ? new Uint8Array(body)
+            : stream
+              ? piecesOf(body as ReadableStream<Uint8Array>)
+              : (body as string | Uint8Array | Pieces | undefined),
+        signal: init.signal ?? undefined,
+      },
+    )
+  } finally {
+    const left = unanswered.get(url.origin)! - 1
+    if (left) unanswered.set(url.origin, left)
+    else unanswered.delete(url.origin)
+  }
   if (answered.status > 599) throw notHttp()
   const empty = answered.status === 204 || answered.status === 205 || answered.status === 304
   return new Response(empty ? null : new Uint8Array(answered.body), { status: answered.status, headers: answered.headers })
@@ -1624,7 +1642,7 @@ export async function token(
     // nothing of whether the machine was revoked, and is not taken for it
     throw new Problem('It refused this machine’s proof of who it is, and did not say why in words this program knows. Try again in a moment.', 'refused')
   }
-  if (r.status === 429) throw new Problem('Too many requests from this machine. Try again shortly.', 'rate_limited')
+  if (r.status === 429) throw new Problem('Too many requests from this machine. Try again in a moment.', 'rate_limited')
   // Trouble on the backend's side, not a refusal: a burst of commands all asking for a token at
   // the same instant can trip over each other there. Asked again, a moment later, a few times,
   // and after that said as trouble that will pass, not as an error of the caller's.
