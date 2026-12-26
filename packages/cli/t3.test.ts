@@ -8,7 +8,7 @@ import http from 'node:http'
 import net, { type AddressInfo } from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
-import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import {
   addressOf,
   conversationsOf,
@@ -20,6 +20,7 @@ import {
   refusedFor,
   sendEnded,
   sendIds,
+  type T3,
   type T3Search,
   t3Command,
   t3Counted,
@@ -29,6 +30,7 @@ import {
   t3Running,
   t3RunsIn,
   t3RunsNow,
+  t3Said,
   t3Search,
   t3Server,
   t3Tells,
@@ -809,11 +811,19 @@ describe.skipIf(process.platform === 'win32')('the thread that runs a conversati
     writeFileSync(program, '#!/bin/sh\necho \'{"token":"a-session"}\'\n')
     chmodSync(program, 0o755)
     const read: string[] = []
-    const answers = http.createServer((req, res) => {
+    let listings = 0
+    /** What an answer waits for before it is given, by the thread it is of, and `shell` for the listing. */
+    const until = new Map<string, Promise<void>>()
+    const answers = http.createServer(async (req, res) => {
       const json = (status: number, body: unknown) => res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify(body))
-      if (req.url === '/api/orchestration/shell') return json(200, { projects: [{ id: 'site', workspaceRoot: '/work/site' }], threads: listed })
+      if (req.url === '/api/orchestration/shell') {
+        listings++
+        await until.get('shell')
+        return json(200, { projects: [{ id: 'site', workspaceRoot: '/work/site' }], threads: listed })
+      }
       const id = decodeURIComponent(/^\/api\/orchestration\/threads\/([^/]+)\/bounded$/.exec(req.url ?? '')?.[1] ?? '')
       read.push(id)
+      await until.get(id)
       return id in snapshots ? json(200, snapshots[id]) : json(404, {})
     })
     await new Promise<void>((r) => answers.listen(0, '127.0.0.1', r))
@@ -821,6 +831,9 @@ describe.skipIf(process.platform === 'win32')('the thread that runs a conversati
       t3: { origin: `http://127.0.0.1:${(answers.address() as AddressInfo).port}`, home: folder, command: [program] },
       program,
       read,
+      until,
+      /** How many times the threads were listed. */
+      asked: () => listings,
       close: () => {
         answers.closeAllConnections()
         answers.close()
@@ -894,6 +907,146 @@ describe.skipIf(process.platform === 'win32')('the thread that runs a conversati
       expect(await t3Running(found.t3, { harness: 'codex', ids: ['codex-conversation'] }, 'gone')).toBeUndefined()
     } finally {
       found.close()
+    }
+  })
+
+  test('is asked for dozens of conversations heard from at one moment as for one of them, and again a moment later', async () => {
+    // Each changed a second before the last, so that the eight that are looked into are the same ones every time
+    const changedAt = (i: number) => new Date(Date.now() - 60_000 - i * 1000).toISOString()
+    const lively = Array.from({ length: 20 }, (_, i) => ({ id: `lively-${i}`, projectId: 'site', providerInstanceId: 'codex', updatedAt: changedAt(i) }))
+    const snapshots = Object.fromEntries(lively.map((t) => [t.id, switched(t.id, [{ ...codex, nativeId: `other-${t.id}` }], codex.provider)]))
+    const listing: Record<string, unknown>[] = [...lively]
+    const found = await server(listing, snapshots)
+    // Time passes only where the test says so: on a busy machine the looks themselves may take longer than an answer is kept
+    let clock = performance.now()
+    vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    try {
+      const said = t3Said()
+      const look = (id: string) => t3Running(found.t3, { harness: 'codex', ids: [id], cwd: '/work/site' }, undefined, undefined, said)
+      expect(await Promise.all(Array.from({ length: 40 }, (_, n) => look(`in-no-thread-${n}`)))).toEqual(Array.from({ length: 40 }, () => undefined))
+      expect([found.asked(), found.read.length, new Set(found.read).size]).toEqual([1, 8, 8])
+      // Each still finds its own thread by what was said to all of them
+      const theirs = found.read[0]!
+      expect(await look(`other-${theirs}`)).toEqual({ thread: theirs, before: [] })
+      expect([found.asked(), found.read.length]).toEqual([1, 8])
+
+      // A while later the threads are listed again, and one that has not changed since it was read is not read again
+      clock += 20_000
+      found.read.length = 0
+      expect(await look('in-no-thread-0')).toBeUndefined()
+      expect([found.asked(), found.read]).toEqual([2, []])
+      // One that has changed is, and so is one that is in the middle of a run, whatever is said of when it changed
+      clock += 20_000
+      const [changed, running] = lively.filter((t) => t.id !== theirs && snapshots[t.id]).slice(0, 2)
+      Object.assign(changed!, { updatedAt: new Date().toISOString() })
+      Object.assign(running!, { activeRunId: 'run-1' })
+      snapshots[changed!.id] = switched(changed!.id, [codex], codex.provider)
+      expect(await look('codex-conversation')).toEqual({ thread: changed!.id, before: [] })
+      expect(found.read).toContain(changed!.id)
+      clock += 20_000
+      found.read.length = 0
+      snapshots[running!.id] = switched(running!.id, [{ ...codex, nativeId: 'begun-since' }], codex.provider)
+      expect(await look('begun-since')).toEqual({ thread: running!.id, before: [] })
+      expect(found.read).toEqual([running!.id])
+    } finally {
+      vi.mocked(performance.now).mockRestore()
+      found.close()
+    }
+  })
+
+  test.each(['shell', 'its-thread'])(
+    'is found by a look that has time left, though the look that asked T3 Code first for what both wait for (%s) has given up',
+    async (slow) => {
+      const listed = [{ id: 'its-thread', projectId: 'site', providerInstanceId: 'codex', activeRunId: 'run-1', updatedAt: recently() }]
+      const found = await server(listed, { 'its-thread': switched('its-thread', [codex], codex.provider) })
+      let answer = () => {}
+      found.until.set(
+        slow,
+        new Promise((resolve) => {
+          answer = resolve
+        }),
+      )
+      try {
+        const said = t3Said()
+        const first = new AbortController()
+        const look = (id: string, signal?: AbortSignal) => t3Running(found.t3, { harness: 'codex', ids: [id], cwd: '/work/site' }, undefined, signal, said)
+        const gaveUp = look('in-no-thread', first.signal)
+        await vi.waitFor(() => expect(slow === 'shell' ? found.asked() : found.read.length).toBe(1), { timeout: 5000 })
+        const waiting = look('codex-conversation')
+        first.abort()
+        // The first waits no longer than its own time, whatever T3 Code still has to say
+        expect(await gaveUp).toBeUndefined()
+        answer()
+        expect(await waiting).toEqual({ thread: 'its-thread', before: [] })
+        // And both were asked for once
+        expect([found.asked(), found.read.length]).toEqual([1, 1])
+      } finally {
+        answer()
+        found.close()
+      }
+    },
+  )
+
+  test('is read again while T3 Code names no conversation of the thread, though it says that the thread has not changed', async () => {
+    const listed = [{ id: 'its-thread', projectId: 'site', providerInstanceId: 'codex', updatedAt: recently() }]
+    const snapshots: Record<string, unknown> = { 'its-thread': switched('its-thread', [], codex.provider) }
+    const found = await server(listed, snapshots)
+    let clock = performance.now()
+    vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    try {
+      const said = t3Said()
+      const look = () => t3Running(found.t3, { harness: 'codex', ids: ['codex-conversation'], cwd: '/work/site' }, undefined, undefined, said)
+      expect(await look()).toBeUndefined()
+      snapshots['its-thread'] = switched('its-thread', [codex], codex.provider)
+      clock += 20_000
+      expect(await look()).toEqual({ thread: 'its-thread', before: [] })
+    } finally {
+      vi.mocked(performance.now).mockRestore()
+      found.close()
+    }
+  })
+
+  test('is asked again at the next look where T3 Code did not answer, or where another T3 Code runs here by then', async () => {
+    const listed = [{ id: 'its-thread', projectId: 'site', providerInstanceId: 'codex', activeRunId: 'run-1', updatedAt: recently() }]
+    const snapshots: Record<string, unknown> = {}
+    const found = await server(listed, snapshots)
+    const other = await server(listed, { 'its-thread': switched('its-thread', [claude], claude.provider) })
+    try {
+      const said = t3Said()
+      const look = (t3 = found.t3) => t3Running(t3, { harness: 'codex', ids: ['codex-conversation'], cwd: '/work/site' }, undefined, undefined, said)
+      expect(await look()).toBeUndefined()
+      snapshots['its-thread'] = switched('its-thread', [codex], codex.provider)
+      expect(await look()).toEqual({ thread: 'its-thread', before: [] })
+      expect(await look(other.t3)).toBeUndefined()
+      expect(other.read).toEqual(['its-thread'])
+    } finally {
+      found.close()
+      other.close()
+    }
+  })
+
+  test('is told only by the T3 Code that a look asked, though one before it still waits for the T3 Code that ran here until then', async () => {
+    const listed = [{ id: 'its-thread', projectId: 'site', providerInstanceId: 'codex', updatedAt: recently() }]
+    const before = await server(listed, { 'its-thread': switched('its-thread', [codex], codex.provider) })
+    const now = await server(listed, { 'its-thread': switched('its-thread', [claude], claude.provider) })
+    const answers: (() => void)[] = []
+    for (const each of [before, now]) each.until.set('shell', new Promise((resolve) => answers.push(resolve)))
+    try {
+      const said = t3Said()
+      const look = (t3: T3) => t3Running(t3, { harness: 'codex', ids: ['codex-conversation'], cwd: '/work/site' }, undefined, undefined, said)
+      const first = look(before.t3)
+      await vi.waitFor(() => expect(before.asked()).toBe(1), { timeout: 5000 })
+      const second = look(now.t3)
+      await vi.waitFor(() => expect(now.asked()).toBe(1), { timeout: 5000 })
+      answers[0]!()
+      expect(await first).toEqual({ thread: 'its-thread', before: [] })
+      answers[1]!()
+      expect(await second).toBeUndefined()
+      expect(now.read).toEqual(['its-thread'])
+    } finally {
+      for (const answer of answers) answer()
+      before.close()
+      now.close()
     }
   })
 
