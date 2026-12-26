@@ -13,8 +13,14 @@ name: Claude Code, the real app
 #     with one button, a paired browser presses it, and the job passes only when Claude Code then
 #     asks the model for a new turn of that conversation whose newest user message is It's
 #     wording for that click, which the stand-in answers with `it patch`, and the page shows it;
+#   - presses the button while a command of the conversation runs, and passes only when the model is
+#     given that click with the command's result;
 #   - closes Claude Code and presses the button again: It's service reopens the conversation
-#     with Claude Code's own command (Auto-wake), and the reopened turn changes the page again.
+#     with Claude Code's own command (Auto-wake), and the reopened turn changes the page again;
+#   - on Linux and macOS, starts a new conversation from It, as its site does, with a model and an
+#     effort chosen, and sees both reach the model and the page its agent makes in its workspace;
+#   - on Linux and macOS, runs the conversation once more as a person has it: Claude Code in its own
+#     terminal, signed in from the file in the home folder, and open before It is installed.
 #
 # It runs on every pull request, on every push to master, once a night and by hand. On a pull
 # request it leaves the Macs out, as the matrix below says. It is a workflow of its own and
@@ -125,7 +131,7 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: |
-          bun build packages/cli/src/main.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --sourcemap=linked --target=bun-windows-x64 --outfile "$RUNNER_TEMP/it-windows-x64.exe"
+          bun build packages/cli/src/entry.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --splitting --format=esm --sourcemap=linked --target=bun-windows-x64 --outfile "$RUNNER_TEMP/it-windows-x64.exe"
           echo "IT_BIN=$RUNNER_TEMP\it-windows-x64.exe" >> "$GITHUB_ENV"
       - name: Install the browser that presses the page's button
         # Fetching a browser fails on a runner now and then, before anything of It has run: it is tried three times
@@ -149,3 +155,9 @@ jobs:
       - name: It's add-on in the real Claude Code, and a click that comes back as a turn
         timeout-minutes: ${{ runner.os == 'Windows' && 25 || 10 }}
         run: node e2e/apps/claude-code.mjs "$RUNNER_TEMP/claude-code"
+      # As a person runs it: in its own terminal, with the settings and the key in the home folder, and
+      # already open when it installs It. It is run on Windows only as above: Python has no terminal to give there
+      - name: The same in Claude Code's own terminal, in the conversation that installs It
+        if: runner.os != 'Windows' && !cancelled()
+        timeout-minutes: 5
+        run: node e2e/apps/claude-code.mjs "$RUNNER_TEMP/claude-code" --terminal

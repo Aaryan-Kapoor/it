@@ -645,7 +645,7 @@ export async function publish(input: {
         let recovering = resuming
         for (let attempt = 0; ; attempt++) {
           try {
-            return await call<{ artifactId: string; slug: string; version: number; upload: { url: string; grant: string } }>(
+            return await call<{ artifactId: string; slug: string; version: number; upload: { url: string; grant: string }; have?: number[] }>(
               'action',
               recovering ? api.publish.resume : api.publish.begin,
               recovering ? { operation: pending.operation } : { ...request, operation: pending.operation },
@@ -683,8 +683,11 @@ export async function publish(input: {
       const canceled = new AbortController()
       const ending = AbortSignal.any([canceled.signal, AbortSignal.timeout(remaining)])
       // A few at a time. Each file is checked against its declared size and checksum as it arrives.
-      // They go to the door, at the address this machine reaches it by.
-      const queue = [...input.files]
+      // They go to the door, at the address this machine reaches it by. What It has already, from
+      // an earlier version or from before this publish was broken off, is not sent again; an
+      // older It says nothing of that, and is sent everything.
+      const have = new Set(begun.have)
+      const queue = input.files.filter((_, i) => !have.has(i))
       const to = throughDoor(begun.upload.url)
       const worker = async () => {
         for (let f = queue.shift(); f; f = queue.shift())

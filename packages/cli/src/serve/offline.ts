@@ -802,6 +802,8 @@ export interface PageToDraw {
   state: unknown
   /** Told whether the page is still at work, each time it says other than it did (`WATCH`). */
   heard?(atWork: boolean): void
+  /** Told once something that came in has been put at its end, before the page is heard. */
+  cameIn?(): void
 }
 
 /**
@@ -821,14 +823,17 @@ export const HOLDER = '__it/page'
 /** What the page asks for to say that it is still at work, and that it is no longer. */
 const AT_WORK = '__it/at-work'
 const DONE = '__it/done'
+/** Asked for once something that comes in has been put at its end, before the page says how it is. */
+const CAME_IN = '__it/came-in'
 /**
- * Put first in a page being drawn, before anything of its own: says when the page is still at work a
- * moment after it loaded, and when it no longer is. It is at work while its text or elements change,
+ * Put first in a page being drawn, before anything of its own: says a moment after the page loaded
+ * whether it is still at work, and when it no longer is. It is at work while its text or elements change,
  * and while it has set a timer that is to go off, once, within the time it could be given, as one that
  * shows "Loading…" until then has. What never ends is not waited for: a timer that sets itself again
  * counts once, and one that repeats does not. What fades or slides in as the page opens is not waited
  * for either, and is put where it comes to rest, once, as a still copy puts it
- * (packages/runtime/src/still.ts); what comes in after that is waited for where it is short. What is
+ * (packages/runtime/src/still.ts): by how long it takes itself, since on a slow computer it begins
+ * well after the page has loaded; what comes in after that is waited for where it is short. What is
  * paused, or goes on for longer, is left as it stands, as nobody would see it at its end so soon. A
  * page that keeps this from being said is drawn as it was a moment after it loaded.
  */
@@ -836,7 +841,7 @@ const WATCH = `(() => {
   if (parent !== top) return
   const set = window.setTimeout, clear = window.clearTimeout, ask = window.fetch, now = () => performance.now()
   const due = new Map(), ran = new WeakSet()
-  let changed = 0, said = false, end = Infinity
+  let changed = 0, said, end = Infinity
   window.setTimeout = function setTimeout(run, ms, ...rest) {
     if (typeof run !== 'function' || ran.has(run)) return set(run, ms, ...rest)
     const id = set(function (...given) {
@@ -855,7 +860,8 @@ const WATCH = `(() => {
   const comes = (at) => at < end && at > now() - 500
   const moving = () => document.getAnimations().filter((one) => one.playState === 'running' && one.timeline === document.timeline)
   const left = (one) => (one.effect.getComputedTiming().endTime - one.currentTime) / one.playbackRate
-  const short = (one) => one.effect.getComputedTiming().endTime / one.playbackRate <= ${COMES_LATER_MS}
+  const whole = (one) => one.effect.getComputedTiming().endTime / one.playbackRate
+  const short = (one) => whole(one) <= ${COMES_LATER_MS}
   const atWork = () => now() - changed < ${STEP_MS} || [...due.values()].some(comes) || moving().some((one) => short(one) && comes(now() + left(one)))
   const look = () => {
     const still = now() < end && atWork()
@@ -866,7 +872,9 @@ const WATCH = `(() => {
     end = now() + ${SETTLE_MS + MORE_MS - STEP_MS}
     const loaded = now()
     set(() => {
-      for (const one of moving()) if (now() + left(one) <= loaded + ${PICTURE.comesInMs}) one.finish()
+      const coming = moving().filter((one) => whole(one) <= ${PICTURE.comesInMs} || now() + left(one) <= loaded + ${PICTURE.comesInMs})
+      for (const one of coming) one.finish()
+      if (coming.length) ask('/${CAME_IN}').catch(() => {})
       look()
     }, ${SETTLE_MS / 2})
   })
@@ -921,6 +929,10 @@ export function answers(page: PageToDraw, origin: string): (asked: Asked) => Pro
     }
     if (file === '__it/runtime.js') return give(RUNTIME, 'text/javascript; charset=utf-8')
     if (file === '__it/keep') return give('', 'text/plain', 204)
+    if (file === CAME_IN) {
+      page.cameIn?.()
+      return give('', 'text/plain', 204)
+    }
     if (file === AT_WORK || file === DONE) {
       page.heard?.(file === AT_WORK)
       return give('', 'text/plain', 204)
@@ -939,6 +951,8 @@ export interface Open {
   wait(ms: number): Promise<void>
   /** Shows the page as a screen set to this scheme does. */
   show(scheme: 'light' | 'dark'): Promise<void>
+  /** Has the page laid out anew, in the same size as before, where the browser may be behind the page. */
+  layOut?(): Promise<void>
   /** The top of the page as PNG, at a quarter of its size. */
   glance(): Promise<Buffer>
   /** The top of the page as WebP or JPEG, this wide. */
@@ -960,12 +974,19 @@ export async function draw(
   // By a clock that is never set back, as nothing else ends the wait
   const began = performance.now()
   let working = false
+  /** Whether the page has said how it is at all, which it does once what comes in has been put at its end. */
+  let told = false
+  let cameIn = false
   let reading = 0
   let read = 0
   const heard: PageToDraw = {
     ...page,
     heard: (atWork) => {
       working = atWork
+      told = true
+    },
+    cameIn: () => {
+      cameIn = true
     },
     read: async (file, most) => {
       reading += 1
@@ -981,7 +1002,20 @@ export async function draw(
   const open = browser instanceof WebKit ? await browser.open(heard, scheme) : await openIn(browser, heard, scheme)
   try {
     await open.wait(SETTLE_MS)
-    for (const until = Math.min(performance.now() + MORE_MS, began + ENOUGH_MS); atWork() && performance.now() < until; ) await open.wait(STEP_MS)
+    // Well within that time, but for a computer that is slow, on which what comes in would not be there yet. One that
+    // cannot say so is not waited for any longer than one that is still blank
+    for (const until = Math.min(performance.now() + AGAIN_MS, began + ENOUGH_MS); !told && performance.now() < until; ) await open.wait(STEP_MS)
+    const rest = async () => {
+      for (const until = Math.min(performance.now() + MORE_MS, began + ENOUGH_MS); atWork() && performance.now() < until; ) await open.wait(STEP_MS)
+    }
+    await rest()
+    // On a busy computer Chrome may go on showing what was put at its end as it was before. Laid out anew, it shows the
+    // page as it is. A page may notice that and draw something again, which it is given the time for
+    if (cameIn && open.layOut) {
+      await open.layOut()
+      await open.wait(STEP_MS)
+      await rest()
+    }
     /** Whether the page shows anything yet: more than a few points of it differ from the first, at a quarter of its size. */
     const shows = async () => differing(await open.glance()) >= SHOWN_POINTS
     // A page still drawing itself is given a moment more
@@ -1063,7 +1097,8 @@ async function openIn(browser: Browser, page: PageToDraw, scheme: 'light' | 'dar
     await ask('Fetch.enable', { patterns: [{ urlPattern: '*' }] })
     await ask('Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: true, flatten: true })
     await strip(session)
-    await ask('Emulation.setDeviceMetricsOverride', { width: ACROSS, height: DOWN, deviceScaleFactor: 1, mobile: false })
+    const size = (height: number) => ask('Emulation.setDeviceMetricsOverride', { width: ACROSS, height, deviceScaleFactor: 1, mobile: false })
+    await size(DOWN)
     const show = async (scheme: 'light' | 'dark') => {
       await ask('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: scheme }] })
     }
@@ -1080,6 +1115,10 @@ async function openIn(browser: Browser, page: PageToDraw, scheme: 'light' | 'dar
         await browser.lower()
       },
       show,
+      layOut: async () => {
+        await size(DOWN + 1)
+        await size(DOWN)
+      },
       glance: () => shoot(0.25, { format: 'png' }),
       shoot: (width) => shoot(width / ACROSS, { format: 'webp', quality: 82 }),
       close,

@@ -1477,6 +1477,93 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
     expect(near(below, [0, 200, 255])).toBe(true)
   }, 60_000)
 
+  // As on a slow computer, where a movement begins only well after the page has loaded: held up as it loads, and just after
+  // it has, by when the page has been looked at once
+  describe('on a slow computer', () => {
+    const page = (whole: number, held: number, after: boolean, heading: boolean) => ({
+      read: filesOf({
+        'index.html': `<!doctype html><style>@keyframes up { from { opacity: 0; transform: translateY(900px) } to { opacity: 1; transform: none } }
+          body { margin: 0; font: 60px sans-serif } h1 { margin: 0; height: 100px } #it { height: 700px; background: rgb(0, 200, 255); opacity: 0; animation: up ${whole - 0.8}s 0.8s forwards }</style>
+          <body>${heading ? '<h1>Heading</h1>' : ''}<div id="it">Words</div><script>const hold = () => { const from = performance.now(); while (performance.now() - from < ${held}); }
+          addEventListener('load', () => ${after ? 'setTimeout(hold)' : 'hold()'})</script>`,
+      }),
+      version: 1,
+      revision: 0,
+      state: {},
+    })
+    const name =
+      'what takes $whole s to come in is at rest in the picture though it began late (held up $held ms, after the load: $after, with a heading: $heading)'
+    const atRest = async ({ whole, held, after, heading }: { whole: number; held: number; after: boolean; heading: boolean }) => {
+      const came = await draw(browser, page(whole, held, after, heading))
+      expect(came).toHaveProperty('picture')
+      const [, below] = await colours((came as { picture: Buffer }).picture, [[700, 400]], browser)
+      expect(near(below, [0, 200, 255])).toBe(true)
+    }
+    test.each([
+      { whole: 2, held: 1200, after: false, heading: true },
+      { whole: 2.8, held: 200, after: false, heading: true },
+      { whole: 2.8, held: 1200, after: false, heading: true },
+      { whole: 2.8, held: 900, after: true, heading: false },
+      { whole: 2, held: 900, after: true, heading: true },
+    ])(name, atRest, 60_000)
+  })
+
+  test.each([
+    ['is not laid out anew, which it could notice, where nothing comes in', '', [0, 0, 255]],
+    ['is laid out anew, in the size it had, where something was put at its end', 'animation: in 1s forwards', [0, 200, 255]],
+  ] as const)(
+    '%s',
+    async (_, moves, colour) => {
+      const came = await draw(browser, {
+        read: filesOf({
+          'index.html': `<!doctype html><style>@keyframes in { from { opacity: 0 } to { opacity: 1 } } body { margin: 0; background: rgb(0, 0, 255) }
+            p { margin: 0; height: 60px; background: rgb(250, 120, 0); ${moves} }</style><body><p></p>
+            <script>const from = innerHeight; let other = false
+              addEventListener('resize', () => { if (innerHeight !== from) other = true; else if (other) document.body.style.background = 'rgb(0, 200, 255)' })</script>`,
+        }),
+        version: 1,
+        revision: 0,
+        state: {},
+      })
+      const [size, below] = await colours((came as { picture: Buffer }).picture, [[700, 400]], browser)
+      expect(size).toEqual([800, 500])
+      expect(near(below, [...colour])).toBe(true)
+    },
+    60_000,
+  )
+
+  test.each([
+    ['at once', 'again()'],
+    ['a moment later', 'clearTimeout(soon); soon = setTimeout(again, 600)'],
+  ])(
+    'is drawn with what it clears and draws again %s when its window changes size, beside what fades in',
+    async (_, then) => {
+      const came = await draw(browser, {
+        read: filesOf({
+          'index.html': `<!doctype html><style>@keyframes in { from { opacity: 0 } to { opacity: 1 } } body { margin: 0 } canvas { display: block }
+            p { margin: 0; height: 60px; background: rgb(250, 120, 0); animation: in 1s forwards }</style><body><p></p><canvas></canvas>
+            <script>const on = document.querySelector('canvas'); let soon
+              const again = () => { const to = on.getContext('2d'); to.fillStyle = 'rgb(0, 200, 255)'; to.fillRect(0, 0, on.width, on.height) }
+              const clear = () => { on.width = innerWidth; on.height = innerHeight }
+              clear(); again(); addEventListener('resize', () => { clear(); ${then} })</script>`,
+        }),
+        version: 1,
+        revision: 0,
+        state: {},
+      })
+      const [, below, top] = await colours(
+        (came as { picture: Buffer }).picture,
+        [
+          [700, 400],
+          [700, 15],
+        ],
+        browser,
+      )
+      expect([near(below, [0, 200, 255]), near(top, [250, 120, 0])]).toEqual([true, true])
+    },
+    60_000,
+  )
+
   // Red as each stands, and blue at its end: a card that is turned with a tap, which is paused until then; a quiz with half a
   // minute to answer in, whose bar says so as it ends; and a show whose next slide comes as the one before it ends
   test.each([
@@ -1534,6 +1621,8 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
           `${spin}<h1>Ready</h1><p>Words</p><canvas></canvas><script>(function on() { requestAnimationFrame(on) })(); setInterval(() => {}, 100)</script>`,
         ),
       ).toBeLessThan(4)
+      // One that keeps from being said how it is waits for that no longer than a page that is still blank
+      expect(await waited('<meta http-equiv="Content-Security-Policy" content="connect-src \'none\'"><h1>Ready</h1><p>And words</p>')).toBeLessThan(12)
       const began = Date.now()
       expect(
         await waited("<h1 id=n>0</h1><p>And words</p><script>setInterval(() => { document.getElementById('n').textContent = Date.now() }, 50)</script>"),

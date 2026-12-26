@@ -873,6 +873,37 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
     }
   })
 
+  test('a file It says it has already is not sent, and a page it has all of is finished with nothing sent', async () => {
+    const m = machine()
+    let has = ['big.js', 'app.js']
+    const b = await backend(m, ({ path: fn, args }) => {
+      if (fn === 'publish:begin')
+        return {
+          artifactId: 'artifact-1',
+          slug: args.slug,
+          version: 2,
+          upload: { url: `${b.url}/upload/`, grant: 'a-grant' },
+          have: (args.files as { path: string }[]).flatMap((f, i) => (has.includes(f.path) ? [i] : [])),
+        }
+      if (fn === 'publish:finish') return { slug: 'plan', version: 2, url: 'https://site.example/p/plan' }
+      return null
+    })
+    const dir = path.join(m.home, 'plan')
+    mkdirSync(dir)
+    for (const name of ['index.html', 'app.js', 'big.js', 'new.js']) writeFileSync(path.join(dir, name), `// ${name}`)
+    try {
+      expect((await run(m, ['create', 'Plan', '--id', 'plan', '--dir', dir], b.env)).code).toBe(0)
+      expect(b.uploads.map((u) => u.path).sort()).toEqual(['/upload/index.html', '/upload/new.js'])
+      has = ['index.html', 'app.js', 'big.js', 'new.js']
+      b.uploads.length = 0
+      expect((await run(m, ['create', 'Plan', '--id', 'plan', '--dir', dir], b.env)).code).toBe(0)
+      expect(b.uploads).toEqual([])
+      expect(b.asked.filter((x) => x.path === 'publish:finish')).toHaveLength(2)
+    } finally {
+      await b.close()
+    }
+  })
+
   test('a disk with no room for a page is said to be so, with what It leaves free, and is not tried again', async () => {
     const m = machine()
     const b = await backend(m, ({ path: fn, args }) =>

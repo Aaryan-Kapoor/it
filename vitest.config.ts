@@ -1,4 +1,5 @@
 import { configDefaults, defineConfig } from 'vitest/config'
+import { Aged, ByTime } from './scripts/test-order.mjs'
 
 // The longest file starts connectors and then mostly waits for them: on its own it uses a tenth of
 // one processor. So it is run in parts, every part a project that runs the same file and takes the
@@ -38,6 +39,8 @@ const testTimeout = 30_000
 
 export default defineConfig({
   test: {
+    sequence: { sequencer: ByTime },
+    ...(process.env.GITHUB_ACTIONS ? { reporters: ['default', 'github-actions', new Aged()] } : {}),
     projects: [
       { test: { name: 'backend', include: ['convex/**/*.test.ts'], environment: 'edge-runtime', testTimeout, server: { deps: { inline: ['convex-test'] } } } },
       { test: { name: 'dom', include: ['web/**/*.test.ts', 'packages/runtime/**/*.test.ts'], environment: 'jsdom', testTimeout } },
