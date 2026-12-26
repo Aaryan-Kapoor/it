@@ -17,7 +17,9 @@ import { AsksMenu, FolderMenu, MachineMenu, MachineSaid, type MenuName, ModelMen
 import { breakable, Copyable, Dialog, useAsk, useTaking, Why } from './dialog'
 import { Glyph } from './glyphs'
 import { byCardName, keepLiveFirst, liveFirstNow } from './grid-data'
+import { useMachineList } from './heard'
 import { composing } from './keys'
+import { usePageList } from './lately'
 import {
   agentName,
   ago,
@@ -400,7 +402,7 @@ export function Displays({ thisDisplay }: { thisDisplay?: string }) {
   // And so does forgetting one whose browser signed itself out: what that browser let in stayed then, and goes now
   const left = useQuery(api.sessions.leftBehind, {}) as { display: string; along: Paired['along'] }[] | undefined
   // The pages a display can be locked to, by the names their cards have
-  const listed = useKept(api.artifacts.list, {}, true) as Lockable[] | undefined
+  const listed = usePageList(true) as Lockable[] | undefined
   const takesWorkspaces = useBackendTakes(TAKES.workspaces)
   const workspaces = useKept(api.workspaces.list, takesWorkspaces ? {} : 'skip', true) as { key: string; title: string }[] | undefined
   const pages = useMemo(() => listed && byCardName(listed, workspaces), [listed, workspaces])
@@ -793,7 +795,7 @@ export function Settings({
   starting?: boolean
 }) {
   const convex = useConvex()
-  const machines = useQuery(api.machines.list, starting && owner ? {} : 'skip') as MachineRow[] | undefined
+  const machines = useMachineList(false, starting && owner)
   const now = useNow()
   const { act, refused } = useAct()
   /** Whether the download is being made ready. Nothing else waits for it. */
