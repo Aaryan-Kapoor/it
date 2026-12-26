@@ -383,7 +383,7 @@ if (!release || !releases) throw new Error('packages/cli/src/serve does not say 
  * description of its own API, and that description names the license: it is read from the
  * program of a release when the release is taken up, and written here beside the release.
  */
-const BACKEND_LICENSE = { 'precompiled-2026-09-28-5c7cb5b': 'LicenseRef-FSL-1.1-Apache-2.0' }
+const BACKEND_LICENSE = { 'precompiled-2026-12-21-26984c6': 'LicenseRef-FSL-1.1-Apache-2.0' }
 if (!Object.hasOwn(BACKEND_LICENSE, release))
   throw new Error(`It fetches the release ${release} of the backend program: read from that program what license it names, and write it in BACKEND_LICENSE`)
 
