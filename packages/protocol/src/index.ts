@@ -149,6 +149,12 @@ export const TAKES = {
   stopPressed: 'stop.madeAt',
   /** The person's archived workspaces, read a page at a time with how many there are (`workspaces.archived`). The site shows Archived only where it is named. */
   archived: 'workspaces.archived',
+  /**
+   * A workspace's conversation read by itself (`workspaces.messages`), and the workspace without it
+   * (`workspaces.standing`), so that a line of what its agent is doing, or its machine being heard
+   * from, does not send the whole conversation again. An older backend has only `workspaces.get`.
+   */
+  workspaceTalk: 'workspaces.messages',
   /** The whole of what the person asked when they started a workspace, read by itself (`workspaces.prompt`), for starting it again. */
   startPrompt: 'workspaces.prompt',
   /**

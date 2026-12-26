@@ -49,7 +49,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { modelsInMenu } from '../lib.mjs'
 import { afterTool, newestUser, standInModel, textOf } from './opencode/model.mjs'
-import { homeOnWindows, nodeAlone, processesIn, runRoot, slowSteps, systemPath, timedUp, windows } from './windows.mjs'
+import { goneByItself, homeOnWindows, nodeAlone, processesIn, runRoot, slowSteps, systemPath, timedUp, windows } from './windows.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const argv = process.argv.slice(2)
@@ -442,8 +442,12 @@ function cleanUp(signal) {
     await model?.close().catch(() => {})
     if (!ocStopped) check('OpenCode stopped when it was asked to', false)
     if (!itStopped) check('It stopped when it was asked to', false)
-    const left = leftRunning()
-    check('nothing the run started is left running', left.length === 0, left.join('\n'))
+    const left = await goneByItself(leftRunning)
+    for (const { pid } of left)
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {}
+    check('nothing the run started is left running', left.length === 0, left.map(({ pid, command }) => `${pid} ${command}`).join('\n'))
     if (results.some((r) => !r.ok)) {
       console.log('\nThe end of OpenCode’s log:')
       console.log(
@@ -648,18 +652,12 @@ try {
 
 /**
  * Programs still running whose environment names the run's home folder: started by OpenCode or
- * by It on the run's behalf, such as a background service of OpenCode's. Each is ended, by its
- * own process id, and named. Linux alone can be asked this way.
+ * by It on the run's behalf, such as a background service of OpenCode's. Linux alone can be asked
+ * this way.
  */
 function leftRunning() {
   // On Windows, by the run's folder: in the program's path or its command line
-  if (windows)
-    return (processesIn(base) ?? [{ pid: null, command: '(the processes on this machine could not be listed)' }]).map(({ pid, command }) => {
-      try {
-        process.kill(pid, 'SIGKILL')
-      } catch {}
-      return `${pid} ${command}`
-    })
+  if (windows) return processesIn(base) ?? [{ pid: null, command: '(the processes on this machine could not be listed)' }]
   if (process.platform !== 'linux') return []
   const left = []
   let pids = []
@@ -681,10 +679,7 @@ function leftRunning() {
     try {
       cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ').trim()
     } catch {}
-    left.push(`${pid} ${cmd}`)
-    try {
-      process.kill(pid, 'SIGKILL')
-    } catch {}
+    left.push({ pid, command: cmd })
   }
   return left
 }

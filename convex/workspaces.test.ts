@@ -1697,6 +1697,127 @@ describe('what its agent says', () => {
   })
 })
 
+describe('a workspace and its conversation, each read by itself', () => {
+  /** The whole as the site puts it together from the two, beside the whole as `get` gives it. */
+  const both = async (f: F, key: string, as = f.owner) => {
+    const [whole, standing, messages] = await Promise.all([
+      as.query(api.workspaces.get, { key }),
+      as.query(api.workspaces.standing, { key }),
+      as.query(api.workspaces.messages, { key }),
+    ])
+    // Each names the newest message, by which the site sees that the two belong together
+    const { newest, ...rest } = standing
+    expect(newest).toBe(messages.at(-1)?.id ?? null)
+    return { whole, together: { ...rest, messages }, standing }
+  }
+
+  test('are together what it is read as whole, all the way from its start to its being archived', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'codex' })
+    const same = async (as = f.owner) => {
+      const { whole, together, standing } = await both(f, key, as)
+      expect(together).toEqual(whole)
+      expect(standing).not.toHaveProperty('messages')
+      return whole
+    }
+    expect((await same()).messages).toHaveLength(1)
+    await f.message(key, 'Before it joined', 'typed-apart-0001')
+    expect((await same()).messages.map((m) => m.fate)).toEqual(['waiting', 'held'])
+    await begin(f, key, 'run-1')
+    await f.laptop.mutation(api.workspaces.bind, { key, harness: 'codex', conversation: 'thread-a' })
+    await f.t.finishAllScheduledFunctions(vi.runAllTimers)
+    await f.laptop.mutation(api.workspaces.doing, { key, text: 'Measuring the beds' })
+    await f.laptop.mutation(api.workspaces.say, { key, text: 'Three beds fit.' })
+    expect(await same()).toMatchObject({ doing: { text: 'Measuring the beds' }, said: { text: 'Three beds fit.' }, messages: [{}, {}, { who: 'agent' }] })
+    const typed = (await f.inbox()).clicks[0]!
+    await f.laptop.mutation(api.delivery.claim, { ids: [typed.id as Id<'actions'>] })
+    await f.laptop.mutation(api.delivery.handedOff, { id: typed.id as Id<'actions'>, route: 'addon' })
+    expect((await same()).messages[1]).toMatchObject({ fate: 'handed' })
+    // A paired screen looks on
+    await same(f.screen)
+    await f.laptop.mutation(api.workspaces.ended, { key, run: 'run-1', outcome: 'failed', failure: 'exited', code: 2 })
+    expect(await same()).toMatchObject({ status: 'failed' })
+    await f.owner.mutation(api.workspaces.archive, { key })
+    expect((await same()).archivedAt).not.toBeNull()
+  })
+
+  test('are refused to whoever is refused the whole: another person, a browser that is signed out, a machine, and anyone once it is gone', async () => {
+    const f = await fixture()
+    const { key } = await f.start()
+    const other = await f.t.run(async (ctx) => {
+      const user = await ctx.db.insert('users', { subject: 'someone else', createdAt: Date.now() })
+      const session = await ctx.db.insert('sessions', {
+        userId: user,
+        secretHash: 'else',
+        role: 'owner',
+        createdAt: Date.now(),
+        lastSeenAt: Date.now(),
+        cookieAt: Date.now(),
+      })
+      return { user, session }
+    })
+    const stranger = f.t.withIdentity({ issuer: SITE, subject: other.user, kind: 'browser', sid: other.session })
+    const asked = async (as: { query: typeof f.owner.query }) => [
+      await code(as.query(api.workspaces.get, { key })),
+      await code(as.query(api.workspaces.standing, { key })),
+      await code(as.query(api.workspaces.messages, { key })),
+    ]
+    expect(await asked(f.owner)).toEqual(['ok', 'ok', 'ok'])
+    expect(await asked(stranger)).toEqual(['not_found', 'not_found', 'not_found'])
+    expect(await asked(f.laptop)).toEqual(['forbidden', 'forbidden', 'forbidden'])
+    expect(await asked(f.t)).toEqual(['unauthenticated', 'unauthenticated', 'unauthenticated'])
+    await f.t.run((ctx) => ctx.db.delete(f.ids.screen))
+    expect(await asked(f.screen)).toEqual(['unauthenticated', 'unauthenticated', 'unauthenticated'])
+    await f.t.run(async (ctx) => {
+      for (const w of await ctx.db.query('workspaces').collect()) await ctx.db.delete(w._id)
+    })
+    expect(await asked(f.owner)).toEqual(['not_found', 'not_found', 'not_found'])
+  })
+
+  test('say that its machine is there for as long as the machine says so, each half minute and with nothing new to say, read either way', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'pi' })
+    const { key: other } = await f.start({ harness: 'pi' })
+    await begin(f, key, 'run-1', 'pi-1')
+    const said = { connectorVersion: '0.2.0', harnesses: CONNECTED, system: 'linux', starts: ['claude-code', 'codex', 'pi', 't3:codex'] }
+    await f.laptop.mutation(api.machines.report, said)
+    // For longer than it takes for a machine that is quiet to be called off
+    for (let quiet = 0; quiet <= 2 * ALIVE.onlineMs; quiet += ALIVE.everyMs) {
+      vi.advanceTimersByTime(ALIVE.everyMs)
+      await f.laptop.mutation(api.machines.report, said)
+    }
+    const { whole, standing } = await both(f, key)
+    for (const got of [whole, standing])
+      expect(got).toMatchObject({ status: 'working', machineSeenAt: Date.now(), facts: { machine: { seenAt: Date.now(), off: false } } })
+    // And so it is of a start that waits for it
+    expect((await both(f, other)).standing.facts.machine.seenAt).toBe(Date.now())
+  })
+
+  test('a step of its agent, or its machine being heard from, changes nothing the conversation is read from, so the conversation is not sent again', async () => {
+    const f = await fixture()
+    const { key } = await f.start({ harness: 'pi' })
+    await begin(f, key, 'run-1', 'pi-1')
+    await f.laptop.mutation(api.workspaces.say, { key, text: 'I am on it.' })
+    // The backend runs a query again only where a record it read, or the place of one, is written
+    const read = () =>
+      f.t.run(async (ctx) => ({
+        users: await ctx.db.query('users').collect(),
+        sessions: await ctx.db.query('sessions').collect(),
+        workspaces: await ctx.db.query('workspaces').collect(),
+        messages: await ctx.db.query('workspaceMessages').collect(),
+        actions: await ctx.db.query('actions').collect(),
+      }))
+    const before = await read()
+    for (const text of ['Measuring the beds', 'Reading about tomatoes', '']) {
+      vi.advanceTimersByTime(1000)
+      await f.laptop.mutation(api.workspaces.doing, { key, text })
+    }
+    await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { lastSeenAt: Date.now() }))
+    expect(await read()).toEqual(before)
+    expect((await f.owner.query(api.workspaces.standing, { key })).doings.map((d) => d.text)).toEqual(['Measuring the beds', 'Reading about tomatoes'])
+  })
+})
+
 describe('the person’s other doings with a workspace', () => {
   test('naming, archiving and bringing back', async () => {
     const f = await fixture()
