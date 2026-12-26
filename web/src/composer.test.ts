@@ -28,8 +28,11 @@ let online = true
 vi.mock('convex/react', () => ({
   useConvex: () => ({ mutation: call, action: call, query: call, connectionState: () => ({ isWebSocketConnected: online }) }),
   useMutation: (fn: unknown) => (args: Record<string, unknown>) => call(fn, args),
-  useQuery: () => undefined,
+  // The models each machine offers are asked for by themselves; nothing else is asked here
+  useQuery: (fn: unknown, args: unknown) => (args !== 'skip' && getFunctionName(fn as never) === 'machines:models' ? offers : undefined),
 }))
+/** What the backend says each machine offers, or nothing while that is on its way. */
+let offers: { id: string; startModels: Record<string, unknown> }[] | undefined
 /** What the stand-in backend says it takes: files with a start, and a screen to show it on. */
 let takes = true
 vi.mock('./lib', async (original) => ({
@@ -206,6 +209,7 @@ beforeEach(async () => {
   started.length = 0
   localStorage.clear()
   takes = true
+  offers = undefined
   online = true
   history.replaceState(null, '', '/')
   answer = async () => ({ key: 'wabcdefghijklmnop' })
@@ -782,6 +786,110 @@ describe('the model', () => {
     ])
     expect(rows().every((r) => r.getAttribute('role') === 'radio' && r.closest('[role="radiogroup"]'))).toBe(true)
     expect(pop()!.querySelector('[role^="menuitem"]')).toBeNull()
+  })
+
+  test('lists what each app itself says it has, as it is asked for apart from the machines, with whom a model is reached through and why a list is not there', async () => {
+    const all = {
+      ...machine,
+      harnesses: [...machine.harnesses, { id: 'opencode', version: '2.2.5', addon: 'connected' }],
+      wanted: [...machine.wanted, 'opencode'],
+    }
+    all.starts = [...machine.starts, 'opencode', 't3:claude-code']
+    offers = [
+      {
+        id: 'm1',
+        startModels: {
+          'claude-code': { models: [{ id: 'opus', label: 'Opus 5.6', full: 'claude-opus-5-6' }], efforts: ['low', 'high'] },
+          't3:claude-code': { models: [{ id: 'claude-opus-5-6', label: 'Claude Opus 5.6' }], efforts: ['low', 'high'] },
+          codex: { models: [], efforts: [], why: 'late' },
+          opencode: {
+            models: [
+              { id: 'openrouter/~anthropic/claude-opus-latest', label: 'Claude Opus Latest', efforts: ['none', 'high'], from: 'openrouter' },
+              { id: 'opencode/big-pickle', label: 'Big Pickle', efforts: [], from: 'opencode' },
+            ],
+            efforts: ['none', 'high'],
+          },
+        },
+      },
+    ]
+    localStorage.setItem('it.start.choices', JSON.stringify({ model: { 'claude-code': 'opus' } }))
+    localStorage.setItem('it.start.favourites', JSON.stringify(['claude-code:opus']))
+    await shown([all])
+    await open()
+    // What was chosen last under its old name is that model, by the name it has now
+    expect(control('model')!.textContent).toBe('Opus 5.6')
+    await click(control('model'))
+    expect(rows().map((r) => r.textContent)).toEqual(['Claude Code’s default', 'Opus 5.6'])
+    expect(pop()!.querySelector('.pop-list-said')).toBeNull()
+    await click(side('Codex'))
+    expect(rows().map((r) => r.textContent)).toEqual(['Codex’s default'])
+    expect(pop()!.querySelector('.pop-list-said')!.textContent).toBe(
+      'Codex did not answer in time when it was asked which models it has. It is asked again by itself.',
+    )
+    await click(side('Hermes Agent'))
+    expect(pop()!.querySelector('.pop-list-said')!.textContent).toMatch(/^Hermes Agent names its models only inside a conversation/)
+    await click(side('OpenCode'))
+    expect(rows().map(said)).toEqual([
+      ['OpenCode’s default', null],
+      ['Claude Opus Latest', 'openrouter'],
+      ['Big Pickle', 'opencode'],
+    ])
+    // Its effort is a variant of a model: with the app's own default there is none to choose
+    await click(row('OpenCode’s default'))
+    await click(control('model'))
+    expect(pop()!.querySelector('.pop-seg')).toBeNull()
+    await click(row('Claude Opus Latest'))
+    await click(control('model'))
+    await click([...pop()!.querySelectorAll('.pop-seg button')].find((b) => b.textContent === 'High'))
+    await type('go')
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts()[0]!.args).toMatchObject({ harness: 'opencode', model: 'openrouter/~anthropic/claude-opus-latest', effort: 'high' })
+  })
+
+  test('says beside an app that it would start as a thread of T3 Code, whose names are then the ones listed, with the star of the same model kept', async () => {
+    const all = { ...machine, starts: [...machine.starts, 't3:claude-code'] }
+    offers = [
+      {
+        id: 'm1',
+        startModels: {
+          'claude-code': { models: [{ id: 'opus', label: 'Opus 5.6', full: 'claude-opus-5-6' }], efforts: [] },
+          't3:claude-code': { models: [{ id: 'claude-opus-5-6', label: 'Claude Opus 5.6 (T3)' }], efforts: [] },
+        },
+      },
+    ]
+    localStorage.setItem('it.start.choices', JSON.stringify({ app: { m1: 't3:claude-code' } }))
+    localStorage.setItem('it.start.favourites', JSON.stringify(['claude-code:opus']))
+    await shown([all])
+    await open()
+    await click(control('model'))
+    expect(side('Claude Code in T3 Code').querySelector('small')!.textContent).toBe('T3')
+    expect(side('Codex').querySelector('small')).toBeNull()
+    expect(rows().map((r) => r.textContent)).toEqual(['Claude Code’s default', 'Opus 5.6 (T3)'])
+    expect([...pop()!.querySelectorAll('.pop-star')].map((b) => b.getAttribute('aria-pressed'))).toEqual(['false', 'true'])
+    await click(row('Opus 5.6 (T3)'))
+    await type('go')
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts()[0]!.args).toMatchObject({ harness: 'claude-code', via: 't3', model: 'claude-opus-5-6' })
+  })
+
+  test('a model chosen before of an app whose list is still on its way is what a start asks for, and not the app’s default', async () => {
+    const all = {
+      ...machine,
+      harnesses: [{ id: 'opencode', version: '2.2.5', addon: 'connected' }],
+      wanted: ['opencode'],
+      starts: ['opencode'],
+      startModels: {},
+    }
+    localStorage.setItem('it.start.choices', JSON.stringify({ model: { opencode: 'opencode/big-pickle' } }))
+    await shown([all])
+    await open()
+    expect(control('model')!.textContent).toBe('big-pickle')
+    await type('go')
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts()[0]!.args).toMatchObject({ harness: 'opencode', model: 'opencode/big-pickle' })
   })
 
   test('the arrows change the effort from anywhere in the menu, and the new one is said aloud', async () => {

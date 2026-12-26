@@ -443,8 +443,8 @@ body = (async () => {
     check('a browser is paired as the owner’s', true)
     // Its models.json was written since It started, which is seen as one of Pi's files that has changed
     const stands = (names) => names.includes('Scripted stand-in')
-    const listed = await modelsInMenu(opened.page, 'Pi', stands, { ms: 150_000 })
-    check('the composer lists the model Pi itself says it has, by Pi’s own name for it', stands(listed.names), listed)
+    const menu = await modelsInMenu(opened.page, 'Pi', stands, { ms: 150_000 })
+    check('the composer lists the model Pi itself says it has, by Pi’s own name for it', stands(menu.names), menu)
 
     guard()
     const host = startPi(PI, ['--provider', 'standin', '--model', 'script'], { cwd: work, env })
