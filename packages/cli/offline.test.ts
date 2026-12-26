@@ -787,12 +787,56 @@ describe('the walls of a browser, tried each time it starts', () => {
     60_000,
   )
 
+  /** What the browser is asked of WebRTC, set going so much later than it is asked to be, the first `times` times: as on a machine that is slow. */
+  const late = (times: number, ms: number) => (begun: Awaited<ReturnType<typeof launch>>) => {
+    const send = begun.send.bind(begun)
+    let asked = 0
+    begun.send = (method, params, session) =>
+      method === 'Runtime.evaluate' && ++asked <= times
+        ? send(
+            method,
+            { ...params, expression: String(params?.expression).replace('pc.setLocalDescription()', `setTimeout(() => pc.setLocalDescription(), ${ms})`) },
+            session,
+          )
+        : send(method, params, session)
+  }
+  test.runIf(using)(
+    'refuse it where WebRTC offers an address only after a while, as on a slow machine, and never take its silence for a wall',
+    async () => {
+      // This machine is on a network, whatever the one that runs this is on
+      const has = vi
+        .spyOn(os, 'networkInterfaces')
+        .mockReturnValue({ net: [{ family: 'IPv4', internal: false, address: '192.0.2.7' } as os.NetworkInterfaceInfo] })
+      try {
+        await expect(launch({ browser: using!.browser }, ['--webrtc-ip-handling-policy=default'], late(1, 4000))).rejects.toThrow(/WebRTC offered an address/)
+        // One that never says is not used either, though nothing was seen of it: it may be tried again when the machine is less busy
+        await expect(launch({ browser: using!.browser }, [], late(Number.POSITIVE_INFINITY, 60_000))).rejects.toBeInstanceOf(OutOfTime)
+      } finally {
+        has.mockRestore()
+      }
+    },
+    90_000,
+  )
+
+  test.runIf(using)(
+    'let one through that is sound and slow to say so',
+    async () => {
+      const browser = await launch({ browser: using!.browser }, [], late(1, 4000))
+      await browser.end()
+    },
+    60_000,
+  )
+
   test.runIf(using && sandboxed)(
     'are no reason to refuse it where there is no network to try them on',
     async () => {
       // The browser and what starts it in a network of their own, with nothing on it: as this machine with its network off
       const offline = program(`exec '${(renderer as { bwrap: string }).bwrap}' --dev-bind / / --unshare-net -- '${using!.browser}' "$@"`)
+      const none = vi
+        .spyOn(os, 'networkInterfaces')
+        .mockReturnValue({ link: [{ family: 'IPv6', internal: false, address: 'fe80::1' } as os.NetworkInterfaceInfo] })
       const started = await launch({ browser: offline }).catch((err: unknown) => err)
+      none.mockRestore()
       // Where a system lets nothing in bubblewrap make a sandbox of its own, this cannot be tried so
       if (refused) expect(started).toBeInstanceOf(NoSandbox)
       else await (started as Awaited<ReturnType<typeof launch>>).end()
@@ -943,8 +987,8 @@ describe('a page in a browser an organisation manages', () => {
           setTimeout(() => { frame().srcdoc = ${quoted(inside('late'))} }, 300)
           for (const [name, made] of [['worker', Worker], ['shared', SharedWorker]]) try { new made(URL.createObjectURL(new Blob([${quoted(code('NAME'))}.replaceAll('NAME', name)], { type: 'text/javascript' }))) } catch (e) { says(name, 'closed') }
         </script>`,
-      // One that moves itself on once, and says so again
-      'file.html': `<script>${code('file')}; setTimeout(() => { location.href = 'moved.html' }, 200)</script><iframe src="nested.html"></iframe>`,
+      // One that moves itself on once, when the frame in it has run, and says so again
+      'file.html': `<script>${code('file')}</script><iframe src="nested.html" onload="location.href = 'moved.html'"></iframe>`,
       'moved.html': inside('moved'),
       'nested.html': inside('nested'),
     })
@@ -1433,6 +1477,93 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
     expect(near(below, [0, 200, 255])).toBe(true)
   }, 60_000)
 
+  // As on a slow computer, where a movement begins only well after the page has loaded: held up as it loads, and just after
+  // it has, by when the page has been looked at once
+  describe('on a slow computer', () => {
+    const page = (whole: number, held: number, after: boolean, heading: boolean) => ({
+      read: filesOf({
+        'index.html': `<!doctype html><style>@keyframes up { from { opacity: 0; transform: translateY(900px) } to { opacity: 1; transform: none } }
+          body { margin: 0; font: 60px sans-serif } h1 { margin: 0; height: 100px } #it { height: 700px; background: rgb(0, 200, 255); opacity: 0; animation: up ${whole - 0.8}s 0.8s forwards }</style>
+          <body>${heading ? '<h1>Heading</h1>' : ''}<div id="it">Words</div><script>const hold = () => { const from = performance.now(); while (performance.now() - from < ${held}); }
+          addEventListener('load', () => ${after ? 'setTimeout(hold)' : 'hold()'})</script>`,
+      }),
+      version: 1,
+      revision: 0,
+      state: {},
+    })
+    const name =
+      'what takes $whole s to come in is at rest in the picture though it began late (held up $held ms, after the load: $after, with a heading: $heading)'
+    const atRest = async ({ whole, held, after, heading }: { whole: number; held: number; after: boolean; heading: boolean }) => {
+      const came = await draw(browser, page(whole, held, after, heading))
+      expect(came).toHaveProperty('picture')
+      const [, below] = await colours((came as { picture: Buffer }).picture, [[700, 400]], browser)
+      expect(near(below, [0, 200, 255])).toBe(true)
+    }
+    test.each([
+      { whole: 2, held: 1200, after: false, heading: true },
+      { whole: 2.8, held: 200, after: false, heading: true },
+      { whole: 2.8, held: 1200, after: false, heading: true },
+      { whole: 2.8, held: 900, after: true, heading: false },
+      { whole: 2, held: 900, after: true, heading: true },
+    ])(name, atRest, 60_000)
+  })
+
+  test.each([
+    ['is not laid out anew, which it could notice, where nothing comes in', '', [0, 0, 255]],
+    ['is laid out anew, in the size it had, where something was put at its end', 'animation: in 1s forwards', [0, 200, 255]],
+  ] as const)(
+    '%s',
+    async (_, moves, colour) => {
+      const came = await draw(browser, {
+        read: filesOf({
+          'index.html': `<!doctype html><style>@keyframes in { from { opacity: 0 } to { opacity: 1 } } body { margin: 0; background: rgb(0, 0, 255) }
+            p { margin: 0; height: 60px; background: rgb(250, 120, 0); ${moves} }</style><body><p></p>
+            <script>const from = innerHeight; let other = false
+              addEventListener('resize', () => { if (innerHeight !== from) other = true; else if (other) document.body.style.background = 'rgb(0, 200, 255)' })</script>`,
+        }),
+        version: 1,
+        revision: 0,
+        state: {},
+      })
+      const [size, below] = await colours((came as { picture: Buffer }).picture, [[700, 400]], browser)
+      expect(size).toEqual([800, 500])
+      expect(near(below, [...colour])).toBe(true)
+    },
+    60_000,
+  )
+
+  test.each([
+    ['at once', 'again()'],
+    ['a moment later', 'clearTimeout(soon); soon = setTimeout(again, 600)'],
+  ])(
+    'is drawn with what it clears and draws again %s when its window changes size, beside what fades in',
+    async (_, then) => {
+      const came = await draw(browser, {
+        read: filesOf({
+          'index.html': `<!doctype html><style>@keyframes in { from { opacity: 0 } to { opacity: 1 } } body { margin: 0 } canvas { display: block }
+            p { margin: 0; height: 60px; background: rgb(250, 120, 0); animation: in 1s forwards }</style><body><p></p><canvas></canvas>
+            <script>const on = document.querySelector('canvas'); let soon
+              const again = () => { const to = on.getContext('2d'); to.fillStyle = 'rgb(0, 200, 255)'; to.fillRect(0, 0, on.width, on.height) }
+              const clear = () => { on.width = innerWidth; on.height = innerHeight }
+              clear(); again(); addEventListener('resize', () => { clear(); ${then} })</script>`,
+        }),
+        version: 1,
+        revision: 0,
+        state: {},
+      })
+      const [, below, top] = await colours(
+        (came as { picture: Buffer }).picture,
+        [
+          [700, 400],
+          [700, 15],
+        ],
+        browser,
+      )
+      expect([near(below, [0, 200, 255]), near(top, [250, 120, 0])]).toEqual([true, true])
+    },
+    60_000,
+  )
+
   // Red as each stands, and blue at its end: a card that is turned with a tap, which is paused until then; a quiz with half a
   // minute to answer in, whose bar says so as it ends; and a show whose next slide comes as the one before it ends
   test.each([
@@ -1490,6 +1621,8 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
           `${spin}<h1>Ready</h1><p>Words</p><canvas></canvas><script>(function on() { requestAnimationFrame(on) })(); setInterval(() => {}, 100)</script>`,
         ),
       ).toBeLessThan(4)
+      // One that keeps from being said how it is waits for that no longer than a page that is still blank
+      expect(await waited('<meta http-equiv="Content-Security-Policy" content="connect-src \'none\'"><h1>Ready</h1><p>And words</p>')).toBeLessThan(12)
       const began = Date.now()
       expect(
         await waited("<h1 id=n>0</h1><p>And words</p><script>setInterval(() => { document.getElementById('n').textContent = Date.now() }, 50)</script>"),
@@ -1692,10 +1825,14 @@ describe.skipIf(!using)('the service drawing pictures on this machine', () => {
   }, 60_000)
 
   test('draws pages whose cards already show a still copy’s picture a few at a time, with a wait after them, and those with none at all at once', async () => {
-    // A library as an update may find it: every page has a copy's picture, 12 come at each look, and one page with none is made meanwhile
+    // A browser that did not start, or a page that ran out of its time, is tried again only a minute later or more:
+    // the service's clock stands still here, and is put on where that happens
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })
+    // A library as an update may find it: every page has a copy's picture, two come at a look, and one page with none is made meanwhile
     const drawn: string[] = []
-    /** How long after the last picture was kept each look came. */
-    const looks: number[] = []
+    const lines: string[] = []
+    /** How long after the last picture was kept the next look came, by how many had been drawn by then. */
+    const looks = new Map<number, number>()
     let last = 0
     const came = (id: string, copied: boolean) => ({
       artifactId: id,
@@ -1710,31 +1847,33 @@ describe.skipIf(!using)('the service drawing pictures on this machine', () => {
       ask: async (name, args) => {
         if (name === 'pictures:_keepOffline') {
           drawn.push(args.artifactId as string)
-          last = Date.now()
+          last = performance.now()
           return { kept: true }
         }
         if (name !== 'pictures:_offlineWanted') return null
-        looks.push(Date.now() - last)
-        const n = looks.length
-        return {
-          wanted: n === 1 ? [came('old-1', true), came('old-2', true)] : n === 2 ? [came('new', false), came('old-3', true)] : [],
-          cursor: n < 3 ? `${n}` : null,
-        }
+        if (!looks.has(drawn.length)) looks.set(drawn.length, performance.now() - last)
+        const pages = drawn.length < 2 ? [came('old-1', true), came('old-2', true)] : [came('new', false), came('old-3', true)]
+        return { wanted: pages.filter((page) => !drawn.includes(page.artifactId)), cursor: drawn.length < 4 ? `${drawn.length}` : null }
       },
-      say: () => {},
+      say: (line) => {
+        lines.push(line)
+        if (/tried again|\((slow|browser)\)/.test(line)) vi.setSystemTime(Date.now() + 31 * 60_000)
+      },
       renderer,
       every: 3000,
     })
     try {
-      await vi.waitFor(() => expect(looks.length).toBeGreaterThanOrEqual(3), { timeout: 60_000, interval: 50 })
+      for (const end = performance.now() + 100_000; !looks.has(4) && performance.now() < end; ) await new Promise((resolve) => setTimeout(resolve, 50))
     } finally {
       await offline.stop()
+      vi.useRealTimers()
     }
-    expect(drawn).toEqual(['old-1', 'old-2', 'new', 'old-3'])
+    const said = `the service said:\n${lines.join('\n')}`
+    expect(drawn, said).toEqual(['old-1', 'old-2', 'new', 'old-3'])
     // After the two that had one, the wait between looks; after the look that gave the page with none, no wait
-    expect(looks[1]!).toBeGreaterThan(2900)
-    expect(looks[2]!).toBeLessThan(2500)
-  }, 90_000)
+    expect(looks.get(2), said).toBeGreaterThan(2900)
+    expect(looks.get(4), said).toBeLessThan(2500)
+  }, 120_000)
 
   test('draws a page that changes as fast as it is drawn only every so often, and less often each time, and the others meanwhile', async () => {
     vi.useFakeTimers({ toFake: ['Date'], now: Date.now() })

@@ -166,6 +166,49 @@ describe.each(BROWSERS)('a link or a form a page follows, in %s', (_name, type) 
     },
   )
 
+  test.skipIf(!here(type))(
+    'a link to another site is left to the page’s frame where the `<base target>` the browser goes by names it, and only there',
+    async () => {
+      pages.set('/base.html', page('<div id="old"></div><iframe name="inside"></iframe>'))
+      const context = await browser.newContext()
+      try {
+        const tab = await context.newPage()
+        await tab.goto(`${home}/base.html`)
+        const said = await tab.evaluate(async (away) => {
+          const old = document.getElementById('old')!
+          const base = (ns = 'http://www.w3.org/1999/xhtml') => {
+            const el = document.createElementNS(ns, 'base')
+            el.setAttribute('target', 'inside')
+            return el
+          }
+          const said: [string, string | null][] = []
+          /** The target of a link put in now, once the script has seen it. */
+          const link = async (when: string) => {
+            old.insertAdjacentHTML('beforeend', `<a href="${away}/x">out</a>`)
+            await new Promise((done) => setTimeout(done))
+            said.push([when, old.lastElementChild!.getAttribute('target')])
+          }
+          const svg = 'http://www.w3.org/2000/svg'
+          old.appendChild(document.createElementNS(svg, 'svg')).append(base(svg))
+          await link('one that is drawn')
+          const late = base()
+          old.append(late)
+          await link('one come late')
+          late.remove()
+          await link('that one taken away')
+          return said
+        }, away)
+        expect(said).toEqual([
+          ['one that is drawn', '_blank'],
+          ['one come late', null],
+          ['that one taken away', '_blank'],
+        ])
+      } finally {
+        await context.close()
+      }
+    },
+  )
+
   test.skipIf(!here(type))('a form sent by a button that names a window, whose formdata handler asks for a hold, opens with no hold', async () => {
     const said = await opened(
       `<form id="form" target="_self" action="AWAY/d"><button id="go" formtarget="fresh">send</button></form>

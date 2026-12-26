@@ -41,6 +41,8 @@ export const TAKES = {
   stills: 'pictures.still',
   /** The same copy, for a card on the grid whose page the machine It runs on cannot draw (`pictures.grid`). */
   gridStills: 'pictures.grid',
+  /** What pictures are kept of one page (`pictures.ofPage`), for a site that has it open, in the place of the pictures of every page. */
+  picturesOfPage: 'pictures.ofPage',
   /**
    * A page shown on one display named by its id (`--on-id`). An older It refuses the whole call
    * with nothing said of why, so the command asks whether It names this before it sends anything,
@@ -95,6 +97,13 @@ export const TAKES = {
   takeUnowned: 'artifacts.take.unowned',
   /** Machine reports of conversation turns, sent only when advertised by the backend. */
   turnReports: 'turns.say',
+  /**
+   * A machine saying that a run of a conversation was cut off as It stopped there (`cut` on
+   * `turns.say`), which it knows of the runs It made whether or not the agent app tells it of its
+   * turns. Sent only where it is named, since an older backend refuses the call: the workspace of
+   * an app that tells nothing is then said to have finished, as it was.
+   */
+  turnCut: 'turns.say.cut',
   /** Machine reports of open conversations missing the add-on. */
   notLoadedReports: 'machines.notLoaded',
   /**
@@ -131,10 +140,32 @@ export const TAKES = {
   screens: 'displays.screens',
   /** The owner's browser bringing a page up on a display of theirs (`displays.showOn`), as an agent does with `it open`. */
   showOn: 'displays.showOn',
+  /**
+   * What a stop is for: when it was pressed (`madeAt` and `madeWithin`, on `workspaces.stop` and
+   * `artifacts.stop`), and the run and the turn that the person saw in a workspace (`expectedRun`
+   * and `expectedTurn` on `workspaces.stop`). The site sends them only where it is named, since an
+   * older backend refuses the whole call.
+   */
+  stopPressed: 'stop.madeAt',
   /** The person's archived workspaces, read a page at a time with how many there are (`workspaces.archived`). The site shows Archived only where it is named. */
   archived: 'workspaces.archived',
   /** The whole of what the person asked when they started a workspace, read by itself (`workspaces.prompt`), for starting it again. */
   startPrompt: 'workspaces.prompt',
+  /**
+   * The name a workspace went by as the person gave it another (`over` on `workspaces.rename`). The
+   * site sends it only where it is named, since an older backend refuses the whole call.
+   */
+  renameOver: 'workspaces.rename.over',
+  /**
+   * What a change of a display or a machine was made over, by which one that waited in a browser is
+   * let go of where another stands there by now: the name (`over` on `displays.rename` and
+   * `machines.rename`), the page a display was locked to, or null (`over` on `displays.lock` and
+   * `displays.unlock`), and of a switch, which stands one way or the other, when it was pressed
+   * (`madeAt` and `madeWithin` on `displays.allowAgents`, `machines.toggle`, `machines.wake` and
+   * `machines.wakeMode`). The site sends them only where it is named, since an older backend
+   * refuses the whole call.
+   */
+  changeOver: 'displays.over',
   /**
    * The screen a workspace is to appear on, chosen with its start (`showOn` on `workspaces.start`)
    * or afterwards (`workspaces.showOn`), which is asked to show the workspace's page once it has one.
@@ -173,7 +204,17 @@ export const TAKES = {
    * the whole query.
    */
   stillsOlder: 'pictures.index.older',
+  /**
+   * The notifications being opened, told from one being put away (`opened` on `notifications.seen`):
+   * one that waits for the person (`waitsForPerson`) is counted as new, and stays over the screens,
+   * until it is answered or put away. To a backend that does not name this, the site names only
+   * the others as the notifications are opened, since such a one would count every one of them as put away.
+   */
+  notificationsOpened: 'notifications.seen.opened',
 } as const
+
+/** Whether a notification waits for the person, as one that asks something or was marked to stay does, where any other goes by itself. */
+export const waitsForPerson = (n: { sticky: boolean; buttons?: readonly unknown[] }): boolean => n.sticky || (n.buttons?.length ?? 0) > 0
 
 /**
  * The site's own controls whose use is counted, as `site.used`, each said in one word and nothing
@@ -569,7 +610,13 @@ export const RETENTION = {
   pendingActionDays: 30,
   notificationDays: 30,
   stagingHours: 1,
-  mountHours: 24,
+  /**
+   * The record of a showing, which goes by when it was begun. The showing itself is over after a
+   * day, but its document may stand in a tab for longer, as in a computer that slept over a
+   * weekend: what was typed there is handed to the page as it is shown again only while there is
+   * a record to say whose page it was typed in (`mounts.handsOn`).
+   */
+  mountHours: 7 * 24,
   /** A file that was prepared for an action that was never accepted: longer than a browser keeps an unsent click. */
   unattachedFileDays: 8,
 } as const
@@ -622,6 +669,17 @@ export function newer(version: string | null | undefined, than: string | null | 
 
 export const HARNESSES = ['claude-code', 'codex', 'openclaw', 'hermes', 'opencode', 'pi'] as const
 export type Harness = (typeof HARNESSES)[number]
+/** Names as a sentence has them: "Codex", "Claude Code and Codex", "Pi, Claude Code and Codex". */
+export const listed = (names: readonly string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? ''))
+/**
+ * What is said where no agent app is connected, in the one sentence that the end of `it setup` and
+ * every place on the site have for it: that none was found, and that some were found and are not
+ * connected. The third way it can be, one that is too old, is said by the machine it is on, in the
+ * words of its status, and is repeated as it came. `where` is the machine.
+ */
+export const noAppFound = (where: string): string => `None of the agent apps It connects to was found on ${where}.`
+export const appsNotConnected = (names: readonly string[], where: string): string =>
+  `${listed(names)} ${names.length > 1 ? 'are' : 'is'} on ${where} and not connected to It.`
 /**
  * The first Codex that reports which conversations are open, so a click can tell whether its
  * queue will take it. Setup and the page's queue capability use this same minimum.
@@ -922,6 +980,14 @@ export const WAKE_MOST = 8
 export const WORKSPACE_ID = /^w[a-z0-9]{16,32}$/
 export const isWorkspaceId = (s: unknown): s is string => typeof s === 'string' && WORKSPACE_ID.test(s)
 /**
+ * The id a start is sent under that starts again one that failed: made of the workspace it follows,
+ * and of what was added to what that was asked, where something was. So it is one start in whichever
+ * browser it is asked for, and however often, and the backend knows by it which start follows which.
+ */
+export const againId = (key: string, added?: string): string => `again-${key}${added ? `-${added}` : ''}`
+/** The workspace that such an id starts again just as it was, with nothing added, or nothing where it is no such id. */
+export const againOf = (id: string): string | null => (id.startsWith('again-') && isWorkspaceId(id.slice(6)) ? id.slice(6) : null)
+/**
  * The name of the action that begins a workspace: the person's prompt, with where and how the
  * agent app is to be started. Only the site's composer records one, by a function nothing in a
  * page can reach, and a page that sends an action of this name is refused, as with `MESSAGE`.
@@ -1219,7 +1285,7 @@ export interface WorkspaceFacts {
   heard?: boolean
   /** When its machine last said it could not reopen its conversation, and why in its own words, where it has said so and has not run it since. Backends from before do not say. */
   woke?: { at: number; why: string } | null
-  /** While its start waits for its machine to take it: how many other starts that machine is running now (`STARTS_AT_ONCE`). Backends from before do not say. */
+  /** While its start waits for its machine to take it: how many other starts that machine runs now or takes before it (`STARTS_AT_ONCE`). Backends from before do not say. */
   ahead?: number
 }
 
@@ -1273,7 +1339,7 @@ const unseenIn = (text: string): boolean => [...text].some((c) => c.charCodeAt(0
  * written. One call is open for a page at a time: another takes its place, `it attention --off`
  * takes it back, a stop ends it, and so does the first action its small page sends, which reaches
  * the agent as an action of that page, marked as the call's answer. A call with no small page is
- * its sentence alone, and ends when the person opens its page.
+ * its sentence alone, and ends once the person has seen it with its page open.
  *
  * The small page is kept as one file, `ATTENTION.file`, in a folder of its own beside its page's
  * versions, and is served as a page is: by the content service, from the pages' port, as a
@@ -1302,7 +1368,7 @@ export interface AttentionCall {
   sentence: string
   /** Since when it has been open. */
   at: number
-  /** Whether it carries a small page, to be shown in a frame. One that carries none is its sentence alone, and ends when the person opens its page. */
+  /** Whether it carries a small page, to be shown in a frame. One that carries none is its sentence alone, and ends once the person has seen it with its page open. */
   framed: boolean
 }
 /**
@@ -2183,10 +2249,14 @@ export type PageToSite =
   | { type: 'it:store'; requestId: string; changes: [string, string][] }
   /** One value, as a site whose channel says no version takes it. */
   | { type: 'it:store'; requestId: string; key: string; value: unknown }
-  /** The page's showing is over. The site shows the page again. */
+  /** The page's showing is over. The site shows the page again, in a document that is given what this one carries (`it:leaving`). */
   | { type: 'it:lapsed' }
-  /** The answer to the site's `it:who`, posted to the window that framed the page and not over the channel: the value it was asked with, and this document's own name. */
-  | { type: 'it:here'; nonce: string; doc: string }
+  /**
+   * The answer to the site's `it:who`, posted to the window that framed the page and not over the channel: the value it was asked with, and this document's own name.
+   * `acted` is whether the person has just pressed or typed in this document, as its script heard them, and is left out where it cannot tell. It is the page's word
+   * alone, which the site goes by only for whose the keyboard is (web/src/keyboard.ts).
+   */
+  | { type: 'it:here'; nonce: string; doc: string; acted?: boolean }
   /** The page's own script failed with this. The site says so above the page: left unsaid, a button that does nothing looks like an agent that does not answer. */
   | { type: 'it:fault'; message: string }
   /**
@@ -2292,7 +2362,10 @@ export type PageToSite =
   | { type: 'it:carry'; requestId: string; carry: unknown }
   /**
    * The same, unasked, as the person types or chooses something there, and as that no longer
-   * stands, for the site to keep in its tab for them to copy where the page is deleted.
+   * stands, for the site to keep in its tab for them to copy where the page is deleted, or, of the
+   * small page of a call, where the call ends. A document
+   * that is given what another carried says it too, before it says that it has settled, and the
+   * site offers them what of theirs it has no field for.
    * `still` says that the person has not just typed. A site from before it was said lets it go by,
    * as an answer to nothing it asked.
    */
@@ -2300,13 +2373,16 @@ export type PageToSite =
   /** The answer to `it:arrive`: what was carried over has been put back, and the document is as it is to be seen. */
   | { type: 'it:settled'; requestId: string }
 
+/** Whether this is a browser of Apple's systems, where shortcuts are made with ⌘ and not with Ctrl. */
+export const isApple = (): boolean => /Mac|iPhone|iPad/.test((globalThis as { navigator?: { platform?: string } }).navigator?.platform ?? '')
 /**
  * Whether a key is the one that opens It's finder: K with Ctrl, or with ⌘ on a Mac, and nothing
- * else held. On a keyboard laid out for letters other than Latin ones, such as Russian or Greek,
+ * else held. In a Mac's fields Ctrl K is the system's own, and deletes to the end of the line: it
+ * is left to them. On a keyboard laid out for letters other than Latin ones, such as Russian or Greek,
  * the key says the letter of that layout, and is known by where it is: the key where K is.
  */
 export const isFindKey = (e: { key: string; code?: string; ctrlKey: boolean; metaKey: boolean; altKey: boolean; shiftKey: boolean }): boolean =>
-  (e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === 'k' || (e.code === 'KeyK' && !/^[a-z]$/i.test(e.key)))
+  (e.metaKey || (e.ctrlKey && !isApple())) && !e.altKey && !e.shiftKey && (e.key.toLowerCase() === 'k' || (e.code === 'KeyK' && !/^[a-z]$/i.test(e.key)))
 
 /** The keys a site that shows calls one after another goes by: the arrows from one call to the next, and Escape to close. */
 export const CALL_KEYS = ['Escape', 'ArrowLeft', 'ArrowRight'] as const

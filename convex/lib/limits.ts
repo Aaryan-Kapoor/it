@@ -140,7 +140,7 @@ export async function rateLimit(ctx: MutationCtx, rule: Rule, who: string, cost 
   if (tokens < cost) {
     // Not written down here: a caller past a limit can ask as often as it likes, and each
     // refusal would be a line. It is written down below, when the limit is reached.
-    fail('rate_limited', 'Too many requests. Try again shortly.', { retryAfterMs: Math.ceil(counted - now + ((cost - tokens) / perMinute) * 60_000) })
+    fail('rate_limited', 'Too many requests. Try again in a moment.', { retryAfterMs: Math.ceil(counted - now + ((cost - tokens) / perMinute) * 60_000) })
   }
   // The call that leaves too little for another like it is the one that is written down: the
   // next will be refused. Once a minute at most for each limit and each caller, however hard
@@ -209,5 +209,5 @@ export async function saidSeldom(ctx: MutationCtx, what: string): Promise<boolea
 /** Refuses when the person already has as many of something as there may be, with what to do about it where that is said. */
 export function quota(have: number, max: number, what: string, who?: string, todo?: string): void {
   if (have >= max) log('quota.reached', { what, who, have, max }, 'warn')
-  if (have >= max) fail('limit', `It already has the most ${what} it can have (${max}).${todo ? ` ${todo}` : ''}`)
+  if (have >= max) fail('limit', `It has ${max} ${what}, the most it keeps.${todo ? ` ${todo}` : ''}`)
 }

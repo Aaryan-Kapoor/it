@@ -5,9 +5,9 @@
 // What changed is passed on to the page's frame as it comes, and the whole state is kept here
 // for a document of the page that is shown afresh.
 import { parseJson, type SiteToPage, STORE_KEY } from '@it/protocol'
-import { useQuery } from 'convex/react'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { api, type Id } from './lib'
+import { useKept } from './quietly'
 
 type State = Record<string, unknown>
 const isObject = (x: unknown): x is State => typeof x === 'object' && x !== null && !Array.isArray(x)
@@ -26,6 +26,8 @@ const agentOf = (json: string | undefined): State => {
 }
 
 export interface LiveState {
+  /** The revision of the state as it is held now; none until it has arrived. */
+  revision: () => number | undefined
   /** The whole state as it is held now, as a message for a document that has just been given its channel; none until it has arrived. */
   whole: () => SiteToPage | null
   /** Hears each message that brings the page's frame up to date. Returns how to stop hearing. */
@@ -37,7 +39,8 @@ export function useLiveState(artifactId: Id<'artifacts'>): LiveState {
   const [asked, setAsked] = useState<{ artifactId: Id<'artifacts'>; since?: number }>({ artifactId })
   // Another page is a state of its own, begun again from nothing
   const since = asked.artifactId === artifactId ? asked.since : undefined
-  const answer = useQuery(api.state.live, { artifactId, ...(since === undefined ? {} : { since }) })
+  // Where It fails to say what changed, the page stays as it is, and it is asked again
+  const answer = useKept(api.state.live, { artifactId, ...(since === undefined ? {} : { since }) }, true)
   const held = useRef<Held | null>(null)
   const heldFor = useRef(artifactId)
   const hearers = useRef(new Set<(message: SiteToPage) => void>())
@@ -84,5 +87,6 @@ export function useLiveState(artifactId: Id<'artifacts'>): LiveState {
     hearers.current.add(hear)
     return () => void hearers.current.delete(hear)
   }, [])
-  return useMemo(() => ({ whole, listen }), [whole, listen])
+  const revision = useCallback(() => held.current?.revision, [])
+  return useMemo(() => ({ revision, whole, listen }), [revision, whole, listen])
 }

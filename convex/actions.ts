@@ -190,6 +190,52 @@ export interface Stop {
   at: number
   sequence?: number
 }
+/** A stop as its machine keeps it, by when it was pressed. */
+export const pressedStop = (s: { at: number; pressed?: number; sequence?: number }): Stop => ({ at: s.pressed ?? s.at, sequence: s.sequence })
+
+/** A stop that comes sooner than this after it was pressed did not wait in the browser. */
+const HELD_MS = 1000
+/** When a stop was pressed, as its browser says it (`madeAt`), or now for one that comes at once. */
+export function pressedAt(c: Browser, said: number | undefined, within: number | undefined): number {
+  const now = Date.now()
+  const at = madeAt(c, said, within, now)
+  return now - at < HELD_MS ? now : at
+}
+/** How many of the clicks that came while a stop waited are looked at to find its place, of those nobody has and of those a machine holds. */
+const HELD_MOST = 50
+/** What came while a stop waited in a browser and still waits, whether it was made before the stop was pressed or after: nothing, for one that did not wait. */
+export async function cameSince(ctx: QueryCtx, userId: Id<'users'>, pressed: number): Promise<Doc<'actions'>[]> {
+  if (pressed >= Date.now()) return []
+  const came: Doc<'actions'>[] = []
+  for (const delivery of ['pending', 'leased'] as const)
+    came.push(
+      ...(await ctx.db
+        .query('actions')
+        .withIndex('by_user_delivery', (q) => q.eq('userId', userId).eq('delivery', delivery).gt('createdAt', pressed))
+        .take(HELD_MOST)),
+    )
+  return came
+}
+/**
+ * When a stop was made and its place in the order the person's clicks and stops are written in.
+ * One that was pressed while It could not be reached is written long after what the person did
+ * meanwhile on another screen, and is before it all the same: it has the place before the first
+ * of what still waits that was made after it was pressed. `missed` are those that came in that
+ * time and were made before the press, which its place does not say: `dropMissed` sees to them.
+ */
+export async function stopAsPressed(ctx: MutationCtx, userId: Id<'users'>, pressed: number): Promise<Required<Stop> & { missed: Doc<'actions'>[] }> {
+  const sequence = await nextSequence(ctx, userId)
+  const came = await cameSince(ctx, userId, pressed)
+  const after = came.filter((x) => madeOf(x) > pressed).flatMap((x) => x.sequence ?? [])
+  return { at: pressed, sequence: after.length ? Math.min(...after) - 0.5 : sequence, missed: came.filter((x) => madeOf(x) <= pressed) }
+}
+/** Drops what was made before a stop that waited and came in the meantime, once the stop is noted. */
+export async function dropMissed(ctx: MutationCtx, missed: Doc<'actions'>[]): Promise<void> {
+  for (const { _id } of missed) {
+    const x = await ctx.db.get(_id)
+    if (x && x.delivery !== 'handed_off' && (await stoppedSince(ctx, x))) await dropStopped(ctx, x)
+  }
+}
 
 /**
  * Whether a click was made before a stop, so that it goes with it.
@@ -235,7 +281,7 @@ export async function stoppedBy(ctx: QueryCtx, x: Doc<'actions'>): Promise<Stop 
   const noted = async (machineId: Id<'machines'> | undefined, harness: string | undefined, sessionId: string | undefined) => {
     if (!machineId || !harness || !sessionId) return
     const machine = await ctx.db.get(machineId)
-    for (const s of machine?.stops ?? []) if (s.harness === harness && s.sessionId === sessionId && madeBefore(x, s)) found.push(s)
+    for (const s of machine?.stops ?? []) if (s.harness === harness && s.sessionId === sessionId && madeBefore(x, pressedStop(s))) found.push(pressedStop(s))
   }
   // The page itself keeps when it was last stopped from, which stands whoever it belongs to by now
   const page = await ctx.db.get(x.artifactId)
@@ -430,13 +476,9 @@ export async function replayAllowed(
       .first()
   if (await has(clientActionId)) return
   if (until === undefined)
-    fail(
-      'conflict',
-      'Reload It before sending new requests. This saved request has no replay deadline. Check what your agent received before sending it again.',
-      { reload: true },
-    )
+    fail('conflict', 'This tab still has the site of an older It. Reload it, and check what your agent received before you do this again.', { reload: true })
   if (until <= Date.now() || !(c.session.replayUntil ?? []).includes(until))
-    fail('conflict', 'This saved request is too old to retry safely. Check what your agent received before sending it again.')
+    fail('conflict', 'This was done too long ago to be sent safely. Check what your agent received before you do it again.')
   // The browser sends it again once it has heard what became of the one before: taken now, it would be ahead of it for good
   if (behind !== undefined && !(await has(behind))) fail('behind', 'What was done before this has not arrived yet.')
 }
@@ -511,7 +553,7 @@ async function takeMessage(
   // Only the owner's own browsers type to a workspace's agent, here as in the workspace itself:
   // a page of a workspace's conversation, whenever it was made, takes words from no screen
   const screen = c.session.role !== 'owner'
-  if (screen && (await workspaceOfPage(ctx, artifact)) !== null) fail('forbidden', 'Only a browser paired with `it site` can type to a workspace’s agent.')
+  if (screen && (await workspaceOfPage(ctx, artifact)) !== null) fail('forbidden', 'Only a browser paired as yours can type to a workspace’s agent.')
   const typed = text.trim()
   if (!typed) fail('invalid', 'There is nothing to send.')
   if (typed.length > LIMITS.messageText) fail('limit', `A message is at most ${LIMITS.messageText} characters.`)
@@ -616,6 +658,11 @@ export const forArtifact = query({
       // When it goes if no agent has taken it by then, as the hourly sweep of what nobody took
       // counts it: from when It got it. What was handed over goes a week after, and is done with
       expiresAt: x.delivery === 'handed_off' ? null : x.createdAt + RETENTION.pendingActionDays * 86_400_000,
+      // What the person typed above the page, by the id their browser sent it under: a tab that was
+      // loaded again since, or did not send it itself, finds by it what became of what it says was sent
+      ...(x.name === MESSAGE ? { typedAs: x.clientActionId } : {}),
+      // Which call it answered: a tab in which that call was being answered as well does not say of it that theirs was sent
+      ...(x.call ? { answersCall: x.call.id } : {}),
       // What a click carried is for the agent; the site only needs to show where it got to
       ...(c.kind === 'machine' ? { payload: x.payload } : {}),
     }))

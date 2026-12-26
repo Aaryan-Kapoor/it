@@ -9,21 +9,37 @@ import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { version } from '../package.json'
+import { putAwayToasts, Toasts } from './notifications'
 import { LATER_MS, offerOf, type Updatable, UpdateBar, UpdateTop, updateOf } from './update'
 
 const NOW = Date.UTC(2026, 11, 16, 12)
 let machines: Updatable[] | undefined
 /** What the backend answers an asking for an update with: nothing, or a refusal. */
 let refuses: Error | null = null
+/** Set by a test that has It answer only when it says so. */
+let answers: Promise<void> | null = null
+/** Whether It is there. */
+let online = true
 const asked: unknown[] = []
 vi.mock('convex/react', () => ({
-  useConvex: () => ({}),
-  useMutation: (fn: unknown) => async (args: unknown) => {
-    asked.push({ name: getFunctionName(fn as never), args })
-    if (refuses) throw refuses
-  },
+  useConvex: () => ({ connectionState: () => ({ isWebSocketConnected: online }) }),
   useQuery: (fn: unknown) => (getFunctionName(fn as never) === 'machines:list' ? machines : undefined),
+  useMutation: () => async () => null,
 }))
+// What is asked now or not at all goes by itself, and not over the connection
+vi.mock('./backend', async (original) => {
+  const real = await original<typeof import('./backend')>()
+  return {
+    ...real,
+    askNow: (async (client, fn, args, asker) => {
+      if (!online) return real.askNow(client, fn, args, asker)
+      asked.push({ name: getFunctionName(fn as never), args })
+      if (answers) await answers
+      if (refuses) throw refuses
+      return null
+    }) as typeof real.askNow,
+  }
+})
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const desk = (over: Partial<Updatable> = {}): Updatable => ({
@@ -50,8 +66,12 @@ async function shown(barHere = true) {
   }
   host = document.body.appendChild(document.createElement('div'))
   root = createRoot(host)
-  await act(async () => root.render(createElement('div', null, createElement(UpdateTop, { barHere }), barHere && createElement(UpdateBar))))
+  await act(async () =>
+    root.render(createElement('div', null, createElement(UpdateTop, { barHere }), barHere && createElement(UpdateBar), createElement(Toasts))),
+  )
 }
+/** What the site says over the screen. */
+const over = () => [...host.querySelectorAll('.toast-text')].map((t) => t.textContent)
 const bar = () => host.querySelector('.update-bar') as HTMLElement | null
 const said = () => bar()?.querySelector('p')?.textContent?.trim()
 const top = () => host.querySelector('.update-top') as HTMLButtonElement | null
@@ -69,7 +89,12 @@ beforeEach(() => {
   refuses = null
   machines = [desk()]
 })
-afterEach(() => {
+afterEach(async () => {
+  // A refusal is said once the bar has had its moment to be drawn, and what one test was told is not there in the next
+  await act(async () => {
+    await new Promise((r) => setTimeout(r, 5))
+    putAwayToasts()
+  })
   act(() => root?.unmount())
   host?.remove()
   vi.restoreAllMocks()
@@ -138,6 +163,9 @@ describe('the bar over the grid', () => {
     await press('Later')
     expect(bar()).toBeNull()
     expect(top()!.textContent).toBe('Update')
+    // Which has the keys, since what was pressed has gone
+    await act(async () => new Promise((r) => setTimeout(r, 5)))
+    expect(document.activeElement).toBe(top())
     // Opened again it stays put off, until its while is over
     await shown()
     expect(bar()).toBeNull()
@@ -158,7 +186,7 @@ describe('the bar over the grid', () => {
     const buttons = () => [...bar()!.querySelectorAll('button')].map((b) => b.textContent)
     machines = [desk({ upgrade: { at: NOW, state: 'working' } })]
     await shown()
-    expect(said()).toBe('Updating It to 9.1.44… You can leave this page.')
+    expect(said()).toBe('Updating It to 9.1.44… This goes on by itself.')
     expect(buttons()).toEqual([])
     machines = [desk({ upgrade: { at: NOW, state: 'failed', why: 'No room is left. Run `it upgrade` there.' } })]
     await shown()
@@ -219,6 +247,20 @@ describe('the bar over the grid', () => {
     await press('Later')
   })
 
+  test('pressed while It cannot be reached, it says so at once, and nothing is updated later, when other agents may be at work', async () => {
+    await shown()
+    online = false
+    await press('Update')
+    expect(said()).toContain('Can’t reach It, so nothing was updated. Try again when It is back.')
+    online = true
+    await act(async () => {})
+    expect(asked).toEqual([])
+    // Pressed again once It is there, it is asked for, and what was said goes
+    await press('Update')
+    expect(asked).toEqual([{ name: 'machines:upgrade', args: { machineId: 'desk' } }])
+    expect(said()).not.toContain('Can’t reach It')
+  })
+
   test('a refused update is said in it, also where it was put off', async () => {
     localStorage.setItem('it.updateLater', `9.1.44 ${NOW}`)
     await shown()
@@ -246,6 +288,38 @@ describe('the button in the top bar', () => {
     machines = [desk({ upgrade: { at: NOW, state: 'working' } })]
     await shown(false)
     expect(top()!.textContent).toBe('Updating…')
+  })
+
+  test('pressed again before It has answered, asks for nothing more, and once it has, asks again', async () => {
+    let answer!: () => void
+    answers = new Promise((yes) => {
+      answer = yes
+    })
+    await shown(false)
+    await act(async () => top()!.click())
+    await act(async () => top()!.click())
+    expect(asked).toHaveLength(1)
+    await act(async () => answer())
+    answers = null
+    await act(async () => top()!.click())
+    expect(asked).toHaveLength(2)
+  })
+
+  test('refused, says why where the person is, and does not take them to the bar from what they were at', async () => {
+    const { ConvexError } = await import('convex/values')
+    history.replaceState(null, '', '/displays')
+    await shown(false)
+    refuses = new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again in a moment.' }) as Error
+    await act(async () => top()!.click())
+    await act(async () => new Promise((r) => setTimeout(r, 5)))
+    expect([location.pathname, over()]).toEqual(['/displays', ['Too many requests. Try again in a moment.']])
+    // On Pages the bar says it, and it is not said twice
+    history.replaceState(null, '', '/')
+    await shown()
+    await press('Update')
+    await act(async () => new Promise((r) => setTimeout(r, 5)))
+    expect(said()).toContain('Too many requests. Try again in a moment.')
+    await press('Later')
   })
 
   test('asks for nothing where the update would stop agents, and brings up the bar, which says so', async () => {

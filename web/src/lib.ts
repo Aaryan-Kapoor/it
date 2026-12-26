@@ -1,16 +1,35 @@
 // Small things the whole site shares: the backend's functions, this browser's display key,
 // where a page is shown, the address bar, and how a refusal from the backend reads.
-import { BackendClock, CLOCK_TRIP_MS, type ClockReading } from '@it/protocol'
+import { ALIVE, BackendClock, CLOCK_TRIP_MS, type ClockReading, HARNESSES, isApple, TAKES } from '@it/protocol'
 import { ConvexError } from 'convex/values'
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { appName } from './appmark'
+import { onceThere, takesStep, useBack } from './back'
 import { hasPending, watchPending } from './pending'
+import { theirs } from './theirs'
 
 export { api } from '../../convex/_generated/api'
 export type { Id } from '../../convex/_generated/dataModel'
 
 // ---------- this display ----------
 
+/**
+ * Keeps something under a name in one of the browser's two stores, and answers whether the browser
+ * took it. One whose store for the site is full does not, and what is not kept is only not there
+ * the next time: nothing that is on the screen may go for it.
+ */
+export function keepIn(store: Storage, name: string, value: string): boolean {
+  try {
+    store.setItem(name, value)
+    return true
+  } catch {
+    return false
+  }
+}
+
 const DISPLAY = 'it.display'
+/** The key of a browser that had no room to keep it yet, which this tab goes by until it has. */
+let unkept: string | null = null
 const REGISTERED = 'it.display.session'
 /**
  * What tells one registered browser from another. It is a selector, not a credential: every
@@ -18,14 +37,15 @@ const REGISTERED = 'it.display.session'
  * the display is the person's own.
  */
 export function displayKey(): string {
-  let key = localStorage.getItem(DISPLAY)
+  let key = localStorage.getItem(DISPLAY) ?? unkept
   if (!key || !/^[A-Za-z0-9_-]{16,128}$/.test(key)) {
     key = btoa(String.fromCharCode(...crypto.getRandomValues(new Uint8Array(24))))
       .replace(/\+/g, '-')
       .replace(/\//g, '_')
       .replace(/=+$/, '')
-    localStorage.setItem(DISPLAY, key)
+    unkept = key
   }
+  if (key === unkept && keepIn(localStorage, DISPLAY, key)) unkept = null
   return key
 }
 
@@ -35,6 +55,7 @@ export function displayKey(): string {
  * display's and is no new one's.
  */
 export const forgetDisplayKey = () => {
+  unkept = null
   localStorage.removeItem(DISPLAY)
   localStorage.removeItem(REGISTERED)
   const allowed: string[] = []
@@ -43,7 +64,7 @@ export const forgetDisplayKey = () => {
 }
 
 /** Notes the session under which this browser last registered as the display it is. */
-export const noteRegistered = (session: string) => localStorage.setItem(REGISTERED, session)
+export const noteRegistered = (session: string) => void keepIn(localStorage, REGISTERED, session)
 /**
  * Whether this browser has been paired again since it last registered as the display it is. A
  * display the person forgot does not come back by itself, under the session it had. Pairing the
@@ -246,6 +267,14 @@ export const watchErased = (fn: () => void): (() => void) => {
 
 // ---------- starting again ----------
 
+const reloadHearers = new Set<() => void>()
+/** Tells whoever asks as the site is about to be loaded afresh with nobody having asked the browser for it, so that what would go with that is kept for the person. */
+export const beforeReload = (fn: () => void): void => void reloadHearers.add(fn)
+/** The site is about to be loaded afresh from here. */
+export const reloadComes = (): void => {
+  for (const fn of reloadHearers) fn()
+}
+
 let reloading = false
 /**
  * Loads the site afresh, once whatever serves it answers. The site and the backend come from
@@ -269,6 +298,7 @@ export function reloadWhenThere(): void {
         if (hasPending()) return
         if (r.ok) {
           unwatch()
+          reloadComes()
           location.reload()
         } else timer = setTimeout(attempt, 5000)
       },
@@ -288,7 +318,7 @@ const SIGN_OUT = 'it.signout'
 const PENDING = 'it.signout.pending.'
 /** The token that signs this display out, kept while the browser is paired, with whose it is. One that arrives for a person whose things were let go of is not kept. */
 export const keepSignOutToken = (token: string, user: string, raisesTo: number, display: string) => {
-  if (!letGoOf(user)) localStorage.setItem(SIGN_OUT, JSON.stringify({ user, token, raisesTo, display }))
+  if (!letGoOf(user)) keepIn(localStorage, SIGN_OUT, JSON.stringify({ user, token, raisesTo, display }))
 }
 function keptSignOutToken(): { user: string; token: string; raisesTo: number; display: string } | null {
   try {
@@ -324,7 +354,7 @@ export function hasSignOutToken(user: string, display: { id: string; epoch: numb
  * Signing out went ahead without the backend's confirmation: the token is put where the next
  * visit will present it. Each sign-out that is owed is kept by itself, so that one person's
  * never replaces, or is cleared away with, another's on the same browser. False when there was
- * no token to leave behind.
+ * no token to leave behind, or no room for it.
  */
 export function signOutLater(): boolean {
   const kept = keptSignOutToken()
@@ -333,8 +363,7 @@ export function signOutLater(): boolean {
   // Named by random bytes and not by `randomUUID`, which a browser offers only to a site it
   // counts as secure: signing out has to work wherever the site is being shown
   const name = Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
-  localStorage.setItem(`${PENDING}${name}`, kept.token)
-  return true
+  return keepIn(localStorage, `${PENDING}${name}`, kept.token)
 }
 export const signOutConfirmed = () => localStorage.removeItem(SIGN_OUT)
 /**
@@ -385,6 +414,9 @@ export const readClocks = (): ClockReading => clock.read()
  * for what is shown as recent and is never used to say when a click was made.
  */
 export const learnClock = (serverNow: number, trip?: { sent: ClockReading; back: ClockReading }) => {
+  for (const heard of [...answered]) heard()
+  // It answered, so the connection carries: the machines have from now to be heard from again
+  if (lostAt !== null) backAt ??= serverNow
   if (!trip) {
     skew = Date.now() - serverNow
     return
@@ -395,6 +427,13 @@ export const learnClock = (serverNow: number, trip?: { sent: ClockReading; back:
   const took = trip.back.mono - trip.sent.mono
   if (took >= 0 && took <= CLOCK_TRIP_MS) skew = trip.back.wall - (serverNow + took / 2)
   if (clock.learn(serverNow, trip.sent, trip.back)) for (const learned of [...clockLearned]) learned()
+}
+/** What is told each time a heartbeat is answered. */
+const answered = new Set<() => void>()
+/** Tells `then` each time It has answered a heartbeat: everything asked of It is by then as It had it when it took that. Returns what stops it. */
+export const onAnswered = (then: () => void): (() => void) => {
+  answered.add(then)
+  return () => void answered.delete(then)
 }
 /** What is told each time the backend's clock is learned from a heartbeat. */
 const clockLearned = new Set<() => void>()
@@ -431,6 +470,91 @@ export const serverNow = () => Date.now() - skew
  * minutes out, and a heartbeat that took long says little.
  */
 export const backendNow = (): { at: number; within: number } | undefined => clock.now()
+/** When a stop is pressed, as it says it to a backend that takes that (`TAKES.stopPressed`): it may wait in this tab for It, and what is typed after it is not stopped by it. */
+export const stopMade = (): Pressed => pressedNow(TAKES.stopPressed)
+/** When a switch of a display or a machine is pressed, said in the same way: one pressed after it elsewhere stands (`TAKES.changeOver`). */
+export const switchMade = (): Pressed => pressedNow(TAKES.changeOver)
+type Pressed = { madeAt?: number; madeWithin?: number }
+const pressedNow = (form: string): Pressed => {
+  const made = backendTakes(form) ? backendNow() : undefined
+  return made ? { madeAt: made.at, madeWithin: made.within } : {}
+}
+
+// While It cannot be reached nothing is heard of any machine, and one that is there falls silent
+// here as one that went off does. Which of the two it is is not known: so a machine is judged by
+// the time as it was when the connection was lost, for as long as It is away and until the
+// machines have had the time to find It again once it is back.
+let lostAt: number | null = null
+let backAt: number | null = null
+let linked = false
+/** How long a machine is given to be heard from again once It is back: a little longer than it leaves between two times it says that it is there. */
+const FOUND_AGAIN_MS = ALIVE.everyMs + 5_000
+/** When something of the site last looked at the time, by this browser's own clock, as it does each second (`watchSleep`), and once a minute in a tab that is out of sight. */
+let awakeAt: number | null = null
+/**
+ * How long nobody looked at the time in a tab that slept: more than the minute a browser leaves
+ * between two looks of a tab out of sight, and no more than would make a machine that is there,
+ * whose last word may have come some time before, seem gone.
+ */
+const SLEPT_MS = ALIVE.onlineMs - ALIVE.everyMs
+/** What is told that the tab has woken. */
+const wakers = new Set<() => void>()
+/**
+ * Notes that the site is awake. Where nothing of it looked at the time for that long, as in a
+ * laptop with its lid closed, the tab slept, and nothing was heard meanwhile, whatever the
+ * connection still says of itself: it is as of before that, until It has answered, which it is
+ * asked to at once.
+ */
+export const stillAwake = (): void => {
+  const at = Date.now()
+  const slept = awakeAt === null ? 0 : at - awakeAt
+  awakeAt = at
+  if (slept < SLEPT_MS) return
+  const before = serverNow() - slept
+  if (lostAt === null || (backAt !== null && before - backAt >= FOUND_AGAIN_MS)) lostAt = before
+  backAt = null
+  askClock()
+  for (const woken of [...wakers]) woken()
+}
+/** Looks at the time every second, so that a sleep is noticed as the tab wakes, whatever is open in it. Returns what stops that. */
+export const watchSleep = (): (() => void) => {
+  stillAwake()
+  const t = setInterval(stillAwake, 1000)
+  return () => clearInterval(t)
+}
+/** Tells `then` as the site comes into view after nobody could see it for `awayMs` or longer: its tab was behind another, or the screen it is on slept. Returns what stops it. */
+export const onShownAgain = (awayMs: number, then: () => void): (() => void) => {
+  let seenAt = Date.now()
+  const look = () => {
+    if (document.visibilityState === 'hidden') return
+    const at = Date.now()
+    const away = at - seenAt
+    seenAt = at
+    if (away >= awayMs) then()
+  }
+  // Not every browser says that the screen slept, and then the seconds nobody looked at the time do
+  const t = setInterval(look, 1000)
+  document.addEventListener('visibilitychange', look)
+  return () => {
+    clearInterval(t)
+    document.removeEventListener('visibilitychange', look)
+  }
+}
+/** Tells the site that the connection to It is there, or that it is lost, each time something of the connection changes. */
+export const connectionIs = (there: boolean, now = serverNow()): void => {
+  stillAwake()
+  if (there) {
+    if (lostAt !== null && !linked) backAt ??= now
+    linked = true
+    return
+  }
+  linked = false
+  // Lost again before the machines were heard from: they are judged as of the first time still
+  if (lostAt === null || (backAt !== null && now - backAt >= FOUND_AGAIN_MS)) lostAt = now
+  backAt = null
+}
+/** The time a machine is judged by, where the time is `now`: whether it is there is known only up to when It was last heard from. */
+export const heardBy = (now: number): number => (lostAt === null || (backAt !== null && now - backAt >= FOUND_AGAIN_MS) ? now : Math.min(now, lostAt))
 
 // The later forms of a call the backend takes (`TAKES`), as it last named them in answer to
 // this display's registering or heartbeat. A backend whose functions are older than this site,
@@ -469,6 +593,18 @@ const subscribe = (fn: () => void) => {
   }
 }
 /**
+ * Calls `gone` as another address of the site is gone to, by the site or by the browser's own way
+ * back, and not where the address stays what it was. Answers what stops it.
+ */
+export function hearLeft(gone: () => void): () => void {
+  let at = location.pathname
+  return subscribe(() => {
+    if (location.pathname === at) return
+    at = location.pathname
+    gone()
+  })
+}
+/**
  * The address of the page a display is locked to, while it is locked, or null. The site then
  * goes to no other address but the display's settings, where it is unlocked and a screen signs
  * itself out: what would take it elsewhere, a link, a key, a notification or the browser's own way
@@ -492,15 +628,40 @@ window.addEventListener('popstate', () => {
 })
 /**
  * Goes to another address of the site. `state` goes with the address in the browser's history,
- * for the view there to read, as the composer reads what it is to be opened filled in with.
+ * for the view there to read, as the composer reads what it is to be opened filled in with. From
+ * something open over the view it takes the place of the step made for that (back.ts), so that Back
+ * from there is the view that was left.
  */
 export function navigate(path: string, replace = false, state: unknown = null): void {
   const to = leaves(path) ? keptTo! : path
   if (to === location.pathname) return
-  history[replace ? 'replaceState' : 'pushState'](to === path ? state : null, '', to)
-  for (const fn of listeners) fn()
+  onceThere(() => {
+    history[replace || takesStep() ? 'replaceState' : 'pushState'](to === path ? state : null, '', to)
+    for (const fn of listeners) fn()
+  })
 }
 export const usePath = () => useSyncExternalStore(subscribe, () => location.pathname)
+/**
+ * Names the browser's tab for what is open in it, as "Machines · It", for as long as it is open.
+ * Without a name the tab is left as it is, which is "It" where nothing else names it.
+ */
+export function useTitle(name: string | null | undefined): void {
+  useEffect(() => {
+    if (!name) return
+    document.title = `${theirs(name)} · It`
+    return () => {
+      document.title = 'It'
+    }
+  }, [name])
+}
+/** The same, for a view that is drawn by no function of its own. */
+export function Titled({ name }: { name: string }): null {
+  useTitle(name)
+  return null
+}
+
+/** The keys that open the finder, as this system writes them. Named here, where nothing is waited for: menus work out their own keys from it as they are loaded. */
+export const FIND_KEY = isApple() ? '⌘K' : 'Ctrl K'
 
 // ---------- refusals ----------
 
@@ -509,8 +670,11 @@ export interface Refusal {
   message: string
   /** Set when a display's key is refused because the person removed that display. */
   forgotten?: boolean
-  /** Set when a display is given a name that another display already has. */
+  /** Set when a display or a machine is given a name that another one already has. */
   nameTaken?: boolean
+  /** Set when a change of a display or a machine was let go of, since it was changed elsewhere after it was made here, and of a lock, whether another stands there now. */
+  meanwhile?: boolean
+  locked?: boolean
 }
 /**
  * Something went wrong that the person is told little or nothing about, and that someone
@@ -537,13 +701,22 @@ export function refusal(err: unknown): Refusal {
 }
 
 /**
- * Renaming a display, refused with the name in the person's own words where another display
+ * The words of what went wrong, for the person: a refusal's own, or those of an error that the site
+ * itself made, which are plain sentences. The backend's client puts the name of the function and a
+ * number for the request before what it says of trouble, which is said as any trouble is.
+ */
+export const wordsOf = (err: unknown): string =>
+  err instanceof Error && !('data' in err) && !err.message.startsWith('[CONVEX') ? err.message : refusal(err).message
+
+/**
+ * Renaming a display or a machine, refused with the name in the person's own words where another
  * already has it. The backend says that without the name, since a refusal is kept in its own
  * record of what failed, and the name is the person's.
  */
-export function renaming<T>(asked: Promise<T>, name: string): Promise<T> {
+export function renaming<T>(asked: Promise<T>, name: string, what: 'display' | 'machine' = 'display'): Promise<T> {
   return asked.catch((err) => {
-    if (refusal(err).nameTaken) throw new ConvexError({ code: 'conflict', message: `Another screen is already called ${name.trim()}. Pick another name.` })
+    if (refusal(err).nameTaken)
+      throw new ConvexError({ code: 'conflict', message: `Another ${what} is already called ${theirs(name.trim())}. Pick another name.` })
     throw err
   })
 }
@@ -554,32 +727,23 @@ export const NOT_YET_REVOKED = 'Locked. A page this display had open elsewhere s
 // ---------- time ----------
 
 /**
- * How long ago something was, as few words as say it and none of them "ago": now, 6 min, 3 h,
- * yesterday, 2 days, last week, 3 weeks, and then the day. It is what a time that stands by itself
- * says, after a card's name or after what a machine or a screen last did.
+ * How long ago something was: just now, 6 min ago, 3 h ago, 2 d ago, and after a month the day it
+ * was, with its year where that is not this one. Every place that says it says it with this, by
+ * itself or in a sentence, so that one moment is one time wherever it is read.
  */
-export function ageSaid(at: number, now: number): string {
-  const s = Math.max(0, (now - at) / 1000)
-  if (s < 60) return 'now'
-  if (s < 3600) return `${Math.floor(s / 60)} min`
-  const day = (t: number) => new Date(t).setHours(0, 0, 0, 0)
-  const days = Math.round((day(now) - day(at)) / 86_400_000)
-  if (days <= 0 || s < 86_400 / 2) return `${Math.floor(s / 3600)} h`
-  if (days === 1) return 'yesterday'
-  if (days < 7) return `${days} days`
-  if (days < 14) return 'last week'
-  if (days < 56) return `${Math.floor(days / 7)} weeks`
-  return new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'short' })
-}
-
-/** How long ago something was, in a sentence that goes on after it, such as the one that says when a grant ends. */
 export function ago(at: number, now = serverNow()): string {
   const s = Math.max(0, Math.round((now - at) / 1000))
   if (s < 45) return 'just now'
-  if (s < 3600) return `${Math.round(s / 60)} min ago`
-  if (s < 86400) return `${Math.round(s / 3600)} h ago`
-  if (s < 86400 * 30) return `${Math.round(s / 86400)} d ago`
-  return new Date(at).toLocaleDateString()
+  // Each is rounded before it is compared, so that none of them says 60 min or 24 h
+  const min = Math.round(s / 60)
+  if (min < 60) return `${min} min ago`
+  const h = Math.round(min / 60)
+  if (h < 24) return `${h} h ago`
+  const d = Math.round(h / 24)
+  if (d < 30) return `${d} d ago`
+  const day = new Date(at)
+  const thisYear = day.getFullYear() === new Date(now).getFullYear()
+  return day.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(thisYear ? {} : { year: 'numeric' }) })
 }
 /** A day to come, written as the person's own browser writes one. What it is used for is never more than a month off, so the year is left out. */
 export const dayOf = (at: number): string => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
@@ -587,8 +751,22 @@ export const dayOf = (at: number): string => new Date(at).toLocaleDateString(und
 export function useNow(everyMs = 30_000): number {
   const [now, setNow] = useState(serverNow)
   useEffect(() => {
-    const t = setInterval(() => setNow(serverNow()), everyMs)
-    return () => clearInterval(t)
+    // The time stood still while the tab slept or was out of sight, and while what it is drawn in was
+    // hidden, as Pages is under a page: that is put right at once, and not at the next tick, by which
+    // what was hours ago was "just now" for up to half a minute more
+    const again = () => setNow((was) => (serverNow() - was < everyMs ? was : serverNow()))
+    again()
+    const t = setInterval(() => {
+      stillAwake()
+      setNow(serverNow())
+    }, everyMs)
+    wakers.add(again)
+    document.addEventListener('visibilitychange', again)
+    return () => {
+      clearInterval(t)
+      wakers.delete(again)
+      document.removeEventListener('visibilitychange', again)
+    }
   }, [everyMs])
   return now
 }
@@ -597,8 +775,10 @@ export function useNow(everyMs = 30_000): number {
  * For the button that opens something in its own place, as Rename opens the field a name is
  * changed in. The button is not drawn while that is open, and is drawn again when it closes:
  * the keyboard, which was in what closed, is then put on the button, and is not left nowhere.
+ * `close` is what Escape does there, and Back on a phone does the same (back.ts).
  */
-export function useOpener<T extends HTMLElement>(open: boolean) {
+export function useOpener<T extends HTMLElement>(open: boolean, close: () => void) {
+  useBack(open, close)
   const opener = useRef<T>(null)
   const was = useRef(open)
   useEffect(() => {
@@ -608,26 +788,38 @@ export function useOpener<T extends HTMLElement>(open: boolean) {
   return opener
 }
 
-/** A value kept in this browser, such as a reminder that was dismissed. */
-export function useStored(key: string, initial = ''): [string, (v: string) => void] {
-  const [value, setValue] = useState(() => localStorage.getItem(key) ?? initial)
-  const set = useCallback(
-    (v: string) => {
-      localStorage.setItem(key, v)
-      setValue(v)
-    },
-    [key],
-  )
-  return [value, set]
+/** For the field a name is changed in, as its `ref`: it opens with the name chosen, so that what is typed takes its place. */
+export const opensChosen = (field: HTMLInputElement | null): void => field?.select()
+
+/**
+ * What this browser says it is. An iPad's Safari calls itself a Mac, so that sites give it the pages
+ * they have for a desk, and no Mac has a screen that is touched: one with touch points is an iPad,
+ * and is taken for one, for what has to be done there before It can notify it and for what its
+ * display goes by.
+ */
+export const userAgent = (): string => {
+  const said = navigator.userAgent
+  return said.includes('Macintosh') && navigator.maxTouchPoints > 1 ? said.replace('Macintosh', 'iPad') : said
 }
 
-/** Each agent app as a person knows it, by the name It has for it. */
-const AGENTS: Record<string, string> = { 'claude-code': 'Claude Code', codex: 'Codex', openclaw: 'OpenClaw', hermes: 'Hermes', opencode: 'OpenCode', pi: 'Pi' }
-export const agentName = (a: string | null) => (a ? (AGENTS[a] ?? a) : null)
+/**
+ * Given as the `ref` of the name of what is opened: it takes the keyboard where nothing has it, as
+ * after a card was opened, whose grid goes from under the keys. So a screen reader says what was
+ * opened, and the keys go on from there. It takes it from nothing the person is in.
+ */
+export const headed = (name: HTMLElement | null): void => {
+  if (!name || (document.activeElement && document.activeElement !== document.body)) return
+  name.tabIndex = -1
+  name.focus({ preventScroll: true })
+}
+
+/** The name of a page's agent app, as everything else on the site names it (appmark.tsx), or nothing where the page has none. */
+export const agentName = (a: string | null) => (a ? appName(a) : null)
 /**
  * The agent apps that `it setup` connects once one is installed, by the same names: every one
  * It has a name for but OpenClaw, whose add-on setup offers only to someone who asks for it.
  */
-export const SETUP_CONNECTS: string[] = Object.entries(AGENTS)
-  .filter(([id]) => id !== 'openclaw')
-  .map(([, name]) => name)
+export const SETUP_CONNECTS: string[] = HARNESSES.filter((id) => id !== 'openclaw').map(appName)
+
+/** Whether this browser reached the site at a name that only means the machine It runs on. */
+export const onThatMachine = (): boolean => ['localhost', '127.0.0.1', '[::1]'].includes(location.hostname)
