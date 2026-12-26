@@ -2033,6 +2033,12 @@ describe('what a workspace waits on', () => {
     )
     await f.laptop.mutation(api.displays.show, { slug: 'three-looks', session: { harness: 'codex', id: 'thread-8' } })
     expect(await waits()).toBe('page')
+    // That says enough, and the page's state, which changes far oftener, is not looked at: with two records of its revision, looking for the one is refused
+    const two = await f.t.run((ctx) => Promise.all([1, 2].map((revision) => ctx.db.insert('revisions', { artifactId: page, revision }))))
+    expect(await waits()).toBe('page')
+    await f.t.run(async (ctx) => {
+      for (const id of two) await ctx.db.delete(id)
+    })
     // Something done on the page waits for the agent: it is the agent's turn, not the person's
     await f.t.run((ctx) => ctx.db.patch(page, { waiting: 1 }))
     expect(await waits()).toBeNull()

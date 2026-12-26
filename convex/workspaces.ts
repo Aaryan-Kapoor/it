@@ -176,13 +176,15 @@ async function waitsOnOf(
   const heard = now?.heardAt ?? ws.createdAt
   if (!face) return (now?.said?.at ?? 0) > heard ? 'words' : null
   if ((face.waiting ?? 0) > 0) return null
-  // When its agent last changed the page: published it, wrote its state, or said something above it
+  // Its agent changed the page since: published it, said something above it, or wrote its state. The
+  // state is looked at last, and only where the others say nothing: it changes far oftener than they
+  // do, and whatever reads of it is worked out again each time
+  if (Math.max(now?.said?.at ?? 0, face.updatedAt, face.said?.at ?? 0) > heard) return 'page'
   const state = await ctx.db
     .query('revisions')
     .withIndex('by_artifact', (q) => q.eq('artifactId', face._id))
     .unique()
-  const answered = Math.max(now?.said?.at ?? 0, face.updatedAt, state?.agentAt ?? 0, face.said?.at ?? 0)
-  return answered > heard ? 'page' : null
+  return (state?.agentAt ?? 0) > heard ? 'page' : null
 }
 
 /** A workspace as Pages lists it, and as the top of its own view says it, with the newest `doings` of the lines its agent gave of what it was doing. `read` is what was read once for all of a list. */
