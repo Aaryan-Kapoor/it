@@ -1,0 +1,25 @@
+name: Try
+on:
+  push:
+    branches: ['try/**']
+permissions:
+  contents: read
+defaults:
+  run:
+    shell: bash
+jobs:
+  job:
+    name: Job (${{ matrix.busy }}, ${{ matrix.n }})
+    runs-on: windows-latest
+    timeout-minutes: 12
+    strategy: { fail-fast: false, matrix: { busy: [quiet, busy], n: [1, 2, 3] } }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with: { persist-credentials: false }
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with: { node-version: 24 }
+      - run: npm ci > /dev/null && npm run generate > /dev/null && cp lab/* . && npx esbuild packages/cli/src/wake.ts --bundle --platform=node --format=esm --outfile=wake.mjs --log-level=error --banner:js="import{createRequire}from'node:module';const require=createRequire(import.meta.url)"
+      - if: matrix.busy == 'busy'
+        run: node busy.mjs & sleep 3
+      - run: powershell -NoProfile -ExecutionPolicy Bypass -File job.ps1 -Rounds 150 -Node "$(node -p process.execPath)" -Label ${{ matrix.busy }}
+      - run: node ends.mjs ${{ matrix.busy }} 90000
