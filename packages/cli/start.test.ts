@@ -178,13 +178,13 @@ describe('the command each agent app is started with', () => {
     for (const h of ['claude-code', 'pi', 'opencode', 'hermes'])
       expect(refused(starting(h, { ...has, text: PROMPT, start: null })), h).toEqual({ failure: 'not_found', why: expect.stringMatching(/was not found$/) })
     expect(refused(starting('codex', { ...has, text: PROMPT, codex: null })).failure).toBe('not_found')
-    const old = { 'claude-code': '2.1.286', codex: '0.159.9', pi: '0.81.9', opencode: '1.18.31', hermes: '0.20.0' }
+    const old = { 'claude-code': '2.1.286', codex: '0.159.9', pi: '0.81.9', opencode: '1.18.31', hermes: '0.20.4' }
     for (const [h, version] of Object.entries(old)) {
       const no = refused(starting(h, { ...has, text: PROMPT, version }))
       expect(no.failure, h).toBe('too_old')
       expect(no.why, h).toContain(version)
     }
-    const oldest = { 'claude-code': '2.1.287', codex: CODEX_MIN_VERSION, pi: '0.82.0', opencode: '1.18.32', hermes: '0.20.1' }
+    const oldest = { 'claude-code': '2.1.287', codex: CODEX_MIN_VERSION, pi: '0.82.0', opencode: '1.18.32', hermes: '0.20.5' }
     for (const [h, version] of Object.entries(oldest)) started(starting(h, { ...has, text: PROMPT, version }))
     // A version that could not be read is no reason not to start it
     started(starting('pi', { ...has, text: PROMPT, version: 'unreadable' }))
