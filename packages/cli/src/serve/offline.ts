@@ -1117,6 +1117,8 @@ async function openIn(browser: Browser, page: PageToDraw, scheme: 'light' | 'dar
       show,
       layOut: async () => {
         await size(DOWN + 1)
+        // Long enough to be drawn: with the two at once, a busy browser may never show the page at the other size
+        await new Promise((resolve) => setTimeout(resolve, 100))
         await size(DOWN)
       },
       glance: () => shoot(0.25, { format: 'png' }),
