@@ -21,6 +21,19 @@ afterEach(() => {
   rmSync(scratch, { recursive: true, force: true })
 })
 
+/** Has `before` told of every file that is about to be removed, by either of the two calls the lock removes one with. What it throws is what the removal throws. */
+const onRemoval = (before: (name: fs.PathLike) => void) => {
+  const [remove, unlink] = [fs.rmSync, fs.unlinkSync]
+  vi.spyOn(fs, 'rmSync').mockImplementation((name, options) => {
+    before(name)
+    return remove(name, options)
+  })
+  vi.spyOn(fs, 'unlinkSync').mockImplementation((name) => {
+    before(name)
+    return unlink(name)
+  })
+}
+
 describe('the lock shared by conversation notes and telemetry decisions', () => {
   test.each([10_000, 600_000])('recovers an empty legacy file only after its %s millisecond recovery age', (age) => {
     writeFileSync(file, '')
@@ -149,15 +162,13 @@ describe('the lock shared by conversation notes and telemetry decisions', () => 
     if (recovering) writeFileSync(file, previous)
     const claimed = recovering ? `${file}.after.${holder}` : file
     const replacement = JSON.stringify({ pid: process.pid, holder: randomUUID() })
-    const remove = fs.rmSync
     let failed = false
-    vi.spyOn(fs, 'rmSync').mockImplementation((name, options) => {
+    onRemoval((name) => {
       if (!failed && String(name).endsWith('.tmp') && existsSync(claimed)) {
         failed = true
         if (replacing) writeFileSync(claimed, replacement)
         throw Object.assign(new Error('temporary file is busy'), { code: 'EBUSY' })
       }
-      return remove(name, options)
     })
     syncBuiltinESMExports()
     expect(take).toThrow()
@@ -174,13 +185,11 @@ describe('the lock shared by conversation notes and telemetry decisions', () => 
   })
 
   test('releases the published lock if the final temporary-file cleanup fails', () => {
-    const remove = fs.rmSync
     let temporaryRemovals = 0
-    vi.spyOn(fs, 'rmSync').mockImplementation((name, options) => {
+    onRemoval((name) => {
       if (String(name).endsWith('.tmp') && ++temporaryRemovals === 2) {
         throw Object.assign(new Error('temporary file cleanup was denied'), { code: 'EPERM' })
       }
-      return remove(name, options)
     })
     syncBuiltinESMExports()
     expect(take).toThrow()
@@ -194,13 +203,11 @@ describe('the lock shared by conversation notes and telemetry decisions', () => 
     const holder = 'b'.repeat(16)
     if (recovering) writeFileSync(file, JSON.stringify({ pid: dead, holder }))
     const claimed = recovering ? `${file}.after.${holder}` : file
-    const remove = fs.rmSync
     let denied = true
-    vi.spyOn(fs, 'rmSync').mockImplementation((name, options) => {
+    onRemoval((name) => {
       if (denied && (name === claimed || (String(name).endsWith('.tmp') && existsSync(claimed)))) {
         throw Object.assign(new Error('deletion is temporarily denied'), { code: 'EPERM' })
       }
-      return remove(name, options)
     })
     syncBuiltinESMExports()
     expect(take).toThrow()

@@ -1,9 +1,10 @@
-// Where the site's own bar ends, and how tall the pill's first-use note stands over the pill,
-// measured as they are drawn and kept as properties of the document, for whatever must keep clear
-// of them: the notifications, the tray, the first screen, the large composer, and the keys as they
-// move through what scrolls. A fixed number was wrong somewhere: the bar over the site takes two or
-// three rows on a narrower window, a notice can stand above a page's bar, and the note stands over
-// the pill only until it is closed.
+// Where the site's own bar ends, how tall the pill's first-use note stands over the pill, and how
+// much of the window's foot a keyboard lies over, measured as they are drawn and kept as properties
+// of the document, for whatever must keep clear of them: the notifications, the tray, the first
+// screen, the composer, a workspace's box and its seat, and the keys as they move through what
+// scrolls. A fixed number was wrong somewhere: the bar over the site takes two or three rows on a
+// narrower window, a notice can stand above a page's bar, and the note stands over the pill only
+// until it is closed.
 
 /** Which element writes each property: the last to be drawn, and no other once it has gone. */
 const writers = new Map<string, Element>()
@@ -48,5 +49,35 @@ export const barEdge = measuring(
   (el) => el.parentElement,
 )
 
-/** How tall the notices under the site's bar stand, as `--notices-h`, for the first screen, which is drawn over them, to begin under them. */
+/**
+ * How much of the window's foot a keyboard lies over now: a phone's or a tablet's may lie over the
+ * window and not make it smaller. A page drawn larger by two fingers shows less of the window with
+ * no keyboard there, so the height in view is counted as it would be at its own size.
+ */
+export function keyboardOver(): number {
+  const view = window.visualViewport
+  return view ? Math.max(0, Math.round(innerHeight - view.height * view.scale - view.offsetTop)) : 0
+}
+
+/**
+ * Keeps how much of the window's foot a keyboard lies over as `--kb`, until what it answers is
+ * called: what is typed in at the foot, the composer, a workspace's box and its open seat, is
+ * lifted over it.
+ */
+export function keepKeyboardEdge(): (() => void) | undefined {
+  const view = window.visualViewport
+  if (!view) return
+  const root = document.documentElement
+  const tell = () => root.style.setProperty('--kb', `${keyboardOver()}px`)
+  tell()
+  view.addEventListener('resize', tell)
+  view.addEventListener('scroll', tell)
+  return () => {
+    view.removeEventListener('resize', tell)
+    view.removeEventListener('scroll', tell)
+    root.style.removeProperty('--kb')
+  }
+}
+
+/** How tall the notices under the site's bar stand, as `--notices-h`, for the first screen, which is drawn over them, to begin under them, and for a notification to come under them, clear of their buttons. */
 export const noticesEdge = measuring('--notices-h', (el) => el.offsetHeight)

@@ -32,10 +32,10 @@ import path from 'node:path'
 import { STORAGE } from '@it/protocol'
 import { ConvexHttpClient } from 'convex/browser'
 import { Unzip, UnzipInflate, UnzipPassThrough } from 'fflate'
-import { runSync, unlessCutShort } from '../child'
 import { backendEnded, step } from '../failing'
 import { FUNCTIONS_HASH, functions } from '../functions.generated'
 import { ask, backendAt, direct, inHome, Problem, plainWord, psQuote, readJson, tookSaid, VERSION } from '../lib'
+import { startedAt } from '../win32'
 import {
   backendFolder,
   doorKey,
@@ -177,6 +177,15 @@ const programWithin = (): number => {
   // A whole number of milliseconds, whatever was asked for: a limit that is not one is refused where it is set
   return Math.round((Number.isFinite(asked) && asked >= 1 && asked <= 24 * 60 ? asked : 20) * 60_000)
 }
+/**
+ * The code of what kept a connection from being made or from going on, such as `ECONNRESET`: it
+ * is on the error itself in Bun, and on the error's cause in Node. Only what is shaped like a
+ * code is given. An error's own words are not, since they may hold an address.
+ */
+function codeIn(err: unknown): string | undefined {
+  const codes = [(err as { code?: unknown } | null)?.code, (err as { cause?: { code?: unknown } } | null)?.cause?.code]
+  return codes.find((code): code is string => typeof code === 'string' && /^[A-Za-z][A-Za-z0-9_]{2,40}$/.test(code))
+}
 export async function fetchProgram(
   from: { url: string; sha256: string; plain?: boolean },
   file: string,
@@ -193,13 +202,16 @@ export async function fetchProgram(
   const limit = AbortSignal.timeout(within)
   const asked = signal
   signal = asked ? AbortSignal.any([asked, limit]) : limit
-  const unreachable = () =>
+  /** `status` is what was answered in place of the program. Where nothing was, `code` says what became of the connection, if that is known. */
+  const unreachable = ({ status, code }: { status?: number; code?: string }) =>
     new Problem(
-      'The backend program could not be fetched.',
+      `The backend program could not be fetched${status ? `: the answer was HTTP ${status}` : code ? ` (${code})` : ''}.`,
       'offline',
       elsewhere
         ? 'It is fetched from the place IT_BACKEND_RELEASES names. Check that the release is there, laid out as the program’s own releases are, then try again.'
-        : 'It is fetched from its release on GitHub, the first time It is set up and again when a newer It runs a newer one. Check that this machine is online, then try again.',
+        : status
+          ? 'It is fetched from its release on GitHub, the first time It is set up and again when a newer It runs a newer one. This machine did get an answer, from GitHub or from a proxy on the way to it, so try again in a few minutes.'
+          : 'It is fetched from its release on GitHub, the first time It is set up and again when a newer It runs a newer one. Check that this machine is online and that its network lets it reach GitHub, then try again.',
     )
   const pieces: Uint8Array[] = []
   const hash = createHash('sha256')
@@ -215,7 +227,7 @@ export async function fetchProgram(
         if ((err as NodeJS.ErrnoException)?.code !== 'EMSGSIZE') throw err
         return null
       })
-      if (answer && answer.status !== 200) throw unreachable()
+      if (answer && answer.status !== 200) throw unreachable({ status: answer.status })
       // An answer longer than any archive is not read to its end, and is not the archive
       size = answer ? answer.body.length : ARCHIVE_MOST + 1
       if (answer) {
@@ -224,7 +236,7 @@ export async function fetchProgram(
       }
     } else {
       const answer = await fetch(from.url, { redirect: 'follow', signal })
-      if (!answer.ok || !answer.body) throw unreachable()
+      if (!answer.ok || !answer.body) throw unreachable({ status: answer.status })
       const length = Number(answer.headers.get('content-length'))
       const of = Number.isInteger(length) && length > 0 ? length : undefined
       for await (const piece of answer.body as unknown as AsyncIterable<Uint8Array>) {
@@ -243,7 +255,7 @@ export async function fetchProgram(
         'offline',
         'It is about 60 MB. Check that this machine is online, then try again. Where the connection is working and is only too slow for that, give it longer by setting IT_BACKEND_FETCH_MINUTES, as in `IT_BACKEND_FETCH_MINUTES=90 it setup`.',
       )
-    throw err instanceof Problem ? err : unreachable()
+    throw err instanceof Problem ? err : unreachable({ code: codeIn(err) })
   }
   if (size > ARCHIVE_MOST || hash.digest('hex') !== from.sha256)
     throw new Problem(
@@ -401,6 +413,9 @@ export function startOf(pid: number): string | null | undefined {
     // Asking when costs the start of another program here, and a number no process has needs none:
     // a lock that was left behind is told to be so at once
     if (!alive(pid)) return null
+    // The standalone program asks Windows itself, and PowerShell only where that says nothing
+    const itself = startedAt(pid)
+    if (itself) return itself
     // Windows PowerShell will not say when a process of another user or session was started,
     // a system one such as svchost.exe above all, and a number is often given to one of those
     // after a restart. The system's own list of processes says it for every process, a
@@ -413,7 +428,7 @@ export function startOf(pid: number): string | null | undefined {
       `$c = $null; try { $c = Get-CimInstance Win32_Process -Filter 'ProcessId = ${pid}' -ErrorAction Stop } catch { 'unknown'; exit 0 }`,
       `if (-not $c) { 'none' } elseif ($c.CreationDate) { $c.CreationDate.ToFileTimeUtc() } else { 'unknown' }`,
     ].join('\n')
-    const ran = runSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+    const ran = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
       encoding: 'utf8',
       windowsHide: true,
       timeout: 30_000,
@@ -424,7 +439,7 @@ export function startOf(pid: number): string | null | undefined {
   } else {
     for (const ps of ['/bin/ps', 'ps']) {
       // Asked for in one language and one time zone, so that it is told in the same words whenever it is asked
-      const ran = runSync(ps, ['-o', 'stat=', '-o', 'lstart=', '-p', String(pid)], {
+      const ran = spawnSync(ps, ['-o', 'stat=', '-o', 'lstart=', '-p', String(pid)], {
         encoding: 'utf8',
         env: { ...process.env, LC_ALL: 'C', TZ: 'UTC' },
         timeout: 30_000,
@@ -467,8 +482,8 @@ export function isHolder(found: string | null | undefined, noted: string): boole
 
 /**
  * When this program itself was started, asked for once: it does not change while the program
- * runs, and on Windows each asking starts another program to answer it, which a lock that is
- * tried many times a second cannot wait for. Empty where the system would not say, and then
+ * runs, and on Windows under Node each asking starts another program to answer it, which a lock
+ * that is tried many times a second cannot wait for. Empty where the system would not say, and then
  * asked again the next time.
  */
 let startedAs: string | undefined
@@ -853,10 +868,7 @@ function notListed(ran: SpawnSyncReturns<string>): string {
  * `notListed`) and how many tries of this list there were. Nothing PowerShell printed is said,
  * here or in the log.
  *
- * A child that the runtime ended before its limit is run again, as `runSync` runs it (see
- * `child.ts`): always at the first asking, as every child with a limit is, and at a later one
- * only where a second run of the whole limit still fits in what is left. `run`, `clock` and
- * `pause` are what a test stands in for.
+ * `run`, `clock` and `pause` are what a test stands in for.
  */
 export function listedByWindows(
   script: string,
@@ -871,12 +883,7 @@ export function listedByWindows(
     // left, in whole milliseconds, which is all a child's limit may be given in
     const limit = tries === 1 ? LIST_EACH_MS : Math.min(LIST_EACH_MS, Math.floor(LIST_MS - budget.lost))
     const began = clock()
-    const ran = unlessCutShort(
-      () => run(limit),
-      limit,
-      () => tries === 1 || LIST_MS - budget.lost - (clock() - began) >= limit,
-      clock,
-    )
+    const ran = run(limit)
     if (!ran.error && ran.status === 0) {
       const rows = String(ran.stdout)
         .split(/\r?\n/)
@@ -1155,7 +1162,7 @@ export function programsHere(
       if (!hidden) return here
     } else {
       for (const ps of ['/bin/ps', 'ps']) {
-        const ran = runSync(ps, ['-axww', '-o', 'pid=', '-o', 'uid=', '-o', 'stat=', '-o', 'command='], {
+        const ran = spawnSync(ps, ['-axww', '-o', 'pid=', '-o', 'uid=', '-o', 'stat=', '-o', 'command='], {
           encoding: 'utf8',
           env: { ...process.env, LC_ALL: LISTED_IN },
           timeout: 30_000,
@@ -1237,7 +1244,7 @@ function runsProgram(pid: number): boolean {
   if (process.platform === 'win32') {
     const coded = (what: string) => `[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]${what}))`
     const script = `$p = Get-CimInstance Win32_Process -Filter "ProcessId = ${pid}"; if ($p) { 'is {0} {1}' -f ${coded('$p.Name')}, ${coded('$p.ExecutablePath')} } else { 'none' }`
-    const ran = runSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+    const ran = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
       encoding: 'utf8',
       windowsHide: true,
       timeout: 30_000,
@@ -1247,7 +1254,7 @@ function runsProgram(pid: number): boolean {
     return told(plain(file)) || (!file && told(plain(name)))
   }
   for (const ps of ['/bin/ps', 'ps']) {
-    const ran = runSync(ps, ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8', env: { ...process.env, LC_ALL: LISTED_IN }, timeout: 30_000 })
+    const ran = spawnSync(ps, ['-p', String(pid), '-o', 'comm='], { encoding: 'utf8', env: { ...process.env, LC_ALL: LISTED_IN }, timeout: 30_000 })
     if (ran.error) continue
     return ran.status === 0 && told(ran.stdout.trim())
   }
@@ -2087,19 +2094,16 @@ function interrupt(pid: number): Unasked | undefined {
     'Start-Sleep -Milliseconds 500',
     'exit 0',
   ].join('\n')
-  // A helper whose limit ended it before its time is not run again. It may have raised the
-  // event already, and the program may have stopped on it since and its number gone to another
-  // program, whose console a second helper would then reach; and nothing it printed can be
-  // counted on to say how far it got, since what a child printed is not always all read once it
-  // is ended. So it is taken for a helper that failed and may have asked: the program is given
+  // A helper whose limit ended it is not run again. It may have raised the event already, and
+  // the program may have stopped on it since and its number gone to another program, whose
+  // console a second helper would then reach; and nothing it printed can be counted on to say
+  // how far it got, since what a child printed is not always all read once it is ended. So it is taken for a helper that failed and may have asked: the program is given
   // its while to go, and is then ended (see `halt`).
   const began = performance.now()
-  const ran = runSync(
-    'powershell.exe',
-    ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')],
-    { windowsHide: true, timeout: HELPER_MS },
-    () => false,
-  )
+  const ran = spawnSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], {
+    windowsHide: true,
+    timeout: HELPER_MS,
+  })
   return helped(ran, performance.now() - began, HELPER_MS)
 }
 
@@ -2159,16 +2163,25 @@ interface Child {
 const EARLIER_KEPT_S = 3600
 
 /**
- * What the program is started with around it: what the service itself has, but for two things.
+ * How long one of the backend's functions may run, in seconds, before the program ends it. Left
+ * to itself that is one second by the clock on the wall, which a machine that is busy with other
+ * things can take over a function that is quick anywhere else. Where that function is one the
+ * site shows its screen from, the person then sees "Something went wrong" in its place.
+ */
+const FUNCTION_MOST_S = 5
+
+/**
+ * What the program is started with around it: what the service itself has, but for three things.
  * Nothing in it names a proxy. The program asks nothing off this machine: it asks itself for
  * its own keys, to check a token with, and it asks the door with what it has signed, and told
- * of a proxy it would send both there. And it says how long earlier versions are kept, and
- * the notes of the jobs that have run.
+ * of a proxy it would send both there. It says how long earlier versions are kept, and the
+ * notes of the jobs that have run. And it says how long a function may run.
  */
 const surroundings = (): NodeJS.ProcessEnv => ({
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(https?|all|no)_proxy$/i.test(name))),
   DOCUMENT_RETENTION_DELAY: String(EARLIER_KEPT_S),
   SCHEDULED_JOB_RETENTION: String(EARLIER_KEPT_S),
+  DATABASE_UDF_USER_TIMEOUT_SECONDS: String(FUNCTION_MOST_S),
 })
 
 function launch(file: string, config: ServiceConfig): Child {

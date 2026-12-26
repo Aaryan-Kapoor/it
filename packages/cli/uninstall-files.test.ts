@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import ts from 'typescript'
@@ -223,6 +223,15 @@ describe('the program stepping out of its folder, as uninstall does on Windows',
     const stepped = stepOutOf(it.folder, { program: it.program, places: [it.to], ask })
     expect(stepped).toEqual({ left: `The program moved itself to ${it.moved()[0]} to do this. Delete it to finish.` })
     expect(asked.map((args) => args.slice(0, 2))).toEqual([['add', WINDOWS_CLEANUP]])
+  })
+
+  test('moves out of a folder that is named through a link, where the system names the program by where it really is', () => {
+    const it = installed()
+    const { ask } = registry()
+    const link = path.join(it.to, '..', 'link')
+    symlinkSync(it.folder, link, 'junction')
+    expect(stepOutOf(link, { program: it.program, places: [it.to], ask })).toHaveProperty('said')
+    expect([existsSync(it.program), it.moved().length]).toEqual([false, 1])
   })
 
   test('a program that is not in the folder stays where it is', () => {

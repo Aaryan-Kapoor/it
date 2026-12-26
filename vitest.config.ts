@@ -1,4 +1,18 @@
 import { configDefaults, defineConfig } from 'vitest/config'
+import { ByTime } from './scripts/test-order.mjs'
+
+// The longest file starts connectors and then mostly waits for them: on its own it uses a tenth of
+// one processor. So it is run in parts, every part a project that runs the same file and takes the
+// tests that are its own (packages/cli/test-parts.ts), and more of the parts run at a time than the
+// machine has processors. They run after the other files, which do compute and are run by as many
+// programs as the machine has processors for. Not every file that waits can be cut like this: the
+// tests in backend.test.ts look at every program on the machine, and would see each other's.
+const IN_PARTS = { 'packages/cli/connector.test.ts': 6 }
+const PARTS_AT_A_TIME = 6
+// What a run is told of how many files to run at a time is about those others. Vitest would hold
+// every project to it, whatever the project says for itself, so it is taken from the environment.
+const { VITEST_MAX_WORKERS: told } = process.env
+delete process.env.VITEST_MAX_WORKERS
 
 // On Windows one group of tests is left out here, because of what the tests stand on and not
 // because of what they test. Each add-on's tests start a stand-in connector that listens at a
@@ -25,13 +39,20 @@ const testTimeout = 30_000
 
 export default defineConfig({
   test: {
+    sequence: { sequencer: ByTime },
     projects: [
       { test: { name: 'backend', include: ['convex/**/*.test.ts'], environment: 'edge-runtime', testTimeout, server: { deps: { inline: ['convex-test'] } } } },
       { test: { name: 'dom', include: ['web/**/*.test.ts', 'packages/runtime/**/*.test.ts'], environment: 'jsdom', testTimeout } },
       {
         test: {
           name: 'node',
-          include: ['packages/cli/**/*.test.ts', 'packages/content/**/*.test.ts', 'addons/**/*.test.ts', 'e2e/**/*.test.mjs'],
+          include: [
+            'packages/cli/**/*.test.ts',
+            'packages/content/**/*.test.ts',
+            'addons/**/*.test.ts',
+            'e2e/**/*.test.mjs',
+            ...Object.keys(IN_PARTS).map((file) => `!${file}`),
+          ],
           exclude: windows ? [...configDefaults.exclude, 'addons/*/addon.test.ts'] : configDefaults.exclude,
           environment: 'node',
           testTimeout,
@@ -40,6 +61,23 @@ export default defineConfig({
           env: { IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage', IT_OFFLINE_PICTURES: '0' },
         },
       },
+      ...Object.entries(IN_PARTS).flatMap(([file, of]) =>
+        Array.from({ length: of }, (_, i) => ({
+          test: {
+            name: `part ${i + 1} of ${of}`,
+            include: [file],
+            environment: 'node',
+            testTimeout,
+            // As the command's other tests are given, above, and which part this is
+            env: { IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage', IT_OFFLINE_PICTURES: '0', IT_TEST_PART: `${i + 1}/${of}` },
+            maxWorkers: PARTS_AT_A_TIME,
+            sequence: { groupOrder: 1 },
+            // A part may have none of the tests of a small group in the file
+            passWithNoTests: true,
+          },
+        })),
+      ),
     ],
+    ...(told ? { maxWorkers: Number(told) } : {}),
   },
 })

@@ -11,12 +11,13 @@ import os from 'node:os'
 import path from 'node:path'
 import { LISTENING_MOST, MARK, PROTOCOL_VERSION, T3_CHECKING, TAKES, TURN_ON_MS, WAKE_BACK_MS } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
-import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, vi, test as whole } from 'vitest'
 import { ADDONS } from './src/addons.generated'
 import { arrives } from './src/arrives'
 import { KEPT_FOR_NOTICE_MS } from './src/claude-open'
 import { conversationFolder, conversationProfile, noteConversation } from './src/publish'
 import * as wake from './src/wake'
+import { inParts } from './test-parts'
 
 const stand = vi.hoisted(() => ({
   /** What the add-ons were brought to each time the connector had them made to match what is wanted: the apps wanted then. */
@@ -77,7 +78,7 @@ const stand = vi.hoisted(() => ({
   unknown: new Set<string>(),
   profiles: true,
   /** What It says at its door of whether it takes every later form of a call this program knows: undefined where the door cannot be asked. */
-  takes: true as boolean | undefined,
+  takes: true as boolean | readonly string[] | undefined,
   /** Where a test holds It's door from answering until it lets it: the door answers once this is settled. */
   doorHeld: null as null | Promise<void>,
   /** How the live connection tells the connector that It refused this machine as nobody, with the refusal: a test tells it so as the connection would. */
@@ -382,7 +383,9 @@ vi.mock('./src/lib', async (original) => {
     backendDoor: async () => {
       await stand.doorHeld
       stand.doorAnswered++
-      return stand.takes === undefined ? undefined : { takes: stand.takes ? Object.values(TAKES) : [], now: Date.now() - stand.fast }
+      return stand.takes === undefined
+        ? undefined
+        : { takes: Array.isArray(stand.takes) ? stand.takes : stand.takes ? Object.values(TAKES) : [], now: Date.now() - stand.fast }
     },
     live: (onNotKnown?: (why: unknown) => void) => ({
       onUpdate: (fn: any, args: unknown, heard: (value: any) => void) => {
@@ -441,6 +444,9 @@ import { Problem, readJson, VERSION } from './src/lib'
 import { alone, startOf } from './src/serve/backend'
 import { identity, LEFT_ENDED, LEFT_MAY_RUN, SINCE_TOLD, WAS_CUT_OFF, WAS_STOPPED } from './src/wake'
 
+// Each part of this file runs the tests that are its own (test-parts.ts)
+const test = inParts(whole)
+
 // The real clock, kept from before any test puts a stand-in in its place
 const really = setTimeout
 const reallyNext = setImmediate
@@ -465,6 +471,23 @@ const settled = async () => {
     await Promise.allSettled([...stand.saving])
     await new Promise((r) => reallyNext(r))
   } while (stand.saving.size)
+}
+/**
+ * How much longer each of the connector's passes takes, in milliseconds, where IT_TEST_SLOW_PASS
+ * says so, as a pass takes longer on a busy machine. It is for finding the tests here that hold
+ * only where a pass is quick: one that waits until a pass is over (`settled`) waits for this too.
+ *   IT_TEST_SLOW_PASS=12 npx vitest run packages/cli/connector.test.ts
+ */
+const SLOW_PASS_MS = Number(process.env.IT_TEST_SLOW_PASS) || 0
+if (SLOW_PASS_MS) {
+  // Every pass begins with this, whatever else it does
+  const { pruneWaiters } = DeliveryRecovery.prototype
+  DeliveryRecovery.prototype.pruneWaiters = function (...args) {
+    const slow = new Promise<void>((r) => really(r, SLOW_PASS_MS))
+    stand.saving.add(slow)
+    void slow.then(() => stand.saving.delete(slow))
+    return slow.then(() => pruneWaiters.apply(this, args))
+  }
 }
 /** The connector's once-a-second timer is a stand-in, and its other waits too when asked: its passes run when a test says. To be called before it starts. */
 const standIn = (waits = false) => vi.useFakeTimers({ toFake: [...(waits ? (['setTimeout', 'clearTimeout'] as const) : []), 'setInterval', 'clearInterval'] })
@@ -839,6 +862,51 @@ describe('the lock one connector holds for a folder', () => {
     expect(readdirSync(home).filter((name) => name.startsWith('connector.'))).toEqual([])
   })
 
+  test.skipIf(process.platform === 'win32')(
+    'a connector that stops once another has taken its place leaves that other’s socket, and whoever asks there is answered',
+    async () => {
+      await start()
+      const at = path.join(home, 'connector.sock')
+      // Another takes the folder over as a connector does: the lock, then the socket, then the note
+      writeFileSync(lock(), heldByAnother(kept()))
+      rmSync(at)
+      const other = http.createServer((_req, res) => res.end('the other'))
+      await new Promise<void>((resolve) => other.listen(at, resolve))
+      writeFileSync(infoFile(), JSON.stringify({ pid: ALIVE, socket: at, token: 'a'.repeat(48) }))
+      try {
+        await stop?.()
+        stop = null
+        const answer = await new Promise((resolve) => {
+          http
+            .get({ socketPath: at, path: '/health' }, (res) => res.on('data', (d) => resolve(String(d))))
+            .on('error', (err: { code?: string }) => resolve(err.code))
+        })
+        expect(answer).toBe('the other')
+        expect(
+          readdirSync(home)
+            .filter((name) => name.startsWith('connector.'))
+            .sort(),
+        ).toEqual(['connector.json', 'connector.lock', 'connector.sock'])
+      } finally {
+        await new Promise((resolve) => other.close(resolve))
+      }
+    },
+  )
+
+  test.skipIf(process.platform === 'win32')(
+    'a connector starts over what one that crashed left at either of its socket’s names, and leaves neither when it ends',
+    async () => {
+      folder()
+      const [at, opening] = [path.join(home, 'connector.sock'), path.join(home, 'connector.new')]
+      for (const file of [at, opening]) writeFileSync(file, 'left behind')
+      expect(await starting()).toBe('running')
+      expect([(await local<{ ok: boolean }>('/health'))?.ok, existsSync(opening)]).toEqual([true, false])
+      await stop?.()
+      stop = null
+      expect([existsSync(at), existsSync(opening)]).toEqual([false, false])
+    },
+  )
+
   test('is given its name only once it is whole: it is written under another name first, and nothing is ever under its own name that names no holder', async () => {
     // Whom the lock named at the moment it was given its name, and whether anything had that name then
     const given: { pid: unknown; there: boolean }[] = []
@@ -1187,11 +1255,16 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     offered({ ...click(1), session: { harness: 'pi', id: 'session-one' } })
     expect(await local('/clicks', { method: 'POST', body: report })).toMatchObject({ ok: false, clicks: [], runtime: { state: 'incompatible' } })
     const health = await local<{ addons: Record<string, { detail: string }> }>('/health')
-    expect(health?.addons.pi?.detail).toMatch(/restart the agent app/)
+    expect(health?.addons.pi?.detail).toMatch(/restart the app/)
     expect(stand.calls.filter((c) => c.name === 'delivery:claim')).toEqual([])
     report.addon = { ...report.addon, api: 1, version: ADDONS.pi!.build }
-    const heard = await local<{ clicks: unknown[] }>('/clicks', { method: 'POST', body: report })
-    expect(heard?.clicks).toHaveLength(1)
+    // Asked again until it is there: while a pass is under way, it is answered at once with what is there by then
+    let given: string[] = []
+    await until(async () => {
+      given = ((await local<{ clicks: { id: string }[] }>('/clicks', { method: 'POST', body: report }))?.clicks ?? []).map((c) => c.id)
+      return given.length > 0
+    })
+    expect(given).toEqual(['click-1'])
   })
 
   test('an app still running an earlier build of the add-on that speaks the same delivery API is given its clicks and listened for, and is said once in the log to want a restart', async () => {
@@ -1199,8 +1272,14 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     await start()
     const report = { harness: 'pi', session: 'session-one', instance: 'loaded-one', addon: { api: 1, version: 'earlier-build', delivery: true, idle: true } }
     offered({ ...click(1), session: { harness: 'pi', id: 'session-one' } })
-    const first = await local<{ clicks: { id: string }[]; runtime?: unknown }>('/clicks', { method: 'POST', body: report })
-    expect(first?.clicks.map((c) => c.id)).toEqual(['click-1'])
+    // Asked again until it is there, as an add-on asks every second: where a pass is under way, as one is once the
+    // person's choice is heard, it is answered at once with what is there by then
+    let given: string[] = []
+    await until(async () => {
+      given = ((await local<{ clicks: { id: string }[] }>('/clicks', { method: 'POST', body: report }))?.clicks ?? []).map((c) => c.id)
+      return given.length > 0
+    })
+    expect(given).toEqual(['click-1'])
     const health = await local<{ sessions: string[]; addons: Record<string, { state: string; outdated?: boolean; detail: string }> }>('/health')
     expect(health?.sessions).toEqual(['pi:session-one'])
     expect(health?.addons.pi).toMatchObject({ state: 'active', outdated: true })
@@ -3917,6 +3996,9 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
         }),
       ),
     )
+    // The pass that the click begins is over before the add-on asks: its asking is then what begins the next
+    offered({ ...click(8), session: { harness: 'pi', id: 'thread-8' } })
+    await settled()
     const write = files.writePrivateAsync
     let resume = () => {}
     const blocked = new Promise<void>((resolve) => {
@@ -3929,7 +4011,6 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
       await write(...args)
     })
     try {
-      offered({ ...click(8), session: { harness: 'pi', id: 'thread-8' } })
       let answered = false
       const asking = local<{ clicks: unknown[] }>('/clicks?harness=pi&session=thread-8').finally(() => {
         answered = true
@@ -4902,6 +4983,7 @@ describe.skipIf(process.platform === 'win32')('an agent app that is not connecte
     offered(click('pi', 20))
     await until(() => called('delivery:claim').includes('click-20'))
     offered(click('pi', 20), click('pi', 21))
+    await settled()
     let answerClaim: (ids: string[]) => void = () => {}
     stand.answer = (name) => (name === 'delivery:claim' ? new Promise<string[]>((r) => (answerClaim = r)) : undefined)
     // The second conversation is heard from, and the first one's add-on asks: answering it begins
@@ -5129,6 +5211,8 @@ describe.skipIf(process.platform === 'win32')('a click claimed for an add-on tha
   }, 30_000)
 
   test('an add-on that went away while its asking was being answered is counted as given nothing: the click claimed for it meanwhile is not written down as handed over, and is handed to it when it asks again', async () => {
+    // No pass but those the click and the askings begin
+    standIn()
     const info = await start()
     const session = { harness: 'pi', id: 'conversation-1' }
     const click = { id: 'click-1', artifact: 'plan', title: 'A page', name: 'approve', payload: '{}', at: Date.now() - 1000, attended: true, session }
@@ -5143,6 +5227,7 @@ describe.skipIf(process.platform === 'win32')('a click claimed for an add-on tha
         .map((line) => line.event)
     // The click is there before its conversation is heard from, so nothing is done with it yet
     stand.watching.get('delivery:inboxPage')!([click])
+    await settled()
     let answerClaim: (ids: string[]) => void = () => {}
     stand.answer = (name) => (name === 'delivery:claim' ? new Promise<string[]>((r) => (answerClaim = r)) : undefined)
     // The add-on asks, by the bytes, on a connection of its own, and its asking is what has the click claimed for it
@@ -6955,7 +7040,9 @@ describe.skipIf(process.platform === 'win32')('a click for a Codex conversation,
       await retry(600)
       stand.t3.asked.at(-1)!.answer('t3-thread-c')
       await settled()
+      // The pass it begins sees it before `advance` takes it out of what is offered
       offered({ ...click(3), id: 'after-recovery' })
+      await settled()
       await advance(10)
       await until(() => stand.t3.sent.length === 1)
       expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')
@@ -8969,6 +9056,12 @@ process.stdin.on('end', () => {
     expect(existsSync(path.join(home, 'runs.json'))).toBe(false)
     expect(said.some((line) => /^a codex conversation \([0-9a-f]{8}\) was still running from before this started/.test(line))).toBe(true)
     expect(said.some((line) => line.includes('could not be checked on or ended'))).toBe(false)
+    // It is told so, for the workspace of an app that tells nothing of its turns
+    await until(() => stand.calls.some((c) => c.name === 'turns:say' && c.args.cut === true), 90_000)
+    expect(stand.calls.filter((c) => c.name === 'turns:say' && c.args.cut).map((c) => c.args)).toEqual([
+      { for: { harness: 'codex', id: 'thread-1' }, cut: true },
+      { for: { harness: 'codex', id: 'thread-2' }, cut: true },
+    ])
     // Reopened for something, it is told that its turn was cut off
     stand.closed.add('thread-1')
     me('codex')
@@ -10045,6 +10138,39 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(calls('workspaces:ended')).toMatchObject([{ key: KEY, outcome: 'ok' }])
   }, 30_000)
 
+  for (const [what, takes] of [
+    ['is said to have been cut off before it is said to have ended', true],
+    ['is said only to have ended to an It that does not take the word that it was cut off', false],
+  ] as const)
+    test(`a run in a known conversation that ends with the service ${what}`, async () => {
+      const app = standInApp('codex', 120)
+      const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+      made.push(folder)
+      if (!takes) stand.takes = Object.values(TAKES).filter((t) => t !== TAKES.turnCut)
+      await start('socket', { wanted: ['codex'] })
+      await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+      offer(startClick(folder))
+      await until(() => app.started(), 20_000)
+      await local('/heard', { method: 'POST', body: { workspace: KEY, harness: 'codex', session: 'thread-9' } })
+      await stop?.()
+      stop = null
+      const told = stand.calls.filter((c) => c.name === 'workspaces:ended' || (c.name === 'turns:say' && c.args.cut))
+      expect(told.map((c) => c.name)).toEqual(takes ? ['turns:say', 'workspaces:ended'] : ['workspaces:ended'])
+      if (takes) expect(told[0]!.args).toEqual({ for: { harness: 'codex', id: 'thread-9' }, cut: true })
+      // Its conversation is owed the word either way, and It is owed none any more
+      expect(JSON.parse(readFileSync(path.join(home, 'cut-off.json'), 'utf8'))).toEqual(['codex:thread-9'])
+    }, 30_000)
+
+  test('a conversation that the connector before this one could not say was cut off is said to be as this one starts, once', async () => {
+    await start('socket', { wanted: ['codex'] }, (home) =>
+      writeFileSync(path.join(home, 'cut-off.json'), JSON.stringify(['codex:thread-1', { key: 'codex:thread-2', untold: true }])),
+    )
+    const cut = () => calls('turns:say').filter((c) => c.cut)
+    await until(() => cut().length > 0, 20_000)
+    await until(() => JSON.stringify(readJson(path.join(home, 'cut-off.json'))) === JSON.stringify(['codex:thread-1', 'codex:thread-2']))
+    expect(cut()).toEqual([{ for: { harness: 'codex', id: 'thread-2' }, cut: true }])
+  }, 30_000)
+
   test('a run of a workspace that a connector which died left running is ended as the connector starts, and It is told it is over', async () => {
     standInApp('codex')
     const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
@@ -10070,6 +10196,9 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(alive(left.pid!)).toBe(false)
     await until(() => calls('workspaces:ended').length > 0, 20_000)
     expect(calls('workspaces:ended')[0]).toEqual({ key: KEY, run: 'run-before', outcome: 'ok' })
+    // Said by its workspace to have been cut off, and first: its conversation was not known here
+    const told = stand.calls.filter((c) => c.name === 'workspaces:ended' || (c.name === 'turns:say' && c.args.cut))
+    expect(told[0]).toMatchObject({ name: 'turns:say', args: { for: { harness: 'codex', id: KEY }, cut: true } })
     // No conversation is owed a word for it: none was known
     expect(existsSync(path.join(home, 'cut-off.json')) ? readFileSync(path.join(home, 'cut-off.json'), 'utf8') : '').not.toContain(KEY)
   }, 30_000)
