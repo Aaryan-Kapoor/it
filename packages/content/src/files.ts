@@ -202,8 +202,10 @@ async function allOf(body: ReadableStream<Uint8Array> | null, length: number): P
   return size === length ? all : 'size_differs'
 }
 
-/** How many files may be arriving in parts at once. */
-const PARTS_AT_ONCE = 64
+/** How many files may be arriving in parts at once, those that wait for their next part among them. */
+const PARTS_AT_ONCE = 256
+/** And how many of them may have a part arriving at one moment. */
+const PARTS_ARRIVING = 64
 /**
  * How long one may wait for its next part before what had arrived of it goes: a day, since the tab
  * that sends it may have been closed, or its phone asleep, and it goes on once the site is open
@@ -737,9 +739,9 @@ export function createFiles(folder: string): Files {
       for (const [k, q] of arrivingParts) if (!q.busy && now - q.touched >= PART_IDLE_MS) leaves(k, q)
       const p = arrivingParts.get(key)
       let taking: Arriving | undefined
-      // One part of a file at a time, in order: another is arriving at this moment, or this one
-      // is not the one that comes next. Whoever sends it is told where the next begins
-      if (p?.busy) {
+      // One part of a file at a time, in order, and of so many files: another is arriving at this
+      // moment, or this one is not the one that comes next. Whoever sends it is told where the next begins
+      if (p?.busy || [...arrivingParts.values()].filter((q) => q.busy).length >= PARTS_ARRIVING) {
         // Nothing is taken
       } else if (part.offset === 0) {
         // A file that is begun again is begun afresh, and what had arrived of it goes

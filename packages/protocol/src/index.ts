@@ -571,7 +571,8 @@ export const LIMITS = {
  * file, which is the most an `it` command from before files were sent in parts sends in one
  * piece. A larger file is sent in parts of `partBytes`, one after another and each saying where
  * in the file it begins (`x-it-offset`), and a file sent with an action is read back in parts
- * of the same size. A page's files are shown from the other port, where they are given out no
+ * of the same size. The site sends smaller parts than that, of smaller files too, where the line
+ * is slow. A page's files are shown from the other port, where they are given out no
  * faster than they are taken, and a browser asks there for whatever part of a file it wants.
  */
 export const UPLOAD = { requestBytes: 25 * MB, partBytes: 16 * MB } as const

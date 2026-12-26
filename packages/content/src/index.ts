@@ -1091,13 +1091,21 @@ async function upload(it: Service, request: Request): Promise<Response> {
   // since, whose record of that has been let go of, is gone all the same
   if (written === 'no_folder')
     return expired && (await it.files.declared(prefix)) ? refuse(401, 'grant_expired_meanwhile') : refuse(403, 'version_deleted_meanwhile')
-  if (written !== 'ok') return refuse(400, written)
+  if (written !== 'ok') return refuse(faultOf(written), written)
   if (!(await it.files.declared(prefix))) {
     await it.files.remove(prefix, file)
     return refuse(403, 'version_deleted_meanwhile')
   }
   return json(200, { ok: true })
 }
+
+/**
+ * What a sender is told of bytes that were not taken. Bytes that are not what was declared are its
+ * mistake, however often it sends them. A body that did not all arrive in the time it had, or was
+ * cut off, says nothing of the file: a line that stood still for a minute is told so by a 408, for
+ * which every sender sends it again.
+ */
+const faultOf = (why: 'bytes_differ' | 'size_differs' | 'cut_short'): number => (why === 'cut_short' ? 408 : 400)
 
 /**
  * One part of a file that is sent in parts. Each is answered with where the next is to begin; a
@@ -1129,7 +1137,7 @@ async function uploadPart(
   }
   if (written === 'no_folder')
     return at.expired() && (await it.files.declared(prefix)) ? at.refuse(401, 'grant_expired_meanwhile') : at.refuse(403, 'version_deleted_meanwhile')
-  if (written !== 'ok') return at.refuse(400, written)
+  if (written !== 'ok') return at.refuse(faultOf(written), written)
   if (!(await it.files.declared(prefix))) {
     await it.files.remove(prefix, file)
     return at.refuse(403, 'version_deleted_meanwhile')

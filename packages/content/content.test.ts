@@ -2920,7 +2920,8 @@ describe('uploads', () => {
           address: '127.0.0.1',
         },
       )
-      expect(broken.status).toBe(400)
+      // Which says nothing of the file, and is not told as a file that is not what was declared
+      expect(broken.status).toBe(408)
       expect(filesUnder(path.join(own.settings.dir, 'u'))).toEqual([])
       expect(arrivingUnder(path.join(own.settings.dir, 'tmp'))).toEqual([])
     } finally {
@@ -3325,7 +3326,7 @@ describe('large files', () => {
         controller.error(new Error('the connection dropped'))
       },
     })
-    expect((await part(prefix, small, 20, 10, { body: cut })).status).toBe(400)
+    expect((await part(prefix, small, 20, 10, { body: cut })).status).toBe(408)
     expect(await json(part(prefix, small, 20, 5))).toEqual([200, { ok: true, next: 25 }])
     // Begun again from the start, what had arrived goes, and it arrives whole all the same
     expect(await json(part(prefix, small, 0, 15))).toEqual([200, { ok: true, next: 15 }])
@@ -3585,6 +3586,26 @@ describe('large files', () => {
     clock.pass(2 * 3600)
     expect((await part(slept, small, 25, 5)).json()).toEqual({ ok: true })
     expect((await part(left, small, 20, 10)).json()).toEqual({ error: 'out_of_order', next: 0 })
+  })
+
+  test('sixty-four of the files that wait may have a part arriving at one moment, and one more is told where to go on, and taken once one of them has ended', async () => {
+    const own = make()
+    const on = own.content
+    const small = randomBytes(30)
+    const ends: ReadableStreamDefaultController<Uint8Array>[] = []
+    const slow = () => new ReadableStream<Uint8Array>({ start: (c) => void ends.push(c) })
+    const prefixes = Array.from({ length: 65 }, (_, i) => filmPrefix(`many-${i}`))
+    for (const prefix of prefixes) await control('stage', { prefix, files: [entry('film.webm', small)] }, undefined, { on })
+    const going = prefixes.slice(0, 64).map((prefix) => part(prefix, small, 0, 20, { on, body: slow() }))
+    await vi.waitFor(() => expect(arrivingUnder(path.join(own.settings.dir, 'tmp'))).toHaveLength(64))
+    const last = prefixes[64]!
+    expect((await part(last, small, 0, 20, { on })).json()).toEqual({ error: 'out_of_order', next: 0 })
+    ends[0]!.error(new Error('the connection dropped'))
+    await going[0]
+    expect((await part(last, small, 0, 20, { on })).json()).toEqual({ ok: true, next: 20 })
+    for (const c of ends.slice(1)) c.error(new Error('the connection dropped'))
+    await Promise.all(going)
+    await on.close()
   })
 
   test('where the disk has no room for a file, what has waited ten minutes for the rest of another makes way, and nothing else does', async () => {
