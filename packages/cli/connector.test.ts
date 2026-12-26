@@ -10365,6 +10365,56 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(stand.t3.stops[0]!.thread).toBe('thread-launched')
   }, 30_000)
 
+  test('as a thread of T3 Code whose app takes a while to begin is bound within a second or two of its conversation being there', async () => {
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    stand.t3.running = true
+    await start('socket', { wanted: ['codex'] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { via: 't3' }))
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    await pause(8000)
+    expect(calls('workspaces:bind')).toEqual([])
+    const at = performance.now()
+    stand.t3.conversations.set('thread-launched', { harness: 'codex', id: 'thread-78' })
+    await until(() => calls('workspaces:bind').length > 0, 20_000)
+    expect(performance.now() - at).toBeLessThan(4000)
+    expect(calls('workspaces:bind')).toEqual([{ key: KEY, harness: 'codex', conversation: 'thread-78' }])
+  }, 60_000)
+
+  test('as a thread of T3 Code that gives no session is asked after less and less often from the start, since each look runs T3 Code’s own command again', async () => {
+    stand.t3.running = true
+    stand.t3.refusal = 'its own command ended with code 1'
+    await start('socket', { wanted: ['codex'] }, (home) =>
+      writeFileSync(path.join(home, 't3-launched.json'), JSON.stringify({ [KEY]: { harness: 'codex', thread: 'thread-launched', at: Date.now() } })),
+    )
+    // Looked for at once, and one, three and seven seconds after
+    await pause(3800)
+    stand.t3.conversations.set('thread-launched', { harness: 'codex', id: 'thread-80' })
+    await pause(2200)
+    expect(calls('workspaces:bind')).toEqual([])
+    await until(() => calls('workspaces:bind').length > 0, 6000)
+  }, 60_000)
+
+  test('as a thread of T3 Code that was launched long ago is asked after seldom, and at once when a command of its agent’s shows that the thread runs its conversation', async () => {
+    stand.t3.running = true
+    await start('socket', { wanted: ['codex'] }, (home) =>
+      writeFileSync(
+        path.join(home, 't3-launched.json'),
+        JSON.stringify({ [KEY]: { harness: 'codex', thread: 'thread-launched', at: Date.now() - 10 * 60_000 } }),
+      ),
+    )
+    // Looked for at once, and one, three and seven seconds after: the next look is eight seconds away
+    await pause(7500)
+    stand.t3.conversations.set('thread-launched', { harness: 'codex', id: 'thread-79' })
+    stand.t3.threads.set('thread-79', 'thread-launched')
+    await pause(1500)
+    expect(calls('workspaces:bind')).toEqual([])
+    expect(await local('/route?harness=codex&session=thread-79')).toMatchObject({ thread: 'held' })
+    await until(() => calls('workspaces:bind').length > 0, 2000)
+    expect(calls('workspaces:bind')).toEqual([{ key: KEY, harness: 'codex', conversation: 'thread-79' }])
+  }, 60_000)
+
   test('as a thread of T3 Code whose launch T3 Code took without answering is asked after, stopped where the person stopped it meanwhile, and only then ended', async () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
     made.push(folder)
