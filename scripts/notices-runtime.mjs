@@ -30,7 +30,11 @@ export const fence = (text) => {
   return `${ticks}text\n${text}\n${ticks}`
 }
 
-/** What Bun's statement names in the table under one of its headings: each row by the name the statement gives it. */
+/**
+ * What Bun's statement names in the table under one of its headings: every link in the first
+ * column of each row, by the words of the link, each once. Where the same words link to two
+ * places, those are two things, and each has the site it is at after its name.
+ */
 export function namedUnder(statement, heading) {
   const from = statement.indexOf(`\n## ${heading}\n`)
   if (from < 0) throw new Error(`Bun’s statement has no part named "${heading}"`)
@@ -42,11 +46,13 @@ export function namedUnder(statement, heading) {
     // The table's two first rows are its headings and the rule under them
     .slice(2)
   if (!rows.length) throw new Error(`Bun’s statement names nothing under "${heading}"`)
-  return rows.map((row) => {
-    const named = /\[`?([^\]`]+)`?\]/.exec(row.split('|')[1] ?? '')?.[1]
-    if (!named) throw new Error(`a row under "${heading}" in Bun’s statement names nothing: ${row}`)
-    return named
+  const links = rows.flatMap((row) => {
+    const found = [...(row.split('|')[1] ?? '').matchAll(/\[([^\]]+)\]\((https?:[^)]+)\)/g)].map((m) => ({ named: m[1].replaceAll('`', ''), at: m[2] }))
+    if (!found.length) throw new Error(`a row under "${heading}" in Bun’s statement names nothing: ${row}`)
+    return found
   })
+  const twice = ({ named, at }) => links.some((one) => one.named === named && one.at !== at)
+  return [...new Set(links.map((link) => (twice(link) ? `${link.named} (${new URL(link.at).hostname})` : link.named)))]
 }
 /** The two tables of Bun's statement, and the list in `sources.json` that has the texts for each. */
 export const STATED = { libraries: 'Linked libraries', polyfills: 'Polyfills' }
@@ -118,7 +124,7 @@ export function runtimeNotice(notices, version) {
       return []
     }
     const fromRepository = typeof entry.repository === 'string' && entry.repository.startsWith('https://') && COMMIT.test(entry.commit ?? '')
-    const fromPackage = typeof entry.package === 'string' && /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/.test(entry.version ?? '')
+    const fromPackage = typeof (entry.package ?? entry.crate) === 'string' && /^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$/.test(entry.version ?? '')
     if (fromRepository === fromPackage)
       throw new Error(`${where} does not say which repository and which commit the text for ${name} is from, or which package and which version`)
     if (!Array.isArray(entry.texts) || !entry.texts.length) throw new Error(`${where} names no text for ${name}`)
@@ -134,7 +140,9 @@ export function runtimeNotice(notices, version) {
     if (entry.without !== undefined) return entry.without
     const source = entry.package
       ? `From the package \`${entry.package}\` at version ${entry.version}, as npm gives it out: <https://registry.npmjs.org/${entry.package}/-/${entry.package}-${entry.version}.tgz>.`
-      : `From <${entry.repository}> at commit \`${entry.commit}\`${entry.pinned ? `, which \`${entry.pinned}\` in Bun's repository names` : ''}.`
+      : entry.crate
+        ? `From the crate \`${entry.crate}\` at version ${entry.version}, as crates.io gives it out: <https://static.crates.io/crates/${entry.crate}/${entry.crate}-${entry.version}.crate>. It says that its license is \`${entry.license}\`.`
+        : `From <${entry.repository}> at commit \`${entry.commit}\`${entry.pinned ? `, which \`${entry.pinned}\` in Bun's repository names` : ''}.`
     return `${source}${entry.note ? ` ${entry.note}` : ''}`
   }
   const shown = (texts) => texts.flatMap(({ from, words }) => [...(from ? [`\`${from}\`:`, ''] : []), fence(words), ''])
@@ -148,6 +156,7 @@ export function runtimeNotice(notices, version) {
   const engine = textsOf(webkit, 'JavaScriptCore and WebKit')
   const libraries = each('libraries')
   const polyfills = each('polyfills', (entry) => (entry.version ? `${entry.named} ${entry.version}` : entry.named))
+  const crates = each('crates', (entry) => `${entry.named} ${entry.version}`)
   const unnamed = each('unnamed')
   if (!own.length || !engine.length) throw new Error(`${where} names no text for Bun itself, or none for JavaScriptCore and WebKit`)
   const stray = readdirSync(kept).filter((file) => file !== 'sources.json' && !used.has(file))
@@ -168,7 +177,7 @@ export function runtimeNotice(notices, version) {
   return [
     `## The runtime inside the standalone programs: Bun ${version}`,
     '',
-    `The standalone programs are built with \`bun build --compile\`, which puts the \`it\` program's code inside a copy of the Bun runtime. The Bun they are built with reports itself as \`${bun.reports}\`: version ${version}, built from commit \`${bun.commit}\` of <${bun.repository}>. The tag \`${bun.tag}\` of that repository is another commit, \`${bun.tagged}\`. Bun's statement, and the build files of Bun's that name the commits below, are the same at both.`,
+    `The standalone programs are built with \`bun build --compile\`, which puts the \`it\` program's code inside a copy of the Bun runtime. The Bun they are built with reports itself as \`${bun.reports}\`: version ${version}, built from commit \`${bun.commit}\` of <${bun.repository}>. ${bun.tagged === bun.commit ? `The tag \`${bun.tag}\` of that repository is that commit.` : `The tag \`${bun.tag}\` of that repository is another commit, \`${bun.tagged}\`. Bun's statement, and the build files of Bun's that name the commits below, are the same at both.`}`,
     '',
     `What follows is Bun's own statement of its license and of what it links, \`LICENSE.md\` at that commit. Where the statement links to a branch of a library, which moves on, the link is given here as one to the commit that the library's text below is from.`,
     '',
@@ -191,9 +200,18 @@ export function runtimeNotice(notices, version) {
     ...libraries,
     '### The packages that statement says are embedded',
     '',
-    `Bun's statement names these packages under "${STATED.polyfills}". The version of each is the one that \`src/node-fallbacks/bun.lock\` in Bun's repository names at that commit, and the text is from that version of the package as npm gives it out, whose checksum is the one the lock file has for it. For some of them, what Bun's repository builds from is a file of its own in \`src/node-fallbacks\` that holds a changed copy of the package's code, and the package's text is given all the same. The lock file also names the packages that these depend on, which the statement does not name and for which no text is given here.`,
+    `Bun's statement names these packages under "${STATED.polyfills}". The version of each is the one that \`src/node-fallbacks/bun.lock\` in Bun's repository names at that commit, unless it is said otherwise, and the text is from that version of the package as npm gives it out. For some of them, what Bun's repository builds from is a file of its own in \`src/node-fallbacks\` that holds a changed copy of the package's code, and the package's text is given all the same. The lock file also names the packages that these depend on, which the statement does not name and for which no text is given here.`,
     '',
     ...polyfills,
+    ...(crates.length
+      ? [
+          '### The Rust crates that Bun is built with',
+          '',
+          "Bun's statement does not name the crates of others that Bun is built with. These are the ones that `Cargo.lock` in Bun's repository names at that commit and that become part of Bun on one of the systems It is built for, each with its text as the crate gives it. Crates that are used only while Bun is built are left out. Where a crate offers a choice of licenses and the MIT license is among them, it is taken under that one.",
+          '',
+          ...crates,
+        ]
+      : []),
     '### What Bun builds in or keeps, and its statement does not name',
     '',
     "Bun's build files name these libraries, or Bun's repository or its WebKit keeps them, and Bun's statement names none of them. The statement gives no list to hold these to, so this one is of what Bun's build files register and of what its repository and its WebKit keep beside the libraries above, and it may not be all there is.",

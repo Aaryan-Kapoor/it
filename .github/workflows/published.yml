@@ -121,6 +121,35 @@ jobs:
           - os: windows-latest
             program: it-windows-x64.exe
     steps:
+      # Almost every person's Windows has Defender look into each file as it is used. GitHub's
+      # machines come with that off and with both drives left out of it, so whatever Windows does
+      # only beside that scan was never met here. Where it cannot be switched on the job fails and
+      # says so, so that it is not green for having tried less than it says.
+      - name: Defender's scan on, as on a person's Windows
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          try {
+            Set-MpPreference -DisableRealtimeMonitoring $false
+            foreach ($kind in 'ExclusionPath', 'ExclusionProcess', 'ExclusionExtension') {
+              $named = @((Get-MpPreference).$kind | Where-Object { $_ })
+              if ($named) { $these = @{ $kind = $named }; Remove-MpPreference @these }
+            }
+            for ($tried = 0; ; $tried++) {
+              $scan = Get-MpComputerStatus
+              $set = Get-MpPreference
+              $out = @(@($set.ExclusionPath) + @($set.ExclusionProcess) + @($set.ExclusionExtension) | Where-Object { $_ })
+              if ($scan.RealTimeProtectionEnabled -and $scan.OnAccessProtectionEnabled -and -not $out) { break }
+              if ($tried -ge 60) { throw "after a minute its scan is on: $($scan.RealTimeProtectionEnabled), it looks into files as they are used: $($scan.OnAccessProtectionEnabled), and left out of it are: $(if ($out) { $out -join ', ' } else { 'nothing' })" }
+              Start-Sleep -Seconds 1
+            }
+            Write-Host "Defender's scan is on, it looks into files as they are used, and nothing is left out of it."
+          } catch {
+            Write-Host "::error::Defender's scan could not be switched on on this machine of GitHub's, so nothing of It was tried here. This says nothing of It itself. Windows said: $("$($_.Exception.Message)" -replace '\s+', ' ')"
+            exit 1
+          }
       # The release's own script, which is the one at the address on It's page once the release
       # is Latest, told the release by IT_VERSION as a person can tell it
       - name: The one line from the page, on macOS and Linux
@@ -229,7 +258,38 @@ jobs:
       - run: npm ci
       - name: Install the browser
         # Fetching a browser fails on a runner now and then, before anything of It has run: it is tried three times
-        run: for n in 1 2 3; do npx playwright install --with-deps chromium && exit 0; sleep 20; done; exit 1
+        # On Windows --with-deps would first add Media Foundation to the system, which takes three
+        # minutes and which the browsers do without
+        run: for n in 1 2 3; do npx playwright install $([ "$RUNNER_OS" = Windows ] || echo --with-deps) chromium && exit 0; sleep 20; done; exit 1
+      # Almost every person's Windows has Defender look into each file as it is used. GitHub's
+      # machines come with that off and with both drives left out of it, so whatever Windows does
+      # only beside that scan was never met here. Where it cannot be switched on the job fails and
+      # says so, so that it is not green for having tried less than it says.
+      - name: Defender's scan on, as on a person's Windows
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          try {
+            Set-MpPreference -DisableRealtimeMonitoring $false
+            foreach ($kind in 'ExclusionPath', 'ExclusionProcess', 'ExclusionExtension') {
+              $named = @((Get-MpPreference).$kind | Where-Object { $_ })
+              if ($named) { $these = @{ $kind = $named }; Remove-MpPreference @these }
+            }
+            for ($tried = 0; ; $tried++) {
+              $scan = Get-MpComputerStatus
+              $set = Get-MpPreference
+              $out = @(@($set.ExclusionPath) + @($set.ExclusionProcess) + @($set.ExclusionExtension) | Where-Object { $_ })
+              if ($scan.RealTimeProtectionEnabled -and $scan.OnAccessProtectionEnabled -and -not $out) { break }
+              if ($tried -ge 60) { throw "after a minute its scan is on: $($scan.RealTimeProtectionEnabled), it looks into files as they are used: $($scan.OnAccessProtectionEnabled), and left out of it are: $(if ($out) { $out -join ', ' } else { 'nothing' })" }
+              Start-Sleep -Seconds 1
+            }
+            Write-Host "Defender's scan is on, it looks into files as they are used, and nothing is left out of it."
+          } catch {
+            Write-Host "::error::Defender's scan could not be switched on on this machine of GitHub's, so nothing of It was tried here. This says nothing of It itself. Windows said: $("$($_.Exception.Message)" -replace '\s+', ' ')"
+            exit 1
+          }
       - name: The earlier release, with the one line from the page, on macOS and Linux
         if: runner.os != 'Windows'
         run: |

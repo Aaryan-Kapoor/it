@@ -1,12 +1,12 @@
 {
   "name": "@it/web",
-  "version": "0.1.50",
+  "version": "0.1.51",
   "private": true,
   "license": "SUL-1.0",
   "type": "module",
   "scripts": {
     "dev": "vite --host localhost --port 5173 --strictPort",
-    "build": "tsc -p . --noEmit && vite build",
+    "build": "node ../node_modules/typescript-7/bin/tsc -p . --noEmit && vite build",
     "preview": "vite preview --host localhost --port 5173 --strictPort"
   },
   "dependencies": {

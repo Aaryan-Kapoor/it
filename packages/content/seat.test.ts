@@ -386,8 +386,9 @@ describe.each(BROWSERS)('where a page wants the seat, in %s', (_name, type) => {
     const took = seats.at(-1)!.at - seats[0]!.at
     expect(seats.length).toBeGreaterThan(1)
     expect(seats.length).toBeLessThanOrEqual(Math.ceil(took / SEAT.everyMs) + 1)
-    // As heard at the other end of the channel, which may hold one a moment longer than the next
-    for (let i = 1; i < seats.length; i++) expect(seats[i]!.at - seats[i - 1]!.at).toBeGreaterThan(SEAT.everyMs - 30)
+    // Each by the time since the first, and not since the one before: they are heard at the other end of the channel,
+    // which may hold one a moment longer than the next
+    for (let i = 1; i < seats.length; i++) expect(seats[i]!.at - seats[0]!.at).toBeGreaterThan(i * SEAT.everyMs - 60)
   })
 
   test.skipIf(!here(type))(

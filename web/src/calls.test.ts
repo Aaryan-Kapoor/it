@@ -11,6 +11,7 @@
 // person, and leads to the first.
 import { CALL_FRAME } from '@it/protocol'
 import { getFunctionName } from 'convex/server'
+import { ConvexError } from 'convex/values'
 import { act, createElement } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
@@ -22,6 +23,8 @@ const asked: { fn: string; args: Record<string, any> }[] = []
 /** Whether It can be reached, and, while it cannot, what lets an answer through once it can. */
 let online = true
 let through: (() => void) | null = null
+/** What the backend refuses to put a call away with, or an answer to it, where it does. */
+let refuse: unknown = null
 const client = {
   connectionState: () => ({ isWebSocketConnected: online }),
   query: vi.fn(async () => undefined),
@@ -29,6 +32,7 @@ const client = {
     const name = getFunctionName(fn as never)
     asked.push({ fn: name, args })
     if ((name === 'attention:answer' || name === 'attention:putAway') && !online) await new Promise<void>((r) => (through = r))
+    if ((name === 'attention:putAway' || name === 'attention:answer') && refuse) throw refuse
     if (name === 'attention:putAway') return { putAway: true }
     if (name === 'attention:answer') return { actionId: 'action-1' }
     return { mountId: `mount-of-${args.call}`, version: 3 }
@@ -94,9 +98,11 @@ let root: Root
 let host: HTMLElement
 const turn = () => new Promise<void>((r) => setTimeout(r, 1))
 const after = (ms: number) => act(() => new Promise<void>((r) => setTimeout(r, ms)))
+/** The time as it is, also while a test moves the clock. By turns it was twenty seconds on one system and under two on another. */
+const clock = performance.now.bind(performance)
 async function arrived(what: () => boolean): Promise<void> {
-  for (let turns = 0; !what(); turns++) {
-    if (turns > 1500) throw new Error('what the test waited for did not arrive')
+  for (const end = clock() + 20_000; !what(); ) {
+    if (clock() > end) throw new Error('what the test waited for did not arrive')
     await act(turn)
   }
 }
@@ -125,6 +131,7 @@ const body = () => win()!.querySelector('.cw-body') as HTMLElement
 const frameOf = (id: string) =>
   [...host.querySelectorAll<HTMLIFrameElement>('.cw-page iframe')].find((f) => f.src.endsWith(`/open/ticket-for-mount-of-${id}`)) ?? null
 const inView = () => host.querySelector<HTMLIFrameElement>('.cw-page[data-in] iframe')
+const sentAnswers = () => asked.filter((a) => a.fn === 'attention:answer')
 async function opened() {
   await act(async () => count()!.click())
   await arrived(() => win() !== null)
@@ -447,11 +454,56 @@ describe('answering', () => {
     expect(win()!.querySelector('.cw-sent')!.textContent).toBe('Sent')
   })
 
-  test('the call after an answer is the first of the queue, wherever in it the answered one was', async () => {
+  test('pressed just after a press on the site and then put off with Later, is sent all the same, and the window goes on from where the person is', async () => {
+    // A browser that says only that the person has just acted somewhere in the tab, as Safari and Firefox do
+    Object.defineProperty(navigator, 'userActivation', { value: { isActive: true }, configurable: true })
+    try {
+      await drawn()
+      await opened()
+      const port = await tall('a', 200)
+      window.dispatchEvent(new Event('pointerdown'))
+      inView()!.focus()
+      await send(port, answer())
+      expect(sentAnswers()).toEqual([])
+      expect(win()!.querySelector('.cw-wait')!.textContent).toBe('Sending…')
+      await after(700)
+      await act(async () => later()!.click())
+      expect(name()).toBe('Page b')
+      await arrived(() => sentAnswers().length === 1)
+      expect(sentAnswers()[0]!.args).toMatchObject({ call: 'a', envelope: { attended: false } })
+      // Taken, it moves nothing here: the person is at another call
+      await after(1000)
+      expect([name(), win()!.dataset.sent]).toEqual(['Page b', undefined])
+    } finally {
+      delete (navigator as { userActivation?: unknown }).userActivation
+    }
+  })
+
+  test('that It refuses says why in the head, and is sent again from there', async () => {
+    await drawn()
+    await opened()
+    const port = await tall('a', 200)
+    refuse = new ConvexError({ code: 'rate_limited', message: 'Too many answers at once.' })
+    await send(port, answer())
+    await arrived(() => win()!.querySelector('.cw-wait') !== null)
+    expect(win()!.querySelector('.cw-wait')!.textContent).toBe('Not sent: Too many answers at once.')
+    refuse = null
+    await after(700)
+    await act(async () => [...win()!.querySelectorAll('button')].find((b) => b.textContent === 'Send again')!.click())
+    await arrived(() => win()?.dataset.sent === 'true')
+    expect(sentAnswers().map((a) => a.args.envelope.clientActionId)).toEqual([answer().envelope.clientActionId, answer().envelope.clientActionId])
+  })
+
+  test('the call after an answer is the one after it, and not one the person passed over, and after the last it is the first', async () => {
     await drawn()
     await opened()
     await press('ArrowRight')
-    await press('ArrowRight')
+    await send(await tall('b', 200), answer())
+    await nowOpen(THREE().filter((c) => c.id !== 'b'))
+    await after(900)
+    expect([name(), place()]).toEqual(['Page c', '2 of 2'])
+    calls = THREE()
+    await drawn()
     const port = await tall('c', 200)
     await send(port, answer())
     await nowOpen(THREE().filter((c) => c.id !== 'c'))
@@ -549,6 +601,174 @@ describe('a call that ends from elsewhere', () => {
     expect(frameOf('a')).toBeNull()
   })
 
+  test('stays while the person is at its small page, for the head to say that their answer was not sent, and gives way once that can have been read', async () => {
+    const { CALL_OVER } = await import('./call')
+    const { OVER_MS } = await import('./calls')
+    await drawn()
+    await opened()
+    await tall('a', 180)
+    await act(async () => inView()!.focus())
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    try {
+      await nowOpen(THREE().filter((c) => c.id !== 'a'))
+      const ms = (n: number) => act(async () => void vi.advanceTimersByTime(n))
+      await ms(OVER_MS - 100)
+      expect([name(), win()!.querySelector('.cw-wait')!.textContent, win()!.querySelector('[role="status"]')!.textContent]).toEqual([
+        'Page a',
+        CALL_OVER,
+        CALL_OVER,
+      ])
+      // Its small page is there still, and it is not said to have been sent
+      expect([frameOf('a') !== null, win()!.querySelector('.cw-sent'), later()]).toEqual([true, null, null])
+      await ms(200)
+      expect([name(), place(), win()!.querySelector('.cw-wait')]).toEqual(['Page b', '1 of 2', null])
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  const typed = (now: string) => ({ type: 'it:carry', carry: { typed: { fields: [{ name: '#f', at: null, was: '', now, text: true }] } } })
+  /** What copies the person's words, in the head of the window. */
+  const copies = () => win()?.querySelector<HTMLButtonElement>('.cw-again') ?? null
+
+  test('with words of the person’s in it stays for the head to say so, wherever the keyboard is, with those words to copy, and goes once they are', async () => {
+    const { CALL_OVER } = await import('./call')
+    const { SENT_MS } = await import('./calls')
+    const written: string[] = []
+    Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t: string) => void written.push(t) }, configurable: true })
+    await drawn()
+    await opened()
+    await send(await tall('a', 180), typed('Only the ones from 2019'))
+    expect(document.activeElement).toBe(win())
+    await nowOpen(THREE().filter((c) => c.id !== 'a'))
+    expect([name(), win()!.querySelector('.cw-wait')!.textContent, copies()?.textContent]).toEqual(['Page a', CALL_OVER, 'Copy what you typed'])
+    await arrived(() => !win()!.hasAttribute('data-fresh'))
+    await act(async () => copies()!.click())
+    expect([written, copies()?.textContent]).toEqual([['Only the ones from 2019'], 'Copied'])
+    await after(SENT_MS + 50)
+    expect([name(), copies()]).toEqual(['Page b', null])
+  })
+
+  test('while another is in view, or once the window is closed, is said over the screen where the person had typed in it, and not where they had not', async () => {
+    const { CALL_OVER } = await import('./call')
+    const over = vi.spyOn(await import('./notifications'), 'sayWithWords').mockImplementation(() => {})
+    await drawn()
+    await opened()
+    await send(await tall('a', 180), typed('Only the ones from 2019'))
+    await act(async () => arrows()[1]!.click())
+    await send(await tall('b', 180), typed('The second one'))
+    await nowOpen(THREE().filter((c) => c.id !== 'a'))
+    expect([name(), over.mock.calls]).toEqual(['Page b', [[CALL_OVER, 'Only the ones from 2019', 'error']]])
+    await act(async () => void win()!.querySelector<HTMLButtonElement>('.cw-close')!.click())
+    await arrived(() => win() === null)
+    await nowOpen(THREE().filter((c) => c.id === 'c'))
+    await nowOpen([])
+    expect(over.mock.calls.slice(1)).toEqual([[CALL_OVER, 'The second one', 'error']])
+    vi.restoreAllMocks()
+  })
+
+  test('answered here while It could not be reached, waits for word of that answer, and says that it was not sent where another screen’s was taken first', async () => {
+    const { CALL_OVER, CALL_WAITS } = await import('./call')
+    await drawn()
+    await opened()
+    const port = await tall('a', 200)
+    await act(async () => inView()!.focus())
+    online = false
+    await send(port, answer())
+    // Back again, the site hears that the call is over before it hears what became of the answer
+    refuse = new ConvexError({ code: 'conflict', message: 'That call is no longer open.', closed: true })
+    try {
+      await nowOpen(THREE().filter((c) => c.id !== 'a'))
+      expect([name(), win()!.querySelector('.cw-wait')!.textContent]).toEqual(['Page a', CALL_WAITS])
+      online = true
+      await act(async () => through?.())
+      await arrived(() => win()!.querySelector('.cw-wait')!.textContent === CALL_OVER)
+      expect([name(), win()!.querySelector('.cw-sent')]).toEqual(['Page a', null])
+    } finally {
+      refuse = null
+    }
+  })
+
+  test('that its small page has an error in it is said in the head while it is in view, since a notice waits behind the window', async () => {
+    const said = vi.spyOn(await import('./notifications'), 'say').mockImplementation(() => {})
+    calls = THREE()
+    await drawn()
+    await opened()
+    await arrived(() => frameOf('b') !== null)
+    const b = await greeted(frameOf('b')!)
+    const a = await greeted(frameOf('a')!)
+    const head = () => win()!.querySelector('.cw-wait[data-tone="bad"]')?.textContent ?? null
+    await send(b, { type: 'it:fault', message: 'total is not defined' })
+    expect(head()).toBeNull()
+    await send(a, { type: 'it:fault', message: 'rows is not defined' })
+    expect(head()).toBe('This call has an error in its small page, so it may not send your answer. Tell your agent: rows is not defined')
+    await act(async () => arrows()[1]!.click())
+    expect(name()).toBe('Page b')
+    expect(head()).toBe('This call has an error in its small page, so it may not send your answer. Tell your agent: total is not defined')
+    // It stands there as long as a notice does, and is said again as the call comes back into view
+    const { FAULT_MS } = await import('./calls')
+    vi.useFakeTimers({ shouldAdvanceTime: true })
+    try {
+      await act(async () => arrows()[0]!.click())
+      expect(head()).toContain('rows is not defined')
+      await act(async () => void (await vi.advanceTimersByTimeAsync(FAULT_MS)))
+      expect([name(), head()]).toEqual(['Page a', null])
+    } finally {
+      vi.useRealTimers()
+    }
+    expect(said).not.toHaveBeenCalled()
+    vi.restoreAllMocks()
+  })
+
+  test('that its small page asks to open a link the person is to be asked about is asked in the head, with Open beside it, since a notice waits behind the window', async () => {
+    const said = vi.spyOn(await import('./notifications'), 'say').mockImplementation(() => {})
+    const went = vi.spyOn(window, 'open').mockImplementation(() => null)
+    Object.defineProperty(navigator, 'userActivation', { value: { isActive: true }, configurable: true })
+    const { FAULT_MS } = await import('./calls')
+    const { NOT_SENT } = await import('./call')
+    calls = THREE()
+    await drawn()
+    // The press on the count, a moment before, is one on the site itself
+    window.dispatchEvent(new Event('pointerdown'))
+    await opened()
+    const port = await tall('a', 200)
+    const asks = async (url: string) => {
+      await act(async () => inView()!.focus())
+      await act(async () => {
+        window.dispatchEvent(new MessageEvent('message', { data: { type: 'it:open', url }, origin: 'null', source: inView()!.contentWindow as Window }))
+        await turn()
+      })
+    }
+    const head = () => win()!.querySelector('.cw-wait')?.textContent ?? null
+    const open = () => [...win()!.querySelectorAll<HTMLButtonElement>('.cw-head button')].find((b) => b.textContent === 'Open')
+    try {
+      await arrived(() => !win()!.hasAttribute('data-fresh'))
+      await asks('mailto:ana@example.com')
+      expect([head(), open() !== undefined]).toEqual(['This page asks to open a mail link', true])
+      expect(went).not.toHaveBeenCalled()
+      await act(async () => open()!.click())
+      expect(went.mock.calls).toEqual([['mailto:ana@example.com', '_blank', 'noopener,noreferrer']])
+      expect([head(), open(), document.activeElement]).toEqual([null, undefined, win()])
+      // Asked again and left alone, it goes as a notice would, and what was said of an answer before it is there again
+      refuse = new ConvexError({ code: 'rate_limited', message: 'Too many at once.' })
+      await act(async () => inView()!.focus())
+      await send(port, answer())
+      await arrived(() => head()?.startsWith(NOT_SENT) === true)
+      window.dispatchEvent(new Event('pointerdown'))
+      vi.useFakeTimers({ shouldAdvanceTime: true })
+      await asks('tel:+15551234567')
+      expect(head()).toBe('This page asks to open a phone link')
+      await act(async () => void (await vi.advanceTimersByTimeAsync(FAULT_MS)))
+      expect([head()?.startsWith(NOT_SENT), open()]).toEqual([true, undefined])
+      expect(said).not.toHaveBeenCalled()
+    } finally {
+      refuse = null
+      vi.useRealTimers()
+      delete (navigator as { userActivation?: unknown }).userActivation
+      vi.restoreAllMocks()
+    }
+  })
+
   test('one that is not in view goes from the queue, and the one in view stays', async () => {
     await drawn()
     await opened()
@@ -580,7 +800,7 @@ describe('Put away', () => {
     await opened()
     expect([later()!.textContent, away()!.textContent]).toEqual(['Later', 'Put away'])
     // The two say how they differ, to the pointer and to a screen reader
-    expect(later()!.title).toBe('Show it after the others, in this browser. It still needs you')
+    expect(later()!.title).toBe('Show it after the others, in this browser. The page still needs you')
     expect(away()!.getAttribute('aria-description')).toBe('Close it unanswered. Its agent is told you put it away')
     await act(async () => away()!.click())
     expect(asked.filter((a) => a.fn === 'attention:putAway').map((a) => a.args.call)).toEqual(['a'])
@@ -594,6 +814,42 @@ describe('Put away', () => {
     await after(900)
     expect([name(), place()]).toEqual(['Page b', '1 of 2'])
     expect(away()).not.toBeNull()
+  })
+
+  test('pressed while It cannot be reached and the window closed, the pill counts the others alone, and the window opened again still says that it waits', async () => {
+    const { PUT_AWAY_WAITS } = await import('./call')
+    await drawn()
+    await opened()
+    online = false
+    await act(async () => away()!.click())
+    await act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    expect(count()!.textContent).toBe('2 need you')
+    await opened()
+    expect([name(), win()!.querySelector('.cw-wait')!.textContent, away()]).toEqual(['Page a', PUT_AWAY_WAITS, null])
+    // Taken, it goes from the calls that are open, and the next takes its place
+    online = true
+    await act(async () => through?.())
+    await nowOpen(THREE().filter((c) => c.id !== 'a'))
+    await arrived(() => name() === 'Page b')
+    expect(asked.filter((a) => a.fn === 'attention:putAway')).toHaveLength(1)
+  })
+
+  test('says that it was put away also where the call has left the queue before It answers, as it does, and then the next call comes', async () => {
+    calls = THREE()
+    await drawn()
+    await opened()
+    online = false
+    try {
+      await act(async () => away()!.click())
+      // The live query is without it as the answer comes
+      await nowOpen(THREE().filter((c) => c.id !== 'a'))
+      expect(name()).toBe('Page a')
+      await act(async () => through?.())
+      expect([name(), win()!.querySelector('.cw-sent')?.textContent]).toEqual(['Page a', 'Put away'])
+      await arrived(() => name() === 'Page b')
+    } finally {
+      online = true
+    }
   })
 
   test('pressed while It cannot be reached, says so in the head and to a screen reader until It is, keeps the call in view, and then says Put away', async () => {
@@ -612,6 +868,64 @@ describe('Put away', () => {
     expect(win()!.querySelector('.cw-sent')!.textContent).toBe('Put away')
   })
 
+  test('refused, keeps the call in view and says why in the head, until it is pressed again or another call is in view', async () => {
+    refuse = new ConvexError({ code: 'limit', message: 'Too many at once.' })
+    try {
+      await drawn()
+      await opened()
+      const said = () => win()!.querySelector('.cw-head [role="alert"]')?.textContent ?? null
+      await act(async () => away()!.click())
+      await arrived(() => said() !== null)
+      expect([said(), name(), win()!.dataset.sent]).toEqual(['Too many at once.', 'Page a', undefined])
+      expect(away()).not.toBeNull()
+      await act(async () => win()!.querySelector<HTMLButtonElement>('[aria-label="The next"]')!.click())
+      expect([said(), name()]).toEqual([null, 'Page b'])
+    } finally {
+      refuse = null
+    }
+  })
+
+  test('says what became of a call on that call alone, where another has come into view before It answered, and leaves the person at the other', async () => {
+    const { PUT_AWAY_WAITS } = await import('./call')
+    await drawn()
+    await opened()
+    const said = () => win()!.querySelector('.cw-head [role="alert"]')?.textContent ?? null
+    const waits = () => win()!.querySelector('.cw-wait')?.textContent ?? null
+    online = false
+    await act(async () => away()!.click())
+    const first = through!
+    await press('ArrowRight')
+    // Another put away meanwhile takes nothing from what is said of the first
+    await act(async () => away()!.click())
+    const second = through!
+    await press('ArrowLeft')
+    expect([name(), waits(), away()]).toEqual(['Page a', PUT_AWAY_WAITS, null])
+    await press('ArrowRight')
+    await press('ArrowRight')
+    online = true
+    refuse = new ConvexError({ code: 'limit', message: 'Too many at once.' })
+    try {
+      await act(async () => first())
+      await act(turn)
+    } finally {
+      refuse = null
+    }
+    expect([name(), said(), away() !== null]).toEqual(['Page c', null, true])
+    await act(async () => second())
+    await act(turn)
+    expect([name(), win()!.dataset.sent, away() !== null]).toEqual(['Page c', undefined, true])
+    await nowOpen(THREE().filter((c) => c.id !== 'b'))
+    await after(900)
+    expect([name(), place()]).toEqual(['Page c', '2 of 2'])
+    await press('ArrowLeft')
+    expect([name(), said()]).toEqual(['Page a', 'Too many at once.'])
+    // Gone on from while its head says that it was put away, the next is not said to be, and stays
+    await act(async () => away()!.click())
+    await arrived(() => win()?.dataset.sent === 'true')
+    await press('ArrowRight')
+    expect([name(), win()!.dataset.sent, away() !== null]).toEqual(['Page c', undefined, true])
+  })
+
   test('is not offered by a backend that puts no call away, where Later is as it was', async () => {
     putsAway = false
     await drawn()
@@ -620,7 +934,45 @@ describe('Put away', () => {
   })
 })
 
+describe('the cross in the head', () => {
+  test('closes the window, as Escape does, with every call still counted and the keys back on the count', async () => {
+    await drawn()
+    await opened()
+    const cross = win()!.querySelector<HTMLButtonElement>('.cw-close')!
+    expect(cross.getAttribute('aria-label')).toBe('Close')
+    await act(async () => cross.click())
+    expect(win()).toBeNull()
+    expect(count()!.textContent).toBe('3 need you')
+    expect(document.activeElement).toBe(count())
+    expect(asked.filter((a) => a.fn === 'attention:putAway')).toEqual([])
+  })
+})
+
+test('where a finger is used, Back closes the window as its cross does, and Pages stays', async () => {
+  vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(pointer: coarse)', addEventListener() {}, removeEventListener() {} }))
+  await drawn()
+  await opened()
+  const at = location.pathname
+  await act(async () => {
+    history.back()
+    await new Promise((r) => setTimeout(r, 40))
+  })
+  expect([win(), location.pathname, count()!.textContent]).toEqual([null, at, '3 need you'])
+})
+
 describe('Later', () => {
+  test('goes on from where the person is, past the calls they had passed over', async () => {
+    calls = [...THREE(), call('d', NOW)]
+    await drawn()
+    await opened()
+    await press('ArrowRight')
+    await act(async () => later()!.click())
+    expect([name(), place()]).toEqual(['Page c', '2 of 4'])
+    // Its agent takes that one back: on again, and not back to the first
+    await nowOpen([call('a', NOW - 3000), call('b', NOW - 2000), call('d', NOW)])
+    expect([name(), place()]).toEqual(['Page d', '2 of 3'])
+  })
+
   test('puts the call at the back and shows the next, in this browser alone', async () => {
     await drawn()
     await opened()
@@ -863,6 +1215,25 @@ describe('the bar of an opened page', () => {
     expect(said!.getAttribute('aria-label')).toBe('1 more needs you')
     await act(async () => said!.click())
     expect(went).toEqual(['/p/older'])
+  })
+
+  test('is left out where the backend fails to say which calls are open, and the page beside it stays', async () => {
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    calls = new Proxy([], {
+      get: () => {
+        throw new Error('Server Error')
+      },
+    })
+    try {
+      const { OthersNeed } = await import('./calls')
+      host = document.body.appendChild(document.createElement('div'))
+      root = createRoot(host)
+      await act(async () => root.render(createElement('main', null, 'The page', createElement(OthersNeed, { mine: () => false }))))
+      expect(host.querySelector('main')!.textContent).toBe('The page')
+    } finally {
+      calls = THREE()
+      quiet.mockRestore()
+    }
   })
 
   test('says nothing where no other page needs the person, and nothing on a screen, which is told of no calls', async () => {

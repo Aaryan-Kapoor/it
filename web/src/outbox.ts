@@ -16,8 +16,9 @@
 import { type ActionEnvelope, type ClockReading, fileName, fileType, LIMITS, MESSAGE, sizeSaid, TAKES, UPLOAD } from '@it/protocol'
 import type { ConvexReactClient } from 'convex/react'
 import { ConvexError } from 'convex/values'
+import { aMoment, backendFailed } from './backend'
 import { kept as kept_ } from './kept'
-import { api, backendNow, backendTakes, displayKey, type Id, letGoOf, note, readClocks, refusal, timesLetGo, whenLetGo } from './lib'
+import { api, backendNow, backendTakes, displayKey, type Id, letGoOf, note, readClocks, refusal, timesLetGo, whenLetGo, wordsOf } from './lib'
 import { discardPending, hasPending, holdPending, watchPending } from './pending'
 import { heldToken } from './session'
 import { sha256Of } from './sha256'
@@ -164,6 +165,11 @@ function givenUp(e: Entry): void {
   const now = e.operation?.kind === 'message' ? { ...so, messages: so.messages + 1 } : { ...so, clicks: so.clicks + 1 }
   keepGivenUp(e.user, [...counts.filter((c) => c.session !== under), now])
 }
+/** The pages open in this tab. One of them that is deleted offers what was typed to its agent and never sent to be copied (`sayDeleted`), so that is kept until then. */
+export const pagesOpen = new Set<string>()
+/** Whether something typed to a page's agent is refused because the page is there no more, with nothing left of the page to show it refused in. It is given up then, as a click is. */
+const wentWithPage = (e: Entry, err: unknown): boolean =>
+  e.operation?.kind === 'message' && e.operation.workspace === undefined && refusal(err).code === 'not_found' && !pagesOpen.has(e.artifactId)
 /** Lets go of every count of what was given up but the one of the person and pairing named, which is the only one that may still be said. */
 function tidyGivenUp(keep?: { user: string; session: string | null }): void {
   for (const user of givenUpHeld.keys()) if (user !== keep?.user) givenUpHeld.delete(user)
@@ -232,7 +238,20 @@ const drop = (key: string): void => {
 /** Lets go of a click and of its files with it, at once: no file stays behind a click that has gone, however lately it was kept. */
 function forget(key: string): void {
   localStorage.removeItem(key)
+  notYet.delete(key)
   letGoOfBytes(key)
+}
+
+/** Why It did not take yet what this tab last sent it and goes on trying to send, by what it is kept under. In this tab alone, which is the one that was told. */
+const notYet = new Map<string, string>()
+/** Notes that, where It was there to answer: while it is away, that is all there is to say. */
+function noteNotYet(key: string, err: unknown): void {
+  const { code, message } = refusal(err)
+  const why = { limit: message, unavailable: message, rate_limited: 'Too much was sent to It at once', behind: 'What you did before this is still waiting' }[
+    code as string
+  ]
+  notYet.set(key, (why ?? 'Something went wrong in It').replace(/[.\s]+$/, ''))
+  changed()
 }
 
 // The files of the clicks this tab is sending at this moment, as the page gave them. Those of a
@@ -316,6 +335,14 @@ export function dropOld(): void {
   void tidyBytes()
 }
 
+/** The answer to a notification that stands, where it had one already: its action, and the words on its button. Nothing where an older backend does not say which that is. */
+export type Stands = { action: string; label: string } | undefined
+let otherStands: (stands: Stands) => void = () => {}
+/** Sets what is told that an answer given here was not taken, another having been given first, or that it may not have been. It may be long after it was given, and in another tab. */
+export const whenOtherStands = (told: (stands: Stands) => void): void => {
+  otherStands = told
+}
+
 /**
  * Sends one kept click. `waiting` says whether to wait out trouble on the way to It, such as no
  * connection, for as long as it says so: a click is waited for in that way while its page is
@@ -328,14 +355,20 @@ async function send(convex: ConvexReactClient, e: Entry, key: string, waiting: (
   const began = thisPairing()
   const mine = () => stillPairedFor(e.user, began)
   if (!mine()) throw new Error('This browser’s pairing has ended.')
-  if (e.operation?.kind === 'answer')
-    return convex.mutation(api.notifications.answer, {
-      id: e.operation.id as Id<'notifications'>,
-      action: e.operation.action,
-      displayKey: e.operation.display,
+  if (e.operation?.kind === 'answer') {
+    const { id, action, display } = e.operation
+    const said = await convex.mutation(api.notifications.answer, {
+      id: id as Id<'notifications'>,
+      action,
+      displayKey: display,
       ...(e.session ? { expectedSession: e.session } : {}),
       ...madeOf(e),
     })
+    const stands = (said as { stands?: Stands | null } | null)?.stands ?? undefined
+    // Taken now, or the very answer that stands: there is nothing to say of it
+    if (mine() && said?.actionId === null && stands?.action !== action) otherStands(stands)
+    return said
+  }
   // A legacy entry is never given a fresh deadline. The backend can confirm its old receipt,
   // but cannot safely treat an unknown old identity as a new click.
   if (e.format === 2 && e.replayUntil === undefined) {
@@ -415,7 +448,7 @@ type Grant = { until: number; asked?: ClockReading }
 function grantFor(convex: ConvexReactClient, key: string): Grant | { pending: Promise<{ until: number }>; asked: ClockReading } {
   const saved = memoryGrants.get(key)
   if (!saved && localStorage.getItem(key) === null && memoryGrants.size >= MAX)
-    throw new Error('Too many requests could not be saved. Keep this tab open and retry them before sending more.')
+    throw new Error('Too much done here could not be saved on this browser. Keep this tab open, and do no more here until it is sent.')
   if (saved?.session === session) return { until: saved.until }
   // The backend gives one deadline to all it is asked for on one day. So one this tab was given
   // a short while ago is as good as another: with quick presses, asking for each was half of
@@ -440,7 +473,7 @@ function keepGrant(e: Entry, key: string, grant: Grant, mine: () => boolean): vo
   if (e.replayUntil !== undefined) return
   if (localStorage.getItem(key) === null) {
     if (!memoryGrants.has(key) && memoryGrants.size >= MAX)
-      throw new Error('Too many requests could not be saved. Keep this tab open and retry them before sending more.')
+      throw new Error('Too much done here could not be saved on this browser. Keep this tab open, and do no more here until it is sent.')
     memoryGrants.set(key, { session, until })
   } else {
     try {
@@ -830,7 +863,7 @@ const cannotSend = () =>
 /** What an upload the door did not take comes to: 'again' where the grant has run out, and otherwise thrown as what the click is told. */
 async function refused(answered: Response): Promise<'again'> {
   if (answered.status === 401) return 'again'
-  if (answered.status === 429) throw new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again shortly.', retryAfterMs: 2000 })
+  if (answered.status === 429) throw new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again in a moment.', retryAfterMs: 2000 })
   if (answered.status === 507) {
     const keepFree = ((await answered.json().catch(() => ({}))) as { keepFree?: unknown }).keepFree
     throw new ConvexError({
@@ -913,11 +946,15 @@ interface Place {
   asked?: Call
   /** How long it has waited for what is before it, in milliseconds, with nothing of that going (`waitedNow`). */
   waited: number
-  /** It has waited for as long as it may, and is being sent. */
-  goes?: boolean
+  /** It waits for its turn, and for nothing else: what holds up those after it is before it. */
+  ready?: boolean
+  /** When its turn came, and it began to be sent, until that has failed. */
+  goes?: number | false
 }
 /** How long a click waits for what was done on its page before it, however much that is, with nothing of it going. */
 export const IN_FRONT_MS = 30_000
+/** And how long, once what was stuck is passed by, for all those together that were only waiting behind it: they go now, unless they are stuck as well. */
+const NEXT_MS = 5000
 /** How often it is looked at whether it has waited for that long. */
 const LOOK_MS = 500
 const lines = new Map<string, Line>()
@@ -955,6 +992,8 @@ const before = (line: Line, place: Place): Place[] => line.places.slice(0, Math.
 const holds = (line: Line, place: Place): boolean => !place.went || line.single || !backendTakes(TAKES.actionsInOrder)
 /** Whether something before a place holds it up. */
 const isHeld = (line: Line, place: Place): boolean => !line.over && before(line, place).some((p) => holds(line, p))
+/** Whether the turn of a click has only just come: it is being sent this moment, and what is after it does not go first. */
+const goesNow = (p: Place): boolean => typeof p.goes === 'number' && Date.now() - p.goes < NEXT_MS
 /**
  * Lets go of every line, or every one of a person's: the pairing they were made under has ended,
  * or what was kept for that person was. The clicks waiting in them stop waiting at once.
@@ -1014,6 +1053,22 @@ function goBefore(user: string, artifactId: string, key: string, at: number, our
   )
 }
 const goesBefore = (...of: Parameters<typeof goBefore>): string | undefined => goBefore(...of)[0]
+/**
+ * Lets those of the clicks before another that are stuck hold up nothing any more: the first, any
+ * that met trouble, and any that another tab has had all the while. The rest only waited behind
+ * them, in the order they were made, and go before what was made after them.
+ */
+function passBy(user: string, keys: string[]): void {
+  const all = new Map(entries(user))
+  const now = Date.now()
+  const ago = now - (cameFirst.get(keys[0] ?? '') ?? 0)
+  const lately = ago >= 0 && ago < NEXT_MS
+  for (const [i, key] of keys.entries()) if ((i === 0 && !lately) || troubles.has(key) || (all.get(key)?.held ?? 0) > now) holdsUpNothing.add(key)
+  const next = keys.find((key) => !holdsUpNothing.has(key))
+  if (next && next !== keys[0]) cameFirst.set(next, now)
+}
+/** When a click came to be the first of those left, what was before it having been passed by: it is only now being sent, and is not stuck. */
+const cameFirst = new Map<string, number>()
 /** Waits so long, or until something changes in what is kept here. */
 function soonerOrLater(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -1033,6 +1088,7 @@ function tidyPassed(): void {
   for (const [id, at] of movedAt) if (Date.now() - at > IN_FRONT_MS) movedAt.delete(id)
   for (const key of troubles.keys()) if (localStorage.getItem(key) === null) troubles.delete(key)
   for (const key of holdsUpNothing) if (localStorage.getItem(key) === null) holdsUpNothing.delete(key)
+  for (const key of cameFirst.keys()) if (localStorage.getItem(key) === null) cameFirst.delete(key)
 }
 /** When a click is made, later than every one made in this tab before it: two made in one millisecond keep their order. */
 let madeLast = 0
@@ -1072,11 +1128,11 @@ export function noteRefused(user: string, artifactId: string, why: 'fast' | stri
   })
   changed()
 }
-/** A later click on the page is going: what was refused for what it carried is said no more. */
-function passedRefusal(user: string, artifactId: string): void {
+/** A later click on the page was taken: what was refused before it, for what it carried, is said no more, and what was refused since is. */
+function passedRefusal(user: string, artifactId: string, before: Refused | undefined): void {
   const id = lineOf(user, artifactId)
   const was = refusals.get(id)
-  if (!was || was.other === 0) return
+  if (!was || was !== before || was.other === 0) return
   if (was.fast > 0) refusals.set(id, { ...was, other: 0, why: null })
   else refusals.delete(id)
   changed()
@@ -1094,7 +1150,7 @@ export function noteLost(user: string, artifactId: string, err: unknown): void {
     if (counted.has(err)) return
     counted.add(err)
   }
-  const message = err instanceof Error && !('data' in err) ? err.message : refusal(err).message
+  const message = wordsOf(err)
   const fast = refusal(err).code === 'rate_limited' || message === TOO_MANY_WAITING || message === SENDING_TOO_MUCH
   noteRefused(user, artifactId, fast ? 'fast' : message)
 }
@@ -1287,12 +1343,13 @@ export function messageWorkspace(convex: ConvexReactClient, user: string, key: s
 }
 /**
  * Every message typed under this name that this browser still keeps, the oldest first: on its way,
- * waiting to be sent, or refused for good with why, which is kept until the person sends another.
+ * waiting to be sent, with why where It is there and has not taken it yet, or refused for good with
+ * why, which is kept until the person sends another.
  */
 export function pendingMessages(
   user: string,
   artifactId: string,
-): { id: string; text: string; at: number; refused?: string; sending: boolean; files?: { name: string; type: string; size: number }[] }[] {
+): { id: string; text: string; at: number; refused?: string; notYet?: string; sending: boolean; files?: { name: string; type: string; size: number }[] }[] {
   return entries(user)
     .filter(([, e]) => e.artifactId === artifactId && e.operation?.kind === 'message')
     .map(([key, e]) => ({
@@ -1300,6 +1357,7 @@ export function pendingMessages(
       text: e.operation?.kind === 'message' ? e.operation.text : '',
       at: e.at,
       ...(e.refused ? { refused: e.refused } : {}),
+      ...(notYet.has(key) ? { notYet: notYet.get(key) } : {}),
       sending: sending.has(key),
       ...(e.files?.length ? { files: e.files.map((f) => ({ name: f.name, type: f.type, size: f.size })) } : {}),
     }))
@@ -1328,11 +1386,13 @@ async function sendOperation(
 ) {
   const key = keyOf(user, artifactId, envelope.clientActionId)
   const pairing = thisPairing()
+  // Named, so that what was typed and goes by itself later can be said to have gone (`outcomeOf`)
+  const which = newSending(key)
   const turn = { ...joinLine(lineOf(user, artifactId), envelope.clientActionId), at: madeNow() }
   const release = holdPending(user)
   const work = () => {
     if (!stillPairedFor(user, pairing)) throw new Error('This browser’s pairing has ended.')
-    return sendNow(convex, user, artifactId, envelope, key, made, turn, () => true, undefined, operation, files)
+    return sendNow(convex, user, artifactId, envelope, key, made, turn, () => true, undefined, operation, files, which)
   }
   try {
     return await (locks()?.request(key, {}, work) ?? work())
@@ -1375,7 +1435,7 @@ whenLetGo((person, whole) => {
 const finals = new Map<string, { how: { actionId: string } | { refused: string }; sending: string | undefined }>()
 const FINALS_MOST = 1000
 /**
- * The latest sending of each key that a page of this tab began, by a name made for it that no
+ * The latest sending of each key that a page or a box of this tab began, by a name made for it that no
  * other sending has: what became of a click is said only where it was that sending. A sending of
  * what was kept before, which ends after a page began a new one, perhaps waiting on its lock all
  * the while, is of the entry it read, and says nothing of the new one. Where the latest is not
@@ -1471,10 +1531,12 @@ export async function submit(
     noteLost(user, artifactId, err)
     throw err
   }
-  // A click refused for what it carried is said no more once a later one goes: the bar speaks of
-  // that one now, and would say beside it that the click was not sent. Clicks that came too fast
-  // are still said, since others of the same burst go between them
-  passedRefusal(user, artifactId)
+  // A click refused for what it carried is said no more once a later one has been taken: the bar
+  // speaks of that one now, and would say beside it that the click was not sent. Not as the later one
+  // sets out, since it may be refused too, as each is that a page goes on sending by itself: what is
+  // said would go and come with every one, and the page under the bar would move each time. Clicks
+  // that came too fast are still said, since others of the same burst go between them
+  const refusedBefore = refusals.get(lineOf(user, artifactId))
   const key = keyOf(user, artifactId, envelope.clientActionId)
   // What became of an earlier sending under this key was of that sending, and not of this one, nor is what becomes of one still going
   finals.delete(key)
@@ -1490,7 +1552,9 @@ export async function submit(
   }
   // Waiting for another tab's lock remains pending work under the original pairing.
   try {
-    return (await (shared ? shared.request(key, {}, work) : work())) as { actionId: string }
+    const taken = (await (shared ? shared.request(key, {}, work) : work())) as { actionId: string }
+    passedRefusal(user, artifactId, refusedBefore)
+    return taken
   } catch (err) {
     // Refused, and kept nowhere to be sent later: the page's bar says so, as well as the page.
     // Not a click this same id is still on its way as, nor one kept for later, nor one whose
@@ -1587,7 +1651,7 @@ async function sendNow(
       // With It there, the page has sent faster than It answers, and the connection is not to blame
       convex.connectionState().isWebSocketConnected
         ? TOO_MANY_WAITING
-        : 'Too many actions are still waiting to be sent from this browser. Check the connection.',
+        : 'Too many clicks are still waiting to be sent from this browser. Check the connection.',
     )
   let kept = false
   /** What its files come to, which wait in this tab's memory if this browser will not keep them. */
@@ -1669,6 +1733,17 @@ async function sendNow(
   const left = () => (mine() && !letGo() ? goBefore(user, artifactId, key, entry.at, false) : [])
   /** Waits until everything made on the page before it is on its way, or has held it up for as long as it may. */
   const myTurn = async () => {
+    place.ready = true
+    try {
+      await turnCame()
+    } finally {
+      place.ready = false
+      place.goes = Date.now()
+    }
+  }
+  const turnCame = async () => {
+    /** What is stuck was passed by, and nothing has gone since. */
+    let passed = false
     for (let asked = false; ; ) {
       const held = isHeld(line, place)
       if (!held && !left().length) return
@@ -1680,15 +1755,18 @@ async function sendNow(
       const since = Date.now()
       await (held ? Promise.race([line.moved, sleep(LOOK_MS)]) : soonerOrLater(LOOK_MS))
       place.waited = waitedNow(convex, lineOf(user, artifactId), place.waited, since)
+      if (!place.waited) passed = false
       if (place.waited < IN_FRONT_MS) continue
-      // Long enough: whatever is before it holds up nothing any more, neither this nor what comes
-      // after. But for what has itself waited for as long, and goes this very moment, before this
-      for (const other of left()) holdsUpNothing.add(other)
-      const stuck = new Set(before(line, place).filter((p) => !p.goes && holds(line, p)))
+      // Long enough: whatever before it is stuck holds up nothing any more, neither this nor what
+      // comes after. What only waited behind that goes first, however long each of them has waited,
+      // but for a moment and no longer: then everything that has not gone is taken for stuck
+      if (passed) for (const other of left()) holdsUpNothing.add(other)
+      else passBy(user, left())
+      const stuck = new Set(before(line, place).filter((p) => (passed || !p.ready) && !goesNow(p) && holds(line, p)))
+      passed = true
       line.places = line.places.filter((p) => !stuck.has(p))
-      place.goes = !isHeld(line, place)
+      place.waited = IN_FRONT_MS - NEXT_MS
       onward(line)
-      if (place.goes) return
     }
   }
   /**
@@ -1736,6 +1814,8 @@ async function sendNow(
   }
   try {
     let judged = judge
+    /** Whether it has met trouble in the backend, which is waited out once before anything is said of it. */
+    let troubled = false
     for (let attempt = 0; ; attempt++) {
       if (line.until > Date.now()) await lineOpen(line)
       const took = judged || (!entry.files?.length && (isHeld(line, place) || left().length)) ? await wait(judged) : null
@@ -1768,6 +1848,15 @@ async function sendNow(
         place.went = false
         place.goes = false
         place.asked = undefined
+        // The backend itself failed, as where others were writing at the same moment, and nothing was
+        // done: it goes once more by itself, under its one id, before the page or the person is told
+        if (!troubled && backendFailed(err) && stillThere() && mine() && !letGo()) {
+          troubled = true
+          attempt--
+          await aMoment()
+          continue
+        }
+        if (operation && mine() && !settled(err)) noteNotYet(key, err)
         if (settled(err)) {
           memoryGrants.delete(key)
           hasMoved(lineOf(user, artifactId))
@@ -1782,13 +1871,14 @@ async function sendNow(
           keep = true
           throw err
         }
-        if (kept && operation?.kind === 'message' && settled(err)) {
+        const lost = wentWithPage(entry, err)
+        if (kept && operation?.kind === 'message' && settled(err) && !lost) {
           entry.refused = refusal(err).message
           keep = true
           throw err
         }
         // Refused for good once the page that sent it had gone: nobody was told, so the person is told now
-        if (!stillThere() && settled(err) && !letGo()) givenUp(entry)
+        if ((lost || !stillThere()) && settled(err) && !letGo()) givenUp(entry)
         // Told it came too fast, while the page that sent it is there: it waits its turn and
         // goes as It takes it, however many come before it. The person did click, and the
         // page and the browser between them never keep more waiting than they may
@@ -1821,6 +1911,7 @@ async function sendNow(
         localStorage.setItem(key, JSON.stringify({ ...entry, left: true, held: undefined }))
       } catch {}
     }
+    if (!stays) notYet.delete(key)
     if (!kept) {
       unkeptBytes -= inMemory
       const others = [...(unkept.get(unkeptKey(user, artifactId)) ?? [])]
@@ -1879,8 +1970,10 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
     // that takes a while to go holds up nothing of another's
     const going = new Map<string, Promise<void>>()
     let over = false
-    // How long the clicks for a page have waited for one that this tab or another is sending
+    // How long the clicks for a page have waited for one that this tab or another is sending, and
+    // the pages where what was stuck has been passed by, and nothing has gone since
     const waitedOn = new Map<string, number>()
+    const passed = new Set<string>()
     for (let rounds = 0; rounds < 500 && mine() && !over; rounds++) {
       const all = entries(user)
       const left = all.filter(([key, e]) => !e.refused && !passedBy(key))
@@ -1894,10 +1987,18 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
         if (behind.length || going.size) {
           const since = Date.now()
           await Promise.race([...going.values(), behind.length ? soonerOrLater(LOOK_MS) : sleep(LOOK_MS)])
-          for (const [page, one] of new Map(behind.map((b) => [b[1].artifactId, b]))) {
+          for (const page of new Set(behind.map(([, e]) => e.artifactId))) {
             const waited = waitedNow(convex, lineOf(user, page), waitedOn.get(page) ?? 0, since)
-            waitedOn.set(page, waited)
-            if (waited >= IN_FRONT_MS) for (const key of first(one)) holdsUpNothing.add(key)
+            const long = waited >= IN_FRONT_MS
+            waitedOn.set(page, long ? IN_FRONT_MS - NEXT_MS : waited)
+            if (!waited) passed.delete(page)
+            if (!long) continue
+            // What stands before the first of a page's that could go is what is stuck: those after that one only
+            // stand behind it, and have a moment to go. What has not gone by then is stuck as well
+            const those = behind.filter(([, e]) => e.artifactId === page)
+            for (const key of first(passed.has(page) ? those.at(-1)! : those[0]!)) holdsUpNothing.add(key)
+            if (!passed.has(page)) cameFirst.set(those[0]![0], Date.now())
+            passed.add(page)
           }
           rounds--
           continue
@@ -2068,7 +2169,7 @@ async function replay(convex: ConvexReactClient, user: string, key: string): Pro
     if (!mine()) return 'stop'
     if (settled(err)) {
       note('a saved request was refused for good', refusal(err).code)
-      if (entry.operation?.kind === 'message' || (entry.format !== 2 && refusal(err).code === 'conflict')) {
+      if ((entry.operation?.kind === 'message' && !wentWithPage(entry, err)) || (entry.format !== 2 && refusal(err).code === 'conflict')) {
         put(key, JSON.stringify({ ...entry, refused: refusal(err).message, held: undefined }))
         ended(key, { refused: refusal(err).message }, entry.sending)
       } else {
@@ -2079,6 +2180,7 @@ async function replay(convex: ConvexReactClient, user: string, key: string): Pro
       }
       return 'done'
     }
+    if (entry.operation) noteNotYet(key, err)
     // Told to slow down: waited out, and the same click is tried again
     if (refusal(err).code === 'rate_limited') return Math.min(waitFor(err), 60_000)
     // Not paired at this moment, the backend in trouble, the page's queue full, or

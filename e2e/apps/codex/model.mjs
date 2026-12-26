@@ -75,9 +75,20 @@ export function shellCall(tools, command, escalate) {
 }
 
 /**
+ * The number Codex gave a command that was still running when Codex handed it back, which it does
+ * after ten seconds: read from what the newest call gave back. Null where no command is running.
+ */
+export function stillRunning(asked) {
+  const back = asked.since.findLast((item) => item?.type === 'function_call_output')
+  const n = /Process running with session ID (\d+)/.exec(typeof back?.output === 'string' ? back.output : JSON.stringify(back?.output ?? ''))
+  return n ? Number(n[1]) : null
+}
+
+/**
  * Starts the stand-in on 127.0.0.1 at `port`. `script(request)` is given each request read by
  * `readRequest`, and answers `{ run: '<command line>' }`, with `escalate: '<why>'` to ask for
- * it outside the sandbox, or `{ say: '<words>' }`. Resolves with
+ * it outside the sandbox, `{ wait: <number> }` to go on waiting for a command that is still
+ * running (`stillRunning`), or `{ say: '<words>' }`. Resolves with
  * every request kept (`seen`), a way to wait for one (`until`), and `close`.
  */
 export function standInModel({ port, script }) {
@@ -108,9 +119,14 @@ export function standInModel({ port, script }) {
       } catch (err) {
         answer = { say: `The stand-in's script failed: ${err.message}` }
       }
-      const call = answer.run === undefined ? null : shellCall(asked.tools, answer.run, answer.escalate)
+      const call =
+        answer.wait !== undefined
+          ? { name: 'write_stdin', arguments: { session_id: answer.wait, chars: '', yield_time_ms: 10_000 } }
+          : answer.run === undefined
+            ? null
+            : shellCall(asked.tools, answer.run, answer.escalate)
       asked.answered = call
-        ? { run: answer.run, tool: call.name, ...(answer.escalate ? { escalate: true } : {}) }
+        ? { ...(answer.wait === undefined ? { run: answer.run } : { wait: answer.wait }), tool: call.name, ...(answer.escalate ? { escalate: true } : {}) }
         : { say: answer.run === undefined ? answer.say : 'no shell tool was offered' }
       seen.push(asked)
       const id = `resp_${n}`

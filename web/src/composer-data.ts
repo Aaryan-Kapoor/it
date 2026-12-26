@@ -6,8 +6,20 @@
 // on which machine, and why not.
 import { startModes } from '@it/protocol'
 import { appChoiceName, appName } from './appmark'
-import { type AppChoice, appChoices, effortsFor, type MachineRow, machineOnline, modelShort, modelsOffered, type ScreenRow, shortPath } from './start-data'
+import {
+  type AppChoice,
+  appChoices,
+  awake,
+  effortsFor,
+  type MachineRow,
+  machineOnline,
+  modelShort,
+  modelsOffered,
+  type ScreenRow,
+  shortPath,
+} from './start-data'
 import { keptInTab, tabChanged } from './tab'
+import { theirs } from './theirs'
 
 // ---------- how it asks ----------
 
@@ -123,24 +135,23 @@ export function appRows(machines: readonly MachineRow[], machine: MachineRow | n
   return rows
 }
 
-/** Apps named together as a sentence has them: "Codex", "Claude Code and Codex", "Pi, Claude Code and Codex". */
-const together = (names: readonly string[]): string => (names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : (names[0] ?? ''))
-
-/**
- * What the composer says where no agent app can be started on any machine, and the chosen machine
- * has apps that are only switched off for It: that they are. Nothing where it has none.
- */
-export function appsOffSaid(machine: MachineRow | null): string | null {
-  const off = machine ? appChoices(machine).filter((a) => a.word === 'Found, not connected' && a.harness !== 'openclaw') : []
-  if (!machine || !off.length) return null
-  return `${together(off.map((a) => a.name))} ${off.length > 1 ? 'are' : 'is'} off for It on ${machine.name}. Turn ${off.length > 1 ? 'one' : 'it'} on under Machines. What you wrote stays here.`
-}
-
 /** What the composer says where the app chosen last on a machine cannot be started there now, and another is started instead. */
 export function startsInstead(kept: AppChoice, app: AppChoice, machine: string): string {
   const why = kept.word === 'Found, not connected' ? 'is off for It' : kept.word === 'Turned off' ? 'has It’s add-on turned off' : 'cannot be started'
-  return `${appChoiceName(kept.harness, kept.via)} ${why} on ${machine}, so ${appChoiceName(app.harness, app.via)} starts instead.`
+  return `${appChoiceName(kept.harness, kept.via)} ${why} on ${theirs(machine)}, so ${appChoiceName(app.harness, app.via)} starts instead.`
 }
+
+/** The same where the machine a start is written for is not one of the person's any more, and it goes to another. */
+export const machineInstead = (gone: string, machine: string): string =>
+  `${theirs(gone)} is not one of your machines any more, so this starts on ${theirs(machine)} instead.`
+
+/** The same of a model chosen last for an app, on this machine or another, that this one does not offer: by its own name, since what it was called is said only where it is offered. */
+export const defaultInstead = (model: string, harness: string, machine: string): string =>
+  `${model} is not offered on ${theirs(machine)}, so ${defaultName(harness)} is used instead.`
+
+/** And of a screen chosen for a start that cannot show a page now: its name, where it is still one of the person's, and why. */
+export const shownHereInstead = (screen: ScreenChoice | undefined): string =>
+  `${screen ? `${theirs(screen.name)} is ${screen.state === 'locked' ? 'locked to another page' : 'not paired now'}` : 'The screen you chose is not one of yours any more'}, so this is shown on this screen instead.`
 
 // ---------- the models ----------
 
@@ -230,10 +241,10 @@ export interface MachineChoice {
   state: string | null
 }
 
-/** A machine's state where no start can be made on it now. */
+/** A machine's state where no start can be made on it now. One stopped there and one not heard from are both off, as Machines and a refused start say. */
 export function machineState(m: MachineRow, now: number): string | null {
   if (machineOnline(m, now)) return null
-  return m.off ? 'off' : m.paused ? 'paused' : 'offline'
+  return !m.off && m.paused ? 'paused' : 'off'
 }
 
 /**
@@ -257,6 +268,9 @@ export function machineChoices(machines: readonly MachineRow[], harness: string 
   })
 }
 
+/** Whether any of the machines has an agent app that can be started, whichever is chosen. */
+export const anyStarts = (machines: readonly MachineRow[]): boolean => machines.some((m) => appChoices(m).some((a) => a.startable))
+
 /**
  * Why a start cannot be made on the chosen machine, said in the menu that Start opens to put it
  * right: the machine's where it is not there to take a start, and else the model's where no agent
@@ -264,11 +278,10 @@ export function machineChoices(machines: readonly MachineRow[], harness: string 
  */
 export function startBlocked(machine: MachineRow | null, app: AppChoice | null, now: number): { menu: 'machine' | 'model'; text: string } | null {
   if (!machine) return { menu: 'machine', text: 'Choose the machine the agent works on.' }
-  const name = machine.name
+  const name = theirs(machine.name)
   const down = machineState(machine, now)
-  if (down === 'off') return { menu: 'machine', text: `${name} is off. Start It there, or choose another machine.` }
   if (down === 'paused') return { menu: 'machine', text: `${name} hands nothing to an agent for now. Update It there, or choose another machine.` }
-  if (down) return { menu: 'machine', text: `${name} is offline. Start It there, or choose another machine.` }
+  if (down) return { menu: 'machine', text: `${name} is off. Start It there, or choose another machine.` }
   if (app) return null
   if (appChoices(machine).some((a) => a.word === 'Update It there'))
     return { menu: 'model', text: `It on ${name} is too old to start its agent apps. Update It there, or choose an app on another machine.` }
@@ -293,15 +306,15 @@ export interface ScreenChoice {
   state: string | null
 }
 
-/** The screen the composer is on, and the person's other screens by name, each that cannot be shown on with why. */
-export function screenChoices(screens: readonly ScreenRow[]): ScreenChoice[] {
+/** The screen the composer is on, and the person's other screens by name, each that cannot be shown on with why, and one that shows it only once it wakes with that. */
+export function screenChoices(screens: readonly ScreenRow[], now: number): ScreenChoice[] {
   return [
     { id: null, name: 'this screen', usable: true, state: null },
     ...screens
       .filter((s) => !s.here)
       .map((s) => {
-        const state = s.lockedTo ? 'locked' : s.paired ? null : 'not paired'
-        return { id: s.id, name: s.name, usable: state === null, state }
+        const barred = s.lockedTo ? 'locked' : s.paired ? null : 'not paired'
+        return { id: s.id, name: s.name, usable: barred === null, state: barred ?? (awake(s, now) ? null : 'asleep') }
       }),
   ]
 }
@@ -353,6 +366,3 @@ function safeStore(): Storage | null {
     return null
   }
 }
-
-/** How many characters of pasted text become a file of their own. */
-export const PASTE_AS_FILE = 1500

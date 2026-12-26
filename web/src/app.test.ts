@@ -23,19 +23,38 @@ const ask = async (fn: unknown, args: unknown) => {
   asked.push({ what: name, args })
   return answers[name]?.(args) ?? null
 }
+/** Whoever is to hear how the connection to the backend stands. */
+const linkHearers = new Set<(state: { isWebSocketConnected: boolean }) => void>()
 const client = {
   mutation: vi.fn(ask),
   query: vi.fn(ask),
   action: vi.fn(ask),
   connectionState: () => ({ isWebSocketConnected: true }),
-  subscribeToConnectionState: () => () => {},
+  subscribeToConnectionState: (fn: (state: { isWebSocketConnected: boolean }) => void) => {
+    linkHearers.add(fn)
+    return () => void linkHearers.delete(fn)
+  },
+  /** What is watched beside what is drawn, by function, for as long as it is. */
+  watchQuery: (fn: unknown) => ({
+    onUpdate: () => {
+      const name = getFunctionName(fn as never)
+      keptAsked.push(name)
+      return () => void keptAsked.splice(keptAsked.indexOf(name), 1)
+    },
+  }),
 }
+/** What was last not to be asked for, by function. */
+const unasked = new Set<string>()
+/** What the site goes on asking for though nothing on the screen does. */
+const keptAsked: string[] = []
 vi.mock('convex/react', () => ({
   useConvex: () => client,
   useConvexAuth: () => ({ isLoading: false, isAuthenticated: true }),
   useMutation: (fn: unknown) => (args: unknown) => client.mutation(fn, args),
   useAction: (fn: unknown) => (args: unknown) => client.action(fn, args),
-  useQuery: (fn: unknown) => {
+  useQuery: (fn: unknown, args: unknown) => {
+    if (args === 'skip') unasked.add(getFunctionName(fn as never))
+    else unasked.delete(getFunctionName(fn as never))
     const said = watched[getFunctionName(fn as never)]
     return typeof said === 'function' ? said() : said
   },
@@ -57,13 +76,26 @@ let service: { functions: string; version?: string } | undefined
 let endFails = false
 /** Set by a test to the seconds left of the minute in which the door has had ten wrong codes from this browser's address: it tries none until then. */
 let wrongCodesFor: number | null = null
+/** Set by a test that wants the door to be in trouble when it is asked of a code. */
+let codesFail = false
 const door = async (path: string, init: RequestInit = {}) => {
+  // What is asked of the backend in a request of its own, which nothing sends again, as an erasing is
+  if (path === '/api/mutation') {
+    const { path: fn, args } = JSON.parse(init.body as string)
+    asked.push({ what: fn, args })
+    try {
+      return Response.json({ status: 'success', value: (await answers[fn]?.(args)) ?? null })
+    } catch (err) {
+      return Response.json({ status: 'error', errorMessage: 'Uncaught ConvexError', errorData: (err as { data?: unknown }).data })
+    }
+  }
   asked.push({ what: path, ...(init.body ? { args: JSON.parse(init.body as string) } : {}) })
   const answer = (status: number, body: unknown = {}) => new Response(JSON.stringify(body), { status })
   if (path === '/session/token')
     return cookie ? answer(200, { token: 'a-token', expiresIn: 300, user: 'user-1', ...cookie, ...(service ? { service } : {}) }) : answer(401)
   if (wrongCodesFor !== null && (path === '/session/code' || path === '/session/redeem'))
     return new Response(JSON.stringify({ error: 'too_many_wrong_codes' }), { status: 429, headers: { 'retry-after': String(wrongCodesFor) } })
+  if (codesFail && (path === '/session/code' || path === '/session/redeem')) return answer(500)
   if (path === '/session/code') {
     // What a code is for, which uses nothing of it
     const made = CODES[(JSON.parse(init.body as string) as { code: string }).code]
@@ -112,7 +144,7 @@ async function start(at = '/') {
   })
   return session
 }
-const button = (label: string) => [...host.querySelectorAll('button')].find((b) => b.textContent === label || b.getAttribute('aria-label') === label)
+const button = (label: string) => [...document.querySelectorAll('button')].find((b) => b.textContent === label || b.getAttribute('aria-label') === label)
 const press = (label: string) =>
   act(async () => {
     button(label)!.click()
@@ -142,6 +174,7 @@ beforeEach(() => {
   service = undefined
   endFails = false
   wrongCodesFor = null
+  codesFail = false
   answers = {
     'displays:register': () => DISPLAY,
     'displays:heartbeat': () => ({ now: Date.now() }),
@@ -181,7 +214,7 @@ afterEach(async () => {
 describe('a browser that is not paired', () => {
   test('it is shown how to pair it, and asks the backend for nothing', async () => {
     await start()
-    expect(host.textContent).toContain('Connect this browser')
+    expect(host.textContent).toContain('Pair this browser')
     // On the machine It runs on, and on any other screen
     expect(host.querySelector('.copyable-text')!.textContent).toBe('it site')
     expect(host.textContent).toContain('open Displays and choose Add a display')
@@ -218,7 +251,7 @@ describe('a browser that is not paired', () => {
     // Opened, and nothing redeemed: the browser is shown what the address is for, and how to pair it otherwise
     expect(names()).toEqual(['/session/code', '/session/token'])
     expect(host.querySelector('.offer')!.textContent).toContain('This address pairs one screen, once.')
-    expect(host.textContent).toContain('Connect this browser')
+    expect(host.textContent).toContain('Pair this browser')
     await press('Make this browser a screen of It')
     expect(asked.slice(2, 5)).toEqual([
       { what: '/session/redeem', args: { code: 'screencode0000000002' } },
@@ -228,10 +261,89 @@ describe('a browser that is not paired', () => {
     expect(sections()).toEqual(['Pages'])
   })
 
+  describe('a browser that was a screen', () => {
+    const steps = () => [...host.querySelectorAll('.door-step h2')].map((h) => h.textContent)
+    const commands = () => [...host.querySelectorAll('.copyable-text')].map((c) => c.textContent)
+    const AS_A_SCREEN = ['On a browser that is paired as yours, open Displays and choose Add a display', 'Open the address it shows, or type its code here']
+    const AS_YOURS = ['Run this on the machine It runs on', 'Open the link it prints, or type its code here']
+    const ended = async (session: Awaited<ReturnType<typeof start>>) => {
+      cookie = null
+      await act(async () => void (await session.recheck()))
+      await settle()
+    }
+
+    test('is led back as a screen once its pairing ended, and to the owner’s way only when that is asked for, however often it is opened', async () => {
+      cookie = CODES.screencode0000000002!
+      await ended(await start())
+      expect(host.textContent).toContain('This browser was signed out from another tab or another of your browsers')
+      expect([steps(), commands()]).toEqual([AS_A_SCREEN, []])
+      // As a television is that was off when it was forgotten
+      await act(async () => root.unmount())
+      host.remove()
+      await start()
+      expect([steps(), commands()]).toEqual([AS_A_SCREEN, []])
+      // What it is paired as is still its code's to say, and a screen's code makes it a screen
+      await typeCode('scre enco de00 0000 0002')
+      await press('Pair this browser')
+      expect(sections()).toEqual(['Pages'])
+      cookie = null
+      await act(async () => root.unmount())
+      host.remove()
+      await start()
+      await press('Pair this browser as yours instead')
+      expect([steps(), commands()]).toEqual([AS_YOURS, ['it site']])
+      expect(names()).not.toContain('/session/code')
+    })
+
+    test('is the owner’s once it is paired as theirs, and is shown their way again', async () => {
+      cookie = CODES.screencode0000000002!
+      await ended(await start())
+      await typeCode('owne rcod e000 0000 0001')
+      await press('Pair this browser')
+      expect(sections()).toContain('Machines')
+      await act(async () => root.unmount())
+      host.remove()
+      cookie = null
+      await start()
+      expect([steps(), commands()]).toEqual([AS_YOURS, ['it site']])
+    })
+
+    test('keeps nothing of having been one once everything was erased, and is told to set It up again', async () => {
+      cookie = CODES.screencode0000000002!
+      await start()
+      for (const name of Object.keys(localStorage)) if (name.startsWith('it.')) localStorage.removeItem(name)
+      cookie = null
+      await act(async () => {
+        window.dispatchEvent(new StorageEvent('storage', { key: 'it.letgo', newValue: 'user-1' }))
+        window.dispatchEvent(new StorageEvent('storage', { key: 'it.erased', newValue: '1' }))
+        await tick()
+      })
+      await settle()
+      expect([steps(), commands()]).toEqual([AS_YOURS, ['it setup', 'it site']])
+      expect(Object.keys(localStorage).filter((name) => name.startsWith('it.person'))).toEqual([])
+    })
+
+    test('and one whose screen’s code was used by another before it pressed the button, is told to get another of those', async () => {
+      await start('/pair#screencode0000000002')
+      const code = CODES.screencode0000000002!
+      delete CODES.screencode0000000002
+      try {
+        await press('Make this browser a screen of It')
+      } finally {
+        CODES.screencode0000000002 = code
+      }
+      expect(host.querySelector('[role="alert"]')!.textContent).toContain('Get a new one where it came from')
+      expect([steps(), commands()]).toEqual([AS_A_SCREEN, []])
+      expect(localStorage.getItem('it.person.screen')).toBeNull()
+    })
+  })
+
   test('a code that is wrong, used or run out is said to be, in so many words', async () => {
     await start('/pair#notacode000000000000')
-    expect(host.querySelector('[role="alert"]')!.textContent).toBe('That code is wrong, has already been used, or has run out. Get a new one and try again.')
-    expect(host.textContent).toContain('Connect this browser')
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(
+      'That code is wrong, has already been used, or has run out. Get a new one where it came from, and try again.',
+    )
+    expect(host.textContent).toContain('Pair this browser')
     expect(names()).not.toContain('displays:register')
   })
 
@@ -274,6 +386,47 @@ describe('a browser that is not paired', () => {
   })
 })
 
+describe('a code that It could not be asked about for trouble', () => {
+  /** The waits between one try and the next are over at once, and every other wait is as it is. */
+  const triesAtOnce = () => {
+    const real = setTimeout
+    vi.stubGlobal('setTimeout', (fn: () => void, ms?: number, ...rest: unknown[]) =>
+      real(fn, ms !== undefined && [1000, 2000, 4000].includes(ms) ? 0 : ms, ...rest),
+    )
+  }
+
+  test('that came in the address, it is said to be tried again by itself, with a button to do it now, which says that it is at it and keeps the keyboard', async () => {
+    codesFail = true
+    triesAtOnce()
+    await start('/pair#screencode0000000002')
+    await settle()
+    const said = 'That code could not be checked just now. It will try again by itself.'
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(said)
+    const again = button('Try again now')!
+    again.focus()
+    await press('Try again now')
+    // Refused again: said again, and the keyboard is where it was
+    expect(host.querySelector('[role="alert"]')!.textContent).toBe(said)
+    expect(document.activeElement).toBe(button('Try again now'))
+    codesFail = false
+    await press('Try again now')
+    expect(host.querySelector('.offer')!.textContent).toContain('This address pairs one screen, once.')
+    expect(host.querySelector('[role="alert"]')).toBeNull()
+  })
+
+  test('that is a screen’s and was being redeemed, it is still offered, and why is said beside the button', async () => {
+    await start('/pair#screencode0000000002')
+    codesFail = true
+    triesAtOnce()
+    await press('Make this browser a screen of It')
+    await settle()
+    expect(host.querySelector('.offer [role="alert"]')!.textContent).toBe('That code could not be checked just now. Try again in a moment.')
+    codesFail = false
+    await press('Make this browser a screen of It')
+    expect(sections()).toEqual(['Pages'])
+  })
+})
+
 describe('what the site keeps in this browser', () => {
   test('nothing of it is in a cookie a script could read, which whatever else is served under the same host name could read too', async () => {
     const written: string[] = []
@@ -285,7 +438,7 @@ describe('what the site keeps in this browser', () => {
       await press('More')
       await press('Sign out')
       await settle()
-      expect(host.textContent).toContain('Connect this browser')
+      expect(host.textContent).toContain('Pair this browser')
       expect(written).toEqual([])
       expect(document.cookie).toBe('')
       // What it does keep is in the storage a browser holds apart for each port
@@ -339,7 +492,7 @@ describe('a display the person forgot', () => {
     expect(asked.filter((a) => a.what === 'displays:register').length).toBe(1)
     expect(names()).toContain('/session/end')
     expect(localStorage.getItem('it.display')).toBeNull()
-    expect(host.textContent).toContain('Connect this browser')
+    expect(host.textContent).toContain('Pair this browser')
   })
 })
 
@@ -395,6 +548,94 @@ describe('a tab open since before It was updated', () => {
       expect(reload).toHaveBeenCalledOnce()
     },
   )
+
+  test('is asked in the bar over a page too, which is all that a screen locked to one ever shows', async () => {
+    cookie = CODES.screencode0000000002!
+    service = { functions: 'current', version: '99.0.0' }
+    watched['artifacts:get'] = {
+      id: 'page-1',
+      slug: 'plan',
+      title: 'Plan',
+      version: 1,
+      updatedAt: Date.now(),
+      agent: 'pi',
+      machine: 'here',
+      run: null,
+      pending: 0,
+    }
+    for (const lockedTo of [null, { id: 'page-1', slug: 'plan', title: 'Plan' }]) {
+      watched['displays:mine'] = { ...DISPLAY, lockedTo }
+      await start('/p/plan')
+      expect([...host.querySelectorAll('.page-nav button')].filter((b) => b.textContent === RELOAD)).toHaveLength(1)
+      await act(async () => root.unmount())
+      host.remove()
+    }
+  })
+})
+
+describe('a tab open through the update of the machine It runs on', () => {
+  test('is asked to reload once: by the bar over Pages there, and in the top bar on the site’s other parts', async () => {
+    const [major] = version.split('.').map(Number) as [number]
+    const to = `${major + 1}.0.0`
+    cookie = CODES.ownercode00000000001!
+    service = { functions: 'current', version: to }
+    watched['artifacts:list'] = [
+      { id: 'page-1', slug: 'plan', title: 'Plan', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 },
+    ]
+    watched['machines:list'] = [
+      {
+        id: 'm',
+        name: 'desk',
+        lastSeenAt: Date.now(),
+        connectorVersion: to,
+        runsIt: true,
+        latest: to,
+        upgrade: { at: Date.now(), state: 'done', version: to },
+        runs: [],
+        harnesses: [],
+        wanted: [],
+      },
+    ]
+    await start()
+    const asks = () => [...host.querySelectorAll('button')].map((b) => b.textContent).filter((t) => t?.includes('Reload'))
+    expect(asks()).toEqual(['Reload'])
+    expect(host.querySelector('.update-bar')!.textContent).toContain('Reload this tab to use it.')
+    const { navigate } = await import('./lib')
+    await act(async () => {
+      navigate('/machines')
+      await tick()
+    })
+    expect(asks()).toEqual(['It was updated · Reload'])
+  })
+})
+
+describe('Turn on notifications, in the bar', () => {
+  test('pressed while It cannot be reached, is said to wait, as its switch says', async () => {
+    const there = client.connectionState
+    vi.stubGlobal('Notification', { permission: 'granted' })
+    vi.stubGlobal('PushManager', class {})
+    Object.defineProperty(navigator, 'serviceWorker', {
+      configurable: true,
+      value: { getRegistration: async () => ({}), register: async () => ({}), ready: Promise.resolve(), addEventListener: () => {} },
+    })
+    answers['push:publicKey'] = () => new Promise(() => {})
+    try {
+      cookie = CODES.ownercode00000000001!
+      await start()
+      const { WAITS } = await import('./notifications')
+      client.connectionState = () => ({ isWebSocketConnected: false })
+      await press('Turn on notifications')
+      // The button says from the press that it is at it, and asks for nothing more meanwhile
+      expect(button('Turning on…')?.ariaDisabled).toBe('true')
+      await press('Turning on…')
+      expect(names().filter((n) => n === 'push:publicKey')).toHaveLength(1)
+      await act(() => tick(850))
+      expect([...host.querySelectorAll('.toast')].map((t) => t.textContent)).toEqual([WAITS])
+    } finally {
+      client.connectionState = there
+      Reflect.deleteProperty(navigator, 'serviceWorker')
+    }
+  })
 })
 
 describe('a newer It', () => {
@@ -454,8 +695,10 @@ describe('a newer It', () => {
     }
     await start(path)
     await press('Update')
-    expect(host.querySelector('.update-bar')?.textContent).toContain('Update refused.')
-    await press('Later')
+    // In the bar on Pages, and over the view the person is in where that has no bar: they are not taken from it
+    expect(host.querySelector(path === '/' ? '.update-bar' : '.toast--error')?.textContent).toContain('Update refused.')
+    expect(location.pathname).toBe(path)
+    if (path === '/') await press('Later')
   })
 
   test('is not said on a screen, which may not update It and is not asked what machines there are', async () => {
@@ -529,7 +772,7 @@ describe('what each kind of session is shown', () => {
     // The session is named to the backend only after it refused the browser a token, for that session's cookie to be cleared
     expect(asked.filter((a) => a.what === '/session/end')).toEqual([{ what: '/session/end', args: { session: 'session-1' } }])
     expect(names().lastIndexOf('/session/token')).toBeLessThan(names().indexOf('/session/end'))
-    expect(host.textContent).toContain('Connect this browser')
+    expect(host.textContent).toContain('Pair this browser')
     expect(errors).toEqual([])
   })
 
@@ -599,10 +842,15 @@ describe('what each kind of session is shown', () => {
     expect(host.textContent).toContain('Something went wrong.')
     expect(button('Start again')).toBeDefined()
     expect(errors.map(([error]) => (error as { data?: { code?: string } }).data?.code)).toEqual(['unauthenticated'])
-  })
+    // With nobody there to press Start again, the site starts again by itself, as it does over anything else that fails
+    expect(names()).not.toContain('/')
+    await act(() => tick(5200))
+    expect(names()).toContain('/')
+  }, 15_000)
 })
 
 describe('something that failed while the site was being shown', () => {
+  const PAGE = { id: 'page-1', slug: 'plan', title: 'Plan', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 }
   /** The backend refuses the owner their machines, which their first screen asks for, until the test says the trouble is over. */
   const troubled = async () => {
     const { ConvexError } = await import('convex/values')
@@ -657,38 +905,228 @@ describe('something that failed while the site was being shown', () => {
     expect(host.querySelector('.hello-eyebrow')?.textContent).toBe('No agent app is connected yet')
   })
 
-  test('a page that is taken away while it is on the screen, as a tour’s pages are when the tour is over, sends the screen back to the person’s pages and not to "No such page"', async () => {
-    cookie = CODES.ownercode00000000001!
-    const { ConvexError } = await import('convex/values')
-    let there = true
-    watched['artifacts:get'] = () => {
-      if (!there) throw new ConvexError({ code: 'not_found', message: 'No such page.' })
-      return { id: 'page-1', slug: 'tour-menu', title: 'The It tour', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', run: null, pending: 0 }
-    }
-    await start('/p/tour-menu')
-    expect(location.pathname).toBe('/p/tour-menu')
-    expect(host.textContent).toContain('The It tour')
-    // The agent takes the page away, and the site is told as it is told of anything it watches
-    there = false
+  // The tour's own pages go because the person has let go of them: nothing is said of that
+  test.each([
+    ['that it was deleted', null, ['“The It tour” was deleted.']],
+    ['nothing where it is a page of the tour, which is over', 'menu', []],
+  ])(
+    'a page that is taken away while it is on the screen sends the screen back to the person’s pages and not to "No such page", and says %s',
+    async (_what, tour, says) => {
+      cookie = CODES.ownercode00000000001!
+      const { ConvexError } = await import('convex/values')
+      let there = true
+      watched['artifacts:get'] = () => {
+        if (!there) throw new ConvexError({ code: 'not_found', message: 'No such page.' })
+        return {
+          id: 'page-1',
+          slug: 'tour-menu',
+          title: 'The It tour',
+          version: 1,
+          updatedAt: Date.now(),
+          agent: 'pi',
+          machine: 'here',
+          run: null,
+          pending: 0,
+          tour,
+        }
+      }
+      await start('/p/tour-menu')
+      expect(location.pathname).toBe('/p/tour-menu')
+      expect(host.textContent).toContain('The It tour')
+      // The agent takes the page away, and the site is told as it is told of anything it watches
+      there = false
+      const steps = history.length
+      const react = await import('react')
+      const { App } = await import('./app')
+      await act(async () => {
+        root.render(react.createElement(App))
+        await tick()
+      })
+      await settle()
+      // In its place: the browser's way back does not lead to a page that is not there
+      expect([location.pathname, history.length]).toEqual(['/', steps])
+      expect(host.textContent).not.toContain('No such page')
+      // And says why, where it says anything, in a word over the pages, with nothing to copy where nothing was typed
+      const said = [...host.querySelectorAll('.toast--own')].map((t) => t.textContent)
+      expect(said).toEqual(says)
+    },
+  )
+
+  /** Draws the site again, as it is each time something it watches is said anew. */
+  const drawnAgain = async () => {
     const react = await import('react')
     const { App } = await import('./app')
-    await act(async () => {
-      root.render(react.createElement(App))
-      await tick()
+    await act(async () => root.render(react.createElement(App)))
+  }
+
+  test.each(['artifacts:list', 'workspaces:list', 'displays:mine'])(
+    'what every view stands on (%s) stays as it was last answered where the backend fails to answer it, says after a moment that it may be old, and is asked for again until it is answered',
+    async (name) => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = [PAGE]
+      watched['workspaces:list'] = []
+      watched['machines:list'] = []
+      answers['displays:heartbeat'] = () => ({ now: Date.now(), takes: ['workspaces.start'] })
+      await start('/')
+      await settle()
+      expect(host.textContent).toContain(PAGE.title)
+      const answered = watched[name]
+      let times = 0
+      watched[name] = () => {
+        times++
+        throw new Error('[CONVEX Q] Function execution timed out (maximum duration: 1s)')
+      }
+      vi.useFakeTimers()
+      try {
+        await drawnAgain()
+        expect(host.textContent).toContain(PAGE.title)
+        expect(host.textContent).not.toContain('Something went wrong')
+        // A moment of it is not said
+        expect(host.querySelector('.grid-meta-old')!.textContent).toBe('')
+        const first = times
+        for (let n = 0; n < 6; n++) await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+        expect(times).toBeGreaterThan(first)
+        expect(host.querySelector('.grid-meta-old')!.textContent).toBe('May be out of date')
+        expect(host.textContent).toContain(PAGE.title)
+        // Answered again, all is as before, and the site was not loaded afresh for it
+        watched[name] = answered
+        for (let n = 0; n < 7; n++) await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+        expect(host.querySelector('.grid-meta-old')!.textContent).toBe('')
+        expect(host.textContent).toContain(PAGE.title)
+        expect(names()).not.toContain('/')
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  test.each([
+    ['how the page stands', 'artifacts:get'],
+    ['what changed of what it keeps', 'state:live'],
+    ['what became of what was done on it', 'actions:forArtifact'],
+  ])(
+    'a page that is open stays as it is, with what is typed in it, while the backend fails to say %s, and what it cannot be told of it is said to be so',
+    async (_what, name) => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = [PAGE]
+      watched['artifacts:get'] = PAGE
+      watched['actions:forArtifact'] = []
+      await start(`/p/${PAGE.slug}`)
+      await settle()
+      const mounts = host.querySelector('.mounts')!
+      const bar = () => host.querySelector('.page-nav-said')!.textContent
+      expect([mounts !== null, bar()]).toEqual([true, ''])
+      const answered = watched[name]
+      watched[name] = () => {
+        throw new Error('[CONVEX Q] Function execution timed out (maximum duration: 1s)')
+      }
+      const own = name === 'artifacts:get'
+      vi.useFakeTimers()
+      try {
+        await drawnAgain()
+        expect([mounts.isConnected, host.textContent?.includes('That did not work'), bar()]).toEqual([true, false, ''])
+        for (let n = 0; n < 6; n++) await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+        expect([mounts.isConnected, bar()]).toEqual([true, own ? 'May be out of date' : ''])
+        watched[name] = answered
+        for (let n = 0; n < 7; n++) await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+        expect([mounts.isConnected, bar()]).toEqual([true, ''])
+        // What asking again does not change is told as it is
+        if (!own) return
+        const { ConvexError } = await import('convex/values')
+        watched[name] = () => {
+          throw new ConvexError({ code: 'forbidden', message: 'Only the owner can do this.' })
+        }
+        await drawnAgain()
+        expect([mounts.isConnected, host.textContent?.includes('Only the owner can do this.')]).toEqual([false, true])
+      } finally {
+        vi.useRealTimers()
+      }
+    },
+  )
+
+  test('a display where the same trouble comes back within ten minutes of the site having started again by itself does so once more as they are over, with nobody there', async () => {
+    cookie = CODES.screencode0000000002!
+    sessionStorage.setItem('it.reloadedAt', String(Date.now() - 180_000))
+    watched['artifacts:list'] = () => {
+      throw new Error('the backend is in trouble')
+    }
+    await start('/settings')
+    vi.useFakeTimers()
+    try {
+      const toPages = [...host.querySelectorAll<HTMLElement>('nav a')].find((x) => x.textContent === 'Pages')!
+      await act(async () => toPages.click())
+      expect(host.textContent).toContain('Something went wrong.')
+      await act(async () => void (await vi.advanceTimersByTimeAsync(410_000)))
+      expect(names()).not.toContain('/')
+      await act(async () => void (await vi.advanceTimersByTimeAsync(20_000)))
+      expect(names().filter((n) => n === '/').length).toBe(1)
+      expect(Date.now() - Number(sessionStorage.getItem('it.reloadedAt'))).toBeLessThan(20_000)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('a browser with no room to note that the site started again by itself waits out all of the ten minutes first, and does not start it over and over', async () => {
+    cookie = CODES.screencode0000000002!
+    watched['artifacts:list'] = () => {
+      throw new Error('the backend is in trouble')
+    }
+    await start('/settings')
+    vi.useFakeTimers()
+    const set = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError')
     })
+    try {
+      const toPages = [...host.querySelectorAll<HTMLElement>('nav a')].find((x) => x.textContent === 'Pages')!
+      await act(async () => toPages.click())
+      await act(async () => void (await vi.advanceTimersByTimeAsync(590_000)))
+      expect(names()).not.toContain('/')
+      await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)))
+      expect(names().filter((n) => n === '/').length).toBe(1)
+    } finally {
+      set.mockRestore()
+      vi.useRealTimers()
+    }
+  })
+
+  test('a page opened while the lists have not been said once is shown all the same, with what is typed in it, and stays as it is once they are', async () => {
+    cookie = CODES.ownercode00000000001!
+    const fails = () => {
+      throw new Error('[CONVEX Q] Function execution timed out (maximum duration: 1s)')
+    }
+    watched['artifacts:list'] = fails
+    watched['workspaces:list'] = fails
+    answers['displays:heartbeat'] = () => ({ now: Date.now(), takes: ['workspaces.start'] })
+    watched['artifacts:get'] = PAGE
+    await start(`/p/${PAGE.slug}`)
     await settle()
-    expect(location.pathname).toBe('/')
-    expect(host.textContent).not.toContain('No such page')
-    // And says why, in a word over the pages, with nothing to copy where nothing was typed
-    const said = [...host.querySelectorAll('.toast--own')].map((t) => t.textContent)
-    expect(said).toEqual(['“The It tour” was deleted.'])
+    expect(host.textContent).not.toContain('Something went wrong')
+    const mounts = host.querySelector('.page-view .page-frame, .page-view iframe, .page-mounts, .mounts')?.parentElement ?? host.querySelector('.page-view')
+    expect(host.querySelector('.page-view[aria-busy]')).toBeNull()
+    vi.useFakeTimers()
+    try {
+      // Now it is said to be the page a workspace shows, which it is not taken to under whoever is at it
+      watched['artifacts:list'] = [{ ...PAGE, workspace: 'wabcdefghijklmnop2345', face: true }]
+      watched['workspaces:list'] = []
+      await drawnAgain()
+      for (let n = 0; n < 4; n++) await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+      expect(location.pathname).toBe(`/p/${PAGE.slug}`)
+      expect(mounts!.isConnected).toBe(true)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   test('the site does not load itself afresh while something done on a page is in this tab alone: the person is told it would be lost, and it is done once that has been sent', async () => {
     cookie = CODES.ownercode00000000001!
     let answerTheClick!: (said: { actionId: string }) => void
     answers['actions:submit'] = () => new Promise((done) => (answerTheClick = done))
-    await start()
+    // The pages have not been said once, so that there is nothing to go on showing
+    watched['artifacts:list'] = () => {
+      throw new Error('the backend is in trouble')
+    }
+    await start('/settings')
+    expect(host.textContent).toContain('Paired as yours')
     const { submit } = await import('./outbox')
     // Something is done on a page while this browser can store nothing more, and the backend has yet to answer it
     const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
@@ -699,13 +1137,10 @@ describe('something that failed while the site was being shown', () => {
     full.mockRestore()
     await settle()
     // Then what the whole site stands on fails, as it does while the backend is being brought up to date
-    watched['artifacts:list'] = () => {
-      throw new Error('the backend is in trouble')
-    }
     vi.useFakeTimers()
     try {
-      await act(async () => button('More')!.click())
-      await act(async () => button('Settings')!.click())
+      const toPages = [...host.querySelectorAll<HTMLElement>('nav a')].find((x) => x.textContent === 'Pages')!
+      await act(async () => toPages.click())
       expect(host.textContent).toContain('Something went wrong.')
       // The site does not start again by itself, however long it waits: that is the person's to do, who is told what it would cost
       await act(async () => void (await vi.advanceTimersByTimeAsync(60_000)))
@@ -726,6 +1161,75 @@ describe('something that failed while the site was being shown', () => {
   })
 })
 
+describe('the ask to turn notifications on', () => {
+  /** A browser that can be notified, and how it answers when it is asked for leave. */
+  let answers: NotificationPermission
+  beforeEach(() => {
+    answers = 'denied'
+    const Notification = { permission: 'default' as NotificationPermission, requestPermission: async () => (Notification.permission = answers) }
+    vi.stubGlobal('Notification', Notification)
+    vi.stubGlobal('PushManager', class {})
+    vi.stubGlobal('matchMedia', () => ({ matches: false, addEventListener() {}, removeEventListener() {} }))
+    Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: { getRegistration: async () => undefined, addEventListener() {} } })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    Reflect.deleteProperty(navigator, 'serviceWorker')
+  })
+  const tray = () => host.querySelector('.notif-panel')!
+  const within = (place: Element, label: string) => [...place.querySelectorAll('button')].find((b) => b.textContent === label)
+  const again = async () => {
+    const react = await import('react')
+    const { App } = await import('./app')
+    await act(async () => {
+      root.render(react.createElement(App))
+      await tick()
+    })
+  }
+
+  test('answered with Block, says why and where to undo it in the sentence Settings has, beside the button, which keeps its name', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start()
+    const bar = host.querySelector('.reminders')!
+    await act(async () => within(bar, 'Turn on notifications')!.click())
+    await settle()
+    expect(bar.querySelector('[role="alert"]')!.textContent).toBe(
+      'The browser was not allowed to show notifications. Allow them for It when it asks, or in its settings, then turn this on again.',
+    )
+    expect(within(bar, 'Turn on notifications')).toBeDefined()
+    // Put away, it is not asked again, nor is anything said
+    await act(async () => bar.querySelector<HTMLElement>('[aria-label="No thanks, do not ask again"]')!.click())
+    expect([bar.querySelector('[role="alert"]'), within(bar, 'Turn on notifications')]).toEqual([null, undefined])
+    expect(localStorage.getItem('it.pushAsked')).toBe('no')
+  })
+
+  test('is in the tray too, for a screen whose bar has no room for it, and a no said in either is said in both', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['notifications:list'] = []
+    await start()
+    await act(async () => host.querySelector<HTMLElement>('.grid-actions .notif-btn')!.click())
+    expect(within(tray(), 'Turn on notifications')).toBeDefined()
+    await act(async () => tray().querySelector<HTMLElement>('[aria-label="No thanks, do not ask again"]')!.click())
+    expect(within(tray(), 'Turn on notifications')).toBeUndefined()
+    await again()
+    expect(within(host, 'Turn on notifications')).toBeUndefined()
+  })
+
+  test('is not there on a display that has them on, nor on one that was turned off in Settings', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['displays:mine'] = { ...DISPLAY, push: true }
+    await start()
+    expect(within(host, 'Turn on notifications')).toBeUndefined()
+    // The backend had to let go of a subscription that stopped working: nobody said no, and it is offered
+    watched['displays:mine'] = { ...DISPLAY, push: false }
+    await again()
+    expect(within(host, 'Turn on notifications')).toBeDefined()
+    localStorage.setItem('it.pushAsked', 'no')
+    await again()
+    expect(within(host, 'Turn on notifications')).toBeUndefined()
+  })
+})
+
 describe('a page an agent brings up on this display', () => {
   test('is shown with the tour’s dialog closed, which is what asked for it: the tour does not come up under the dialog', async () => {
     cookie = CODES.ownercode00000000001!
@@ -742,7 +1246,7 @@ describe('a page an agent brings up on this display', () => {
     }
     await start()
     await press('Take the tour')
-    expect(host.querySelector('.modal-panel')!.textContent).toContain('Give me the It tour.')
+    expect(document.querySelector('.modal-panel')!.textContent).toContain('Give me the It tour.')
     // The agent was given the sentence, and shows the tour's first page here
     watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'tour-menu', at: 5 } }
     const react = await import('react')
@@ -752,7 +1256,54 @@ describe('a page an agent brings up on this display', () => {
       await tick()
     })
     expect(location.pathname).toBe('/p/tour-menu')
-    expect(host.querySelector('.modal-panel')).toBeNull()
+    expect(document.querySelector('.modal-panel')).toBeNull()
+  })
+
+  /** The tour's first page, up, as the list of pages and the page itself give it. */
+  const tourIsUp = () => {
+    const page = { id: 'page-1', slug: 'tour-start', title: 'Getting started', version: 1, updatedAt: Date.now(), agent: 'pi', machine: 'here', tour: 'start' }
+    watched['artifacts:list'] = [{ ...page, pending: 0, pinned: false, workspace: null }]
+    watched['artifacts:get'] = { ...page, run: null, pending: 0 }
+  }
+  const again = async () => {
+    const react = await import('react')
+    const { App } = await import('./app')
+    await act(async () => {
+      root.render(react.createElement(App))
+      await tick()
+    })
+  }
+
+  test('the tour brought up over another view is left with one press, and the person is not put in it again', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['displays:list'] = [{ ...DISPLAY, paired: true }]
+    localStorage.setItem('it.shownAt.user-1', '1')
+    await start('/machines')
+    tourIsUp()
+    watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'tour-start', at: 5 } }
+    await again()
+    expect(location.pathname).toBe('/p/tour-start')
+    await press('Back to your pages')
+    await again()
+    expect(location.pathname).toBe('/')
+  })
+
+  test('the tour that was put up before any browser was paired is what the first one opens on, and one paired beside another opens on its pages', async () => {
+    cookie = CODES.ownercode00000000001!
+    tourIsUp()
+    watched['displays:list'] = [{ ...DISPLAY, paired: true }]
+    await start()
+    expect(location.pathname).toBe('/p/tour-start')
+    await act(async () => root.unmount())
+    host.remove()
+    localStorage.removeItem('it.tour.opened')
+    vi.resetModules()
+    watched['displays:list'] = [
+      { ...DISPLAY, paired: true },
+      { ...DISPLAY, id: 'display-2', paired: true },
+    ]
+    await start()
+    expect(location.pathname).toBe('/')
   })
 })
 
@@ -802,6 +1353,12 @@ describe('fullscreen', () => {
     await settle()
     expect(location.pathname).toBe('/p/another')
     expect(browser.asked).toEqual(['enter'])
+    // On to a workspace, whose page is a page as well
+    await act(async () => navigate('/w/wboardaaaaaaaaaaaaa'))
+    await settle()
+    expect(browser.asked).toEqual(['enter'])
+    await act(async () => navigate('/p/another'))
+    await settle()
     expect(button('Leave fullscreen')).toBeDefined()
     await press('Back to your pages')
     expect(location.pathname).toBe('/')
@@ -844,6 +1401,28 @@ describe('telling the backend that this display is open', () => {
     await settle()
     expect(beats()).toBe(2)
     expect(backendTakes('actions.madeAt')).toBe(false)
+  })
+
+  test('it is told again as the connection returns, so that what an earlier It put back meanwhile does not take is not sent to it', async () => {
+    cookie = CODES.ownercode00000000001!
+    answers['displays:heartbeat'] = () => ({ now: Date.now(), takes: ['workspaces.rename.over'] })
+    await start()
+    await settle()
+    const { backendTakes } = await import('./lib')
+    expect([beats(), backendTakes('workspaces.rename.over')]).toEqual([1, true])
+    answers['displays:heartbeat'] = () => ({ now: Date.now(), takes: [] })
+    const link = (isWebSocketConnected: boolean) =>
+      act(async () => {
+        for (const fn of [...linkHearers]) fn({ isWebSocketConnected })
+      })
+    await link(false)
+    expect(beats()).toBe(1)
+    await link(true)
+    await settle()
+    expect([beats(), backendTakes('workspaces.rename.over')]).toEqual([2, false])
+    // And not for a word of the connection that says nothing new
+    await link(true)
+    expect(beats()).toBe(2)
   })
 
   test('while one telling is not yet answered no other is made, however often the tab is hidden and shown again', async () => {
@@ -931,13 +1510,15 @@ describe('a report that met trouble', () => {
 })
 
 describe('the owner, where It has workspaces', () => {
+  // One moment for every time below. Were each its own, a minute's wait for a slow computer would change which card is the newest
+  const BEGUN = Date.now()
   const PAGES = [
     {
       id: 'page-1',
       slug: 'plan',
       title: 'Kitchen plan',
       version: 1,
-      updatedAt: Date.now(),
+      updatedAt: BEGUN,
       agent: 'pi',
       machine: 'here',
       run: null,
@@ -949,7 +1530,7 @@ describe('the owner, where It has workspaces', () => {
       slug: 'chess',
       title: 'Evening chess',
       version: 1,
-      updatedAt: Date.now(),
+      updatedAt: BEGUN,
       agent: 'pi',
       machine: 'here',
       run: null,
@@ -986,8 +1567,8 @@ describe('the owner, where It has workspaces', () => {
     call: null,
     pinned: false,
     face: null,
-    createdAt: Date.now() - 60_000,
-    updatedAt: Date.now() - 60_000,
+    createdAt: BEGUN - 60_000,
+    updatedAt: BEGUN - 60_000,
     archivedAt: null,
     ...over,
   })
@@ -1058,7 +1639,274 @@ describe('the owner, where It has workspaces', () => {
       await tick()
     })
     expect(host.querySelector('.pl')).toBeNull()
-    expect(host.querySelector('.list-head h2')!.textContent).toBe('Machines')
+    expect(host.querySelector('.list-head h1')!.textContent).toBe('Machines')
+  })
+
+  /** Goes to an address as a link of the site does. */
+  const go = async (path: string) => {
+    const { navigate } = await import('./lib')
+    await act(async () => {
+      navigate(path)
+      await tick()
+    })
+  }
+  /** Whether a part of the site is drawn and not hidden, as the grid is kept while another section is open. */
+  const seen = (el: Element | null): boolean => {
+    for (let e = el as HTMLElement | null; e; e = e.parentElement) if (e.style.display === 'none') return false
+    return el !== null
+  }
+
+  test('each section is marked as the one that is open, Settings on the menu it is in, names the browser’s tab, and has the one main heading', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    const more = () => host.querySelector('header.bar button[aria-label="More"]') as HTMLButtonElement
+    const heads = () => [...host.querySelectorAll('h1')].filter(seen).map((h) => h.textContent)
+    for (const [at, title, head] of [
+      ['/', 'It', 'Pages'],
+      ['/machines', 'Machines · It', 'Machines'],
+      ['/displays', 'Displays · It', 'Displays'],
+      ['/settings', 'Settings · It', 'Settings'],
+      ['/nope', 'No such page · It', 'No such page'],
+      ['/', 'It', 'Pages'],
+    ] as const) {
+      if (at === '/displays') Object.assign(watched, { 'displays:list': [DISPLAY], 'sessions:list': [], 'sessions:leftBehind': [] })
+      await go(at)
+      expect([at, document.title, heads(), more().getAttribute('aria-current')]).toEqual([at, title, [head], at === '/settings' ? 'page' : null])
+    }
+    await go('/settings')
+    await act(async () => more().click())
+    expect([...host.querySelectorAll('[role="menuitem"]')].map((b) => b.getAttribute('aria-current'))).toEqual([null, 'page', null])
+  })
+
+  test('the browser’s tab is named for a page by the name the grid has while the page itself is asked for, and says that there is no such page where there is none', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/machines')
+    watched['artifacts:get'] = undefined
+    await go('/p/plan')
+    expect([host.querySelector('.page-view')!.getAttribute('aria-busy'), document.title]).toEqual(['true', 'Kitchen plan · It'])
+    const { ConvexError } = await import('convex/values')
+    watched['artifacts:get'] = () => {
+      throw new ConvexError({ code: 'not_found', message: 'There is no such page.' })
+    }
+    await go('/p/nope')
+    expect(document.title).toBe('No such page · It')
+    await go('/')
+    expect(document.title).toBe('It')
+  })
+
+  test('a page and a workspace that are not there are said so under the site’s bar, as an address that is none of the site’s is, and are asked for again when they are next gone to', async () => {
+    cookie = CODES.ownercode00000000001!
+    const { ConvexError } = await import('convex/values')
+    let there = false
+    const missing = (what: string, is: unknown) => () => {
+      if (there) return is
+      throw new ConvexError({ code: 'not_found', message: `No such ${what}.` })
+    }
+    watched['artifacts:get'] = missing('page', undefined)
+    watched['workspaces:get'] = missing('workspace', undefined)
+    const said = () => {
+      const bars = [...host.querySelectorAll('header')].filter(seen).map((h) => h.classList.contains('grid-header'))
+      const shown = [...host.querySelectorAll('main')].filter(seen)
+      return [bars, shown.map((m) => m.querySelector('h1')?.textContent), shown[0]?.querySelector('.muted')?.textContent]
+    }
+    const deleted = 'It may have been deleted, or the address is wrong.'
+    const removed = 'It may have been removed to make room for a new one, or the address is wrong.'
+    // Opened at such an address, with no Pages under it yet
+    await start('/p/none')
+    await settle()
+    expect(said()).toEqual([[true], ['No such page'], deleted])
+    expect(document.title).toBe('No such page · It')
+    await go('/w/wnoneaaaaaaaaaaaaaaaa')
+    expect(said()).toEqual([[true], ['No such page'], removed])
+    await go('/nowhere')
+    expect(said()).toEqual([[true], ['No such page'], 'This address is not one of It’s.'])
+    // And with Pages kept under it, whose own search is not over what is said
+    await go('/')
+    await go('/p/none')
+    expect([...said(), field()]).toEqual([[true], ['No such page'], deleted, null])
+    await go('/')
+    there = true
+    await go('/p/none')
+    expect([...host.querySelectorAll('main')].filter(seen).map((m) => m.className)).toEqual(['page-view'])
+  })
+
+  test('a page and a workspace that come to be at an address where there was none are shown there', async () => {
+    cookie = CODES.ownercode00000000001!
+    const { ConvexError } = await import('convex/values')
+    let there = false
+    let looked = 0
+    const missing = (what: string) => () => {
+      looked++
+      if (there) return undefined
+      throw new ConvexError({ code: 'not_found', message: `No such ${what}.` })
+    }
+    watched['artifacts:get'] = missing('page')
+    watched['workspaces:get'] = missing('workspace')
+    const { createElement } = await import('react')
+    const again = async () => {
+      const { App } = await import('./app')
+      await act(async () => {
+        root.render(createElement(App))
+        await tick()
+      })
+    }
+    const none = () => [...host.querySelectorAll('main')].filter(seen).some((m) => m.querySelector('h1')?.textContent === 'No such page')
+    const pages = watched['artifacts:list'] as { slug: string }[]
+    const late = { ...pages[0]!, id: 'page-late', slug: 'late', title: 'Late', workspace: null, face: false }
+    await start('/p/late')
+    await settle()
+    expect(none()).toBe(true)
+    // In the list and still not to be had, it is asked for once more, and not for ever
+    looked = 0
+    watched['artifacts:list'] = [...pages, late]
+    await again()
+    expect([none(), looked > 0, looked < 10]).toEqual([true, true, true])
+    await go('/')
+    watched['artifacts:list'] = pages
+    await go('/p/late')
+    expect(none()).toBe(true)
+    there = true
+    watched['artifacts:list'] = [...pages, late]
+    await again()
+    expect(none()).toBe(false)
+    there = false
+    const key = 'wlateaaaaaaaaaaaaaaa'
+    await go(`/w/${key}`)
+    expect(none()).toBe(true)
+    there = true
+    watched['workspaces:list'] = [workspace(key, 'Late')]
+    await again()
+    expect(none()).toBe(false)
+  })
+
+  test('Pages is as it was left after Machines, Displays and Settings, as it is after a page: the filter, the order, the search and where it was scrolled to', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    const site = host.querySelector('.site') as HTMLElement
+    const sort = () => host.querySelector('select.grid-sort') as HTMLSelectElement
+    const left = () => [
+      [...host.querySelectorAll('.grid-toolbar .grid-chip--active')].map((c) => c.textContent),
+      sort().value,
+      field().value,
+      site.scrollTop,
+      seen(host.querySelector('.grid')),
+    ]
+    await typed('e')
+    await act(async () => {
+      ;[...host.querySelectorAll<HTMLButtonElement>('.grid-toolbar .grid-chip')].find((c) => c.textContent === 'Pinned')!.click()
+      Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value')!.set!.call(sort(), 'az')
+      sort().dispatchEvent(new Event('change', { bubbles: true }))
+      site.scrollTop = 260
+      site.dispatchEvent(new Event('scroll'))
+    })
+    const was = [['Pinned'], 'az', 'e', 260, true]
+    expect(left()).toEqual(was)
+    for (const at of ['/machines', '/displays', '/settings', '/p/plan']) {
+      await go(at)
+      // Each opens at its own top, and the grid under it is drawn no more and hears nothing
+      if (!at.startsWith('/p/')) expect([at, site.scrollTop]).toEqual([at, 0])
+      expect([at, seen(host.querySelector('.grid')), host.querySelector('.pl')]).toEqual([at, false, null])
+      await go('/')
+      expect([at, ...left()]).toEqual([at, ...was])
+    }
+    // A page come to from another section, and left for that section again, leaves it so too
+    await go('/machines')
+    await go('/p/plan')
+    await go('/machines')
+    expect(seen(host.querySelector('.list-view'))).toBe(true)
+    await go('/')
+    expect(left()).toEqual(was)
+  })
+
+  test('what Pages asks for is asked for all along once it has been looked at, so that nothing on it is gone and comes back as it is shown again', async () => {
+    cookie = CODES.ownercode00000000001!
+    // A page opened by its link has no Pages under it to come back to, and asks for none of it
+    await start('/p/plan')
+    expect(keptAsked).toEqual([])
+    await go('/')
+    const takes = ['workspaces.start', 'displays.screens', 'workspaces.archived', 'attention.call']
+    const { learnTakes } = await import('./lib')
+    await act(async () => learnTakes(takes))
+    for (const at of ['/p/plan', '/machines', '/settings', '/']) {
+      await go(at)
+      expect([at, ...new Set(keptAsked)].sort()).toEqual(
+        [at, 'attention:open', 'deletions:list', 'displays:screens', 'machines:list', 'workspaces:archived'].sort(),
+      )
+    }
+    await act(async () => root.unmount())
+    expect(keptAsked).toEqual([])
+  })
+
+  test('the grid that was kept goes by what was switched in Settings meanwhile, and one that was never looked at is not drawn', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['workspaces:list'] = [
+      workspace('wneedsaaaaaaaaaaaaa', 'Asks something', {
+        call: { id: 'c1', sentence: 'Which week?', at: Date.now(), framed: false },
+        updatedAt: Date.now() - 9e6,
+      }),
+    ]
+    await start('/settings')
+    expect(host.querySelector('.grid')).toBeNull()
+    await go('/')
+    expect(names()[0]).toBe('Asks something')
+    await go('/settings')
+    await act(async () =>
+      [...host.querySelectorAll('.list-view label.switch')]
+        .find((l) => l.textContent === 'Working and Needs you first')!
+        .querySelector('input')!
+        .click(),
+    )
+    await go('/')
+    expect(names().at(-1)).toBe('Asks something')
+  })
+
+  test('a section or the mark pressed with Ctrl, ⌘ or Shift is left to the browser, which opens its link in a new tab or window, as a card is', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/displays')
+    const links = [...host.querySelectorAll<HTMLAnchorElement>('header.bar a')]
+    expect(links.map((a) => a.getAttribute('href'))).toEqual(['/', '/', '/machines', '/displays'])
+    const pressed = async (a: Element, how: MouseEventInit) => {
+      const e = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...how })
+      // The stand-in browser would try to go there, and cannot
+      let left = false
+      const stop = (x: Event) => {
+        left = !x.defaultPrevented
+        x.preventDefault()
+      }
+      window.addEventListener('click', stop, { once: true })
+      await act(async () => void a.dispatchEvent(e))
+      return left
+    }
+    for (const a of links) for (const how of [{ ctrlKey: true }, { metaKey: true }, { shiftKey: true }]) expect(await pressed(a, how)).toBe(true)
+    expect(location.pathname).toBe('/displays')
+    expect(await pressed(links[2]!, {})).toBe(false)
+    expect(location.pathname).toBe('/machines')
+  })
+
+  test('how many pages need the person is in the bar over Machines, Displays and Settings, and leads to the first of them; on Pages the pill says it', async () => {
+    cookie = CODES.ownercode00000000001!
+    const takes = ['workspaces.start', 'attention.call']
+    answers['displays:register'] = () => ({ ...DISPLAY, takes })
+    answers['displays:heartbeat'] = () => ({ now: Date.now(), takes })
+    const call = (slug: string, at: number) => ({
+      id: slug,
+      at,
+      sentence: 'Which week?',
+      framed: false,
+      name: slug,
+      page: { slug, title: slug },
+      workspace: null,
+    })
+    watched['attention:open'] = [call('chess', Date.now() - 1000), call('plan', Date.now() - 2000)]
+    await start('/')
+    const need = () => host.querySelector<HTMLButtonElement>('header.bar .need-others')
+    expect(need()).toBeNull()
+    for (const at of ['/machines', '/displays', '/settings']) {
+      await go(at)
+      expect([at, need()?.getAttribute('aria-label')]).toEqual([at, '2 need you'])
+    }
+    await act(async () => need()!.click())
+    expect(location.pathname).toBe('/p/plan')
   })
 
   test('the bar’s menu takes the keys as a menu does: its first item has them once it opens, the arrows move among its items, and Escape closes it and gives them back to More', async () => {
@@ -1109,6 +1957,15 @@ describe('the owner, where It has workspaces', () => {
     expect(names().sort()).toEqual(['A scoreboard', 'Evening chess', 'Kitchen plan', 'Release notes'])
   })
 
+  test('the bar leaves the count of pages to the notice that It is nearly full, which counts others than have a card', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:list'] = Array.from({ length: 460 }, (_, i) => ({ ...PAGES[0]!, id: `page-${i}`, slug: `page-${i}`, title: `Page ${i}` }))
+    watched['workspaces:list'] = [workspace('wboardaaaaaaaaaaaaa', 'A scoreboard')]
+    await start('/')
+    expect(host.querySelector('.notice')!.textContent).toContain('It holds 460 of the 500 pages it keeps.')
+    expect(host.querySelector('.grid-meta-count')).toBeNull()
+  })
+
   test('the search in the bar narrows the grid as it is typed, by a name or an id, and Clear search takes the words away', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/')
@@ -1121,6 +1978,23 @@ describe('the owner, where It has workspaces', () => {
     await act(async () => [...host.querySelectorAll<HTMLButtonElement>('.grid-empty button')].find((b) => b.textContent === 'Clear search')!.click())
     expect(field().value).toBe('')
     expect(names()).toHaveLength(2)
+  })
+
+  test('what was archived has its search over it with nothing else left on Pages, where no search is offered', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:list'] = []
+    watched['workspaces:archived'] = { count: 1, workspaces: [workspace('woldaaaaaaaaaaaaaa', 'Evening chess', { archivedAt: Date.now() })], next: null }
+    await start('/')
+    const { learnTakes } = await import('./lib')
+    await act(async () => learnTakes(['workspaces.start', 'workspaces.archived']))
+    expect(field()).toBeNull()
+    await press('Archived')
+    expect([names(), field() !== null]).toEqual([['Evening chess'], true])
+    await typed('chess')
+    expect(names()).toEqual(['Evening chess'])
+    await typed('')
+    await press('Archived')
+    expect(field()).toBeNull()
   })
 
   test('Ctrl K opens the finder over any view, an opened page and a workspace included, and the finder lists workspaces, which open as themselves', async () => {
@@ -1163,6 +2037,53 @@ describe('the owner, where It has workspaces', () => {
     expect(location.pathname).toBe('/p/plan')
   })
 
+  test('on a Mac ⌘K alone opens the finder, and Control K is left to the field it is pressed in, which deletes to the end of the line with it', async () => {
+    vi.spyOn(navigator, 'platform', 'get').mockReturnValue('MacIntel')
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    expect([field().parentElement!.querySelector('.grid-kbd')!.textContent, host.querySelector('.grid-kbd')!.getAttribute('aria-keyshortcuts')]).toEqual([
+      '⌘K',
+      'Meta+K',
+    ])
+    const pressed = async (how: KeyboardEventInit) => {
+      const e = new KeyboardEvent('keydown', { key: 'k', bubbles: true, cancelable: true, ...how })
+      await act(async () => {
+        field().dispatchEvent(e)
+        await tick()
+      })
+      return [e.defaultPrevented, host.querySelector('.finder-overlay') !== null]
+    }
+    expect(await pressed({ ctrlKey: true })).toEqual([false, false])
+    expect(await pressed({ metaKey: true })).toEqual([true, true])
+  })
+
+  test('the search is the last of the bar for Tab where it has a row of its own under the others, and before the bell where it is beside them', async () => {
+    cookie = CODES.ownercode00000000001!
+    const order = () =>
+      [...host.querySelectorAll('header.bar :is(.grid-search, .bell)')].map((el) => el.className.split(' ').find((c) => /^(grid-search|bell)$/.test(c)))
+    let narrow = false
+    const told = new Set<() => void>()
+    vi.stubGlobal('matchMedia', (q: string) => ({
+      get matches() {
+        return narrow && q === '(max-width: 1100px)'
+      },
+      addEventListener: (_: string, fn: () => void) => void told.add(fn),
+      removeEventListener: (_: string, fn: () => void) => void told.delete(fn),
+    }))
+    await start('/')
+    expect(order()).toEqual(['grid-search', 'bell'])
+    await typed('plan')
+    const was = field()
+    was.focus()
+    narrow = true
+    await act(async () => {
+      for (const fn of [...told]) fn()
+      await tick()
+    })
+    // It is the same field, with what was typed in it and the keyboard
+    expect([order(), field() === was, field().value, document.activeElement === was]).toEqual([['bell', 'grid-search'], true, 'plan', true])
+  })
+
   test('Ctrl K opens the finder on a keyboard laid out for other letters than Latin ones, by the key where K is, and the browser does not take it', async () => {
     cookie = CODES.ownercode00000000001!
     await start('/')
@@ -1191,7 +2112,7 @@ describe('the owner, where It has workspaces', () => {
     host.remove()
     await start('/nope')
     await settle()
-    expect(host.querySelector('main.empty h2')?.textContent).toBe('No such page')
+    expect(host.querySelector('main.empty h1')?.textContent).toBe('No such page')
     expect(host.querySelector('.page-card')).toBeNull()
     await act(async () => host.querySelector<HTMLButtonElement>('main.empty button')!.click())
     expect(location.pathname).toBe('/')
@@ -1211,6 +2132,8 @@ describe('the owner, where It has workspaces', () => {
     expect(host.querySelector('header.bar.grid-header')).toBeNull()
     expect(host.querySelector('.hm-side')).toBeNull()
     expect(host.querySelector('.shell')!.getAttribute('data-view')).toBe('page')
+    // Over the page on paper alone, where only a sheet of it fits
+    expect(host.querySelector('.page-container > .paper-note')!.textContent).toContain('Only what fits on one sheet is printed from here.')
   })
 
   test('a card is noted as seen while its page is open, and the white dot it had is gone when the grid is back', async () => {
@@ -1234,6 +2157,41 @@ describe('the owner, where It has workspaces', () => {
     expect(dotted()).toEqual(['Evening chess'])
     // And the keys are on the card that was open
     expect(document.activeElement?.closest('.page-card')?.querySelector('.card-title')?.textContent).toBe('Kitchen plan')
+  })
+
+  /** Another tab of this browser erases everything while this one has a page open, and the browser is then what `then` makes it. */
+  const erasedOverAnOpenPage = async (then: () => void) => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:get'] = PAGES[0]
+    await start('/p/plan')
+    expect(localStorage.getItem('it.grid.seen')).toContain('p:plan')
+    for (const name of Object.keys(localStorage)) if (name.startsWith('it.')) localStorage.removeItem(name)
+    then()
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'it.letgo', newValue: 'user-1' }))
+      await tick()
+    })
+    await settle()
+  }
+
+  test('a tab with a page open closes it as everything is erased, and writes nothing of the page back', async () => {
+    await erasedOverAnOpenPage(() => {
+      cookie = null
+    })
+    expect(host.textContent).toContain('Pair this browser')
+    expect(Object.keys(localStorage).filter((name) => name.startsWith('it.') && name !== 'it.cookies')).toEqual([])
+  })
+
+  test('nor does it write it among what is another person’s, where the browser was paired for them by the time the page closes', async () => {
+    await erasedOverAnOpenPage(() => {
+      cookie = { session: 'session-9', role: 'owner', user: 'user-2' }
+      localStorage.setItem('it.person', 'user-2')
+      watched['artifacts:list'] = []
+      watched['artifacts:get'] = null
+    })
+    const session = await import('./session')
+    expect(session.current()).toMatchObject({ paired: true, user: 'user-2' })
+    expect(localStorage.getItem('it.grid.seen') ?? '').not.toContain('p:plan')
   })
 
   test('a page started here on which the person stayed on Pages takes them nowhere when its agent brings it up, any other workspace’s is gone to, and a page a workspace does not show is shown as itself', async () => {
@@ -1277,6 +2235,412 @@ describe('the owner, where It has workspaces', () => {
     expect([location.pathname, history.length]).toEqual(['/p/notes-draft', steps])
   })
 
+  describe('a workspace that is open', () => {
+    const KEY = 'wboardaaaaaaaaaaaaa'
+    const open = (over: Record<string, unknown> = {}) => ({
+      ...workspace(KEY, 'A scoreboard', { face: { slug: 'board', title: 'The board', version: 1 }, ...over }),
+      mode: null,
+      waitsOn: null,
+      milestones: { asked: 1, claimed: 1, began: 1, bound: 1, heard: 1, ended: null },
+      bound: true,
+      conversation: null,
+      machineSeenAt: Date.now(),
+      machineGone: false,
+      messages: [],
+      turn: null,
+      run: null,
+      startedOn: null,
+      stoppedAt: null,
+    })
+    const FACE = { ...PAGES[0]!, id: 'page-9', slug: 'board', title: 'The board', workspace: KEY, face: true }
+    const again = async () => {
+      const react = await import('react')
+      const { App } = await import('./app')
+      await act(async () => {
+        root.render(react.createElement(App))
+        await tick()
+      })
+    }
+    beforeEach(() => {
+      cookie = CODES.ownercode00000000001!
+      watched['workspaces:list'] = [workspace(KEY, 'A scoreboard', { face: { slug: 'board', title: 'The board', version: 1 } })]
+      watched['artifacts:list'] = [...PAGES, FACE]
+      watched['artifacts:get'] = FACE
+      watched['workspaces:get'] = open()
+    })
+
+    test.each([
+      ['it', 'workspaces:get'],
+      ['it, asked for without its conversation,', 'workspaces:standing'],
+      ['its conversation', 'workspaces:messages'],
+      ['its page', 'artifacts:get'],
+    ])('stays as it is, with its page in it, while the backend fails to say how %s stands, and says that it may be out of date', async (_what, name) => {
+      const { messages, ...rest } = open()
+      watched['workspaces:standing'] = { ...rest, newest: null }
+      watched['workspaces:messages'] = messages
+      // The whole is asked for where the two are not named
+      const takes = ['workspaces.start', ...(name === 'workspaces:get' ? [] : ['workspaces.messages'])]
+      answers['displays:register'] = () => ({ ...DISPLAY, takes })
+      answers['displays:heartbeat'] = () => ({ now: Date.now(), takes })
+      await start(`/w/${KEY}`)
+      await settle()
+      const mounts = host.querySelector('.mounts')!
+      const said = () => host.querySelector('.page-nav-said')!.textContent
+      expect([mounts !== null, said()]).toEqual([true, ''])
+      const answered = watched[name]
+      watched[name] = () => {
+        throw new Error('[CONVEX Q] Function execution timed out (maximum duration: 1s)')
+      }
+      vi.useFakeTimers()
+      try {
+        const react = await import('react')
+        const { App } = await import('./app')
+        await act(async () => root.render(react.createElement(App)))
+        expect([mounts.isConnected, host.textContent?.includes('That did not work')]).toEqual([true, false])
+        for (let n = 0; n < 6; n++) await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+        expect([mounts.isConnected, said()]).toEqual([true, 'May be out of date'])
+        watched[name] = answered
+        for (let n = 0; n < 7; n++) await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+        expect([mounts.isConnected, said()]).toEqual([true, ''])
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    test('is told of a chat that cannot hear its own page, as that page is, and of no other’s', async () => {
+      const takes = ['workspaces.start', 'artifacts.notLoaded']
+      answers['displays:register'] = () => ({ ...DISPLAY, takes })
+      answers['displays:heartbeat'] = () => ({ now: Date.now(), takes })
+      const deaf = (slug: string) => [{ harness: 'claude-code', slugs: [slug], title: 'Kitchen plan', seenAt: Date.now() }]
+      const notice = () => host.querySelector('[data-reload]')?.textContent ?? null
+      watched['artifacts:notLoaded'] = deaf('kitchen')
+      await start(`/w/${KEY}`)
+      expect(host.querySelector('.ws')).not.toBeNull()
+      expect(notice()).toBeNull()
+      watched['artifacts:notLoaded'] = deaf('board')
+      await again()
+      expect(notice()).toContain('cannot hear this page yet')
+      // One with no page yet has none for a chat to hear
+      watched['artifacts:list'] = PAGES
+      await again()
+      expect(notice()).toBeNull()
+    })
+
+    test('says that it is archived for as long as it is, with the way to bring it back', async () => {
+      await start(`/w/${KEY}`)
+      const said = () => host.querySelector('.page-view > .notice')
+      expect(said()).toBeNull()
+      watched['workspaces:get'] = open({ archivedAt: Date.now() })
+      await again()
+      expect(said()!.querySelector('span')!.textContent).toBe('This page is archived.')
+      asked.length = 0
+      said()!.querySelector('button')!.focus()
+      await act(async () => {
+        said()!.querySelector('button')!.click()
+        await tick()
+      })
+      expect(asked.filter((a) => a.what === 'workspaces:unarchive').map((a) => a.args.key)).toEqual([KEY])
+      // Brought back, it goes with its button, and the keyboard goes to the workspace's name
+      watched['workspaces:get'] = open()
+      await again()
+      expect([said(), document.activeElement?.className]).toEqual([null, 'ws-title-btn'])
+    })
+
+    test('is drawn in the one box from before It has said what it is, which its seat is laid in, whatever comes to stand over it', async () => {
+      watched['workspaces:get'] = undefined
+      await start(`/w/${KEY}`)
+      const box = host.querySelector('.ws')
+      expect(box).not.toBeNull()
+      watched['workspaces:get'] = open()
+      await again()
+      expect(host.querySelector('.ws')).toBe(box)
+      watched['workspaces:get'] = open({ archivedAt: Date.now() })
+      await again()
+      expect(host.querySelector('.ws')).toBe(box)
+    })
+
+    const toast = () => host.querySelector('.toast-text')?.textContent ?? null
+    test('says nothing where the page it showed is another conversation’s now, and still there', async () => {
+      await start(`/w/${KEY}`)
+      watched['workspaces:get'] = open({ face: null })
+      answers['artifacts:get'] = () => FACE
+      await again()
+      await settle()
+      expect(asked.filter((a) => a.what === 'artifacts:get').map((a) => a.args)).toEqual([{ slug: 'board' }])
+      expect(toast()).toBeNull()
+    })
+
+    test('is noted as seen where it is archived too, and in no list, and one that is not this person’s is not', async () => {
+      watched['workspaces:list'] = []
+      watched['workspaces:get'] = open({ archivedAt: Date.now() })
+      await start(`/w/${KEY}`)
+      expect(localStorage.getItem('it.grid.seen')).toContain(`w:${KEY}`)
+      const { ConvexError } = await import('convex/values')
+      watched['workspaces:get'] = () => {
+        throw new ConvexError({ code: 'not_found', message: 'No such workspace.' })
+      }
+      const { navigate } = await import('./lib')
+      await act(async () => {
+        navigate('/')
+        await tick()
+      })
+      localStorage.removeItem('it.grid.seen')
+      await act(async () => {
+        navigate('/w/wnoneofhersaaaaaaaa')
+        await tick()
+      })
+      await settle()
+      expect(localStorage.getItem('it.grid.seen') ?? '').not.toContain('wnoneofhers')
+    })
+
+    test('says that the page it shows was deleted, and stays where it is', async () => {
+      await start(`/w/${KEY}`)
+      const { ConvexError } = await import('convex/values')
+      answers['artifacts:get'] = () => {
+        throw new ConvexError({ code: 'not_found', message: 'There is no page board.' })
+      }
+      watched['workspaces:get'] = open({ face: null })
+      await again()
+      await settle()
+      // By the name the person has seen, which is the workspace's
+      expect(toast()).toBe('The page of “A scoreboard” was deleted.')
+      expect(location.pathname).toBe(`/w/${KEY}`)
+    })
+
+    test('says so where another page of its conversation takes the place of the one that was deleted, and nothing where its agent only opened another', async () => {
+      const { ConvexError } = await import('convex/values')
+      const SECOND = { ...FACE, id: 'page-10', slug: 'scores', title: 'The scores' }
+      const second = open({ face: { slug: 'scores', title: 'The scores', version: 1 } })
+      const gone = new Set<string>()
+      answers['artifacts:get'] = ({ slug }) => {
+        if (gone.has(slug)) throw new ConvexError({ code: 'not_found', message: `There is no page ${slug}.` })
+        return slug === 'board' ? FACE : SECOND
+      }
+      await start(`/w/${KEY}`)
+      watched['workspaces:get'] = second
+      watched['artifacts:get'] = SECOND
+      await again()
+      await settle()
+      expect(toast()).toBeNull()
+      gone.add('scores')
+      watched['workspaces:get'] = open()
+      watched['artifacts:get'] = FACE
+      await again()
+      await settle()
+      expect(toast()).toBe('The page of “A scoreboard” was deleted.')
+    })
+
+    /** The field of dots before the page is sized by one, which the stand-in browser has none of. */
+    const sized = () =>
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          observe() {}
+          unobserve() {}
+          disconnect() {}
+        },
+      )
+
+    test('gives the keyboard to the box of the conversation where its page is deleted while the person types in its open seat, which is open no more', async () => {
+      sized()
+      await start(`/w/${KEY}`)
+      await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+      await press('Open the conversation')
+      expect(document.activeElement).toBe(host.querySelector('.ws-seat--open textarea'))
+      watched['workspaces:get'] = open({ face: null })
+      await again()
+      await settle()
+      expect(document.activeElement).toBe(host.querySelector('.ws-dock textarea'))
+      // Its next page comes up with the seat at rest, but for a person who is typing as it does
+      ;(document.activeElement as HTMLElement).blur()
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('reduced-motion') }))
+      watched['workspaces:get'] = open()
+      await again()
+      await vi.waitFor(() => expect(host.querySelector('.ws')!.getAttribute('data-phase')).toBe('page'), 9000)
+      expect(host.querySelector('.ws-seat')).not.toBeNull()
+      expect(host.querySelector('.ws-seat--open')).toBeNull()
+    }, 15_000)
+
+    test('keeps the keyboard in a box where the seat its page placed gives way to a call with a small page, or goes with the page, in the middle of a word', async () => {
+      sized()
+      vi.doMock('./seat', async (original) => {
+        const real = await original<typeof import('./seat')>()
+        return { ...real, useSeat: (holder: never) => ({ ...real.useSeat(holder), placed: true, style: {}, still: true }) }
+      })
+      try {
+        await start(`/w/${KEY}`)
+        const typing = async (into: string, text: string) => {
+          const box = host.querySelector<HTMLTextAreaElement>(into)!
+          box.focus()
+          await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, text)
+            box.dispatchEvent(new Event('input', { bubbles: true }))
+          })
+        }
+        /** The box that has the keyboard, and what is in it. */
+        const at = (box: string) => {
+          const on = document.activeElement as HTMLTextAreaElement
+          return [on === host.querySelector(`${box} textarea`), on.value]
+        }
+        const call = { id: 'c1', sentence: 'Move the files?', at: Date.now(), framed: true }
+        await typing('.ws-seat--placed textarea', 'And the ')
+        watched['workspaces:get'] = open({ call })
+        await again()
+        expect(at('.ws-seat--open')).toEqual([true, 'And the '])
+        // Closed by the person, it stays closed; and a placed box that did not have the keyboard opens nothing
+        await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+        await press('Close')
+        expect(host.querySelector('.ws-seat--open')).toBeNull()
+        watched['workspaces:get'] = open()
+        await again()
+        ;(document.activeElement as HTMLElement).blur()
+        watched['workspaces:get'] = open({ call })
+        await again()
+        expect(host.querySelector('.ws-seat--open')).toBeNull()
+        watched['workspaces:get'] = open()
+        await again()
+        await typing('.ws-seat--placed textarea', 'And the fi')
+        watched['workspaces:get'] = open({ face: null })
+        await again()
+        await settle()
+        expect(at('.ws-dock')).toEqual([true, 'And the fi'])
+      } finally {
+        vi.doUnmock('./seat')
+      }
+    }, 15_000)
+
+    test('that waits for the others its machine starts at once leads to them, on Pages with those at work chosen', async () => {
+      sized()
+      const facts = { ...open().facts, start: 'pending', bound: false, ahead: 3 }
+      watched['workspaces:get'] = {
+        ...open({ face: null, facts }),
+        bound: false,
+        milestones: { asked: Date.now(), claimed: null, began: null, bound: null, heard: null, ended: null },
+      }
+      await start(`/w/${KEY}`)
+      await press('Show them')
+      expect(location.pathname).toBe('/')
+      expect(host.querySelector('.grid-chip[aria-pressed="true"]')?.textContent).toContain('Working')
+    })
+
+    test('on a paired screen, gives the command that looks into a failed start for the system its machine runs, which the screen is told of with the workspace', async () => {
+      sized()
+      cookie = CODES.screencode0000000002!
+      const failed = { ...open().facts, bound: false, heard: false, ended: { at: Date.now(), outcome: 'failed', failure: 'exited' } }
+      watched['workspaces:get'] = {
+        ...open({ face: null, facts: failed, harness: 'codex', status: 'failed', failure: 'exited', folderPath: 'C:\\trips' }),
+        machine: { id: 'm1', name: 'studio', system: 'win32' },
+        bound: false,
+      }
+      await start(`/w/${KEY}`)
+      expect(host.querySelector('.ws-copy')!.textContent).toBe('>pushd "C:\\trips"\ncodex Copy')
+    })
+
+    test('stopped before its agent began, is started again by typing to it, with what is typed added, and by Try again', async () => {
+      sized()
+      const studio = {
+        ...{ id: 'm1', name: 'studio', lastSeenAt: Date.now(), connectorVersion: '0.2.0', runsIt: true, wanted: ['codex'], starts: ['codex'], folders: [] },
+        harnesses: [{ id: 'codex', version: '0.167.0', addon: 'connected' }],
+      }
+      watched['machines:list'] = [studio]
+      watched['workspaces:prompt'] = { prompt: 'Book the hotel', files: [] }
+      const facts = { ...open().facts, startStopped: true, bound: false }
+      watched['workspaces:get'] = { ...open({ face: null, facts, harness: 'codex' }), bound: false, stoppedAt: Date.now() }
+      answers['workspaces:start'] = () => ({ key: 'wagainaaaaaaaaaaaaaa' })
+      const takes = ['workspaces.start', 'workspaces.prompt']
+      answers['displays:register'] = () => ({ ...DISPLAY, takes })
+      answers['displays:heartbeat'] = () => ({ now: Date.now(), takes })
+      await start(`/w/${KEY}`)
+      expect(host.querySelector('.ws-dock-note')!.textContent).toBe('Typing here starts it again, with what you type added.')
+      expect([...host.querySelectorAll('.ws-fail-a button')].map((b) => b.textContent)).toEqual(['Try again'])
+      const box = host.querySelector<HTMLTextAreaElement>('.ws-dock textarea')!
+      await act(async () => {
+        Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(box, 'By the sea')
+        box.dispatchEvent(new Event('input', { bubbles: true }))
+      })
+      await act(async () => {
+        box.form!.requestSubmit()
+        await tick()
+      })
+      expect(asked.filter((a) => a.what === 'workspaces:start').map((a) => a.args.prompt)).toEqual(['Book the hotel\n\nBy the sea'])
+      expect(asked.some((a) => a.what === 'workspaces:message')).toBe(false)
+    })
+
+    test('on a phone, brings out what its agent said while the person was away as its page is opened, and calls it read only once it was in view', async () => {
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('max-width'), addEventListener() {}, removeEventListener() {} }))
+      watched['workspaces:get'] = open({ said: { text: 'The board is up', at: Date.now() - 1000 } })
+      await start(`/w/${KEY}`)
+      expect(host.querySelector('.ws-rest-sentence')?.textContent).toBe('The board is up')
+      expect(sessionStorage.getItem(`it.said.${KEY}`)).toBeNull()
+      await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+      // Its name may be out of view there behind what the bar says, and is changed from More too
+      await press('More')
+      // And what stands beside its name elsewhere, which that bar has no room for, is at the menu's head
+      expect(host.querySelector('.ws-menu-about')!.textContent).toBe([...host.querySelectorAll('.page-nav-meta-part')].map((p) => p.textContent).join(' · '))
+      await press('Rename')
+      expect(document.activeElement).toBe(host.querySelector('.ws-rename'))
+      await act(async () => host.querySelector<HTMLButtonElement>('.ws-rest-b')!.click())
+      expect(sessionStorage.getItem(`it.said.${KEY}`)).not.toBeNull()
+    })
+
+    test('goes on saying that a Stop waits for It after the person left and came back, and asks no second', async () => {
+      const facts = { ...open().facts, run: { since: Date.now(), stopping: false } }
+      watched['workspaces:get'] = { ...open({ facts }), run: { since: 5, stopping: false, identity: 'run-5' }, turn: { since: 7, endedAt: null } }
+      let stopped = (_: unknown) => {}
+      answers['workspaces:stop'] = () => new Promise((r) => (stopped = r))
+      const pressStop = () =>
+        act(async () => {
+          document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '.', ctrlKey: true, bubbles: true, cancelable: true }))
+          await tick()
+        })
+      await start(`/w/${KEY}`)
+      await pressStop()
+      const { navigate } = await import('./lib')
+      for (const to of ['/', `/w/${KEY}`])
+        await act(async () => {
+          navigate(to)
+          await tick()
+        })
+      await pressStop()
+      expect(asked.filter((a) => a.what === 'workspaces:stop')).toHaveLength(1)
+      await vi.waitFor(() => expect(host.querySelector('.ws')!.textContent).toContain('Sending the stop. Keep this tab open'), 4000)
+      // Answered, it can be asked again
+      await act(async () => {
+        stopped({ stopping: false })
+        await tick()
+      })
+      await pressStop()
+      expect(asked.filter((a) => a.what === 'workspaces:stop')).toHaveLength(2)
+    })
+
+    test('has Stop say which run and which turn it was pressed for, to a backend that takes that, and nothing more to an older one', async () => {
+      const facts = { ...open().facts, run: { since: Date.now(), stopping: false } }
+      watched['workspaces:get'] = { ...open({ facts }), run: { since: 5, stopping: false, identity: 'run-5' }, turn: { since: 7, endedAt: null } }
+      answers['workspaces:stop'] = () => ({ stopping: false })
+      const pressStop = () =>
+        act(async () => {
+          document.body.dispatchEvent(new KeyboardEvent('keydown', { key: '.', ctrlKey: true, bubbles: true, cancelable: true }))
+          await tick()
+        })
+      await start(`/w/${KEY}`)
+      const { learnTakes } = await import('./lib')
+      const { TAKES } = await import('@it/protocol')
+      asked.length = 0
+      await pressStop()
+      await act(async () => learnTakes([TAKES.workspaces, TAKES.stopPressed]))
+      await pressStop()
+      // Its turn over by then, that is no turn it could be for
+      watched['workspaces:get'] = { ...open({ facts }), turn: { since: 7, endedAt: 9 } }
+      await again()
+      await pressStop()
+      const said = asked.filter((a) => a.what === 'workspaces:stop').map(({ args: { key: _, expectedSession: __, ...what } }) => what)
+      // And when it was pressed, by which what is typed after it is told from what it stops
+      const when = { madeAt: expect.any(Number), madeWithin: expect.any(Number) }
+      expect(said).toEqual([{}, { expectedRun: 'run-5', expectedTurn: 7, ...when }, { expectedRun: null, expectedTurn: null, ...when }])
+      expect(toast()).toBe('Nothing was running to stop.')
+    })
+  })
+
   describe('the page a workspace shows', () => {
     const LIST = [
       { ...PAGES[1]!, slug: 'notes', title: 'Release notes', workspace: 'wotheraaaaaaaaaaaaa', face: true },
@@ -1300,6 +2664,7 @@ describe('the owner, where It has workspaces', () => {
 
     test('opened at its own address in the owner’s browser, is the workspace at the workspace’s address, in its place in the history, and is never drawn as a page meanwhile', async () => {
       cookie = CODES.ownercode00000000001!
+      watched['workspaces:list'] = [workspace('wotheraaaaaaaaaaaaa', 'Release notes')]
       // The link its agent gave, opened before the pages are known
       watched['artifacts:list'] = undefined
       await start('/p/notes')
@@ -1310,7 +2675,10 @@ describe('the owner, where It has workspaces', () => {
       watched['artifacts:list'] = LIST
       await drawn()
       expect([location.pathname, history.length]).toEqual(['/w/wotheraaaaaaaaaaaaa', steps])
-      expect(host.querySelector('.page-bar, .page-nav')).toBeNull()
+      // While the workspace itself is asked for, the bar is there with the way back and the name its card has
+      expect(host.querySelector('.page-nav .back-btn')).not.toBeNull()
+      expect(host.querySelector('.page-nav h1')!.textContent).toBe('Release notes')
+      expect(host.querySelector('.page-view > .ws')).not.toBeNull()
       // Come to from within the site, with the pages known, it is gone to at once, with no step of its own
       await go('/')
       const before = history.length
@@ -1358,12 +2726,276 @@ describe('the owner, where It has workspaces', () => {
       }
       await start('/')
       const { changeDraft, draftOf } = await import('./attach')
-      changeDraft('page user-1 page-2', () => ({ text: 'No fish, please', files: [], failed: null }))
+      // With what could not be sent from either, which is beside the workspace's box
+      changeDraft('wotheraaaaaaaaaaaaa', () => ({ text: '', files: [], failed: { text: 'Typed in the seat', files: [] } }))
+      changeDraft('page user-1 page-2', () => ({ text: 'No fish, please', files: [], failed: { text: 'Typed above the page', files: [] } }))
       await go('/p/notes')
       await settle()
       expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
       expect(host.querySelector<HTMLTextAreaElement>('.ws-seat--open textarea')?.value).toBe('No fish, please')
       expect(draftOf('page user-1 page-2').text).toBe('')
+      expect(host.querySelector('.ws-box-failed span')?.textContent).toBe('Not sent: “Typed in the seat\nTyped above the page”')
+    })
+
+    /** A workspace whose agent has made its page, or has yet to, as It says it. */
+    const opened = (more: Record<string, unknown> = {}) => ({
+      ...workspace('wotheraaaaaaaaaaaaa', 'Release notes', more),
+      mode: null,
+      waitsOn: null,
+      messages: [],
+      milestones: { asked: Date.now(), claimed: Date.now(), began: Date.now(), bound: Date.now(), heard: Date.now(), ended: null },
+      bound: true,
+      conversation: null,
+      startedOn: null,
+      stoppedAt: null,
+    })
+    const NOTES = { id: 'page-2', slug: 'notes', title: 'Release notes', version: 1, agent: 'codex', machine: 'here', machineSeenAt: Date.now(), said: null }
+    /** What the bar over what is open offers, by the names of its buttons. */
+    const offered = () =>
+      [...host.querySelectorAll('.page-nav button, .page-nav a')]
+        .map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim())
+        .filter((name) => name !== '')
+
+    test('has the bar a page has over it, before its agent has made the page and after, with More at its end', async () => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      watched['workspaces:get'] = opened()
+      // The field of dots before the page is sized by one, which the stand-in browser has none of
+      vi.stubGlobal(
+        'ResizeObserver',
+        class {
+          observe() {}
+          disconnect() {}
+        },
+      )
+      await start('/')
+      await go('/w/wotheraaaaaaaaaaaaa')
+      await settle()
+      expect(host.querySelector('.page-nav h1')!.textContent).toBe('Release notes')
+      for (const name of ['Back to your pages', 'Notifications', 'Copy link', 'More']) expect(offered()).toContain(name)
+      watched['workspaces:get'] = opened({ face: { slug: 'notes', title: 'Release notes', version: 1 } })
+      watched['artifacts:get'] = NOTES
+      await go('/')
+      await go('/w/wotheraaaaaaaaaaaaa')
+      await settle()
+      for (const name of ['Back to your pages', 'Notifications', 'Copy link', 'More']) expect(offered()).toContain(name)
+      // What the bar has, the seat has not as well
+      expect(host.querySelector('.ws-seat')).not.toBeNull()
+      expect(host.querySelector('.ws-seat a, .ws-seat .notif-btn, .ws-seat [aria-label="More"]')).toBeNull()
+    })
+
+    test('stays at the Escape that answers It’s question in the bar, which is Not now, as a page does', async () => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = NOTES
+      watched['workspaces:get'] = opened({ face: { slug: 'notes', title: 'Release notes', version: 1 } })
+      await start('/')
+      await go('/w/wotheraaaaaaaaaaaaa')
+      await settle()
+      const { askPerson } = await import('./media')
+      const asked = askPerson({ page: NOTES.id, title: 'Release notes', agent: null, machine: null, kinds: ['camera'] })
+      const pressEscape = () =>
+        act(async () => void document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+      await pressEscape()
+      expect(await asked.answer).toBe(false)
+      expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
+      await pressEscape()
+      expect(location.pathname).toBe('/')
+    })
+
+    test('takes neither the slash nor F while something open over it has the keyboard, and takes both again once that is closed', async () => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = NOTES
+      watched['workspaces:get'] = opened({ face: { slug: 'notes', title: 'Release notes', version: 1 } })
+      // A browser that can go fullscreen, and what it is asked for
+      let whole = 0
+      Object.defineProperty(document, 'fullscreenEnabled', { configurable: true, value: true })
+      document.documentElement.requestFullscreen = async () => void whole++
+      const keyed = async (key: string) => {
+        await act(async () => {
+          document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+          await tick()
+        })
+      }
+      try {
+        await start('/')
+        await go('/w/wotheraaaaaaaaaaaaa')
+        await settle()
+        await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+        await act(async () => host.querySelector<HTMLButtonElement>('.page-nav .notif-btn')!.click())
+        const tray = host.querySelector('.notif-panel')
+        await keyed('/')
+        await keyed('f')
+        expect([host.querySelector('.ws-seat--open'), whole, document.activeElement === tray]).toEqual([null, 0, true])
+        await keyed('Escape')
+        expect(host.querySelector('.notif-panel')).toBeNull()
+        // Nor under More
+        await act(async () => host.querySelector<HTMLButtonElement>('.page-nav [aria-label="More"]')!.click())
+        await keyed('/')
+        await keyed('f')
+        expect([host.querySelector('.ws-menu') !== null, host.querySelector('.ws-seat--open'), whole]).toEqual([true, null, 0])
+        await keyed('Escape')
+        await keyed('f')
+        await keyed('/')
+        expect([host.querySelector('.ws-seat--open') !== null, whole]).toEqual([true, 1])
+      } finally {
+        Reflect.deleteProperty(document, 'fullscreenEnabled')
+        Reflect.deleteProperty(document.documentElement, 'requestFullscreen')
+      }
+    })
+
+    test('is left with one Escape, as a page is, and with two where its seat is open', async () => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = NOTES
+      watched['workspaces:get'] = opened({ face: { slug: 'notes', title: 'Release notes', version: 1 } })
+      const pressEscape = async () => {
+        await act(async () => {
+          const on = document.activeElement ?? document.body
+          on.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+          await tick()
+        })
+      }
+      await start('/')
+      await go('/w/wotheraaaaaaaaaaaaa')
+      await settle()
+      // A press is taken once the seat that has just been drawn has settled
+      await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+      await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Open the conversation"]')!.click())
+      expect(host.querySelector('.ws-seat--open')).not.toBeNull()
+      // One that puts away a word of an input method is that method's, as most browsers say it and as Safari does
+      const box = host.querySelector<HTMLTextAreaElement>('.ws-seat--open textarea')!
+      box.focus()
+      for (const own of [{ isComposing: true }, { keyCode: 229 }])
+        await act(async () => void box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true, ...own })))
+      expect([host.querySelector('.ws-seat--open') !== null, document.activeElement === box]).toEqual([true, true])
+      await pressEscape()
+      expect(host.querySelector('.ws-seat--open')).toBeNull()
+      expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
+      // At once, while the seat that closed still settles: Escape presses nothing in it
+      await pressEscape()
+      expect(location.pathname).toBe('/')
+    })
+
+    test('where a finger is used, Back closes its open seat and stays, and the next Back leaves it', async () => {
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q === '(pointer: coarse)', addEventListener() {}, removeEventListener() {} }))
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = NOTES
+      watched['workspaces:get'] = opened({ face: { slug: 'notes', title: 'Release notes', version: 1 } })
+      const back = () =>
+        act(async () => {
+          history.back()
+          await new Promise((r) => setTimeout(r, 40))
+        })
+      await start('/')
+      await go('/w/wotheraaaaaaaaaaaaa')
+      await settle()
+      await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+      await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Open the conversation"]')!.click())
+      expect(host.querySelector('.ws-seat--open')).not.toBeNull()
+      await back()
+      expect([host.querySelector('.ws-seat--open'), location.pathname]).toEqual([null, '/w/wotheraaaaaaaaaaaaa'])
+      await back()
+      expect(location.pathname).toBe('/')
+    })
+
+    test('on a phone, the page under the seat’s sheet is out of reach of Tab and of a screen reader for as long as the sheet is open', async () => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = NOTES
+      watched['workspaces:get'] = opened({ face: { slug: 'notes', title: 'Release notes', version: 1 } })
+      vi.stubGlobal('matchMedia', (q: string) => ({ matches: q.includes('760px'), addEventListener() {}, removeEventListener() {} }))
+      await start('/')
+      await go('/w/wotheraaaaaaaaaaaaa')
+      await settle()
+      const face = () => host.querySelector('.ws-face')!
+      expect(face().hasAttribute('inert')).toBe(false)
+      await vi.waitFor(() => expect(host.querySelector('.ws-seat:not([data-settling])')).not.toBeNull(), 4000)
+      await act(async () => host.querySelector<HTMLButtonElement>('.ws-rest-b')!.click())
+      expect(host.querySelector('.ws-ground')).not.toBeNull()
+      expect(face().hasAttribute('inert')).toBe(true)
+      await act(async () => host.querySelector<HTMLButtonElement>('.ws-ground')!.click())
+      expect(face().hasAttribute('inert')).toBe(false)
+    })
+
+    const NOW_SHOWN = { face: { slug: 'notes', title: 'Release notes', version: 1 } }
+    const bar = () => host.querySelector('.page-nav')!
+    const age = () => [...bar().querySelectorAll('.page-nav-meta-part')].at(-1)!.textContent
+
+    test('is opened from its card on a paired screen as the workspace, by its own name there and in the finder, as on the owner’s', async () => {
+      cookie = CODES.screencode0000000002!
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = NOTES
+      watched['workspaces:list'] = [workspace('wotheraaaaaaaaaaaaa', 'Notes for Friday', NOW_SHOWN)]
+      watched['workspaces:get'] = opened({ title: 'Notes for Friday', ...NOW_SHOWN })
+      await start('/')
+      expect([...host.querySelectorAll('.cover')].map((c) => c.getAttribute('href')).sort()).toEqual(['/p/notes-draft', '/w/wotheraaaaaaaaaaaaa'])
+      asked.length = 0
+      await act(async () => host.querySelector<HTMLElement>('.cover[href="/w/wotheraaaaaaaaaaaaa"]')!.click())
+      await settle()
+      expect(location.pathname).toBe('/w/wotheraaaaaaaaaaaaa')
+      expect(bar().querySelector('h1')!.textContent).toBe('Notes for Friday')
+      expect(host.querySelector('.ws-seat')).not.toBeNull()
+      await go('/')
+      // Come back to, the keys are on its card
+      await vi.waitFor(() => expect(document.activeElement?.getAttribute('href')).toBe('/w/wotheraaaaaaaaaaaaa'))
+      await finderKeys()
+      expect([...host.querySelectorAll('.finder-result-title')].map((t) => t.textContent).sort()).toEqual(['Notes for Friday', 'Release notes, a draft'])
+    })
+
+    test('has a call its agent made for the page answered on a paired screen too, and one it made for the workspace only shown there', async () => {
+      cookie = CODES.screencode0000000002!
+      const over = { id: 'call-over', sentence: 'Which week suits you?', at: Date.now(), framed: true }
+      const own = { id: 'call-own', sentence: 'Is the plan right?', at: Date.now(), framed: true }
+      const elsewhere = () => [host.querySelector('.ws .call-sentence')?.textContent, host.querySelector('.ws .call-elsewhere')?.textContent ?? null]
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = { ...NOTES, call: null }
+      watched['workspaces:get'] = opened({ ...NOW_SHOWN, call: over })
+      await start('/w/wotheraaaaaaaaaaaaa')
+      expect(elsewhere()).toEqual(['Which week suits you?', 'This screen shows the question. A browser paired as yours answers it.'])
+      // With both open the one that can be answered here is the one that is asked here
+      watched['artifacts:get'] = { ...NOTES, call: own }
+      await drawn()
+      await settle()
+      expect(elsewhere()).toEqual(['Is the plan right?', null])
+    })
+
+    test('is as new in the bar as on its card, where its agent made it again and said nothing', async () => {
+      cookie = CODES.ownercode00000000001!
+      const was = Date.now() - 23 * 60_000
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = { ...NOTES, updatedAt: Date.now() }
+      watched['workspaces:get'] = opened({ ...NOW_SHOWN, updatedAt: was })
+      await start('/w/wotheraaaaaaaaaaaaa')
+      expect(age()).toBe('just now')
+    })
+
+    test('has the bar say that an answer to its agent went, in the words it has over a page, until the agent has something to say', async () => {
+      cookie = CODES.ownercode00000000001!
+      const at = Date.now() - 1000
+      const answer = { id: 'm2', who: 'person', text: 'north', at, actionId: 'a2', fate: 'handed', answers: { call: 'c1', sentence: 'Which route?' } }
+      const messages = [{ id: 'm1', who: 'person', text: 'Plan a trip', at: at - 60_000, actionId: 'a1', fate: 'handed' }]
+      const status = () => bar().querySelector('.page-nav-said .status')?.textContent ?? null
+      watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = { ...NOTES, answeredAt: at - 30_000 }
+      watched['actions:forArtifact'] = []
+      watched['workspaces:get'] = { ...opened(NOW_SHOWN), messages }
+      await start('/w/wotheraaaaaaaaaaaaa')
+      // What was asked at the start is not said to have gone
+      expect(status()).toBeNull()
+      watched['workspaces:get'] = { ...opened(NOW_SHOWN), messages: [...messages, answer] }
+      await drawn()
+      expect(status()).toMatch(/ has it$/)
+      // The workspace says it aloud, and the bar not a second time
+      expect(bar().querySelector('.page-nav-said .status')!.getAttribute('aria-hidden')).toBe('true')
+      watched['workspaces:get'] = opened({
+        ...NOW_SHOWN,
+        messages: [...messages, answer, { id: 'm3', who: 'agent', text: 'North it is.', at: at + 500, actionId: null }],
+      })
+      await drawn()
+      expect(status()).toBeNull()
     })
 
     test.each([
@@ -1381,9 +3013,10 @@ describe('the owner, where It has workspaces', () => {
     })
   })
 
-  test('a tray or a menu left open on Pages holds up no notice while a page is over it, and does again once the person is back', async () => {
+  test('the tray and the bar’s menu close as a page is gone to: they hold up no notice there, the finder’s key works, and they are not there on coming back', async () => {
     cookie = CODES.ownercode00000000001!
     watched['notifications:list'] = []
+    watched['artifacts:get'] = PAGES[0]
     await start('/')
     const { navigate } = await import('./lib')
     const go = (path: string) =>
@@ -1402,13 +3035,80 @@ describe('the owner, where It has workspaces', () => {
       })
       expect([opens, host.querySelector(opens!) !== null, waits()]).toEqual([opens, true, true])
       await go(`/p/${PAGES[0]!.slug}`)
-      expect([opens, waits()]).toEqual([opens, false])
+      expect([opens, host.querySelector(opens!), waits()]).toEqual([opens, null, false])
+      await finderKeys()
+      expect([opens, host.querySelector('.finder-overlay') !== null]).toEqual([opens, true])
       await go('/')
-      expect([opens, waits()]).toEqual([opens, host.querySelector(opens!) !== null])
+      expect([opens, host.querySelector(opens!), host.querySelector('.finder-overlay'), waits()]).toEqual([opens, null, null, false])
+    }
+  })
+
+  test('the finder, the tour and What’s new close as another view is gone to, by the browser’s own way back too', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    const { navigate } = await import('./lib')
+    const open = () => document.querySelectorAll('.finder-overlay, .modal-overlay').length
+    for (const opens of [
+      finderKeys,
+      () => press('Take the tour'),
+      async () => {
+        await press('More')
+        await press('What’s new')
+      },
+    ]) {
       await act(async () => {
-        document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+        navigate('/machines')
         await tick()
       })
+      await opens()
+      expect(open()).toBe(1)
+      await act(async () => {
+        history.replaceState(null, '', '/')
+        window.dispatchEvent(new PopStateEvent('popstate'))
+        await tick()
+      })
+      expect(open()).toBe(0)
+    }
+  })
+
+  test('the finder takes the place of the bar’s menu, and once it is closed the keyboard is on More', async () => {
+    cookie = CODES.ownercode00000000001!
+    await start('/')
+    await press('More')
+    expect(host.querySelector('.menu-list')!.getAttribute('aria-label')).toBe('More')
+    await finderKeys()
+    expect([host.querySelector('.menu-list'), document.activeElement === host.querySelector('.finder-input')]).toEqual([null, true])
+    await act(async () => void document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })))
+    expect([host.querySelector('.finder-overlay'), document.activeElement === button('More')]).toEqual([null, true])
+  })
+
+  test('this display’s name in the bar opens chosen, and is left by Escape, by Cancel or by saving with the keyboard back on it, and with nothing left of a refusal', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['displays:mine'] = { ...DISPLAY, name: 'Desk', named: true }
+    await start('/')
+    const { ConvexError } = await import('convex/values')
+    const field = () => host.querySelector<HTMLInputElement>('input[aria-label="Display name"]')
+    const named = () => host.querySelector('.reminders > button')
+    for (const leave of ['Escape', 'Cancel', 'Save']) {
+      await press('Desk')
+      const f = field()!
+      expect([leave, document.activeElement === f, f.selectionStart, f.selectionEnd]).toEqual([leave, true, 0, 4])
+      expect([leave, host.querySelector('.name-refused')]).toEqual([leave, null])
+      if (leave === 'Cancel') {
+        answers['displays:rename'] = () => {
+          throw new ConvexError({ code: 'conflict', message: 'Another display has that name.' })
+        }
+        await press('Save')
+        // Said aloud too, as the same is under Displays
+        expect(host.querySelector('.name-refused[role="alert"]')!.textContent).toBe('Another display has that name.')
+        delete answers['displays:rename']
+      }
+      // An input method's own Escape puts a word away, and not the field
+      if (leave === 'Escape') await act(async () => void f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, isComposing: true })))
+      expect([leave, field()]).toEqual([leave, f])
+      if (leave === 'Escape') await act(async () => void f.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
+      else await press(leave)
+      expect([leave, field(), document.activeElement === named()]).toEqual([leave, null, true])
     }
   })
 
@@ -1433,6 +3133,34 @@ describe('the owner, where It has workspaces', () => {
     await start('/')
     expect(location.pathname).toBe('/')
     expect(localStorage.getItem('it.shownAt.user-1')).toBe('8')
+  })
+
+  test('a browser with no room left to keep anything goes to the page an agent brings up, and goes to it once', async () => {
+    cookie = CODES.screencode0000000002!
+    watched['artifacts:list'] = [{ ...PAGES[0]!, slug: 'board', title: 'A scoreboard' }]
+    await start('/')
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
+      throw new DOMException('full', 'QuotaExceededError')
+    })
+    const drawn = async () => {
+      const react = await import('react')
+      const { App } = await import('./app')
+      await act(async () => {
+        root.render(react.createElement(App))
+        await tick()
+      })
+    }
+    try {
+      watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'board', at: 8 } }
+      await drawn()
+      expect([location.pathname, host.textContent?.includes('Something went wrong')]).toEqual(['/p/board', false])
+      const { navigate } = await import('./lib')
+      await act(async () => navigate('/'))
+      await drawn()
+      expect(location.pathname).toBe('/')
+    } finally {
+      full.mockRestore()
+    }
   })
 
   test('and takes nobody from a page they opened by its link: at any address but the first view it is seen, and one asked from then on is followed', async () => {
@@ -1467,12 +3195,192 @@ describe('the owner, where It has workspaces', () => {
     await start('/')
   })
 
+  /** Has an agent bring a page up on this display, as It tells the site of it. */
+  const bringUp = async (slug: string, at: number) => {
+    watched['displays:mine'] = { ...DISPLAY, showing: { slug, at } }
+    const react = await import('react')
+    const { App } = await import('./app')
+    await act(async () => {
+      root.render(react.createElement(App))
+      await tick()
+    })
+  }
+
+  test('a page brought up comes up in the tab in view, and one out of sight stays at what it has until it is looked at, or for good where another tab brought it up', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:list'] = [{ ...PAGES[0]!, slug: 'board', title: 'A scoreboard' }]
+    let seen: DocumentVisibilityState = 'visible'
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => seen })
+    const look = (now: DocumentVisibilityState) =>
+      act(async () => {
+        seen = now
+        document.dispatchEvent(new Event('visibilitychange'))
+        await tick()
+      })
+    try {
+      localStorage.setItem('it.shownAt.user-1', '5')
+      await start('/settings')
+      await look('hidden')
+      await bringUp('board', 8)
+      // Another tab of the browser, the one in view, brings it up
+      localStorage.setItem('it.shownAt.user-1', '8')
+      await look('visible')
+      expect(location.pathname).toBe('/settings')
+      // With none in view it waits, and is there for the first that is looked at
+      await look('hidden')
+      await bringUp('board', 9)
+      expect([location.pathname, localStorage.getItem('it.shownAt.user-1')]).toEqual(['/settings', '8'])
+      await look('visible')
+      expect([location.pathname, localStorage.getItem('it.shownAt.user-1')]).toEqual(['/p/board', '9'])
+    } finally {
+      Reflect.deleteProperty(document, 'visibilityState')
+    }
+  })
+
+  test('what the person had typed in a page is offered to be copied as another is brought up over it, and nothing is said where they had typed nothing', async () => {
+    cookie = CODES.ownercode00000000001!
+    localStorage.setItem('it.shownAt.user-1', '5')
+    watched['artifacts:list'] = [
+      { ...PAGES[0]!, slug: 'board', title: 'A scoreboard' },
+      { ...PAGES[1]!, slug: 'notes', title: 'Release notes' },
+    ]
+    watched['artifacts:get'] = {
+      id: 'page-2',
+      slug: 'notes',
+      title: 'Release notes',
+      version: 1,
+      agent: 'codex',
+      machine: 'here',
+      machineSeenAt: Date.now(),
+      said: null,
+    }
+    let typed = ''
+    vi.doMock('./mount', async (real) => ({ ...(await real<typeof import('./mount')>()), takeTyped: () => typed }))
+    try {
+      await start('/p/notes')
+      await bringUp('board', 8)
+      expect([location.pathname, host.querySelector('.toast-text')]).toEqual(['/p/board', null])
+      typed = 'Two adults and a child'
+      await bringUp('notes', 9)
+      expect(host.querySelector('.toast-text')!.textContent).toBe('Another page was brought up here.')
+      expect(host.querySelector('.toast-own-act')!.textContent).toBe('Copy what you typed')
+    } finally {
+      vi.doUnmock('./mount')
+    }
+  })
+
+  test('what is typed on as an agent brings a page up opens no box to that page’s agent, and the slash does once the keyboard has rested', async () => {
+    cookie = CODES.ownercode00000000001!
+    localStorage.setItem('it.shownAt.user-1', '5')
+    watched['artifacts:list'] = [{ ...PAGES[1]!, slug: 'notes', title: 'Release notes' }]
+    watched['artifacts:get'] = {
+      id: 'page-2',
+      slug: 'notes',
+      title: 'Release notes',
+      version: 1,
+      agent: 'codex',
+      machine: 'here',
+      machineSeenAt: Date.now(),
+      said: null,
+    }
+    const key = (key: string) =>
+      act(async () => {
+        document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true }))
+        await tick()
+      })
+    await start('/')
+    host.querySelector<HTMLInputElement>('input')!.focus()
+    await key('d')
+    await bringUp('notes', 8)
+    expect(location.pathname).toBe('/p/notes')
+    for (const letter of ['/', 'o', 'r', '/']) await key(letter)
+    expect(host.querySelector('.page-talk-box')).toBeNull()
+    await act(() => tick(1050))
+    await key('/')
+    expect(host.querySelector('.page-talk-box')).not.toBeNull()
+  })
+
   test('a screen sent to Machines is told where Machines is shown, with the command as a command', async () => {
     cookie = CODES.screencode0000000002!
     await start('/machines')
     const notice = host.querySelector('.notice')!
     expect(notice.textContent).toContain('Machines is shown in a browser paired as yours: run it site where It runs to pair one.')
     expect(notice.querySelector('code')!.textContent).toBe('it site')
+  })
+
+  test('a screen has the same pages under the same names in its grid, its count and its finder, without the page an archived workspace shows', async () => {
+    cookie = CODES.screencode0000000002!
+    const face = { ...PAGES[0]!, title: 'Trip plan', face: true }
+    watched['artifacts:list'] = [
+      PAGES[1]!,
+      { ...face, id: 'page-3', slug: 'plan-a', workspace: 'wportoaaaaaaaaaaaaaa' },
+      { ...face, id: 'page-4', slug: 'plan-b', workspace: 'wmadridaaaaaaaaaaaaa' },
+      { ...face, id: 'page-5', slug: 'plan-c', workspace: 'warchivedaaaaaaaaaaa' },
+    ]
+    watched['workspaces:list'] = [
+      workspace('wportoaaaaaaaaaaaaaa', 'A weekend in Porto', { face: { slug: 'plan-a', title: 'Trip plan', version: 1 } }),
+      workspace('wmadridaaaaaaaaaaaaa', 'Trains to Madrid', { face: { slug: 'plan-b', title: 'Trip plan', version: 1 } }),
+      // One that has no page yet is there as it is on the owner's Pages, and opens as the workspace it is
+      workspace('wcapitalaaaaaaaaaaaa', 'The capital of Portugal'),
+    ]
+    await start('/')
+    const all = ['A weekend in Porto', 'Evening chess', 'The capital of Portugal', 'Trains to Madrid']
+    expect(names().sort()).toEqual(all)
+    expect(host.querySelector('.grid-meta-count')!.textContent).toBe('4 pages')
+    expect([...host.querySelectorAll('.card-preview')].map((c) => c.getAttribute('href')).sort()).toEqual([
+      '/p/chess',
+      '/w/wcapitalaaaaaaaaaaaa',
+      '/w/wmadridaaaaaaaaaaaaa',
+      '/w/wportoaaaaaaaaaaaaaa',
+    ])
+    await finderKeys()
+    expect(found().sort()).toEqual(all)
+  })
+
+  test('back from a page a screen’s keys are on the card it was opened from, and an arrow goes on from there, as on the owner’s Pages', async () => {
+    cookie = CODES.screencode0000000002!
+    watched['artifacts:list'] = [...PAGES, { ...PAGES[0]!, id: 'page-3', slug: 'plan-a', title: 'Trip plan', face: true, workspace: 'wportoaaaaaaaaaaaaaa' }]
+    watched['workspaces:list'] = [
+      workspace('wportoaaaaaaaaaaaaaa', 'A weekend in Porto', { face: { slug: 'plan-a', title: 'Trip plan', version: 1 } }),
+      workspace('wcapitalaaaaaaaaaaaa', 'The capital of Portugal'),
+    ]
+    await start('/')
+    const { navigate } = await import('./lib')
+    const at = () => document.activeElement?.closest('.page-card')?.querySelector('.card-title')?.textContent
+    // By a page's own address, by a workspace's, as a notification opens its page, and by that of one with no page yet
+    for (const [to, title] of [
+      ['/p/chess', 'Evening chess'],
+      ['/p/plan-a', 'A weekend in Porto'],
+      ['/w/wportoaaaaaaaaaaaaaa', 'A weekend in Porto'],
+      ['/w/wcapitalaaaaaaaaaaaa', 'The capital of Portugal'],
+    ] as const) {
+      for (const place of [to, '/'])
+        await act(async () => {
+          navigate(place)
+          await tick()
+        })
+      expect(at()).toBe(title)
+    }
+    const before = document.activeElement
+    await act(async () => void before!.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true, cancelable: true })))
+    const all = [...host.querySelectorAll('.card-preview')]
+    expect(all.indexOf(document.activeElement!)).toBe(all.indexOf(before!) - 1)
+  })
+
+  test('a screen’s pages have their search wherever they are shown: at Machines and Displays, and at the address they had before', async () => {
+    cookie = CODES.screencode0000000002!
+    await start('/pages')
+    expect(location.pathname).toBe('/')
+    await typed('chess')
+    const { navigate } = await import('./lib')
+    await act(async () => {
+      navigate('/machines')
+      await tick()
+    })
+    expect(names()).toEqual(['Evening chess'])
+    expect(field().value).toBe('chess')
+    // Why they are shown there is said among the notices, under which the first screen begins
+    expect(host.querySelector('.site-notices .notice')!.textContent).toContain('This browser is paired as a screen')
   })
 
   test('a screen keeps its grid of pages and the bar over it, and is given no tabs of the owner’s and no pill', async () => {
@@ -1603,6 +3511,51 @@ describe('a display locked to a page', () => {
     expect(asked.find((a) => a.what === 'displays:unlock')!.args).toEqual({ displayId: 'display-1' })
   })
 
+  test('asks for no workspaces on a screen, where the lock has the page’s name, and for them again once it is unlocked', async () => {
+    cookie = CODES.screencode0000000002!
+    answers['displays:register'] = () => ({ ...DISPLAY, takes: ['displays.lock', 'workspaces.start'] })
+    answers['displays:heartbeat'] = () => ({ now: Date.now(), takes: ['displays.lock', 'workspaces.start'] })
+    watched['workspaces:list'] = []
+    watched['artifacts:list'] = [PAGE]
+    watched['displays:mine'] = locked
+    await start('/p/plan')
+    expect([unasked.has('workspaces:list'), host.querySelector('.page-nav-title')?.textContent]).toEqual([true, 'Plan'])
+    watched['displays:mine'] = DISPLAY
+    const react = await import('react')
+    const { App } = await import('./app')
+    await act(async () => {
+      root.render(react.createElement(App))
+      await tick()
+    })
+    expect(unasked.has('workspaces:list')).toBe(false)
+  })
+
+  test('forgets the finder’s keys pressed on it, which bring no finder up once it is unlocked', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:get'] = PAGE
+    watched['artifacts:list'] = [PAGE]
+    watched['displays:mine'] = locked
+    await start('/p/plan')
+    const keys = () =>
+      act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))
+        await tick()
+      })
+    await keys()
+    expect(host.querySelector('.finder-overlay')).toBeNull()
+    watched['displays:mine'] = DISPLAY
+    const react = await import('react')
+    const { App } = await import('./app')
+    await act(async () => {
+      root.render(react.createElement(App))
+      await tick()
+    })
+    expect(host.querySelector('header .lock-mark')).toBeNull()
+    expect(host.querySelector('.finder-overlay')).toBeNull()
+    await keys()
+    expect(host.querySelector('.finder-overlay')).not.toBeNull()
+  })
+
   test('stays on its page, which is not shown afresh, whatever on the site would take it elsewhere: Escape, the mark in the bar, the browser’s way back or a link to another page', async () => {
     cookie = CODES.ownercode00000000001!
     watched['artifacts:get'] = PAGE
@@ -1713,6 +3666,58 @@ describe('a display locked to a page', () => {
     expect(host.querySelector('header .lock-mark')).not.toBeNull()
   })
 
+  test.each([
+    ['a page', '/p/notes', {}],
+    ['the page of a workspace', '/w/wportoaaaaaaaaaaaaaa', { face: true, workspace: 'wportoaaaaaaaaaaaaaa' }],
+  ])(
+    'what was typed in %s is offered to be copied as the display is locked to another from elsewhere, and nothing is said where nothing was typed',
+    async (_, at, of) => {
+      cookie = CODES.ownercode00000000001!
+      const notes = { ...PAGE, id: 'page-2', slug: 'notes', title: 'Release notes', ...of }
+      watched['artifacts:list'] = [PAGE, notes]
+      watched['artifacts:get'] = notes
+      watched['displays:mine'] = { ...DISPLAY, lockedTo: null, lockEnded: false }
+      const react = await import('react')
+      const lockTo = async (lockedTo: typeof locked.lockedTo | null) => {
+        watched['displays:mine'] = { ...DISPLAY, lockedTo, lockEnded: false }
+        const { App } = await import('./app')
+        await act(async () => {
+          root.render(react.createElement(App))
+          await tick()
+        })
+      }
+      let typed = ''
+      const taken: string[] = []
+      vi.doMock('./mount', async (real) => ({
+        ...(await real<typeof import('./mount')>()),
+        takeTyped: (_user: string, page: string) => {
+          taken.push(page)
+          return typed
+        },
+      }))
+      try {
+        await start(at)
+        const { wasShown } = await import('./pages')
+        wasShown.set('notes', { id: 'page-2', title: 'Release notes', user: 'user-1' })
+        await lockTo(locked.lockedTo)
+        expect([location.pathname, host.querySelector('.toast-text'), taken]).toEqual(['/p/plan', null, ['page-2']])
+        await lockTo(null)
+        const { navigate } = await import('./lib')
+        await act(async () => {
+          navigate(at)
+          await tick()
+        })
+        typed = 'Olives, and the good bread'
+        await lockTo(locked.lockedTo)
+        expect(location.pathname).toBe('/p/plan')
+        expect(host.querySelector('.toast-text')!.textContent).toBe('Another page was brought up here.')
+        expect(host.querySelector('.toast-own-act')!.textContent).toBe('Copy what you typed')
+      } finally {
+        vi.doUnmock('./mount')
+      }
+    },
+  )
+
   test('a page on a display that is not locked offers to lock the display to it, where the backend names the lock', async () => {
     cookie = CODES.screencode0000000002!
     watched['artifacts:get'] = PAGE
@@ -1721,6 +3726,12 @@ describe('a display locked to a page', () => {
     await start('/p/plan')
     await act(async () => void host.querySelector<HTMLButtonElement>('header button[aria-label="Lock this display to this page"]')!.click())
     expect(asked.find((a) => a.what === 'displays:lock')!.args).toEqual({ displayId: 'display-1', artifactId: 'page-1' })
+    expect(host.querySelector('.toast--own')).toBeNull()
+    // Refused, it is said as every other refusal is
+    const { ConvexError } = await import('convex/values')
+    answers['displays:lock'] = () => Promise.reject(new ConvexError({ code: 'not_found', message: 'No such display.' }))
+    await act(async () => void host.querySelector<HTMLButtonElement>('header button[aria-label="Lock this display to this page"]')!.click())
+    await vi.waitFor(() => expect(host.querySelector('.toast--error[role="alert"]')?.textContent).toBe('No such display.'))
   })
 
   test('says that its lock ended when the page it was locked to was deleted, until that is read', async () => {
@@ -1730,6 +3741,25 @@ describe('a display locked to a page', () => {
     expect(host.textContent).toContain('The page this display was locked to was deleted, so the display is not locked any more.')
     await press('OK')
     expect(names()).toContain('displays:lockEndedSeen')
+    // Refused, the notice stays, and it is said why
+    const { ConvexError } = await import('convex/values')
+    answers['displays:lockEndedSeen'] = () => Promise.reject(new ConvexError({ code: 'rate_limited', message: 'Too many requests. Try again in a moment.' }))
+    await press('OK')
+    await vi.waitFor(() => expect(host.querySelector('.toast--error[role="alert"]')?.textContent).toBe('Too many requests. Try again in a moment.'))
+  })
+
+  test('and says it no more once whoever is there opens another page, but not for going about the site', async () => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:get'] = PAGE
+    watched['displays:mine'] = { ...DISPLAY, lockedTo: null, lockEnded: true }
+    await start('/p/gone')
+    const { navigate } = await import('./lib')
+    await act(async () => navigate('/displays'))
+    await settle()
+    expect(names()).not.toContain('displays:lockEndedSeen')
+    await act(async () => navigate('/p/plan'))
+    await settle()
+    expect(names().filter((what) => what === 'displays:lockEndedSeen')).toHaveLength(1)
   })
 })
 
@@ -1758,7 +3788,7 @@ describe('finding a page with the keyboard', () => {
     for (const modifier of [{ ctrlKey: true }, { metaKey: true }]) {
       await key(panel, 'k', modifier)
       expect(field()).toBeNull()
-      expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(1)
+      expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1)
     }
     // Tab goes round what is in the tray, its own Close among it, and never out of it
     for (const shiftKey of [false, true]) {
@@ -1766,7 +3796,7 @@ describe('finding a page with the keyboard', () => {
       expect(panel.contains(document.activeElement)).toBe(true)
     }
     await key(panel, 'Escape')
-    expect(host.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
     expect(document.activeElement).toBe(bell)
     await key(bell, 'k', { ctrlKey: true })
     expect(document.activeElement).toBe(field())
@@ -1781,13 +3811,13 @@ describe('finding a page with the keyboard', () => {
     const tour = button('Take the tour')!
     tour.focus()
     await act(async () => tour.click())
-    expect(host.querySelectorAll('[role="dialog"]')).toHaveLength(2)
+    expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(2)
     await key(document, 'Escape')
-    expect(host.querySelector('.modal-panel')).toBeNull()
+    expect(document.querySelector('.modal-panel')).toBeNull()
     expect(host.querySelector('.notif-panel')).toBe(panel)
     expect(document.activeElement).toBe(panel)
     await key(document, 'Escape')
-    expect(host.querySelector('[role="dialog"]')).toBeNull()
+    expect(document.querySelector('[role="dialog"]')).toBeNull()
   })
 
   test('the keyboard stays in the finder while it is open: Tab goes nowhere else, Escape closes it wherever the keyboard is, and the keyboard is then back where it was', async () => {
@@ -1796,6 +3826,8 @@ describe('finding a page with the keyboard', () => {
     tour.focus()
     await key(document, 'k', { ctrlKey: true })
     expect(document.activeElement).toBe(field())
+    // Its cross is drawn only where there are no keys (styles.css), which the stand-in browser does not read
+    host.querySelector<HTMLElement>('.finder-close')!.style.display = 'none'
     for (const shiftKey of [false, true]) {
       const tab = await key(field()!, 'Tab', { shiftKey })
       expect([shiftKey, tab.defaultPrevented, document.activeElement === field()]).toEqual([shiftKey, true, true])
@@ -1859,10 +3891,10 @@ describe('finding a page with the keyboard', () => {
   test('it is not opened over a dialog, which keeps the keyboard to itself', async () => {
     await start()
     await press('Take the tour')
-    expect(host.querySelector('.modal-panel')).not.toBeNull()
+    expect(document.querySelector('.modal-panel')).not.toBeNull()
     await key(document, 'k', { ctrlKey: true })
     expect(field()).toBeNull()
-    expect(host.querySelector('.modal-panel')).not.toBeNull()
+    expect(document.querySelector('.modal-panel')).not.toBeNull()
   })
 })
 
@@ -1877,8 +3909,8 @@ describe('erasing everything', () => {
     await start('/settings')
     expect(Object.keys(localStorage).filter((name) => name.startsWith('it.')).length).toBeGreaterThan(2)
     // The phrase is asked for in a dialog of its own, which the row's button opens
-    await press('Erase…')
-    const phrase = host.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement
+    await press('Erase')
+    const phrase = document.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(phrase, 'erase everything')
       phrase.dispatchEvent(new Event('input', { bubbles: true }))
@@ -1898,8 +3930,8 @@ describe('erasing everything', () => {
   const kept = () => [...Object.keys(localStorage), ...Object.keys(sessionStorage)].filter((name) => name.startsWith('it.') && name !== 'it.cookies').sort()
   const confirmErasing = async () => {
     // The phrase is asked for in a dialog of its own, which the row's button opens
-    await press('Erase…')
-    const phrase = host.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement
+    await press('Erase')
+    const phrase = document.querySelector('input[aria-label="Type erase everything to confirm"]') as HTMLInputElement
     await act(async () => {
       Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(phrase, 'erase everything')
       phrase.dispatchEvent(new Event('input', { bubbles: true }))
@@ -2022,7 +4054,7 @@ describe('erasing everything', () => {
       await tick()
     })
     await settle()
-    expect(host.textContent).toContain('Connect this browser')
+    expect(host.textContent).toContain('Pair this browser')
     // Whoever is at this tab is told why it is no longer paired
     expect(host.textContent).toContain('This browser was signed out from another tab or another of your browsers')
     expect(kept()).toEqual([])
@@ -2076,7 +4108,7 @@ describe('signing out', () => {
     // The session is ended last. It is named once more when the browser is found not to be paired, in case its cookie was given again meanwhile
     expect(order).toEqual(['displays:signOut', 'displays:signOutConfirmed', '/session/end', '/session/end'])
     expect(asked.find((a) => a.what === 'displays:signOut')!.args).toEqual({ key: localStorage.getItem('it.display') })
-    expect(host.textContent).toContain('Connect this browser')
+    expect(host.textContent).toContain('Pair this browser')
     // It was confirmed that the pages had stopped, so nothing is said about their going on a while, nor of being signed out from elsewhere
     expect(host.textContent).not.toContain('may go on working')
     expect(host.textContent).not.toContain('another of your browsers')
@@ -2108,7 +4140,7 @@ describe('signing out', () => {
     await signOut()
     expect(names()).not.toContain('/session/end')
     expect(host.textContent).toContain(
-      'This browser could not be signed out, because It could not be reached to end its pairing. It is still paired with It: try again when the connection is back, or stay paired.',
+      'This browser could not be signed out, because It could not be reached to end its pairing. The browser is still paired: try again when the connection is back, or stay paired.',
     )
   })
 
@@ -2119,7 +4151,7 @@ describe('signing out', () => {
     await signOut()
     expect(names()).toContain('/session/end')
     expect(host.textContent).toContain(
-      'This browser could not be signed out, because It could not be reached to end its pairing. It is still paired with It: try again when the connection is back, or stay paired.',
+      'This browser could not be signed out, because It could not be reached to end its pairing. The browser is still paired: try again when the connection is back, or stay paired.',
     )
     expect(button('Try again')).toBeDefined()
     expect(button('Stay paired')).toBeDefined()
@@ -2151,6 +4183,10 @@ describe('what was done here and given up with nobody there to be told', () => {
     await start()
     await settle()
     expect(host.textContent).toContain(SAID)
+    // It is lost, and is said aloud as that, once
+    expect(
+      [...host.querySelectorAll('[role="alert"], [role="status"]')].filter((r) => r.textContent!.includes(SAID)).map((r) => r.getAttribute('role')),
+    ).toEqual(['alert'])
     expect(host.textContent).not.toContain('what-the-person-typed')
     expect(Object.keys(localStorage).filter((k) => k.startsWith('it.outbox.'))).toEqual([])
     await press('OK')
@@ -2168,7 +4204,7 @@ describe('what was done here and given up with nobody there to be told', () => {
     await press('More')
     await press('Sign out')
     await settle()
-    expect(host.textContent).toContain('Connect this browser')
+    expect(host.textContent).toContain('Pair this browser')
     expect(host.textContent).not.toContain('could not be sent')
     expect(Object.keys(localStorage).filter((k) => k.startsWith('it.givenup.'))).toEqual([])
   })

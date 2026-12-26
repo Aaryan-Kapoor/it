@@ -32,9 +32,16 @@ export function putOff(later: readonly string[], id: string, open: readonly Pick
   return [...later.filter((x) => x !== id && still.has(x)), id]
 }
 
-/** The call that takes the place of one that was answered, put off or ended: the first that was not put off, and none where every one was. */
-export function nextUp(queue: readonly OpenCall[], later: readonly string[], but?: string): OpenCall | null {
-  return queue.find((c) => c.id !== but && !later.includes(c.id)) ?? null
+/**
+ * The call that takes the place of `gone`, which was answered, put off or ended: the next one after
+ * it that was not put off, and from the end of the queue the first, so that nobody is taken back to
+ * the calls they had passed over. None where every other call was put off.
+ */
+export function nextUp(queue: readonly OpenCall[], later: readonly string[], gone: Pick<OpenCall, 'id' | 'at'>): OpenCall | null {
+  const left = queue.filter((c) => c.id !== gone.id && !later.includes(c.id))
+  // Those lie by how long they have waited (`queued`), and one that was put off before lies after them all
+  const after = later.includes(gone.id) ? undefined : left.find((c) => c.at > gone.at || (c.at === gone.at && c.id > gone.id))
+  return after ?? left[0] ?? null
 }
 
 /** The call one step from the one in view, or none at either end of the queue. */
