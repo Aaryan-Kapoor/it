@@ -9449,9 +9449,10 @@ describe('whether what the person does arrives by itself, as a page’s command 
   /**
    * A connector that answers `/route` as given, and says what it was asked. At a port, as the
    * connector is on Windows, where a socket's path is no way in: each answer sealed with the
-   * token, as the connector seals what it answers at a port.
+   * token, as the connector seals what it answers at a port. With `after`, it says the way only
+   * once that has settled, as where T3 Code is slow to tell it.
    */
-  async function connectorSaying(m: { it: string }, route: Record<string, unknown> | null) {
+  async function connectorSaying(m: { it: string }, route: Record<string, unknown> | null, after?: Promise<void>) {
     const asked: string[] = []
     const token = 'a'.repeat(48)
     const server = http.createServer((req, res) => {
@@ -9460,7 +9461,10 @@ describe('whether what the person does arrives by itself, as a page’s command 
       const status = answering ? 200 : 404
       const answer = answering ? JSON.stringify(route) : '{}'
       const seal = createHmac('sha256', token).update(`${req.headers['x-it-nonce']}\n${status}\n${answer}`).digest('hex')
-      req.resume().on('end', () => res.writeHead(status, { 'content-type': 'application/json', 'x-it-mac': seal }).end(answer))
+      req.resume().on('end', async () => {
+        if (answering) await after
+        res.writeHead(status, { 'content-type': 'application/json', 'x-it-mac': seal }).end(answer)
+      })
     })
     await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     const address = server.address()
@@ -9501,6 +9505,47 @@ describe('whether what the person does arrives by itself, as a page’s command 
       await b.close()
     }
   })
+
+  test.each([
+    ['is shown', { displays: ['Desk'], displayIds: ['jh7desk'] }, 0],
+    ['is refused by the display', new Refusal({ code: 'rate_limited', message: 'Too many of those at once. Try again in a moment.' }), 1],
+  ])(
+    'a page %s while the connector is still finding out how clicks arrive, which was asked first, and the command says both in one piece',
+    async (_, answer, code) => {
+      const m = machine()
+      let shown = () => {}
+      const after = new Promise<void>((resolve) => {
+        shown = resolve
+      })
+      const c = await connectorSaying(m, { connected: true, listening: false, runtime: 'inactive', thread: 'none' }, after)
+      let askedBefore = 0
+      b = await backend(m, ({ path: fn, args }) => {
+        if (fn === 'publish:begin') return { artifactId: 'artifact-1', slug: args.slug, version: 1, upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
+        if (fn === 'publish:finish') return { slug: 'plan', version: 1, url: 'https://site.example/p/plan' }
+        if (fn === 'displays:show') {
+          askedBefore = c.asked.length
+          shown()
+          return answer
+        }
+        return fn === 'artifacts:get' ? { title: 'Plan' } : null
+      })
+      try {
+        const ran = await run(m, ['create', 'Plan', '--id', 'plan', '--html', '<p>hi</p>', '--open'], { ...b.env, CLAUDE_CODE_SESSION_ID: claude })
+        const said = printed(ran)
+        expect(ran.code).toBe(code)
+        // Had the page waited for the connector, neither would have come, and the command would have gone on without the connector's answer
+        expect(said.arrives.next).toContain('Type /reload-plugins in this chat')
+        expect(Object.keys(said).slice(0, 5)).toEqual(['id', 'version', 'url', 'tell', 'arrives'])
+        if (code) expect(said).toMatchObject({ shownOn: [], notShown: { code: 'rate_limited' } })
+        else expect(said).toMatchObject({ shownOn: ['Desk'] })
+        expect(askedBefore).toBe(1)
+      } finally {
+        shown()
+        await c.close()
+        await b.close()
+      }
+    },
+  )
 
   test('a Pi conversation that publishes without It’s add-on is noted so, for the connector to keep from reopening it, and one with the add-on is not', async () => {
     const m = machine()

@@ -1147,7 +1147,16 @@ async function published(
    */
   shownFor?: { harness: string; id: string },
 ): Promise<void> {
-  const arrival = worked?.arrives ?? (await arrivalHere(done.slug, tour, done.unclaimedLeft))
+  // The page is shown while the connector is asked, which may wait for T3 Code for seconds: the page is ready, and the person sees it
+  // meanwhile. Asked first, so that the connector knows that it is being found out before anything can be done on the page
+  const asking = worked ? undefined : arrivalHere(done.slug, tour, done.unclaimedLeft)
+  const showing = a.flags.open
+    ? show(done.slug, a, shownFor ? { session: shownFor } : {}).then(
+        (shown) => ({ shown }),
+        (err: unknown) => ({ err }),
+      )
+    : undefined
+  const arrival = worked?.arrives ?? (await asking)
   const result = {
     id: done.slug,
     version: done.version,
@@ -1164,7 +1173,8 @@ async function published(
     ...worked?.beside,
   }
   let said: Record<string, unknown> & { hint?: string }
-  if (!a.flags.open)
+  const opened = await showing
+  if (!opened)
     said = {
       ...result,
       hint: !updated
@@ -1173,7 +1183,8 @@ async function published(
     }
   else
     try {
-      const where = shownAs(await show(done.slug, a, shownFor ? { session: shownFor } : {}))
+      if ('err' in opened) throw opened.err
+      const where = shownAs(opened.shown)
       said = { ...result, ...where, ...(where.shownOn.length ? {} : { hint: shownNowhere(done.slug, true, where.hint) }) }
     } catch (err) {
       if (!(err instanceof Problem)) throw err

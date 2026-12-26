@@ -152,6 +152,7 @@ const stand = vi.hoisted(() => ({
     /** Where it is set, a launch is answered only once it has settled. */
     launchAfter: null as Promise<void> | null,
     conversations: new Map<string, { harness: string; id: string }>(),
+    conversationsAsked: 0,
     stops: [] as { thread: string; what: string }[],
     /** Every time one thread was read for whether it runs a conversation now, as a command's environment named it (`t3RunsIn`). */
     claimsAsked: [] as { thread: string; harness: string; ids: string[] }[],
@@ -259,7 +260,10 @@ vi.mock('./src/t3', async (original) => ({
     const answer = typeof stand.t3.launchAnswer === 'function' ? stand.t3.launchAnswer() : stand.t3.launchAnswer
     return answer ?? { thread: 'thread-launched', resumed: false }
   },
-  t3ThreadConversation: async (_t3: unknown, thread: string) => stand.t3.conversations.get(thread),
+  t3ThreadConversation: async (_t3: unknown, thread: string) => {
+    stand.t3.conversationsAsked++
+    return stand.t3.conversations.get(thread)
+  },
   t3Stop: async (_t3: unknown, thread: string, what: string) => {
     stand.t3.stops.push({ thread, what })
     return null
@@ -8306,6 +8310,88 @@ describe.skipIf(process.platform === 'win32')('a conversation held in a thread o
     noOtherWay()
   })
 
+  test('one that a command of its own is found in a thread for is counted from when the command asked, so that what was done meanwhile on the page it had shown goes to the thread', async () => {
+    withT3Code()
+    await start('socket', BOTH)
+    let settle = () => {}
+    stand.t3.runsAfter = new Promise<void>((resolve) => {
+      settle = resolve
+    })
+    const before = { ...click(1), at: Date.now() - 1000 }
+    const asking = local<{ thread: string }>(`/route?harness=claude-code&session=${CLAUDE}`, { timeoutMs: 6000 })
+    await until(() => stand.t3.runsAsked.length === 1)
+    await pause(20)
+    // The page is shown and pressed while T3 Code is still being asked
+    const pressed = { ...click(2), at: Date.now() }
+    await pause(300)
+    stand.t3.threads.set(CLAUDE, 't3-thread-c')
+    settle()
+    expect(await asking).toMatchObject({ thread: 'held' })
+    await until(() => asked().held?.length === 1)
+    backend(before, pressed)
+    await until(() => stand.t3.sent.length === 1)
+    expect(stand.t3.sent[0]).toMatchObject({ thread: 't3-thread-c', text: expect.stringContaining('[action click-2]') })
+    expect(stand.t3.sent[0]!.text).not.toContain('click-1')
+    // Written down as well, so that a restart does not count it afresh
+    const since = asked().held![0]!.since
+    expect(since).toBeLessThan(pressed.at)
+    expect(JSON.parse(readFileSync(path.join(home, 't3-asked.json'), 'utf8'))).toEqual({ [`claude-code:${CLAUDE}`]: since })
+    noOtherWay()
+  })
+
+  test('it is counted from when the command asked also where this connector was too busy to hear it at once, and where the thread was noted a moment before', async () => {
+    withT3Code()
+    await start('socket', BOTH)
+    stand.t3.threads.set(CLAUDE, 't3-thread-c')
+    const way = () => local<{ thread: string }>(`/route?harness=claude-code&session=${CLAUDE}`, { timeoutMs: 6000 })
+    const heard = way()
+    const pressed = { ...click(1), at: Date.now() + 5 }
+    // Nothing else runs in this program for a while
+    for (const until = performance.now() + 400; performance.now() < until; );
+    expect(await heard).toMatchObject({ thread: 'held' })
+    await until(() => asked().held?.length === 1)
+    expect(asked().held![0]!.since).toBeLessThan(pressed.at)
+    // Asked again, it is not counted from later, nor does what it was before come back
+    const { since } = asked().held![0]!
+    expect(await way()).toMatchObject({ thread: 'held' })
+    await pause(1200)
+    expect(asked().held![0]!.since).toBe(since)
+    backend({ ...click(2), at: since - 1 }, pressed)
+    await until(() => stand.t3.sent.length === 1)
+    expect(stand.t3.sent[0]!.text).toContain('[action click-1]')
+    expect(stand.t3.sent[0]!.text).not.toContain('click-2')
+    noOtherWay()
+  })
+
+  test('where two of its commands ask at once, it is counted from the first, though the second is answered long before', async () => {
+    withT3Code()
+    await start('socket', BOTH)
+    const answers: (() => void)[] = []
+    const ask = async () => {
+      stand.t3.runsAfter = new Promise<void>((resolve) => answers.push(resolve))
+      const said = local<{ thread: string }>(`/route?harness=claude-code&session=${CLAUDE}`, { timeoutMs: 6000 })
+      await until(() => stand.t3.runsAsked.length === answers.length)
+      await pause(20)
+      return { said }
+    }
+    const first = await ask()
+    // The page of the first is pressed before the second asks
+    const pressed = { ...click(1), at: Date.now() }
+    await pause(100)
+    const second = await ask()
+    stand.t3.threads.set(CLAUDE, 't3-thread-c')
+    answers[1]!()
+    expect(await second.said).toMatchObject({ thread: 'held' })
+    await until(() => asked().held?.length === 1)
+    await pause(1200)
+    answers[0]!()
+    expect(await first.said).toMatchObject({ thread: 'held' })
+    backend(pressed)
+    await until(() => stand.t3.sent.length === 1)
+    expect(stand.t3.sent[0]).toMatchObject({ thread: 't3-thread-c', text: expect.stringContaining('[action click-1]') })
+    noOtherWay()
+  })
+
   test('since when a conversation has been asked for this way is kept across a restart, and counted afresh only for one that is noted anew', async () => {
     withT3Code()
     await start('socket', BOTH, noted({ [`claude-code:${CLAUDE}`]: 't3-thread-c' }))
@@ -9971,6 +10057,66 @@ describe('how what is done on a conversation’s pages would reach it, as the co
     expect(stand.t3.sent.every((m) => m.thread === 't3-thread-a')).toBe(true)
   })
 
+  /** On Windows Codex is started only as a program the PATH finds, and the stand-in for running it never runs this one. */
+  const codexOnPath = () => {
+    if (process.platform !== 'win32') return
+    const bin = mkdtempSync(path.join(os.tmpdir(), 'it-codex-'))
+    made.push(bin)
+    writeFileSync(path.join(bin, 'codex.exe'), '')
+    process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
+  }
+
+  test('what is done on a page while /route is still asking waits for what T3 Code says: it goes to the thread that runs the conversation, though a search from before found none, and where none does it goes the way it would', async () => {
+    codexOnPath()
+    stand.t3.running = true
+    await start()
+    // Two conversations that were in no thread when each had its first click, which went into Codex's queue
+    offered(click(1), click(2))
+    await until(() => stand.codex.length === 2)
+    for (const c of stand.codex) c.end()
+    await until(() => ['click-1', 'click-2'].every((id) => stand.calls.some((c) => c.name === 'delivery:handedOff' && c.args.id === id)))
+    let settle = () => {}
+    stand.t3.runsAfter = new Promise<void>((resolve) => {
+      settle = resolve
+    })
+    // A thread runs the first by now, and each makes a page, which is shown while T3 Code is asked
+    const asking = [way('codex', 'thread-1'), way('codex', 'thread-2')]
+    await until(() => stand.t3.runsAsked.length === 2)
+    offered({ ...click(3), session: { harness: 'codex', id: 'thread-1' } }, { ...click(4), session: { harness: 'codex', id: 'thread-2' } })
+    await pause(1500)
+    expect([stand.codex.length, stand.t3.sent.length]).toEqual([2, 0])
+    stand.t3.threads.set('thread-1', 't3-thread-a')
+    settle()
+    expect(await Promise.all(asking)).toMatchObject([{ thread: 'held' }, { thread: 'none' }])
+    await until(() => stand.t3.sent.length === 1 && stand.codex.length === 3)
+    expect(stand.t3.sent[0]).toMatchObject({ thread: 't3-thread-a', text: expect.stringContaining('click-3') })
+    expect(stand.codex[2]!.args).toContain('--thread=thread-2')
+    stand.codex[2]!.end()
+  })
+
+  test('and is held no longer than ten seconds, however many commands ask one after another, of a T3 Code that never answers', async () => {
+    codexOnPath()
+    vi.useFakeTimers({ toFake: ['Date', 'setInterval', 'clearInterval'] })
+    stand.t3.running = true
+    await start()
+    offered(click(1))
+    await until(() => stand.codex.length === 1)
+    stand.codex[0]!.end()
+    await until(() => stand.calls.some((c) => c.name === 'delivery:handedOff'))
+    stand.t3.runsAfter = new Promise<void>(() => {})
+    void way('codex', 'thread-1')
+    await until(() => stand.t3.runsAsked.length === 1)
+    offered({ ...click(2), session: { harness: 'codex', id: 'thread-1' } })
+    for (let second = 0; second < 8; second++) {
+      await pass()
+      void way('codex', 'thread-1')
+    }
+    expect(stand.codex).toHaveLength(1)
+    for (let second = 0; second < 5 && stand.codex.length < 2; second++) await pass()
+    expect(stand.codex[1]!.args).toContain('--thread=thread-1')
+    stand.codex[1]!.end()
+  })
+
   test('a thread that a click’s search found while /route was asking stays the conversation’s thread, and is the one written down, where /route then finds another', async () => {
     stand.t3.running = true
     stand.t3.slow = true
@@ -11197,6 +11343,38 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     await until(() => calls('workspaces:bind').length > 0, 2000)
     expect(calls('workspaces:bind')).toEqual([{ key: KEY, harness: 'codex', conversation: 'thread-79' }])
   }, 60_000)
+
+  test('as a thread of T3 Code that is bound while its agent’s first command still asks the way: what was done on the page it shows is counted from the command, and T3 Code is asked nothing twice', async () => {
+    stand.t3.running = true
+    let settle = () => {}
+    stand.t3.runsAfter = new Promise<void>((resolve) => {
+      settle = resolve
+    })
+    await start('socket', { wanted: ['codex'] }, (home) =>
+      writeFileSync(path.join(home, 't3-launched.json'), JSON.stringify({ [KEY]: { harness: 'codex', thread: 'thread-launched', at: Date.now() } })),
+    )
+    const asking = local('/route?harness=codex&session=thread-81', { timeoutMs: 8000 })
+    await until(() => stand.t3.runsAsked.length === 1)
+    await pause(20)
+    const pressed = Date.now()
+    // The look every second finds the conversation first, and it is counted from then
+    stand.t3.conversations.set('thread-launched', { harness: 'codex', id: 'thread-81' })
+    const held = () =>
+      (stand.asking.get('delivery:inboxPage') as { held?: { id: string; since: number }[] } | undefined)?.held?.find((s) => s.id === 'thread-81')
+    await until(() => held() !== undefined)
+    expect(held()!.since).toBeGreaterThan(pressed)
+    // Then the command has its answer
+    stand.t3.threads.set('thread-81', 'thread-launched')
+    settle()
+    expect(await asking).toMatchObject({ thread: 'held' })
+    await until(() => held()!.since < pressed)
+    const asked = [stand.t3.runsAsked.length, stand.t3.conversationsAsked]
+    expect(await local('/route?harness=codex&session=thread-81')).toMatchObject({ thread: 'held' })
+    await pause(2500)
+    expect([stand.t3.runsAsked.length, stand.t3.conversationsAsked]).toEqual(asked)
+    expect(asked[0]).toBe(1)
+    expect(calls('workspaces:bind')).toHaveLength(1)
+  }, 30_000)
 
   test('as a thread of T3 Code whose launch T3 Code took without answering is asked after, stopped where the person stopped it meanwhile, and only then ended', async () => {
     const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))

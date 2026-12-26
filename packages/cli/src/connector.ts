@@ -1534,6 +1534,16 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   const t3Waits = new Map<string, number>()
   const t3Searches = new Map<string, T3Search>()
   const t3Pending = new Map<string, { harness: string; id: string }>()
+  /**
+   * The conversations that a command of theirs is asking the way to at this moment (`wayFor`), how
+   * many do, and since when, by It's clock and by this connector's, one or another has without a
+   * pause. Such a command may have a page shown meanwhile, so what is done on it at once is kept
+   * from going another way until T3 Code has said, or could not, whether a thread runs the
+   * conversation, and never longer than `T3_WAY_MS`, however many commands ask or what becomes
+   * of them: past that it goes the way it always would.
+   */
+  const t3WayAsked = new Map<string, { commands: number; from: number; since: number }>()
+  const T3_WAY_MS = 10_000
   const t3Retries = new Map<string, { at: number; delay: number }>()
   const t3Refused = new Map<string, number>()
   /**
@@ -1828,8 +1838,14 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * for once its add-on has gone quiet. Kept across a restart, and kept to the ids that are
    * noted: one that is noted again is counted afresh. A note that cannot be read or written
    * only makes these later, which leaves more where it is and starts nothing.
+   *
+   * Where a command that the conversation ran found the thread (`wayFor`), it is counted from
+   * when the command asked, or the first of several that asked at once (`countFrom`): the page
+   * it published may have been shown while T3 Code was being asked, and what was done on it at
+   * once is no click from before.
    */
   const t3Asked = new Map<string, number>()
+  const t3FoundFrom = new Map<string, number>()
   {
     const read = readJson<Record<string, unknown>>(t3AskedFile())
     if (read && typeof read === 'object' && !Array.isArray(read))
@@ -1842,15 +1858,29 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     let changed = false
     for (const k of ids)
       if (!t3Asked.has(k)) {
-        t3Asked.set(k, now)
+        t3Asked.set(k, Math.min(now, t3FoundFrom.get(follow(k)) ?? now))
         changed = true
       }
+    t3FoundFrom.clear()
     for (const k of t3Asked.keys())
       if (!noted.has(k)) {
         t3Asked.delete(k)
         changed = true
       }
-    if (!changed || over || recovery.erased || t3ThreadsHeld()) return
+    if (changed) keepAsked()
+  }
+  /** Counts a conversation from this moment, but from no more than half a minute back, where it is not counted yet or was counted from a later one: it is asked for with the next pass. */
+  const countFrom = (key: string, moment: number) => {
+    const from = Math.max(moment, itsNow() - 30_000)
+    const at = t3Asked.get(key)
+    if (at === undefined) t3FoundFrom.set(key, Math.min(from, t3FoundFrom.get(key) ?? from))
+    else if (from < at) {
+      t3Asked.set(key, from)
+      keepAsked()
+    }
+  }
+  const keepAsked = () => {
+    if (over || recovery.erased || t3ThreadsHeld()) return
     try {
       writePrivate(t3AskedFile(), Object.fromEntries(t3Asked))
     } catch (err) {
@@ -1976,9 +2006,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   function t3For(key: string, session: { harness: string; id: string }, click?: string): { server: T3; thread: string } | 'asking' | 'held' | undefined {
     const now = Date.now()
     const only = t3Only(key)
-    /** Nothing, for a conversation that may go other ways. One that may not waits, and why is said now and then. */
-    const otherwise = (why: string): 'held' | undefined => {
-      if (!only) return undefined
+    /** Nothing, for a conversation that may go other ways, once no command of its own is finding out about it. One that may not waits, and why is said now and then. */
+    const otherwise = (why: string): 'held' | 'asking' | undefined => {
+      if (!only) return steady() - (t3WayAsked.get(key)?.since ?? Number.NEGATIVE_INFINITY) < T3_WAY_MS ? 'asking' : undefined
       seldom(`t3-held:${why}`, `a click for a conversation held in a thread of T3 Code waits, since ${why}`)
       return 'held'
     }
@@ -2138,16 +2168,20 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * the running threads are read as they are without one. It notes nothing else, takes no note
    * away, and holds nothing back.
    */
-  const wayFor = async (harness: string, id: string, claimed?: string): Promise<Route> => {
+  const wayFor = async (harness: string, id: string, claimed?: string, ago = 0): Promise<Route> => {
     const key = follow(keyOf(harness, id))
     const now = Date.now()
+    const from = itsNow() - ago
     const listening = [keyOf(harness, id), key].some((k) => {
       const s = sessions.get(k)
       return (s !== undefined && now - s.seen < LIVE_MS) || (harness === 'codex' && (turnRunning(k, now) || codexOpen(k) === true))
     })
     const answer = { connected: connected(harness), chosen: chosen(harness), listening, runtime: runtimes.status(harness).state }
     if (harness !== 'claude-code' && harness !== 'codex') return { ...answer, thread: 'none' }
-    if (notedThread(key) !== undefined) return { ...answer, thread: 'held' }
+    if (notedThread(key) !== undefined) {
+      countFrom(key, from)
+      return { ...answer, thread: 'held' }
+    }
     if (t3ThreadsHeld()) return { ...answer, thread: 'unknown' }
     if (!t3Seen || now - t3Seen.at > 5000) t3Seen = { at: now, server: t3Server() }
     const server = t3Seen.server
@@ -2163,6 +2197,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     // Whichever finds the thread first is the answer: a claim borne out lets go of the reading of the running threads, and
     // running threads that find it do not wait for the claim. Only where they find none is the claim waited for
     const enough = new AbortController()
+    const asked = t3WayAsked.get(key) ?? { commands: 0, from, since: steady() }
+    t3WayAsked.set(key, asked)
+    asked.commands++
     const running = t3RunsNow(server, of, AbortSignal.any([AbortSignal.timeout(ROUTE_T3_MS), enough.signal])).catch((): T3Now => ({ status: 'unknown' }))
     const borne =
       claimed === undefined
@@ -2196,6 +2233,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         settle()
       })
     })
+    if (!--asked.commands) t3WayAsked.delete(key)
     if (runs.status !== 'found') return { ...answer, thread: runs.status === 'none' ? 'none' : 'unknown' }
     if (notedThread(key) === undefined) say(`${a(harness)} conversation (${short(id)}) is held in a thread of T3 Code`)
     // A search for its thread that a click began is over, whether one is under way or only what
@@ -2212,6 +2250,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     // What is written down is the thread its clicks go to, which is the one a search found first where it did
     const holding = t3Known.get(key)
     if (holding !== undefined && holding !== 'asking' && holding.thread) noteThread(key, holding.thread)
+    countFrom(key, asked.from)
     // A workspace whose thread this is, and whose conversation is still looked for, is looked at now
     for (const [workspace, launched] of t3Launched) if (launched.thread === runs.thread) bindSooner.get(workspace)?.()
     return { ...answer, thread: 'held' }
@@ -6200,7 +6239,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if (!harness || !id) return [400, { error: 'say which harness and session' }]
       // The thread of T3 Code the command says it runs in, where it says one: one that is no thread's id is no claim
       const claimed = url.searchParams.get('thread') ?? ''
-      return [200, await wayFor(harness, id, T3_THREAD_CLAIM.test(claimed) ? claimed : undefined)]
+      // How long ago the command asked, by the clock of the machine both run on: a connector that was busy hears it late, and a page may be shown by then
+      const ago = Math.min(Math.max(Date.now() - Number(req.headers['x-it-at']), 0), 10_000) || 0
+      return [200, await wayFor(harness, id, T3_THREAD_CLAIM.test(claimed) ? claimed : undefined, ago)]
     }
     // What the marks put into a conversation stand for: asked by the conversation's own hook
     // as the turn begins that a mark started, or at the next moment one of its hooks runs.
