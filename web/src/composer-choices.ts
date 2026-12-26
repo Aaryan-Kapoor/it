@@ -192,8 +192,10 @@ export function useChoices(those: readonly MachineRow[], now: number, { follows 
   const wantedModel = (brought ? over.model : null) ?? kept.model?.[cid]
   const chosenModel = modelNamed(offered, wantedModel)
   /** The models that are here are not all, and one that was chosen before is not among them by its own name: it is asked for by that name meanwhile. */
-  // Not for T3 Code, whose names are all there: an old short name is the one it stands for, since T3 Code has none
-  const awaited = waiting && wantedModel && chosenModel?.id !== wantedModel && !(chosenModel && app?.via === 't3') ? wantedModel : null
+  // Not for T3 Code, whose names are there: an old short name is the one it stands for, since T3 Code has none. But one
+  // with its size in brackets, which a machine's record leaves out, is not taken for the smaller one that is there
+  const awaited =
+    waiting && wantedModel && chosenModel?.id !== wantedModel && !(chosenModel && app?.via === 't3' && !wantedModel.includes('[')) ? wantedModel : null
   const modelGone = (offered && !awaited && !chosenModel && wantedModel) || null
   const efforts = effortsOf(machine, app, chosenModel?.id ?? null)
   /** Whether its command takes an effort where no model is named. */

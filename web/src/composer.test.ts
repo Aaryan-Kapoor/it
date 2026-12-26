@@ -927,6 +927,18 @@ describe('the model', () => {
     expect(starts()[0]!.args).toMatchObject({ via: 't3', model: 'claude-opus-5-6' })
   })
 
+  test('nor is one of T3 Code’s with its size in brackets, which the record leaves out, taken for the smaller one', async () => {
+    const t3 = { models: [{ id: 'claude-opus-5-6', label: 'Claude Opus 5.6' }], efforts: [] }
+    localStorage.setItem('it.start.choices', JSON.stringify({ app: { m1: 't3:claude-code' }, model: { 't3:claude-code': 'claude-opus-5-6[1m]' } }))
+    offers = undefined
+    await shown([{ ...machine, starts: ['t3:claude-code'], startModels: { 't3:claude-code': t3 } }])
+    await open()
+    await type('go')
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts()[0]!.args).toMatchObject({ via: 't3', model: 'claude-opus-5-6[1m]' })
+  })
+
   test('and until the lists are here the menu says that they are on their way, and not that a machine is too old to say', async () => {
     const all = {
       ...machine,
