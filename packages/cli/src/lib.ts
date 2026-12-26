@@ -1,5 +1,6 @@
 // What every command shares: where things are kept on this machine, how the machine proves who
 // it is, and how to reach the backend.
+import { randomBytes } from 'node:crypto'
 import {
   accessSync,
   chmodSync,
@@ -199,6 +200,15 @@ export function rename(from: string, to: string): void {
     }
   }
 }
+
+/**
+ * A name beside a file, to write it under before it is given its own: another each time. macOS can
+ * go on finding a file under a name that was one of its two, after that name was taken away, where
+ * another program looked it up in that moment. What is written under that name again then goes into
+ * the file that has the other, and there is nothing to be given its name. `by` is the number of the
+ * process that writes it, where that is how uninstall tells one that was left behind.
+ */
+export const beside = (file: string, by?: number): string => `${file}${by === undefined ? '' : `.${by}`}.${randomBytes(8).toString('hex')}.tmp`
 
 /**
  * Takes away one of the two names of a file that was just given its second by `linkSync`. Where

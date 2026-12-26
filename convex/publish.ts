@@ -32,6 +32,7 @@ const beginArgs = {
   slug: v.optional(v.string()),
   title: v.string(),
   files: v.array(fileEntry),
+  /** Which repository or folder an older command ran in. It is kept with a new page, and nothing asks for it. */
   project: v.optional(v.object({ key: v.string(), name: v.string() })),
   session: v.optional(session),
   agent: v.optional(v.string()),

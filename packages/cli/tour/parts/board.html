@@ -152,7 +152,6 @@ Shell.part("board", (my) => {
     dpr = Math.min(3, window.devicePixelRatio || 1);
     var cw = Math.round(r.width * dpr), ch = Math.round(r.height * dpr);
     if (inkEl.width !== cw || inkEl.height !== ch) { inkEl.width = cw; inkEl.height = ch; }
-    if (!current) edge = null;
     redraw();
   }
 
@@ -269,7 +268,6 @@ Shell.part("board", (my) => {
     b.addEventListener("click", () => pick(name));
   });
   // Under a mouse, the marker that was picked is in the hand, or the eraser is, and is not in the tray meanwhile
-  var edge = null;
   function inHand(yes) {
     if (held.hidden === !yes) return;
     held.hidden = !yes;
@@ -278,9 +276,11 @@ Shell.part("board", (my) => {
   }
   function hold(e) {
     var show = e.pointerType === "mouse" && !busy && !!view.mode;
-    if (show) { edge = edge || pen.getBoundingClientRect(); held.style.transform = "translate(" + (e.clientX - edge.left).toFixed(1) + "px," + (e.clientY - edge.top).toFixed(1) + "px)"; }
+    if (show) held.style.transform = "translate(" + (e.clientX - edge.left).toFixed(1) + "px," + (e.clientY - edge.top).toFixed(1) + "px)";
     inHand(show);
   }
+  // Where the board is on the screen, looked at anew for each move: it may still be sliding in as the person begins to write
+  var edge = null;
   var where = (e) => [(e.clientX - edge.left) / view.s - view.ox, (e.clientY - edge.top) / view.s - view.oy];
   function more(e) {
     var p = where(e), u = current.u, last = u[u.length - 1], far = Math.hypot(p[0] - last[0], p[1] - last[1]);
@@ -310,6 +310,8 @@ Shell.part("board", (my) => {
     ready();
   });
   pen.addEventListener("pointermove", (e) => {
+    // Before anything is written to the page, so that the browser has nothing to work out again for it
+    edge = pen.getBoundingClientRect();
     hold(e);
     if (!current || e.pointerId !== active) return;
     var all = typeof e.getCoalescedEvents === "function" ? e.getCoalescedEvents() : [];
@@ -323,7 +325,7 @@ Shell.part("board", (my) => {
     if (!inked()) mine.length = 0;
     ready();
   }));
-  pen.addEventListener("pointerleave", () => { if (!current) edge = null; inHand(false); });
+  pen.addEventListener("pointerleave", () => inHand(false));
   pen.addEventListener("contextmenu", (e) => e.preventDefault());
   function wiped() {
     mine.length = 0;
