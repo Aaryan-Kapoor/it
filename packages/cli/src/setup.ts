@@ -728,8 +728,9 @@ interface Adapter {
   stale?(at: Place, was: Installation | undefined): boolean
   /**
    * Whether the app runs something else than this version writes, though it is the version that
-   * was put in: changed in the app since, by whoever. Setup puts the add-on in again for it, and
-   * the connector, which nobody asked, leaves it, and says that it is not as It wrote it.
+   * was put in: changed in the app since, by whoever. Setup puts the add-on in again for it, as an
+   * upgrade run at a terminal does, and the connector, which nobody asked, leaves it, and says
+   * that it is not as It wrote it.
    */
   changed?(at: Place): boolean
   /**
