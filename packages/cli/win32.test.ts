@@ -8,7 +8,7 @@
 // with, which is where the second group runs.
 import { type ChildProcess, spawn, spawnSync } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
@@ -16,7 +16,8 @@ import { openClaude } from './src/claude-open'
 import { psQuote, writePrivate, writePrivateAsync } from './src/lib'
 import { keepToOwner, ownerOnly, ownSid } from './src/owner'
 import { holderRuns, nothingLeft, programsHere, startOf } from './src/serve/backend'
-import { accountHere, asksWindows, type Ffi, keptTo, ownerOnlyBytes, sidBytes, startedAt, writtenSid } from './src/win32'
+import { unfit } from './src/serve/write-ahead'
+import { accountHere, asksWindows, diskOf, type Ffi, keptTo, ownerOnlyBytes, sidBytes, startedAt, writtenSid } from './src/win32'
 
 const native = process.platform === 'win32' && 'Bun' in globalThis
 const SYSTEM = 'S-1-5-18'
@@ -274,4 +275,20 @@ describe.skipIf(!native)('Windows, asked by the standalone program itself', () =
     renameSync(claude, `${claude}.old.${startedAt}`)
     expect(await openClaude([folder])).toEqual([{ id, startedAt }])
   }, 60_000)
+})
+
+describe.skipIf(!native)('the disk a folder is on', () => {
+  test('is one fixed in this machine, by the name Windows gives its file system, and a share of a machine is none', () => {
+    const file = path.join(mkdtempSync(path.join(os.tmpdir(), 'it-disk-')), 'a file')
+    writeFileSync(file, '')
+    const said = spawnSync('powershell.exe', ['-NoProfile', '-Command', `(Get-Volume -FilePath ${psQuote(file)}).FileSystemType`], {
+      encoding: 'utf8',
+    }).stdout.trim()
+    expect(diskOf(path.dirname(file))).toEqual({ fixed: true, kind: said })
+    expect(unfit(file)).toBeUndefined()
+    // The same folder by way of this machine's own share of its disk
+    const shared = `\\\\localhost\\${file.replace(':', '$')}`
+    if (existsSync(shared)) expect(unfit(shared)).toBe('network')
+    rmSync(path.dirname(file), { recursive: true, force: true })
+  })
 })

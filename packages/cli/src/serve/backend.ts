@@ -54,6 +54,7 @@ import {
   writeWhole,
 } from './config'
 import { type Ended, endedAs, notStarted } from './ended'
+import { letGo, writeAhead } from './write-ahead'
 
 /** That the functions in the database are not the ones this version of It carries, which ones those are, why, and since when. */
 export interface Behind {
@@ -2730,6 +2731,8 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
     let note = database ? withUnsettled(readNote()) : {}
     notOlder(note)
     step('database')
+    if (database) await letGo(databaseFile(), say, signal)
+    if (signal?.aborted) throw stopped()
     const wanted = loadOf(config)
     const programChanges = database && note.release !== RELEASE
     const functionsChange = database && note.functions !== FUNCTIONS_HASH
@@ -2768,6 +2771,8 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
     // What the person is told of a database that will not open: whether this program began it and never loaded a function into it
     const neverLoaded = !database || (note.made !== undefined && note.functions === undefined && note.unsettled === undefined)
     step('backend')
+    // After the copy, which so holds the database as it was, and while nothing has it open
+    if (database) writeAhead(databaseFile(), say)
     const starting = performance.now()
     child = await up(file, config, lock, neverLoaded, say, signal)
     tookSaid(say, 'backend_program_up', starting)
@@ -2880,7 +2885,14 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
     stopping ??= (async () => {
       clearInterval(counting)
       count()
-      if (await halt(running, lock, say)) say('backend: stopped')
+      if (await halt(running, lock, say)) {
+        // Only while the folder is still this service's: with another's program on the database, nothing else may open it
+        try {
+          lock.note({})
+          writeAhead(databaseFile(), say, 'stop')
+        } catch {}
+        say('backend: stopped')
+      }
       lock.release()
     })()
     return stopping

@@ -3,12 +3,13 @@
 // a millisecond, where `icacls`, `whoami` and PowerShell each take from a twentieth of a second
 // to many seconds, for all of which a program that waits for them does nothing else.
 //
-// Only three things are asked, the ones that everything else waited for: which account this is,
-// that a file be kept to it, and when a process was started. Each is asked by functions that
+// Only four things are asked. Three are the ones that everything else waited for: which account
+// this is, that a file be kept to it, and when a process was started. The fourth is what kind of
+// disk a folder is on. Each is asked by functions that
 // Microsoft documents, and each answer is checked before it is gone by. Under Node, away from
 // Windows, and wherever a call fails or an answer does not hold up, a function here says that it
 // could not be done, with `undefined` or `false`, and whoever asked starts the program that did
-// it before.
+// it before, or does without.
 import path from 'node:path'
 
 /** What of `bun:ffi` the program uses, as far as it uses it. */
@@ -32,6 +33,9 @@ function load() {
       GetProcessId: { args: [u64], returns: u32 },
       GetExitCodeProcess: { args: [u64, ptr], returns: i32 },
       GetProcessTimes: { args: [u64, ptr, ptr, ptr, ptr], returns: i32 },
+      GetVolumePathNameW: { args: [ptr, ptr, u32], returns: i32 },
+      GetDriveTypeW: { args: [ptr], returns: u32 },
+      GetVolumeInformationW: { args: [ptr, ptr, u32, ptr, ptr, ptr, ptr, u32], returns: i32 },
     }).symbols,
     security: dlopen('advapi32.dll', {
       OpenProcessToken: { args: [u64, u32, ptr], returns: i32 },
@@ -188,4 +192,23 @@ export const startedAt = (pid: number): string | undefined =>
     } finally {
       w.kernel.CloseHandle(handle)
     }
+  })
+
+// ---------- what a folder is on ----------
+
+/**
+ * The disk a folder is on: whether Windows holds it for one that is fixed in this machine, and
+ * the name of its file system, as `NTFS`. The folder is given as it really is, with no link or
+ * drive's letter that leads elsewhere in it.
+ */
+export const diskOf = (folder: string): { fixed: boolean; kind: string } | undefined =>
+  asked((w) => {
+    const wide = (text: string) => Buffer.from(`${text}\0`, 'utf16le')
+    const read = (bytes: Buffer) => bytes.toString('utf16le').split('\0')[0]!
+    const root = Buffer.alloc(2 * 1024)
+    if (!w.kernel.GetVolumePathNameW(wide(folder), root, 1024)) return undefined
+    const name = Buffer.alloc(2 * 64)
+    if (!w.kernel.GetVolumeInformationW(root, null, 0, null, null, null, name, 64)) return undefined
+    // DRIVE_FIXED
+    return { fixed: w.kernel.GetDriveTypeW(root) === 3, kind: read(name) }
   })

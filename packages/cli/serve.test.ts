@@ -2158,12 +2158,11 @@ esac
     try {
       const ran = run(['serve', '--log', path.join(folder, 'service.log')])
       expect(await ran.ended).toBe(1)
-      expect(lines().map((line) => line.replace(/ \(.*$/, ''))).toEqual([
-        'backend: started',
-        'backend: functions loaded',
-        'backend: stopped',
-        'could not start: port_taken',
-      ])
+      expect(
+        lines()
+          .filter((line) => !line.startsWith('backend: the database'))
+          .map((line) => line.replace(/ \(.*$/, '')),
+      ).toEqual(['backend: started', 'backend: functions loaded', 'backend: stopped', 'could not start: port_taken'])
       expect(log()).not.toContain('ended by itself')
       expect(existsSync(path.join(folder, 'backend', 'lock'))).toBe(false)
     } finally {
@@ -2212,7 +2211,12 @@ esac
     expect(await until(() => lines().some((line) => line.startsWith('service started')))).toBe(true)
     ran.child.kill('SIGINT')
     expect(await ran.ended).toBe(0)
-    expect(lines().map((line) => line.replace(/ \(pid.*$/, ''))).toEqual([
+    // What is said of how the database writes is another test's (write-ahead.test.ts), and depends on the disk
+    expect(
+      lines()
+        .filter((line) => !line.startsWith('backend: the database'))
+        .map((line) => line.replace(/ \(pid.*$/, '')),
+    ).toEqual([
       'backend: started',
       expect.stringMatching(/^backend: functions loaded/),
       expect.stringMatching(/^door open on port \d+/),

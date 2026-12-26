@@ -334,6 +334,7 @@ beforeEach(() => {
 
 const COPIED = 'backend: a copy of the database was kept before it is changed (database_copied)'
 const ENDED = 'backend: the program ended as soon as it was started (code 1)'
+const AHEAD = 'backend: the database writes ahead from now on (write_ahead)'
 
 describe.skipIf(!program || windows)('the database of a folder', () => {
   /** A folder with a database in it that holds what a person made, and the backend stopped. */
@@ -1252,7 +1253,7 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     const { programStarted: _, ...vague } = lock()!
     writeFileSync(inBackend('lock'), JSON.stringify(vague))
     let backend = await start(config)
-    expect(said).toEqual([asked(left), expect.stringMatching(/^backend: started/)])
+    expect(said).toEqual([asked(left), AHEAD, expect.stringMatching(/^backend: started/)])
     expect(startOf(left)).toBeNull()
     expect(programsOn(folder)).toEqual([lock()!.program])
     await backend.stop()
@@ -1846,7 +1847,12 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
       expect([how, ended, startOf(pid), existsSync(inBackend('lock'))]).toEqual([how, 0, null, false])
       // Nothing the helper printed is written down, nor the words of the error it failed with
       expect(after.join('\n')).not.toMatch(/Access|denied|Users|person|spawnSync/)
-      return { pid, said: after.slice(0, -1), took: Number(after.at(-1)!.replace('STOPPED IN ', '')) }
+      // A system that says it is Windows and cannot be asked about its disk has the database keep its journal, which is no part of a stop
+      return {
+        pid,
+        said: after.slice(0, -1).filter((line) => !line.startsWith('backend: the database')),
+        took: Number(after.at(-1)!.replace('STOPPED IN ', '')),
+      }
     }
     // The moment for what was in flight and the while to go that a program that was asked is given, together
     const HEARD = 3950
@@ -2191,7 +2197,7 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     const backend = await starting
     running.push(backend)
     expect(startOf(pid)).toBeNull()
-    expect(said[1]).toMatch(/^backend: started/)
+    expect(said.slice(1, 3)).toEqual([AHEAD, expect.stringMatching(/^backend: started/)])
     await backend.stop()
   }, 180_000)
 
@@ -2270,7 +2276,12 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
       process.env.IT_HOME = second
       said = []
       const there = await start(readConfig()!)
-      expect(said).toEqual([expect.stringMatching(/^backend: started/), expect.stringMatching(/^backend: functions loaded/)])
+      expect(said).toEqual([
+        // A log goes by the database's name, and this one has two
+        'backend: the database keeps its journal (linked)',
+        expect.stringMatching(/^backend: started/),
+        expect.stringMatching(/^backend: functions loaded/),
+      ])
       expect(await asAdmin(there, 'bridge:machine', { id: machineId })).toMatchObject({ id: machineId, revoked: false })
       await there.stop()
     },
