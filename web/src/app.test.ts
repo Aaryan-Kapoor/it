@@ -3065,6 +3065,242 @@ describe('the owner, where It has workspaces', () => {
     })
   })
 
+  // The site's worker asks the tab, over a port of its own, whether it is there to go to the
+  // notification's address (public/sw.js), and tells it to where it is the one. The tab then goes
+  // there by itself, or loads the site anew there
+  describe('a notification that is tapped while the site is open here', () => {
+    const KEY = 'wotheraaaaaaaaaaaaa'
+    let worker: EventTarget
+    /** Where this tab had itself loaded anew. */
+    let loaded: string[]
+    const redrawn = async () => {
+      const react = await import('react')
+      const { App } = await import('./app')
+      await act(async () => {
+        root.render(react.createElement(App))
+        await tick()
+      })
+    }
+    const opened = async (at: string) => {
+      await start(at)
+      const { loads } = await import('./lib')
+      loaded = []
+      vi.spyOn(loads, 'at').mockImplementation((to) => void loaded.push(to))
+    }
+    /** Asks this tab as the worker does. Gives what it said, and what tells it to go. */
+    const asks = (to: string, until = Date.now() + 300) => {
+      const said: unknown[] = []
+      const port = { onmessage: null as ((e: { data: unknown }) => void) | null, postMessage: (word: unknown) => said.push(word) }
+      worker.dispatchEvent(Object.assign(new Event('message'), { data: { type: 'it:go', to, until }, ports: [port] }))
+      return { said, go: () => port.onmessage?.({ data: 'go' }) }
+    }
+    /** A tap for an address, with this tab the one that is told to go. Gives what the tab said, once it has had as long as `for_` to say it. */
+    const tap = async (to: string, for_ = 60) => {
+      const { said, go } = asks(to)
+      await act(async () => {
+        go()
+        await tick(for_)
+      })
+      return said
+    }
+    const shown = () => asked.filter((a) => a.what.startsWith('mounts:') && a.args.artifactId === 'page-1').map((a) => a.what)
+    beforeEach(() => {
+      cookie = CODES.ownercode00000000001!
+      worker = Object.assign(new EventTarget(), { getRegistration: async () => undefined })
+      Object.defineProperty(navigator, 'serviceWorker', { configurable: true, value: worker })
+      watched['artifacts:get'] = { ...PAGES[0]!, machineSeenAt: Date.now(), said: null }
+    })
+    afterEach(() => {
+      Reflect.deleteProperty(navigator, 'serviceWorker')
+    })
+
+    test('says that it is there, does nothing until it is told to go, and then goes to the page once It has answered, having asked for it meanwhile', async () => {
+      const takes = ['workspaces.start', 'mounts.openPage']
+      answers['displays:register'] = () => ({ ...DISPLAY, takes })
+      answers['displays:heartbeat'] = () => ({ now: Date.now(), takes })
+      answers['mounts:openPage'] = () => ({ mountId: 'mount-1', version: 1, ticket: 'ticket-1' })
+      await opened('/')
+      let answer = () => {}
+      answers['displays:heartbeat'] = () => new Promise((r) => (answer = () => r({ now: Date.now(), takes })))
+      asked.length = 0
+      const { said, go } = asks(`${location.origin}/p/plan`)
+      await settle()
+      expect([said, shown(), asked.some((a) => a.what === 'displays:heartbeat'), location.pathname]).toEqual([['here'], [], false, '/'])
+      await act(async () => {
+        go()
+        await tick()
+      })
+      expect([said, shown(), location.pathname]).toEqual([['here', 'going'], ['mounts:openPage'], '/'])
+      const steps = history.length
+      answers['displays:heartbeat'] = () => ({ now: Date.now(), takes })
+      await act(async () => {
+        answer()
+        await tick()
+      })
+      expect([said, location.pathname, history.length]).toEqual([['here', 'going', 'gone'], '/p/plan', steps + 1])
+      expect(host.querySelector<HTMLIFrameElement>('.mount iframe')!.src).toMatch(/\/open\/ticket-1$/)
+      // Asked for once, as from its card
+      expect(shown()).toEqual(['mounts:openPage'])
+      // One for the page that is open is there already, and makes no step of its own
+      expect([await tap(`${location.origin}/p/plan`), location.pathname, history.length]).toEqual([['here', 'going', 'gone'], '/p/plan', steps + 1])
+      // And one about no page goes to Pages
+      expect([await tap('/'), location.pathname, loaded]).toEqual([['here', 'going', 'gone'], '/', []])
+    })
+
+    test('is loaded anew there where It does not answer in time, however late it does then, as over a line that has gone, and where it is in trouble', async () => {
+      await opened('/')
+      let answer = () => {}
+      answers['displays:heartbeat'] = () => new Promise((r) => (answer = () => r({ now: Date.now() })))
+      expect([await tap('/p/plan', 1300), loaded]).toEqual([['here', 'going', 'gone'], ['/p/plan']])
+      await act(async () => {
+        answer()
+        await tick()
+      })
+      expect(location.pathname).toBe('/')
+      answers['displays:heartbeat'] = () => Promise.reject(new Error('Server Error'))
+      expect([await tap('/p/plan'), location.pathname, loaded]).toEqual([['here', 'going', 'gone'], '/', ['/p/plan', '/p/plan']])
+    })
+
+    test.each([
+      ['answers after that', 200],
+      ['never does', 1300],
+    ])('takes nobody from where they have gone meanwhile, where It %s', async (_, for_) => {
+      await opened('/')
+      answers['displays:heartbeat'] = () => new Promise((r) => void (for_ < 1200 && setTimeout(r, 100, { now: Date.now() })))
+      const { navigate } = await import('./lib')
+      const { said, go } = asks('/p/plan')
+      await act(async () => {
+        go()
+        await tick()
+        navigate('/p/chess')
+        await tick(for_)
+      })
+      expect([said, location.pathname, loaded]).toEqual([['here', 'going', 'gone'], '/p/chess', []])
+    })
+
+    test('also while something the person did is still on its way, for which it would else wait on a line that has gone: that is kept in the browser', async () => {
+      await opened('/')
+      const { holdPending } = await import('./pending')
+      const done = holdPending('user-1')
+      answers['displays:heartbeat'] = () => new Promise(() => {})
+      expect([await tap('/p/plan', 1300), location.pathname, loaded]).toEqual([['here', 'going', 'gone'], '/', ['/p/plan']])
+      done()
+    })
+
+    test.each<[string, () => unknown]>([
+      ['has no connection', () => vi.spyOn(client, 'connectionState').mockReturnValue({ isWebSocketConnected: false })],
+      [
+        'is locked to a page',
+        () => {
+          watched['displays:mine'] = { ...DISPLAY, lockedTo: { id: 'page-2', slug: 'chess', title: 'Evening chess' }, lockEnded: false }
+        },
+      ],
+      [
+        'has the site of an earlier It',
+        () => {
+          service = { functions: 'current', version: '999.0.0' }
+        },
+      ],
+      ['has the finder open', () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))],
+    ])('is loaded anew there at once where this tab %s, and nothing is asked', async (why, is) => {
+      if (why.includes('earlier It')) is()
+      await opened('/')
+      if (!why.includes('earlier It'))
+        await act(async () => {
+          is()
+          await tick()
+        })
+      await redrawn()
+      const at = location.pathname
+      asked.length = 0
+      expect([await tap('/p/plan'), location.pathname, loaded]).toEqual([['here', 'going', 'gone'], at, ['/p/plan']])
+      expect(asked.filter((a) => a.what === 'displays:heartbeat')).toEqual([])
+    })
+
+    test('for the page that is open and could not be shown, loads it anew, as the person expects of a tap', async () => {
+      watched['artifacts:get'] = () => {
+        throw new Error('Server Error')
+      }
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'], shouldAdvanceTime: true })
+      try {
+        await opened('/p/plan')
+        await act(async () => void vi.advanceTimersByTime(6000))
+        await redrawn()
+      } finally {
+        vi.useRealTimers()
+      }
+      expect(host.querySelector('main[role="alert"]')?.textContent).toContain('That did not work')
+      expect([await tap('/p/plan'), loaded]).toEqual([['here', 'going', 'gone'], ['/p/plan']])
+    })
+
+    test('says nothing where it is signed out, hears of the tap too late, as one that was asleep does as it wakes, or is asked for no page of the site', async () => {
+      await opened('/')
+      expect(asks('/p/plan', Date.now() - 1).said).toEqual([])
+      for (const to of ['https://evil.example/p/plan', '/p/plan?second', '/p/plan#x', '/settings', '/p/a/b', '//evil.example/p/plan', 'http://'])
+        expect([to, asks(to).said]).toEqual([to, []])
+      await act(async () => root.unmount())
+      host.remove()
+      cookie = null
+      await opened('/')
+      expect(asks('/p/plan').said).toEqual([])
+    })
+
+    test('stays at the page it was tapped for, though an agent brought another up here while nobody was looking', async () => {
+      const view = vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      await opened('/p/chess')
+      await settle()
+      watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'chess', at: 7 } }
+      await redrawn()
+      // In front as soon as it is told to go, which is before it has gone
+      const { said, go } = asks('/p/plan')
+      await act(async () => {
+        go()
+        view.mockReturnValue('visible')
+        document.dispatchEvent(new Event('visibilitychange'))
+        await tick()
+      })
+      await redrawn()
+      expect([said, location.pathname]).toEqual([['here', 'going', 'gone'], '/p/plan'])
+    })
+
+    test('and what an agent brings up after it is shown, also where the tab was in sight all along', async () => {
+      await opened('/')
+      expect([await tap('/p/plan'), location.pathname]).toEqual([['here', 'going', 'gone'], '/p/plan'])
+      watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'chess', at: Date.now() } }
+      await redrawn()
+      await settle()
+      expect(location.pathname).toBe('/p/chess')
+    })
+
+    test('a workspace’s is gone to in the same way, and two tapped one after the other end at the second', async () => {
+      watched['artifacts:list'] = [...PAGES, { ...PAGES[1]!, id: 'page-9', slug: 'notes', title: 'Release notes', workspace: KEY, face: true }]
+      await opened('/p/plan')
+      const [first, second] = [asks(`/w/${KEY}`), asks('/p/chess')]
+      await act(async () => {
+        first.go()
+        second.go()
+        await tick()
+      })
+      expect([first.said, second.said, location.pathname]).toEqual([['here', 'going', 'gone'], ['here', 'going', 'gone'], '/p/chess'])
+      expect([await tap(`/w/${KEY}`), location.pathname, loaded]).toEqual([['here', 'going', 'gone'], `/w/${KEY}`, []])
+    })
+
+    test('offers what was typed in the page that is left, to be copied', async () => {
+      vi.doMock('./mount', async (real) => ({
+        ...(await real<typeof import('./mount')>()),
+        takeTyped: (_user: string, page: string) => (page === 'page-2' ? 'Olives, and the good bread' : ''),
+      }))
+      try {
+        watched['artifacts:get'] = { ...PAGES[1]!, machineSeenAt: Date.now(), said: null }
+        await opened('/p/chess')
+        expect(await tap('/p/plan')).toEqual(['here', 'going', 'gone'])
+        expect(document.querySelector('.toast-own-act')!.textContent).toBe('Copy what you typed')
+      } finally {
+        vi.doUnmock('./mount')
+      }
+    })
+  })
+
   // On a slow line the list of every page a person has is most of what there is to carry, and all of
   // it came before the page they opened
   describe('a tab opened by the link of a page', () => {

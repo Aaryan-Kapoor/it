@@ -20,7 +20,7 @@ import { Go } from './go'
 import { noteOpen, PagesGrid } from './grid'
 import { findable, noteSeen, type PageCardRow, pageCard, type WorkspaceCardRow, workspaceCard } from './grid-data'
 import { keepAskingMachines } from './heard'
-import { composing, guardTyping, openInSight, scrollByKeys, stillTyping } from './keys'
+import { composing, DIALOG_OR_MENU, guardTyping, openInSight, scrollByKeys, stillTyping } from './keys'
 import { usePageList } from './lately'
 import {
   api,
@@ -38,6 +38,7 @@ import {
   keepTo,
   learnClock,
   learnTakes,
+  loadAt,
   navigate,
   noteRegistered,
   opensChosen,
@@ -87,7 +88,7 @@ import { hasPending, watchPending } from './pending'
 import { useFits } from './pop'
 import { backendClock, lastWord, startReports } from './presence'
 import { guardPresses } from './press'
-import { dropPushHere, mendPush, turnOffPush } from './push'
+import { dropPushHere, hearTaps, mendPush, turnOffPush } from './push'
 import { keepAsking, listsBack, listsToo, pageBeforeLists, useKept, useListsNow, useOld, useUnanswered } from './quietly'
 import { ReloadNotice } from './reload'
 import { ServiceNotice, Updated } from './service'
@@ -744,7 +745,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     (path: string, page: { id: string; version: number | null }) => {
       if (page.version === null) return
       const timing = pageTiming()
-      const request = askForPage(convex, page.id as Id<'artifacts'>, () => here.current && location.pathname === path)
+      const request = askForPage(convex, page.id as Id<'artifacts'>, () => here.current && (location.pathname === path || clicked.current?.path === path))
       // The person may leave before the view takes the request and handles its failure.
       void request.catch(() => {})
       clicked.current = { path, scope, id: page.id, request, timing, at: performance.now() }
@@ -1113,12 +1114,12 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // and goes to it as it is next looked at, unless another tab has brought it up by then
   const inView = useSyncExternalStore(watchView, () => document.visibilityState !== 'hidden')
   const waited = useRef(false)
+  // Another tab may have taken up a later one meanwhile: what is kept only goes forward. Where the
+  // browser has no room for it, this tab goes by its own, and one opened afresh starts from there
+  const taken = useCallback((at: number) => void keepIn(localStorage, shownKey, String(Math.max(at, Number(localStorage.getItem(shownKey) ?? 0)))), [shownKey])
   useEffect(() => {
     if (display === undefined || display === null) return
     const showing = display.showing
-    // Another tab may have taken up a later one meanwhile: what is kept only goes forward. Where the
-    // browser has no room for it, this tab goes by its own, and one opened afresh starts from there
-    const taken = (at: number) => void keepIn(localStorage, shownKey, String(Math.max(at, Number(localStorage.getItem(shownKey) ?? 0))))
     if (shownAt.current === null) {
       shownAt.current = showing?.at ?? 0
       taken(shownAt.current)
@@ -1173,7 +1174,79 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     const had = pageAt(location.pathname, pages, givenHere)
     if (had) sayBroughtOver(had)
     navigate(workspace ? `/w/${workspace}` : `/p/${encodeURIComponent(showing.slug)}`)
-  }, [display, shownKey, pages, listsNow, inView, givenHere])
+  }, [display, shownKey, taken, pages, listsNow, inView, givenHere])
+
+  /**
+   * Whether this tab can go to an address by itself for a notification that was tapped. Not on a
+   * display that is locked or not known yet, with something open over what is shown, with the site
+   * of an earlier It, with no connection, or to what stands here already and could not be shown.
+   */
+  const inPlace = (to: string): boolean =>
+    convex.connectionState().isWebSocketConnected &&
+    display != null &&
+    display.lockedTo == null &&
+    !(service?.version !== undefined && newer(service.version, version)) &&
+    !openInSight(DIALOG_OR_MENU) &&
+    !(to === location.pathname && openInSight(NOT_SHOWN))
+  /**
+   * Goes to the address of a notification that was tapped, or gives nothing where this tab is not
+   * to be taken anywhere. It goes there as for a press, once It has just answered it: a tab that
+   * slept may take its connection for one that is there, and would wait on it at length. Otherwise
+   * it loads itself anew there, with what the person had typed in the page kept for them. So it does
+   * with a press still on its way, which is kept in the browser and sent from there. Where this tab
+   * has gone elsewhere while It was waited for, by the person, by a later tap or for an agent, that
+   * came last, and the tap takes them nowhere.
+   */
+  const taps = useRef(0)
+  const goTapped = (to: string): (() => Promise<void>) | null => {
+    if (!(A_PAGE.test(to) || to === '/') || leaving || stillIn) return null
+    return async () => {
+      // It is what the person asks for now: what an agent brought up here before it, and nobody
+      // had seen, does not take them from it. What one brings up from here on is shown as ever
+      if (shownAt.current !== null) {
+        shownAt.current = Math.max(shownAt.current, display?.showing?.at ?? 0)
+        taken(shownAt.current)
+      }
+      opening.current = false
+      waited.current = false
+      const tap = ++taps.current
+      if (inPlace(to)) {
+        const from = location.pathname
+        const by = Date.now() + THERE_MS
+        const answered = Promise.race([
+          convex.mutation(api.displays.heartbeat, { key }).then(
+            () => true,
+            () => false,
+          ),
+          new Promise<boolean>((r) => setTimeout(r, THERE_MS, false)),
+        ])
+        // The page is asked for meanwhile, by what the list says is there
+        const slug = pageAt(to, pages, null)
+        const page = (pages as { id: string; slug: string; version: number | null; face?: boolean }[] | undefined)?.find((p) => p.slug === slug)
+        if (slug && page && to !== location.pathname) {
+          // (one that a workspace shows is asked for as the workspace is gone to, where its own address leads in the owner's browser)
+          if (!page.face || to.startsWith('/w/')) askAhead(to, page)
+          askPage(slug)
+        }
+        // (looked at by the clock as well, since a browser is late with the timers of a tab nobody looks at)
+        const there = (await answered) && Date.now() <= by
+        const elsewhere = tap !== taps.current || location.pathname !== from
+        if (!elsewhere && there && canGo.current(to)) {
+          const had = pageAt(location.pathname, pages, givenHere)
+          if (had && location.pathname !== to) sayBroughtOver(had)
+          return navigate(to)
+        }
+        if (clicked.current?.path === to && location.pathname !== to) clicked.current = null
+        if (elsewhere) return
+      }
+      loadAt(to)
+    }
+  }
+  const canGo = useRef(inPlace)
+  canGo.current = inPlace
+  const tapped = useRef(goTapped)
+  tapped.current = goTapped
+  useEffect(() => hearTaps((to) => tapped.current(to)), [])
 
   const signOut = async () => {
     // The paired view goes at once. Then, as far as each can be done: nothing more is pushed
@@ -1289,7 +1362,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: as it is come to, and not again for a list that comes after
   useLayoutEffect(() => {
     const face = openWorkspace && (pages as { id: string; slug: string; version: number | null }[] | undefined)?.find((p) => p.slug === openFace)
-    if (face) askAhead(path, face)
+    if (face && clicked.current?.path !== path) askAhead(path, face)
   }, [path])
   useEffect(() => {
     if (openWorkspace || openSlug) noteOpen(openWorkspace ? { workspace: openWorkspace } : { slug: openSlug })
@@ -1875,10 +1948,14 @@ function ShownBy({ slug, onSaid }: { slug: string; onSaid: (said: { slug: string
   return null
 }
 
-/** For how long something is asked ahead of the view that shows it. */
-const EARLY_MS = 30_000
+/** How long It has to answer a tab before the tab goes to a tapped notification's page otherwise: less than the site's worker waits for it (public/sw.js). */
+const THERE_MS = 1_200
+/** What stands in the place of a page, or of a view, that could not be shown. */
+const NOT_SHOWN = 'main[role="alert"], .mount-note[role="alert"]'
 /** For how long what was asked for ahead may be shown. The ticket to it lasts a minute from when it is given. */
 const AHEAD_MS = 30_000
+/** For how long something is asked ahead of the view that shows it. */
+const EARLY_MS = 30_000
 /** The address of a page or of a workspace. */
 const A_PAGE = /^\/[pw]\/[^/]+$/
 /** Hears of the tab coming into view or going out of sight. */
