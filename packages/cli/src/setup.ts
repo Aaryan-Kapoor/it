@@ -727,6 +727,12 @@ interface Adapter {
    */
   stale?(at: Place, was: Installation | undefined): boolean
   /**
+   * Whether the app runs something else than this version writes, though it is the version that
+   * was put in: changed in the app since, by whoever. Setup puts the add-on in again for it, and
+   * the connector, which nobody asked, leaves it, and says that it is not as It wrote it.
+   */
+  changed?(at: Place): boolean
+  /**
    * `wrote` records ownership before a file changes and after its replacement finishes. `restart`
    * says that the app reads something new only once it starts again, though the build of the
    * add-on's code is the one it had.
@@ -1205,6 +1211,10 @@ const ADAPTERS: Partial<Record<Harness, Adapter>> = {
       const written = textOf(path.join(addonDir('codex'), ...CODEX_HOOKS_REL.split('/')))
       return hookUnrunnable(written) !== undefined && !addonHookCommand('codex', shim()).startsWith('"')
     },
+    changed(at) {
+      const { wrote, runs } = codexOurs(settingsAt(at, 'CODEX_HOME', '.codex'))
+      return runs !== null && runs !== wrote
+    },
     async remove(at, was) {
       if (await unplaced(this, at, was)) return NOWHERE
       const env = envAt(this.profile, at)
@@ -1309,17 +1319,17 @@ const CONTENT_IN_TABLE = /(?:^|[{,])\s*(?:trusted_content_hash|"trusted_content_
 
 /**
  * The contents of It's plugin that Codex approved the hooks of, as Codex keeps them for each hook
- * in its settings (`trusted_content_hash` under `[hooks.state."it-bridge@it:..."]`), whether an
- * approval of any hook of It's is noted there at all, and whether a value of It's could not be
+ * in its settings (`trusted_content_hash` under `[hooks.state."it-bridge@it:..."]`), how many
+ * hooks of It's have an approval noted there at all, and whether a value of It's could not be
  * read. A Codex before 0.167 noted no contents, and approved a hook by its own text alone
  * (`trusted_hash`). One that the person switched off is noted there too (`enabled = false`),
  * approved or not, and that is no approval. Codex writes each
  * hook as a table of its own, and a person may write the same as dotted keys or an inline table,
  * with either kind of quotation mark: all of those are read.
  */
-export function codexApproved(config: string): { noted: boolean; contents: string[]; unread: boolean } {
+export function codexApproved(config: string): { noted: number; contents: string[]; unread: boolean } {
   const contents: string[] = []
-  let noted = false
+  const noted = new Set<string>()
   let unread = false
   let table = ''
   const ours = (key: string) => /(^|\.)\s*["']it-bridge@it:/.test(key) && /^\s*hooks\s*\.\s*state\s*\./.test(key)
@@ -1337,7 +1347,8 @@ export function codexApproved(config: string): { noted: boolean; contents: strin
     if (!ours(key)) continue
     const value = pair[2]!
     const inTable = value.trimStart().startsWith('{')
-    noted ||= TRUST_KEY.test(pair[1]!) || CONTENT_KEY.test(pair[1]!) || (inTable && (TRUST_IN_TABLE.test(value) || CONTENT_IN_TABLE.test(value)))
+    if (TRUST_KEY.test(pair[1]!) || CONTENT_KEY.test(pair[1]!) || (inTable && (TRUST_IN_TABLE.test(value) || CONTENT_IN_TABLE.test(value))))
+      noted.add(/["'](it-bridge@it:[^"']*)["']/.exec(key)?.[1] ?? key)
     if (CONTENT_KEY.test(pair[1]!)) {
       const said = tomlString(value)
       if (said === undefined) unread = true
@@ -1349,7 +1360,7 @@ export function codexApproved(config: string): { noted: boolean; contents: strin
       else contents.push(said)
     }
   }
-  return { noted, contents, unread }
+  return { noted: noted.size, contents, unread }
 }
 
 /**
@@ -1402,6 +1413,8 @@ export function codexHooksPending(home = process.env.CODEX_HOME || path.join(os.
   const { noted, contents, unread } = codexApproved(codexConfig(home) || '')
   if (unread) return false
   const folder = codexPluginFolder(home)
+  // Approved one by one in Codex, and not all of them: it goes on asking for the rest, and runs none of those
+  if (noted && noted < hookCommands(folder ? textOf(path.join(folder, 'hooks', 'hooks.json')) : null).length) return true
   const now = () => (folder ? codexPluginHash(folder) : null)
   if (contents.length) {
     const hash = now()
@@ -1479,14 +1492,17 @@ export interface NotFromHere {
 }
 const IN_CODEX = 'start Codex on that machine and choose “Trust all and continue” there.'
 function notFromHere(err: unknown): NotFromHere {
-  const { why, line, off } = err instanceof NotApproved ? err : { why: 'ended' as const, line: undefined, off: undefined }
+  const {
+    why,
+    names: { line, off, setting },
+  } = err instanceof NotApproved ? err : new NotApproved('ended')
   const said: Record<Why, string> = {
     missing: 'Codex’s command could not be started there, so nothing was approved.',
-    timeout: `Codex did not answer in time. Try again, or ${IN_CODEX}`,
-    ended: `Codex stopped before it had answered. Try again, or ${IN_CODEX}`,
+    timeout: `Codex did not answer in time there. It asks again in a few minutes. Or ${IN_CODEX}`,
+    ended: `Codex stopped before it had answered there. It asks again in a few minutes. Or ${IN_CODEX}`,
     unknown: `This version of Codex does not take an approval from It, so nothing was approved. Instead, ${IN_CODEX}`,
     settings: `Codex cannot read its settings file there${line ? `, which has a mistake on line ${line}` : ''}. Nothing was approved.`,
-    hooks_off: 'Codex has hooks turned off altogether there, with `hooks = false` under `[features]` in its settings, so it would run none that you approve.',
+    hooks_off: `Codex has hooks turned off altogether there, with \`${setting} = false\` under \`[features]\` in its settings, so it would run none that you approve.`,
     switched_off: `${off === undefined ? 'Hooks' : off === 1 ? 'One of the hooks' : `${off} of the hooks`} of It’s ${off === 1 ? 'is' : 'are'} switched off in Codex there, which would not run ${off === 1 ? 'it' : 'them'} though you approved. Switch ${off === 1 ? 'it' : 'them'} on with \`/hooks\` in Codex on that machine.`,
     not_listed: 'Codex lists no hooks of It’s there, so there is nothing to approve. Run `it setup` in a terminal on that machine.',
     not_ours: 'What Codex has under It’s name there is not as It wrote it, so It does not approve it. Run `it setup` in a terminal on that machine.',
@@ -2512,6 +2528,7 @@ export async function connect(
   // The same where a file this program may write is not as this version would have it, though
   // the add-on's own version is this one: Codex's rules, which are no part of it
   if (doing === 'nothing' && adapter.stale?.(at, was)) doing = 'install'
+  if (doing === 'nothing' && !forLog && adapter.changed?.(at)) doing = 'install'
   if (doing === 'nothing') {
     if (id === 'codex') {
       const warning = codexRulesWarning(settingsAt(at, 'CODEX_HOME', '.codex'))

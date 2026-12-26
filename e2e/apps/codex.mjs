@@ -826,8 +826,25 @@ trust_level = "trusted"
     inRed && afterChange === NONE && noted(readFileSync(settingsFile, 'utf8')).length === 0,
     JSON.stringify({ row: await words(row), afterChange }),
   )
-  writeFileSync(changedFile, whole)
-  await row.getByRole('button', { name: /^Review/ }).waitFor({ timeout: 45_000 })
+  /** What the page says to do about it, done: `it setup` on that machine. Whether the hooks can then be looked at again. */
+  const putRight = async () => {
+    const r = await it(['setup', '--only', 'codex', '--no-service'], { ms: 300_000 })
+    return (
+      r.code === 0 &&
+      (await row
+        .getByRole('button', { name: /^Review/ })
+        .waitFor({ timeout: 45_000 })
+        .then(
+          () => true,
+          () => false,
+        ))
+    )
+  }
+  check(
+    'which `it setup` puts right, as the page says, without approving anything',
+    (await putRight()) && readFileSync(changedFile).equals(whole) && JSON.stringify(await says()) === NONE,
+    await words(row),
+  )
   // Changed in It's own folder as well, and taken from there by Codex's own command, the two are
   // the same, and neither is what It writes: it is not even offered
   const source = path.join(itHome, 'addons', 'codex', 'plugins', 'it-bridge', 'hooks', 'hooks.json')
@@ -843,15 +860,29 @@ trust_level = "trusted"
       (await row.getByRole('button', { name: /^Review/ }).count()) === 0,
     JSON.stringify({ commands: both.map((h) => h.command), notOffered }),
   )
-  writeFileSync(source, written)
-  await codex(['plugin', 'add', 'it-bridge@it'])
-  await row.getByRole('button', { name: /^Review/ }).waitFor({ timeout: 45_000 })
+  check(
+    'and `it setup` puts both right as well',
+    (await putRight()) && readFileSync(source).equals(written) && (await itsHooks()).every((h) => h.command === hooks[0].command),
+    await words(row),
+  )
   // One that the person switched off in Codex would not run though it were approved: the page says so
   const switchedOn = readFileSync(settingsFile, 'utf8')
   const stop = both.find((h) => h.eventName === 'stop').key
   await running.request('config/batchWrite', { edits: [{ keyPath: 'hooks.state', value: { [stop]: { enabled: false } }, mergeStrategy: 'upsert' }] })
   const oneOff = await shownAs(/One of the hooks of It’s is switched off in Codex there/, 60_000)
-  check('with one of them switched off in Codex, the page says that it would not run though it were approved', !oneOff.startsWith('(never)'), oneOff)
+  // Also once the machine has looked at Codex again, which it does within seconds of its settings changing
+  await sleep(8000)
+  check(
+    'with one of them switched off in Codex, the page says that it would not run though it were approved, and goes on saying so',
+    !oneOff.startsWith('(never)') && (await words(row)).includes('is switched off in Codex there') && (await codexState())?.addon === 'needs_approval',
+    JSON.stringify({ oneOff, now: await words(row), state: await codexState() }),
+  )
+  writeFileSync(settingsFile, switchedOn)
+  // Approved one by one in Codex, and one left out: it is not said to be approved
+  const some = Object.fromEntries((await itsHooks()).slice(1).map((h) => [h.key, { trusted_hash: h.currentHash }]))
+  await running.request('config/batchWrite', { edits: [{ keyPath: 'hooks.state', value: some, mergeStrategy: 'upsert' }] })
+  const partly = await codexState()
+  check('with three of the four approved in Codex itself, It says that it still needs approval', partly?.addon === 'needs_approval', JSON.stringify(partly))
   writeFileSync(settingsFile, switchedOn)
   // As It wrote it again, it is looked at again, and approved
   const settingsBefore = readFileSync(settingsFile, 'utf8')

@@ -118,7 +118,7 @@ if (by === 'own') {
 const why = (asked: Promise<unknown>) =>
   asked.then(
     () => 'ok',
-    (err) => (err instanceof NotApproved ? [err.why, ...(err.line ? [err.line] : [])].join(' ') : String(err)),
+    (err) => (err instanceof NotApproved ? [err.why, ...Object.values(err.names)].join(' ') : String(err)),
   )
 const EVENTS = ['sessionStart', 'userPromptSubmit', 'postToolUse', 'stop']
 
@@ -229,14 +229,16 @@ describe('a Codex that cannot be asked', () => {
     expect(await why(codexHooks(at, ours()))).toBe('not_listed')
     const broken = codex({ hooks: [], refuses: { 'config/read': 'failed to load configuration: C:\\Users\\me\\.codex\\config.toml:7:1: invalid' } })
     expect(await why(codexHooks(broken.at, ours()))).toBe('settings 7')
-    expect(await why(codexHooks(codex({ hooks: [], config: { features: { hooks: false } } }).at, ours()))).toBe('hooks_off')
+    expect(await why(codexHooks(codex({ hooks: [], config: { features: { hooks: false } } }).at, ours()))).toBe('hooks_off hooks')
+    // Under the name Codex had for it before
+    expect(await why(codexHooks(codex({ hooks: [], config: { features: { codex_hooks: false } } }).at, ours()))).toBe('hooks_off codex_hooks')
+    expect(await why(codexHooks(codex({ hooks: [], config: { features: { hooks: true } } }).at, ours()))).toBe('not_listed')
   })
 
   test('to run what is approved, since the person has hooks of It’s switched off in it, is not told that they are approved', async () => {
     const shown = await codexHooks(codex({ hooks: EVENTS.map((e) => hook(e, { enabled: true })) }).at, ours())
     const c = codex({ hooks: EVENTS.map((e) => hook(e, { enabled: e !== 'stop' })) })
-    expect(await why(approveCodexHooks(c.at, ours(), shown))).toBe('switched_off')
-    await expect(codexHooks(c.at, ours())).rejects.toMatchObject({ off: 1 })
+    expect(await why(approveCodexHooks(c.at, ours(), shown))).toBe('switched_off 1')
     expect(c.writes()).toEqual([])
   })
 })

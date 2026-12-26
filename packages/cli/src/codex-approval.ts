@@ -67,10 +67,11 @@ export type Why =
 export class NotApproved extends Error {
   constructor(
     readonly why: Why,
-    /** The line of Codex's settings file that it could not read, where it said one. */
-    readonly line?: number,
-    /** How many of It's hooks are switched off, where that is why. */
-    readonly off?: number,
+    /**
+     * What the words for the person name: the line of Codex's settings file that it could not
+     * read, how many of It's hooks are switched off, or the setting that has every hook off.
+     */
+    readonly names: { line?: number; off?: number; setting?: string } = {},
   ) {
     super(why)
   }
@@ -101,6 +102,11 @@ class Refused extends Error {}
 const lineIn = (err: unknown): number | undefined => {
   const at = err instanceof Refused ? /config\.toml:(\d{1,7})(?::\d+)?\b/.exec(err.message)?.[1] : undefined
   return at === undefined ? undefined : Number(at)
+}
+/** A refusal as why nothing was approved: a mistake in Codex's settings where it names a line of them, and otherwise `why`. */
+const refusedFor = (err: unknown, why: Why): NotApproved => {
+  const line = lineIn(err)
+  return line === undefined ? new NotApproved(why) : new NotApproved('settings', { line })
 }
 
 /**
@@ -271,16 +277,18 @@ async function itsHooks(at: CodexHere, ours: Ours, ask: Ask): Promise<Listed[]> 
   try {
     answer = (await ask('hooks/list', { cwds: [at.cwd] })) as typeof answer
   } catch (err) {
-    throw err instanceof Refused ? new NotApproved(lineIn(err) === undefined ? 'unknown' : 'settings', lineIn(err)) : err
+    throw err instanceof Refused ? refusedFor(err, 'unknown') : err
   }
   if (!Array.isArray(answer?.data)) throw new NotApproved('unknown')
   const listed = answer.data.flatMap((entry) => entry?.hooks ?? []).filter((h) => (h as Listed | null)?.pluginId === ours.plugin)
   if (!listed.length) {
     // Codex lists no plugin's hook where it cannot read its settings, or has hooks turned off in them, and says neither here
     const settings = (await ask('config/read', { includeLayers: false }).catch((err) => {
-      if (lineIn(err) !== undefined) throw new NotApproved('settings', lineIn(err))
-    })) as { config?: { features?: { hooks?: unknown } | null } } | undefined
-    throw new NotApproved(settings?.config?.features?.hooks === false ? 'hooks_off' : 'not_listed')
+      if (lineIn(err) !== undefined) throw refusedFor(err, 'settings')
+    })) as { config?: { features?: Record<string, unknown> | null } } | undefined
+    // By the name Codex has for it now, or the older one it still takes
+    const setting = ['hooks', 'codex_hooks'].find((name) => settings?.config?.features?.[name] === false)
+    throw setting ? new NotApproved('hooks_off', { setting }) : new NotApproved('not_listed')
   }
   if (!listed.every(isListed)) throw new NotApproved('unknown')
   const right =
@@ -297,7 +305,7 @@ async function itsHooks(at: CodexHere, ours: Ours, ask: Ask): Promise<Listed[]> 
     )
   if (!right) throw new NotApproved('not_ours')
   const off = listed.filter((h) => h.enabled === false).length
-  if (off) throw new NotApproved('switched_off', undefined, off)
+  if (off) throw new NotApproved('switched_off', { off })
   return listed
 }
 
@@ -334,7 +342,7 @@ export async function approveCodexHooks(at: CodexHere, ours: Ours, shown: Shown)
     try {
       await written(ask, [{ keyPath: 'hooks.state', value, mergeStrategy: 'upsert' }])
     } catch (err) {
-      throw err instanceof Refused ? new NotApproved(lineIn(err) === undefined ? 'refused' : 'settings', lineIn(err)) : err
+      throw err instanceof Refused ? refusedFor(err, 'refused') : err
     }
     if ((await itsHooks(at, ours, ask)).some(asks)) throw new NotApproved('still_asked')
   })
