@@ -1300,15 +1300,20 @@ const tomlString = (text: string): string | undefined => {
   return m ? (m[1] !== undefined ? m[1].replace(/\\(["\\])/g, '$1') : m[2]) : undefined
 }
 
+/** The key Codex keeps an approval under, by the hook's own text, bare or in either quotation mark. */
+const TRUST_KEY = /(?:^|\.)\s*(?:trusted_hash|"trusted_hash"|'trusted_hash')\s*$/
+const TRUST_IN_TABLE = /(?:^|[{,])\s*(?:trusted_hash|"trusted_hash"|'trusted_hash')\s*=/
 /** The key Codex keeps the approved contents under, bare or in either quotation mark. */
 const CONTENT_KEY = /(?:^|\.)\s*(?:trusted_content_hash|"trusted_content_hash"|'trusted_content_hash')\s*$/
 const CONTENT_IN_TABLE = /(?:^|[{,])\s*(?:trusted_content_hash|"trusted_content_hash"|'trusted_content_hash')\s*=/
 
 /**
  * The contents of It's plugin that Codex approved the hooks of, as Codex keeps them for each hook
- * in its settings (`trusted_content_hash` under `[hooks.state."it-bridge@it:..."]`), whether any
- * hook of It's is noted there at all, and whether a value of It's could not be read. A Codex
- * before 0.167 noted no contents, and approved a hook by its own text alone. Codex writes each
+ * in its settings (`trusted_content_hash` under `[hooks.state."it-bridge@it:..."]`), whether an
+ * approval of any hook of It's is noted there at all, and whether a value of It's could not be
+ * read. A Codex before 0.167 noted no contents, and approved a hook by its own text alone
+ * (`trusted_hash`). One that the person switched off is noted there too (`enabled = false`),
+ * approved or not, and that is no approval. Codex writes each
  * hook as a table of its own, and a person may write the same as dotted keys or an inline table,
  * with either kind of quotation mark: all of those are read.
  */
@@ -1324,20 +1329,20 @@ export function codexApproved(config: string): { noted: boolean; contents: strin
     if (header) {
       // An array of tables is never It's
       table = header[1] === '[[' ? '\u0000' : header[2]!
-      noted ||= ours(table)
       continue
     }
     const pair = /^\s*((?:[^=\s"']+|"(?:[^"\\]|\\.)*"|'[^']*'|\s*\.\s*)+?)\s*=\s*(.*)$/.exec(line)
     if (!pair) continue
     const key = table ? `${table}.${pair[1]}` : pair[1]!
     if (!ours(key)) continue
-    noted = true
     const value = pair[2]!
+    const inTable = value.trimStart().startsWith('{')
+    noted ||= TRUST_KEY.test(pair[1]!) || CONTENT_KEY.test(pair[1]!) || (inTable && (TRUST_IN_TABLE.test(value) || CONTENT_IN_TABLE.test(value)))
     if (CONTENT_KEY.test(pair[1]!)) {
       const said = tomlString(value)
       if (said === undefined) unread = true
       else contents.push(said)
-    } else if (value.trimStart().startsWith('{') && CONTENT_IN_TABLE.test(value)) {
+    } else if (inTable && CONTENT_IN_TABLE.test(value)) {
       const at = CONTENT_IN_TABLE.exec(value)!
       const said = tomlString(value.slice(at.index + at[0].length))
       if (said === undefined) unread = true

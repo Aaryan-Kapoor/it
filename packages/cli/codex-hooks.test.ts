@@ -140,6 +140,18 @@ describe('whether Codex has yet to run It’s hooks', () => {
     expect(codexHooksPending(codex)).toBe(false)
   })
 
+  test('yes where all that is noted of It’s hooks is that the person switched one off, which is no approval, in any way TOML has of saying it', () => {
+    const key = '"it-bridge@it:hooks/hooks.json:stop:0:0"'
+    for (const off of [`[hooks.state.${key}]\nenabled = false\n`, `[hooks.state]\n${key} = { enabled = false }\n`, `[hooks.state]\n${key}.enabled = false\n`]) {
+      expect([off, codexApproved(off)]).toEqual([off, { noted: false, contents: [], unread: false }])
+      writeFileSync(path.join(codex, 'config.toml'), off)
+      expect([off, codexHooksPending(codex)]).toEqual([off, true])
+    }
+    // Switched off and approved, it is approved: whether it runs is another matter
+    writeFileSync(path.join(codex, 'config.toml'), `${approved(codexPluginHash(plugin))}enabled = false\n`)
+    expect(codexHooksPending(codex)).toBe(false)
+  })
+
   test('only the version of the plugin Codex runs counts: the newest it keeps, whatever an older one holds', () => {
     const older = codexPluginHash(plugin)!
     const newer = path.join(path.dirname(plugin), '0.2.0')
