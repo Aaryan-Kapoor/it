@@ -376,13 +376,33 @@ body.is-grabbing-scrollbar {
   user-select: none;
 }
 
+/* A dot fades down and up in forty small steps, along the curve of ease-in-out. A smooth fade has
+   the whole window put together anew for every frame of the screen, for as long as the dot is there,
+   which was most of what a page left open cost. No step is larger than a twenty-fourth of its light */
 @keyframes dot-breathe {
   0%,
   100% {
     opacity: 1;
+    animation-timing-function: steps(5);
+  }
+  12.5%,
+  87.5% {
+    opacity: 0.929;
+    animation-timing-function: steps(5);
+  }
+  25%,
+  75% {
+    opacity: 0.725;
+    animation-timing-function: steps(5);
+  }
+  37.5%,
+  62.5% {
+    opacity: 0.521;
+    animation-timing-function: steps(5);
   }
   50% {
     opacity: 0.45;
+    animation-timing-function: steps(5);
   }
 }
 @keyframes spin {
@@ -1909,7 +1929,8 @@ a.card-preview {
   -webkit-backdrop-filter: blur(12px) saturate(160%);
   padding: 0 8px;
   border-radius: var(--r-pill);
-  animation: pill-in 0.28s var(--ease-out) both;
+  /* Not held on to once it is over, as it ends in how the chip is anyway: held, it kept the browser a surface for each chip */
+  animation: pill-in 0.28s var(--ease-out) backwards;
 }
 
 .card-live {
@@ -1973,7 +1994,7 @@ a.card-preview {
   padding: 0 6px;
   z-index: 5;
   box-shadow: 0 0 0 2px var(--bg);
-  animation: badge-pop 0.36s var(--ease-out) both;
+  animation: badge-pop 0.36s var(--ease-out) backwards;
 }
 
 @keyframes badge-pop {
@@ -2002,13 +2023,15 @@ a.card-preview {
   background: var(--chip-bg);
   border: 1px solid var(--chip-line);
   box-shadow: var(--chip-shadow);
-  backdrop-filter: blur(14px) saturate(160%);
-  -webkit-backdrop-filter: blur(14px) saturate(160%);
   opacity: 0;
   transform: translateY(4px) scale(0.96);
+  /* What is under it is blurred until it has faded away, and only while it is there to be seen: a
+     tray that blurs is a surface of its own to the browser, seen or not, and every card has one */
   transition:
     opacity 0.16s var(--ease-swift),
-    transform 0.2s var(--ease-out);
+    transform 0.2s var(--ease-out),
+    backdrop-filter 0s linear 0.2s,
+    -webkit-backdrop-filter 0s linear 0.2s;
   z-index: 6;
   pointer-events: none;
 }
@@ -2018,6 +2041,10 @@ a.card-preview {
   opacity: 1;
   transform: none;
   pointer-events: auto;
+  backdrop-filter: blur(14px) saturate(160%);
+  -webkit-backdrop-filter: blur(14px) saturate(160%);
+  /* The last is of a screen that cannot hover, below: how long a tray that a tap closes is there to fade */
+  transition-delay: 0s, 0s, 0s, 0s, 0.2s;
 }
 
 .card-action {
@@ -2207,6 +2234,8 @@ input.card-title::selection {
     transition:
       opacity 0.16s var(--ease-swift),
       transform 0.2s var(--ease-out),
+      backdrop-filter 0s linear 0.2s,
+      -webkit-backdrop-filter 0s linear 0.2s,
       visibility 0s linear 0.2s;
   }
   .page-card.is-menu-open .card-actions {
@@ -2214,6 +2243,8 @@ input.card-title::selection {
     transform: none;
     pointer-events: auto;
     visibility: visible;
+    backdrop-filter: blur(14px) saturate(160%);
+    -webkit-backdrop-filter: blur(14px) saturate(160%);
     transition-delay: 0s;
   }
   .card-action {
@@ -5216,9 +5247,14 @@ form.row-main {
     gap: 4px;
   }
 }
-/* While It is waited for, the mark breathes */
+/* While It is waited for, the mark breathes: smoothly, and not in steps as the dots do, since a step is seen sooner on something large */
+@keyframes mark-breathe {
+  50% {
+    opacity: 0.45;
+  }
+}
 .splash[role="status"] .mark {
-  animation: dot-breathe 2.4s ease-in-out infinite;
+  animation: mark-breathe 2.4s ease-in-out infinite;
 }
 
 .door-card {
