@@ -1272,6 +1272,11 @@ function piecesOf(stream: ReadableStream<Uint8Array>): Pieces {
   }
 }
 
+/** How many requests this program has sent by `direct` to each place, by its origin, that have not been answered yet. */
+const unanswered = new Map<string, number>()
+/** How many requests this program has sent by `direct` to the place an address is at that have not been answered yet. */
+export const awaited = (address: string): number => unanswered.get(new URL(address).origin) ?? 0
+
 /**
  * One request to It's backend or its door, taken and answered as `fetch` takes and answers one,
  * and sent as `ask` sends it: on a connection of this program's own, which no proxy named in
@@ -1308,22 +1313,30 @@ export async function direct(
     throw unsendable('a header of it cannot be one')
   }
   headers.set('host', url.host)
-  const answered = await ask(
-    // An address that names no port means the one plain http is asked at. One that names a port means that port and no other
-    { host: url.hostname.replace(/^\[|\]$/g, ''), port: url.port === '' ? 80 : Number(url.port) },
-    {
-      method: init.method?.toUpperCase(),
-      path: `${url.pathname}${url.search}`,
-      headers,
-      body:
-        body instanceof ArrayBuffer
-          ? new Uint8Array(body)
-          : stream
-            ? piecesOf(body as ReadableStream<Uint8Array>)
-            : (body as string | Uint8Array | Pieces | undefined),
-      signal: init.signal ?? undefined,
-    },
-  )
+  unanswered.set(url.origin, (unanswered.get(url.origin) ?? 0) + 1)
+  let answered: Answered
+  try {
+    answered = await ask(
+      // An address that names no port means the one plain http is asked at. One that names a port means that port and no other
+      { host: url.hostname.replace(/^\[|\]$/g, ''), port: url.port === '' ? 80 : Number(url.port) },
+      {
+        method: init.method?.toUpperCase(),
+        path: `${url.pathname}${url.search}`,
+        headers,
+        body:
+          body instanceof ArrayBuffer
+            ? new Uint8Array(body)
+            : stream
+              ? piecesOf(body as ReadableStream<Uint8Array>)
+              : (body as string | Uint8Array | Pieces | undefined),
+        signal: init.signal ?? undefined,
+      },
+    )
+  } finally {
+    const left = unanswered.get(url.origin)! - 1
+    if (left) unanswered.set(url.origin, left)
+    else unanswered.delete(url.origin)
+  }
   if (answered.status > 599) throw notHttp()
   const empty = answered.status === 204 || answered.status === 205 || answered.status === 304
   return new Response(empty ? null : new Uint8Array(answered.body), { status: answered.status, headers: answered.headers })

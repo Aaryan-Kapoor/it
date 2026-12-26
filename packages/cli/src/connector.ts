@@ -127,6 +127,7 @@ import {
   t3Running,
   t3RunsIn,
   t3RunsNow,
+  t3Said,
   t3Search,
   t3Send,
   t3Server,
@@ -2082,6 +2083,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * been looked for in vain that often, or the connector stops.
    */
   const t3Follows = new Map<string, { at: number; misses: number; retries: number }>()
+  /** What T3 Code said to the last of those looks, which the next goes by as well. */
+  const t3SaidLately = t3Said()
   /** The look this connector is to have again by itself, by the conversation. */
   const followTimers = new Map<string, ReturnType<typeof setTimeout>>()
   /** The conversation each one carries on as, since It was told so by this connector. */
@@ -2135,7 +2138,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       const s = sessions.get(k)
       return (s !== undefined && Date.now() - s.seen < LIVE_MS) || turnRunning(k, Date.now())
     }
-    void t3Running(server, { harness: session.harness, ids, cwd: conversationFolder(session) }, thread)
+    void t3Running(server, { harness: session.harness, ids, cwd: conversationFolder(session) }, thread, undefined, t3SaidLately)
       .catch(() => undefined)
       .then(async (found) => {
         if (!found) return next(misses < 3 ? FOLLOW_SOON_MS : FOLLOW_SELDOM_MS, misses + 1)
