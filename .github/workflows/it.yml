@@ -251,6 +251,13 @@ jobs:
           program="$(find "$IT_HOME/backend/bin" -type f -name 'convex-local-backend*' 2>/dev/null || true)"
           [ -f "$program" ] || { echo "::error::the first run left no backend program under $IT_HOME/backend/bin"; exit 1; }
           echo "IT_BACKEND_BIN=$program" >> "$GITHUB_ENV"
+      # The docs and install.sh promise that It runs with glibc 2.35. The runner's own is newer, so
+      # a backend program that asks for more would start here and on no such system.
+      - name: The backend program asks for no newer C library than the docs say
+        run: |
+          newest="$(readelf -VW "$IT_BACKEND_BIN" | grep -o 'GLIBC_[0-9][0-9.]*' | sort -Vu | tail -n 1)"
+          echo "It asks for $newest"
+          [ "$(printf 'GLIBC_2.35\n%s\n' "$newest" | sort -V | tail -n 1)" = GLIBC_2.35 ]
       - name: Install the browsers that pages are run in
         if: ${{ !cancelled() }}
         run: for n in 1 2 3; do npx playwright install --with-deps chromium firefox && exit 0; sleep 20; done; exit 1
@@ -389,6 +396,8 @@ jobs:
             program: it-windows-x64.exe
           - os: ubuntu-latest
             program: it-linux-x64
+          - os: ubuntu-24.04-arm
+            program: it-linux-arm64
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -436,9 +445,23 @@ jobs:
       - name: The install line, pasted at a terminal, hands the keys to setup
         if: runner.os != 'Windows'
         run: node e2e/install-line.mjs "$RUNNER_TEMP/it-programs"
-      # On Linux the workflow for macOS and Windows runs it, under systemd
+      # A runner's steps run in no login of the runner's account, so systemd keeps no manager for
+      # that account until it is told the account stays: then it starts the same manager a
+      # person's login starts, and It's unit is registered with it as on a person's machine.
+      # Setup finds the account staying already, and so leaves that as it found it.
+      - name: Give the runner's account a systemd of its own, as a person's login does
+        if: runner.os == 'Linux'
+        run: |
+          sudo loginctl enable-linger "$USER"
+          runtime="/run/user/$(id -u)"
+          # Asked as setup asks whether it can reach systemd for the account, until it can
+          for _ in $(seq 1 30); do XDG_RUNTIME_DIR="$runtime" systemctl --user show-environment > /dev/null 2>&1 && break; sleep 1; done
+          if ! XDG_RUNTIME_DIR="$runtime" systemctl --user show-environment > /dev/null; then
+            echo "::error::systemd started no manager for the runner's account within thirty seconds"
+            exit 1
+          fi
+          echo "XDG_RUNTIME_DIR=$runtime" >> "$GITHUB_ENV"
       - name: The native service recovers and waits for a slow stop
-        if: runner.os != 'Linux'
         env:
           PROGRAM: ${{ matrix.program }}
         run: IT_BIN="$RUNNER_TEMP/it-programs/$PROGRAM" node e2e/service.mjs
