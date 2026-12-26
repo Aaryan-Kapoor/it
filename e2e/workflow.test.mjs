@@ -709,6 +709,34 @@ test('Defender’s scan is switched on in the Windows jobs that try It as a pers
   expect(said[0]).toMatch(/::error::Defender's scan could not be switched on[^\n]*This says nothing of It itself[^\n]*\n\s+exit 1/)
 })
 
+// Chromium has Windows draw the port of each connection by lot, and Windows refuses the last one,
+// 65535: any test in a browser there could fail by it, about once in 16,000 connections. So every
+// job that runs on Windows and starts a browser leaves that port out before it fetches the browser.
+test('the last port is left out in every Windows job that starts a browser, before the browser is there and in the same words in each', () => {
+  const folder = path.join(root, '.github', 'workflows')
+  const found = readdirSync(folder)
+    .filter((file) => /\.ya?ml$/.test(file))
+    .flatMap((file) => {
+      const text = readFileSync(path.join(folder, file), 'utf8').replace(/^\s*#.*\n/gm, '')
+      const each = text
+        .slice(text.indexOf('\njobs:\n') + 7)
+        .split(/^(?= {2}[a-z][a-z0-9-]*:$)/m)
+        .filter((job) => /\bwindows-/.test(job) && /playwright install/.test(job))
+      return each.map((job) => [`${file} ${/^ {2}([a-z0-9-]+):/.exec(job)[1]}`, job.split(/^(?= {6}- )/m).slice(1)])
+    })
+  expect(found.map(([job]) => job)).toEqual(expect.arrayContaining(['it.yml test', 'platforms.yml flow', 'platforms.yml service', 'published.yml upgrade']))
+  const said = found.map(([job, own]) => {
+    const at = own.findIndex((step) => /netsh int \$ip set dynamicport tcp start=49152 num=16383/.test(step))
+    expect(at, job).toBeGreaterThan(-1)
+    expect(at, job).toBeLessThan(own.findIndex((step) => /playwright install/.test(step)))
+    return own[at].trimEnd()
+  })
+  expect(new Set(said).size).toBe(1)
+  // For both kinds of address, and with the range that is then in force in the job's log
+  expect(said[0]).toContain('for ip in ipv4 ipv6; do\n')
+  expect(said[0]).toContain('netsh int $ip show dynamicport tcp\n')
+})
+
 // These run the two steps as they are written, with the runner's shell and its signals: those of
 // the end-to-end job on Linux, and those of the browser suite on macOS and Windows. A stand-in
 // takes the place of `node`, and so of the stack.

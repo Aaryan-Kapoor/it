@@ -121,6 +121,16 @@ jobs:
         run: |
           bun build packages/cli/src/entry.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --splitting --format=esm --sourcemap=linked --target=bun-windows-x64 --outfile "$RUNNER_TEMP/it-windows-x64.exe"
           echo "IT_BIN=$RUNNER_TEMP\it-windows-x64.exe" >> "$GITHUB_ENV"
+      # Chromium on Windows has the system draw the port of each connection by lot, and one drawn
+      # as 65535, about one in 16,000, fails with ERR_NO_BUFFER_SPACE. So that port is left out.
+      # This can go once Playwright's Chromium has https://issues.chromium.org/issues/572515601 mended.
+      - name: Leave out the port that Chromium on Windows fails at
+        if: ${{ !cancelled() && runner.os == 'Windows' }}
+        run: |
+          for ip in ipv4 ipv6; do
+            netsh int $ip set dynamicport tcp start=49152 num=16383 || echo "::warning::The range of ports could not be set for $ip, so a request of the browser may fail with ERR_NO_BUFFER_SPACE"
+            netsh int $ip show dynamicport tcp
+          done
       - name: Install the browser the page is clicked in
         # Fetching a browser fails on a runner now and then, before anything of It has run: it is tried three times
         # The browser without a window, which is all this run starts and which a runner has everything for
