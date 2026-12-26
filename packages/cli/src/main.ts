@@ -2456,6 +2456,9 @@ function noAppConnected(usable: readonly { id: Harness }[], old: readonly { id: 
   return `${noAppFound('this machine')} It connects to ${listed(looked)}. Install one, then run \`it setup\` again. ${other}`
 }
 
+/** An app that was seen, as it was connected, to have the add-on. It is not asked once more how it stands. */
+const connectedNow = (h: HarnessStatus): boolean => h.addon === 'connected' || h.addon === 'needs_approval'
+
 /** Leads a person through setup, network access and pairing their first screen. */
 async function settingUpLed(a: Args, begunAlready = false) {
   // What the parts say in sentences is kept, and said at the end where the person has to act on it
@@ -2536,9 +2539,10 @@ async function settingUpLed(a: Args, begunAlready = false) {
     let woken = await chosen(wanted).catch(() => null)
     // A person is leading this setup, so an app they chose that has It's add-on turned off is turned on again: that is them asking.
     // With `--only` or `--without`, only the apps named are asked for, and one they leave as it is stays turned off
-    const outcomes = await reconcile(wanted, quiet, false, choice?.named ?? wanted)
+    const settled: HarnessStatus[] = []
+    const outcomes = await reconcile(wanted, quiet, false, choice?.named ?? wanted, (h) => void settled.push(h))
     woken ??= await chosen(wanted)
-    const after = await detectAll()
+    const after = await detectAll(settled.filter(connectedNow))
     await call('mutation', api.machines.inventory, { harnesses: after })
     const on = after.filter((h) => h.addon === 'connected' || h.addon === 'needs_approval')
     const failed = after.filter((h) => wanted.includes(h.id) && h.addon !== 'connected' && h.addon !== 'needs_approval')
@@ -2964,6 +2968,7 @@ async function settingUp(a: Args, joined: boolean) {
     // and only the apps it names: one that `--only` or `--without` leaves as it is stays turned off
     // What connecting the apps says is said as it happens, and kept, so that nothing it said is said again below
     const saidConnecting = new Set<string>()
+    const settled: HarnessStatus[] = []
     const outcomes = await reconcile(
       wanted,
       (line) => {
@@ -2972,9 +2977,10 @@ async function settingUp(a: Args, joined: boolean) {
       },
       false,
       byPerson ? (choice?.named ?? wanted) : [],
+      (h) => void settled.push(h),
     )
     woken ??= await chosen(wanted)
-    const after = await detectAll()
+    const after = await detectAll(settled.filter(connectedNow))
     // The site is told what was found, and no more than that. Whether this machine can hear a
     // click is the connector's to say, once one is running: said from here, the site would show
     // the machine as online before anything was there to deliver.
