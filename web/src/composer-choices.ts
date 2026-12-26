@@ -9,7 +9,7 @@
 // cannot be kept as it is asked for is kept in the nearest way that can be started, and says so
 // once, with a way back: a model whose app is on another machine moves the run there, and a
 // machine without the app starts another.
-import { modelNamed } from '@it/protocol'
+import { EFFORT_WITH_MODEL, modelNamed } from '@it/protocol'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { appName } from './appmark'
 import {
@@ -193,8 +193,10 @@ export function useChoices(those: readonly MachineRow[], now: number, { follows 
   const awaited = waiting && wantedModel && chosenModel?.id !== wantedModel ? wantedModel : null
   const modelGone = (offered && !awaited && !chosenModel && wantedModel) || null
   const efforts = effortsOf(machine, app, chosenModel?.id ?? null)
+  /** Whether its command takes an effort where no model is named. */
+  const effortAlone = app !== null && !(EFFORT_WITH_MODEL as readonly string[]).includes(app.harness)
   const wantedEffort = (brought ? over.effort : null) ?? kept.effort?.[cid]
-  const effort = efforts.find((x) => x === wantedEffort) ?? ((awaited || (waiting && !offered)) && wantedEffort ? wantedEffort : null)
+  const effort = efforts.find((x) => x === wantedEffort) ?? ((awaited || (waiting && !offered && effortAlone)) && wantedEffort ? wantedEffort : null)
   const modes = app ? askings(app.harness, app.via) : []
   const keptMode = app ? kept.mode?.[app.harness] : undefined
   const fallback = app ? defaultMode(app.harness, machine) : null

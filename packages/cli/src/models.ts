@@ -344,9 +344,10 @@ function settingsIn(text: string | undefined): any {
  * MCP servers, since every one is a program that would be started for this and ended again.
  *
  * The servers are turned off twice. A policy of OpenCode's own turns off all of them, also those
- * no file here names, as an organisation's. It stands last, since the last that fits is the one
- * that counts. OpenCode 2.0 knows no such policy yet, and there each is turned off by its name.
- * Only those names are taken from the person's settings.
+ * no file here names, as an organisation's, unless that organisation has a policy that allows its
+ * own. It stands after any that is given in the same place, where the last that fits counts.
+ * OpenCode 2.0 knows no such policy yet, and there each is turned off by its name. Only those names
+ * are taken from the person's settings.
  */
 export function onlyAsked(env: NodeJS.ProcessEnv, read: (file: string) => string | undefined = readIfThere): NodeJS.ProcessEnv {
   const at = profileOf('opencode', env)?.paths ?? {}

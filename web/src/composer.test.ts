@@ -914,6 +914,24 @@ describe('the model', () => {
     expect(starts()[0]!.args).toMatchObject({ harness: 'pi', effort: 'high' })
   })
 
+  test('but for OpenCode, which takes an effort only with a model, and would be refused one without', async () => {
+    const all = {
+      ...machine,
+      harnesses: [{ id: 'opencode', version: '2.2.5', addon: 'connected' }],
+      wanted: ['opencode'],
+      starts: ['opencode'],
+      startModels: {},
+    }
+    localStorage.setItem('it.start.choices', JSON.stringify({ model: { opencode: '' }, effort: { opencode: 'high' } }))
+    offers = undefined
+    await shown([all])
+    await open()
+    await type('go')
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts()[0]!.args).not.toHaveProperty('effort')
+  })
+
   test('nor is it another of nearly its name, which is all that the machine’s record has meanwhile', async () => {
     localStorage.setItem('it.start.choices', JSON.stringify({ model: { 'claude-code': 'opus[1m]' } }))
     offers = undefined
