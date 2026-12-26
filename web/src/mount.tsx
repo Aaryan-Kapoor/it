@@ -67,7 +67,7 @@ import {
   whileTheBrowserAsks,
 } from './media'
 import { say, sayWithWords } from './notifications'
-import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
+import { noteLost, onItsWay, outcomeOf, readyForClicks, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
 import { reportPage } from './presence'
 import type { SeatSpot } from './seat'
 import { pages, pagesPort, useStillMaker } from './stills'
@@ -581,6 +581,10 @@ export function Mount({
   useEffect(() => {
     if (!behind) reportPage(mountId === undefined ? 'none' : phase.is, mountId)
   }, [phase.is, mountId, behind])
+  // What the first click on it would wait for is asked for as it comes up
+  useEffect(() => {
+    if (!behind && phase.is === 'shown') readyForClicks(convex)
+  }, [phase.is, behind, convex])
   const inFront = useRef(!behind)
   inFront.current = !behind
   useEffect(() => {

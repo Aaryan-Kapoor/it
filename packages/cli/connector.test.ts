@@ -10373,12 +10373,16 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
     offer(startClick(folder, { via: 't3' }))
     await until(() => calls('workspaces:ended').length > 0, 20_000)
+    // Handed over, it is no longer offered: left on offer here, it would be taken again every second, which It itself never gives twice
+    offer()
     await pause(8000)
     expect(calls('workspaces:bind')).toEqual([])
     const at = performance.now()
     stand.t3.conversations.set('thread-launched', { harness: 'codex', id: 'thread-78' })
     await until(() => calls('workspaces:bind').length > 0, 20_000)
     expect(performance.now() - at).toBeLessThan(4000)
+    // Once, and it is looked for no more
+    await pause(2500)
     expect(calls('workspaces:bind')).toEqual([{ key: KEY, harness: 'codex', conversation: 'thread-78' }])
   }, 60_000)
 
