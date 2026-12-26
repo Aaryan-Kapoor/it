@@ -125,7 +125,8 @@ const detection = new AsyncLocalStorage<{ answers: Map<string, Promise<Ran>>; br
 const question = (args: string[]) => (args[0] === '--version' ? 'version' : args[0] === 'debug' ? 'settings' : 'addon')
 /**
  * How the last command that was asked of each app ended, by the app's command: by this one that never answered is told
- * from one that refused. It is that of the question just asked only as long as nothing else is waited for before `unsaid`.
+ * from one that refused. It is that of the question just asked only as long as nothing else is waited for before `unsaid`,
+ * also where an app is asked two things at once, as Pi is: each answer is read here before the next one is taken up.
  */
 const ended = new Map<string, Ran['failed']>()
 const BROKEN_OFF: Ran = { ok: false, out: '', err: 'The look at the agent apps was broken off.' }
@@ -2197,6 +2198,12 @@ const unsaid = (id: Harness, version?: string): HarnessStatus => {
 async function look(id: Harness): Promise<Seen | HarnessStatus | null> {
   const unread = unreadInstallations(id)
   if (unread) return { id, addon: 'error', detail: unread }
+  // Pi takes long to start, and is asked two things. In a look, which keeps each answer until it is over, both are
+  // asked at once, so that Pi's starting is waited for once: what it lists is there when it is asked for below
+  if (id === 'pi' && detection.getStore())
+    void whereNow(ADAPTERS.pi)
+      .then((at) => ADAPTERS.pi?.installed(at, undefined))
+      .catch(() => {})
   const version = await versionOf(id)
   if (version === null) return unsaid(id)
   if (!version) return null

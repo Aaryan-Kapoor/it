@@ -1452,17 +1452,36 @@ describe('an app that does not say whether it has the add-on', () => {
   })
 
   test('has the time it took written in the log, by its name and what it was asked, where it was long', async () => {
-    vi.stubEnv('IT_HARNESSES', 'pi')
+    // Of an app that is asked one thing after the other, as this clock counts
+    vi.stubEnv('IT_HARNESSES', 'openclaw')
     let clock = 0
     vi.spyOn(performance, 'now').mockImplementation(() => clock)
     const answers = fake.execFile.getMockImplementation()!
     fake.execFile.mockImplementation((...args: unknown[]) => {
-      if ((args[1] as string[]).join(' ').includes('list')) clock += 15_000
+      if ((args[1] as string[]).join(' ').includes('inspect')) clock += 15_000
       return answers(...args)
     })
     const { said, say } = lines()
     await detectAll(undefined, say)
-    expect(said).toEqual(['timing: look_pi_addon 15000ms'])
+    expect(said).toEqual(['timing: look_openclaw_addon 15000ms'])
+  })
+
+  test('is waited for once where it is slow to start: Pi is asked its version and what it lists at the same time, and each once', async () => {
+    vi.stubEnv('IT_HARNESSES', 'pi')
+    await connect('pi', () => {})
+    const answers = fake.execFile.getMockImplementation()!
+    // Neither question is answered before both have been asked: one asked after the other would wait here for good
+    const asked: string[] = []
+    let both!: () => void
+    const all = new Promise<void>((resolve) => (both = resolve))
+    fake.execFile.mockImplementation((...args: unknown[]) => {
+      asked.push((args[1] as string[]).join(' ').replaceAll('"', ''))
+      if (asked.length === 2) both()
+      void all.then(() => answers(...args))
+      return { on: () => {}, kill: () => {} }
+    })
+    expect(await detectAll()).toMatchObject([{ id: 'pi', addon: 'connected', version: '0.82.0' }])
+    expect(asked.sort()).toEqual(['--version', 'list'])
   })
 
   test('keeps no other app waiting: each is told of as soon as the look is through with it', async () => {
