@@ -52,6 +52,7 @@ import {
 } from '@it/protocol'
 import { ADDON_API, type AddonRuntime, AddonRuntimes } from './addon-runtime'
 import { ADDONS } from './addons.generated'
+import { asking, type ConnectorInfo, infoFile, textOfBytes } from './asking'
 import { ClaudeDiscovery, KEPT_FOR_NOTICE_MS, type OpenClaude, openClaude } from './claude-open'
 import {
   DeliveryRecovery,
@@ -126,6 +127,7 @@ import {
   t3Running,
   t3RunsIn,
   t3RunsNow,
+  t3Said,
   t3Search,
   t3Send,
   t3Server,
@@ -178,6 +180,8 @@ import {
 } from './wake'
 import { wakeWhy } from './wake-why'
 
+export { type ConnectorInfo, infoFile } from './asking'
+
 /** What a start carries, with a folder typed from the home folder (`~/code`) named whole from this machine's home, as its app is started there. */
 const startHere = (payload: unknown): StartPayload | null => {
   const start = startPayloadOf(payload)
@@ -221,16 +225,6 @@ interface Held {
   /** An add-on has been given it and may be handing it to its agent this moment. */
   served: boolean
 }
-export interface ConnectorInfo {
-  /** A socket only this user can open, where the system has them. */
-  socket?: string
-  port?: number
-  token: string
-  pid: number
-  version: string
-  startedAt: number
-}
-
 const LIVE_MS = 5_000 // an add-on that asked this recently is listening
 /** How often the log says again that an app has It’s add-on turned off, while it stays so. */
 const OFF_SAID_MS = 6 * 3_600_000
@@ -298,8 +292,9 @@ const routeOf = (asked: string | undefined): string => {
   const route = (asked ?? '').split('?')[0]!
   return ROUTES.includes(route) ? route : 'unknown_route'
 }
-export const infoFile = () => inHome('connector.json')
 const socketFile = () => inHome('connector.sock')
+/** Where the socket is opened, before it is given the name add-ons ask at. No longer than that name, since a socket's path can only be so long. */
+const openingFile = () => inHome('connector.new')
 const journalFile = () => inHome('journal.jsonl')
 const aliasFile = () => inHome('aliases.json')
 /**
@@ -607,19 +602,6 @@ export const codexIn = (env: NodeJS.ProcessEnv): string[] | null =>
   codexCommand(process.platform, env.PATH ?? env.Path ?? '', existsSync, (f) => readFileSync(f, 'utf8'))
 
 /**
- * Bytes as the text they are, or null when they are not UTF-8. Read loosely, a byte that is no
- * character becomes a mark that stands for any such byte: the text would then not be what was
- * sent, and a seal made over the text would hold for bytes it was never made over.
- */
-function textOfBytes(bytes: Buffer): string | null {
-  try {
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
-  } catch {
-    return null
-  }
-}
-
-/**
  * The way a click goes when no add-on is there to take it, of the three that start a turn for
  * it. The order is the point of this, and each is asked only where the one before said no:
  *
@@ -715,6 +697,21 @@ const lockHolder = (): number | undefined => {
  * and kept until after it has been taken away.
  */
 export const connectorHeld = (): boolean => lockHeld(lockFile())
+/**
+ * Whether the connector that had this folder has plainly gone: there is no lock, or nothing has
+ * the process number it names. It starts no program to find out, as `connectorHeld` may, so it
+ * can be asked every second. A number that another process has come to have is not told apart.
+ */
+export function connectorGone(): boolean {
+  const pid = lockHolder()
+  if (pid === undefined) return true
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== 'EPERM'
+  }
+}
 /** Whether the lock is this program's at this moment. */
 const holdsLock = () => lockHolder() === process.pid
 /** What a connector stops with when the lock it took has come to be another's: it does nothing more as the folder's connector. */
@@ -842,14 +839,14 @@ export const OPEN_WITHOUT_ADDON =
   'its conversation is open without It’s add-on, as when it was open before It was installed, so It did not start a second copy of it: type /reload-plugins in it, or open it again if you closed it, and what you did reaches it'
 /**
  * The same of a Pi conversation, whose add-on Pi loads with `/reload`. Shown after "Couldn't
- * wake Pi:", well within the 300 characters the backend keeps.
+ * reopen Pi:", well within the 300 characters the backend keeps.
  */
 export const PI_OPEN_WITHOUT_ADDON =
   'its conversation is open without It’s add-on, as when it was open before It was installed, so It did not start a second copy of it: type /reload in it, or open it again if you closed it, and what you did reaches it'
 /**
  * What the page says of why a conversation could not be reopened, where its app's last words
  * show that the app is signed out on this machine (`signedOut`): in It's words, and not the
- * app's, which for Codex are a status code and a request's id. Shown after "Couldn't wake <app>:".
+ * app's, which for Codex are a status code and a request's id. Shown after "Couldn't reopen <app>:".
  */
 export const signedOutWhy = (app: string): string => `${app} is signed out on this machine, so it could not run: open ${app} and sign in`
 /** What the page says of a click for a Codex conversation that is open and whose last turn the person interrupted (`CODEX_INTERRUPTED` in the protocol). */
@@ -1383,6 +1380,25 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     if (w.want !== before) w.generation++
     void tellTurns()
   }
+  /** Whether It takes the word that a run was cut off (`TAKES.turnCut`), as it says at its door. */
+  let cutTaken: boolean | undefined
+  /**
+   * Tells It of each conversation whose run was cut off as It stopped here, so that its workspace
+   * says so also where its app tells nothing of its turns. Told as this connector stops, where
+   * there is time, and otherwise by the one that starts next.
+   */
+  const tellCut = async (): Promise<void> => {
+    if (over || cutTaken === undefined || !cutUntold.size) return
+    for (const key of [...cutUntold]) {
+      // An It that does not take it is not told later either, when it may long have run again
+      if (cutTaken) {
+        const [harness, id] = [key.slice(0, key.indexOf(':')), key.slice(key.indexOf(':') + 1)]
+        for (const s of conversationIds({ harness, id })) await call('mutation', api.turns.say, { for: s, cut: true })
+      }
+      cutUntold.delete(key)
+    }
+    keepCutOff()
+  }
   let tellingTurns = false
   /** Whether a pass has come round since It was last told: what waits for a turn to begin is taken back with a pass, and not the moment its last turn ends, since the next one mostly begins at once. */
   let turnsSettle = false
@@ -1410,6 +1426,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         await call('mutation', api.turns.say, {})
         turnsForgotten = true
       }
+      // Kept for the next pass where it could not be told, and holds back no other word
+      await tellCut().catch(() => {})
       for (const id of handedTo.keys()) if (!toConfirm.has(id)) handedTo.delete(id)
       // What is no longer running is told first: where It takes only so much at once, a turn that
       // ended is not left said to be running behind turns that have begun
@@ -2065,6 +2083,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * been looked for in vain that often, or the connector stops.
    */
   const t3Follows = new Map<string, { at: number; misses: number; retries: number }>()
+  /** What T3 Code said to the last of those looks, which the next goes by as well. */
+  const t3SaidLately = t3Said()
   /** The look this connector is to have again by itself, by the conversation. */
   const followTimers = new Map<string, ReturnType<typeof setTimeout>>()
   /** The conversation each one carries on as, since It was told so by this connector. */
@@ -2118,7 +2138,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       const s = sessions.get(k)
       return (s !== undefined && Date.now() - s.seen < LIVE_MS) || turnRunning(k, Date.now())
     }
-    void t3Running(server, { harness: session.harness, ids, cwd: conversationFolder(session) }, thread)
+    void t3Running(server, { harness: session.harness, ids, cwd: conversationFolder(session) }, thread, undefined, t3SaidLately)
       .catch(() => undefined)
       .then(async (found) => {
         if (!found) return next(misses < 3 ? FOLLOW_SOON_MS : FOLLOW_SELDOM_MS, misses + 1)
@@ -2855,11 +2875,18 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * conversation is written as `{ key, left: 'unknown' }`, and every other by its key alone.
    */
   const mayRun = new Set<string>()
+  /**
+   * And those It is still to be told of (`tellCut`): each was cut off as It stopped here, and not
+   * for a reason of the run's own. As this connector stops they are written with the conversation,
+   * as `{ key, untold: true }`, for the one that starts next where this one cannot say it in time.
+   */
+  const cutUntold = new Set<string>()
   for (const noted of readJson<unknown[]>(cutOffFile()) ?? []) {
     const key = typeof noted === 'string' ? noted : (noted as { key?: unknown } | null)?.key
     if (typeof key !== 'string') continue
     cutOff.add(key)
     if (typeof noted !== 'string' && (noted as { left?: unknown }).left === 'unknown') mayRun.add(key)
+    if (typeof noted !== 'string' && (noted as { untold?: unknown }).untold === true) cutUntold.add(key)
   }
   // Each is owed until its conversation has been told, which may be several starts of this
   // connector later: so the list is kept in its file for as long as anything is on it
@@ -2869,12 +2896,16 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     try {
       while (cutOff.size > 200) cutOff.delete(cutOff.values().next().value!)
       // What is said of a turn's leavings goes with the word that it was cut off
-      for (const key of mayRun) if (!cutOff.has(key)) mayRun.delete(key)
+      for (const also of [mayRun, cutUntold]) for (const key of also) if (!cutOff.has(key)) also.delete(key)
       if (over) return
       if (cutOff.size)
         writePrivate(
           cutOffFile(),
-          [...cutOff].map((key) => (mayRun.has(key) ? { key, left: 'unknown' } : key)),
+          [...cutOff].map((key) =>
+            mayRun.has(key) || (closing && cutUntold.has(key))
+              ? { key, ...(mayRun.has(key) ? { left: 'unknown' } : {}), ...(closing && cutUntold.has(key) ? { untold: true } : {}) }
+              : key,
+          ),
         )
       else rmSync(cutOffFile(), { force: true })
       cutOffKept = true
@@ -2931,8 +2962,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     click?: string
   }
   /** The workspaces' runs from before this connector that were found cut off and ended, whose ending It is still to be told (`sendStartEnds`). */
-  const startsCut: { key: string; run: string; click?: string }[] = []
-  const startCutOff = (key: string, run: string, click?: string) => void startsCut.push({ key, run, ...(click ? { click } : {}) })
+  const startsCut: { key: string; harness: string; run: string; click?: string }[] = []
+  const startCutOff = (key: string, harness: string, run: string, click?: string) => void startsCut.push({ key, harness, run, ...(click ? { click } : {}) })
   /** Whether a run's key names the workspace it was begun for, and no conversation. */
   const unboundRun = (key: string, run: Run): boolean => run.workspace !== undefined && key.slice(key.indexOf(':') + 1) === run.workspace
   /** The note of runs from before could not be read, as this connector found when it started: it reopens nothing, whatever became of the file since. */
@@ -3109,6 +3140,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if (cutOff.delete(key)) keepCutOff()
     } else if (!unbound) {
       cutOff.add(key)
+      cutUntold.add(key)
       // Nothing of the run is left, as this look has made sure: where a clear of it had already
       // written down that something may still be running, and was cut short before it let go of
       // the run's note, that word no longer holds
@@ -3122,7 +3154,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     // A workspace's run that was cut off with the connector that ran it is over, and It is told so,
     // as of a run that ended: its conversation, where it has one, is reopened for what is typed to
     // it next, told that its turn was cut off
-    if (was.workspace && was.run) startCutOff(was.workspace, was.run, was.click)
+    if (was.workspace && was.run) startCutOff(was.workspace, key.slice(0, colon), was.run, was.click)
     // What was set aside for it while it was held is tried again
     revive(key.slice(0, colon), key.slice(colon + 1))
     return true
@@ -4548,17 +4580,27 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     [...startsNow.values()].some((s) => s.key === key || (s.conversation !== undefined && follow(s.conversation) === key))
 
   /** How each start's run ended, by the run's name, until It has been told. */
-  const startEnds = new Map<string, { key: string; outcome: 'ok' | 'failed' | 'stopped'; failure?: string; click?: string; code?: number }>()
+  const startEnds = new Map<string, { key: string; outcome: 'ok' | 'failed' | 'stopped'; failure?: string; click?: string; code?: number; cut?: string }>()
   for (const told of startsUntold()) startEnds.set(told.run, told)
   let sendingEnds = false
   /** Tells It how each start's run that has ended ended, and tries again with each pass for any it could not tell. */
   const sendStartEnds = async (): Promise<void> => {
     for (const cut of startsCut.splice(0))
-      if (!startEnds.has(cut.run)) startEnds.set(cut.run, { key: cut.key, outcome: 'ok', ...(cut.click ? { click: cut.click } : {}) })
+      if (!startEnds.has(cut.run)) startEnds.set(cut.run, { key: cut.key, outcome: 'ok', cut: cut.harness, ...(cut.click ? { click: cut.click } : {}) })
     if (sendingEnds || over || recovery.erased || !startEnds.size) return
     sendingEnds = true
     try {
       for (const [run, end] of [...startEnds]) {
+        // One that was found cut off is told so first, by its workspace: the connector that died with it may not have known its conversation
+        if (end.cut) {
+          if (cutTaken === undefined) continue
+          const told =
+            !cutTaken ||
+            (await call('mutation', api.turns.say, { for: { harness: end.cut, id: end.key }, cut: true })
+              .then(() => true)
+              .catch(() => false))
+          if (!told) continue
+        }
         const done = await call('mutation', api.workspaces.ended, {
           key: end.key,
           run,
@@ -4974,7 +5016,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // Ended with this connector, or because this machine does not fit the It it joined: the conversation is there, cut off
       if (entry.conversation) {
         cutOff.add(follow(entry.conversation))
+        cutUntold.add(follow(entry.conversation))
         keepCutOff()
+        // Before its run is said to have ended, so that its workspace is not said to have finished in between
+        await tellCut().catch(() => {})
       }
       return { outcome: 'ok' }
     }
@@ -5894,6 +5939,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           ...(unfitting && unfitting !== NOT_ASKED ? { unfit: `${unfitting.message} ${unfitting.hint ?? ''}`.trim() } : {}),
           ...(unfitting === NOT_ASKED ? { unchecked: true } : {}),
           ...(unread || unsettled.size ? { heldRuns: (unread ? 1 : 0) + unsettled.size } : {}),
+          ...(service.askedOfWindows() ? { task: service.askedOfWindows() } : {}),
           version: VERSION,
           pid: process.pid,
           waiting: inbox.length,
@@ -6413,12 +6459,14 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   if (useSocket && Buffer.byteLength(socketFile()) > 100)
     throw new Problem(`${home()} is too long a path for the connector's socket.`, 'home_too_long', 'Set IT_HOME to a shorter one.')
   if (useSocket) {
-    rmSync(socketFile(), { force: true })
+    rmSync(openingFile(), { force: true })
     // Where the socket is, is where add-ons ask: only the holder of the lock may be found there
     if (!holdsLock()) throw lockLost()
-    await new Promise<void>((resolve, reject) => server.once('error', reject).listen(socketFile(), resolve))
-    chmodSync(socketFile(), 0o600)
-    info.socket = socketFile()
+    // Closing a listener takes away the file it was told to listen at, whoever's that is by
+    // then. So it is told another name than the one add-ons ask at: this connector may close
+    // because another has taken its place, and that one's socket has to stay
+    await new Promise<void>((resolve, reject) => server.once('error', reject).listen(openingFile(), resolve))
+    chmodSync(openingFile(), 0o600)
   } else {
     if (!holdsLock()) throw lockLost()
     await new Promise<void>((resolve, reject) => server.once('error', reject).listen(0, '127.0.0.1', resolve))
@@ -6428,10 +6476,14 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   // come to be another's meanwhile is not written over: this one closes what it opened and stops
   if (!holdsLock()) {
     server.close()
-    if (info.socket) rmSync(info.socket, { force: true })
+    if (useSocket) rmSync(openingFile(), { force: true })
     throw lockLost()
   }
   try {
+    if (useSocket) {
+      renameSync(openingFile(), socketFile())
+      info.socket = socketFile()
+    }
     writePrivate(infoFile(), info)
     listeningSince = performance.now()
   } catch (err) {
@@ -6541,6 +6593,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     // told the older way after a while, and only the door's answer would say that It keeps more
     turnsTaken = door?.takes.includes(TAKES.turnReports)
     notLoadedTaken = door?.takes.includes(TAKES.notLoadedReports)
+    cutTaken = door?.takes.includes(TAKES.turnCut)
     if (door === undefined) return seldom('door', 'could not ask It at its door which later forms of a call it takes; asked again in a minute')
     // Whether It takes workspaces: its starts are then asked for, and what this machine can start is reported
     const startsTaken = door.takes.includes(TAKES.workspaces)
@@ -7266,7 +7319,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   // (Not the run a person has just stopped, which is ending for that reason and is noted as
   // stopped. That is told by the run's own name: the conversation may still be owed the word
   // that the run before this one was stopped, which says nothing of why this one is ending)
-  for (const key of reopenedNow.keys()) if (stoppedRun.get(key) === undefined || stoppedRun.get(key) !== runNames.get(key)) cutOff.add(key)
+  for (const key of reopenedNow.keys())
+    if (stoppedRun.get(key) === undefined || stoppedRun.get(key) !== runNames.get(key)) {
+      cutOff.add(key)
+      cutUntold.add(key)
+    }
   keepCutOff()
   for (const run of reopenedNow.values()) run.abort()
   // What it started for a workspace ends with it too, and It is told so before this connector goes
@@ -7293,6 +7350,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       ...(asked ? [call('mutation', api.machines.stopping, {})] : []),
       ...givenBack.map((id) => release(id)),
       confirmAll(),
+      tellCut().catch(() => {}),
       ...queues.values(),
       ...startsGoing,
     ]),
@@ -7332,46 +7390,5 @@ function macOk(token: string, nonce: string, what: string, given: string): boole
   return timingSafeEqual(Buffer.from(mac(token, nonce, what)), Buffer.from(given))
 }
 
-/**
- * How `it hook` and `it wait` reach the connector on this machine. Null when it is not running.
- * The request is sent to the connector itself, on a connection of this program's own: over a
- * port, a runtime's own way of asking could be sent through a proxy named in the environment,
- * and what is asked and answered here is a person's clicks.
- */
-export async function local<T>(path: string, init: { method?: string; body?: unknown; timeoutMs?: number } = {}): Promise<T | null> {
-  const info = readJson<ConnectorInfo>(infoFile())
-  if (!info || typeof info.token !== 'string') return null
-  const where =
-    typeof info.socket === 'string'
-      ? { path: info.socket }
-      : Number.isInteger(info.port) && info.port! > 0 && info.port! < 65536
-        ? { host: '127.0.0.1', port: info.port! }
-        : null
-  if (!where) return null
-  const body = init.body === undefined ? undefined : JSON.stringify(init.body)
-  const method = init.method ?? 'GET'
-  // Over the socket the token is shown. Over a port it never is: the request and the answer
-  // are each sealed with it instead, so a program that took the port learns nothing and can
-  // answer nothing that will be believed.
-  const nonce = randomBytes(16).toString('hex')
-  const proof: Record<string, string> =
-    'path' in where ? { 'x-it-token': info.token } : { 'x-it-nonce': nonce, 'x-it-mac': mac(info.token, nonce, `${method}\n${path}\n${body ?? ''}`) }
-  try {
-    const answered = await ask(where, {
-      method,
-      path,
-      headers: { ...proof, 'content-type': 'application/json' },
-      body,
-      // The whole exchange has this long, however slowly an answer trickles in, and an answer may
-      // be only so large: over a port, whatever is answering may not be the connector at all
-      signal: AbortSignal.timeout(init.timeoutMs ?? 1500),
-      most: 1_000_000,
-    })
-    // Read as text once it is all there: its seal is over the text as it was sent
-    const text = textOfBytes(answered.body)
-    const genuine = text !== null && ('path' in where || macOk(info.token, nonce, `${answered.status}\n${text}`, answered.headers.get('x-it-mac') ?? ''))
-    return answered.status === 200 && genuine ? ((parseJson(text) ?? null) as T | null) : null
-  } catch {
-    return null
-  }
-}
+/** How a command, and a hook that goes the ordinary way, reaches the connector on this machine. */
+export const local = asking({ mac, macOk, send: ask })

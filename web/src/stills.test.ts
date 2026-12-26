@@ -1,13 +1,15 @@
 // The still copy the site frames to draw a page's picture (stills.tsx): taken away, with its
 // channel and everything it was heard by, as soon as it is no longer wanted or has had its time,
 // and nothing it says is taken from then on.
-import { PICTURE } from '@it/protocol'
+import { PICTURE, TAKES } from '@it/protocol'
 import { ConvexProvider } from 'convex/react'
-import { act, createElement } from 'react'
+import { getFunctionName } from 'convex/server'
+import { Activity, act, createElement, type FunctionComponent, type ReactNode, useContext } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, test, vi } from 'vitest'
+import { learnTakes, navigate } from './lib'
 import { StillFiles } from './still-files'
-import { drawnNow, drawStill, pick, StillPicture, StillsContext, useStillMaker } from './stills'
+import { drawnNow, drawStill, pick, StillPicture, StillsContext, StillsProvider, useStillMaker } from './stills'
 
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
@@ -113,7 +115,151 @@ describe('the picture of the page that is open', () => {
   })
 })
 
+describe('what is asked of the pictures of every page', () => {
+  /** The backend, stood in for: what it answers to each question, by name, and which are being asked. */
+  function backend(answers: Record<string, unknown>) {
+    const asked = new Map<string, Set<() => void>>()
+    const copies: string[] = []
+    const client = {
+      connectionState: () => ({ isWebSocketConnected: true, inflightMutations: 0 }),
+      watchQuery: (f: never) => {
+        const name = getFunctionName(f)
+        return {
+          onUpdate: (hear: () => void) => {
+            const hears = asked.get(name) ?? new Set()
+            asked.set(name, hears.add(hear))
+            return () => void (hears.delete(hear) && hears.size === 0 && asked.delete(name))
+          },
+          localQueryResult: () => {
+            if (answers[name] instanceof Error) throw answers[name]
+            return answers[name]
+          },
+          journal: () => undefined,
+        }
+      },
+      action: async (f: never) => {
+        copies.push(getFunctionName(f))
+        throw new Error('none here')
+      },
+    }
+    const say = (name: string, answer: unknown) =>
+      act(async () => {
+        answers[name] = answer
+        for (const hear of asked.get(name) ?? []) hear()
+      })
+    return { client: client as never, asks: () => [...asked.keys()].sort(), say, copies }
+  }
+  const one = [{ artifactId: 'p1', scheme: 'dark', file: 'f1', type: 'image/webp', current: true }]
+  afterEach(() => {
+    learnTakes([])
+    navigate('/')
+  })
+
+  test('is asked while cards are shown and not while a page has the window, and the cards keep what was known; a display that is locked holds none', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const later = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+    learnTakes([TAKES.stills, TAKES.stillsOlder, TAKES.picturesOfPage])
+    const b = backend({ 'displays:mine': { lockedTo: null }, 'pictures:index': one })
+    let held: any
+    const Card = () => {
+      held = useContext(StillsContext)
+      return null
+    }
+    const root = createRoot(document.createElement('div'))
+    await act(async () => root.render(createElement(ConvexProvider, { client: b.client }, createElement(StillsProvider, null, createElement(Card)))))
+    const now = () => [b.asks().includes('pictures:index'), held.mode, held.index.size]
+    expect(now()).toEqual([true, 'on', 1])
+    for (const at of ['/p/plan', '/w/w-1']) {
+      await act(async () => navigate(at))
+      expect(now()).toEqual([false, 'loading', 1])
+      // Back at the cards, which have their pictures: a page opened from them soon after is not held up by the list
+      await act(async () => navigate('/'))
+      await later(1500)
+      expect(now()).toEqual([false, 'loading', 1])
+      await act(async () => navigate('/p/other'))
+      await later(5000)
+      expect(now()).toEqual([false, 'loading', 1])
+      await act(async () => navigate('/'))
+      await later(2000)
+      expect(now()).toEqual([true, 'on', 1])
+    }
+    // An address that ends so is no page's, and shows the cards
+    await act(async () => navigate('/p/plan/'))
+    expect(now()).toEqual([true, 'on', 1])
+    // Locked to the page: what it held is let go of at once, with no answer to wait for
+    await act(async () => navigate('/p/plan'))
+    await b.say('displays:mine', { lockedTo: { slug: 'plan' } })
+    expect(now()).toEqual([false, 'off', 0])
+    // A backend that cannot say what is kept of one page is asked of every page, a page open or not
+    await b.say('displays:mine', { lockedTo: null })
+    expect(now()).toEqual([false, 'loading', 0])
+    // Back at the cards with no picture known, the list is asked for at once, and goes on being asked for once it has come
+    await act(async () => navigate('/'))
+    expect(now()).toEqual([true, 'on', 1])
+    await later(5000)
+    expect(now()).toEqual([true, 'on', 1])
+    await act(async () => navigate('/p/plan'))
+    expect(now()).toEqual([false, 'loading', 1])
+    await act(async () => learnTakes([TAKES.stills, TAKES.stillsOlder]))
+    await later(2000)
+    expect(now()).toEqual([true, 'on', 1])
+    await act(async () => root.unmount())
+    expect(b.asks()).toEqual([])
+  })
+
+  test('is not needed by an open page, which is drawn where none kept of it is at its version and the revision of its state, and never on a locked display', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
+    learnTakes([TAKES.stills, TAKES.picturesOfPage])
+    const b = backend({ 'pictures:ofPage': [{ scheme: 'dark', version: 1, revision: 4 }] })
+    let revision = 4
+    const hears = new Set<() => void>()
+    const live = {
+      revision: () => revision,
+      whole: () => ({ ...STATE, revision }),
+      listen: (hear: () => void) => {
+        hears.add(hear)
+        return () => void hears.delete(hear)
+      },
+    }
+    const Maker = () => {
+      useStillMaker({ artifactId: 'p1' as never, version: 1, mountId: 'mount1', pagesAt: 'about:blank', live: live as never, active: true })
+      return null
+    }
+    const changes = (to: number) =>
+      act(async () => {
+        revision = to
+        for (const hear of hears) hear()
+      })
+    const quiet = () => act(async () => void (await vi.advanceTimersByTimeAsync(PICTURE.quietMs + PICTURE.everyMs + 1000)))
+    const root = createRoot(document.createElement('div'))
+    await act(async () => root.render(createElement(ConvexProvider, { client: b.client }, createElement(Maker))))
+    await quiet()
+    expect([b.asks(), b.copies]).toEqual([['pictures:ofPage'], []])
+    // The state changes: the picture is of the page as it was, and one is drawn
+    await changes(5)
+    await quiet()
+    expect(b.copies).toEqual(['pictures:still'])
+    // It is kept, by whoever drew it, and no other is drawn. Nor is one on a display that is locked
+    await b.say('pictures:ofPage', [{ scheme: 'dark', version: 1, revision: 5 }])
+    await act(async () => void (await vi.advanceTimersByTimeAsync(300_000)))
+    expect(b.copies).toHaveLength(1)
+    await b.say('pictures:ofPage', null)
+    await changes(6)
+    await act(async () => void (await vi.advanceTimersByTimeAsync(300_000)))
+    expect(b.copies).toHaveLength(1)
+    // A backend that fails to say it, as one gone back to an earlier version does, takes nothing down and has none drawn
+    await b.say('pictures:ofPage', new Error('Could not find public function'))
+    await changes(7)
+    await act(async () => void (await vi.advanceTimersByTimeAsync(300_000)))
+    expect(b.copies).toHaveLength(1)
+    await act(async () => root.unmount())
+  })
+})
+
 // ---------- a card's picture ----------
+
+/** What keeps the grid drawn and hidden, as the site keeps it (app.tsx). */
+const Kept = Activity as FunctionComponent<{ mode: 'visible' | 'hidden'; children?: ReactNode }>
 
 describe('a card’s still picture', () => {
   /** The cards a stand-in for the browser says are on the screen or near it, and how to say so of them. */
@@ -190,17 +336,26 @@ describe('a card’s still picture', () => {
     host.className = 'page-card'
     const root = createRoot(host)
     // Drawn once, and never again by anything above it
-    await act(async () =>
-      root.render(createElement(StillsContext.Provider, { value: { mode: 'on', index, files } }, createElement(StillPicture, { artifactId: 'p1' }))),
-    )
+    const value = { mode: 'on', index, files } as const
+    const draw = (mode: 'visible' | 'hidden') =>
+      act(async () =>
+        root.render(createElement(StillsContext.Provider, { value }, createElement(Kept, { mode }, createElement(StillPicture, { artifactId: 'p1' })))),
+      )
+    await draw('visible')
     return {
+      /** Hides the grid the card is in, and shows it again. */
+      hide: (hidden: boolean) => draw(hidden ? 'hidden' : 'visible'),
       canvas: () => host.querySelector('canvas'),
       waiting: () => host.querySelector('.card-still-wait') !== null,
       /** The backend says of another picture of the page, as when a newer one was drawn. */
       show: (file: string) =>
         act(async () =>
           root.render(
-            createElement(StillsContext.Provider, { value: { mode: 'on', index: pictures(file), files } }, createElement(StillPicture, { artifactId: 'p1' })),
+            createElement(
+              StillsContext.Provider,
+              { value: { mode: 'on', index: pictures(file), files } },
+              createElement(Kept, { mode: 'visible' }, createElement(StillPicture, { artifactId: 'p1' })),
+            ),
           ),
         ),
       host,
@@ -258,6 +413,29 @@ describe('a card’s still picture', () => {
     await act(async () => decoded.shift()?.resolve())
     await settle()
     expect([c.canvas()?.hasAttribute('data-drawn'), drawnOn, c.canvas()?.width]).toEqual([false, 0, 0])
+    c.done()
+  })
+
+  test('stays drawn while the grid is hidden, as Pages is under a page, and is not drawn again as the grid is back', async () => {
+    setUp()
+    const c = await card(async (ids) => ids.map((file) => ({ file, bytes: new ArrayBuffer(4) })))
+    await inView(true)
+    await settle()
+    await frame()
+    await settle()
+    await act(async () => decoded.shift()?.resolve())
+    await settle()
+    const now = () => [c.canvas()?.hasAttribute('data-drawn'), c.canvas()?.width, c.waiting(), drawnOn, asked.length]
+    expect(now()).toEqual([true, 320, false, 1, 1])
+    await c.hide(true)
+    await c.hide(false)
+    expect(now()).toEqual([true, 320, false, 1, 1])
+    await frame()
+    await settle()
+    expect(now()).toEqual([true, 320, false, 1, 1])
+    // The browser says that it has gone from the screen meanwhile: only then is it given back
+    await inView(false)
+    expect(now().slice(0, 2)).toEqual([false, 0])
     c.done()
   })
 

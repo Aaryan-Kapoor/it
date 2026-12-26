@@ -27,7 +27,9 @@ npm run generate        # everything the program carries, and then the program
 
 The program carries the other parts inside it. `npm run generate` builds the script that is placed in every page, packs the add-ons, builds the site, bundles the backend's functions, and then builds the `it` command with all four in it, as `packages/cli/dist/it.mjs`. Run it again after changing any of the four.
 
-The program as it is built for Node runs on Node 22.13 or a later Node 22, on Node 23.4 or a later Node 23, and on any Node after that: it uses `node:sqlite`, which those have without a flag. Run under another Node, it says in a sentence which one it needs, and does nothing else. The standalone programs that people install are built with `node packages/cli/release.mjs`, which takes the build of Bun 1.3.11 that the third-party notices describe, and refuses any other.
+The program as it is built for Node runs on Node 22.13 or a later Node 22, on Node 23.4 or a later Node 23, and on any Node after that: it uses `node:sqlite`, which those have without a flag. Run under another Node, it says in a sentence which one it needs, and does nothing else. The standalone programs that people install are built with `node packages/cli/release.mjs`, which takes the build of Bun 1.4.5 that the third-party notices describe, and refuses any other.
+
+Those programs start in `packages/cli/src/entry.ts`. A hook of an agent app runs after every tool its agent uses, and the agent waits for it, so there it goes straight to `hooks.ts` and hears and asks with Bun's own means (`hook-quick.ts`). Every other command, and a hook that anything is unusual about, goes to `main.ts`, which is also where the program for Node starts. `packages/cli/entry.test.ts` fails when a hook starts to load more than its own code.
 
 ## Running It from a checkout
 
@@ -60,13 +62,15 @@ npm run test:hermes     # only if you touched the Hermes add-on, which is Python
 npm run check:notices   # only if you changed what a part depends on; `npm run notices` rewrites the file
 ```
 
+The types are checked by TypeScript 7, installed as `typescript-7`. The package `typescript` stays at 5.9 beside it, for two tests that read It's source through its programming interface, which 7 does not offer in the same way.
+
 `npm run generate` comes first, since the tests import what it writes. Some tests need more than Node, and skip themselves where it is not there:
 
 - The tests that check when `it site` opens a browser name a stand-in for the system's opener in `IT_BROWSER_OPENER`, as a JSON list of a program and the words it is given first, to which the address is added as one more word, so that no real browser is opened. The program reads it wherever it runs, so whoever can set it can run a program of their choosing with the pairing link, as whoever can set `PATH` can already.
 - The tests that start Convex's real backend program find it by `IT_BACKEND_BIN`. A first run in a folder of its own fetches it: `IT_HOME=/tmp/it-first-run node packages/cli/dist/it.mjs setup --none --no-service`, and then `export IT_BACKEND_BIN="$(find /tmp/it-first-run/backend/bin -type f -name 'convex-local-backend*')"`.
 - The tests that run a page in a real browser need Playwright's browsers: `npx playwright install chromium firefox`.
 - The test that loads the Claude Code add-on in a real Claude Code runs each Claude Code program that `IT_CLAUDE_BINS` names, separated as a PATH is, headless and with a config folder of its own, so that it needs no account. Claude Code's own program for a version is in npm: `npm pack @anthropic-ai/claude-code-linux-x64@2.1.287`, then `tar xzf` the archive, and the program is `package/claude`. Without `IT_CLAUDE_BINS`, only the reading of the add-on's code for what Claude Code refuses is run.
-- The door's, the service's and the content service's tests are run a second time under Bun, with `bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts ./packages/cli/serve.test.ts` and `npm run test:bun -w @it/content`, since the standalone program runs under it.
+- The door's, the service's and the content service's tests are run a second time under Bun, with `bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts ./packages/cli/serve.test.ts` and `npm run test:bun -w @it/content`, since the standalone program runs under it. On Windows, `bun test ./packages/cli/win32.test.ts` holds what that program asks Windows itself against what Windows' own tools say, which Node cannot do.
 
 The end-to-end suite runs everything together in a real browser. `node e2e/stack.mjs` starts It in a folder of its own, `node e2e/ready.mjs` waits for it, `node e2e/run.mjs --quick` runs the suite in about five minutes, and `node e2e/stop.mjs` stops the stack. CI runs all of this on every pull request, and `.github/workflows/it.yml` is what it runs.
 

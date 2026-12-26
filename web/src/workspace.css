@@ -1,41 +1,27 @@
 /* A workspace: the conversation before its page, the change into the page, and the seat. Written
    only in the site's own tokens (styles.css): green is live, amber waits on the person, red failed. */
 
+/* What is under the bar: the conversation, or the page with the seat over it. Everything of it is
+   laid in here and stacked within itself, so that nothing of it lies over the bar */
 .ws {
-  position: absolute;
-  inset: 0;
+  position: relative;
+  isolation: isolate;
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   background: var(--bg);
   color: var(--fg);
 }
-:where(.ws) button {
+/* But for the one beside why a page did not come, which is the site's own button there as over any page */
+:where(.ws, .ws-more) button:not(:where(.mount-note *)) {
   padding: 0;
   border: 0;
   background: none;
   color: inherit;
   cursor: pointer;
 }
-:where(.ws) a {
-  color: inherit;
-  text-decoration: none;
-}
-.ws-gone {
-  display: grid;
-  place-content: center;
-  justify-items: center;
-  gap: 14px;
-  padding: var(--gutter);
-  color: var(--fg-muted);
-  text-align: center;
-}
-.ws-gone button {
-  height: 34px;
-  padding: 0 14px;
-  border-radius: 10px;
-  font-weight: 550;
-  box-shadow: inset 0 0 0 1px var(--line-strong);
-}
-
 @keyframes ws-line-in {
   from {
     opacity: 0;
@@ -102,16 +88,7 @@
   background: transparent;
   box-shadow: inset 0 0 0 1.5px var(--fg-faint);
 }
-.ws-eyebrow {
-  font-family: var(--mono);
-  font-size: 10px;
-  font-weight: 500;
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--fg-muted);
-}
-
-/* ══ Before the page: the corner over it, with no bar ══ */
+/* ══ Before the page ══ */
 .ws-forming {
   position: absolute;
   inset: 0;
@@ -121,105 +98,37 @@
 .ws[data-phase="changing"] .ws-forming {
   background: transparent;
 }
-.ws-corner {
-  position: absolute;
-  z-index: 30;
-  top: 0;
-  left: 0;
-  right: 0;
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  height: 56px;
-  padding: 0 16px;
-  pointer-events: none;
-  /* What scrolls up under it fades out before it reaches the title, and is gone under the line beneath it */
-  background: linear-gradient(to bottom, var(--bg) 84%, transparent);
-}
-.ws-corner > * {
-  pointer-events: auto;
-}
-.ws-home-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-  height: 34px;
-  padding: 0 10px 0 6px;
-  border-radius: 10px;
-  color: var(--fg-muted);
-  transition:
-    background 0.14s var(--ease-swift),
-    color 0.14s var(--ease-swift);
-}
-.ws-home-btn:hover {
-  background: var(--interactive);
-  color: var(--fg);
-}
-.ws-home-mark {
-  display: inline-flex;
-  align-items: center;
-  font-size: 19px;
-  color: var(--fg);
-}
-.ws-corner-title {
-  display: flex;
-  flex-direction: column;
-  min-width: 0;
-}
-.ws-corner-title b {
-  font-size: 13.5px;
-  font-weight: 600;
-  letter-spacing: -0.012em;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
+/* The workspace's name in the bar, which renames it when pressed */
 .ws-title-btn {
-  font: inherit;
+  display: block;
   max-width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+  white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
   border-radius: 4px;
-  text-align: left;
+  cursor: pointer;
 }
-.ws-corner-title small {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  color: var(--fg-muted);
-  white-space: nowrap;
+/* The name is cut where its room ends, and a ring outside it would be cut with it, so it is drawn inside */
+.ws-title-btn:focus-visible {
+  outline-offset: -2px;
 }
-/* Where the room runs out, the app, machine and folder are cut with an ellipsis, as the name above them is */
+/* Where the room runs out, the machine, folder and mode are cut with an ellipsis */
 .ws-where {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.ws-sp {
-  flex: 1;
-}
-.ws-ib {
-  width: 34px;
-  height: 34px;
-  display: grid;
-  place-items: center;
-  border-radius: 10px;
-  color: var(--fg-muted);
-  transition:
-    background 0.14s var(--ease-swift),
-    color 0.14s var(--ease-swift);
-}
-.ws-ib:hover,
-.ws-ib[aria-expanded="true"] {
-  background: var(--interactive);
-  color: var(--fg);
-}
-.ws-corner-more {
-  position: relative;
-}
 .ws-rename {
-  width: min(360px, 60vw);
+  align-self: center;
+  flex: 0 1 360px;
+  min-width: 0;
   height: 26px;
   padding: 0 8px;
   border: 0;
@@ -227,8 +136,9 @@
   outline: none;
   background: var(--interactive);
   box-shadow: inset 0 0 0 1px var(--line-strong);
-  font-size: 13.5px;
-  font-weight: 600;
+  color: var(--fg);
+  font: inherit;
+  font-weight: 550;
 }
 
 /* ══ The field the page will be made of ══ */
@@ -242,6 +152,15 @@
 }
 
 /* ══ The conversation ══ */
+.ws-note {
+  display: block;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: var(--panel);
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg-muted);
+}
 .ws-convo {
   position: absolute;
   inset: 0;
@@ -253,9 +172,10 @@
   display: none;
 }
 .ws-convo-in {
-  width: min(760px, calc(100% - 40px));
+  width: min(760px, calc(100% - 2 * max(20px, var(--edge))));
   margin: 0 auto;
-  padding: 96px 0 200px;
+  /* What is said last can be scrolled clear of the box at the foot, which a keyboard may have lifted */
+  padding: 44px 0 calc(200px + var(--kb, 0px));
   display: flex;
   flex-direction: column;
   gap: 26px;
@@ -291,11 +211,13 @@
   font-size: 15px;
 }
 .ws-delivery.is-refused,
-.ws-delivery.is-dropped {
+.ws-delivery.is-dropped,
+.ws-delivery.is-never {
   color: var(--danger);
 }
 .ws-delivery.is-waits,
-.ws-delivery.is-saved {
+.ws-delivery.is-saved,
+.ws-delivery.is-notYet {
   color: var(--wait);
 }
 
@@ -552,7 +474,7 @@
   gap: 5px;
   height: 28px;
   padding: 0 10px;
-  border-radius: 7px;
+  border-radius: var(--r-xs);
   font-family: var(--font);
   font-size: 12px;
   font-weight: 550;
@@ -571,7 +493,7 @@
 .ws-fail-a button {
   height: 34px;
   padding: 0 14px;
-  border-radius: 10px;
+  border-radius: var(--r-sm);
   font-size: 13px;
   font-weight: 550;
   box-shadow: inset 0 0 0 1px var(--line-strong);
@@ -592,7 +514,8 @@
   left: 0;
   right: 0;
   bottom: 0;
-  padding: 40px 20px 22px;
+  /* Clear of a phone's camera and home bar, and over a keyboard that lies over the window (edges.ts) */
+  padding: 40px max(20px, var(--edge)) max(22px, calc(8px + max(env(safe-area-inset-bottom, 0px), var(--kb, 0px))));
   background: linear-gradient(to bottom, transparent, var(--bg) 42%);
   pointer-events: none;
 }
@@ -608,7 +531,7 @@
   background: var(--interactive);
   box-shadow:
     var(--shadow-lift),
-    inset 0 0 0 1px var(--line);
+    inset 0 0 0 1px var(--line-control);
 }
 /* Focused, its edge is the ring every focused field has, and an outline High Contrast draws */
 .ws-dock-in:focus-within {
@@ -621,14 +544,15 @@
 .ws-dock-in textarea {
   flex: 1;
   min-width: 0;
-  min-height: 36px;
+  /* As high as Send beside it (styles.css) */
+  min-height: 40px;
   max-height: 140px;
-  padding: 7px 0;
+  padding: 9px 0;
   border: 0;
   outline: none;
   resize: none;
   background: none;
-  font-size: 15px;
+  font-size: var(--t-body);
   line-height: 1.45;
 }
 .ws-dock-in textarea::placeholder,
@@ -644,7 +568,7 @@
   gap: 7px;
   height: 34px;
   padding: 0 12px;
-  border-radius: 10px;
+  border-radius: var(--r-sm);
   font-size: 12.5px;
   font-weight: 550;
   color: var(--fg-muted);
@@ -655,28 +579,22 @@
 .ws-stopb:hover {
   color: var(--danger);
 }
-.ws-stopb:disabled {
+/* Asked for and not answered yet: said to be off, and not made so, which would take the keyboard from it */
+.ws-stopb[aria-disabled="true"] {
   opacity: 0.6;
+  cursor: default;
+}
+:is(.ws-stopx, .ws-retry, .ws-p-fail-try, .ws-fail-a button)[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: default;
 }
 .ws-dock-stop {
-  margin-bottom: 1px;
-}
-.ws-send {
-  width: 36px;
-  height: 36px;
-  border-radius: 11px;
-  background: var(--fg);
-  color: var(--bg);
-  display: grid;
-  place-items: center;
-  flex: none;
-  transition: opacity 0.14s var(--ease-swift);
-}
-.ws-send:disabled {
-  opacity: 0.35;
+  margin-bottom: 3px;
 }
 .ws-dock-note {
   width: min(760px, 100%);
+  /* Its line is there before its words are, which come once It has said what screens there are: the box over it moved up for them */
+  min-height: 1.5em;
   margin: 8px auto 0;
   font-size: 11.5px;
   color: var(--fg-faint);
@@ -727,30 +645,14 @@
 .ws-seat {
   position: absolute;
   z-index: 40;
-  right: 16px;
-  bottom: 16px;
+  right: max(16px, env(safe-area-inset-right, 0px));
+  bottom: max(16px, env(safe-area-inset-bottom, 0px));
   display: flex;
   flex-direction: column;
   align-items: flex-end;
   gap: 8px;
   color: var(--fg);
-  font-size: 13px;
-}
-.ws-media:empty {
-  display: none;
-}
-.ws-media {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 6px;
-  max-width: min(720px, calc(100vw - 32px));
-  padding: 6px;
-  border-radius: 14px;
-  background: var(--overlay);
-  box-shadow:
-    var(--shadow-pop),
-    inset 0 0 0 1px var(--line-strong);
+  font-size: calc(13px + var(--t-up));
 }
 .ws-cap {
   position: relative;
@@ -770,28 +672,6 @@
 }
 .ws-seat.is-appearing .ws-cap {
   animation: ws-pop-up 0.3s var(--ease-out) both;
-}
-.ws-cap-home,
-.ws-p-home {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  flex: none;
-  border-radius: 12px;
-  font-size: 16px;
-  color: var(--fg);
-}
-.ws-cap-home:hover,
-.ws-p-home:hover {
-  background: var(--interactive);
-}
-.ws-sepv {
-  width: 1px;
-  height: 22px;
-  background: var(--line);
-  margin: 0 4px;
-  flex: none;
 }
 .ws-who {
   position: relative;
@@ -819,20 +699,29 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  font-size: 13px;
+  font-size: calc(13px + var(--t-up));
   font-weight: 500;
 }
-.ws-cap-line .ws-line-in {
-  display: inline;
-}
+/* Where there is no room for both, what follows the agent's words is cut before they are */
 .ws-cap-line small {
+  flex-shrink: 1000;
   color: var(--fg-muted);
   font-weight: 400;
-  font-size: 11.5px;
+  font-size: var(--t-xs);
+}
+/* Something typed and not sent is in its box: said as the pill says it */
+.ws-cap-draft {
+  flex: none;
+  padding: 0 4px;
+  color: var(--fg-muted);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
 }
 .ws-clock {
   font-family: var(--mono);
-  font-size: 11px;
+  font-size: calc(11px + var(--t-up));
   color: var(--fg-muted);
   padding: 0 6px;
   flex: none;
@@ -843,7 +732,7 @@
   place-items: center;
   width: 34px;
   height: 34px;
-  border-radius: 11px;
+  border-radius: var(--r-sm);
   color: var(--fg-muted);
   flex: none;
   transition:
@@ -853,11 +742,11 @@
 .ws-b--sm {
   width: 28px;
   height: 28px;
-  border-radius: 8px;
+  border-radius: var(--r-sm);
 }
 .ws-b:hover,
 .ws-b[aria-expanded="true"] {
-  background: var(--interactive);
+  background: var(--panel-2);
   color: var(--fg);
 }
 .ws-stopx:hover {
@@ -866,8 +755,8 @@
 .ws-retry {
   height: 34px;
   padding: 0 12px;
-  border-radius: 10px;
-  font-size: 12.5px;
+  border-radius: var(--r-sm);
+  font-size: var(--t-sm);
   font-weight: 600;
   background: var(--fg);
   color: var(--bg);
@@ -910,11 +799,16 @@
     inset 0 0 0 1.5px color-mix(in srgb, var(--danger) 60%, var(--line));
 }
 
-/* Open */
+/* Open. It ends under the bar, and under a notice there, however short the window is: it is measured by what it is laid in. A keyboard that lies over the window lifts it, and leaves it less room */
+.ws-seat--open {
+  bottom: max(16px, env(safe-area-inset-bottom, 0px), calc(8px + var(--kb, 0px)));
+  max-height: calc(100% - 32px - var(--kb, 0px));
+}
 .ws-panel {
   position: relative;
   width: 408px;
-  max-height: min(680px, calc(100vh - 32px));
+  min-height: 0;
+  max-height: 680px;
   display: flex;
   flex-direction: column;
   border-radius: 20px;
@@ -925,8 +819,6 @@
     inset 0 0 0 1px var(--line-strong);
   animation: ws-pop-up 0.26s var(--ease-out) both;
   transform-origin: bottom right;
-  /* What is fixed in it, the bell's tray, is laid in it, and not in the window */
-  contain: layout;
 }
 .ws-p-head {
   display: flex;
@@ -934,10 +826,13 @@
   gap: 6px;
   padding: 10px 8px 8px;
 }
-.ws-p-home {
+/* The agent's app, at the head of its conversation */
+.ws-p-mark {
+  flex: none;
+  display: grid;
+  place-items: center;
   width: 36px;
   height: 36px;
-  border-radius: 11px;
 }
 .ws-p-title {
   flex: 1;
@@ -946,7 +841,7 @@
   flex-direction: column;
 }
 .ws-p-title b {
-  font-size: 13.5px;
+  font-size: var(--t-base);
   font-weight: 600;
   white-space: nowrap;
   overflow: hidden;
@@ -957,31 +852,14 @@
   display: flex;
   align-items: center;
   gap: 5px;
-  font-size: 11.5px;
+  font-size: var(--t-xs);
   color: var(--fg-muted);
   white-space: nowrap;
   overflow: hidden;
 }
-.ws-p-title .ws-rename {
-  width: 100%;
-}
 .ws-p-head .ws-b {
   width: 32px;
   height: 32px;
-  border-radius: 10px;
-}
-.ws-bell .nav-action,
-.ws-media-allowed .nav-action {
-  width: 32px;
-  height: 32px;
-  border-radius: 10px;
-}
-/* The bell's tray hangs under the open seat's head and is no taller than the seat, so that it never runs past the window */
-.ws-bell .notif-panel {
-  top: 56px;
-  right: 8px;
-  left: auto;
-  max-height: calc(100% - 64px);
 }
 .ws-more {
   position: relative;
@@ -996,7 +874,7 @@
   padding: 9px 10px 9px 12px;
   border-radius: 12px;
   background: var(--interactive);
-  font-size: 13px;
+  font-size: calc(13px + var(--t-up));
 }
 .ws-p-state-t {
   flex: 1;
@@ -1013,11 +891,17 @@
 .ws-p-state .ws-clock {
   padding: 0 2px;
 }
+/* Since when, said in words as everywhere else, and so in the words' own face and not in a clock's */
+.ws-ago {
+  flex: none;
+  padding: 0 2px;
+  font-size: var(--t-xs);
+  color: var(--fg-muted);
+}
 .ws-p-state .ws-stopb {
   height: 26px;
   padding: 0 9px;
-  border-radius: 8px;
-  font-size: 12px;
+  font-size: calc(12px + var(--t-up));
   gap: 6px;
 }
 .ws-p-state .ws-prog {
@@ -1027,53 +911,9 @@
 .ws-p-state.is-failed {
   background: color-mix(in srgb, var(--danger) 8%, var(--interactive));
 }
-.ws-p-notes {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  margin: 8px 10px 0;
-}
-.ws-p-notes:not(:has(.status, .ws-note)) {
-  display: none;
-}
-.ws-p-notes .status,
-.ws-note {
-  display: block;
-  padding: 7px 10px;
-  border-radius: 10px;
-  background: var(--panel);
-  font-size: 12px;
-  line-height: 1.45;
-  color: var(--fg-muted);
-  white-space: normal;
-  max-width: none;
-}
-.ws-p-notes [data-tone="bad"] {
-  color: var(--danger);
-  background: color-mix(in srgb, var(--danger) 8%, transparent);
-}
-.ws-p-notes [data-tone="wait"] {
-  color: var(--wait);
-}
-.ws-p-notes [data-tone="ok"] {
-  color: var(--fg-muted);
-}
-.ws-clicks {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 6px;
-}
-.ws-clicks:empty {
-  display: none;
-}
-.ws-clicks .link {
-  font-size: 12px;
-  text-decoration: underline;
-  color: var(--fg);
-}
 .ws-p-body {
-  flex: 1;
+  /* It gives up its room long before the strip over it does, where the window is short */
+  flex: 1 1000 0%;
   min-height: 0;
   overflow-y: auto;
   padding: 14px 14px 8px;
@@ -1089,7 +929,7 @@
   padding: 9px 13px;
   border-radius: 15px 15px 5px 15px;
   background: var(--panel-2);
-  font-size: 13.5px;
+  font-size: var(--t-body);
   line-height: 1.45;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1097,14 +937,18 @@
 .ws-m-you small,
 .ws-m-agent small {
   display: block;
-  font-size: 10.5px;
+  font-size: var(--t-xs);
   color: var(--fg-faint);
   margin-top: 3px;
   white-space: normal;
 }
+/* On the bubble's own grey the faint one is too near it to be read in the dark, as on a file's chip */
+.ws-m-you small {
+  color: var(--fg-muted);
+}
 .ws-m-agent {
   max-width: 94%;
-  font-size: 13.5px;
+  font-size: var(--t-body);
   line-height: 1.55;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -1116,7 +960,7 @@
   padding: 8px 10px;
   border-radius: 10px;
   box-shadow: inset 0 0 0 1px var(--line);
-  font-size: 12px;
+  font-size: calc(12px + var(--t-up));
   color: var(--fg-muted);
 }
 .ws-m-trace summary {
@@ -1153,7 +997,7 @@
   border-radius: 12px;
   background: color-mix(in srgb, var(--danger) 7%, var(--interactive));
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--danger) 38%, var(--line));
-  font-size: 12.5px;
+  font-size: var(--t-sm);
 }
 .ws-p-fail span {
   flex: 1;
@@ -1161,8 +1005,8 @@
 .ws-p-fail-try {
   height: 30px;
   padding: 0 12px;
-  border-radius: 9px;
-  font-size: 12.5px;
+  border-radius: var(--r-sm);
+  font-size: var(--t-sm);
   font-weight: 600;
   background: var(--fg);
   color: var(--bg);
@@ -1177,7 +1021,7 @@
   padding: 6px 6px 6px 13px;
   border-radius: 14px;
   background: var(--interactive);
-  box-shadow: inset 0 0 0 1px var(--line);
+  box-shadow: inset 0 0 0 1px var(--line-control);
 }
 .ws-p-box:focus-within {
   outline: 2px solid transparent;
@@ -1188,20 +1032,15 @@
 .ws-p-box textarea {
   flex: 1;
   min-width: 0;
-  min-height: 36px;
+  min-height: 40px;
   max-height: 140px;
-  padding: 8px 0;
+  padding: 9px 0;
   border: 0;
   outline: none;
   resize: none;
   background: none;
-  font-size: 13.5px;
+  font-size: var(--t-body);
   line-height: 1.45;
-}
-.ws-p-box .ws-send {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
 }
 .ws-p-box--compact {
   margin-top: auto;
@@ -1211,29 +1050,27 @@
 .ws-p-box--compact textarea {
   min-height: 30px;
   padding: 6px 0;
-  font-size: 13px;
+  font-size: calc(13px + var(--t-up));
 }
+/* In the room a page gave the seat, which may be little, Send is smaller */
 .ws-p-box--compact .ws-send {
   width: 30px;
   height: 30px;
-  border-radius: 9px;
+  border-radius: var(--r-sm);
 }
 .ws-p-hint {
   padding: 6px 4px 0;
-  font-size: 11px;
+  font-size: calc(11px + var(--t-up));
   color: var(--fg-faint);
   display: flex;
   gap: 12px;
-}
-.ws-p-hint .kbd {
-  margin-right: 3px;
 }
 .ws-p-hint-far {
   margin-left: auto;
 }
 .ws-p-screen {
   padding: 10px 14px 14px;
-  font-size: 12px;
+  font-size: calc(12px + var(--t-up));
   color: var(--fg-muted);
 }
 
@@ -1242,40 +1079,26 @@
   position: absolute;
   z-index: 60;
   width: 284px;
-  padding: 6px;
-  border-radius: 14px;
-  background: var(--overlay);
-  box-shadow:
-    var(--shadow-pop),
-    inset 0 0 0 1px var(--line-strong);
-  animation: pop-in 0.16s var(--ease-out) both;
   text-align: left;
 }
-.ws-corner-more .ws-menu {
-  top: calc(100% + 8px);
-  bottom: auto;
-  right: 0;
-}
+/* It hangs from the bar */
 .ws-more .ws-menu {
-  top: calc(100% + 6px);
-  bottom: auto;
-  right: -40px;
-}
-/* In the placed seat it hangs from the seat itself, outside the room the page gave it */
-.ws-seat--placed > .ws-menu {
+  top: calc(100% + 8px);
   right: 0;
-  bottom: calc(100% + 8px);
-  top: auto;
 }
-.ws-cap .ws-more .ws-menu {
-  top: auto;
-  right: -48px;
-  bottom: calc(100% + 16px);
+/* What the bar says beside the name, in a window too narrow for it there (`.page-nav-meta` in styles.css), on the left edge of the rows under it */
+.ws-menu-about {
+  display: none;
+  padding: 6px 10px 8px;
+  font-size: var(--t-sm);
+  line-height: 1.5;
+  color: var(--fg-muted);
+  overflow-wrap: anywhere;
 }
-.ws-panel .ws-more .ws-menu {
-  max-height: calc(100vh - 150px);
-  overflow-y: auto;
-  scrollbar-width: thin;
+@media (max-width: 760px) {
+  .ws-menu-about {
+    display: block;
+  }
 }
 .ws-mi {
   display: grid;
@@ -1283,26 +1106,39 @@
   align-items: center;
   gap: 10px;
   width: 100%;
-  height: 36px;
-  padding: 0 10px;
-  border-radius: 9px;
-  font-size: 13px;
-  text-align: left;
   color: var(--fg);
 }
-.ws-mi:hover,
-.ws-mi:focus-visible,
-.ws-mi.is-on {
-  background: var(--interactive);
-  outline: none;
+.ws-mi[data-danger] {
+  color: var(--danger);
 }
-.ws-mi svg {
+/* A row whose own menu is open. What is chosen already has its tick, as in every menu */
+.ws-mi.is-on {
+  background: var(--panel-2);
+}
+.ws-mi:not([data-danger]) svg {
   color: var(--fg-muted);
 }
+.ws-mi .menu-tick svg {
+  color: var(--fg);
+}
+/* The right end of a row: its keys, or the arrow to more, or what is said of it with its tick */
 .ws-mi-k {
   display: flex;
+  align-items: center;
   gap: 3px;
   color: var(--fg-faint);
+}
+.ws-mi-k:has(> .menu-tick) {
+  gap: 10px;
+}
+/* A screen that cannot be chosen is dim, as in the composer, and why it cannot is there to be read */
+:is(.ws-mi, .ws-scr):disabled {
+  opacity: 1;
+}
+.ws-mi:disabled > svg,
+.ws-mi:disabled > .pop-name,
+.ws-scr:disabled .ws-scr-name {
+  opacity: 0.45;
 }
 .ws-mi--boxed {
   grid-template-columns: 18px 1fr;
@@ -1345,41 +1181,29 @@
   right: calc(100% + 8px);
   bottom: 0;
   width: 300px;
-  padding: 8px;
-  border-radius: 14px;
-  background: var(--overlay);
-  box-shadow:
-    var(--shadow-pop),
-    inset 0 0 0 1px var(--line-strong);
-  animation: pop-in 0.16s var(--ease-out) both;
 }
-.ws-sub-screens .ws-eyebrow {
+.ws-eyebrow {
   display: block;
-  padding: 6px 8px 8px;
+  padding: 6px 10px 8px;
+  font-size: var(--t-sm);
+  color: var(--fg-muted);
 }
-.ws-panel .ws-sub-screens,
 .ws-menu[data-scrolls] .ws-sub-screens {
   position: static;
   width: auto;
   padding: 0 0 6px;
+  border: 0;
   box-shadow: none;
   background: none;
   animation: none;
 }
 .ws-scr {
   display: grid;
-  grid-template-columns: 58px minmax(0, 1fr);
+  grid-template-columns: 58px minmax(0, 1fr) auto;
   gap: 11px;
   align-items: center;
   width: 100%;
-  padding: 7px 8px;
-  border-radius: 9px;
-  text-align: left;
-}
-.ws-scr:hover,
-.ws-scr:focus-visible {
-  background: var(--interactive);
-  outline: none;
+  padding-block: 7px;
 }
 .ws-scr-mini {
   display: grid;
@@ -1424,12 +1248,13 @@
 }
 .ws-scr b {
   display: block;
-  font-size: 13px;
+  /* A name with no space in it breaks where it must, as on Displays */
+  overflow-wrap: anywhere;
   font-weight: 550;
 }
-.ws-scr small {
+.ws-scr b + small {
   display: block;
-  font-size: 11.5px;
+  font-size: var(--t-xs);
   color: var(--fg-muted);
   line-height: 1.4;
 }
@@ -1460,15 +1285,6 @@
   align-items: center;
   gap: 6px;
 }
-.ws-dockbox-home {
-  display: grid;
-  place-items: center;
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  font-size: 14px;
-  color: var(--fg);
-}
 .ws-dockbox-top .ws-who {
   width: 22px;
   height: 22px;
@@ -1482,17 +1298,21 @@
 .ws-dockbox-top b {
   flex: 1;
   min-width: 0;
-  font-size: 12.5px;
+  font-size: var(--t-sm);
   font-weight: 550;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* The dot of a call that is kept, clear of the one on the app's mark */
+.ws-dockbox-top .call-dot {
+  margin: 0 3px 0 4px;
+}
 .ws-dockbox-top .ws-clock {
   padding: 0 2px;
 }
 .ws-dockbox-said {
-  font-size: 12.5px;
+  font-size: var(--t-sm);
   line-height: 1.5;
   color: var(--fg-muted);
   overflow: hidden;
@@ -1529,13 +1349,45 @@
   top: max(var(--ws-band), calc(var(--ws-edge) + env(safe-area-inset-top)));
   flex-direction: column-reverse;
 }
+/* It begins under the bar however low the window is, and what does not fit scrolls in it */
 .ws-seat--button .ws-cap-call {
   width: min(440px, calc(100vw - 2 * var(--ws-edge) - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  min-height: 0;
+  overflow-y: auto;
+}
+.ws-seat--button .ws-cap-call > * {
+  flex: none;
+}
+.ws-seat--button:has(> .ws-cap-call) {
+  max-height: calc(100% - max(var(--ws-band), var(--ws-edge) + env(safe-area-inset-bottom)) - 8px);
 }
 .ws-rest {
+  flex: none;
   display: flex;
   align-items: flex-end;
   gap: 8px;
+}
+/* In a window with hardly any height, as over a phone's keyboard or zoomed in far, a call stands
+   beside the button, as one that is its sentence alone does, and has the height between the bar
+   and the foot: over the button there was no room for what it asks */
+@media (max-height: 320px) {
+  .ws-seat--button:has(> .ws-cap-call) {
+    --ws-band: var(--ws-edge);
+    flex-direction: row;
+    align-items: stretch;
+  }
+  .ws-seat--button[data-corner$="l"]:has(> .ws-cap-call) {
+    flex-direction: row-reverse;
+  }
+  .ws-seat--button .ws-cap-call {
+    width: min(440px, calc(100vw - 2 * var(--ws-edge) - 58px - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  }
+  .ws-seat--button > .ws-rest {
+    align-self: flex-end;
+  }
+  .ws-seat--button[data-corner^="t"] > .ws-rest {
+    align-self: flex-start;
+  }
 }
 .ws-seat--button[data-corner$="l"] .ws-rest {
   flex-direction: row-reverse;
@@ -1566,6 +1418,23 @@
 .ws-seat.is-appearing .ws-rest-b {
   animation: ws-pop-up 0.3s var(--ease-out) both;
 }
+/* On its upper edge, as on the bubble in a page's bar: the agent's words that wait to be read. Across from it, that something typed was not sent */
+.ws-rest-b[data-waiting]::after {
+  box-shadow: 0 0 0 2px var(--overlay);
+}
+.ws-rest-draft {
+  position: absolute;
+  top: -3px;
+  left: -3px;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--overlay);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--fg-muted);
+}
 /* A ring that turns while the agent works */
 .ws-rest-b[data-s="working"]::before {
   content: "";
@@ -1589,40 +1458,13 @@
     inset 0 0 0 2px var(--wait);
   animation: badge-pop 0.36s var(--ease-out) both;
 }
-.ws-rest-b[data-s="failed"],
-.ws-rest-b[data-alert] {
+.ws-rest-b[data-s="failed"] {
   box-shadow:
     var(--shadow-pop),
     var(--shadow-lift),
     inset 0 0 0 2px color-mix(in srgb, var(--danger) 70%, var(--line));
 }
-/* How many other pages need the person, on the side of the button away from the screen's edges */
-.ws-rest-count {
-  position: absolute;
-  top: -5px;
-  left: -5px;
-  display: grid;
-  place-items: center;
-  min-width: 20px;
-  height: 20px;
-  padding: 0 5px;
-  border-radius: 10px;
-  background: var(--wait);
-  color: var(--bg);
-  font-size: 11.5px;
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-  box-shadow: 0 0 0 2px var(--overlay);
-}
-[data-corner$="l"] .ws-rest-count {
-  left: auto;
-  right: -5px;
-}
-[data-corner^="t"] .ws-rest-count {
-  top: auto;
-  bottom: -5px;
-}
-/* A call that is its sentence alone, beside the button */
+/* Beside the button: a call that is its sentence alone, in the colour of one, that the agent failed, or its newest words */
 .ws-rest-said {
   display: flex;
   align-items: stretch;
@@ -1632,8 +1474,13 @@
   background: var(--overlay);
   box-shadow:
     var(--shadow-pop),
-    inset 0 0 0 1.5px color-mix(in srgb, var(--wait) 70%, var(--line));
+    inset 0 0 0 1px var(--line-strong);
   animation: pop-in 0.3s var(--ease-out) both;
+}
+.ws-rest-said[data-calls] {
+  box-shadow:
+    var(--shadow-pop),
+    inset 0 0 0 1.5px color-mix(in srgb, var(--wait) 70%, var(--line));
 }
 [data-corner^="t"] .ws-rest-said {
   margin: 4px 0 0;
@@ -1666,11 +1513,6 @@
   margin-left: -8px;
   color: var(--fg-muted);
 }
-/* Where it rests at the top of the page, a notice rises from the foot instead, and does not cover it */
-.shell:has(.ws-seat--button[data-corner^="t"]) .toast-stack {
-  top: auto;
-  bottom: calc(12px + env(safe-area-inset-bottom, 0px));
-}
 @media (prefers-reduced-motion: reduce) {
   .ws-rest-b[data-s="working"]::before {
     animation: none;
@@ -1680,14 +1522,9 @@
 
 /* ══ A phone ══ */
 @media (max-width: 760px) {
-  .ws-corner {
-    height: 52px;
-    padding: 0 8px;
-    padding-top: env(safe-area-inset-top);
-  }
   .ws-convo-in {
-    width: calc(100% - 32px);
-    padding-top: 72px;
+    width: calc(100% - 2 * max(16px, var(--edge)));
+    padding-top: 28px;
     gap: 22px;
   }
   .ws-agent {
@@ -1704,7 +1541,7 @@
     font-size: 15px;
   }
   .ws-dock {
-    padding: 30px 10px calc(10px + env(safe-area-inset-bottom));
+    padding: 30px max(10px, var(--edge)) calc(10px + max(env(safe-area-inset-bottom, 0px), var(--kb, 0px)));
   }
   .ws-dock-in {
     padding-left: 14px;
@@ -1724,43 +1561,50 @@
   .ws-dock-say {
     display: none;
   }
+  .ws-menu {
+    width: min(284px, calc(100vw - 20px));
+  }
+  /* There is no room beside the menu: the list is laid under its row, as the command for a terminal is */
+  .ws-menu .ws-sub-screens {
+    position: static;
+    width: auto;
+    padding: 0 0 6px;
+    border: 0;
+    box-shadow: none;
+    background: none;
+    animation: none;
+  }
+}
+
+/* The open seat wherever the seat rests as a phone's button, held upright or on its side
+   (RESTS_AS_BUTTON): a sheet from the foot of the screen, with the handle and the ground the
+   composer's sheets have (pill.css) */
+.pop-ground.ws-ground {
+  position: absolute;
+  z-index: 39;
+}
+@media (max-width: 760px), (pointer: coarse) and (max-width: 1100px) and (max-height: 500px) {
   .ws-p-hint {
     display: none;
   }
   .ws-seat--open {
     left: 0;
     right: 0;
-    bottom: 0;
+    bottom: var(--kb, 0px);
+    max-height: calc(100% - 8px - var(--kb, 0px));
     align-items: stretch;
   }
   .ws-panel {
     width: auto;
-    max-height: 78vh;
-    border-radius: 22px 22px 0 0;
-    padding-bottom: env(safe-area-inset-bottom);
-  }
-  .ws-panel::before {
-    content: "";
-    display: block;
-    width: 38px;
-    height: 5px;
-    border-radius: 3px;
-    background: var(--fg-ghost);
-    margin: 8px auto 0;
-  }
-  /* Under the sheet's handle and head, across the sheet */
-  .ws-bell .notif-panel {
-    top: 70px;
-    left: 8px;
-    max-height: calc(100% - 78px);
-  }
-  .ws-menu {
-    width: min(284px, calc(100vw - 20px));
-  }
-  .ws-sub-screens {
-    right: 0;
-    bottom: calc(100% + 8px);
-    width: min(300px, calc(100vw - 20px));
+    /* With a keyboard up on a phone held sideways there is hardly room for the box typed in: it
+       stays in view, and what does not fit is cut off at the sheet's top */
+    justify-content: flex-end;
+    overflow: hidden;
+    max-height: 78dvh;
+    border-radius: var(--r-xl) var(--r-xl) 0 0;
+    animation: sheet-in 0.2s var(--ease-out) both;
+    /* A keyboard under it has the home bar's place */
+    padding: 0 var(--edge) max(0px, calc(env(safe-area-inset-bottom, 0px) - var(--kb, 0px)));
   }
 }
 
@@ -1797,10 +1641,19 @@
   gap: 6px;
   padding: 4px 0 2px;
 }
+/* Two rows of files, and the next begun: what is past them scrolls here, as in the composer */
+.ws-box-files .att-chips {
+  max-height: 104px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
 .ws-dock-in .ws-box-files {
   margin-left: -10px;
 }
 .ws-box-refused {
+  display: flex;
+  align-items: baseline;
+  gap: 9px;
   font-size: 12px;
   line-height: 1.45;
   color: var(--wait);
@@ -1809,10 +1662,10 @@
   flex: none;
   width: 34px;
   height: 34px;
-  margin-bottom: 1px;
+  margin-bottom: 3px;
   display: grid;
   place-items: center;
-  border-radius: 10px;
+  border-radius: var(--r-sm);
   color: var(--fg-muted);
   transition:
     color 0.12s var(--ease-swift),
@@ -1828,7 +1681,7 @@
 .ws-p-box .ws-tool {
   width: 30px;
   height: 30px;
-  margin-left: -6px;
+  margin: 0 0 5px -6px;
 }
 .ws-m-files {
   margin-top: 6px;
@@ -1844,25 +1697,11 @@
 .ws-m-files .att-sent-one {
   background: var(--bg);
 }
-/* Open carries the mark of a notice that asks something of the person, in place of a button of its own */
-.ws-b.has-alert {
-  position: relative;
-  color: var(--danger);
-}
-.ws-b.has-alert::after {
-  content: "";
-  position: absolute;
-  top: 6px;
-  right: 6px;
-  width: 7px;
-  height: 7px;
-  border-radius: 50%;
-  background: var(--danger);
-  box-shadow: 0 0 0 2px var(--overlay);
-}
+/* In one piece where there is room, and over more lines on a phone where the screen's name is long: its menu is laid by its middle, and stays in the window */
 .ws-opens {
   position: relative;
-  white-space: nowrap;
+  display: inline-block;
+  max-width: 100%;
 }
 .ws-opens b {
   font-weight: 550;
@@ -1879,16 +1718,13 @@
 .ws-opens-pop {
   position: absolute;
   /* However many screens there are, the list stays within the window, and scrolls */
-  max-height: calc(100vh - 110px);
+  max-height: calc(100dvh - 110px);
   overflow-y: auto;
   bottom: calc(100% + 8px);
   left: 50%;
   margin-left: -142px;
   text-align: left;
   white-space: normal;
-}
-.ws-opens-pop small {
-  color: var(--fg-faint);
 }
 .ws-scr-mini {
   position: relative;
@@ -1919,6 +1755,9 @@
 }
 .ws-box-again:hover {
   color: var(--fg);
+}
+.ws-delivery + .ws-box-again {
+  margin-left: 8px;
 }
 .ws-box-count {
   flex: none;
@@ -1965,9 +1804,142 @@
   }
 }
 
-/* Where there are no keys, as on a phone or a tablet, no key is named beside a choice */
+/* Where a finger presses, everything that is pressed is as big as one, as in the rest of the site (styles.css) */
+@media (pointer: coarse) {
+  .ws-b:not(.ws-b--sm),
+  .ws-p-head .ws-b,
+  .ws-dock-in .ws-tool,
+  .ws-p-box .ws-tool {
+    width: 40px;
+    height: 40px;
+    margin-bottom: 0;
+  }
+  .ws-dock-in textarea,
+  .ws-p-box:not(.ws-p-box--compact) textarea {
+    padding: 8px 0;
+  }
+  .ws-stopb,
+  .ws-retry,
+  .ws-p-fail-try,
+  .ws-fail-a button,
+  .ws-copy button {
+    height: 40px;
+  }
+  /* The name in the bar is pressed over the bar's height, but where the bar says something under it */
+  .page-nav-mid:not(:has(> .page-nav-said:not(:empty))) .ws-title-btn {
+    padding: 7px 0 8px;
+  }
+  .ws-dock-stop {
+    min-width: 40px;
+    margin-bottom: 0;
+  }
+  .ws-rest-away {
+    width: 40px;
+  }
+  /* The whole of the row that folds the steps is pressed */
+  .ws-m-trace {
+    padding: 0 10px;
+  }
+  .ws-m-trace[open] {
+    padding-bottom: 8px;
+  }
+  .ws-m-trace summary {
+    min-height: 40px;
+  }
+  .ws-box-again {
+    min-width: 40px;
+    min-height: 40px;
+    margin: -11px 0;
+  }
+  /* What is small in a row of words, or in the room a page gave the seat, keeps its look, and is reached from a finger's height around it */
+  .ws-p-state .ws-stopb,
+  .ws-b--sm,
+  .ws-p-box--compact .ws-send,
+  .ws-opens-b {
+    position: relative;
+  }
+  .ws-p-state .ws-stopb::before,
+  .ws-b--sm::before,
+  .ws-p-box--compact .ws-send::before,
+  .ws-opens-b::before {
+    content: "";
+    position: absolute;
+    inset: -7px -3px;
+  }
+  .ws-b--sm::before {
+    inset: -6px -3px;
+  }
+  .ws-p-box--compact .ws-send::before {
+    inset: -5px;
+  }
+  /* Under the box, whose edge it reaches to, and no lower than a phone's screen */
+  .ws-opens-b::before {
+    inset: -13px -6px -10px;
+  }
+}
+
+/* Where there are no keys, as on a phone or a tablet, no key is named beside a choice or under the box */
 @media (hover: none) and (pointer: coarse) {
-  .ws-mi-k .kbd {
+  .ws-mi-k .kbd,
+  .ws-p-hint > span:not(.ws-p-hint-far) {
     display: none;
   }
+}
+
+/* With the system's own colours forced, as Windows High Contrast does, no shadow is drawn, and every
+   edge here is one: what floats over the page, the cards, the boxes to type in and the buttons with
+   words are given a border, and the row of a menu that has the keys an outline. The seat at rest on a
+   phone has a thicker border where its agent needs the person or failed, and its ring while it works */
+@media (forced-colors: active) {
+  .ws-rename,
+  .ws-agent-face,
+  .ws-cap-call,
+  .ws-fail,
+  .ws-copy,
+  .ws-fail-a button,
+  .ws-dock-in,
+  .ws-dock-screen,
+  .ws-stopb,
+  .ws-cap,
+  .ws-retry,
+  .ws-panel,
+  .ws-m-trace,
+  .ws-p-fail,
+  .ws-p-fail-try,
+  .ws-p-box,
+  .ws-mi--boxed,
+  .ws-term,
+  .ws-dockbox,
+  .ws-rest-b,
+  .ws-rest-draft,
+  .ws-rest-said {
+    border: 1px solid CanvasText;
+  }
+  .ws-rest-b:is([data-s="needs"], [data-s="failed"]) {
+    border-width: 3px;
+  }
+  .ws-rest-b[data-s="working"]::before {
+    forced-color-adjust: none;
+    background: conic-gradient(from 0deg, transparent 0 50%, CanvasText);
+  }
+  .ws-mi:focus-visible,
+  .ws-scr:focus-visible {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+}
+
+/* While It cannot be reached no work here is seen going on: what moves with it is still until it is back, as the clocks are */
+.ws[data-away] :is(.ws-sdot, .ws-doing-now i, .ws-spin, .ws-shimmer),
+.ws[data-away] .ws-agent-face::after {
+  animation: none;
+}
+.ws[data-away] .ws-prog,
+.ws[data-away] .ws-rest-b::before {
+  display: none;
+}
+
+/* That it is archived, under the bar: its few words and its button on one line, on a phone too, where the page needs the room */
+.page-view > .notice > span {
+  flex-basis: 160px;
 }

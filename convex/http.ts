@@ -393,7 +393,7 @@ http.route({
     } catch (err) {
       // The browser keeps its cookie, so that it can ask again
       log('session.end_failed', { kind: kind(err) }, 'error')
-      return json(503, { error: 'Try again shortly.' })
+      return json(503, { error: 'Try again in a moment.' })
     }
     const cookies = said.over.map(cleared)
     if (said.ended === 'none') return json(401, { error: NOT_PAIRED }, cookies)
@@ -443,7 +443,7 @@ http.route({
       keys = await publicKeys(ctx, until)
     } catch (err) {
       log('signout_token.failed', { reason: 'keys', kind: kind(err) }, 'error')
-      return json(503, { error: 'Try again shortly.' })
+      return json(503, { error: 'Try again in a moment.' })
     }
     try {
       claims = (
@@ -472,7 +472,7 @@ http.route({
       )
     } catch (err) {
       log('signout_token.failed', { reason: 'record', kind: kind(err) }, 'error')
-      return json(503, { error: 'Try again shortly.' })
+      return json(503, { error: 'Try again in a moment.' })
     }
     return json(200, { ok: true })
   }),

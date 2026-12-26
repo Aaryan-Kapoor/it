@@ -3,7 +3,7 @@
 // With a tag, the release is refused unless the tag is the version the source says it is.
 import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { signature, unsign } from '../../scripts/unsign.mjs'
@@ -82,54 +82,51 @@ mkdirSync(out, { recursive: true })
 const sums = []
 for (const target of TARGETS) {
   const name = `it-${target}${target.startsWith('windows') ? '.exe' : ''}`
-  // The programs for Linux and Windows on Intel and AMD processors carry Bun's baseline runtime,
-  // which needs SSE4.2 and POPCNT, where its other runtime needs AVX2. The backend program needs
-  // no more than the baseline: it uses AVX2 and anything newer only where the processor says it
-  // has them. Bun builds one runtime for an Intel Mac, which needs AVX2, and gives it out under
-  // both names, so that program is built from it by the name that says so. docs/install.md has
-  // these minimums, and the install scripts check them. The variant is named outright, since
-  // without one Bun takes the one it was itself built as, and two builders could differ.
-  const compileTarget = `bun-${target}${target === 'darwin-x64' ? '-modern' : target.endsWith('-x64') ? '-baseline' : ''}`
+  // On Intel and AMD processors Bun has one runtime for each system, which needs SSE4.2 and
+  // POPCNT, and the backend program needs no more: both use AVX2 and anything newer only where
+  // the processor says it has them. docs/install.md has these minimums, and the install scripts
+  // check them.
   // A program Bun builds reads a `.env` file from the folder it is started in, unless it is told
   // not to. It takes its settings from its own environment and nowhere else, so a project's
-  // `.env` is not to steer it. And in a folder this account may not list, the program Bun 1.3
-  // builds starts with no environment at all: no IT_HOME, no HOME, no CODEX_THREAD_ID. Started
-  // in It's own folder by an account kept out of it, it then looked for It in the wrong place
-  // and said to run `it setup`. A `bunfig.toml` there is not read either: the program would
-  // run any script that file names to be loaded first, from whatever folder `it` is run in.
+  // `.env` is not to steer it. A `bunfig.toml` there is not read either: the program would run
+  // any script that file names to be loaded first, from whatever folder `it` is run in.
   //
   // The program carries a map from its own code back to the source it was built from, so that
   // an error names the file of the source and the line it was thrown at: that is what the log
   // says of an error nothing caught, and what is counted of one. The source's files are named
   // from the folder Bun is run in, so it is run at the top of the repository, where they are
-  // `packages/cli/src/...`. Bun also writes the map to a file beside the program, which is
-  // looked at for that and then removed: it is no part of a release.
+  // `packages/cli/src/...`. Bun also writes the maps to files beside the program, which are
+  // looked at for that and then removed: they are no part of a release.
+  //
+  // `--splitting` keeps what the source loads later (`import()`) in parts of their own inside the
+  // program, each with a map of its own. Without it the program is one text, and a hook, which
+  // needs little of it and which an agent waits for after every tool, has to read all of it first.
   execFileSync(
     'bun',
     [
       'build',
-      'packages/cli/src/main.ts',
+      'packages/cli/src/entry.ts',
       '--compile',
       '--no-compile-autoload-dotenv',
       '--no-compile-autoload-bunfig',
       '--minify',
+      '--splitting',
+      '--format=esm',
       '--sourcemap=linked',
-      `--target=${compileTarget}`,
+      `--target=bun-${target}`,
       '--outfile',
       path.join(out, name),
     ],
     { cwd: top, stdio: ['ignore', 'ignore', 'inherit'] },
   )
-  const map = path.join(out, 'main.js.map')
-  let named
-  try {
-    named = JSON.parse(readFileSync(map, 'utf8')).sources
-  } catch {}
-  if (!Array.isArray(named) || !named.includes('packages/cli/src/main.ts')) {
+  const maps = readdirSync(out).filter((file) => file.endsWith('.map'))
+  const named = maps.flatMap((map) => JSON.parse(readFileSync(path.join(out, map), 'utf8')).sources ?? [])
+  // The entry, and a file of a part that is loaded later
+  if (!['packages/cli/src/entry.ts', 'packages/cli/src/main.ts'].every((file) => named.includes(file))) {
     console.error(`${name} would not name the files of its source as they are in the repository, so an error in it could not be found there`)
     process.exit(1)
   }
-  rmSync(map, { force: true })
+  for (const map of maps) rmSync(path.join(out, map))
   // Bun leaves on the program for an Intel Mac the signature that its own runtime for that
   // system came with, although it has written the bundle into bytes the signature holds hashes
   // of, and a Mac can be expected to end a program whose signature is not its own as it starts.

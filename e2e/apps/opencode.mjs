@@ -48,7 +48,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { afterTool, newestUser, standInModel, textOf } from './opencode/model.mjs'
-import { homeOnWindows, nodeAlone, processesIn, runRoot, slowSteps, systemPath, timedUp, windows } from './windows.mjs'
+import { goneByItself, homeOnWindows, nodeAlone, processesIn, runRoot, slowSteps, systemPath, timedUp, windows } from './windows.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..')
 const argv = process.argv.slice(2)
@@ -256,15 +256,19 @@ async function stop(name, ms = 30_000) {
 
 // ---------- OpenCode ----------
 
-async function install() {
-  if (!PACKAGE) return
-  const into = path.join(base, 'opencode')
+/** Installs a package from npm into a folder. */
+async function npmInstall(spec, into) {
   mkdirSync(into, { recursive: true })
   writeFileSync(path.join(into, 'package.json'), '{"private":true}\n')
   // On Windows npm's own script, under the Node that runs this, since npm.cmd is started only through a shell
   const npm = windows ? [process.execPath, path.join(path.dirname(process.execPath), 'node_modules', 'npm', 'bin', 'npm-cli.js')] : ['npm']
-  const got = await run(npm[0], [...npm.slice(1), 'install', '--no-audit', '--no-fund', '--loglevel=error', PACKAGE], { cwd: into, ms: 300_000 })
-  if (got.code !== 0) throw new Error(`npm could not install ${PACKAGE}: ${got.err.slice(-800)}`)
+  const got = await run(npm[0], [...npm.slice(1), 'install', '--no-audit', '--no-fund', '--loglevel=error', spec], { cwd: into, ms: 300_000 })
+  if (got.code !== 0) throw new Error(`npm could not install ${spec}: ${got.err.slice(-800)}`)
+}
+async function install() {
+  if (!PACKAGE) return
+  const into = path.join(base, 'opencode')
+  await npmInstall(PACKAGE, into)
   opencodeBin = path.join(into, 'node_modules', '.bin', 'opencode')
   opencodeFolder = path.dirname(opencodeBin)
   // On Windows `opencode` there is npm's opencode.cmd, and the program it runs is the package's own opencode.exe
@@ -330,11 +334,19 @@ async function storedIn(id, action, { ends = false } = {}) {
 const samePath = (a) => (windows ? Boolean(a) && path.resolve(String(a).replace(/^\/(?=[A-Za-z]:)/, '')).toLowerCase() === PLUGIN.toLowerCase() : a === PLUGIN)
 const itsPlugin = (plugins) => plugins.find((p) => samePath(p.path))
 const ocApi = async (route, init = {}) => {
-  const res = await fetch(`${ocUrl}${route}`, {
-    ...init,
-    headers: { authorization: `Basic ${Buffer.from(`opencode:${SERVER_PASSWORD}`).toString('base64')}`, ...(init.headers ?? {}) },
-  })
-  return { status: res.status, body: json(await res.text()) }
+  const asked = Date.now()
+  try {
+    const res = await fetch(`${ocUrl}${route}`, {
+      signal: AbortSignal.timeout(120_000),
+      ...init,
+      headers: { authorization: `Basic ${Buffer.from(`opencode:${SERVER_PASSWORD}`).toString('base64')}`, ...(init.headers ?? {}) },
+    })
+    return { status: res.status, body: json(await res.text()) }
+  } catch (err) {
+    // What fetch throws says only that it failed, and keeps the reason in its cause
+    const why = err?.cause?.message || err?.cause?.code || err?.message
+    throw new Error(`OpenCode gave no answer to ${route.split('?')[0]} in ${Math.round((Date.now() - asked) / 1000)} s: ${why}`, { cause: err })
+  }
 }
 /** What OpenCode's log holds, from a given length on. */
 const ocLog = (from = 0) => {
@@ -429,8 +441,12 @@ function cleanUp(signal) {
     await model?.close().catch(() => {})
     if (!ocStopped) check('OpenCode stopped when it was asked to', false)
     if (!itStopped) check('It stopped when it was asked to', false)
-    const left = leftRunning()
-    check('nothing the run started is left running', left.length === 0, left.join('\n'))
+    const left = await goneByItself(leftRunning)
+    for (const { pid } of left)
+      try {
+        process.kill(pid, 'SIGKILL')
+      } catch {}
+    check('nothing the run started is left running', left.length === 0, left.map(({ pid, command }) => `${pid} ${command}`).join('\n'))
     if (results.some((r) => !r.ok)) {
       console.log('\nThe end of OpenCode’s log:')
       console.log(
@@ -491,6 +507,10 @@ try {
     )}\n`,
   )
   execFileSync('git', ['init', '-q'], { cwd: WORK, env: env() })
+  // Once it has a plugin, OpenCode 1 answers nothing until it has fetched this package of its own
+  // into its settings folder, which took it from a minute to longer than a request may wait. npm
+  // fetches the same package in seconds, before OpenCode is first run
+  if (major === 1) await npmInstall(`@opencode-ai/plugin@${version}`, OC_CONFIG)
 
   // ---------- part 1 ----------
   section('Part 1: OpenCode loads It’s add-on, with no model')
@@ -631,18 +651,12 @@ try {
 
 /**
  * Programs still running whose environment names the run's home folder: started by OpenCode or
- * by It on the run's behalf, such as a background service of OpenCode's. Each is ended, by its
- * own process id, and named. Linux alone can be asked this way.
+ * by It on the run's behalf, such as a background service of OpenCode's. Linux alone can be asked
+ * this way.
  */
 function leftRunning() {
   // On Windows, by the run's folder: in the program's path or its command line
-  if (windows)
-    return (processesIn(base) ?? [{ pid: null, command: '(the processes on this machine could not be listed)' }]).map(({ pid, command }) => {
-      try {
-        process.kill(pid, 'SIGKILL')
-      } catch {}
-      return `${pid} ${command}`
-    })
+  if (windows) return processesIn(base) ?? [{ pid: null, command: '(the processes on this machine could not be listed)' }]
   if (process.platform !== 'linux') return []
   const left = []
   let pids = []
@@ -664,10 +678,7 @@ function leftRunning() {
     try {
       cmd = readFileSync(`/proc/${pid}/cmdline`, 'utf8').replace(/\0/g, ' ').trim()
     } catch {}
-    left.push(`${pid} ${cmd}`)
-    try {
-      process.kill(pid, 'SIGKILL')
-    } catch {}
+    left.push({ pid, command: cmd })
   }
   return left
 }

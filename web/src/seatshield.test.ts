@@ -2,7 +2,8 @@
 // site's own stylesheets, laid where the geometry puts it, over a stand-in for the page with a
 // field of its own right under the seat's box. While the seat settles, a press on its box lands
 // nowhere, neither in the box nor in the page; once it has settled, the press lands in the box.
-// And a seat placed in the least room a page may give it draws its box within that room. The same
+// And a seat placed in the least room a page may give it draws its box within that room. The menu of
+// the bar over them is drawn over both, and takes a press. The same
 // holds for the small page of a call drawn in the seat: a press on its frame lands nowhere while
 // the seat settles.
 import { existsSync, readFileSync } from 'node:fs'
@@ -89,7 +90,7 @@ if (!chromiumHere) console.log('  skip  the seat’s shield in Chromium: Playwri
 const css = ['styles.css', 'workspace.css'].map((f) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), f), 'utf8')).join('\n')
 
 /** The placed seat's own markup, as the view draws it, settling or not: or, with a call its agent made, the floating seat's with the call in it. */
-async function markup(settling: boolean, call: { id: string; sentence: string; at: number; framed: boolean } | null = null, menuOpen = false): Promise<string> {
+async function markup(settling: boolean, call: { id: string; sentence: string; at: number; framed: boolean } | null = null): Promise<string> {
   const { Seat } = await import('./workspace-seat')
   const { allowedFor } = await import('./workspace-words')
   const host = document.body.appendChild(document.createElement('div'))
@@ -115,31 +116,9 @@ async function markup(settling: boolean, call: { id: string; sentence: string; a
         retrying: false,
         seenCall: null,
         onPutAway: () => {},
-        menu: {
-          w,
-          allowed: allowedFor('owner'),
-          open: menuOpen,
-          onOpen: () => {},
-          onRename: () => {},
-          onRenameAsked: () => {},
-          onArchive: () => {},
-          onUnarchive: () => {},
-          onPin: () => {},
-          faceId: null,
-          display: null,
-          system: null,
-          conversation: null,
-        },
-        notices: null,
-        alert: null,
-        pageId: null,
-        pageTitle: 'Q4 numbers',
-        user: 'user-1',
         placement: { placed: true, style: {} },
         settling,
         appearing: false,
-        renaming: false,
-        setRenaming: () => {},
         now: NOW,
       } as never),
     ),
@@ -147,6 +126,20 @@ async function markup(settling: boolean, call: { id: string; sentence: string; a
   // The showing of a call's small page is asked for once the seat is drawn, and its frame comes with the answer. A call
   // that has only just come takes no press by itself, so it is drawn here as one that has been there a moment
   if (call) await act(async () => void (await new Promise((r) => setTimeout(r, CALL_STILL_MS + 100))))
+  const html = host.innerHTML
+  act(() => root.unmount())
+  host.remove()
+  return html
+}
+
+/** The three dots at the end of the bar with the menu they open, as the view draws them. */
+async function menuMarkup(): Promise<string> {
+  const { MoreButton } = await import('./workspace-seat')
+  const { allowedFor } = await import('./workspace-words')
+  const host = document.body.appendChild(document.createElement('div'))
+  const root = createRoot(host)
+  const menu = { w: W, allowed: allowedFor('owner'), open: true, onOpen: () => {}, faceId: null, display: null, system: null, conversation: null }
+  await act(async () => root.render(createElement(MoreButton, { menu: menu as never })))
   const html = host.innerHTML
   act(() => root.unmount())
   host.remove()
@@ -176,7 +169,7 @@ describe.skipIf(!chromiumHere)('the seat over a page, in Chromium', () => {
   })
   afterAll(async () => {
     await browser?.close()
-  })
+  }, 120_000)
 
   test('while it settles, a press on its box lands nowhere, in it or in the page; settled, it lands in the box', async () => {
     const page = await browser.newPage({ viewport: { width: 1000, height: 700 } })
@@ -235,21 +228,34 @@ describe.skipIf(!chromiumHere)('the seat over a page, in Chromium', () => {
     }
   })
 
-  test('placed in the least room a page may give it, its menu is drawn whole, outside that room, and takes a press', async () => {
+  test('the menu of the bar over it is drawn whole, over the page and the seat, and takes a press', async () => {
     const page = await browser.newPage({ viewport: { width: 1000, height: 700 } })
     try {
-      await page.setContent(document_(await markup(false, null, true)))
+      // The seat where the menu hangs, so that the two would meet
+      const under = (await markup(false)).replace(
+        'class="ws-seat ws-seat--placed"',
+        'class="ws-seat ws-seat--placed" style="top:0;right:0;width:600px;height:500px"',
+      )
+      await page.setContent(`<!doctype html><html><head><style>${css}</style></head><body style="margin:0">
+<main class="page-view">
+  <header class="page-bar page-nav"><div class="page-nav-titlewrap"></div><div class="page-nav-actions">${await menuMarkup()}</div></header>
+  <div class="ws"><input id="page" style="position:absolute;inset:0;font-size:30px">${under}</div>
+</main></body></html>`)
+      const bar = await page.locator('.page-nav').boundingBox()
       const menu = await page.locator('.ws-menu').boundingBox()
       expect(menu!.height).toBeGreaterThan(100)
-      expect(menu!.y).toBeGreaterThanOrEqual(0)
-      expect(menu!.y + menu!.height).toBeLessThanOrEqual(SLOT.top)
-      // Nothing of the seat's room cuts it off: its last row is what is under the pointer there
-      const last = await page.locator('.ws-menu [role="menuitem"]').last().boundingBox()
-      const hit = await page.evaluate(
-        ([x, y]) => document.elementFromPoint(x!, y!)?.closest('[role="menuitem"]')?.textContent ?? null,
-        [last!.x + last!.width / 2, last!.y + last!.height / 2],
-      )
-      expect(hit).toBe('Archive')
+      expect(menu!.y).toBeGreaterThanOrEqual(bar!.y + bar!.height)
+      expect(menu!.x + menu!.width).toBeLessThanOrEqual(1000)
+      expect(menu!.y + menu!.height).toBeLessThanOrEqual(700)
+      // Neither the page nor the seat lies over it: its first and its last row are what is under the pointer there
+      for (const row of [page.locator('.ws-menu [role="menuitem"]').first(), page.locator('.ws-menu [role="menuitem"]').last()]) {
+        const at = await row.boundingBox()
+        const hit = await page.evaluate(
+          ([x, y]) => document.elementFromPoint(x!, y!)?.closest('[role="menuitem"]')?.textContent ?? null,
+          [at!.x + at!.width / 2, at!.y + at!.height / 2],
+        )
+        expect(hit).toBe(await row.textContent())
+      }
     } finally {
       await page.close()
     }

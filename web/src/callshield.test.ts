@@ -179,8 +179,8 @@ else if (what === 'seat') {
         open, onOpen: () => {}, onSend: async () => true, onStop: () => {}, stopAsked: false, onRetry: null, retrying: false, seenCall: null,
         onPutAway: () => {}, menu: { w, allowed, open: false, onOpen: () => {}, onRename: () => {}, onRenameAsked: () => {}, onArchive: () => {},
         onUnarchive: () => {}, onPin: () => {}, faceId: null, display: null, system: null, conversation: null },
-        notices: null, alert: null, pageId: null, pageTitle: 'Q4 numbers', user: 'user-1', placement: { placed: false, style: {} },
-        settling: false, appearing: false, renaming: false, setRenaming: () => {}, now,
+        placement: { placed: false, style: {} },
+        settling: false, appearing: false, now,
       })),
   )
 } else
@@ -241,6 +241,10 @@ const SMALL = `<!doctype html><html><head><script>window.__IT__ = { app: 'SITE',
     // Hand It's channel to another page drawn beside this one, by its place among the site's frames
     if (e.data.startsWith('handto:')) parent.frames[Number(e.data.slice(7))].postMessage({ handed: true }, '*', [window.itPort])
     if (e.data.startsWith('onpress:')) window.onpress = e.data.slice(8)
+    // Put something of its own in focus, as a page does that shows its next field when its agent changes it
+    if (e.data === 'grab') document.getElementById('yes').focus()
+    // Show a link that only the person's system opens
+    if (e.data === 'mail') document.body.insertAdjacentHTML('beforeend', '<a id="mail" style="display:block;width:max-content;margin-left:auto" href="mailto:ana@example.com">Write to Ana</a>')
     // Go to another document of the page's, such as one that says nothing to It
     if (e.data.startsWith('goto:')) location.href = e.data.slice(5)
     // Answer, with nobody pressing anything, down the channel another page handed this one
@@ -332,11 +336,22 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
     servers.push(siteServer, pagesServer)
     expect(origin).not.toBe('')
     browser = await type.launch({ timeout: 0 })
-  }, 120_000)
+    // The first page a browser shows can take Firefox on Windows most of the time a test is
+    // given, so one is shown here, where there is time for it
+    const first = await browser.newPage()
+    try {
+      await first.goto(origin, { timeout: 0 })
+    } finally {
+      await first.close()
+    }
+  }, 300_000)
   afterAll(async () => {
     await browser?.close()
-    for (const s of servers) await new Promise((resolve) => s.close(resolve))
-  })
+    for (const s of servers) {
+      s.closeAllConnections()
+      await new Promise((resolve) => s.close(resolve))
+    }
+  }, 120_000)
 
   /** The site drawn as the test asks, with the small page of its call shown, as tall as it first says, and settled. */
   async function drawn(draw: keyof typeof FRAME): Promise<Page> {
@@ -413,7 +428,7 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       60_000,
     )
 
-  for (const place of ['window', 'card', 'seat'] as const)
+  for (const place of ['window', 'card', 'seat', 'page'] as const)
     test.skipIf(!installed(type) || !saysWhose)(
       `a press on a small page ${PLACE[place]} a moment after a press on the site's own is the person's answer at once`,
       async () => {
@@ -432,14 +447,101 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
       60_000,
     )
 
+  for (const place of ['window', 'card', 'seat', 'page'] as const)
+    test.skipIf(!installed(type))(
+      `a mail link in a small page ${PLACE[place]} is opened by the site, and the small page stays and can be answered`,
+      async () => {
+        const page = await drawn(place)
+        try {
+          // Only noted: nothing on this machine is asked to write a letter
+          await page.evaluate(() => {
+            const w = window as unknown as { opened: unknown[]; open: (...given: unknown[]) => null }
+            w.opened = []
+            w.open = (...given) => {
+              w.opened.push(given)
+              return null
+            }
+          })
+          await tell(page, FRAME[place], 'mail')
+          await page.frameLocator(FRAME[place]).locator('#mail').click()
+          await page.waitForFunction(() => (window as unknown as { opened: unknown[] }).opened.length > 0, null, { timeout: 10_000 })
+          expect(await page.evaluate(() => (window as unknown as { opened: unknown[] }).opened)).toEqual([
+            ['mailto:ana@example.com', '_blank', 'noopener,noreferrer'],
+          ])
+          await page.frameLocator(FRAME[place]).locator('#yes').click()
+          await markedAt(page, 1)
+          expect(await marked(page)).toEqual([true])
+        } finally {
+          await page.close()
+        }
+      },
+      60_000,
+    )
+
+  for (const place of ['card', 'page'] as const)
+    test.skipIf(!installed(type))(
+      `a small page ${PLACE[place]} that puts something of its own in focus does not take the keyboard from what the person is typing on the site, and has it once they go there`,
+      async () => {
+        const page = await drawn(place)
+        try {
+          // The site's own box, before the frame in the order Tab goes
+          await page.evaluate(() => {
+            const box = document.body.insertBefore(document.createElement('textarea'), document.body.firstChild)
+            box.id = 'box'
+            box.style.cssText = 'position:fixed;left:8px;top:60px;z-index:1000'
+          })
+          const box = page.locator('#box')
+          const has = (tag: string) => page.waitForFunction((t) => document.activeElement?.tagName === t, tag, { timeout: 10_000 })
+          /** How many times the keyboard has left the box. */
+          await page.evaluate(() => {
+            const w = window as unknown as { left: number }
+            w.left = 0
+            document.getElementById('box')!.addEventListener('blur', () => w.left++)
+          })
+          const taken = (n: number) => page.waitForFunction((k) => (window as unknown as { left: number }).left === k, n, { timeout: 10_000 })
+          await box.click()
+          // In the middle of a word, and in a pause between two
+          await page.keyboard.type('make the ta')
+          await tell(page, FRAME[place], 'grab')
+          await taken(1)
+          await has('TEXTAREA')
+          await page.keyboard.type('ble smaller')
+          await page.waitForTimeout(1000)
+          await tell(page, FRAME[place], 'grab')
+          await taken(2)
+          await has('TEXTAREA')
+          await page.keyboard.type(' and send it')
+          expect(await box.inputValue()).toBe('make the table smaller and send it')
+          // Pressed in, the small page has the keyboard, however lately the person typed on the site
+          await page.waitForTimeout(500)
+          await page.frameLocator(FRAME[place]).locator('#yes').click()
+          await has('IFRAME')
+          await page.waitForTimeout(700)
+          expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('IFRAME')
+          // And so it has where Tab takes them there
+          await box.click()
+          await page.keyboard.type('.')
+          await page.evaluate(() => document.querySelector<HTMLElement>('#site')?.setAttribute('tabindex', '-1'))
+          for (let n = 0; n < 12 && (await page.evaluate(() => document.activeElement?.tagName)) !== 'IFRAME'; n++) await page.keyboard.press('Tab')
+          await page.waitForTimeout(500)
+          expect(await page.evaluate(() => document.activeElement?.tagName)).toBe('IFRAME')
+        } finally {
+          await page.close()
+        }
+      },
+      60_000,
+    )
+
   for (const place of ['card', 'page'] as const)
     test.skipIf(!installed(type))(
       `an action a small page ${PLACE[place]} sends seven seconds after the person pressed in it is the person's where a page is judged, and not where the browser says whose each answer is`,
       async () => {
         const page = await drawn(place)
         try {
-          await tell(page, FRAME[place], 'later:7000')
+          // The seven seconds begin once the person has pressed: begun before, on a slow computer the
+          // action would come first, and the call it answers would cover the button
           await page.frameLocator(FRAME[place]).locator('#yes').click()
+          await tell(page, FRAME[place], 'later:7000')
           await markedAt(page, 2)
           // A page is judged by what was done in it in the half minute before. A call's answer, in a
           // browser that says it with the answer, is the person's only where it says so then: the
@@ -578,8 +680,8 @@ describe.each(BROWSERS)('a call that moves under the pointer, in %s', (name, typ
         await page.goto(`${origin}/?draw=page&doc=nested`)
         await page.waitForFunction((f) => (document.querySelector(f) as HTMLElement | null)?.dataset.shown === 'true', FRAME.page, { timeout: 20_000 })
         await page.waitForTimeout(CALL_STILL_MS + 400)
-        await tell(page, FRAME.page, 'later:7000')
         await page.frameLocator(FRAME.page).frameLocator('#inner').locator('#in').click()
+        await tell(page, FRAME.page, 'later:7000')
         await markedAt(page, 1)
         expect(await marked(page)).toEqual([true])
       } finally {
