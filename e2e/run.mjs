@@ -8126,7 +8126,17 @@ async function agents({ page }) {
       // from when it is at rest, as from a finger that taps twice (web/src/press.ts). A person has not chosen anything by then
       await onPages.waitForTimeout(1200)
       // Each choice is made in a menu, which a control of the composer opens over it
-      const menu = (name) => onPages.locator(`.cp [data-menu="${name}"]`)
+      const menu = async (name) => {
+        const button = onPages.locator(`.cp [data-menu="${name}"]`)
+        const isOpen = () => until(async () => (await button.getAttribute('aria-expanded')) === 'true', 2000, 50)
+        await button.click()
+        // Where the computer stood still as the composer came up, that moment is longer than the wait above, and the
+        // press is dropped as the second of two. A person then presses again
+        for (let again = 1; again <= 2 && !(await isOpen()); again++) {
+          console.log(`  note  the menu “${name}” of the composer had not opened two seconds after it was pressed, and is pressed again (${again} of 2)`)
+          await button.click()
+        }
+      }
       const row = (text) =>
         onPages
           .locator('.pop [data-row]')
@@ -8134,17 +8144,17 @@ async function agents({ page }) {
           .first()
       // With a file, chosen from the plus
       if (file) {
-        await menu('plus').click()
+        await menu('plus')
         await attach(row(/^Files$/), file)
       }
       // The machine, of the several that are the owner's. Then Codex there, by its own default, from the
       // model's list of agent apps, and the folder, typed as a person types a path and taken with Enter
-      await menu('machine').click()
+      await menu('machine')
       await row(machineName).click()
-      await menu('model').click()
+      await menu('model')
       await onPages.locator('.pop-side-b[aria-label="Codex"]').click()
       await row(/^Codex’s default$/).click()
-      await menu('folder').click()
+      await menu('folder')
       await onPages.locator('.pop').getByLabel('Path').fill(folder)
       await onPages.locator('.pop').getByLabel('Path').press('Enter')
       await onPages.getByRole('button', { name: 'Start', exact: true }).click()
