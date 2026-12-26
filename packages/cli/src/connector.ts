@@ -5995,8 +5995,9 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if (!harness || !id) return [400, { error: 'say which harness and session' }]
       // The thread of T3 Code the command says it runs in, where it says one: one that is no thread's id is no claim
       const claimed = url.searchParams.get('thread') ?? ''
-      // Not known yet, which is no answer: told that its app is not connected here, an agent would tell the person so
-      if (!seenYet(harness)) return [503, { error: 'the agent apps are still being looked at' }]
+      // Not known yet, which is no answer: told that its app is not connected here, an agent would tell the person so.
+      // Nor is it before It has said which apps the person chose
+      if (wantedNow === null || !seenYet(harness)) return [503, { error: 'it is not known yet which agent apps are connected here' }]
       return [200, await wayFor(harness, id, T3_THREAD_CLAIM.test(claimed) ? claimed : undefined)]
     }
     // What the marks put into a conversation stand for: asked by the conversation's own hook
@@ -7013,6 +7014,12 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     })
   /** Whether that first look was broken off by a stop: what it was to be followed by is not done then. */
   const brokenOff = () => stop.signal.aborted && !firstLookOver
+  const enrolledAtStart = enrolledHere()
+  /**
+   * Whether what was asked for while that look went on is still to be done after it: not where it was broken off, nor
+   * where this machine has left its It meanwhile, since what `it logout` took out stays out.
+   */
+  const stillAsked = () => !brokenOff() && (!enrolledAtStart || enrolledHere())
   let lookedAt = Date.now()
   let looking = false
   const looking0 = performance.now()
@@ -7138,7 +7145,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // An update puts add-ons in as well, which is not done beside the first look
       if (me.upgrade?.state === 'asked') {
         const { version } = me.upgrade
-        void firstLooked.then(() => (brokenOff() ? undefined : upgradeAsked(version)))
+        void firstLooked.then(() => (stillAsked() ? upgradeAsked(version) : undefined))
       }
       for (const t of me.turnOn ?? []) {
         if (t.state === 'asked' && t.at !== undefined && gaveUp.get(t.harness) === t.at) continue
@@ -7211,7 +7218,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       watch()
       void route()
       void firstLooked.then(() => {
-        if (brokenOff()) return
+        if (!stillAsked()) return
         return reconcile(() => wantedNow ?? me.wanted, say, true)
           .catch((err) => say(`add-ons: ${why(err)}`))
           .then(() => report(true))

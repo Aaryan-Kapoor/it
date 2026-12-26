@@ -4791,10 +4791,14 @@ describe.skipIf(process.platform === 'win32')('while the first look at the agent
   const PI = { id: 'pi', version: '1.0.0', addon: 'connected' }
   let over: () => void = () => {}
   /** Starts a connector whose first look is through with these apps and then waits for one that is slow. */
-  const looking = async (through: (typeof CODEX)[], apps: { wanted?: string[]; found?: (typeof CODEX)[] } = {}) => {
+  const looking = async (
+    through: { id: string; version?: string; addon: string }[],
+    apps: { wanted?: string[]; found?: (typeof CODEX)[]; deferSettings?: boolean } = {},
+    first?: (home: string) => void,
+  ) => {
     stand.detectHeld = new Promise((resolve) => (over = resolve))
     stand.through = through
-    await start('socket', apps)
+    await start('socket', apps, first)
     // The passes it makes every second have begun, which the look keeps from nothing: with the first it has It forget the turns told before
     await until(() => calls('turns:say').length > 0)
   }
@@ -4842,6 +4846,46 @@ describe.skipIf(process.platform === 'win32')('while the first look at the agent
     await until(() => stand.codex.length === 1)
   })
 
+  test('a click that waits for its app to be looked at keeps the later ones of its conversation behind it', async () => {
+    await looking([PI])
+    offered(click('codex', 1))
+    await pause(300)
+    // The first is no longer as new as one that a running turn's next hook is given, and the second is
+    const real = performance.now.bind(performance)
+    const clock = vi.spyOn(performance, 'now').mockImplementation(() => real() + 20_000)
+    try {
+      expect(await local('/session', { method: 'POST', body: { harness: 'codex', session: 'thread-1', busy: true, begins: true } })).toEqual({ ok: true })
+      offered(click('codex', 1), { ...click('codex', 1), id: 'click-2', at: click('codex', 2).at })
+      await pause(1500)
+      expect(claimed()).toEqual([])
+    } finally {
+      clock.mockRestore()
+    }
+  })
+
+  test('an app that did not answer is not known to be unconnected: nothing is said of the way to it, and its clicks wait', async () => {
+    await looking([{ id: 'codex', addon: 'no_answer' }, PI])
+    expect(await local('/route?harness=codex&session=thread-1')).toBeNull()
+    offered(click('codex', 1))
+    await pause(1200)
+    expect(stand.codex).toEqual([])
+    over()
+    await until(() => stand.codex.length === 1)
+    expect(await local('/route?harness=codex&session=thread-1')).toMatchObject({ connected: true })
+  })
+
+  test('where this machine has left its It by the time it is over, no add-on is put in and no update is begun', async () => {
+    await looking([], {}, (home) => writeFileSync(path.join(home, 'machine.json'), '{}'))
+    stand.watching.get('machines:me')!({ wanted: ['codex', 'pi'], upgrade: { state: 'asked', version: '9.9.9' } })
+    // As `it logout` does it
+    rmSync(path.join(home, 'machine.json'))
+    over()
+    await until(() => calls('machines:report').length > 0)
+    await pause(500)
+    expect(stand.reconciled).toEqual([])
+    expect(calls('machines:upgrading')).toEqual([])
+  })
+
   test('a start of an app that is not looked at yet waits, and is not ended as one this machine cannot run', async () => {
     const start = {
       id: 'start-1',
@@ -4870,6 +4914,13 @@ describe.skipIf(process.platform === 'win32')('while the first look at the agent
     expect(await local('/route?harness=codex&session=thread-1')).toMatchObject({ connected: true })
     over()
     await until(async () => (await local<{ connected: boolean }>('/route?harness=pi&session=thread-1'))?.connected === true)
+  })
+
+  test('nor is it before It has said which apps the person chose', async () => {
+    await looking([CODEX], { deferSettings: true })
+    expect(await local('/route?harness=codex&session=thread-1')).toBeNull()
+    wants(['codex'])
+    expect(await local('/route?harness=codex&session=thread-1')).toMatchObject({ connected: true })
   })
 
   test('an add-on that the site asks to have turned on, and an update it asks for, wait until it is over', async () => {
