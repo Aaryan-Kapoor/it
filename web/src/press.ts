@@ -3,6 +3,7 @@
 // sheet, a menu, another view and a card that comes back all lie where something else was pressed a
 // moment before, and the second press was aimed at that.
 import { CALL_STILL_MS } from './call'
+import { DRAWN_MS, onceDrawnFor } from './still'
 
 /** What a press is for, whatever part of it is under the pointer. */
 const PRESSABLE =
@@ -15,16 +16,35 @@ const STEP = 8
 const HELD_MS = 500
 /** How long after a finger is lifted the click that its tap makes may still come. */
 const CLICK_COMES_MS = 400
-/** How long passes from one frame the browser draws to the next at most, before the site is taken to have stood still. */
-const DRAWN_MS = 100
+/** How long at most a press on a shield is taken to be held down. By then what lies there has been in sight for long. */
+const RESTS_MS = 10_000
 
 /**
- * What was pressed, or else what was under the pointer. The shield that lies over a player for a
- * moment as it moves (embeds.ts) is the player: with it down, nothing has come up there that was not
- * in sight before, and a press that the shield took is not followed by a while in which the player
- * takes none either.
+ * How far back at most a press is dated from when the site hears of it. The browser says when it was
+ * made, which is a little earlier, and more than a little on a slow computer. One whose clock is
+ * wrong must not have every press be taken for one made long ago.
  */
-const thingOf = (el: Element): Element => (el.matches('.embed-shield') ? el.previousElementSibling : el.closest(PRESSABLE)) ?? el
+const HEARD_LATE_MS = 500
+/** When a press was made. */
+const madeAt = (e: Event, heard: number): number => (e.timeStamp < heard && heard - e.timeStamp <= HEARD_LATE_MS ? e.timeStamp : heard)
+
+/**
+ * The site's own shields. Each lies for a moment over something that has just come or moved by itself,
+ * and takes every press there meanwhile.
+ */
+const SHIELD = '.embed-shield, .note-shield, .cw-shield, .ws-shield, .grid-shield, .call-shield'
+/**
+ * What lies at a point as the person sees it. What is under a shield or a cover is in sight all the
+ * while, and is only not to be pressed yet: with that gone nothing has come up there.
+ */
+function seenAt(x: number, y: number): Element | null {
+  const el = document.elementFromPoint(x, y)
+  const over = `${SHIELD}, .press-cover`
+  return el?.matches(over) ? (document.elementsFromPoint(x, y).find((e) => !e.matches(over)) ?? null) : el
+}
+
+/** What was pressed, or else what was under the pointer. */
+const thingOf = (el: Element): Element => el.closest(PRESSABLE) ?? el
 /** What it says it does. A field says what is typed in it, which is no part of that. */
 const wordsOf = (el: Element): string =>
   el.matches(PRESSABLE) && !el.matches('input, select, textarea') ? (el.getAttribute('aria-label') ?? el.textContent ?? '') : ''
@@ -45,8 +65,15 @@ interface Press {
   there: { x: number; y: number; thing: Element }[]
   /** Each of those things as it was. */
   was: Map<Element, { left: number; top: number; words: string }>
-  /** What lies there now. */
+  /** What lies there now, and whether it was not there then. */
   under: Element | null
+  isNew: boolean
+  /**
+   * The cover over a frame that has come there. A press in a frame is heard by the frame alone, so what
+   * one shows can be kept from it by nothing else: the page that a card opens, or the one under a box
+   * that closed. Where a shield took the press, a frame may have lain under that all along, which is not new.
+   */
+  cover: HTMLElement | null
 }
 
 /** The site's cover over a part of the window, which takes a press and does nothing with it. */
@@ -72,7 +99,7 @@ export function coverWhereItWas(el: Element | null): void {
   queueMicrotask(() => {
     if (!holder.isConnected || el?.isConnected) return
     const cover = coverOver(r.left, r.top, r.width, r.height)
-    setTimeout(() => cover.remove(), CALL_STILL_MS)
+    onceDrawnFor(CALL_STILL_MS, () => cover.remove())
   })
 }
 
@@ -109,13 +136,23 @@ function isNew(el: Element, x: number, y: number, first: Press): boolean {
 export function guardPresses(): () => void {
   // Where nothing is laid out, nothing is under a pointer
   if (typeof document.elementFromPoint !== 'function') return () => {}
-  let first: Press | null = null
+  /**
+   * The presses that may yet be followed by a second, each with what was there as it was made: the last
+   * that reached the site, and each after it that a shield took. One that reaches the site ends those
+   * before it: whoever pressed something else has seen what was there as they did. One that a shield took
+   * ends none, wherever it was, and what comes up where one of them was has been seen no more for it.
+   */
+  let presses: Press[] = []
+  /** Those of them that the press the browser speaks of now is, or was the second of. */
+  let its: Press[] = []
+  /** Whether the press the browser speaks of now is a first one, which is not over yet. */
+  let isFirst = false
   /** Until when what the browser makes of the press that was taken is taken with it. */
   let taking = 0
-  /** Whether the press the browser speaks of now is the first itself. */
-  let its = false
+  /** The shield that took the press the browser speaks of now, and until when what it makes of that press may still come. */
+  let shield: { el: Element; until: number } | null = null
   let frame = 0
-  /** When the site last looked, or what takes no press last came. */
+  /** When the site last looked. */
   let looked = 0
   /**
    * For how long the site has stood still since. A computer may stand still for a moment just as
@@ -123,49 +160,82 @@ export function guardPresses(): () => void {
    * seem to have come long after the first. That time is not counted: nobody could see what came.
    */
   const stood = (now: number) => (frame ? Math.max(0, now - looked - DRAWN_MS) : 0)
-  // A press in a frame is heard by the frame alone, so what a frame shows is kept from one by a
-  // cover: the page that a card opens, or the one under a box that closed. The first press was heard
-  // here, and so no frame was there
-  let cover: HTMLElement | null = null
-  const uncover = () => {
-    cover?.remove()
-    cover = null
+  /** Adds the time the site stood still to what is left of each, as it looks again. */
+  const counted = (now: number) => {
+    for (const p of presses) p.until += stood(now)
+    looked = now
+  }
+  const uncover = (p: Press) => {
+    p.cover?.remove()
+    p.cover = null
+  }
+  /** Adds one to those of them that go on, and lets go of the rest. */
+  const add = (one: Press, stays: (p: Press) => boolean) => {
+    for (const p of presses) if (!stays(p)) uncover(p)
+    presses = [...presses.filter(stays), one]
+    its = [one]
+  }
+  /**
+   * The cover over a frame that has come free under a press that a shield took, for as long as that is
+   * held, and then until its click has come or can come no more. As a pen lifts, the browser would press
+   * what lies there. A finger's lift makes no click (`makesNoClick`), and a mouse presses only what it both
+   * went down and up on, but the site has to hear of either, and what falls on a frame is heard by that alone.
+   */
+  let rests: HTMLElement | null = null
+  const lifted = () => {
+    rests?.remove()
+    rests = null
+  }
+  /** Nothing more comes of the press that a shield took. */
+  const isOver = () => {
+    shield = null
+    lifted()
   }
 
-  const note = (e: PointerEvent): Press => {
+  const note = (e: PointerEvent, now: number, seen: Element): Press => {
+    const { clientX: x, clientY: y } = e
     const near = e.pointerType === 'mouse' ? NEAR.mouse : NEAR.finger
     const there: Press['there'] = []
     const was: Press['was'] = new Map()
-    const on = thingOf(e.target as Element)
-    const add = (thing: Element, x: number, y: number) => {
+    const on = thingOf(seen)
+    const lies = (thing: Element, x: number, y: number) => {
       there.push({ x, y, thing })
       if (was.has(thing)) return
       const { left, top } = thing.getBoundingClientRect()
       was.set(thing, { left, top, words: wordsOf(thing) })
     }
-    add(on, e.clientX, e.clientY)
+    lies(on, x, y)
     for (let dx = -near; dx <= near; dx += STEP)
       for (let dy = -near; dy <= near; dy += STEP) {
-        const el = document.elementFromPoint(e.clientX + dx, e.clientY + dy)
-        if (el) add(thingOf(el), e.clientX + dx, e.clientY + dy)
+        const el = seenAt(x + dx, y + dy)
+        if (el) lies(thingOf(el), x + dx, y + dy)
       }
     const holds = new Set<Element>()
-    for (let el: Element | null = e.target as Element; el; el = el.parentElement) holds.add(el)
-    const at = performance.now()
-    return { x: e.clientX, y: e.clientY, near, at, until: at + CALL_STILL_MS, address: location.pathname, on, in: holds, there, was, under: on }
+    for (const from of [e.target as Element, seen]) for (let el: Element | null = from; el; el = el.parentElement) holds.add(el)
+    return { x, y, near, at: now, until: now + CALL_STILL_MS, address: location.pathname, on, in: holds, there, was, under: on, isNew: false, cover: null }
   }
   /** Looks at what lies there now: what comes later than at once, and what is still on its way up, counts from when it came. */
   const look = () => {
-    if (!first) return
-    // Through the cover, where there is one: what comes over a frame that is covered has only just come too
-    const el = cover ? document.elementsFromPoint(first.x, first.y).find((e) => e !== cover) : document.elementFromPoint(first.x, first.y)
-    const under = el && thingOf(el)
-    if (!under || under === first.under) return
-    first.under = under
-    if (!isNew(under, first.x, first.y, first)) return
-    looked = performance.now()
-    first.until = looked + CALL_STILL_MS
-    if (under.tagName === 'IFRAME' && !cover) cover = coverOver(first.x - first.near, first.y - first.near, 2 * first.near, 2 * first.near)
+    const now = performance.now()
+    counted(now)
+    for (const p of presses) {
+      const el = seenAt(p.x, p.y)
+      const under = el && thingOf(el)
+      if (!under || now >= p.until) continue
+      if (under !== p.under) {
+        p.under = under
+        p.isNew = isNew(under, p.x, p.y, p)
+        if (p.isNew) p.until = now + CALL_STILL_MS
+      }
+      // One under a shield is kept from presses by that for as long, and then by the cover if it is not over here
+      if (p.isNew && !p.cover && under.tagName === 'IFRAME' && !document.elementFromPoint(p.x, p.y)?.matches(SHIELD))
+        p.cover = coverOver(p.x - p.near, p.y - p.near, 2 * p.near, 2 * p.near)
+    }
+    const [held] = its
+    if (shield && held && now - held.at > RESTS_MS) isOver()
+    if (!shield || now >= shield.until) lifted()
+    else if (!rests && held && seenAt(held.x, held.y)?.tagName === 'IFRAME' && !document.elementFromPoint(held.x, held.y)?.matches(SHIELD))
+      rests = coverOver(held.x - held.near, held.y - held.near, 2 * held.near, 2 * held.near)
   }
   // As soon as anything is drawn, so that no press finds a frame that has come and no cover yet, and
   // on each frame the browser draws, as what is on its way up moves with nothing drawn anew
@@ -174,18 +244,18 @@ export function guardPresses(): () => void {
     drawn.disconnect()
     cancelAnimationFrame(frame)
     frame = 0
-    uncover()
+    presses.forEach(uncover)
+    lifted()
   }
   const watch = () => {
     if (frame) return
     drawn.observe(document.body, { subtree: true, childList: true, attributes: true })
     looked = performance.now()
     frame = requestAnimationFrame(function again() {
-      const now = performance.now()
-      if (first) first.until += stood(now)
-      looked = now
-      if (!first || now >= first.until) return rest()
       look()
+      for (const p of presses) if (looked >= p.until) uncover(p)
+      // One may be held for longer than anything counts
+      if (!(shield && looked < shield.until) && presses.every((p) => looked >= p.until)) return rest()
       frame = requestAnimationFrame(again)
     })
   }
@@ -195,46 +265,95 @@ export function guardPresses(): () => void {
     e.stopImmediatePropagation()
   }
   const down = (e: PointerEvent) => {
+    // Another finger, which says nothing of the press that is going on
+    if (!e.isPrimary) return
     taking = 0
-    its = false
-    if (!e.isPrimary || e.button !== 0 || !(e.target instanceof Element)) return
+    isFirst = false
+    isOver()
+    if (e.button !== 0 || !(e.target instanceof Element)) return
+    const { target } = e
     const now = performance.now()
-    // What is pressed on a cover is neither a first press nor one on what is under it
-    const covered = e.target.matches('.press-cover')
-    const near = first && now < first.until + stood(now) && Math.hypot(e.clientX - first.x, e.clientY - first.y) <= first.near
-    if (first && near && (covered || isNew(e.target, e.clientX, e.clientY, first))) {
-      first.at = now
-      first.until = now + CALL_STILL_MS
-      looked = now
-    } else if (!covered) {
-      uncover()
-      first = note(e)
-      looked = now
-      its = true
+    const made = madeAt(e, now)
+    counted(now)
+    const near = presses.filter((p) => made < p.until && Math.hypot(e.clientX - p.x, e.clientY - p.y) <= p.near)
+    if (target.matches(SHIELD)) {
+      // It reaches nothing, whatever this says, and holds up nothing that was in sight as it was made
+      shield = { el: target, until: Number.POSITIVE_INFINITY }
+      add(note(e, now, seenAt(e.clientX, e.clientY) ?? target), (p) => made < p.until)
+      if (e.pointerType !== 'mouse') makesNoClick(target, shield)
       return watch()
+    }
+    // What is pressed on a cover is neither a first press nor one on what is under it
+    const covered = target.matches('.press-cover')
+    const second = near.filter((p) => covered || isNew(target, e.clientX, e.clientY, p))
+    if (!second.length && !covered) {
+      add(note(e, now, target), () => false)
+      isFirst = true
+      return watch()
+    }
+    its = second
+    for (const p of second) {
+      p.at = now
+      p.until = now + CALL_STILL_MS
     }
     taking = Number.POSITIVE_INFINITY
     take(e)
     watch()
   }
+  /** What may be followed by a second counts from when it is let go of. */
+  const renew = (now: number) => {
+    counted(now)
+    // Held for long on a shield, it asked for no menu: that has gone, or is still there, as after any other
+    for (const p of its) if (shield || now - p.at < HELD_MS) p.until = Math.max(p.until, now + CALL_STILL_MS)
+    watch()
+  }
   const up = (e: PointerEvent) => {
     if (!e.isPrimary) return
     const now = performance.now()
-    if (first && now - first.at < HELD_MS) {
-      first.until = Math.max(first.until + stood(now), now + CALL_STILL_MS)
-      looked = now
+    renew(now)
+    const took = shield
+    if (took) {
+      took.until = now + CLICK_COMES_MS
+      // It became a scroll, or something else of the browser's own, and makes no click
+      if (e.type === 'pointercancel') isOver()
+      // The click of a mouse comes at once, or not at all
+      else if (e.pointerType === 'mouse') setTimeout(() => shield === took && isOver())
     }
-    watch()
-    if (!taking) return
-    taking = now + CLICK_COMES_MS
+    if (!taking && !fromUnder(e)) return
+    if (taking) taking = now + CLICK_COMES_MS
     if (e.type === 'pointerup') take(e)
   }
+  /**
+   * Has the browser make no click of a finger's press that a shield took, as it lifts. It would fall on
+   * whatever lies there by then, in the frame of a page too, and there would be no knowing when: Safari
+   * sends none where nothing under a finger takes one. Said to the shield itself, which hears the finger
+   * lift even where it has gone by then. A finger that scrolled makes none anyway.
+   */
+  const makesNoClick = (el: Element, took: NonNullable<typeof shield>) => {
+    const lifts = (e: Event) => {
+      if (e.cancelable) e.preventDefault()
+      if (shield !== took) return
+      renew(performance.now())
+      isOver()
+    }
+    el.addEventListener('touchend', lifts, { once: true })
+  }
+  /** A mouse that moves with its button up was let go of where the site did not hear it, as outside the window. */
+  const moved = (e: PointerEvent) => {
+    if (shield?.until === Number.POSITIVE_INFINITY && e.pointerType === 'mouse' && !(e.buttons & 1)) up(e)
+  }
+  /**
+   * Whether what the browser makes of a press that a shield took falls on something else. A finger that
+   * rests on a shield until that has gone would press what lay under it as it lifts.
+   */
+  const fromUnder = (e: MouseEvent): boolean => shield !== null && performance.now() < shield.until && e.target !== shield.el
   /**
    * Whether a press that is not over yet falls on what came up under it meanwhile. A finger that rests
    * on a card opens its menu, and as it lifts, some browsers click what lies there by then: a row of it.
    */
   const cameUnder = (e: MouseEvent): boolean => {
-    if (!its || !first || !(e.target instanceof Element) || !isNew(e.target, e.clientX, e.clientY, first)) return false
+    const [first] = its
+    if (!isFirst || !first || !(e.target instanceof Element) || !isNew(e.target, e.clientX, e.clientY, first)) return false
     // The click that a label gives its field is no press on what is under the finger
     const under = document.elementFromPoint(e.clientX, e.clientY)
     return under !== null && thingOf(under) === thingOf(e.target)
@@ -242,12 +361,15 @@ export function guardPresses(): () => void {
   const after = (e: MouseEvent) => {
     // A click that no pointer made is the keyboard's, or a script's
     if (e.type === 'click' && e.detail === 0) return
-    if (performance.now() < taking || cameUnder(e)) take(e)
+    if (performance.now() < taking || fromUnder(e) || cameUnder(e)) take(e)
+    // The last that the browser makes of a press
+    if (e.type === 'click') isOver()
   }
   const heard = [
     ['pointerdown', down],
     ['pointerup', up],
     ['pointercancel', up],
+    ['pointermove', moved],
     ...(['mousedown', 'mouseup', 'click', 'dblclick', 'contextmenu'] as const).map((kind) => [kind, after] as const),
   ] as const
   // Before anything else of the site hears them

@@ -716,7 +716,9 @@ describe('a card’s tray', () => {
 
   /** What is in each place of the grid: a card, by its name, or the place that one has just left. */
   const items = () =>
-    [...host.querySelectorAll('.grid > li')].map((li) => (li.classList.contains('grid-gap') ? 'gap' : li.querySelector('.card-title')?.textContent))
+    [...host.querySelectorAll('.grid > li:not(.grid-shield)')].map((li) =>
+      li.classList.contains('grid-gap') ? 'gap' : li.querySelector('.card-title')?.textContent,
+    )
   /** Presses a button of a card with a pointer, which a mouse rests there after it. Safari says of the click of a tap that a mouse made it. */
   const pressAt = (el: Element, x: number, y: number, pointerType = 'mouse') =>
     act(async () => {
@@ -777,8 +779,11 @@ describe('a card’s tray', () => {
   test('cards that move by themselves, as a page is made or an agent finishes, take no press for a moment, and what the person chose moves them at no such cost', async () => {
     await draw()
     const grid = () => host.querySelector('ul.grid') as HTMLElement
-    const settled = () => act(async () => new Promise((r) => setTimeout(r, 650)))
     const takesNone = () => grid().dataset.moved !== undefined
+    /** Until they have, which takes longer on a computer that is slow to draw: only the time counts in which it did. */
+    const settled = async () => {
+      for (const end = performance.now() + 20_000; takesNone() && performance.now() < end; ) await act(async () => new Promise((r) => setTimeout(r, 20)))
+    }
     expect(takesNone()).toBe(false)
     data['artifacts:list'] = [...PAGES, page('new', 'A chessboard', { updatedAt: NOW })]
     await draw()
@@ -1291,6 +1296,18 @@ describe('the keys', () => {
     const lie = laidOut()
     await key(document.activeElement!, 'ArrowLeft')
     expect(document.activeElement).toBe(lie[lie.findIndex((c) => titleOf(c)?.textContent === next) - 1])
+  })
+
+  test('the last card, where it goes by itself with the keys on it, hands them to the one before it, and to the way it opens its page and none of its buttons', async () => {
+    await draw()
+    await key(document.body, 'Tab')
+    const [before, last] = names().slice(-2)
+    card(last!).focus()
+    data['workspaces:list'] = (data['workspaces:list'] as { title: string }[]).filter((w) => w.title !== last)
+    await draw()
+    expect(names()).not.toContain(last)
+    expect(document.activeElement).toBe(card(before!))
+    expect(document.activeElement!.classList.contains('card-preview')).toBe(true)
   })
 
   test('back from a page whose card is out of sight, as one come to by the finder, Pages is scrolled to it, and stays where it was left for one in sight', async () => {

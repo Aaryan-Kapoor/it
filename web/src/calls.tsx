@@ -25,6 +25,7 @@ import {
   CALL_WAITS,
   CallFrame,
   endedElsewhere,
+  hold,
   NOT_SENT,
   onItsWay,
   PUT_AWAY_SAYS,
@@ -215,9 +216,6 @@ function useViewHeight(): number {
   )
 }
 
-/** What the window's cover does with a press: nothing, and the keyboard stays where it was. */
-const hold = (e: { preventDefault(): void }) => e.preventDefault()
-
 const typingIn = (el: Element | null): boolean => el?.closest('input, textarea, select, [contenteditable="true"]') != null
 
 /**
@@ -249,6 +247,9 @@ export function CallWindow({
   /** How tall what is said in the place of each small page that has not come is, which the window has room for until it does, and no longer. */
   const [words, setWords] = useState<Record<string, number>>({})
   const tellWord = useCallback((id: string, tall: number) => setWords((was) => ((was[id] ?? 0) === tall ? was : { ...was, [id]: tall })), [])
+  /** Whether the small page of each has come and is there to be seen. */
+  const [there, setThere] = useState<Record<string, boolean>>({})
+  const tellShown = useCallback((id: string, shown: boolean) => setThere((was) => ((was[id] ?? false) === shown ? was : { ...was, [id]: shown })), [])
   const viewHeight = useViewHeight()
   const box = useRef<HTMLElement>(null)
   const sentence = useRef<HTMLDivElement>(null)
@@ -311,7 +312,8 @@ export function CallWindow({
   // press. A height a small page says is applied and covered in one step, so that no frame is drawn
   // in which the window has grown and has no cover yet: one aimed at what was there a moment before lands nowhere, on the small page or on
   // anything of the site's own in the window
-  const fresh = !useStill(box, `${at} ${room}`)
+  // So does one whose small page comes only now, in the room that its word had
+  const fresh = !useStill(box, `${at} ${room} ${at !== null && there[at] === true}`)
 
   // The call in view ended from elsewhere, its agent having taken it back or another browser having
   // answered it: the next takes its place, at the same height, or the window closes. Where the person
@@ -554,6 +556,7 @@ export function CallWindow({
                 // An arrow or Escape pressed in the small page, which it left alone, does what it does in the window
                 onKey={(key) => (key === 'Escape' ? close(true) : step(key === 'ArrowRight' ? 1 : -1))}
                 onHeight={(tall) => tell(id, tall)}
+                onShown={(shown) => tellShown(id, shown)}
                 onWord={(tall) => tellWord(id, tall)}
               />
             </div>

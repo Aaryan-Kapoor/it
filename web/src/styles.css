@@ -3283,9 +3283,15 @@ input.card-title::selection {
   opacity: 0.5;
   pointer-events: none;
 }
-/* One that has only just come onto the screen takes no press yet */
-.call[data-fresh] .call-frame {
-  pointer-events: none;
+/* The site's own shield over one that has only just come onto the screen, which takes no press yet */
+.call-frame:has(> .call-shield) {
+  position: relative;
+}
+.call-shield {
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  cursor: default;
 }
 .call-elsewhere {
   padding: 0 13px 11px;
@@ -4051,7 +4057,7 @@ iframe.page-frame.is-loaded {
 .toast[data-link="true"] {
   cursor: pointer;
 }
-/* The site's cover over a frame that has just come under a pointer that pressed there, or lay under a call that has just gone (press.ts), above whatever is open */
+/* The site's cover over a frame that has just come under a pointer that pressed there, or lay under a call that has just gone, or has come free under a press that is not over yet (press.ts), above whatever is open */
 .press-cover {
   position: fixed;
   z-index: 3000;

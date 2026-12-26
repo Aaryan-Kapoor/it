@@ -1554,6 +1554,19 @@ describe('players and maps the site hosts over a page', () => {
         await page.fromFrame({ type: 'it:hello', doc: 'doc-1-again' })
         return page.send(page.ports().at(-1)!, { ...action(id), again: true }, 200)
       },
+      /**
+       * The same, for a test that has more to do before it is answered: gives back at once what the
+       * document is told, which grows as it is. Waited for beside other steps, `sentAgain` would end in
+       * the middle of one of them on a slow computer, and React would draw nothing for the tests after it.
+       */
+      sendsAgain: async () => {
+        await page.fromFrame({ type: 'it:hello', doc: 'doc-1-again' })
+        const heard: any[] = []
+        const port = page.ports().at(-1)!
+        port.onmessage = (said) => heard.push(said.data)
+        port.postMessage({ ...action(id), again: true })
+        return heard
+      },
     }
   }
 
@@ -1580,11 +1593,11 @@ describe('players and maps the site hosts over a page', () => {
     try {
       await held.gone()
       // Sent again while It's answer is still on its way: it waits on it, so the page is there to be told
-      const answered = held.sentAgain()
+      const heard = await held.sendsAgain()
       await act(() => pause(50))
       submitBusy = true
       held.answer()
-      const heard = await answered
+      await arrived(() => heard.some((m) => m.type === 'it:result'))
       expect(heard.find((m) => m.type === 'it:result')).toMatchObject({ requestId: 'r-trans-0001', ok: false, error: 'It is busy. Try again in a moment.' })
       // Lost again, and sent again: what became of it is not known here, and it is not said to be refused
       await held.gone()
@@ -1657,7 +1670,7 @@ describe('players and maps the site hosts over a page', () => {
           },
         },
       })
-      const answered = held.sentAgain()
+      const heard = await held.sendsAgain()
       await act(() => pause(100))
       // Eight days on, the other tab lets go
       await act(async () => {
@@ -1665,7 +1678,7 @@ describe('players and maps the site hosts over a page', () => {
         await pause()
       })
       letGo()
-      const heard = await answered
+      await arrived(() => heard.some((m) => m.type === 'it:result'))
       await act(() => pause(100))
       expect(heard.find((m) => m.type === 'it:result')).toMatchObject({
         requestId: 'r-fate-0001',
@@ -1738,8 +1751,9 @@ describe('players and maps the site hosts over a page', () => {
 
   test('a document of It’s that answers keeps its players and its channel, and a click reaches its player once the answer has come and it has been still for a moment', async () => {
     const page = await show()
-    // The asking takes seconds: the site's clock is held, and moved on by the test
-    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    // The asking takes seconds: the site's clock is held, and moved on by the test, with what the
+    // browser draws meanwhile, by which a shield counts how long its player has been there
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance', 'requestAnimationFrame', 'cancelAnimationFrame'] })
     await page.fromFrame({ type: 'it:hello', doc: 'doc-1' })
     const port = page.ports()[0]!
     await page.send(port, { type: 'it:embed', id: 'e1', url: 'https://www.youtube.com/embed/a' })

@@ -60,6 +60,7 @@ import { onWay, useOnWay } from './onway'
 import { thisSession } from './outbox'
 import { onUsed, usedSince } from './presence'
 import { coverWhereItWas } from './press'
+import { onceDrawnFor } from './still'
 import { theirs } from './theirs'
 
 export type Call = AttentionCall
@@ -176,6 +177,9 @@ function fewer(times: number[]): boolean {
  */
 export const CALL_HEIGHTS = { most: 12, withinMs: 10_000 } as const
 
+/** Has a press on a shield of the site's leave the keyboard where it was. */
+export const hold = (e: { preventDefault(): void }): void => e.preventDefault()
+
 /**
  * Whether what `box` holds has stayed where it is on the screen and as large as it is, and has
  * been drawn as `look` says for as long, for `CALL_STILL_MS`. `of` says what of its box is looked
@@ -184,20 +188,21 @@ export const CALL_HEIGHTS = { most: 12, withinMs: 10_000 } as const
  * is taller, a call that comes above it, the window being made smaller. What the view itself
  * changes, it says in `look`: a change there takes the stillness away before that drawing is
  * painted, and not on the frame after. While it is not still, the view lays a shield of the
- * site's own over it, or has its small page take no press. The box is whatever element `box`
+ * site's own over it. The box is whatever element `box`
  * holds at each look, which may come to be drawn, or be drawn anew, after this began: whichever it
  * is, its size and its holder's are watched from the moment it is there, and one that is no longer
  * held is watched no longer.
  */
 export function useStill(box: RefObject<Element | null>, look: unknown, of: (r: DOMRect) => string = whole): boolean {
   const [still, setStill] = useState(false)
-  const settling = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  /** Calls off the settling that goes on. */
+  const settling = useRef<() => void>(() => {})
   /** Watches the element `box` holds now, where it is not the one watched already. */
   const watch = useRef<() => void>(() => {})
   const unsettle = useCallback(() => {
     setStill(false)
-    clearTimeout(settling.current)
-    settling.current = setTimeout(() => setStill(true), CALL_STILL_MS)
+    settling.current()
+    settling.current = onceDrawnFor(CALL_STILL_MS, () => setStill(true))
   }, [])
   // biome-ignore lint/correctness/useExhaustiveDependencies: begun again each time it is drawn otherwise
   useLayoutEffect(() => unsettle(), [look, unsettle])
@@ -241,7 +246,7 @@ export function useStill(box: RefObject<Element | null>, look: unknown, of: (r: 
       cancelAnimationFrame(frame)
       sized?.disconnect()
       watch.current = () => {}
-      clearTimeout(settling.current)
+      settling.current()
     }
   }, [box, unsettle, of])
   return still
@@ -295,8 +300,10 @@ export function CallFrame({
   most,
   room,
   quiet = false,
+  settling = false,
   onAnswered,
   onHeight,
+  onShown,
   onWord,
   onKey,
   onOver = () => sayOver(call.id),
@@ -308,8 +315,12 @@ export function CallFrame({
   most?: number
   room?: number
   quiet?: boolean
+  /** Whether it has only just come or moved where it is drawn, and takes no press yet. */
+  settling?: boolean
   onAnswered?: () => void
   onHeight?: (height: number) => void
+  /** Told whether its small page is there to be seen, as that changes and before it is drawn. */
+  onShown?: (shown: boolean) => void
   onWord?: (height: number) => void
   onKey?: (key: CallKey) => void
   onOver?: () => void
@@ -334,6 +345,9 @@ export function CallFrame({
   const lapsedAt = useRef(0)
   const answered = useRef(onAnswered)
   answered.current = onAnswered
+  const seen = useRef(onShown)
+  seen.current = onShown
+  useLayoutEffect(() => seen.current?.(shown), [shown])
   const heard = useRef(onHeight)
   heard.current = onHeight
   const hushed = useRef(quiet)
@@ -715,6 +729,7 @@ export function CallFrame({
           scrolling={unfollowed || (height !== null && (room !== undefined ? height > room : height >= limit)) ? 'auto' : 'no'}
         />
       )}
+      {settling && <div className="call-shield" aria-hidden="true" onPointerDown={hold} onMouseDown={hold} />}
     </div>
   )
 }
@@ -875,7 +890,8 @@ export function CallCard({
   /** Whether it has only just come onto the screen, or moved or changed its size there, while which its small page takes no press. */
   // A height its small page says is applied and covered in one step, so that no frame is drawn in
   // which the card has its new size and no cover yet
-  const fresh = !useStill(box, `${call.id} ${tall}`)
+  const [there, setThere] = useState(false)
+  const fresh = !useStill(box, `${call.id} ${tall} ${there}`)
   return (
     <section
       ref={box}
@@ -929,7 +945,9 @@ export function CallCard({
           )}
         </p>
       )}
-      {call.framed && shows && <CallFrame call={call} title={call.sentence} most={most} onAnswered={() => setAnswered(true)} onHeight={setTall} />}
+      {call.framed && shows && (
+        <CallFrame call={call} title={call.sentence} most={most} settling={fresh} onAnswered={() => setAnswered(true)} onHeight={setTall} onShown={setThere} />
+      )}
       {/* Said to a screen, which may itself be a phone: where it is answered, and not that it is answered on a phone */}
       {!shows && <p className="call-elsewhere">{elsewhere}</p>}
     </section>

@@ -14,7 +14,6 @@ import { type Browser, chromium } from 'playwright'
 import { act, createElement } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
-import { CALL_STILL_MS } from './call'
 import { seatStyle } from './seat'
 
 // A showing of the small page of a call, where the seat draws one: its ticket's address is put in the frame
@@ -125,7 +124,11 @@ async function markup(settling: boolean, call: { id: string; sentence: string; a
   )
   // The showing of a call's small page is asked for once the seat is drawn, and its frame comes with the answer. A call
   // that has only just come takes no press by itself, so it is drawn here as one that has been there a moment
-  if (call) await act(async () => void (await new Promise((r) => setTimeout(r, CALL_STILL_MS + 100))))
+  if (call)
+    for (const end = performance.now() + 20_000; !host.querySelector('.call') || host.querySelector('.call[data-fresh]'); ) {
+      if (performance.now() > end) throw new Error('The call did not settle.')
+      await act(async () => void (await new Promise((r) => setTimeout(r, 50))))
+    }
   const html = host.innerHTML
   act(() => root.unmount())
   host.remove()

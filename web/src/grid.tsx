@@ -69,6 +69,7 @@ import { byFinger } from './pointer'
 import { useKept } from './quietly'
 import { useSession } from './session'
 import type { ScreenRow } from './start-data'
+import { onceDrawnFor } from './still'
 import { theirs } from './theirs'
 import { backSaid, giveName, pinnedSaid, sayArchived, useConnected, useNameField } from './workspace-data'
 import './grid.css'
@@ -239,7 +240,7 @@ export function usePlaces(
   const laid = useMemo(() => (hole < 0 ? shown : [...shown.slice(0, hole), null, ...shown.slice(hole)]), [shown, hole])
 
   const lay = useRef({ laid, hole, for: drawnFor })
-  const settling = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+  const settling = useRef<() => void>(() => {})
   useLayoutEffect(() => {
     const was = lay.current
     lay.current = { laid, hole, for: drawnFor }
@@ -249,8 +250,8 @@ export function usePlaces(
     const el = grid.current
     if (!el || !laid.some((c, i) => c && place.has(c.key) && place.get(c.key) !== i)) return
     el.dataset.moved = ''
-    clearTimeout(settling.current)
-    settling.current = setTimeout(() => delete el.dataset.moved, CALL_STILL_MS)
+    settling.current()
+    settling.current = onceDrawnFor(CALL_STILL_MS, () => delete el.dataset.moved)
   }, [grid, laid, hole, drawnFor])
   return { laid, keepPlace }
 }
@@ -764,6 +765,8 @@ export function PagesGrid({
                   />
                 ),
               )}
+              {/* Over the cards for a moment as they change places by themselves (`usePlaces`) */}
+              <li className="grid-shield" aria-hidden="true" />
             </ul>
           )}
         </main>
@@ -832,7 +835,8 @@ const cardHandsOn = (el: HTMLElement | null) => () => {
   // An archived card goes as it is brought back, by a button that each of them has in sight
   const its = el.querySelector('.card-back') ? '.card-back' : '.card-preview'
   if (its === '.card-preview' && !el.querySelector(':focus-visible')) return
-  handsOn(el, () => (el.nextElementSibling ?? el.previousElementSibling)?.querySelector<HTMLElement>(its))()
+  // The last of them has the shield of the grid after it, and no card
+  handsOn(el, () => el.nextElementSibling?.querySelector<HTMLElement>(its) ?? el.previousElementSibling?.querySelector<HTMLElement>(its))()
 }
 
 /** What this browser keeps under a name, or nothing where it keeps nothing. */
@@ -1166,6 +1170,7 @@ function Archived({ onKeyDown, ...of }: ArchivedOf & { onKeyDown: (e: ReactKeybo
     <ul className="grid" ref={list} onKeyDown={onKeyDown}>
       {/* What is looked for may be among those not asked for yet, so a search asks for them all */}
       <ArchivedPage {...of} cursor={null} left={of.query.trim() ? Number.POSITIVE_INFINITY : upTo} before={0} onMore={more} onCome={come} />
+      <li className="grid-shield" aria-hidden="true" />
     </ul>
   )
 }

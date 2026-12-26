@@ -94,10 +94,23 @@
 .grid-view {
   overflow-anchor: none;
 }
-/* Cards that have just gone to other places by themselves take no press (`usePlaces` in grid.tsx) */
-.grid[data-moved] .page-card,
-.grid[data-moved] .page-card .card-actions {
-  pointer-events: none;
+/* Cards that have just gone to other places by themselves take no press (`usePlaces` in grid.tsx): the
+   site's own shield is over them, as over all that comes or moves by itself (press.ts) */
+.grid-shield {
+  display: none;
+}
+/* A layer of its own meanwhile, so that the shield is over the cards and over nothing else of the site */
+.grid[data-moved] {
+  position: relative;
+  isolation: isolate;
+}
+.grid[data-moved] > .grid-shield {
+  position: absolute;
+  inset: 0;
+  /* Over all of a card, its buttons too, which lie above the rest of it */
+  z-index: 100;
+  display: block;
+  cursor: default;
 }
 
 /* A card that needs the person has an amber edge round its picture */
