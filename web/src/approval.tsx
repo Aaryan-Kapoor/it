@@ -60,10 +60,10 @@ const whenOf = (event: string, app: string) => MOMENTS.find(([e]) => e === event
 export function HooksApproved({ machine, app, now }: Omit<On, 'online'>) {
   const given = machine.approve?.find((a) => a.harness === app.id)
   if (given?.state !== 'done' || app.addon !== 'connected' || now - given.at > APPROVED_SAID_MS) return null
-  const name = appName(app.id)
+  const label = appName(app.id)
   return (
     <span className="row-detail row-sub" role="status">
-      Approved. New {name} conversations on <bdi>{theirs(machine.name)}</bdi> run It’s hooks
+      Approved. New {label} conversations on <bdi>{theirs(machine.name)}</bdi> run It’s hooks
       {given.open
         ? ', and those open in a terminal do from their next step. If one does not, open it again.'
         : '. One that was already open does once you open it again.'}
@@ -76,7 +76,7 @@ const NOT_KNOWN = 'Nothing was approved, and it is not known why.'
 /** Under an app that waits for the person's approval of It's hooks: what that means, and the button that shows them. */
 export function HooksToApprove({ machine, app, online, now, host }: On & { host: string | null }) {
   const [looking, setLooking] = useState<Review | null>(null)
-  const name = appName(app.id)
+  const label = appName(app.id)
   const on = <bdi>{theirs(machine.name)}</bdi>
   const review = machine.review?.find((r) => r.harness === app.id)
   // One that was given for other hooks than wait now says nothing of these. Why one was not taken is said until the machine says something new
@@ -90,7 +90,7 @@ export function HooksToApprove({ machine, app, online, now, host }: On & { host:
   if (given && under && now - given.at < APPROVE_MS)
     return (
       <span className="row-detail approve" role="status">
-        Approving in {name} on {on}…
+        Approving in {label} on {on}…
       </span>
     )
   // Taken, and the machine has not yet said that the app asks no more: it says so with its next report
@@ -111,12 +111,12 @@ export function HooksToApprove({ machine, app, online, now, host }: On & { host:
         </>
       ) : (
         <>
-          Asking {name} on {on} what it wants approved…
+          Asking {label} on {on} what it wants approved…
         </>
       ),
     )
   if (!review?.token || !review.hooks)
-    return failed ? line(withCode(given.why ?? NOT_KNOWN), 'bad') : line(withCode(review?.why ?? `${name} did not say what it wants approved.`))
+    return failed ? line(withCode(given.why ?? NOT_KNOWN), 'bad') : line(withCode(review?.why ?? `${label} did not say what it wants approved.`))
   return (
     <span className="row-detail approve" data-tone={failed || under ? 'bad' : undefined}>
       <span className="approve-why">
@@ -128,7 +128,7 @@ export function HooksToApprove({ machine, app, online, now, host }: On & { host:
           <>{on} did not say whether the approval was taken.</>
         ) : (
           <>
-            {name} runs none of It’s hooks here until you approve them, so what you do on a page reaches it only once it is idle.
+            {label} runs none of It’s hooks here until you approve them, so what you do on a page reaches it only once it is idle.
             {app.detail?.includes(CODEX_IN_T3) && ' Threads in T3 Code need no approval.'}
           </>
         )}
@@ -136,7 +136,7 @@ export function HooksToApprove({ machine, app, online, now, host }: On & { host:
       <button type="button" className="link" disabled={!online} title={online ? undefined : 'This machine is off'} onClick={() => setLooking(review)}>
         {failed || under ? 'Review again' : 'Review and approve'}
       </button>
-      {looking && <Approve machine={machine} name={name} app={app.id} online={online} shown={looking} live={review} onClose={() => setLooking(null)} />}
+      {looking && <Approve machine={machine} label={label} app={app.id} online={online} shown={looking} live={review} onClose={() => setLooking(null)} />}
     </span>
   )
 }
@@ -149,7 +149,7 @@ export function HooksToApprove({ machine, app, online, now, host }: On & { host:
  */
 function Approve({
   machine,
-  name,
+  label,
   app,
   online,
   shown: first,
@@ -157,7 +157,7 @@ function Approve({
   onClose,
 }: {
   machine: On['machine']
-  name: string
+  label: string
   app: string
   online: boolean
   shown: Review
@@ -194,10 +194,10 @@ function Approve({
   }
   const on = <bdi>{theirs(machine.name)}</bdi>
   return (
-    <Dialog title={`Let ${name} run It’s hooks on ${theirs(machine.name)}?`} onClose={close} className="approving" held={held}>
+    <Dialog title={`Let ${label} run It’s hooks on ${theirs(machine.name)}?`} onClose={close} className="approving" held={held}>
       <p className="modal-lede">
-        {name} asks before it runs an add-on’s hooks. {hooks.length === 1 ? 'This one is' : `These ${COUNT[hooks.length] ?? hooks.length} are`} It’s, and
-        nothing else is approved. {hooks.length === 1 ? 'It' : 'Each'} runs this on {on}, as you and outside {name}’s sandbox:
+        {label} asks before it runs an add-on’s hooks. {hooks.length === 1 ? 'This one is' : `These ${COUNT[hooks.length] ?? hooks.length} are`} It’s, and
+        nothing else is approved. {hooks.length === 1 ? 'It' : 'Each'} runs this on {on}, as you and outside {label}’s sandbox:
       </p>
       {commands.map((command) => (
         <div key={command} className="approve-hooks">
@@ -208,12 +208,12 @@ function Approve({
             {hooks
               .filter((h) => h.command === command)
               .map((h) => (
-                <li key={h.event}>{whenOf(h.event, name)}</li>
+                <li key={h.event}>{whenOf(h.event, label)}</li>
               ))}
           </ul>
         </div>
       ))}
-      <p className="modal-lede">That is how what you do on a page reaches the conversation. When It’s add-on changes, {name} asks you again.</p>
+      <p className="modal-lede">That is how what you do on a page reaches the conversation. When It’s add-on changes, {label} asks you again.</p>
       {changed && (
         <p className="error" role="alert">
           {live.token ? 'What there is to approve has changed since you opened this. ' : 'There is nothing to approve here any more.'}
