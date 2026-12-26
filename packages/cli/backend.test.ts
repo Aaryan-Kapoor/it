@@ -1095,7 +1095,9 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
   const orphan = async () => {
     const base = Number(process.env.IT_PORT)
     const first = serve(base)
-    expect(await until(() => healthy(base))).toBe(true)
+    // Not once its health answers, which is a moment before its functions are noted: killed then, it
+    // leaves a loading whose end was never learned, and the next start keeps a copy and loads them again
+    expect(await until(() => first.out().includes('READY'))).toBe(true)
     const [left] = programsOn(folder)
     first.child.kill('SIGKILL')
     await first.ended

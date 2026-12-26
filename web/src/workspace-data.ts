@@ -23,8 +23,24 @@ import { type FailureWords, promptAgain, type Remedy, remedyLabel, statusNow, ty
 
 /** The workspace as the backend gives it, with its status as it stands by this browser's clock, looked at every second. */
 export function useWorkspace(key: string) {
-  // Where It fails to say how it stands, the workspace stays as it was last said to, with what is typed in it and in its page
-  const got = useKept(api.workspaces.get, { key }) as Workspace | undefined
+  // Where It fails to say how it stands, the workspace stays as it was last said to, with what is typed
+  // in it and in its page; and so it does while it is asked for in the other of its two forms
+  const last = useRef<{ key: string; w: Workspace } | undefined>(undefined)
+  const kept = last.current?.key === key ? last.current.w : undefined
+  // Its conversation is asked for by itself where the backend takes that: a line of what the agent
+  // is doing, or its machine being heard from, then sends what changed and not all that was said
+  const apart = useBackendTakes(TAKES.workspaceTalk)
+  const parts = apart ? { key } : 'skip'
+  const standing = useKept(api.workspaces.standing, parts, kept !== undefined) as (Omit<Workspace, 'messages'> & { newest: string | null }) | undefined
+  const messages = useKept(api.workspaces.messages, parts, kept !== undefined) as Workspace['messages'] | undefined
+  // The two are of one moment, as the client gives them. Should they ever not be, as where one of them
+  // fails and the other goes on, they are not put together, and the whole is asked for instead
+  const both = standing !== undefined && messages !== undefined
+  const fit = both && standing.newest === (messages.at(-1)?.id ?? null)
+  const whole = useKept(api.workspaces.get, apart && (fit || !both) ? 'skip' : { key }, kept !== undefined) as Workspace | undefined
+  const said = useMemo(() => (fit ? { ...standing, messages } : whole), [fit, standing, messages, whole])
+  if (said) last.current = { key, w: said }
+  const got = said ?? kept
   const now = useNow(1_000)
   const state = got ? statusNow(got, heardBy(now)) : null
   return { w: got, now, status: state?.status ?? null, failure: state?.failure ?? null, stopping: state?.stopping ?? false }
