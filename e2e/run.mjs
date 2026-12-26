@@ -8020,9 +8020,12 @@ async function agents({ page }) {
       `${JSON.stringify(typed)} connector said: ${connectorW.log.slice(-600)}`,
     )
     // A long run is ended by Stop, as a reopened one is
-    const long = await startOne(marked('Plan it, and take your time'))
+    const long = await startOne(marked('Plan it, take your time, and ask nothing'))
     const longKey = long.value?.key
     const working = longKey ? await until(async () => (await workspaceOf(longKey))?.status === 'working', 60_000, 500) : undefined
+    // Its agent opens its page on this browser first, and does nothing more: stopped before that, it could
+    // still bring the page up over what the run looks at next
+    if (longKey) await until(() => box.page.url().includes(longKey.slice(1, 13)), 30_000)
     const stopping = longKey ? await ask('mutation', 'workspaces:stop', { key: longKey }, await ownerToken()) : nothing
     const stoppedNow = await until(async () => (await workspaceOf(longKey))?.status === 'stopped', 30_000, 500)
     check(
