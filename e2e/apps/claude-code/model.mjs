@@ -22,8 +22,8 @@ export const textOf = (content) =>
 /**
  * What a turn's request holds, as the script reads it: the messages, the newest message from
  * the user side (which is the person's words, a tool's result, or a prompt an add-on submitted),
- * its text, the tool results it carries, and the id Claude Code gives the conversation where it
- * says one.
+ * its text, the tool results it carries, the id Claude Code gives the conversation where it says
+ * one, and the model and the effort it asks for.
  */
 export function readTurn(body, headers) {
   const messages = Array.isArray(body.messages) ? body.messages : []
@@ -54,7 +54,7 @@ export function readTurn(body, headers) {
       } catch {}
     }
   }
-  return { messages, last, text, results, session }
+  return { messages, last, text, results, session, model: body.model ?? null, effort: body.output_config?.effort ?? null }
 }
 
 /** An answer of a few words, which ends the turn. */
