@@ -15,6 +15,7 @@ function unread(e) {
   window.removeEventListener('error', unread)
   sayTooOld(document.getElementById('first'), document.createElement('p'))
 }
-// One that knows no modules passes the script by without a word
-if ('noModule' in document.createElement('script')) window.addEventListener('error', unread)
+// One that knows no modules passes the script by without a word. One that has no AbortSignal.timeout
+// reads the script and can ask It for nothing, so the site does not begin there (src/main.tsx)
+if ('noModule' in document.createElement('script') && window.AbortSignal && AbortSignal.timeout) window.addEventListener('error', unread)
 else sayTooOld(document.getElementById('first'), document.createElement('p'))
