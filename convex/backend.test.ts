@@ -11,8 +11,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { api, internal } from './_generated/api'
 import type { Id } from './_generated/dataModel'
 import { record as recordAction } from './actions'
-import { get as pageQuery, takePage } from './artifacts'
+import { list as listQuery, get as pageQuery, takePage } from './artifacts'
 import { inboxPage as inboxPageQuery, inbox as inboxQuery, waitingPage as waitingPageQuery } from './delivery'
+import { pageSlugOf } from './lib/workspace'
 import schema from './schema'
 import { TURNS_MOST } from './turns'
 
@@ -2283,6 +2284,38 @@ describe('state', () => {
     vi.setSystemTime(Date.now() + 5000)
     await publish(m, 'plan')
     expect(await answered()).toBe(Date.now())
+  })
+
+  test('the list of pages reads no workspace’s own record, however many there are, and gives the page changed last first', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    // By their ids they stand in another order than by when each was changed
+    for (const slug of ['plan', '0-first', 'zebra', 'plan']) {
+      await publish(m, slug)
+      vi.setSystemTime(Date.now() + 5000)
+    }
+    const { user } = alice
+    await t.run(async (ctx) => {
+      const now = Date.now()
+      for (let n = 0; n < 30; n++) {
+        const own = { slug: pageSlugOf(`w${String(n).padStart(32, 'a')}`), title: '', lastVersion: 0, bytes: 0, createdAt: now, updatedAt: now }
+        const page = await ctx.db.insert('artifacts', { userId: user as never, machineId: m.id as never, ...own })
+        const times = { createdAt: now, updatedAt: now, archivedAt: now }
+        const of = { key: own.slug.slice(1), machineId: m.id as never, harness: 'claude-code', folder: '/home/alice', title: 'Done', clientId: `start-${n}` }
+        await ctx.db.patch(page, { workspace: await ctx.db.insert('workspaces', { userId: user as never, page, ...of, ...times }) })
+      }
+    })
+    const { got, read } = await t.run(async (ctx) => {
+      const { db, read } = watched(ctx.db)
+      const identity = { issuer: SITE, subject: user, kind: 'browser', sid: alice.session }
+      return {
+        got: await (listQuery as any)._handler({ ...ctx, db, auth: { getUserIdentity: async () => identity } }, {}),
+        read: read.flatMap((row) => (row.slug === undefined ? [] : [row.slug])),
+      }
+    })
+    expect(got.map((a: { slug: string }) => a.slug)).toEqual(['plan', 'zebra', '0-first'])
+    expect([...read].sort()).toEqual(['0-first', 'plan', 'zebra'])
   })
 
   test('a page asked for without its history, as a screen that shows it asks, is told how its state stands without the state or any version’s list of files being read', async () => {

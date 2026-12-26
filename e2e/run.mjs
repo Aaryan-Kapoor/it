@@ -3907,7 +3907,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       v.currentTime = from
       await new Promise((resolve) => v.addEventListener('seeked', resolve, { once: true }))
       await v.play()
-      await new Promise((resolve) => setTimeout(resolve, 2000))
+      // Half a second of it, which a slow machine may take a while to play
+      for (const end = Date.now() + 15_000; v.currentTime <= from + 0.5 && !v.error && Date.now() < end; )
+        await new Promise((resolve) => setTimeout(resolve, 50))
       // And a part of it read by the page itself, as a page that reads its own files does
       const asked = await fetch('film.wav', { headers: { range: 'bytes=110000000-110000099' } })
       return {
@@ -4286,7 +4288,9 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   await page.goto(`${APP}/`)
   await page.locator('.chip.ask', { hasText: 'Name this display' }).click()
   await page.locator('.reminders input').fill(WALL)
-  await page.locator('.reminders button[type=submit]').click()
+  // With the key, and not with Save: the form opens where the button was pressed, and a press that
+  // lands there a moment later is taken for the second of two (web/src/press.ts)
+  await page.locator('.reminders input').press('Enter')
   check('the person names the display from the top bar', await until(async () => (await it(A, ['displays'])).some((d) => d.name === WALL && d.named)))
   const shownOnWall = await it(A, ['open', slug, '--on', WALL.toLowerCase()])
   check('an agent brings a page up on a display by name', shownOnWall.shownOn.includes(WALL) && (await until(() => page.url().endsWith(`/p/${slug}`))))
@@ -4841,7 +4845,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   await two.page.goto(`${APP}/`)
   await two.page.locator('.chip.ask', { hasText: 'Name this display' }).click()
   await two.page.locator('.reminders input').fill(SCREEN)
-  await two.page.locator('.reminders button[type=submit]').click()
+  await two.page.locator('.reminders input').press('Enter')
   check('a screen gives itself a name', await until(async () => (await it(A, ['displays'])).some((d) => d.name === SCREEN && d.named)))
   // The owner's display stands at the site's first page, and is told of whatever it is asked
   // to show before the agent asks for anything. From here on, every address either display
@@ -7817,7 +7821,11 @@ async function agents({ page }) {
     // askings here: with a new one for each, the run would hold itself back (`unhurried`)
     const owners = { token: '', until: 0 }
     const ownerToken = async () => {
-      if (Date.now() > owners.until) Object.assign(owners, { token: (await sessionOf(box.page)).token, until: Date.now() + 60_000 })
+      if (Date.now() > owners.until) {
+        // Where none is given it is asked for again: much of what follows is asked only once
+        const token = (await sessionOf(box.page)).token ?? (await until(async () => (await sessionOf(box.page)).token, 15_000, 1000))
+        Object.assign(owners, { token, until: token ? Date.now() + 60_000 : 0 })
+      }
       return owners.token
     }
     const displayKey = await box.page.evaluate(() => localStorage.getItem('it.display'))
@@ -8560,19 +8568,27 @@ async function agents({ page }) {
       await tab.goto(`${APP}/p/${bslug}`)
       const shown = await pageIn(tab, { id: bslug })
       const out = () => tab.frameLocator('.mount iframe').locator('#out')
-      /** Presses one of the page's buttons, allows what It asks about where it `asks`, and says what the page then shows. */
+      /**
+       * Presses one of the page's buttons, allows what It asks about where it `asks`, and says what the page then
+       * shows. Where nothing comes of the press, the error says how things stood in the page and in its tab.
+       */
       const pressed = async (button, shows, asks = true) => {
-        await tab.frameLocator('.mount iframe').locator(button).click()
         const asked = tab.locator('.media-ask')
-        if (
-          asks &&
-          (await asked.waitFor({ timeout: 5000 }).then(
-            () => true,
-            () => false,
-          ))
-        )
-          await asked.getByRole('button', { name: 'Allow', exact: true }).click()
-        await out().filter({ hasText: shows }).waitFor({ timeout: 30_000 })
+        // What an earlier press left there is not taken for what comes of this one
+        await out().evaluate((el) => {
+          el.textContent = ''
+        })
+        await tab.frameLocator('.mount iframe').locator(button).click()
+        const answered = async () => shows.test((await out().textContent()) ?? '')
+        await until(async () => (asks && (await asked.isVisible())) || (await answered()), 30_000)
+        const wasAsked = asks && (await asked.isVisible())
+        if (wasAsked) await asked.getByRole('button', { name: 'Allow', exact: true }).click()
+        if (!(await (wasAsked ? until(answered, 30_000) : answered()))) {
+          const stands = await tab.evaluate(() => ({ focused: document.hasFocus(), visibility: document.visibilityState }))
+          throw new Error(
+            `nothing came of pressing ${button}: ${JSON.stringify({ says: await out().textContent(), wasAsked, stillAsked: await asked.isVisible(), ...stands })}`,
+          )
+        }
         return out().textContent()
       }
       const seen = () => shown.evaluate(() => window.seen)
@@ -8908,25 +8924,14 @@ async function pairingWrittenDown({ b, C, boxed, session1, delivered, connectorA
   check('and its journal has each step of a hand-over, in order', steps.join(' ') === 'claimed served acked confirmed', JSON.stringify(steps))
   const wholeLog = existsSync(serviceLog) ? readFileSync(serviceLog, 'utf8') : ''
   const startedTwice = (wholeLog.match(/ service started \(pid \d+\); the site is on port \d+\n/g) ?? []).length >= 2
-  // On Windows a program cannot be asked to stop by a signal: one sent there ends it at once,
-  // and it writes nothing of stopping. So the stack ends the service there, and what is looked
-  // for is that it was started again with its backend program and its door, and no more
-  if (process.platform === 'win32')
-    check(
-      'the service wrote down that it started, and that it started again, with its backend program and its door, after it was ended',
-      // In what it wrote since the run began, which is after its first start: its second start, whole
-      startedTwice && / backend: started \(pid \d+\)\n[\s\S]* door open on port \d+[^\n]*\n[\s\S]* service started \(pid \d+\)/.test(wholeLog.slice(begun)),
-      wholeLog.slice(-800),
-    )
-  else
-    check(
-      'the service wrote down that it started, and that when it was asked to stop it stopped its connector, closed its door and stopped the backend program before it started again',
-      startedTwice &&
-        / stopping \(SIGTERM\)\n[\s\S]* door closed\n[\s\S]* backend: stopped\n[\s\S]* service stopped\n[\s\S]* backend: started \(pid \d+\)\n[\s\S]* service started/.test(
-          wholeLog.slice(begun),
-        ),
-      wholeLog.slice(-800),
-    )
+  check(
+    'the service wrote down that it started, and that when it was asked to stop it stopped its connector, closed its door and stopped the backend program before it started again',
+    startedTwice &&
+      / stopping \(SIGTERM\)\n[\s\S]* door closed\n[\s\S]* backend: stopped\n[\s\S]* service stopped\n[\s\S]* backend: started \(pid \d+\)\n[\s\S]* service started/.test(
+        wholeLog.slice(begun),
+      ),
+    wholeLog.slice(-800),
+  )
   check(
     'and the door, each kind of request it refused: one sent to another name, one from another origin, and one for a part of the backend it does not pass on',
     ['unknown_host', 'foreign_origin', 'api_path'].every((code) => wholeLog.includes(`door refused a request (${code})`)),

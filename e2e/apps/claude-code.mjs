@@ -19,9 +19,12 @@
 // page with one button, a browser paired as the owner's presses the button, and the stand-in must
 // then be asked for a new turn of the same conversation whose newest user message begins `[It]`
 // and ends `[action <id>]` for that click. It answers by running `it patch`, and the page's state
-// shows the change. Then Claude Code is closed and the button pressed again: It's service
-// reopens the conversation with Claude Code's own command (Auto-wake), and the reopened turn,
-// asked of the same stand-in, changes the page again. `--setup-only` stops before the loop.
+// shows the change. The button is pressed again while a command of the conversation is running, and
+// the stand-in must be given that click with the command's result. Then Claude Code is closed and
+// the button pressed again: It's service reopens the conversation with Claude Code's own command
+// (Auto-wake), and the reopened turn, asked of the same stand-in, changes the page again. Last,
+// but not on Windows, a new conversation is started from It, as its site starts one. `--setup-only`
+// stops before the loop.
 //
 // With `--terminal`, on Linux and macOS, the same loop is run as a person runs it, and not as a host
 // such as T3 Code does. Claude Code is in its own terminal interface (codex/terminal.py), its
@@ -36,7 +39,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { chromium } from 'playwright'
-import { root, sleep, stopped } from '../lib.mjs'
+import { ask, root, sleep, stopped } from '../lib.mjs'
 import { printCleanly, verdict } from '../logs.mjs'
 import { runs, standInModel, textOf, words, writes } from './claude-code/model.mjs'
 import { commandNames, homeOnWindows, nodeAlone, patience, runRoot, systemPath, windows } from './windows.mjs'
@@ -362,6 +365,8 @@ const wokenSteps = {}
 let slowTurn = 2
 /** What a reopened turn sets the page's state to: the first as before, and each after it by its number. */
 const pressedBy = (n) => (n === 2 ? 'again' : `woken-${n}`)
+/** What the person asks for where they start a conversation from It, the page its agent makes, and the first request that conversation makes of the model. */
+const STARTED = { prompt: 'Make a page for the start', page: 'from-a-start', turn: null }
 
 try {
   // The script the stand-in answers by. The person's message makes a page; the page's result
@@ -386,6 +391,10 @@ try {
         'Making the page.',
       )
     }
+    if (!result && turn.text.includes(STARTED.prompt)) {
+      STARTED.turn = turn
+      return runs(`it create "Started" --id ${STARTED.page} --open --html '<p>Started from It</p>'`, 'Making the page.')
+    }
     if (!result && turn.text.startsWith('[It]')) {
       clickTurns.push(turn)
       const n = clickTurns.length
@@ -404,7 +413,7 @@ try {
     }
     // A turn the person starts, which works for a while: a few seconds, or until it is stopped.
     // Claude Code refuses a long `sleep` by itself, so a long one is several short ones
-    if (!result && /^Work on this for a while/.test(turn.text)) return runs('sleep 6', 'Working on it.')
+    if (!result && /^Work on this for a while/.test(turn.text)) return runs(`sleep ${windows ? 24 : 6}`, 'Working on it.')
     if (!result && /^Work on this until you are stopped/.test(turn.text))
       return runs(Array.from({ length: 10 }, () => 'sleep 9').join(' && '), 'Working on it.')
     if (result) return words(result.is_error ? `The command failed: ${resultText.slice(0, 300)}` : 'Done.')
@@ -590,7 +599,9 @@ try {
     await frame.locator('#go').click()
     const clickBy = Date.now() + patience(90_000)
     while (!clickTurns.length && Date.now() < clickBy && !ended()) await sleep(200)
-    const action = (await it('read', PAGE)).json?.recentActions?.[0]
+    const reading = await it('read', PAGE)
+    const action = reading.json?.recentActions?.[0]
+    if (!action) console.log(`       \`it read\` gave no click (exit ${reading.code}): ${reading.out.slice(0, 600)}${reading.err.slice(0, 600)}`)
     const turn = clickTurns[0]
     must(
       'the click comes back into Claude Code as a new turn, asked of the model',
@@ -625,7 +636,11 @@ try {
       (s) => s.json?.state?.pressed === 'yes',
       patience(15_000),
     )
-    check('the agent’s `it patch` changed the page’s state', state.json?.state?.pressed === 'yes', state.out + state.err)
+    check(
+      'the agent’s `it patch` changed the page’s state',
+      state.json?.state?.pressed === 'yes',
+      `${state.out}${state.err}\nwhat the command gave the model: ${JSON.stringify(model.turns.slice(model.turns.indexOf(turn) + 1).flatMap((t) => t.results))}`,
+    )
     const seen = await frame
       .locator('#seen', { hasText: 'yes' })
       .waitFor({ timeout: 15_000 })
@@ -656,7 +671,18 @@ try {
       whileItRuns === 'Claude Code is working' && (await tab.locator('.page-nav button[aria-label="Stop Claude Code"]').count()) === 0,
       JSON.stringify({ whileItRuns }),
     )
+    // The button is pressed while that turn's command runs. The click waits for the command's result
+    // and is given to the model with it, in the same turn: none of its own is started for it
+    const midTurn = model.turns.length
+    await frame.locator('#go').click()
     const ran = await untilFinished(before + 3, patience(60_000))
+    const joined = model.turns.slice(midTurn).find((t) => t.results.length)
+    const during = (await it('read', PAGE)).json?.recentActions?.[0]
+    check(
+      'a click made while a command of that turn runs is given to the model with the command’s result, and starts no turn of its own',
+      during?.id && during.id !== action?.id && JSON.stringify(joined?.messages ?? '').includes(`[action ${during.id}]`) && clickTurns.length === 1,
+      JSON.stringify({ click: during, given: joined?.messages?.slice(-2), turnsOfClicks: clickTurns.length }),
+    )
     const afterIt = await barSays(null, patience(15_000))
     check('and once that turn has ended, it says so no more', ran && afterIt === null, JSON.stringify({ ran, afterIt }))
     await say('Work on this until you are stopped.')
@@ -694,7 +720,9 @@ try {
     await frame.locator('#go').click()
     const wokenBy = Date.now() + patience(120_000)
     while (clickTurns.length < 2 && Date.now() < wokenBy) await sleep(250)
-    const second = (await it('read', PAGE)).json?.recentActions?.[0]
+    const rereading = await it('read', PAGE)
+    const second = rereading.json?.recentActions?.[0]
+    if (!second) console.log(`       \`it read\` gave no click (exit ${rereading.code}): ${rereading.out.slice(0, 600)}${rereading.err.slice(0, 600)}`)
     const woken = clickTurns[1]
     must(
       'a click on the page of the closed conversation reopens it through Claude Code’s own command, as a new turn asked of the model',
@@ -836,6 +864,49 @@ try {
     } finally {
       if (settingsBefore === null) rmSync(settingsFile, { force: true })
       else writeFileSync(settingsFile, settingsBefore)
+    }
+
+    // ---------- a conversation started from It ----------
+    // As the site's composer starts one, by the paired browser's own session, with a model and an
+    // effort chosen. Not on Windows, whose job is long as it is
+    if (!windows) {
+      const owner = await tab.evaluate(async () => ({
+        displayKey: localStorage.getItem('it.display'),
+        token: (await (await fetch('/session/token', { method: 'POST', headers: { 'x-it-site': '1' } })).json()).token,
+      }))
+      const backend = `http://127.0.0.1:${PORT + 40}`
+      const machine = (await ask('query', 'machines:list', {}, owner.token, backend)).value?.[0]
+      const start = await ask(
+        'mutation',
+        'workspaces:start',
+        {
+          machineId: machine?.id,
+          harness: 'claude-code',
+          folder: folders.work,
+          prompt: STARTED.prompt,
+          model: 'sonnet',
+          effort: 'low',
+          displayKey: owner.displayKey,
+          clientId: `e2e-start-${randomUUID()}`,
+        },
+        owner.token,
+        backend,
+      )
+      const workspace = await until(
+        async () => (start.ok ? (await ask('query', 'workspaces:get', { key: start.value.key }, owner.token, backend)).value : null),
+        (w) => (w?.bound && w.face?.slug === STARTED.page) || !start.ok,
+        90_000,
+      )
+      check(
+        'a conversation started from It, with a model and an effort chosen, runs in the real Claude Code and asks the model what the person asked, with both',
+        /sonnet/.test(STARTED.turn?.model ?? '') && STARTED.turn?.effort === 'low' && STARTED.turn.session !== session,
+        JSON.stringify({ start, starts: machine?.starts, model: STARTED.turn?.model, effort: STARTED.turn?.effort, status: workspace?.status }),
+      )
+      check(
+        'and the page its agent opens becomes the page of the workspace it was started for',
+        workspace?.bound === true && workspace.face?.slug === STARTED.page,
+        JSON.stringify(workspace),
+      )
     }
     if (model.faults.length) check('the stand-in for the model answered every request', false, model.faults.join('; '))
   }
