@@ -1849,14 +1849,16 @@ describe('the owner, where It has workspaces', () => {
     cookie = CODES.ownercode00000000001!
     // A page opened by its link has no Pages under it to come back to, and asks for none of it
     await start('/p/plan')
-    expect(keptAsked).toEqual([])
+    // (but for the page itself, asked for before there was a view of it to ask)
+    const kept = () => keptAsked.filter((name) => name !== 'artifacts:get')
+    expect(kept()).toEqual([])
     await go('/')
     const takes = ['workspaces.start', 'displays.screens', 'workspaces.archived', 'attention.call']
     const { learnTakes } = await import('./lib')
     await act(async () => learnTakes(takes))
     for (const at of ['/p/plan', '/machines', '/settings', '/']) {
       await go(at)
-      expect([at, ...new Set(keptAsked)].sort()).toEqual(
+      expect([at, ...new Set(kept())].sort()).toEqual(
         [at, 'attention:open', 'deletions:list', 'displays:screens', 'machines:list', 'workspaces:archived'].sort(),
       )
     }
@@ -2347,8 +2349,9 @@ describe('the owner, where It has workspaces', () => {
       watched['artifacts:notLoaded'] = deaf('board')
       await again()
       expect(notice()).toContain('cannot hear this page yet')
-      // One with no page yet has none for a chat to hear
+      // One with no page yet has none for a chat to hear, as the list says too, which is there once the page has been shown
       watched['artifacts:list'] = PAGES
+      await act(async () => (await import('./quietly')).listsToo())
       await again()
       expect(notice()).toBeNull()
     })
@@ -2965,6 +2968,185 @@ describe('the owner, where It has workspaces', () => {
     })
   })
 
+  // On a slow line the list of every page a person has is most of what there is to carry, and all of
+  // it came before the page they opened
+  describe('a tab opened by the link of a page', () => {
+    const KEY = 'wotheraaaaaaaaaaaaa'
+    const FACE = { ...PAGES[1]!, slug: 'notes', title: 'Release notes', workspace: KEY, face: true }
+    /** What the page says itself, as the backend answers for it: which workspace its conversation is, and whether that shows it. */
+    const said = (over: object) => ({ ...PAGES[1]!, id: 'page-2', slug: 'notes', title: 'Release notes', machineSeenAt: Date.now(), said: null, ...over })
+    const LISTS = ['artifacts:list', 'workspaces:list']
+    /** Which of the lists are asked for now. Each is one the site can do without, or it would not be asked of the stand-in at all. */
+    const asks = () => LISTS.map((name) => !unasked.has(name))
+    const busy = () => host.querySelector('.page-view[aria-busy="true"]') !== null
+    const again = async () => {
+      const react = await import('react')
+      const { App } = await import('./app')
+      await act(async () => {
+        root.render(react.createElement(App))
+        await tick()
+      })
+    }
+    const pass = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
+    beforeEach(() => {
+      cookie = CODES.ownercode00000000001!
+      // Not known yet, as on a slow line
+      watched['artifacts:list'] = undefined
+      watched['workspaces:list'] = undefined
+    })
+
+    test('shows it as soon as the page has said what it is, with no list of pages there and none asked for until the page has been given', async () => {
+      let give = () => {}
+      watched['artifacts:get'] = said({ workspace: KEY, shownBy: null })
+      answers['mounts:openPage'] = () => new Promise((r) => (give = () => r({ mountId: 'mount-1', version: 1, ticket: 'ticket-1' })))
+      answers['displays:register'] = () => ({ ...DISPLAY, takes: ['workspaces.start', 'mounts.openPage'] })
+      await start('/p/notes')
+      expect([location.pathname, busy(), host.querySelector('.page-nav h1')!.textContent]).toEqual(['/p/notes', false, 'Release notes'])
+      expect(asks()).toEqual([false, false])
+      // Its card is noted as seen all the same, for whoever closes the tab again before the list has come
+      expect(localStorage.getItem('it.grid.seen')).toContain('p:notes')
+      await act(async () => {
+        give()
+        await tick()
+      })
+      expect(host.querySelector<HTMLIFrameElement>('.mount iframe')!.src).toMatch(/\/open\/ticket-1$/)
+      expect(asks()).toEqual([true, true])
+      // The list says the same of it when it comes, and nothing moves
+      watched['artifacts:list'] = [{ ...FACE, face: undefined }]
+      await again()
+      expect([location.pathname, busy()]).toEqual(['/p/notes', false])
+    })
+
+    test('asks for them where the page could not be shown', async () => {
+      watched['artifacts:get'] = said({ workspace: KEY, shownBy: null })
+      const { ConvexError } = await import('convex/values')
+      answers['mounts:openPage'] = () => Promise.reject(new ConvexError({ code: 'rate_limited', message: 'Too many.' }))
+      answers['displays:register'] = () => ({ ...DISPLAY, takes: ['workspaces.start', 'mounts.openPage'] })
+      await start('/p/notes')
+      expect([host.querySelector('.mount-note[role="alert"]') !== null, ...asks()]).toEqual([true, true, true])
+    })
+
+    test('asks for what is at the address together with this display, and draws nothing of it before the display is known', async () => {
+      watched['displays:mine'] = undefined
+      watched['artifacts:get'] = said({ workspace: KEY, shownBy: null })
+      answers['displays:register'] = () => ({ ...DISPLAY, takes: ['workspaces.start', 'workspaces.messages'] })
+      for (const [at, what] of [
+        ['/p/notes', ['artifacts:get']],
+        [`/w/${KEY}`, ['workspaces:standing', 'workspaces:messages']],
+        ['/', []],
+        ['/settings', []],
+      ] as const) {
+        await start(at)
+        const early = keptAsked.filter((name) => name === 'artifacts:get' || name.startsWith('workspaces:'))
+        expect([at, early, host.textContent]).toEqual([at, what, 'Connecting…'])
+        await act(async () => root.unmount())
+        host.remove()
+        // And goes on being asked by nobody once the tab is gone
+        expect(keptAsked).toEqual([])
+      }
+      await start('/')
+    })
+
+    test('goes to the workspace that shows it, in its place in the history, with nothing drawn of the page before that', async () => {
+      const views: string[] = []
+      const seen = new MutationObserver(() => host.querySelector('.page-nav h1') && views.push(location.pathname))
+      watched['artifacts:get'] = said({ workspace: KEY, shownBy: { updatedAt: 1, archived: false } })
+      const pushed = vi.spyOn(history, 'pushState')
+      seen.observe(document.body, { subtree: true, childList: true })
+      await start('/p/notes')
+      seen.disconnect()
+      expect([location.pathname, pushed.mock.calls.length, new Set(views)]).toEqual([`/w/${KEY}`, 0, new Set([`/w/${KEY}`])])
+      expect(asks()).toEqual([false, false])
+    })
+
+    test('waits for the list where the page does not say it, as an earlier backend’s cannot, and asks for that at once', async () => {
+      watched['artifacts:get'] = said({ workspace: KEY })
+      await start('/p/notes')
+      expect([location.pathname, busy(), asks()[0]]).toEqual(['/p/notes', true, true])
+      watched['artifacts:list'] = [FACE]
+      await again()
+      expect(location.pathname).toBe(`/w/${KEY}`)
+    })
+
+    test('says that there is none as soon as It has said so, and asks for the lists then', async () => {
+      const { ConvexError } = await import('convex/values')
+      watched['artifacts:get'] = () => {
+        throw new ConvexError({ code: 'not_found', message: 'No page is called that.' })
+      }
+      await start('/p/notes')
+      expect(host.textContent).toContain('No such page')
+      expect(asks()[0]).toBe(true)
+    })
+
+    test('has them asked for at once by an agent that brings up another page, by the finder, and by whoever goes to Pages', async () => {
+      watched['artifacts:get'] = undefined
+      for (const does of [
+        () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true })),
+        async () => (await import('./lib')).navigate('/'),
+        () => {
+          watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'chess', at: 7 } }
+        },
+      ]) {
+        await start('/p/notes')
+        expect([busy(), asks()[0]]).toEqual([true, false])
+        await act(async () => {
+          await does()
+          await tick()
+        })
+        await again()
+        expect(asks()[0]).toBe(true)
+        await act(async () => root.unmount())
+        host.remove()
+      }
+      await start('/')
+    })
+
+    test('has the finder there to be typed in as soon as its key is pressed, before the lists are', async () => {
+      watched['artifacts:get'] = said({ workspace: KEY, shownBy: null })
+      await start('/p/notes')
+      await act(async () => {
+        document.body.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))
+        await tick()
+      })
+      expect(document.activeElement).toBe(document.querySelector('.finder-input'))
+      expect(document.querySelector('.finder-empty')!.textContent).toBe('Your pages are on their way…')
+      watched['workspaces:list'] = []
+      watched['artifacts:list'] = PAGES
+      await again()
+      expect([...document.querySelectorAll('.finder-result-title')].map((t) => t.textContent)).toContain('Kitchen plan')
+    })
+
+    test('has them after five seconds where nothing comes of the page', async () => {
+      watched['artifacts:get'] = undefined
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'], shouldAdvanceTime: true })
+      try {
+        await start('/p/notes')
+        expect(asks()[0]).toBe(false)
+        await pass(5000)
+        expect(asks()[0]).toBe(true)
+        // And goes by the list, as it always did
+        watched['artifacts:list'] = [FACE]
+        await again()
+        expect(location.pathname).toBe(`/w/${KEY}`)
+      } finally {
+        vi.useRealTimers()
+      }
+    })
+
+    test('makes the connection its page is loaded over while the page is asked for', async () => {
+      await start('/p/notes')
+      const { pages } = await import('./stills')
+      expect([...document.head.querySelectorAll('link[rel="preconnect"]')].map((l) => l.getAttribute('href'))).toEqual([pages()])
+    })
+
+    test('a paired screen is shown it by its own address, and asks for its lists as it did', async () => {
+      cookie = { session: 'session-2', role: 'screen' }
+      watched['artifacts:get'] = said({ workspace: KEY, shownBy: { updatedAt: 1, archived: false } })
+      await start('/p/notes')
+      expect([location.pathname, busy(), asks()[0]]).toEqual(['/p/notes', false, true])
+    })
+  })
+
   describe('the page a workspace shows', () => {
     const LIST = [
       { ...PAGES[1]!, slug: 'notes', title: 'Release notes', workspace: 'wotheraaaaaaaaaaaaa', face: true },
@@ -2989,8 +3171,9 @@ describe('the owner, where It has workspaces', () => {
     test('opened at its own address in the owner’s browser, is the workspace at the workspace’s address, in its place in the history, and is never drawn as a page meanwhile', async () => {
       cookie = CODES.ownercode00000000001!
       watched['workspaces:list'] = [workspace('wotheraaaaaaaaaaaaa', 'Release notes')]
-      // The link its agent gave, opened before the pages are known
+      // The link its agent gave, opened before the pages are known, by a page that does not say itself which workspace shows it
       watched['artifacts:list'] = undefined
+      watched['artifacts:get'] = LIST[0]
       await start('/p/notes')
       const steps = history.length
       expect(location.pathname).toBe('/p/notes')
@@ -3013,6 +3196,7 @@ describe('the owner, where It has workspaces', () => {
     test('is decided on as it is come to: a page the workspace has moved on from is itself, and one that comes to be shown by it while it is open stays, until it is next come to', async () => {
       cookie = CODES.ownercode00000000001!
       watched['artifacts:list'] = LIST
+      watched['artifacts:get'] = { ...LIST[1]!, machineSeenAt: Date.now(), said: null, shownBy: null }
       await start('/p/notes-draft')
       expect(location.pathname).toBe('/p/notes-draft')
       expect(host.querySelector('.page-nav')).not.toBeNull()
@@ -3329,6 +3513,13 @@ describe('the owner, where It has workspaces', () => {
     ] as const)('is the page itself on %s', async (_, as, locked, faces) => {
       cookie = as === 'owner' ? CODES.ownercode00000000001! : CODES.screencode0000000002!
       watched['artifacts:list'] = faces ? LIST : LIST.map((p) => ({ ...p, face: undefined }))
+      watched['artifacts:get'] = {
+        ...LIST[0]!,
+        face: undefined,
+        machineSeenAt: Date.now(),
+        said: null,
+        ...(faces ? { shownBy: { updatedAt: 1, archived: false } } : {}),
+      }
       if (locked) watched['displays:mine'] = { ...DISPLAY, lockedTo: { id: 'page-2', slug: 'notes', title: 'Release notes' }, lockEnded: false }
       await start('/p/notes')
       await drawn()
@@ -4021,6 +4212,8 @@ describe('a display locked to a page', () => {
       }))
       try {
         await start(at)
+        // It is typed in once it is on the screen, and the lists are asked for then
+        await act(async () => (await import('./quietly')).listsToo())
         const { wasShown } = await import('./pages')
         wasShown.set('notes', { id: 'page-2', title: 'Release notes', user: 'user-1' })
         await lockTo(locked.lockedTo)

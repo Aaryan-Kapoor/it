@@ -144,22 +144,22 @@ const NO_FAILURE: FailureWords = { headline: '', state: '', mark: '', happened: 
 const STOPPED_EARLY: FailureWords = { ...NO_FAILURE, remedies: ['retry'] }
 
 /** The workspace at `/w/<key>`. One that is not the person's, or no longer there, is the site's to say so of, as of a page (app.tsx). */
-/** `onGiven` is told the workspace once It has given it to this tab, which it does for no one but whose it is. */
-export function WorkspaceView({ workspaceKey, onGiven }: { workspaceKey: string; onGiven?: (key: string) => void }) {
+/** `onGiven` is told the workspace once It has given it to this tab, which it does for no one but whose it is, and the page it shows, each time that is another. */
+export function WorkspaceView({ workspaceKey, onGiven }: { workspaceKey: string; onGiven?: (key: string, slug: string | null) => void }) {
   return <WorkspaceIn key={workspaceKey} wkey={workspaceKey} onGiven={onGiven} />
 }
 
 type Phase = 'forming' | 'changing' | 'page'
 
-function WorkspaceIn({ wkey, onGiven }: { wkey: string; onGiven?: (key: string) => void }) {
+function WorkspaceIn({ wkey, onGiven }: { wkey: string; onGiven?: (key: string, slug: string | null) => void }) {
   const { user: who, role, service } = useSession()
   const user = who ?? ''
   const { w: got, now, status, failure } = useWorkspace(wkey)
   const given = Boolean(got)
-  useEffect(() => {
-    if (given) onGiven?.(wkey)
-  }, [given, wkey, onGiven])
   const slug = got?.face?.slug
+  useEffect(() => {
+    if (given) onGiven?.(wkey, slug ?? null)
+  }, [given, wkey, slug, onGiven])
   const page = useKept(api.artifacts.get, slug ? (service?.functions === 'current' ? { slug, history: false } : { slug }) : 'skip', true)
   // A call made for the page itself is answered wherever the page may be acted on, on a screen too, as
   // where the page is open by itself. The workspace's own a screen only shows, and it comes after that one

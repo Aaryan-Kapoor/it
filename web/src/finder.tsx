@@ -15,7 +15,10 @@ export const FIND_PAGE = `Find a ${NOUN.one}`
 /** As many results as are listed: past these a person types on sooner than they look further. That there are more is said under them. */
 const LISTED_MOST = 50
 
-export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => void }) {
+const NONE_YET: Findable[] = []
+/** `pages` is nothing until It has said which there are: the field is there to be typed in meanwhile, and says so. */
+export function Finder({ pages: known, onClose }: { pages: Findable[] | undefined; onClose: () => void }) {
+  const pages = known ?? NONE_YET
   const [typed, setTyped] = useState('')
   /** The result that is chosen, by its page, and where it is: that place is the choice until a page is chosen, and where the one that was has gone. */
   const [choice, choose] = useState<{ id: string | null; at: number }>({ id: null, at: 0 })
@@ -56,7 +59,11 @@ export function Finder({ pages, onClose }: { pages: Findable[]; onClose: () => v
   const active = is >= 0 ? is : Math.min(choice.at, Math.max(0, found.length - 1))
   const setAt = (at: number) => choose({ id: found[at]?.id ?? null, at })
   // With no pages at all there is nothing a search could have missed, and none is answered
-  const nothing = pages.length === 0 ? `No ${NOUN.many} yet` : `No ${NOUN.many} match “${theirs(typed.trim())}”`
+  const nothing = !known
+    ? `Your ${NOUN.many} are on their way…`
+    : pages.length === 0
+      ? `No ${NOUN.many} yet`
+      : `No ${NOUN.many} match “${theirs(typed.trim())}”`
   const open = (p: Findable | undefined) => {
     if (!p) return
     onClose()

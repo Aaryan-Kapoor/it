@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { PORTS } from '@it/protocol'
 import react from '@vitejs/plugin-react'
@@ -28,6 +29,25 @@ const carried = (): Plugin => ({
   },
 })
 
+// The small script before the site's own (public/first.js) is loaded at every visit, and the site's
+// own waits for it. Under its own name a browser asks about it again each time, which is a trip to
+// It and back before anything else of the site runs. So the built site names it after what is in
+// it, as it names the rest of what it is made of, and a browser keeps it as it keeps that.
+const FIRST = readFileSync(new URL('public/first.js', import.meta.url))
+const FIRST_KEPT = `assets/first-${createHash('sha256').update(FIRST).digest('base64url').slice(0, 8)}.js`
+const firstKept = (): Plugin => ({
+  name: 'it-first-kept',
+  apply: 'build',
+  generateBundle() {
+    this.emitFile({ type: 'asset', fileName: FIRST_KEPT, source: FIRST })
+  },
+  transformIndexHtml(html) {
+    const at = html.replace('src="/first.js"', `src="/${FIRST_KEPT}"`)
+    if (at === html) throw new Error('index.html loads no first.js')
+    return at
+  },
+})
+
 // While the site is being worked on, everything it asks of the backend goes to an It that is
 // running on this machine, as it would if that It were serving the site itself. The door takes
 // a request about a session only from its own address, so each request is passed on as one
@@ -48,7 +68,7 @@ const toDoor: ProxyOptions = {
 }
 
 export default defineConfig({
-  plugins: [react(), carried()],
+  plugins: [react(), carried(), firstKept()],
   build: { target: 'es2022', sourcemap: true },
   server: {
     fs: { allow: ['..'] },

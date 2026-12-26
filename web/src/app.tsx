@@ -2,7 +2,9 @@
 
 import { isApple, isFindKey, isWorkspaceId, NOUN, newer, TAKES } from '@it/protocol'
 import { useConvex, useConvexAuth, useMutation } from 'convex/react'
+import type { FunctionReference } from 'convex/server'
 import { Activity, Component, type ReactNode, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { preconnect } from 'react-dom'
 import { version } from '../package.json'
 import { Aloud } from './aloud'
 import { giveName } from './asked'
@@ -86,13 +88,13 @@ import { useFits } from './pop'
 import { backendClock, lastWord, startReports } from './presence'
 import { guardPresses } from './press'
 import { dropPushHere, mendPush, turnOffPush } from './push'
-import { keepAsking, listsBack, useKept, useListsNow, useOld, useUnanswered } from './quietly'
+import { keepAsking, listsBack, listsToo, pageBeforeLists, useKept, useListsNow, useOld, useUnanswered } from './quietly'
 import { ReloadNotice } from './reload'
 import { ServiceNotice, Updated } from './service'
 import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, tryCodeAgain, useSession, wasScreen } from './session'
 import { Displays, Settings } from './settings'
 import { StarAsk } from './star'
-import { StillsProvider } from './stills'
+import { StillsProvider, pages as whereFrom } from './stills'
 import { tabBelongsTo } from './tab'
 import { theirs } from './theirs'
 import { UnlessBarReloads, UpdateBar, UpdateTop } from './update'
@@ -100,6 +102,7 @@ import { pageTiming, useUsedSender } from './used'
 import { TourDialog, tourUp, useTourOpens } from './welcome'
 import { openWhatsNew, useWhatsNew, WhatsNew } from './whatsnew'
 import { WorkspaceView } from './workspace'
+import { askedOfWorkspace } from './workspace-data'
 
 export function App() {
   const { loaded, paired, user, session } = useSession()
@@ -647,7 +650,7 @@ function useKeptAsked(on: boolean): void {
 /** Everything a paired browser shows. A screen is shown what a screen may use, and the owner the rest as well. */
 function Shell({ user, owner }: { user: string; owner: boolean }) {
   const convex = useConvex()
-  const { code, session } = useSession()
+  const { code, session, service } = useSession()
   const path = usePath()
   const key = displayKey()
   // What everything here stands on is kept as it was last answered where the backend fails to answer
@@ -655,6 +658,45 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   // needs the lists, and what else is open goes on without one that has not come yet
   const display = useKept(api.displays.mine, { key })
   const onPages = path === '/' || path === '/pages'
+  // Opened by the link of a page or a workspace, that comes before the lists. And the connection to
+  // the port pages are shown from is made while it is asked for: a browser makes it only once it
+  // has an address to go to there, which is a trip more to It and back
+  useState(() => {
+    if (!A_PAGE.test(path)) return
+    preconnect(whereFrom())
+    if (owner) pageBeforeLists()
+  })
+  /** Asks something ahead of the view that asks it itself, for long enough that the view is there by then and finds it answered. */
+  const early = useRef(new Set<() => void>())
+  const askEarly = useCallback(
+    (query: FunctionReference<'query'>, args: Record<string, unknown>) => {
+      const stop = keepAsking(convex, query, args)
+      const end = () => {
+        clearTimeout(over)
+        early.current.delete(end)
+        stop()
+      }
+      const over = setTimeout(end, EARLY_MS)
+      early.current.add(end)
+    },
+    [convex],
+  )
+  const askPage = useCallback(
+    (slug: string) => askEarly(api.artifacts.get, service?.functions === 'current' ? { slug, history: false } : { slug }),
+    [askEarly, service],
+  )
+  // What is at the address this tab was opened at is asked for together with this display, and not after it. Nothing of it is drawn before the display is known
+  // biome-ignore lint/correctness/useExhaustiveDependencies: once, for that address
+  useEffect(() => {
+    const slug = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
+    const workspace = /^\/w\/([^/]+)$/.exec(path)?.[1]
+    if (slug) askPage(slug)
+    else if (workspace && isWorkspaceId(workspace) && backendTakes(TAKES.workspaces))
+      for (const query of askedOfWorkspace()) askEarly(query, { key: workspace })
+    return () => {
+      for (const end of [...early.current]) end()
+    }
+  }, [])
   // The site's own controls say they were used under what this display was told of the counts (used.ts)
   useUsedSender(convex, display?.counting)
   useEffect(offerThrough, [])
@@ -732,6 +774,11 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const slugAt = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
   const listedAt = slugAt !== undefined ? pages?.some((p) => p.slug === slugAt) === true : workspaceList?.some((w) => path === `/w/${w.key}`) === true
   if (noneAt !== null && (noneAt.path !== path || (listedAt && !noneAt.listed))) setNoneAt(null)
+  /** The workspace It last gave this tab, and the page it said that it shows. An archived one is in no list here, and is this person's all the same; and one opened by its link is there before the lists are. */
+  const [givenHere, setGivenHere] = useState<{ workspace: string; slug: string | null } | null>(null)
+  const given = useCallback((workspace: string, slug: string | null) => setGivenHere({ workspace, slug }), [])
+  /** What the page at an address said itself of the workspace that shows it, or none, where it was asked before the list was there. */
+  const [itself, setItself] = useState<{ slug: string; workspace: string | null } | null>(null)
   const [leaving, setLeaving] = useState(false)
   const [stillIn, setStillIn] = useState(false)
   // What is typed into the search, the finder and the tour's dialog, which the bar opens and the shell shows
@@ -739,6 +786,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   /** Whether Pages shows what was archived, which is searched though nothing else may be left on Pages. */
   const [inArchived, setInArchived] = useState(false)
   const [finding, setFinding] = useState(false)
+  // Gone from the page this tab was opened at, told that there is none, or looking for another, the person needs the lists now
+  useEffect(() => {
+    if (!A_PAGE.test(path) || noneAt !== null || finding) listsToo()
+  }, [path, noneAt, finding])
   const [tour, setTour] = useState(false)
   const closeFinder = useCallback(() => setFinding(false), [])
   const closeTour = useCallback(() => setTour(false), [])
@@ -961,13 +1012,13 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     const page = `/p/${encodeURIComponent(lockedTo)}`
     if (path === page || path === '/settings') return
     // Locked from another screen while the person was typing in another page: as where an agent brings one up over it
-    const had = pageAt(path, pages)
+    const had = pageAt(path, pages, givenHere)
     if (had && had !== lockedTo) {
       stillTyping()
       sayBroughtOver(had)
     }
     navigate(page, true)
-  }, [lockedTo, path, pages])
+  }, [lockedTo, path, pages, givenHere])
 
   // That its lock ended with its page is said until it is read, or whoever is at the display opens
   // another page, which it would else lie over. An agent's page that comes up there puts it away as
@@ -1081,7 +1132,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       return
     }
     // Not before the pages are known as they are now, which say whether it is a workspace's page, to be shown as that
-    if (pages === undefined || !listsNow) return listsBack()
+    if (pages === undefined || !listsNow) {
+      listsToo()
+      return listsBack()
+    }
     waited.current = false
     opening.current = false
     shownAt.current = showing.at
@@ -1102,10 +1156,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       if (stayedOn(workspace) && BESIDE_PAGES.includes(location.pathname)) return
       if (location.pathname === `/w/${workspace}`) return
     }
-    const had = pageAt(location.pathname, pages)
+    const had = pageAt(location.pathname, pages, givenHere)
     if (had) sayBroughtOver(had)
     navigate(workspace ? `/w/${workspace}` : `/p/${encodeURIComponent(showing.slug)}`)
-  }, [display, shownKey, pages, listsNow, inView])
+  }, [display, shownKey, pages, listsNow, inView, givenHere])
 
   const signOut = async () => {
     // The paired view goes at once. Then, as far as each can be done: nothing more is pushed
@@ -1190,7 +1244,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   }
   // It's fullscreen is a page's, a workspace's too: going from the page to the rest of the site
   // leaves it, and going on to another page, as an agent may bring one up, keeps it
-  const onPage = /^\/[pw]\/[^/]+$/.test(path)
+  const onPage = A_PAGE.test(path)
   useEffect(
     () =>
       onPage
@@ -1202,8 +1256,6 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     [onPage],
   )
 
-  /** The workspace It last gave this tab. An archived one is in no list here, and is this person's all the same. */
-  const [givenHere, setGivenHere] = useState<string | null>(null)
   // The card that is open is noted for the grid, as the one the keys go back to, on a screen too,
   // whose remote has only the arrows. And for the owner's as seen, when it is opened and again when
   // it is left, since what its agent did while the person looked at it they saw. A page that is a
@@ -1215,13 +1267,12 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     ? (pages?.find((p) => p.slug === openSlug) as { title: string; workspace?: string | null; face?: boolean; shownAs?: string } | undefined)
     : undefined
   const openFaceOf = openPage?.face ? (openPage.workspace ?? undefined) : undefined
-  const openFace = openWorkspace
-    ? (pages as { slug: string; workspace?: string | null; face?: boolean }[] | undefined)?.find((p) => p.face && p.workspace === openWorkspace)?.slug
-    : undefined
+  const openFace = openWorkspace ? pageAt(path, pages, givenHere) : undefined
   useEffect(() => {
     if (openWorkspace || openSlug) noteOpen(openWorkspace ? { workspace: openWorkspace } : { slug: openSlug })
   }, [openWorkspace, openSlug])
-  const openIsTheirs = listedAt || (openWorkspace !== undefined && givenHere === openWorkspace)
+  const openIsTheirs =
+    listedAt || (openWorkspace !== undefined && givenHere?.workspace === openWorkspace) || (openSlug !== undefined && itself?.slug === openSlug)
   useEffect(() => {
     if (!owners || !openIsTheirs || !(openWorkspace || openSlug)) return
     const cards = [
@@ -1250,6 +1301,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   const holding = useOneAddress(
     path,
     inList ? (pages ?? (pagesUnknown ? null : undefined)) : undefined,
+    itself?.slug === slugAt ? itself?.workspace : undefined,
     owner && display !== undefined && lockedTo === undefined,
     workspaces,
   )
@@ -1380,21 +1432,27 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
             </p>
             <Guard key={path} shown={slug} onNone={() => setNoneAt({ path, listed: listedAt })}>
               {workspace && isWorkspaceId(workspace) ? (
-                <WorkspaceView workspaceKey={workspace} onGiven={setGivenHere} />
-              ) : slug && holding ? (
-                // Not drawn as a page until it is known whether it is a workspace's, which is shown as that
-                <main className="page-view" role="status" aria-busy="true" />
+                <WorkspaceView workspaceKey={workspace} onGiven={given} />
               ) : slug ? (
-                <PageView
-                  opening={takeOpening}
-                  slug={slug}
-                  // The workspace's own name, for the page one shows, though it is archived and has no card
-                  name={openPage?.shownAs ?? openPage?.title}
-                  face={openFaceOf !== undefined}
-                  user={user}
-                  owner={owner}
-                  display={display ?? null}
-                />
+                <>
+                  {/* It stays while the page is there, so that what it asked is what the page asks, and is asked once */}
+                  {(holding || itself?.slug === slug) && <ShownBy slug={slug} onSaid={setItself} />}
+                  {holding ? (
+                    // Not drawn as a page until it is known whether it is a workspace's, which is shown as that
+                    <main className="page-view" role="status" aria-busy="true" />
+                  ) : (
+                    <PageView
+                      opening={takeOpening}
+                      slug={slug}
+                      // The workspace's own name, for the page one shows, though it is archived and has no card
+                      name={openPage?.shownAs ?? openPage?.title}
+                      face={openFaceOf !== undefined}
+                      user={user}
+                      owner={owner}
+                      display={display ?? null}
+                    />
+                  )}
+                </>
               ) : null}
             </Guard>
           </div>
@@ -1429,7 +1487,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
         </Activity>
       )}
       {/* A display locked to a page is offered no other page to find */}
-      {finding && listed && lockedTo === undefined && <Finder pages={listed} onClose={closeFinder} />}
+      {finding && lockedTo === undefined && <Finder pages={listed} onClose={closeFinder} />}
       {tour && <TourDialog owner={owner} up={tourUp(pages)} onClose={closeTour} />}
       {news && <WhatsNew onClose={closeNews} owner={owner} />}
       <Toasts />
@@ -1642,9 +1700,10 @@ function TopBar({
 /** The pages that workspaces show, of the pages there are, each with its workspace. */
 const facesOf = (pages: readonly unknown[] | undefined) =>
   ((pages ?? []) as { slug: string; workspace?: string | null; face?: boolean }[]).filter((p) => p.face)
-/** The page open at an address of the site, by itself or as the page its workspace shows. */
-const pageAt = (path: string, pages: readonly unknown[] | undefined): string | undefined =>
-  safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1]) ?? facesOf(pages).find((p) => path === `/w/${p.workspace}`)?.slug
+/** The page open at an address of the site, by itself or as the page its workspace shows: by the list, and where that is not there yet, by what the workspace said as it was given. */
+const pageAt = (path: string, pages: readonly unknown[] | undefined, given: { workspace: string; slug: string | null } | null): string | undefined =>
+  safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1]) ??
+  (pages ? facesOf(pages).find((p) => path === `/w/${p.workspace}`)?.slug : given && path === `/w/${given.workspace}` ? (given.slug ?? undefined) : undefined)
 
 /** The small asks that live in the top bar: a name for this display, and permission to notify. */
 function Reminders({ display }: { display: DisplayView }) {
@@ -1730,12 +1789,14 @@ function Reminders({ display }: { display: DisplayView }) {
  * (workspace.tsx). A display locked to the page keeps to it, a screen opens the page as
  * itself, and so does a backend that does not say which page a workspace shows; a page the
  * workspace has moved on from is its own. Where the backend cannot say which pages there are
- * (`null`), the page is shown as itself, and stays so. Says whether the view waits for that to be
- * decided.
+ * (`null`), the page is shown as itself, and stays so. Until the pages are known it goes by what
+ * the page says itself (`itself`): the workspace that shows it, null for none, or nothing where it
+ * has not said. Says whether the view waits for that to be decided.
  */
 function useOneAddress(
   path: string,
   pages: readonly { id: string; slug: string; workspace?: string | null; face?: boolean }[] | undefined | null,
+  itself: string | null | undefined,
   on: boolean,
   workspaces: boolean,
 ): boolean {
@@ -1743,10 +1804,11 @@ function useOneAddress(
   const slug = safeDecode(/^\/p\/([^/]+)$/.exec(path)?.[1])
   const asked = on && slug !== undefined && decided.current !== path
   const page = asked ? pages?.find((p) => p.slug === slug) : undefined
-  const face = page?.face && page.workspace && isWorkspaceId(page.workspace) ? page.workspace : null
+  const by = pages ? (page?.face ? page.workspace : null) : (itself ?? null)
+  const face = by && isWorkspaceId(by) ? by : null
   // A backend that says which page a workspace shows has workspaces, which the site may not have
   // heard yet: the workspace is shown once it has
-  const waits = asked && (pages === undefined || (face !== null && !workspaces))
+  const waits = asked && ((pages === undefined && itself === undefined) || (face !== null && !workspaces))
   const to = asked && !waits ? face : null
   useLayoutEffect(() => {
     if (slug === undefined) decided.current = null
@@ -1757,6 +1819,38 @@ function useOneAddress(
   return waits || to !== null
 }
 
+/**
+ * Asks a page itself which workspace shows it, as the page is asked where it is shown, and says it
+ * (`onSaid`): sooner than the list of every page does, which that is otherwise read from. A page
+ * that is not there is said to be none by whoever catches that. One that cannot say it, as an older
+ * backend's cannot, or fails to, leaves it to the list. It draws nothing.
+ */
+function ShownBy({ slug, onSaid }: { slug: string; onSaid: (said: { slug: string; workspace: string | null }) => void }) {
+  const { service } = useSession()
+  const asked = service?.functions === 'current' ? { slug, history: false } : { slug }
+  const page = useKept(api.artifacts.get, asked, true) as { workspace?: string | null; shownBy?: object | null } | undefined
+  const failed = useUnanswered(api.artifacts.get, asked)
+  const said =
+    page === undefined
+      ? failed
+        ? 'nothing'
+        : undefined
+      : page?.shownBy === undefined
+        ? 'nothing'
+        : page.shownBy === null
+          ? null
+          : (page.workspace ?? 'nothing')
+  useEffect(() => {
+    if (said === 'nothing') listsToo()
+    else if (said !== undefined) onSaid({ slug, workspace: said })
+  }, [said, slug, onSaid])
+  return null
+}
+
+/** For how long something is asked ahead of the view that shows it. */
+const EARLY_MS = 30_000
+/** The address of a page or of a workspace. */
+const A_PAGE = /^\/[pw]\/[^/]+$/
 /** Hears of the tab coming into view or going out of sight. */
 const watchView = (fn: () => void): (() => void) => {
   document.addEventListener('visibilitychange', fn)

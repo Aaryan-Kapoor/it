@@ -69,6 +69,7 @@ import {
 import { say, sayWithWords } from './notifications'
 import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
 import { reportPage } from './presence'
+import { listsToo } from './quietly'
 import type { SeatSpot } from './seat'
 import { pages, pagesPort, useStillMaker } from './stills'
 import { keptInTab, tabChanged } from './tab'
@@ -580,6 +581,10 @@ export function Mount({
   const mountId = mount?.mountId
   useEffect(() => {
     if (!behind) reportPage(mountId === undefined ? 'none' : phase.is, mountId)
+    // Opened by its link, it was asked for before the lists. Their turn comes once it has the address its frame goes
+    // to, after which nothing it waits for comes over the same connection, or where it could not be shown. Any later,
+    // and whoever goes on to Pages would wait for their cards longer than the page has gained
+    if (mountId !== undefined || phase.is === 'failed') listsToo()
   }, [phase.is, mountId, behind])
   const inFront = useRef(!behind)
   inFront.current = !behind
