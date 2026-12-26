@@ -515,6 +515,19 @@ describe('what the jobs are held to running', () => {
     expect(controls).not.toMatch(/continue-on-error/)
   })
 
+  test('the phone is checked in WebKit and in Chromium whatever became of the suite before it, where It was started', () => {
+    const phone = steps('e2e')[stepWith('e2e', 'node e2e/phone.mjs')]
+    expect(phone).toMatch(
+      /^ {8}if: \$\{\{ !cancelled\(\) && matrix\.cli == 'standalone program' && matrix\.part == 'agents' && steps\.stack\.outcome == 'success' \}\}$/m,
+    )
+    // With no browser named it runs both
+    expect(phone).toMatch(/run: node e2e\/phone\.mjs$/m)
+    const webkit = stepWith('e2e', 'npx playwright install --with-deps webkit')
+    expect(webkit).toBeGreaterThan(-1)
+    expect(stepWith('e2e', 'node e2e/stack.mjs')).toBeGreaterThan(webkit)
+    expect(steps('e2e')[webkit]).toMatch(/^ {8}if: matrix\.cli == 'standalone program' && matrix\.part == 'agents'$/m)
+  })
+
   test('the audit of everything is run whatever the audit of what the product depends on found', () => {
     const product = stepWith('audit', 'npm audit --omit=dev --audit-level=high')
     const everything = stepWith('audit', 'run: npm audit --audit-level=high')

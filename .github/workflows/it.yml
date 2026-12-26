@@ -530,6 +530,10 @@ jobs:
       - name: Install the browser
         # Fetching a browser fails on a runner now and then, before anything of It has run: it is tried three times
         run: for n in 1 2 3; do npx playwright install --with-deps chromium && exit 0; sleep 20; done; exit 1
+      # The engine Safari is built on, for the check on a phone
+      - name: Install WebKit
+        if: matrix.cli == 'standalone program' && matrix.part == 'agents'
+        run: for n in 1 2 3; do npx playwright install --with-deps webkit && exit 0; sleep 20; done; exit 1
       # The Node bundle, with the site and the backend's functions inside it, named so that
       # every script of the suite runs this one
       - name: Build the Node bundle, and use it
@@ -583,6 +587,11 @@ jobs:
       - name: Over https, as Tailscale hands a request to the door
         if: ${{ !cancelled() && matrix.part == 'agents' && steps.stack.outcome == 'success' }}
         run: node e2e/https.mjs
+      # What a person does on a phone, by taps at a phone's size: in WebKit as an iPhone and in
+      # Chromium as a Pixel. Run in one of the shorter of these jobs, so that the gate waits no longer for it
+      - name: On a phone, in the engine of Safari and in Chromium
+        if: ${{ !cancelled() && matrix.cli == 'standalone program' && matrix.part == 'agents' && steps.stack.outcome == 'success' }}
+        run: node e2e/phone.mjs
       # Nothing is read while it can still be written to. The stack is asked to stop and waited
       # for, and it asks the service in its turn: the service stops its connector, closes its
       # door, and asks the backend program to stop. The step waits longer than the stack itself
