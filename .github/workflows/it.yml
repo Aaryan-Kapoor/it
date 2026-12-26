@@ -196,6 +196,15 @@ jobs:
       - name: Say so where the tests that start the backend program will be skipped
         if: ${{ !cancelled() && env.IT_BACKEND_BIN == '' }}
         run: echo "::warning::The first run left no backend program on this system, so the tests that start it are skipped in what follows, and the job fails for the first run all the same"
+      # A runner has private addresses alone, and the door's tests try each address the machine has.
+      # This one is of the internet's as It reads it, and is set aside for examples, so it is no one's.
+      # It is on a card of its own, as one test joins a group once for each address, which a card takes once.
+      - name: Give the runner an address of the internet's, for the door to refuse
+        if: ${{ !cancelled() && runner.os == 'Linux' }}
+        run: |
+          sudo ip link add internet type dummy
+          sudo ip addr add 203.0.113.7/32 dev internet
+          sudo ip link set internet up
       # Vitest runs as many files at a time as the machine has processors, less one: two on a Mac runner,
       # which has three. The tests wait far more than they compute, so a Mac runs a third beside them
       - if: ${{ !cancelled() }}
