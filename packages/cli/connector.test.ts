@@ -189,6 +189,7 @@ vi.mock('./src/t3', async (original) => ({
     if (stand.t3.claimsUnread) return false
     return of.ids.some((id) => stand.t3.threads.get(id) === thread)
   },
+  t3Said: () => ({}),
   t3Running: async (_t3: unknown, of: { harness: string; ids: readonly string[] }, known?: string) => {
     stand.t3.looked.push({ harness: of.harness, ids: [...of.ids], ...(known === undefined ? {} : { known }) })
     for (const [thread, run] of stand.t3.runs) if (run.now.harness === of.harness && of.ids.includes(run.now.id)) return { thread, before: run.before }
@@ -474,6 +475,23 @@ const settled = async () => {
     await Promise.allSettled([...stand.saving])
     await new Promise((r) => reallyNext(r))
   } while (stand.saving.size)
+}
+/**
+ * How much longer each of the connector's passes takes, in milliseconds, where IT_TEST_SLOW_PASS
+ * says so, as a pass takes longer on a busy machine. It is for finding the tests here that hold
+ * only where a pass is quick: one that waits until a pass is over (`settled`) waits for this too.
+ *   IT_TEST_SLOW_PASS=12 npx vitest run packages/cli/connector.test.ts
+ */
+const SLOW_PASS_MS = Number(process.env.IT_TEST_SLOW_PASS) || 0
+if (SLOW_PASS_MS) {
+  // Every pass begins with this, whatever else it does
+  const { pruneWaiters } = DeliveryRecovery.prototype
+  DeliveryRecovery.prototype.pruneWaiters = function (...args) {
+    const slow = new Promise<void>((r) => really(r, SLOW_PASS_MS))
+    stand.saving.add(slow)
+    void slow.then(() => stand.saving.delete(slow))
+    return slow.then(() => pruneWaiters.apply(this, args))
+  }
 }
 /** The connector's once-a-second timer is a stand-in, and its other waits too when asked: its passes run when a test says. To be called before it starts. */
 const standIn = (waits = false) => vi.useFakeTimers({ toFake: [...(waits ? (['setTimeout', 'clearTimeout'] as const) : []), 'setInterval', 'clearInterval'] })
@@ -1288,8 +1306,13 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     expect(health?.addons.pi?.detail).toMatch(/restart the app/)
     expect(stand.calls.filter((c) => c.name === 'delivery:claim')).toEqual([])
     report.addon = { ...report.addon, api: 1, version: ADDONS.pi!.build }
-    const heard = await local<{ clicks: unknown[] }>('/clicks', { method: 'POST', body: report })
-    expect(heard?.clicks).toHaveLength(1)
+    // Asked again until it is there: while a pass is under way, it is answered at once with what is there by then
+    let given: string[] = []
+    await until(async () => {
+      given = ((await local<{ clicks: { id: string }[] }>('/clicks', { method: 'POST', body: report }))?.clicks ?? []).map((c) => c.id)
+      return given.length > 0
+    })
+    expect(given).toEqual(['click-1'])
   })
 
   test('an app still running an earlier build of the add-on that speaks the same delivery API is given its clicks and listened for, and is said once in the log to want a restart', async () => {
@@ -4021,6 +4044,9 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
         }),
       ),
     )
+    // The pass that the click begins is over before the add-on asks: its asking is then what begins the next
+    offered({ ...click(8), session: { harness: 'pi', id: 'thread-8' } })
+    await settled()
     const write = files.writePrivateAsync
     let resume = () => {}
     const blocked = new Promise<void>((resolve) => {
@@ -4033,7 +4059,6 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
       await write(...args)
     })
     try {
-      offered({ ...click(8), session: { harness: 'pi', id: 'thread-8' } })
       let answered = false
       const asking = local<{ clicks: unknown[] }>('/clicks?harness=pi&session=thread-8').finally(() => {
         answered = true
@@ -5039,6 +5064,7 @@ describe.skipIf(process.platform === 'win32')('an agent app that is not connecte
     offered(click('pi', 20))
     await until(() => called('delivery:claim').includes('click-20'))
     offered(click('pi', 20), click('pi', 21))
+    await settled()
     let answerClaim: (ids: string[]) => void = () => {}
     stand.answer = (name) => (name === 'delivery:claim' ? new Promise<string[]>((r) => (answerClaim = r)) : undefined)
     // The second conversation is heard from, and the first one's add-on asks: answering it begins
@@ -5266,6 +5292,8 @@ describe.skipIf(process.platform === 'win32')('a click claimed for an add-on tha
   }, 30_000)
 
   test('an add-on that went away while its asking was being answered is counted as given nothing: the click claimed for it meanwhile is not written down as handed over, and is handed to it when it asks again', async () => {
+    // No pass but those the click and the askings begin
+    standIn()
     const info = await start()
     const session = { harness: 'pi', id: 'conversation-1' }
     const click = { id: 'click-1', artifact: 'plan', title: 'A page', name: 'approve', payload: '{}', at: Date.now() - 1000, attended: true, session }
@@ -5280,6 +5308,7 @@ describe.skipIf(process.platform === 'win32')('a click claimed for an add-on tha
         .map((line) => line.event)
     // The click is there before its conversation is heard from, so nothing is done with it yet
     stand.watching.get('delivery:inboxPage')!([click])
+    await settled()
     let answerClaim: (ids: string[]) => void = () => {}
     stand.answer = (name) => (name === 'delivery:claim' ? new Promise<string[]>((r) => (answerClaim = r)) : undefined)
     // The add-on asks, by the bytes, on a connection of its own, and its asking is what has the click claimed for it
@@ -7092,7 +7121,9 @@ describe.skipIf(process.platform === 'win32')('a click for a Codex conversation,
       await retry(600)
       stand.t3.asked.at(-1)!.answer('t3-thread-c')
       await settled()
+      // The pass it begins sees it before `advance` takes it out of what is offered
       offered({ ...click(3), id: 'after-recovery' })
+      await settled()
       await advance(10)
       await until(() => stand.t3.sent.length === 1)
       expect(stand.t3.sent[0]!.thread).toBe('t3-thread-c')

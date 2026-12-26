@@ -18,7 +18,7 @@
 import { CHANNEL_VERSION, contentPort, type PageToSite, PICTURE, type SiteToPage, STILL_SANDBOX, TAKES } from '@it/protocol'
 import { useConvex, useQuery } from 'convex/react'
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
-import { api, displayKey, type Id, note, useBackendTakes } from './lib'
+import { api, displayKey, type Id, note, useBackendTakes, usePath } from './lib'
 import type { LiveState } from './live'
 import { useKept } from './quietly'
 import { StillFiles } from './still-files'
@@ -88,6 +88,8 @@ interface Stills {
   grid?: boolean
 }
 const NONE: ReadonlyMap<string, Kept[]> = new Map()
+/** How long the cards have been shown again before the pictures of every page are asked for, where some are known. */
+const SETTLED_MS = 2000
 /** Exported for tests, which give a card the pictures they mean it to have. */
 export const StillsContext = createContext<Stills>({ mode: 'off', index: NONE, files: null })
 
@@ -101,13 +103,24 @@ export function StillsProvider({ children }: { children: ReactNode }) {
   const grid = useBackendTakes(TAKES.gridStills)
   // The pictures of pages as they were too, where the backend gives them, so that a card keeps the one it has until a newer one is drawn
   const older = useBackendTakes(TAKES.stillsOlder)
-  const said = useKept(api.pictures.index, takes ? { displayKey: displayKey(), ...(older ? { older } : {}) } : 'skip', true) as Kept[] | null | undefined
+  // Not while a page or a workspace has the window, which shows no card, where the open page can ask for
+  // what is kept of it alone. Every change to any page's state has this worked out again for all of the
+  // pages, and until it has been the open page is sent nothing of the change. The cards keep the pictures
+  // known last, and are told of any newer once they have been shown again for a moment (`settled`)
+  const ofPage = useBackendTakes(TAKES.picturesOfPage)
+  const covered = /^\/[pw]\/[^/]+$/.test(usePath()) && ofPage
+  const locked = Boolean(useKept(api.displays.mine, { key: displayKey() }, true)?.lockedTo)
+  const [settled, setSettled] = useState(true)
+  const said = useKept(api.pictures.index, takes && !covered && settled ? { displayKey: displayKey(), ...(older ? { older } : {}) } : 'skip', true) as
+    | Kept[]
+    | null
+    | undefined
   const [files] = useState(
     () => new StillFiles((ids) => convex.query(api.pictures.files, { displayKey: displayKey(), files: ids as Id<'pictureFiles'>[] }), PICTURE.filesAtOnce),
   )
   useEffect(() => () => files.clear(), [files])
   const known = useRef<ReadonlyMap<string, Kept[]>>(NONE)
-  const mode: Mode = !takes || said === null ? 'off' : said === undefined ? 'loading' : 'on'
+  const mode: Mode = !takes || locked || said === null ? 'off' : said === undefined ? 'loading' : 'on'
   const index = useMemo(() => {
     if (mode === 'off') return NONE
     if (!said) return known.current
@@ -116,6 +129,13 @@ export function StillsProvider({ children }: { children: ReactNode }) {
     return by
   }, [mode, said])
   known.current = index
+  // Somebody back at the cards may press another at once, and the page it opens is sent nothing either
+  // until the list is worked out. Where no picture is known the cards have none to show, and it is asked for at once
+  useEffect(() => {
+    if (covered || known.current.size === 0) return setSettled(!covered)
+    const timer = window.setTimeout(() => setSettled(true), SETTLED_MS)
+    return () => clearTimeout(timer)
+  }, [covered])
   // A locked display, or one whose backend says nothing of pictures, holds none. Otherwise what
   // is no longer a page's newest picture is let go of, once what there is now is known
   useEffect(() => {
@@ -510,7 +530,11 @@ export function useStillMaker({
   active: boolean
 }): void {
   const convex = useConvex()
-  const { mode, index } = useContext(StillsContext)
+  const all = useContext(StillsContext)
+  // What is kept of this page alone, where the backend says that, and else what it says of every page
+  const alone = useBackendTakes(TAKES.picturesOfPage)
+  const own = useKept(api.pictures.ofPage, alone ? { displayKey: displayKey(), artifactId } : 'skip', true)
+  const mode: Mode = !alone ? all.mode : own === null ? 'off' : own === undefined ? 'loading' : 'on'
   const modeNow = useRef(mode)
   modeNow.current = mode
   const scheme = useScheme()
@@ -523,7 +547,9 @@ export function useStillMaker({
   const cannot = useRef(new Set<number>())
   const last = useRef(0)
   const every = useRef<number>(PICTURE.everyMs)
-  const has = drawnNow(index.get(artifactId), scheme)
+  const has = alone
+    ? own?.some((k) => k.scheme === scheme && k.version === version && k.revision === live.revision()) === true
+    : drawnNow(all.index.get(artifactId), scheme)
   const wanted = active && mountId !== undefined && visible && mode !== 'off' && !has
   // `change` is no value used here: each change of the page's state is a reason to look again
   // biome-ignore lint/correctness/useExhaustiveDependencies: see above

@@ -712,8 +712,10 @@ describe('the outbox', () => {
   })
 
   test('not being paired at that moment, or the backend being in trouble, removes nothing', async () => {
-    keep('alice', 'click-0010')
-    keep('alice', 'click-0011')
+    // Of one moment, so that neither waits for the other: the first would be tried again meanwhile, with no answer left for it here
+    const at = Date.now() - 60_000
+    keep('alice', 'click-0010', at)
+    keep('alice', 'click-0011', at)
     await drain(backend([refuse('unauthenticated'), refuse('unauthenticated')]).client, 'alice')
     await drain(backend([new Error('Server Error'), new Error('Server Error')]).client, 'alice')
     expect(stored().length).toBe(2)

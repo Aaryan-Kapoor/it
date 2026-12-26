@@ -11,8 +11,9 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { api, internal } from './_generated/api'
 import type { Id } from './_generated/dataModel'
 import { record as recordAction } from './actions'
-import { get as pageQuery, takePage } from './artifacts'
+import { list as listQuery, get as pageQuery, takePage } from './artifacts'
 import { inboxPage as inboxPageQuery, inbox as inboxQuery, waitingPage as waitingPageQuery } from './delivery'
+import { pageSlugOf } from './lib/workspace'
 import schema from './schema'
 import { TURNS_MOST } from './turns'
 
@@ -48,6 +49,8 @@ let content: {
   calls: { url: string; op: string; body: any; token: string }[]
   verifyOk: boolean
   stageOk: boolean
+  /** What the content service says it has already of a version that is declared, where it says anything. */
+  have?: unknown
   /** Whether the disk has no room for what is declared. */
   full?: boolean
   failNext: number
@@ -120,7 +123,7 @@ beforeEach(() => {
       }
       if (op === 'delete') return new Response(JSON.stringify({ removed: 1, more: false }))
       if (op === 'revoke') return new Response(JSON.stringify({ epoch: body.epoch }))
-      return new Response(JSON.stringify({ ok: true }))
+      return new Response(JSON.stringify({ ok: true, have: content.have }))
     }),
   )
 })
@@ -1271,6 +1274,20 @@ describe('publishing', () => {
     await expect(jwtVerify(begun.upload.grant, jwks, { issuer: SITE, audience: 'it-content' })).rejects.toThrow()
   })
 
+  test('a machine that publishes is told which files the content service has already, as it begins and as it goes on', async () => {
+    const t = backend()
+    await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    // An older content service says nothing of them
+    expect((await m.as.action(api.publish.begin, { slug: 'plan', title: 'Plan', files: page })).have).toEqual([])
+    content.have = [0]
+    const operation = crypto.randomUUID()
+    expect((await m.as.action(api.publish.begin, { slug: 'plan', title: 'Plan', files: page, operation })).have).toEqual([0])
+    expect((await m.as.action(api.publish.resume, { operation })).have).toEqual([0])
+    content.have = 'nonsense'
+    expect((await m.as.action(api.publish.resume, { operation })).have).toEqual([])
+  })
+
   test('every message to the content service is signed for that operation and for that exact body', async () => {
     const t = backend()
     await person(t, 'alice')
@@ -2267,6 +2284,38 @@ describe('state', () => {
     vi.setSystemTime(Date.now() + 5000)
     await publish(m, 'plan')
     expect(await answered()).toBe(Date.now())
+  })
+
+  test('the list of pages reads no workspace’s own record, however many there are, and gives the page changed last first', async () => {
+    const t = backend()
+    const alice = await person(t, 'alice')
+    const m = await machineOf(t, 'alice')
+    // By their ids they stand in another order than by when each was changed
+    for (const slug of ['plan', '0-first', 'zebra', 'plan']) {
+      await publish(m, slug)
+      vi.setSystemTime(Date.now() + 5000)
+    }
+    const { user } = alice
+    await t.run(async (ctx) => {
+      const now = Date.now()
+      for (let n = 0; n < 30; n++) {
+        const own = { slug: pageSlugOf(`w${String(n).padStart(32, 'a')}`), title: '', lastVersion: 0, bytes: 0, createdAt: now, updatedAt: now }
+        const page = await ctx.db.insert('artifacts', { userId: user as never, machineId: m.id as never, ...own })
+        const times = { createdAt: now, updatedAt: now, archivedAt: now }
+        const of = { key: own.slug.slice(1), machineId: m.id as never, harness: 'claude-code', folder: '/home/alice', title: 'Done', clientId: `start-${n}` }
+        await ctx.db.patch(page, { workspace: await ctx.db.insert('workspaces', { userId: user as never, page, ...of, ...times }) })
+      }
+    })
+    const { got, read } = await t.run(async (ctx) => {
+      const { db, read } = watched(ctx.db)
+      const identity = { issuer: SITE, subject: user, kind: 'browser', sid: alice.session }
+      return {
+        got: await (listQuery as any)._handler({ ...ctx, db, auth: { getUserIdentity: async () => identity } }, {}),
+        read: read.flatMap((row) => (row.slug === undefined ? [] : [row.slug])),
+      }
+    })
+    expect(got.map((a: { slug: string }) => a.slug)).toEqual(['plan', 'zebra', '0-first'])
+    expect([...read].sort()).toEqual(['0-first', 'plan', 'zebra'])
   })
 
   test('a page asked for without its history, as a screen that shows it asks, is told how its state stands without the state or any version’s list of files being read', async () => {
@@ -4888,6 +4937,37 @@ describe('still pictures of pages', () => {
     expect(await t.run((ctx) => ctx.db.query('undrawn').collect())).toEqual([])
   })
 
+  test('a display with a page open is told what is kept of that page alone, and the same after its state changes', async () => {
+    const { t, alice, m, p, key, keep, revision } = await opened()
+    const card = { displayKey: key, artifactId: p.artifactId }
+    const ofPage = () => alice.browser.query(api.pictures.ofPage, card)
+    expect(await ofPage()).toEqual([])
+    await keep()
+    await keep({ scheme: 'light' })
+    const both = ['dark', 'light'].map((scheme) => ({ scheme, version: 1, revision: 0 }))
+    expect(await ofPage()).toEqual(both)
+    await m.as.mutation(api.state.patch, { slug: 'plan', patch: '{"total":2}' })
+    expect(await ofPage()).toEqual(both)
+    expect(await keep({ revision: await revision() })).toEqual({ kept: true })
+    expect(await ofPage()).toEqual([{ ...both[0], revision: 1 }, both[1]])
+    // The machine's picture for both schemes is said as the one of each, so that no screen draws one of its own beside it
+    await t.mutation(internal.pictures._keepOffline, {
+      artifactId: p.artifactId as Id<'artifacts'>,
+      version: 1,
+      revision: 1,
+      scheme: 'light',
+      both: true,
+      bytes: PNG,
+    })
+    expect(await ofPage()).toEqual(['light', 'dark'].map((scheme) => ({ scheme, version: 1, revision: 1 })))
+    // Nobody else's page, and nothing on a display that is locked
+    const bob = await person(t, 'bob')
+    expect(await bob.browser.query(api.pictures.ofPage, { ...card, displayKey: displayKey('bob') })).toEqual([])
+    expect(await code(t.query(api.pictures.ofPage, card))).toBe('unauthenticated')
+    await alice.browser.action(api.displays.lock, { displayId: alice.display.id, artifactId: p.artifactId as Id<'artifacts'> })
+    expect(await ofPage()).toBeNull()
+  })
+
   test('a still copy is given only under a page opened on this display, as a still copy of the newest version', async () => {
     const { t, alice, m, p, key, mountId } = await opened()
     const { ticket, version } = await alice.browser.action(api.pictures.still, { mountId })
@@ -5229,7 +5309,7 @@ describe('still pictures of pages', () => {
       Object.keys(pictures)
         .filter((name) => pictures[name]?.isPublic === true)
         .sort(),
-    ).toEqual(['files', 'grid', 'index', 'keep', 'keepGrid', 'still', 'wanted'])
+    ).toEqual(['files', 'grid', 'index', 'keep', 'keepGrid', 'ofPage', 'still', 'wanted'])
     for (const name of ['_offlineWanted', '_keepOffline', '_offlineDraws', '_offlineCouldNot'])
       expect([name, pictures[name]?.isPublic]).toEqual([name, undefined])
   })
@@ -5515,6 +5595,7 @@ describe('displays and machines', () => {
         'mounts.openPage',
         'pictures.still',
         'pictures.grid',
+        'pictures.ofPage',
         'displays.show.displayId',
         'notifications.send.displayId',
         'displays.report',

@@ -33,6 +33,7 @@ import type { AddonRuntime } from './addon-runtime'
 import { ADDONS, LICENSE } from './addons.generated'
 import { claudeDefaultFolder } from './claude-open'
 import { CODEX_RULES, CODEX_RULES_REL, codexConfig, codexRulesWarning } from './codex-settings'
+import { hookSeenFile } from './home'
 import { harnessEnv, home, inHome, Problem, readJson, rename, tookSaid, VERSION, writePrivate } from './lib'
 import { checkHardLinks, keepOriginal, putAbsent, removeOriginal, removeOwnOriginals, restoreAbsent, withoutFileWait } from './preserve'
 import { alone as oneAtATime } from './serve/backend'
@@ -518,8 +519,6 @@ function aside(file: string): string {
     if (!there(name)) return name
   }
 }
-/** Written by `it hook codex` the first time Codex runs one of our hooks: proof they were approved. */
-export const hookSeenFile = (id: string) => inHome('addons', `${id}.hooks-seen`)
 
 /** Whether two paths are one file, however each is spelled. */
 function oneFile(a: string, b: string): boolean {

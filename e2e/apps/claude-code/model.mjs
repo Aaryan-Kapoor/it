@@ -22,8 +22,8 @@ export const textOf = (content) =>
 /**
  * What a turn's request holds, as the script reads it: the messages, the newest message from
  * the user side (which is the person's words, a tool's result, or a prompt an add-on submitted),
- * its text, the tool results it carries, and the id Claude Code gives the conversation where it
- * says one.
+ * its text, the tool results it carries, the id Claude Code gives the conversation where it says
+ * one, and the model and the effort it asks for.
  */
 export function readTurn(body, headers) {
   const messages = Array.isArray(body.messages) ? body.messages : []
@@ -31,12 +31,13 @@ export function readTurn(body, headers) {
   const blocks = Array.isArray(last?.content) ? last.content : []
   const results = blocks.filter((b) => b?.type === 'tool_result')
   // The text of the newest user message, without what Claude Code puts beside it of its own
-  // (reminders inside <system-reminder> tags), which is no part of what was submitted. Only the
-  // reminders themselves are taken out: any other text in the same block stays.
+  // (reminders inside <system-reminder> tags, and what a command such as /reload-plugins left, in
+  // tags of its own), which is no part of what was submitted. Only those are taken out: any other
+  // text in the same block stays.
   const own = (blocks.length ? blocks.filter((b) => b?.type === 'text').map((b) => b.text) : [textOf(last?.content)])
     .map((t) =>
       String(t ?? '')
-        .replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, '')
+        .replace(/<(system-reminder|local-command-[a-z]+|command-(?:name|message|args))>[\s\S]*?<\/\1>/g, '')
         .trim(),
     )
     .filter(Boolean)
@@ -53,7 +54,7 @@ export function readTurn(body, headers) {
       } catch {}
     }
   }
-  return { messages, last, text, results, session }
+  return { messages, last, text, results, session, model: body.model ?? null, effort: body.output_config?.effort ?? null }
 }
 
 /** An answer of a few words, which ends the turn. */
