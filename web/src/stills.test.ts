@@ -207,6 +207,149 @@ describe('what is asked of the pictures of every page', () => {
     expect(b.asks()).toEqual([])
   })
 
+  test('is nothing where each card asks of its own page, while it is near the screen: it keeps what it was told, and a display that is locked keeps none', async () => {
+    type Heard = { target: Element; isIntersecting: boolean; boundingClientRect?: object; rootBounds?: object }
+    let seen: { el: Element; hear: (entries: Heard[]) => void }[] = []
+    vi.stubGlobal(
+      'IntersectionObserver',
+      class {
+        constructor(private hear: (entries: Heard[]) => void) {}
+        observe(el: Element) {
+          seen.push({ el, hear: this.hear })
+        }
+        unobserve(el: Element) {
+          seen = seen.filter((s) => s.hear !== this.hear || s.el !== el)
+        }
+        disconnect() {
+          seen = seen.filter((s) => s.hear !== this.hear)
+        }
+      },
+    )
+    const all = [TAKES.stills, TAKES.stillsOlder, TAKES.gridStills, TAKES.picturesOfPage, TAKES.picturesOfCards]
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    learnTakes(all)
+    const answers: Record<string, unknown> = { 'displays:mine': { lockedTo: null }, 'pictures:index': one }
+    const asked = new Map<string, Set<() => void>>()
+    type Asked = { artifactId?: string; artifactIds?: string[] }
+    const nameOf = (f: never, args: Asked) => [getFunctionName(f), args.artifactId ?? args.artifactIds?.join('+')].filter(Boolean).join(' ')
+    const client = {
+      connectionState: () => ({ isWebSocketConnected: true, inflightMutations: 0 }),
+      query: async (_: never, args: { files: string[] }) => {
+        fetched.push(...args.files)
+        return []
+      },
+      watchQuery: (f: never, args: Asked) => {
+        const name = nameOf(f, args)
+        return {
+          onUpdate: (hear: () => void) => {
+            const hears = asked.get(name) ?? new Set()
+            asked.set(name, hears.add(hear))
+            let stopped = false
+            return () => {
+              // As the client does, which takes this once only
+              if (stopped) throw new TypeError('stopped twice')
+              stopped = true
+              if (hears.delete(hear) && hears.size === 0) asked.delete(name)
+            }
+          },
+          localQueryResult: () => {
+            if (answers[name] instanceof Error) throw answers[name]
+            return answers[name]
+          },
+          journal: () => undefined,
+        }
+      },
+    }
+    const say = (name: string, answer: unknown) =>
+      act(async () => {
+        answers[name] = answer
+        for (const hear of [...(asked.get(name) ?? [])]) hear()
+      })
+    const fetched: string[] = []
+    const asks = () => [...asked.keys()].filter((n) => n.startsWith('pictures:')).sort()
+    const host = document.body.appendChild(document.createElement('ul'))
+    const root = createRoot(host)
+    const cards = ['p1', 'p2'].map((id) => createElement('li', { key: id, className: 'page-card', id }, createElement(StillPicture, { artifactId: id })))
+    await act(async () => root.render(createElement(ConvexProvider, { client: client as never }, createElement(StillsProvider, null, cards))))
+    const near = (id: string, on: boolean, where = {}) =>
+      act(async () => {
+        for (const s of [...seen]) if (id.split(' ').includes(s.el.id)) s.hear([{ target: s.el, isIntersecting: on, ...where }])
+      })
+    const shown = () => ['p1', 'p2'].map((id) => host.querySelector(`#${id} canvas`) !== null)
+    // The first cards ask as they are drawn, before the browser has said where they are, and no more once it says that they are far off
+    expect([asks(), shown()]).toEqual([['pictures:ofCards p1+p2'], [false, false]])
+    await say('pictures:ofCards p1+p2', one)
+    expect(fetched).toEqual(['f1'])
+    await near('p1 p2', false)
+    expect(asks()).toEqual([])
+    // One that comes to within a few screens and not to within one asks a moment later, after those at hand
+    delete answers['pictures:ofCards p1+p2']
+    const panel = { top: -2400, bottom: 3200, height: 5600 }
+    const ofCards = () => asks().filter((n) => n.startsWith('pictures:ofCards'))
+    await near('p2', true, { rootBounds: panel, boundingClientRect: { top: 2000, bottom: 2200 } })
+    expect(ofCards()).toEqual([])
+    await act(async () => void (await vi.advanceTimersByTimeAsync(400)))
+    expect(ofCards()).toEqual(['pictures:ofCards p2'])
+    await near('p2', false)
+    // Whether the page is left to a grid to draw is asked only once it is known that there is no picture of it
+    await near('p1', true)
+    expect(asks()).toEqual(['pictures:ofCards p1'])
+    await say('pictures:ofCards p1', [])
+    await near('p1', true)
+    expect(asks()).toEqual(['pictures:ofCards p1', 'pictures:wanted p1'])
+    await say('pictures:ofCards p1', one)
+    expect([asks(), shown()]).toEqual([['pictures:ofCards p1'], [true, false]])
+    // Away from the screen it asks no more, and shows what it was told once it is back, before it is told anything
+    await near('p1', false)
+    delete answers['pictures:ofCards p1']
+    expect([asks(), shown()]).toEqual([[], [true, false]])
+    await near('p1', true)
+    expect([asks(), shown()]).toEqual([['pictures:ofCards p1'], [true, false]])
+    // Those that come near together ask together, and a question goes on for as long as any of them is near
+    await near('p1', false)
+    await near('p1 p2', true)
+    expect(ofCards()).toEqual(['pictures:ofCards p1+p2'])
+    await say('pictures:ofCards p1+p2', [...one, { ...one[0], artifactId: 'p2', file: 'f2' }])
+    await near('p2', false)
+    expect([asks(), shown()]).toEqual([['pictures:ofCards p1+p2'], [true, true]])
+    // It could not be answered: the cards keep their pictures, and it is asked anew a little later
+    await say('pictures:ofCards p1+p2', new Error('Function execution timed out'))
+    expect([asks(), shown()]).toEqual([[], [true, true]])
+    answers['pictures:ofCards p1+p2'] = one
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+    expect([asks(), shown()]).toEqual([['pictures:ofCards p1+p2'], [true, false]])
+    // Where it fails again, it is asked anew later than the last time
+    await say('pictures:ofCards p1+p2', new Error('Function execution timed out'))
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+    expect(ofCards()).toEqual([])
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+    expect(ofCards()).toEqual([])
+    answers['pictures:ofCards p1+p2'] = one
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+    expect(ofCards()).toEqual(['pictures:ofCards p1+p2'])
+    // Its cards leave the screen before it is asked anew: it is not, until they are back
+    await say('pictures:ofCards p1+p2', new Error('Function execution timed out'))
+    await near('p1 p2', false)
+    await act(async () => void (await vi.advanceTimersByTimeAsync(5000)))
+    expect(ofCards()).toEqual([])
+    answers['pictures:ofCards p1+p2'] = one
+    await near('p1 p2', true)
+    expect([ofCards(), shown()]).toEqual([['pictures:ofCards p1+p2'], [true, false]])
+    // Locked: nothing is asked, and nothing is held for when it is locked no more
+    await say('displays:mine', { lockedTo: { slug: 'plan' } })
+    expect([asks(), shown()]).toEqual([[], [false, false]])
+    delete answers['pictures:ofCards p1+p2']
+    await say('displays:mine', { lockedTo: null })
+    expect([asks(), shown()]).toEqual([['pictures:ofCards p1+p2'], [false, false]])
+    // A backend that does not take it is asked of every page, as before
+    await act(async () => learnTakes(all.filter((t) => t !== TAKES.picturesOfCards)))
+    expect([asks().includes('pictures:index'), shown()]).toEqual([true, [true, false]])
+    await act(async () => root.unmount())
+    expect(asks()).toEqual([])
+    host.remove()
+    vi.unstubAllGlobals()
+  })
+
   test('is not needed by an open page, which is drawn where none kept of it is at its version and the revision of its state, and never on a locked display', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] })
     learnTakes([TAKES.stills, TAKES.picturesOfPage])

@@ -8,6 +8,7 @@ import { ownArtifact, requireBrowser, requireCaller, requireMachine } from './li
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { log } from './lib/log'
+import { lookChanged } from './lib/look'
 
 // A page's state is two parts kept apart. The agent's part is one record of JSON text, written
 // whole whenever the agent changes it. What the page keeps for itself with It.store is a record
@@ -499,6 +500,7 @@ async function noteStanding(ctx: MutationCtx, at: Standing): Promise<number> {
   }
   if (at.r) await ctx.db.patch(at.r._id, fields)
   else await ctx.db.insert('revisions', { artifactId: at.artifactId, ...fields })
+  await lookChanged(ctx, at.artifactId)
   return at.next
 }
 

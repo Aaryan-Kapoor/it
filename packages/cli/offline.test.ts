@@ -18,6 +18,7 @@ import { deflateSync } from 'node:zlib'
 import { buildSync } from 'esbuild'
 import { chromium } from 'playwright'
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
+import { hearAsAdmin } from './src/serve/backend'
 import {
   answers,
   browserArgs,
@@ -29,6 +30,7 @@ import {
   launch,
   NoSandbox,
   OutOfTime,
+  type PageToDraw,
   removeFolder,
   sandboxArgs,
   startOffline,
@@ -341,6 +343,21 @@ describe('what is not there to draw with', () => {
     expect(lines).toEqual(why === 'turned_off' ? [] : ['pictures: not drawn on this machine (no_browser)'])
   })
 
+  test('a backend that no connection may be opened to by this Node is said to be one that cannot be heard, and nothing is thrown', () => {
+    const before = { NODE_USE_ENV_PROXY: process.env.NODE_USE_ENV_PROXY, HTTP_PROXY: process.env.HTTP_PROXY }
+    Object.assign(process.env, { NODE_USE_ENV_PROXY: '1', HTTP_PROXY: 'http://127.0.0.1:9' })
+    const refused = vi.fn()
+    try {
+      const stop = hearAsAdmin({ api: 'http://127.0.0.1:9', adminKey: 'none' }, 'pictures:_offlineChanged', () => {}, refused)
+      expect(refused).toHaveBeenCalledTimes(1)
+      stop()
+    } finally {
+      for (const [name, was] of Object.entries(before))
+        if (was === undefined) delete process.env[name]
+        else process.env[name] = was
+    }
+  })
+
   /** A file that is no program: there, and not to be run. */
   const notAProgram = () => {
     const at = path.join(mkdtempSync(path.join(os.tmpdir(), 'it-offline-')), 'not-a-program')
@@ -519,6 +536,395 @@ describe('what is not there to draw with', () => {
     }
     expect(thrown).toEqual([])
   }, 30_000)
+})
+
+/** A PNG one point high, RGB, with its filter byte. */
+function pngOf(points: number[][]): Buffer {
+  const chunk = (type: string, data: Buffer) => {
+    const out = Buffer.alloc(12 + data.length)
+    out.writeUInt32BE(data.length, 0)
+    out.write(type, 4, 'ascii')
+    data.copy(out, 8)
+    return out
+  }
+  const head = Buffer.alloc(13)
+  head.writeUInt32BE(points.length, 0)
+  head.writeUInt32BE(1, 4)
+  head.set([8, 2, 0, 0, 0], 8)
+  return Buffer.concat([
+    Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+    chunk('IHDR', head),
+    chunk('IDAT', deflateSync(Buffer.from([0, ...points.flat()]))),
+    chunk('IEND', Buffer.alloc(0)),
+  ])
+}
+
+describe('the pages the service is told of as they change', () => {
+  /**
+   * The service by a pretended clock, with a pretended browser in which `blank` shows nothing, and a
+   * backend that has pages, gives those that lack a picture two at a look, and tells of each that
+   * changes, unless it is one that `tells` of none, as an earlier It's.
+   */
+  const serve = ({ tells = true, blank = '', library = [] as string[], fails = [] as number[], slow = 0 } = {}) => {
+    vi.useFakeTimers()
+    const pages = new Map<string, { version: number; revision: number; has: string }>()
+    const notes = new Map<string, { artifactId: string; at: number; version: number }>()
+    const asked: string[] = []
+    const drawn: { id: string; at: number }[] = []
+    let told: ((answer: unknown) => void) | null = null
+    let refused: () => void = () => {}
+    let answers = true
+    let last = 0
+    let now = ''
+    const began = performance.now()
+    const at = () => Math.round((performance.now() - began) / 100) / 10
+    const of = (id: string) => {
+      if (!pages.has(id)) pages.set(id, { version: 1, revision: 0, has: '' })
+      return pages.get(id)!
+    }
+    for (const id of library) of(id)
+    const lacks = ([, p]: [string, { version: number; revision: number; has: string }]) => p.has !== `${p.version}:${p.revision}`
+    const give = (id: string) => ({ artifactId: id, version: of(id).version, revision: of(id).revision, prefix: `${id}/`, state: '{}' })
+    const tell = () => told?.([...notes.values()].reverse())
+    const note = (id: string, version: number) => {
+      const before = notes.get(id)
+      if (before && (version === 0 || before.version === version)) return
+      notes.delete(id)
+      notes.set(id, { artifactId: id, at: ++last, version })
+      tell()
+    }
+    // One point of a colour, and a hundred of another
+    const twoColours = pngOf([[0, 0, 0], ...Array.from({ length: 100 }, () => [255, 255, 255])])
+    const open = {
+      wait: (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)),
+      show: async () => {},
+      glance: async () => (now === blank ? Buffer.alloc(0) : twoColours),
+      shoot: async () => Buffer.alloc(9),
+      close: async () => {},
+    }
+    const browser = Object.assign(Object.create(WebKit.prototype), {
+      end: async () => {},
+      open: async (page: PageToDraw) => {
+        await open.wait(slow)
+        // It has come to rest, and says so, as a page does
+        page.heard?.(false)
+        return open
+      },
+    }) as WebKit
+    const starts = vi.spyOn(WebKit, 'start').mockImplementation(async () => {
+      if (fails.includes(starts.mock.calls.length)) throw new Error('browser did not start')
+      return browser
+    })
+    const offline = startOffline({
+      read: async (prefix, file) => {
+        if (file === 'index.html') {
+          now = prefix.slice(0, -1)
+          drawn.push({ id: now, at: at() })
+        }
+        return new TextEncoder().encode('<h1>Words</h1>')
+      },
+      ask: async (name, args) => {
+        if (name === 'pictures:_keepOffline') {
+          const p = of(args.artifactId as string)
+          p.has = `${args.version}:${args.revision}`
+          return { kept: true, late: lacks(['', p]) }
+        }
+        if (name !== 'pictures:_offlineTake' && name !== 'pictures:_offlineWanted') return null
+        asked.push(name.slice('pictures:_offline'.length))
+        if (!answers) throw new Error('the backend is away')
+        if (name === 'pictures:_offlineTake') {
+          for (const id of args.artifactIds as string[]) notes.delete(id)
+          tell()
+          return { wanted: (args.artifactIds as string[]).filter((id) => lacks([id, of(id)])).map(give) }
+        }
+        const from = Number(args.cursor ?? 0)
+        const skip = args.skip as string[]
+        const wanted = [...pages]
+          .slice(from, from + 2)
+          .filter(lacks)
+          .map(([id]) => give(id))
+          .filter((w) => !skip.includes(`${w.artifactId}:${w.version}:${w.revision}`))
+        return { wanted, cursor: from + 2 < pages.size ? String(from + 2) : null }
+      },
+      hear: (name, hears, refuses) => {
+        expect(name).toBe('pictures:_offlineChanged')
+        refused = refuses
+        if (tells) told = hears
+        tell()
+        return () => {
+          told = null
+        }
+      },
+      say: () => {},
+      renderer: { browser: OSASCRIPT },
+    })
+    return {
+      asked,
+      drawn,
+      starts: () => starts.mock.calls.length,
+      times: (id: string) => drawn.filter((d) => d.id === id).length,
+      looks: () => asked.filter((a) => a === 'Wanted').length,
+      at,
+      lacking: () => [...pages].filter(lacks).map(([id]) => id),
+      publish(id: string) {
+        const p = pages.get(id)
+        if (p) p.version += 1
+        note(id, of(id).version)
+      },
+      change(id: string, quietly = false) {
+        of(id).revision += 1
+        if (!quietly) note(id, 0)
+      },
+      /** Its picture goes, as that of a page taken back to a version it was at before. */
+      takeBack(id: string) {
+        of(id).has = ''
+        note(id, of(id).version)
+      },
+      refuse: () => refused(),
+      answers: (does: boolean) => {
+        answers = does
+      },
+      deaf(is: boolean, hears = told) {
+        const before = told
+        told = is ? null : hears
+        tell()
+        return before!
+      },
+      pass: (seconds: number) => vi.advanceTimersByTimeAsync(seconds * 1000),
+      async over() {
+        const ended = offline.stop()
+        await vi.advanceTimersByTimeAsync(60_000)
+        await ended
+        starts.mockRestore()
+        vi.useRealTimers()
+      },
+    }
+  }
+  type Served = ReturnType<typeof serve>
+  /** The same done to a service that is told and to one that is told of nothing. */
+  const both = async <T>(with_: Parameters<typeof serve>[0], run: (s: Served) => Promise<T>): Promise<{ told: T; not: T }> => {
+    const out: T[] = []
+    for (const tells of [true, false]) {
+      const s = serve({ ...with_, tells })
+      try {
+        out.push(await run(s))
+      } finally {
+        await s.over()
+      }
+    }
+    return { told: out[0]!, not: out[1]! }
+  }
+
+  test('are drawn at once, and every page is looked through only every five minutes while nothing waits', async () => {
+    const s = serve({ library: ['one', 'two', 'three'] })
+    try {
+      await s.pass(60)
+      expect(s.lacking()).toEqual([])
+      const looks = s.looks()
+      await s.pass(120)
+      expect(s.looks()).toBe(looks)
+      const at = s.at()
+      s.publish('new')
+      await s.pass(20)
+      s.publish('one')
+      await s.pass(60)
+      expect(s.drawn.slice(3).map((d) => d.id)).toEqual(['new', 'one'])
+      expect(s.drawn[3]!.at - at).toBeLessThan(0.5)
+      expect(s.looks()).toBe(looks)
+      // One it is not told of is found all the same, a few minutes later
+      s.change('two', true)
+      await s.pass(330)
+      expect(s.lacking()).toEqual([])
+    } finally {
+      await s.over()
+    }
+  })
+
+  test('are drawn as they are once an agent sets something in what it has just published, no later than where it is not told', async () => {
+    const waited = (after: number) => async (s: Served) => {
+      const waits: number[] = []
+      for (let n = 0; n < 12; n++) {
+        await s.pass(80 + n * 2.7)
+        const at = s.at()
+        s.publish(`page ${n}`)
+        await s.pass(after)
+        s.change(`page ${n}`)
+        while (s.lacking().length > 0) await s.pass(1)
+        waits.push(s.at() - at)
+      }
+      return { median: waits.sort((a, b) => a - b)[6]!, most: waits.at(-1)!, times: s.drawn.length / 12 }
+    }
+    for (const after of [1, 3, 8]) {
+      const { told, not } = await both({}, waited(after))
+      expect(told.median).toBeLessThanOrEqual(not.median)
+      expect(told.most).toBeLessThanOrEqual(not.most)
+      expect(told.times).toBeLessThanOrEqual(2)
+    }
+  }, 30_000)
+
+  test.each([5, 20, 50])(
+    'and keep changing, every %d seconds, are drawn no more often than where it is not told, and no more browsers are started',
+    async (every) => {
+      const { told, not } = await both({}, async (s) => {
+        for (let passed = 0; passed < 3600; passed += every) {
+          s.change('busy')
+          await s.pass(every)
+        }
+        return { times: s.times('busy'), starts: s.starts() }
+      })
+      // As often as not, give or take where in the half minute the first change fell
+      expect(told.times).toBeLessThanOrEqual(not.times * 1.05 + 1)
+      expect(told.starts).toBeLessThanOrEqual(not.starts * 1.05 + 1)
+    },
+    30_000,
+  )
+
+  test('are drawn at once as they are published also beside pages that keep it drawing at each look', async () => {
+    const s = serve()
+    try {
+      const waits: number[] = []
+      for (let n = 1; n <= 240; n++) {
+        s.change(`live ${n % 4}`)
+        if (n % 24 === 0) {
+          const at = s.at()
+          s.publish(`new ${n}`)
+          await s.pass(10)
+          waits.push((s.drawn.find((d) => d.id === `new ${n}`)?.at ?? Number.POSITIVE_INFINITY) - at)
+        } else await s.pass(10)
+      }
+      // One that comes as another is drawn waits for that
+      expect(waits.filter((wait) => wait < 6)).toHaveLength(10)
+    } finally {
+      await s.over()
+    }
+  }, 30_000)
+
+  test('and are worked in now and then, for a short while, are drawn no more often than where it is not told', async () => {
+    const { told, not } = await both({}, async (s) => {
+      for (let hour = 0; hour < 12; hour++) {
+        for (let n = 0; n < 5; n++) {
+          s.change('worked in')
+          await s.pass(5)
+        }
+        await s.pass(600 - 25 + hour * 1.3)
+        expect(s.lacking()).toEqual([])
+      }
+      return s.times('worked in')
+    })
+    expect(told).toBeLessThanOrEqual(not * 1.1)
+  }, 30_000)
+
+  test('and are published faster than they are drawn keep to their pace, and it does not draw without an end', async () => {
+    const { told, not } = await both({ slow: 4000 }, async (s) => {
+      for (let n = 0; n < 180; n++) {
+        for (const id of ['a', 'b', 'c']) s.publish(id)
+        await s.pass(10)
+      }
+      return s.drawn.length
+    })
+    expect(told).toBeLessThanOrEqual(not * 1.1)
+  }, 30_000)
+
+  test('and show nothing have no more browsers started for them', async () => {
+    const { told, not } = await both({ blank: 'blank' }, async (s) => {
+      for (let passed = 0; passed < 1800; passed += 10) {
+        s.change('blank')
+        await s.pass(10)
+      }
+      return { times: s.times('blank'), starts: s.starts() }
+    })
+    expect(told.starts).toBeLessThanOrEqual(not.starts * 1.1)
+    expect(told.times).toBeLessThanOrEqual(not.times)
+  }, 30_000)
+
+  test('share a browser where many are published in a row', async () => {
+    const { told, not } = await both({}, async (s) => {
+      await s.pass(60)
+      for (let n = 0; n < 30; n++) {
+        s.publish(`page ${n}`)
+        await s.pass(10)
+      }
+      await s.pass(60)
+      expect(s.lacking()).toEqual([])
+      return s.starts()
+    })
+    // A turn begins sooner where it waited for something, so that one or two more fit in: not one for each of the thirty
+    expect(told).toBeLessThanOrEqual(not + 2)
+  }, 30_000)
+
+  test('keep no other page waiting that a look has yet to come to', async () => {
+    const s = serve({ library: Array.from({ length: 40 }, (_, n) => `page ${n}`) })
+    try {
+      for (let passed = 0; passed < 600 && s.lacking().some((id) => id.startsWith('page')); passed += 3) {
+        for (const id of ['a', 'b', 'c', 'd', 'e']) s.change(id)
+        await s.pass(3)
+      }
+      expect(s.lacking().filter((id) => id.startsWith('page'))).toEqual([])
+    } finally {
+      await s.over()
+    }
+  }, 30_000)
+
+  test('are none of them forgotten for minutes where a browser does not start midway', async () => {
+    // The first draws forty pages and is ended, and the next does not start
+    const s = serve({ library: Array.from({ length: 60 }, (_, n) => `page ${n}`), fails: [2] })
+    try {
+      await s.pass(240)
+      expect(s.starts()).toBeGreaterThan(2)
+      expect(s.lacking()).toEqual([])
+    } finally {
+      await s.over()
+    }
+  }, 30_000)
+
+  test('are looked for as ever where no answer comes, where it hears nothing for a while, and where the backend is an earlier It’s', async () => {
+    const s = serve({ library: ['one', 'two'] })
+    try {
+      await s.pass(60)
+      // Asked for by name, and not answered: the look goes on every half a minute, and finds it
+      s.answers(false)
+      s.publish('one')
+      await s.pass(20)
+      expect(s.asked.at(-1)).toBe('Take')
+      const asked = s.asked.length
+      await s.pass(20)
+      // Not over and over
+      expect(s.asked.length).toBeLessThanOrEqual(asked + 1)
+      s.answers(true)
+      await s.pass(70)
+      expect(s.lacking()).toEqual([])
+      // Told of nothing for a while, and then of what changed meanwhile
+      await s.pass(60)
+      const hears = s.deaf(true)
+      s.change('two')
+      await s.pass(20)
+      expect(s.lacking()).toEqual(['two'])
+      s.deaf(false, hears)
+      await s.pass(40)
+      expect(s.lacking()).toEqual([])
+      // Of nothing any more
+      s.refuse()
+      const looks = s.looks()
+      await s.pass(200)
+      expect(s.looks()).toBeGreaterThan(looks + 4)
+    } finally {
+      await s.over()
+    }
+  })
+
+  test('are drawn again also where that version and state of them was tried before, as one taken back to an earlier version is', async () => {
+    const s = serve()
+    try {
+      s.publish('one')
+      await s.pass(400)
+      expect(s.times('one')).toBe(1)
+      s.takeBack('one')
+      await s.pass(10)
+      expect([s.times('one'), s.lacking()]).toEqual([2, []])
+    } finally {
+      await s.over()
+    }
+  })
 })
 
 /** The standalone program runs under Bun, so where Bun is on this machine a browser is started and ended under it too. */
@@ -1846,27 +2252,7 @@ describe.skipIf(!using)('a page drawn on this machine', () => {
   }, 60_000)
 
   test('a page of one colour shows nothing, and one with anything on it shows it', () => {
-    // A PNG of 2 by 1 points, RGB, with its filter bytes: one of one colour and one of two
-    const png = (a: number[], b: number[]) => {
-      const raw = Buffer.from([0, ...a, ...b])
-      const chunk = (type: string, data: Buffer) => {
-        const out = Buffer.alloc(12 + data.length)
-        out.writeUInt32BE(data.length, 0)
-        out.write(type, 4, 'ascii')
-        data.copy(out, 8)
-        return out
-      }
-      const head = Buffer.alloc(13)
-      head.writeUInt32BE(2, 0)
-      head.writeUInt32BE(1, 4)
-      head.set([8, 2, 0, 0, 0], 8)
-      return Buffer.concat([
-        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
-        chunk('IHDR', head),
-        chunk('IDAT', deflateSync(raw)),
-        chunk('IEND', Buffer.alloc(0)),
-      ])
-    }
+    const png = (...points: number[][]) => pngOf(points)
     expect(differing(png([10, 10, 10], [12, 10, 10]))).toBe(0)
     expect(differing(png([10, 10, 10], [200, 10, 10]))).toBe(1)
     expect(differing(Buffer.from('no picture'))).toBe(0)

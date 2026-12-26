@@ -26,6 +26,7 @@ import { askingUntil, overClashes } from './lib/clash'
 import { fail } from './lib/errors'
 import { rateLimit } from './lib/limits'
 import { log } from './lib/log'
+import { CHANGED } from './lib/look'
 import { mint } from './lib/signing'
 import { faceOf, keyOfPage } from './lib/workspace'
 import { revisionNow, wholeState } from './state'
@@ -214,6 +215,87 @@ async function keepPicture(
 const OFFLINE_PINNED = 12
 const OFFLINE_RECENT = 12
 const OFFLINE_SWEPT = 12
+/** How many of the pages noted as changed the service is told of at once: the rest are told of as these are taken. */
+const OFFLINE_NOTED = 64
+
+/** What the service draws a page from. */
+interface ToDraw {
+  artifactId: Id<'artifacts'>
+  version: number
+  revision: number
+  prefix: string
+  state: string
+  copied?: true
+}
+
+/** The page to be drawn, where the machine drew no picture of it as it is now, and it is not among what is passed over. */
+async function toDraw(ctx: QueryCtx, a: Doc<'artifacts'>, passed?: ReadonlySet<string>): Promise<ToDraw | null> {
+  if (a.currentVersion === undefined) return null
+  // Its revision first, which is small to read, and the whole of its state only for a page that is given
+  const revision = await revisionNow(ctx, a._id)
+  if (passed?.has(`${a._id}:${a.currentVersion}:${revision}`)) return null
+  const kept = await ctx.db
+    .query('pictures')
+    .withIndex('by_artifact', (q) => q.eq('artifactId', a._id))
+    .take(4)
+  // A still copy may have been drawn while the page was still fading in, and an earlier It's of the markup of a page that
+  // its scripts change: what it shows is drawn here again, in either scheme
+  const now = kept.filter((p) => p.version === a.currentVersion && p.revision === revision)
+  const copied = now.some((p) => p.by !== 'machine')
+  if (now.length && !copied) return null
+  const { state } = await wholeState(ctx, a._id)
+  return {
+    artifactId: a._id,
+    version: a.currentVersion,
+    revision,
+    prefix: prefixOf(a.userId, a._id, a.currentVersion),
+    state: JSON.stringify(state),
+    ...(copied ? { copied } : {}),
+  }
+}
+
+/**
+ * The pages noted as changed (`lookChanged`), the one noted last first, each with the version
+ * published since it was last asked for, or 0. The service is sent this
+ * again whenever it changes, and so hears of a page the moment there is something of it to draw,
+ * and asks for nothing while there is not.
+ */
+export const _offlineChanged = internalQuery({
+  args: {},
+  handler: async (ctx) => {
+    const noted = await ctx.db
+      .query('undrawn')
+      .order('desc')
+      .filter((q) => q.eq(q.field('version'), CHANGED))
+      .take(OFFLINE_NOTED)
+    // By when each was noted as well: the answer is then another where a page was noted again since it was taken
+    return noted.map((n) => ({ artifactId: n.artifactId, at: n._creationTime, version: n.revision }))
+  },
+})
+
+/**
+ * What the service draws these pages from, of each that the machine drew no picture of as it is
+ * now. The note that it changed is taken away with it: a page that changes again from here on is
+ * noted again. One the service does not come to draw, being stopped, it finds as it next starts,
+ * when it looks through every page (`_offlineWanted`).
+ */
+export const _offlineTake = internalMutation({
+  args: { artifactIds: v.array(v.id('artifacts')) },
+  handler: async (ctx, { artifactIds }) => {
+    const wanted: ToDraw[] = []
+    for (const artifactId of artifactIds) {
+      const noted = await ctx.db
+        .query('undrawn')
+        .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
+        .unique()
+      if (noted?.version === CHANGED) await ctx.db.delete(noted._id)
+      const page = await ctx.db.get(artifactId)
+      const one = page && (await toDraw(ctx, page))
+      if (one) wanted.push(one)
+    }
+    return { wanted }
+  },
+})
 
 /** The grid leads with pinned pages and the pages shown by pinned workspaces. Look only at a few of each, however many are pinned. */
 async function pinnedPages(ctx: QueryCtx) {
@@ -250,31 +332,12 @@ export const _offlineWanted = internalQuery({
   handler: async (ctx, { most, skip = [], cursor = null }) => {
     const passed = new Set(skip)
     const looked = new Set<string>()
-    const out: { artifactId: Id<'artifacts'>; version: number; revision: number; prefix: string; state: string; copied?: true }[] = []
+    const out: ToDraw[] = []
     const consider = async (a: Doc<'artifacts'>) => {
-      if (looked.has(a._id) || a.currentVersion === undefined) return
+      if (looked.has(a._id)) return
       looked.add(a._id)
-      // Its revision first, which is small to read, and the whole of its state only for a page that is given
-      const revision = await revisionNow(ctx, a._id)
-      if (passed.has(`${a._id}:${a.currentVersion}:${revision}`)) return
-      const kept = await ctx.db
-        .query('pictures')
-        .withIndex('by_artifact', (q) => q.eq('artifactId', a._id))
-        .take(4)
-      // A still copy may have been drawn while the page was still fading in, and an earlier It's of the markup of a page that
-      // its scripts change: what it shows is drawn here again, in either scheme
-      const now = kept.filter((p) => p.version === a.currentVersion && p.revision === revision)
-      const copied = now.some((p) => p.by !== 'machine')
-      if (now.length && !copied) return
-      const { state } = await wholeState(ctx, a._id)
-      out.push({
-        artifactId: a._id,
-        version: a.currentVersion,
-        revision,
-        prefix: prefixOf(a.userId, a._id, a.currentVersion),
-        state: JSON.stringify(state),
-        ...(copied ? { copied } : {}),
-      })
+      const wanted = await toDraw(ctx, a, passed)
+      if (wanted) out.push(wanted)
     }
     // The pins share the service's allowance with recent changes. Leave a place for the newest change whenever there is room for both.
     const limit = Math.min(Math.max(1, most), OFFLINE_RECENT)
@@ -332,8 +395,11 @@ export const _offlineCouldNot = internalMutation({
       .query('undrawn')
       .withIndex('by_artifact', (q) => q.eq('artifactId', tried.artifactId))
       .unique()
+    const page = await ctx.db.get(tried.artifactId)
+    // Noted as changed since it was tried: that is for the service to be told of, and what was tried is no longer the page
+    if (before?.version === CHANGED && (page?.currentVersion !== tried.version || (await revisionNow(ctx, tried.artifactId)) !== tried.revision)) return null
     if (before) await ctx.db.replace(before._id, tried)
-    else if (await ctx.db.get(tried.artifactId)) await ctx.db.insert('undrawn', tried)
+    else if (page) await ctx.db.insert('undrawn', tried)
     return null
   },
 })
@@ -488,6 +554,45 @@ export const ofPage = query({
       if (both && !kept.some((p) => p.scheme === other)) out.push({ scheme: other, version, revision })
     }
     return out
+  },
+})
+
+/**
+ * The pictures of a few pages, for their cards, each just as `index` gives it to a site that asks
+ * for older ones too, and with the version it is of. The cards that come to within a few screens together ask this together.
+ * `index` is worked out and sent whole again at every change to any page, and once more when that
+ * page is drawn after it: this reads of the few pages, and only their cards are told anything. It
+ * reads nothing of the display that asks, whose record changes while it is open, which would have
+ * every card told again: a site whose display is locked asks nothing. What is told is that a page
+ * has a picture, of the pages any paired browser is given, and a locked display is given no
+ * picture itself (`files`).
+ */
+export const ofCards = query({
+  args: { artifactIds: v.array(v.id('artifacts')) },
+  handler: async (ctx, { artifactIds }) => {
+    const c = await requireBrowser(ctx)
+    if (artifactIds.length > PICTURE.cardsAtOnce) fail('invalid', `At most ${PICTURE.cardsAtOnce} cards are answered at once.`)
+    const each = await Promise.all(
+      artifactIds.map(async (artifactId) => {
+        const artifact = await ctx.db.get(artifactId)
+        if (!artifact || artifact.userId !== c.user._id || artifact.currentVersion === undefined) return []
+        const revision = await revisionNow(ctx, artifactId)
+        const all = await ctx.db
+          .query('pictures')
+          .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
+          .take(4)
+        const out: { artifactId: Id<'artifacts'>; scheme: 'light' | 'dark'; file: Id<'pictureFiles'>; type: string; current: boolean; version: number }[] = []
+        for (const p of all) {
+          const current = artifact.currentVersion === p.version && revision === p.revision
+          if (!current && (p.by === undefined || p.owner !== ownerOf(artifact))) continue
+          const other: 'light' | 'dark' = p.scheme === 'dark' ? 'light' : 'dark'
+          const schemes = p.both && !all.some((k) => k.scheme === other) ? [p.scheme, other] : [p.scheme]
+          for (const scheme of schemes) out.push({ artifactId, scheme, file: p.file, type: p.type, current, version: p.version })
+        }
+        return out
+      }),
+    )
+    return each.flat()
   },
 })
 

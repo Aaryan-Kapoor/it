@@ -18,6 +18,7 @@
 import { CHANNEL_VERSION, contentPort, type PageToSite, PICTURE, type SiteToPage, STILL_SANDBOX, TAKES } from '@it/protocol'
 import { useConvex, useQuery } from 'convex/react'
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { usePageList } from './lately'
 import { api, displayKey, type Id, note, useBackendTakes, usePath } from './lib'
 import type { LiveState } from './live'
 import { useKept } from './quietly'
@@ -38,6 +39,8 @@ interface Kept {
   type: string
   /** Whether it is of the page as it is now. A backend that gives only those says nothing of it. */
   current?: boolean
+  /** The version of the page it is of, where the cards ask for those of their own pages. */
+  version?: number
 }
 const isCurrent = (k: Kept) => k.current !== false
 /**
@@ -79,10 +82,194 @@ export const pick = (kept: Kept[] | undefined, scheme: Scheme): Kept | undefined
 /** Whether a picture of the page as it is now in this screen's scheme is kept: only that keeps a screen from drawing one, and any other is shown meanwhile. Exported for tests. */
 export const drawnNow = (kept: Kept[] | undefined, scheme: Scheme): boolean => kept?.some((k) => k.scheme === scheme && isCurrent(k)) === true
 
+/** Cards that ask of their pages in one question, for as long as any of them is wanted. */
+interface Lot {
+  pages: string[]
+  wanted: number
+  begun: boolean
+  stop: () => void
+}
+/** The cards of one panel, watched as one for coming to within a few screens: the page of each, and what ends its asking while it asks. */
+interface Watched {
+  by: IntersectionObserver | null
+  cards: Map<Element, { artifactId: string; within?: boolean; forgo?: () => void }>
+}
+/** Ends the asking of a card, where it asks. It is taken off the card first, so that it is never ended twice. */
+const forgo = (its: { forgo?: () => void } | undefined): void => {
+  const end = its?.forgo
+  if (!its || !end) return
+  its.forgo = undefined
+  end()
+}
+/** How many screens from it, above or below, a card asks which picture its page has: further than its file is wanted from, so that it is known by then. */
+const ASKS_WITHIN = 3
+/** How long a card further off than its file is wanted from waits before it asks, so that what is on the screen is drawn first. */
+const FAR_MS = 400
+/** Whether a card that has come to within a few screens is within one, as far as its file is wanted from. */
+const atHand = ({ boundingClientRect: at, rootBounds: all }: IntersectionObserverEntry): boolean => {
+  if (!all) return true
+  const further = (all.height / (2 * ASKS_WITHIN + 1)) * (ASKS_WITHIN - 1)
+  return at.bottom > all.top + further && at.top < all.bottom - further
+}
+
+/**
+ * What each card was told last of its page's pictures, kept while the card is away from the screen
+ * or a page is open over the grid. Cards that come near together ask together, a few in one
+ * question, and each hears of its own page alone, so that no other is drawn again for it.
+ */
+class Told {
+  private readonly pages = new Map<string, Kept[]>()
+  private readonly hearers = new Map<string, Set<() => void>>()
+  private readonly watched = new Map<Element | null, Watched>()
+  private filling: Lot | undefined
+  /** The questions that are asked now. */
+  private readonly asking = new Set<Lot>()
+
+  constructor(
+    /** Asks of these pages, and goes on hearing of them until what it gives back is called. */
+    private readonly ask: (artifactIds: string[], hear: (said: Kept[]) => void) => () => void,
+    /** Called with the files of every picture known, whenever that is another. */
+    private readonly changed: (files: ReadonlySet<string>) => void,
+  ) {}
+
+  get(artifactId: string): Kept[] | undefined {
+    return this.pages.get(artifactId)
+  }
+
+  hear(artifactId: string, fn: () => void): () => void {
+    const set = this.hearers.get(artifactId) ?? new Set()
+    this.hearers.set(artifactId, set.add(fn))
+    return () => void (set.delete(fn) && set.size === 0 && this.hearers.get(artifactId) === set && this.hearers.delete(artifactId))
+  }
+
+  /** Asks for the pictures of this card's page for as long as it is within a few screens in its panel, until what this gives back is called. `first` is called where the card is one of the first of a grid. */
+  watch(artifactId: string, card: Element, panel: Element | null, first: () => void): () => void {
+    let w = this.watched.get(panel)
+    if (!w) {
+      const cards: Watched['cards'] = new Map()
+      const heard = (entries: IntersectionObserverEntry[]) => {
+        const far: Element[] = []
+        for (const entry of entries) {
+          const its = cards.get(entry.target)
+          if (!its) continue
+          its.within = entry.isIntersecting
+          if (!its.within) forgo(its)
+          else if (atHand(entry)) its.forgo ??= this.want(its.artifactId)
+          else far.push(entry.target)
+        }
+        if (far.length === 0) return
+        setTimeout(() => {
+          for (const card of far) {
+            const its = cards.get(card)
+            if (its?.within) its.forgo ??= this.want(its.artifactId)
+          }
+        }, FAR_MS)
+      }
+      const by = typeof IntersectionObserver === 'function' ? new IntersectionObserver(heard, { root: panel, rootMargin: `${ASKS_WITHIN * 100}% 0px` }) : null
+      w = { by, cards }
+      this.watched.set(panel, w)
+    }
+    const { by, cards } = w
+    // The first cards of a grid ask as they are drawn: the browser says where they are only once the whole grid is, which on a slow device is long after
+    cards.set(card, { artifactId, forgo: by && cards.size < 2 * PICTURE.cardsAtOnce ? this.want(artifactId) : undefined })
+    if (by && cards.size <= PICTURE.cardsAtOnce) first()
+    by?.observe(card)
+    return () => {
+      const its = cards.get(card)
+      cards.delete(card)
+      by?.unobserve(card)
+      if (cards.size === 0) {
+        by?.disconnect()
+        this.watched.delete(panel)
+      }
+      forgo(its)
+    }
+  }
+
+  /** The pictures of this page are asked for until what this gives back is called. */
+  private want(artifactId: string): () => void {
+    let lot = this.filling
+    if (!lot) {
+      const fresh: Lot = { pages: [], wanted: 0, begun: false, stop: () => {} }
+      lot = this.filling = fresh
+      // A moment later, so that the cards drawn together ask together
+      queueMicrotask(() => this.begin(fresh))
+    }
+    const its = lot
+    its.wanted += 1
+    if (!its.pages.includes(artifactId)) its.pages.push(artifactId)
+    if (its.pages.length >= PICTURE.cardsAtOnce) this.begin(its)
+    return () => {
+      its.wanted -= 1
+      if (its.wanted === 0) its.stop()
+    }
+  }
+
+  private begin(lot: Lot): void {
+    if (this.filling === lot) this.filling = undefined
+    if (lot.begun || lot.wanted === 0) return
+    lot.begun = true
+    this.asking.add(lot)
+    const end = this.ask(lot.pages, (said) => {
+      for (const id of lot.pages)
+        this.tell(
+          id,
+          said.filter((k) => k.artifactId === id),
+        )
+    })
+    lot.stop = () => {
+      this.asking.delete(lot)
+      end()
+    }
+  }
+
+  private tell(artifactId: string, kept: Kept[]): void {
+    // Told the same again, as each time its card comes back near the screen
+    if (JSON.stringify(this.pages.get(artifactId)) === JSON.stringify(kept)) return
+    this.pages.set(artifactId, kept)
+    for (const fn of [...(this.hearers.get(artifactId) ?? [])]) fn()
+    this.sayFiles()
+  }
+
+  /**
+   * Lets go of what was told of every page that is not among these, which are all there are: a page
+   * that was deleted while its card was far from the screen is asked about by nobody any more, so
+   * nothing else would say that its picture is nobody's. One that a card is still there for is not
+   * let go of here, as its question tells it. And of every version newer than its page is at by
+   * these, which was taken back: once another is published after it, it would pass for the page as
+   * it was. Not where the page is asked about now, which its question tells of sooner than a list.
+   */
+  only(there: ReadonlyMap<string, number | null>): void {
+    const asked = new Set([...this.asking].flatMap((lot) => lot.pages))
+    let less = false
+    for (const [id, kept] of [...this.pages]) {
+      const at = there.get(id)
+      const hearers = this.hearers.get(id)
+      const left = at === undefined ? (hearers ? kept : []) : at === null || asked.has(id) ? kept : kept.filter((k) => (k.version ?? 0) <= at)
+      if (left.length === kept.length && (left.length > 0 || at !== undefined || hearers)) continue
+      if (left.length > 0) this.pages.set(id, left)
+      else this.pages.delete(id)
+      for (const fn of [...(hearers ?? [])]) fn()
+      less = true
+    }
+    if (less) this.sayFiles()
+  }
+
+  private sayFiles(): void {
+    this.changed(new Set([...this.pages.values()].flat().map((k) => k.file as string)))
+  }
+
+  clear(): void {
+    this.pages.clear()
+  }
+}
+
 interface Stills {
   mode: Mode
   /** The pictures known last, by page. */
   index: ReadonlyMap<string, Kept[]>
+  /** Where the cards ask for the pictures of their own pages: what each was told last, in the place of `index`. */
+  told?: Told
   files: StillFiles | null
   /** Whether the backend lets a grid draw what the machine cannot. */
   grid?: boolean
@@ -90,6 +277,9 @@ interface Stills {
 const NONE: ReadonlyMap<string, Kept[]> = new Map()
 /** How long the cards have been shown again before the pictures of every page are asked for, where some are known. */
 const SETTLED_MS = 2000
+/** How long after the pictures of some cards could not be asked for they are asked for again: twice as long each time that fails too, up to the most. */
+const ASK_AGAIN_MS = 5000
+const ASK_AGAIN_MOST_MS = 60_000
 /** Exported for tests, which give a card the pictures they mean it to have. */
 export const StillsContext = createContext<Stills>({ mode: 'off', index: NONE, files: null })
 
@@ -111,7 +301,9 @@ export function StillsProvider({ children }: { children: ReactNode }) {
   const covered = /^\/[pw]\/[^/]+$/.test(usePath()) && ofPage
   const locked = Boolean(useKept(api.displays.mine, { key: displayKey() }, true)?.lockedTo)
   const [settled, setSettled] = useState(true)
-  const said = useKept(api.pictures.index, takes && !covered && settled ? { displayKey: displayKey(), ...(older ? { older } : {}) } : 'skip', true) as
+  // The cards ask for those of their own pages where the backend takes that, and nothing is asked of all of them
+  const cards = useBackendTakes(TAKES.picturesOfCards) && ofPage && older
+  const said = useKept(api.pictures.index, takes && !covered && settled && !cards ? { displayKey: displayKey(), ...(older ? { older } : {}) } : 'skip', true) as
     | Kept[]
     | null
     | undefined
@@ -119,8 +311,50 @@ export function StillsProvider({ children }: { children: ReactNode }) {
     () => new StillFiles((ids) => convex.query(api.pictures.files, { displayKey: displayKey(), files: ids as Id<'pictureFiles'>[] }), PICTURE.filesAtOnce),
   )
   useEffect(() => () => files.clear(), [files])
+  const [told] = useState(
+    () =>
+      new Told(
+        (artifactIds, hear) => {
+          let stop = () => {}
+          let again: ReturnType<typeof setTimeout> | undefined
+          let wait = ASK_AGAIN_MS
+          // The client takes the end of an asking once only, and one that failed is ended already where its cards leave before it is asked anew
+          const end = () => {
+            const was = stop
+            stop = () => {}
+            was()
+          }
+          const begin = () => {
+            const asked = convex.watchQuery(api.pictures.ofCards, { artifactIds: artifactIds as Id<'artifacts'>[] })
+            const read = () => {
+              try {
+                const said = asked.localQueryResult() as Kept[] | undefined
+                if (!said) return
+                wait = ASK_AGAIN_MS
+                hear(said)
+              } catch (err) {
+                // Refused, or too much for the backend just then: the cards keep what they were told last, and it is asked anew a little later, and later each time that fails too
+                note('the pictures of some cards could not be asked for', err instanceof Error ? err.name : undefined)
+                end()
+                clearTimeout(again)
+                again = setTimeout(begin, wait)
+                wait = Math.min(2 * wait, ASK_AGAIN_MOST_MS)
+              }
+            }
+            stop = asked.onUpdate(read)
+            read()
+          }
+          begin()
+          return () => {
+            clearTimeout(again)
+            end()
+          }
+        },
+        (known) => files.keepOnly(known),
+      ),
+  )
   const known = useRef<ReadonlyMap<string, Kept[]>>(NONE)
-  const mode: Mode = !takes || locked || said === null ? 'off' : said === undefined ? 'loading' : 'on'
+  const mode: Mode = !takes || locked || said === null ? 'off' : cards ? 'on' : said === undefined ? 'loading' : 'on'
   const index = useMemo(() => {
     if (mode === 'off') return NONE
     if (!said) return known.current
@@ -139,10 +373,16 @@ export function StillsProvider({ children }: { children: ReactNode }) {
   // A locked display, or one whose backend says nothing of pictures, holds none. Otherwise what
   // is no longer a page's newest picture is let go of, once what there is now is known
   useEffect(() => {
-    if (mode === 'off') files.clear()
-    else if (mode === 'on') files.keepOnly(new Set([...index.values()].flat().map((k) => k.file as string)))
-  }, [mode, index, files])
-  const value = useMemo(() => ({ mode, index, files, grid }), [mode, index, files, grid])
+    if (mode === 'off') {
+      files.clear()
+      told.clear()
+    } else if (mode === 'on' && !cards) files.keepOnly(new Set([...index.values()].flat().map((k) => k.file as string)))
+  }, [mode, index, files, told, cards])
+  const there = usePageList(true)
+  useEffect(() => {
+    if (there) told.only(new Map(there.map((page) => [page.id, page.version])))
+  }, [there, told])
+  const value = useMemo(() => ({ mode, index, told: cards && mode === 'on' ? told : undefined, files, grid }), [mode, index, told, cards, files, grid])
   return <StillsContext.Provider value={value}>{children}</StillsContext.Provider>
 }
 
@@ -158,9 +398,10 @@ export function scrollerOf(el: Element): Element | null {
  * scrolls in shows it. The card as a whole is watched, and against that panel, so that its
  * picture is drawn a screen before it comes into view however the grid is laid out. Only the
  * browser says that it has gone from there: a grid that is hidden, as Pages is under a page, comes
- * back with its pictures as they were.
+ * back with its pictures as they were. `also` is told of the card and its panel for as long as it is
+ * watched, and may say that it is there before the browser does.
  */
-function useNear(el: { current: Element | null }, on: boolean): boolean {
+function useNear(el: { current: Element | null }, on: boolean, also?: (card: Element, panel: Element | null, there: () => void) => () => void): boolean {
   const [near, setNear] = useState(false)
   useEffect(() => {
     const at = el.current
@@ -169,10 +410,15 @@ function useNear(el: { current: Element | null }, on: boolean): boolean {
       return
     }
     const card = at.closest('.page-card') ?? at
-    const seen = new IntersectionObserver(([entry]) => setNear(entry?.isIntersecting === true), { root: scrollerOf(card), rootMargin: '100% 0px' })
+    const panel = scrollerOf(card)
+    const seen = new IntersectionObserver(([entry]) => setNear(entry?.isIntersecting === true), { root: panel, rootMargin: '100% 0px' })
     seen.observe(card)
-    return () => seen.disconnect()
-  }, [el, on])
+    const end = also?.(card, panel, () => setNear(true))
+    return () => {
+      seen.disconnect()
+      end?.()
+    }
+  }, [el, on, also])
   return near
 }
 
@@ -216,18 +462,37 @@ function useDeviceWidth(el: { current: Element | null }, on: boolean): number {
 }
 
 /**
+ * A page's picture for its card, which goes with the page: a card that goes over to another page, as
+ * a workspace's does once its agent shows another or the one it showed is deleted, starts with
+ * nothing of the page before it. `version` is the page's newest, as the card's list has it.
+ */
+export function StillPicture({ artifactId, version }: { artifactId: string; version?: number }) {
+  return <PictureOf key={artifactId} artifactId={artifactId} version={version} />
+}
+
+/**
  * The newest still picture of a page, for its card, drawn on a canvas while the card is on the
  * screen or near it, and nothing where there is none. Its file is asked for only then, and the
  * card is drawn the moment it comes, whatever else is drawn again or not; the picture drawn before
  * stays until then. A canvas that leaves the screen gives back what it was drawn on, and one that
  * has left is not drawn on.
  */
-export function StillPicture({ artifactId }: { artifactId: string }) {
-  const { index, files, mode, grid } = useContext(StillsContext)
+function PictureOf({ artifactId, version }: { artifactId: string; version?: number }) {
+  const { index, told, files, mode, grid } = useContext(StillsContext)
   const scheme = useScheme()
-  const kept = pick(index.get(artifactId), scheme)
+  const hearOwn = useCallback((hear: () => void) => (told ? told.hear(artifactId, hear) : () => {}), [told, artifactId])
+  const own = useSyncExternalStore(hearOwn, () => told?.get(artifactId))
+  // What a card was told before it left the screen is shown as it comes back, but for a version that has been taken back since
+  const known = told ? own?.filter((k) => !(k.version !== undefined && version !== undefined && k.version > version)) : index.get(artifactId)
+  const kept = pick(known, scheme)
   const canvas = useRef<HTMLCanvasElement>(null)
-  const near = useNear(canvas, kept !== undefined)
+  // A card that asks for itself is watched before it is known whether there is a picture
+  const mark = useRef<HTMLSpanElement>(null)
+  const asks = useMemo(
+    () => told && ((card: Element, panel: Element | null, there: () => void) => told.watch(artifactId, card, panel, there)),
+    [told, artifactId],
+  )
+  const near = useNear(told ? mark : canvas, told !== undefined || kept !== undefined, asks)
   const file = near && kept ? (kept.file as string) : null
   const type = kept?.type ?? ''
   const subscribe = useCallback((hear: () => void) => (files && file ? files.subscribe(file, hear) : () => {}), [files, file])
@@ -241,7 +506,8 @@ export function StillPicture({ artifactId }: { artifactId: string }) {
   const across = useDeviceWidth(canvas, blob !== undefined)
   useEffect(() => {
     const el = canvas.current
-    if (!el) return
+    // Its canvas went with the last picture there was: the next begins on an empty one
+    if (!el) return setDrawn(null)
     if (!file) {
       el.width = 0
       el.height = 0
@@ -272,11 +538,21 @@ export function StillPicture({ artifactId }: { artifactId: string }) {
     }
   }, [file, blob, across, drawn])
   // One of the page as it was is shown until a newer one is drawn, here too where the machine cannot
-  const undrawn = grid && mode === 'on' && !(kept && isCurrent(kept)) && <Undrawn artifactId={artifactId as Id<'artifacts'>} scheme={scheme} />
-  if (!kept) return undrawn || null
+  const undrawn = grid && mode === 'on' && (!told || own !== undefined) && !(kept && isCurrent(kept)) && (
+    <Undrawn artifactId={artifactId as Id<'artifacts'>} scheme={scheme} />
+  )
+  const watched = told && <span hidden ref={mark} />
+  if (!kept)
+    return (
+      <>
+        {watched}
+        {undrawn}
+      </>
+    )
   const shown = drawn !== null
   return (
     <>
+      {watched}
       {/* While the picture comes, the card shows the shape of a page and not only its name, which its link still says */}
       {!shown && <span className="card-still-wait" aria-hidden="true" />}
       <canvas ref={canvas} className="card-still" data-drawn={shown || undefined} />

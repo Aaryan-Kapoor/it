@@ -120,8 +120,152 @@ async function checkCards({ it, log, folder, by, name, url }) {
       assert.deepEqual(JSON.parse(actions.said), [], 'a copy sent an action')
       await cover.screenshot({ path: path.join(folder, `${p.slug}.png`), animations: 'disabled' })
     }
-    if (by === 'service') assert.deepEqual(copies, [], 'the grid drew what the service can')
+    if (by === 'service') {
+      assert.deepEqual(copies, [], 'the grid drew what the service can')
+      await ownAlone({ it, grid, name })
+    }
   } finally {
     await browser.close()
   }
+}
+
+/** The colours that pages are told apart by, each far from every other. */
+const COLOURS = { red: [220, 20, 20], green: [20, 200, 20], blue: [30, 60, 230], yellow: [240, 220, 20], pink: [240, 60, 220], grey: [128, 128, 128] }
+
+/**
+ * A card shows its own page's picture and no other's, and none of a page that was deleted, while
+ * pages are published, changed, deleted and published again under the same slug, while they are
+ * searched and sorted, and while the line to It is away. Each page is of one colour, and the colour
+ * on every card is looked at in every frame that the browser draws, against the colour its page has.
+ */
+async function ownAlone({ it, grid, name }) {
+  const slug = (n) => `${name}own-${n}`
+  const html = ([r, g, b]) =>
+    `<!doctype html><body style="margin:0;background:rgb(${r},${g},${b})"><i style="position:absolute;width:60px;height:60px;background:#fff"></i>`
+  const publish = (n, colour) => {
+    const made = it(['create', `Own ${n}`, '--id', slug(n), '--html', html(COLOURS[colour])])
+    assert.equal(made.code, 0, `could not publish ${slug(n)}: ${made.said.slice(-300)}`)
+  }
+  /** What a page may be seen in from now on: the colours of the versions it has had, or none once it is deleted. */
+  const may = (n, ...colours) => grid.evaluate(([slug, colours]) => void window.may.set(slug, colours), [slug(n), colours.map((c) => COLOURS[c])])
+  await grid.evaluate((own) => {
+    // A picture takes a moment longer to be drawn, so that what a card shows until then is there for some frames to be seen
+    const decode = window.createImageBitmap.bind(window)
+    window.createImageBitmap = async (...picture) => {
+      await new Promise((resolve) => setTimeout(resolve, 300))
+      return decode(...picture)
+    }
+    window.may = new Map()
+    window.wrong = []
+    window.frames = 0
+    const near = (a, b) => a.every((v, i) => Math.abs(v - b[i]) < 24)
+    const look = () => {
+      window.frames += 1
+      for (const card of document.querySelectorAll(`a.cover[href^="/p/${own}"]`)) {
+        const canvas = card.querySelector('canvas.card-still[data-drawn]')
+        if (!canvas?.width) continue
+        const slug = card.getAttribute('href').slice(3)
+        const colour = [
+          ...canvas
+            .getContext('2d')
+            .getImageData(canvas.width >> 1, canvas.height >> 1, 1, 1)
+            .data.slice(0, 3),
+        ]
+        const allowed = window.may.get(slug)
+        if (allowed && !allowed.some((one) => near(one, colour))) window.wrong.push(`${slug} in ${colour}`)
+      }
+      requestAnimationFrame(look)
+    }
+    look()
+  }, slug(''))
+  const card = (n) => grid.locator(`a.cover[href="/p/${slug(n)}"]`)
+  const seenIn = async (n, colour) => {
+    const till = Date.now() + 100_000
+    const canvas = card(n).locator('canvas.card-still[data-drawn]')
+    for (;;) {
+      const now = await canvas
+        .evaluate(
+          (el) => [
+            ...el
+              .getContext('2d')
+              .getImageData(el.width >> 1, el.height >> 1, 1, 1)
+              .data.slice(0, 3),
+          ],
+          null,
+          { timeout: 1000 },
+        )
+        .catch(() => null)
+      if (now && COLOURS[colour].every((v, i) => Math.abs(v - now[i]) < 24)) return
+      assert.ok(Date.now() < till, `${slug(n)} is not in ${colour} but in ${now}`)
+      await sleep(250)
+    }
+  }
+  const gone = (n) => card(n).waitFor({ state: 'detached', timeout: 30_000 })
+  const right = async (when) => {
+    const { wrong, frames } = await grid.evaluate(() => ({ wrong: [...new Set(window.wrong)], frames: window.frames }))
+    assert.ok(frames > 0, 'no frame was looked at')
+    assert.deepEqual(wrong, [], `${when}: a card had another page's picture, or one of a page that is gone`)
+  }
+  const search = grid.locator('.grid-search')
+  const typed = (words) => search.first().fill(words)
+  await may('one', 'red')
+  await may('two', 'green')
+  await may('three', 'blue')
+  publish('one', 'red')
+  publish('two', 'green')
+  publish('three', 'blue')
+  await seenIn('one', 'red')
+  await seenIn('two', 'green')
+  await seenIn('three', 'blue')
+  // Found, not found and found again, quicker than any picture comes, and in another order
+  for (const words of ['Own', 'Own t', 'Own th', 'none such', 'Own two', '']) await typed(words)
+  const sort = grid.locator('select.grid-sort')
+  const orders = await sort.locator('option').evaluateAll((all) => all.map(({ value }) => value))
+  assert.ok(orders.length > 1, 'the grid is sorted in one way only')
+  for (const order of [...orders, ...orders]) {
+    await sort.selectOption(order)
+    await sleep(100)
+  }
+  await seenIn('two', 'green')
+  await right('searched and sorted')
+  // Deleted, and another page published under its slug: none of the first is seen on the card of the second
+  const deleted = (n) => assert.equal(it(['delete', slug(n)]).code, 0, `could not delete ${slug(n)}`)
+  deleted('one')
+  await gone('one')
+  await may('one', 'yellow')
+  publish('one', 'yellow')
+  await seenIn('one', 'yellow')
+  // And at once, where the card of the first may still be there for a moment
+  await may('one', 'yellow', 'red')
+  deleted('one')
+  publish('one', 'red')
+  await seenIn('one', 'red')
+  await may('one', 'red')
+  await sleep(1000)
+  await right('published under the slug of a page that was deleted')
+  // Deleted while the line is away, with another published meanwhile
+  await grid.context().setOffline(true)
+  deleted('two')
+  await may('four', 'pink')
+  publish('four', 'pink')
+  await sleep(3000)
+  await grid.context().setOffline(false)
+  await gone('two')
+  await seenIn('four', 'pink')
+  await seenIn('three', 'blue')
+  await right('deleted while the line was away')
+  // Deleted as it is being drawn
+  await may('five', 'grey')
+  publish('five', 'grey')
+  deleted('five')
+  await gone('five')
+  for (const n of ['one', 'three', 'four']) deleted(n)
+  for (const n of ['one', 'three', 'four']) await gone(n)
+  await right('deleted')
+  // Nothing of any picture is kept by the browser under an address, or where it could be read again
+  const kept = await grid.evaluate(async () => ({
+    caches: await (globalThis.caches?.keys() ?? []),
+    stored: Object.keys(localStorage).filter((key) => /pict|still/i.test(key)),
+  }))
+  assert.deepEqual(kept, { caches: [], stored: [] }, 'the browser kept something of the pictures')
 }
