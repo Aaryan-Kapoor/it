@@ -10,6 +10,22 @@ import { inTailnet, tailnetName } from './tailnet'
 type Listed = Pick<os.NetworkInterfaceInfo, 'address' | 'family' | 'internal'> & { scopeid?: number }
 type Interfaces = NodeJS.Dict<Listed[]>
 
+/** How long the service goes by a list of this machine's interfaces that it read before. */
+const CARDS_KEPT_MS = 5000
+let cards: { at: number; list: Interfaces } | undefined
+/**
+ * This machine's interfaces as the system lists them, by a reading that is up to `kept`
+ * milliseconds old. The service looks at how it stands once a second for as long as it runs,
+ * and on Windows one reading takes milliseconds, in which it does nothing else. So what it says
+ * of itself may be this old: at which addresses it is reached, whether this machine is on a
+ * tailnet, and whether the internet reaches it. Where its door listens goes by no reading but
+ * its own at that moment, which it asks for with 0 and which is then kept for the rest.
+ */
+export function networkCards(kept = CARDS_KEPT_MS): Interfaces {
+  if (!cards || performance.now() - cards.at >= kept) cards = { at: performance.now(), list: os.networkInterfaces() }
+  return cards.list
+}
+
 /**
  * Interfaces that join this machine to containers and virtual machines of its own, by the names
  * each system and each such program gives them. What is on the other side of one is inside this
