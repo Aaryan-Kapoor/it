@@ -31,7 +31,7 @@ function it() {
     uploads: [] as { n: number; grant: string; sha256: string; bytes: number; offset?: number }[],
     prepared: [] as Record<string, unknown>[],
     submitted: [] as Record<string, unknown>[],
-    door: (_n: number, _offset?: number, _grant?: string): number | 'offline' => 200,
+    door: (_n: number, _offset?: number, _grant?: string): number | 'offline' | { next: number } => 200,
     prepare: (): ConvexError<any> | null => null,
   }
   const action = vi.fn(async (fn: unknown, args: Record<string, unknown>) => {
@@ -59,6 +59,8 @@ function it() {
       const grant = headers.authorization!.slice(7)
       const said = state.door(n, offset, grant)
       if (said === 'offline') throw new TypeError('Failed to fetch')
+      // Not the part that comes next: the door says which does
+      if (typeof said === 'object') return new Response(JSON.stringify({ error: 'out_of_order', next: said.next }), { status: 409 })
       const bytes = (init.body as Blob).size
       state.uploads.push({ n, grant, sha256: headers['x-it-sha256']!, bytes, ...(offset === undefined ? {} : { offset }) })
       // A file sent in parts is whole once its last part has arrived
@@ -222,6 +224,48 @@ describe('a click with files', () => {
       ['grant-2', 2 * UPLOAD.partBytes, 100],
     ])
     expect(b.state.submitted).toHaveLength(1)
+  }, 30_000)
+
+  test('sends a large file on from the part it had reached where the connection drops or it is told to slow down, and from the start only where the door holds nothing of it', async () => {
+    const part = UPLOAD.partBytes
+    const film = (last: number) => new File([new Uint8Array(3 * part + 100).fill(last)], 'film.webm', { type: 'video/webm' })
+    const b = it()
+    // The connection drops in the middle of the second part and of the last, and the third comes too soon
+    const once = new Map<number, 'offline' | 429>([
+      [part, 'offline'],
+      [2 * part, 429],
+      [3 * part, 'offline'],
+    ])
+    b.state.door = (_n, offset) => {
+      const trouble = once.get(offset ?? -1)
+      once.delete(offset ?? -1)
+      return trouble ?? 200
+    }
+    await submit(b.client, 'alice', 'page1', envelope('click-film-0001', '{"film":{"file":1}}'), () => true, undefined, [film(1)])
+    expect(b.state.uploads.map((u) => [u.offset, u.bytes])).toEqual([
+      [0, part],
+      [part, part],
+      // Asked for too soon, and then again from there
+      [2 * part, part],
+      [2 * part, part],
+      [3 * part, 100],
+    ])
+    // The door is started again while the connection is away, and has nothing of the file any more
+    const c = it()
+    let away = 1
+    let held = 0
+    c.state.door = (_n, offset) => {
+      if (offset === 2 * part && away-- > 0) {
+        held = 0
+        return 'offline'
+      }
+      if (offset !== held) return { next: held }
+      held += part
+      return 200
+    }
+    await submit(c.client, 'alice', 'page1', envelope('click-film-0002', '{"film":{"file":1}}'), () => true, undefined, [film(2)])
+    expect(c.state.uploads.map((u) => u.offset)).toEqual([0, part, 0, part, 2 * part, 3 * part])
+    expect([b.state.submitted.length, c.state.submitted.length]).toEqual([1, 1])
   }, 30_000)
 
   test('goes on uploading once the connection is back, however often it dropped before', async () => {
