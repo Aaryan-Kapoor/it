@@ -1,5 +1,6 @@
 import type { Args } from './args'
 import { type Problem, sessionAsked, written } from './lib'
+import { UNFORESEEN, UNFORESEEN_TO_AGENT } from './triage'
 
 const say = (line: string): void => written(process.stderr, `${line}\n`)
 
@@ -11,12 +12,23 @@ const say = (line: string): void => written(process.stderr, `${line}\n`)
  * app puts on the commands its agent runs.
  */
 export const forPerson = (a: Args): boolean => process.stdout.isTTY === true && a.flags.json !== true && sessionAsked() === undefined
-/** Failures follow the same output policy as successful commands, and stay on standard error. */
-export function failure(p: Problem, a: Args): void {
+/**
+ * Failures follow the same output policy as successful commands, and stay on standard error.
+ * Where the problem is one It did not foresee, `unforeseen` adds a sentence that names `it
+ * triage`: to a person, after the rest, and in JSON beside the error, which is left as it is.
+ */
+export function failure(p: Problem, a: Args, unforeseen = false): void {
   if (forPerson(a)) {
     say(p.message)
     if (p.hint) say(p.hint)
-  } else say(JSON.stringify({ error: { code: p.code, message: p.message, ...(p.hint ? { hint: p.hint } : {}) } }))
+    if (unforeseen) say(UNFORESEEN)
+  } else
+    say(
+      JSON.stringify({
+        error: { code: p.code, message: p.message, ...(p.hint ? { hint: p.hint } : {}) },
+        ...(unforeseen ? { triage: UNFORESEEN_TO_AGENT } : {}),
+      }),
+    )
 }
 
 /**
