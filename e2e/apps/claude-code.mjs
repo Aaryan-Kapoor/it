@@ -507,11 +507,13 @@ try {
     // never by its family alone, and nothing is put to a model for it. Looked at before the add-on is
     // turned off and on below: It sees that only as it looks at the apps again, half an hour later
     const whole = (names) => names.filter((n) => /^(Opus|Sonnet|Haiku|Fable) \d/.test(n))
+    // A conversation in the terminal is open by now, and has had its turns
+    const turns = model.turns.length
     const menu = await modelsInMenu(tab, 'Claude Code', (names) => whole(names).length >= 3)
     check(
       'the composer lists Claude Code’s own models by their whole names, as it says them when it is asked, with nothing put to a model',
-      whole(menu.names).length >= 3 && !menu.names.some((n) => /^(Opus|Sonnet|Haiku|Fable)$/.test(n)) && model.turns.length === 0,
-      JSON.stringify({ ...menu, turns: model.turns.length }),
+      whole(menu.names).length >= 3 && !menu.names.some((n) => /^(Opus|Sonnet|Haiku|Fable)$/.test(n)) && model.turns.length === turns,
+      JSON.stringify({ ...menu, turns: [turns, model.turns.length] }),
     )
   }
 
