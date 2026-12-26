@@ -8,7 +8,7 @@ import { chromium } from 'playwright'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { cleaned, neverMade, onScreen } from './evidence.mjs'
 import { leaks, PRIVATE_MARK } from './logs.mjs'
-import { launch } from './site.mjs'
+import { consoleLog, launch, sentAsBackendClosed } from './site.mjs'
 
 const dir = mkdtempSync(path.join(os.tmpdir(), 'it-evidence-test-'))
 afterAll(() => rmSync(dir, { recursive: true, force: true }))
@@ -91,10 +91,23 @@ test('what a page threw is kept with what it wrote to its console, each with whe
   try {
     await page.setContent('<script>console.log("written"); setTimeout(() => { throw new Error("thrown") })</script>')
     await expect.poll(() => said.length).toBe(2)
-    expect(said[0]).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+Z log: written$/)
-    expect(said[1]).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+Z pageerror: thrown$/)
+    const kept = consoleLog(said).split('\n')
+    expect(kept[0]).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+Z log: written$/)
+    expect(kept[1]).toMatch(/^\d{4}-\d\d-\d\dT[\d:.]+Z pageerror: thrown$/)
   } finally {
     await browser.close()
+  }
+})
+
+test('a closing by the backend is found in what a real browser wrote, as the run keeps it', async () => {
+  const one = await launch({ kind: 'chromium' })
+  try {
+    const foreseen = sentAsBackendClosed(one, 'the backend was asked too much at once')
+    expect(foreseen.times()).toBe(0)
+    await one.page.evaluate(() => console.log('WebSocket closed with code 1013: OptimisticConcurrencyControlFailure'))
+    await expect.poll(() => foreseen.times()).toBe(3)
+  } finally {
+    await one.browser.close()
   }
 })
 

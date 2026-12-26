@@ -75,6 +75,7 @@ import {
   againstPolicyBeginning,
   BROWSER,
   becomeAScreen,
+  consoleLog,
   cookieOf,
   exactly,
   expectations,
@@ -298,7 +299,7 @@ function keep() {
     writeFileSync(path.join(KEPT, `connector-${i + 1}.log`), c.log)
   })
   opened.forEach((b, i) => {
-    writeFileSync(path.join(KEPT, `browser-${i + 1}.console.log`), b.said.join('\n'))
+    writeFileSync(path.join(KEPT, `browser-${i + 1}.console.log`), consoleLog(b.said))
     // What is kept of a console has been cleaned, so a credential that was in it is said here, for whoever reads the kept files afterwards
     noteFound(`the console of browser ${i + 1}`, b.leaked)
   })

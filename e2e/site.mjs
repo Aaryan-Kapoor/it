@@ -103,11 +103,15 @@ export function consoleLine({ type, text, own }) {
   const written = own ? withoutShowings(text) : text
   return { kept: `${type}: ${redact(written)}`, leaked: heldIn(written) }
 }
+/** The same as `said` keeps it: when it was written, as what (`type`), and the words alone (`says`), so that whoever looks for some words need not know what stands before them in a file. */
+export const saidLine = (type, line) => ({ at: Date.now(), type, says: line.kept.slice(`${type}: `.length) })
+/** What a browser wrote (`said`) as it is put into a file, each thing with when. */
+export const consoleLog = (said) => said.map(({ at, type, says }) => `${new Date(at).toISOString()} ${type}: ${says}`).join('\n')
 
 /**
  * Starts a browser that is not paired, with one tab. Returns the browser, its context and the
  * page, with what any tab of it reported as an error (`problems`), everything any tab of it
- * wrote to its console or threw, with when, cleaned of any credential (`said`), and the kinds of credential that a
+ * wrote to its console or threw, cleaned of any credential (`said`), and the kinds of credential that a
  * page or the site wrote there or threw (`leaked`).
  *
  * Each problem is kept with when it was reported (`at`), what it says, cleaned (`says`), and
@@ -199,13 +203,13 @@ export async function launch({ kind = BROWSER, context: contextOptions = {} } = 
   context.on('weberror', (e) => {
     const line = consoleLine({ type: 'pageerror', text: e.error().message, own: false })
     leaked.push(...line.leaked)
-    said.push(`${new Date().toISOString()} ${line.kept}`)
+    said.push(saidLine('pageerror', line))
     problems.push({ at: Date.now(), says: line.kept, own: false, of: '', showing: undefined, tab: e.page() ?? undefined })
   })
   context.on('console', (m) => {
     const line = consoleLine({ type: m.type(), text: m.text(), own: m.args().length === 0 })
     leaked.push(...line.leaked)
-    said.push(`${new Date().toISOString()} ${line.kept}`)
+    said.push(saidLine(m.type(), line))
     if (m.type() !== 'error') return
     // With where it was asked of, where the browser says: the address without what follows a
     // question mark. That is the browser's own account of the request, and a showing's address in it is taken out
@@ -402,7 +406,7 @@ export const noConnectionTo = (site) => new RegExp(`^WebSocket connection to '${
  */
 export const SENT_AS_IT_CLOSED = /^WebSocket is already in CLOSING or CLOSED state\.$/
 /** What the client of the live connection writes as the backend closes the connection by itself, for being asked too much at that moment. */
-const CLOSED_BY_BACKEND = /^log: WebSocket closed with code 1013\b/
+const CLOSED_BY_BACKEND = /^WebSocket closed with code 1013\b/
 /**
  * The same words where nobody closes or restarts anything. The backend ends a tab's live
  * connection by itself when a change the tab asked for could not be made for all the others
@@ -413,7 +417,7 @@ const CLOSED_BY_BACKEND = /^log: WebSocket closed with code 1013\b/
  */
 export const sentAsBackendClosed = (who, because) => {
   const before = who.said.length
-  const closings = () => who.said.slice(before).filter((line) => CLOSED_BY_BACKEND.test(line)).length
+  const closings = () => who.said.slice(before).filter(({ type, says }) => type === 'log' && CLOSED_BY_BACKEND.test(says)).length
   return { says: SENT_AS_IT_CLOSED, comesBack: true, times: () => 3 * closings(), may: true, because }
 }
 /** For a page that tried to take the tab it is shown in elsewhere and may not: by the address the tab is at. */
