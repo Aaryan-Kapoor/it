@@ -205,13 +205,15 @@ export const inT3 = (row: AppRow, machine: MachineRow | null, wantT3: boolean): 
  * that it did not answer, or has none, or names them to nobody outside a conversation. Nothing
  * where they are. A model is never made up in their place.
  */
-export function modelsSaid(row: AppRow, machine: MachineRow | null, wantT3: boolean): string | null {
+export function modelsSaid(row: AppRow, machine: MachineRow | null, wantT3: boolean, waiting = false): string | null {
   const { m, via, offered } = offeredBy(row, machine, wantT3)
   if (!m) return null
   const itself = appName(row.harness)
   const app = via === 't3' ? 'T3 Code' : itself
   if (!(MODEL_CHOOSERS as readonly string[]).includes(row.harness))
     return `${app} names its models only inside a conversation, so they cannot be listed here. It starts with the one set in ${app}.`
+  // That the machine has not said it is known only once all that the machines say is here
+  if (!offered && waiting) return `${app}’s models are still on their way.`
   if (!offered) return `${theirs(m.name)} has not said which models ${app} has. Where the It there is older than this one, update it.`
   const { models, why, more } = offered
   if (why === 'none')

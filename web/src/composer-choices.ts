@@ -86,6 +86,8 @@ export interface Choices {
   modelGone: string | null
   /** Whether that is only because the app has not said which models it has. */
   modelsUnsaid: boolean
+  /** Whether what the machines offer is still on its way to this tab. */
+  modelsWaiting: boolean
   /** The apps of the model menu's side list. */
   rows: AppRow[]
   /** The model chosen, or nothing for the app's own default. */
@@ -190,7 +192,8 @@ export function useChoices(those: readonly MachineRow[], now: number, { follows 
   const wantedModel = (brought ? over.model : null) ?? kept.model?.[cid]
   const chosenModel = modelNamed(offered, wantedModel)
   /** The models that are here are not all, and one that was chosen before is not among them by its own name: it is asked for by that name meanwhile. */
-  const awaited = waiting && wantedModel && chosenModel?.id !== wantedModel ? wantedModel : null
+  // Not for T3 Code, whose names are all there: an old short name is the one it stands for, since T3 Code has none
+  const awaited = waiting && wantedModel && chosenModel?.id !== wantedModel && !(chosenModel && app?.via === 't3') ? wantedModel : null
   const modelGone = (offered && !awaited && !chosenModel && wantedModel) || null
   const efforts = effortsOf(machine, app, chosenModel?.id ?? null)
   /** Whether its command takes an effort where no model is named. */
@@ -395,6 +398,7 @@ export function useChoices(those: readonly MachineRow[], now: number, { follows 
     instead,
     machineGone,
     modelGone,
+    modelsWaiting: waiting,
     modelsUnsaid: Boolean(offered?.why && offered.why !== 'none' && !offered.models.length),
     rows: appRows(machines, machine, now),
     model: awaited

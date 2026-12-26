@@ -281,9 +281,28 @@ try {
     noteSecret('the token of the browser that pressed the site’s controls', token)
     for (const harness of apps) await ask('mutation', 'machines:toggle', { machineId: id, harness, on: true }, token)
 
-    /** What comes over the live connection from here on, in which a list of machines is told by the one word that is in each of them. */
-    const came = []
-    page.on('websocket', (socket) => socket.on('framereceived', ({ payload }) => came.push(String(payload))))
+    /**
+     * This machine as each list of machines had it that came over the live connection. Only by its own
+     * row: the list comes again for whatever changes of any machine, as when the stack's own says
+     * which version is the newest, some seconds after it has started.
+     */
+    const rows = []
+    page.on('websocket', (socket) => {
+      const pieces = []
+      socket.on('framereceived', ({ payload }) => {
+        let said = JSON.parse(String(payload))
+        // A long answer comes in pieces
+        if (said.type === 'TransitionChunk') {
+          pieces.push(said.chunk)
+          if (pieces.length < said.totalParts) return
+          said = JSON.parse(pieces.splice(0).join(''))
+        }
+        for (const { value } of said.modifications ?? []) {
+          const row = Array.isArray(value) && value.find((m) => m?.id === id && m.wanted)
+          if (row) rows.push(JSON.stringify(row))
+        }
+      })
+    })
     await page.goto(APP)
     await page.locator('.pl-words').click({ position: { x: 90, y: 28 } })
     await page.locator('.cp-words').waitFor()
@@ -320,19 +339,19 @@ try {
     await side('Pi')
     const never = await shows([], /^Pi did not answer in time when it was asked which models it has\./)
     await sleep(1000)
-    // They were sent as the tab was opened, so that they would be seen here if they came again
-    const sent = came.some((frame) => frame.includes('"wanted"'))
-    came.length = 0
+    // It was sent as the tab was opened, so that it would be seen here if it came again with something new
+    const before = rows.at(-1)
+    rows.length = 0
     // A machine that says again that it is there, and an app's list that no tab from before is told of
     await reports()
     await models({ 'claude-code': { ...none, why: 'late' }, pi: claude('Llama 3') })
     const answered = await shows(['Llama 3'], /^$/)
     await sleep(1000)
-    const again = came.filter((frame) => frame.includes('"wanted"')).length
+    const again = rows.filter((row) => row !== before)
     check(
-      'and says so of an app that cannot be asked, and of one that never answered until it does, without the machines being sent to the tab again for it',
-      unasked === true && never === true && answered === true && came.some((frame) => frame.includes('Llama 3')) && sent && again === 0,
-      JSON.stringify({ unasked, never, answered, sent, again, came: came.length }),
+      'and says so of an app that cannot be asked, and of one that never answered until it does, without the machine being sent to the tab again for it',
+      unasked === true && never === true && answered === true && before !== undefined && again.length === 0,
+      JSON.stringify({ unasked, never, answered, before, again }),
     )
   })
 

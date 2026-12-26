@@ -121,7 +121,7 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
         ? modelRows(inView, c.machine, c.t3)
         : []
   /** What there is to say of the list of the app in view, where it is not all that the app has. */
-  const listSaid = !typed && view !== FAVOURITES && inView && (inView.here || inView.elsewhere) ? modelsSaid(inView, c.machine, c.t3) : null
+  const listSaid = !typed && view !== FAVOURITES && inView && (inView.here || inView.elsewhere) ? modelsSaid(inView, c.machine, c.t3, c.modelsWaiting) : null
   const stars = new Set(starred.map((x) => `${x.harness}:${x.id}`))
   /** Across apps, each model is said with its app's mark before it. */
   const marked = Boolean(typed) || view === FAVOURITES

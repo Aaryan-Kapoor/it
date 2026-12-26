@@ -914,6 +914,38 @@ describe('the model', () => {
     expect(starts()[0]!.args).toMatchObject({ harness: 'pi', effort: 'high' })
   })
 
+  test('of T3 Code, whose names are all in the machine’s record, an old short name is the model it stands for there, and not asked for as it is', async () => {
+    const t3 = { models: [{ id: 'claude-opus-5-6', label: 'Claude Opus 5.6' }], efforts: [] }
+    localStorage.setItem('it.start.choices', JSON.stringify({ app: { m1: 't3:claude-code' }, model: { 't3:claude-code': 'opus' } }))
+    offers = undefined
+    await shown([{ ...machine, starts: ['t3:claude-code'], startModels: { 't3:claude-code': t3 } }])
+    await open()
+    expect(control('model')!.textContent).toBe('Opus 5.6')
+    await type('go')
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts()[0]!.args).toMatchObject({ via: 't3', model: 'claude-opus-5-6' })
+  })
+
+  test('and until the lists are here the menu says that they are on their way, and not that a machine is too old to say', async () => {
+    const all = {
+      ...machine,
+      harnesses: [
+        { id: 'claude-code', version: '2.1.4', addon: 'connected' },
+        { id: 'pi', version: '0.84.2', addon: 'connected' },
+      ],
+      wanted: ['claude-code', 'pi'],
+      starts: ['claude-code', 'pi'],
+    }
+    offers = undefined
+    await shown([all])
+    await open()
+    await click(control('model'))
+    expect(pop()!.querySelector('.pop-list-said')).toBeNull()
+    await click(side('Pi'))
+    expect(pop()!.querySelector('.pop-list-said')!.textContent).toBe('Pi’s models are still on their way.')
+  })
+
   test('but for OpenCode, which takes an effort only with a model, and would be refused one without', async () => {
     const all = {
       ...machine,

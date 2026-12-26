@@ -808,6 +808,11 @@ describe('what the connector is offered', () => {
     expect(await offered()).toEqual(before)
     await f.laptop.mutation(api.workspaces.models, { startModels: late, asked: true })
     expect(await offered()).toEqual(late)
+    // The very same names are an app's own once it has given them, and stay where it does not answer after that
+    await f.laptop.mutation(api.workspaces.models, { startModels: before })
+    await f.laptop.mutation(api.workspaces.models, { startModels: before, asked: true })
+    await f.laptop.mutation(api.workspaces.models, { startModels: late, asked: true })
+    expect(await offered()).toEqual({ 'claude-code': { ...before['claude-code'], why: 'late' } })
   })
 
   test('OpenCode takes an effort only with the model it is a variant of', async () => {
