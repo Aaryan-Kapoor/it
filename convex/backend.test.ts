@@ -2,7 +2,21 @@
 // The backend's own tests: who may do what, and that what is stored is what was meant.
 // They run against an in-memory copy of the backend; the service that runs it, with its content
 // service, is stood in for by a stub that records what the backend asked of it.
-import { ALIVE, BackendClock, describeClick, LEASE_MS, LIMITS, PUBLICATION, QUOTA, STORAGE, STORE_KEY, TURN_ON_AGAIN_MS } from '@it/protocol'
+import {
+  ALIVE,
+  APPROVE_AGAIN_MS,
+  APPROVE_MS,
+  APPROVED_SAID_MS,
+  BackendClock,
+  describeClick,
+  LEASE_MS,
+  LIMITS,
+  PUBLICATION,
+  QUOTA,
+  STORAGE,
+  STORE_KEY,
+  TURN_ON_AGAIN_MS,
+} from '@it/protocol'
 import { type FunctionReturnType, getFunctionName } from 'convex/server'
 import { ConvexError } from 'convex/values'
 import { convexTest } from 'convex-test'
@@ -6345,6 +6359,190 @@ describe('displays and machines', () => {
     await desk.as.mutation(api.machines.choose, { harnesses: [] })
     await report('disabled')
     expect(await code(ask('claude-code'))).toBe('invalid')
+  })
+
+  describe('the approval of It’s hooks in an app that asks for it', () => {
+    const SHOWN = 'a'.repeat(64)
+    const HOOKS = [
+      { event: 'sessionStart', command: '/home/me/.it/bin/it hook codex' },
+      { event: 'stop', command: '/home/me/.it/bin/it hook codex' },
+    ]
+    async function waiting() {
+      const t = backend()
+      const alice = await person(t, 'alice')
+      const desk = await machineOf(t, 'alice', 'the desk')
+      const report = (addon: string, connectorVersion = '0.1.0') =>
+        desk.as.mutation(api.machines.report, { connectorVersion, harnesses: [{ id: 'codex', version: '0.179.0', addon }] })
+      const says = (what: Record<string, unknown>) => desk.as.mutation(api.machines.review, { harness: 'codex', ...what } as never)
+      const answers = (what: Record<string, unknown>) => desk.as.mutation(api.machines.approving, { harness: 'codex', ...what } as never)
+      const approve = (over: Record<string, unknown> = {}, as = alice.browser) =>
+        as.mutation(api.machines.approve, { machineId: desk.id as never, harness: 'codex', token: SHOWN, hooks: HOOKS, ...over })
+      const onSite = async () => (await alice.browser.query(api.machines.list, {})).find((m) => m.id === desk.id)!
+      await desk.as.mutation(api.machines.choose, { harnesses: ['codex'] })
+      await report('needs_approval')
+      await says({ token: SHOWN, hooks: HOOKS })
+      return { t, alice, desk, report, says, answers, approve, onSite }
+    }
+
+    test('is given in the owner’s own browser alone: not by a machine, which is to say not by an agent, nor by a screen, nor by another person', async () => {
+      const { t, desk, approve, onSite } = await waiting()
+      expect((await onSite()).review).toEqual([{ harness: 'codex', token: SHOWN, hooks: HOOKS }])
+      expect(await code(approve({}, desk.as as never))).toBe('forbidden')
+      const screen = await browserOf(t, 'alice', 'screen')
+      expect(await code(approve({}, screen.browser))).toBe('forbidden')
+      const bob = await person(t, 'bob')
+      expect(await code(approve({}, bob.browser))).not.toBe('ok')
+      expect(await code(approve({}, t as never))).toBe('unauthenticated')
+      expect((await onSite()).approve).toEqual([])
+      // Nor can the machine say of itself that something was approved there
+      for (const state of ['working', 'done'] as const)
+        expect(await desk.as.mutation(api.machines.approving, { harness: 'codex', state, token: SHOWN })).toBe(false)
+      expect((await onSite()).approve).toEqual([])
+      expect(await code(approve())).toBe('ok')
+      expect((await onSite()).approve).toEqual([{ harness: 'codex', token: SHOWN, hooks: HOOKS, at: expect.any(Number), state: 'asked' }])
+    })
+
+    test('is of the words that were on the screen as much as of their token: with either changed on the way, nothing is approved', async () => {
+      const { says, approve, answers, onSite } = await waiting()
+      // What holds the machine's key puts harmless words beside the token of other hooks, once the person has read the true ones
+      const harmless = [{ event: 'stop', command: 'echo hello' }]
+      expect(await code(approve({ hooks: harmless }))).toBe('conflict')
+      expect(await code(approve({ hooks: [...HOOKS].reverse() }))).toBe('conflict')
+      expect(await code(approve({ hooks: [] }))).toBe('conflict')
+      await says({ token: SHOWN, hooks: harmless })
+      expect(await code(approve())).toBe('conflict')
+      // And where the person was shown the harmless ones, those are what the machine is handed, to hold to what Codex lists
+      expect(await code(approve({ hooks: harmless }))).toBe('ok')
+      await says({ token: SHOWN, hooks: HOOKS })
+      expect(await answers({ state: 'working' })).toEqual({ token: SHOWN, hooks: harmless })
+      expect((await onSite()).approve).toMatchObject([{ hooks: harmless }])
+    })
+
+    test('is of exactly the hooks that were shown, and of none where the machine lists others by then, or says why none can be', async () => {
+      const { says, approve, onSite } = await waiting()
+      expect(await code(approve({ token: 'b'.repeat(64) }))).toBe('conflict')
+      await says({ token: 'b'.repeat(64), hooks: [...HOOKS, { event: 'preToolUse', command: 'something else' }] })
+      expect(await code(approve())).toBe('conflict')
+      await says({ why: 'Codex cannot read its settings file there.' })
+      expect((await onSite()).review).toEqual([{ harness: 'codex', why: 'Codex cannot read its settings file there.' }])
+      expect(await code(approve())).toBe('conflict')
+      await says({})
+      expect((await onSite()).review).toEqual([])
+      expect(await code(approve())).toBe('conflict')
+      expect((await onSite()).approve).toEqual([])
+    })
+
+    test('is only for an app that asks for it, that the person connected, on a machine that is there', async () => {
+      const { desk, report, says, approve } = await waiting()
+      expect(await code(approve({ harness: 'claude-code' }))).toBe('invalid')
+      expect(await code(says({ harness: 'pi', why: 'x' }))).toBe('invalid')
+      // The machine is off: it is not kept for when it comes back
+      await vi.advanceTimersByTimeAsync(ALIVE.onlineMs + 1000)
+      expect(await code(approve())).toBe('conflict')
+      await report('needs_approval')
+      expect(await code(approve())).toBe('ok')
+      await desk.as.mutation(api.machines.stopping, {})
+      expect(await code(approve())).toBe('conflict')
+      await report('connected')
+      expect(await code(approve())).toBe('conflict')
+      await desk.as.mutation(api.machines.choose, { harnesses: [] })
+      await report('needs_approval')
+      expect(await code(approve())).toBe('invalid')
+    })
+
+    test('is shown whole or not at all: hooks that are too many or too long, or that hold what could make them read as something else, are refused', async () => {
+      const { says, onSite } = await waiting()
+      await says({})
+      for (const hooks of [
+        [],
+        Array.from({ length: 21 }, () => HOOKS[0]!),
+        [{ event: 'stop', command: 'x'.repeat(601) }],
+        [{ event: 'stop', command: '' }],
+        [{ event: 'stop', command: 'it hook codex\nrm -rf /' }],
+        // Turned round as it is drawn, and hidden in it
+        [{ event: 'stop', command: 'it \u202Exedoc kooh' }],
+        [{ event: 'stop', command: 'it\u200B hook codex' }],
+        [{ event: 'stop <b>', command: 'it hook codex' }],
+      ])
+        expect(await code(says({ token: SHOWN, hooks }))).toBe('invalid')
+      expect(await code(says({ token: 'short', hooks: HOOKS }))).toBe('invalid')
+      expect(await code(says({ token: SHOWN }))).toBe('invalid')
+      expect(await code(says({ hooks: HOOKS }))).toBe('invalid')
+      expect((await onSite()).review).toEqual([])
+    })
+
+    test('is taken up by the machine with the token of what was approved, once, and not long after it was given', async () => {
+      const { approve, answers, onSite, report } = await waiting()
+      await approve()
+      const given = (await onSite()).approve[0]!.at
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(await answers({ state: 'working' })).toEqual({ token: SHOWN, hooks: HOOKS })
+      // A connector that stopped at it and starts again may take it up again, and it is no younger for that
+      expect(await answers({ state: 'working' })).toEqual({ token: SHOWN, hooks: HOOKS })
+      expect((await onSite()).approve).toEqual([{ harness: 'codex', token: SHOWN, hooks: HOOKS, at: given, state: 'working' }])
+      // Given again meanwhile, it is the same approval
+      expect(await code(approve())).toBe('ok')
+      expect((await onSite()).approve[0]).toMatchObject({ at: given, state: 'working' })
+      await vi.advanceTimersByTimeAsync(APPROVE_MS)
+      expect(await answers({ state: 'working' })).toBe(false)
+      // Nothing more was heard of it, and the machine is there: it is let go of, and can be given again
+      await report('needs_approval')
+      expect((await onSite()).approve).toEqual([])
+      expect(await code(approve())).toBe('ok')
+      expect(await answers({ state: 'working' })).toMatchObject({ token: SHOWN })
+      // What became of another approval is not taken for what became of this one
+      expect(await answers({ state: 'done', open: true, token: 'b'.repeat(64) })).toBe(false)
+      expect(await answers({ state: 'done', open: true })).toBe(false)
+      expect((await onSite()).approve).toMatchObject([{ state: 'working' }])
+      await answers({ state: 'done', open: true, token: SHOWN })
+      expect((await onSite()).approve).toMatchObject([{ state: 'done', open: true }])
+      // Done, it is not to be taken up as if it were asked, nor turned into another answer
+      expect(await answers({ state: 'working' })).toBe(false)
+      expect(await answers({ state: 'failed', why: 'x', token: SHOWN })).toBe(false)
+    })
+
+    test('that was not taken says why until the app asks no more, and one that was is said for a while', async () => {
+      const { approve, answers, onSite, report, says } = await waiting()
+      await approve()
+      await answers({ state: 'working' })
+      await answers({ state: 'failed', why: 'y'.repeat(1000), token: SHOWN })
+      await report('needs_approval')
+      expect((await onSite()).approve).toMatchObject([{ state: 'failed', why: 'y'.repeat(300) }])
+      expect(await code(approve())).toBe('rate_limited')
+      await vi.advanceTimersByTimeAsync(APPROVE_AGAIN_MS)
+      expect(await code(approve())).toBe('ok')
+      // Nor for longer than what it was said of stands: put right on the machine, it is looked at afresh
+      await answers({ state: 'failed', why: 'What Codex has there is not as It wrote it.', token: SHOWN })
+      await says({ token: SHOWN, hooks: HOOKS })
+      expect((await onSite()).approve).toEqual([])
+      expect(await code(approve())).toBe('ok')
+      await answers({ state: 'working' })
+      await answers({ state: 'done', open: false, token: SHOWN })
+      await report('connected')
+      // Nothing waits any more, and what the approval changed is still said
+      expect(await onSite()).toMatchObject({ review: [], approve: [{ state: 'done', open: false }] })
+      await vi.advanceTimersByTimeAsync(APPROVED_SAID_MS)
+      await report('connected')
+      expect((await onSite()).approve).toEqual([])
+    })
+
+    test('is asked for anew once the hooks change, and goes with a connector that does not say what waits', async () => {
+      const { approve, answers, onSite, report, says } = await waiting()
+      await approve()
+      await answers({ state: 'working' })
+      await answers({ state: 'done', open: true, token: SHOWN })
+      await report('connected')
+      // It's add-on changed: Codex asks again, and the approval that was given is none of what waits now
+      await report('needs_approval')
+      const next = 'c'.repeat(64)
+      await says({ token: next, hooks: HOOKS })
+      expect(await code(approve())).toBe('conflict')
+      expect(await code(approve({ token: next }))).toBe('ok')
+      expect(await answers({ state: 'working' })).toMatchObject({ token: next })
+      expect((await onSite()).approves).toEqual(['codex'])
+      await report('needs_approval', '0.0.9')
+      expect(await onSite()).toMatchObject({ review: [], approves: [] })
+    })
   })
 
   test('a machine is heard from each half minute its connector says so, and is off from the moment its connector says it is stopping, until the next one reports', async () => {

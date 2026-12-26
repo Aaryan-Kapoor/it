@@ -2402,11 +2402,12 @@ function useStatusSaid({
   if (readiness && readiness.state !== 'connected' && slow) {
     const app = agent ?? 'Its agent app'
     const prefix = `${sent}${waiting > 1 ? ` (${waiting})` : ''}. `
+    const codexTrust = CODEX_TRUST.replace('under Machines', `under Machines${yours}`)
     const reason =
       readiness.state === 'needs_approval'
         ? readiness.queue
-          ? `${app}’s hooks need approval. A conversation that is open there still gets what you do. ${CODEX_TRUST}. ${NOTHING_IN_T3}`
-          : `${app}’s add-on needs approval. ${readiness.harness === 'codex' ? `${CODEX_TRUST}. ${NOTHING_IN_T3}` : 'Open the app to review it'}`
+          ? `${app}’s hooks need approval. A conversation that is open there still gets what you do. ${codexTrust}. ${NOTHING_IN_T3}`
+          : `${app}’s add-on needs approval. ${readiness.harness === 'codex' ? `${codexTrust}. ${NOTHING_IN_T3}` : 'Open the app to review it'}`
         : readiness.state === 'disabled'
           ? `It’s add-on is turned off in ${agent ?? 'its agent app'} on ${machine ?? 'its machine'}, so this does not reach its conversation by itself. Turn it back on under Machines${yours}`
           : readiness.state === 'connecting'

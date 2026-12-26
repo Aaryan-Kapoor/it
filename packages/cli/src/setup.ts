@@ -32,6 +32,7 @@ import { CODEX_MIN_VERSION, HARNESSES, type Harness, newer as newerVersion } fro
 import type { AddonRuntime } from './addon-runtime'
 import { ADDONS, LICENSE } from './addons.generated'
 import { claudeDefaultFolder } from './claude-open'
+import { approveCodexHooks, type CodexHere, codexHooks, NotApproved, type Ours, type Shown, type Why } from './codex-approval'
 import { CODEX_RULES, CODEX_RULES_REL, codexConfig, codexRulesWarning } from './codex-settings'
 import { hookSeenFile } from './home'
 import { harnessEnv, home, inHome, Problem, readJson, rename, VERSION, writePrivate } from './lib'
@@ -598,6 +599,16 @@ export function shortPath(file: string): string | null {
   return found
 }
 
+/** The commands of the hooks in a hooks.json, each as it is written there: none where it cannot be read. */
+function hookCommands(hooks: string | null): unknown[] {
+  try {
+    const said = JSON.parse(hooks ?? '') as { hooks?: Record<string, { hooks?: { command?: unknown }[] }[]> }
+    return Object.values(said.hooks ?? {}).flatMap((groups) => groups.flatMap((group) => (group.hooks ?? []).map((hook) => hook.command)))
+  } catch {
+    return []
+  }
+}
+
 /**
  * Why Codex cannot run the hooks in It's add-on as they are written in `hooks`, its hooks.json:
  * on Windows, a command whose address is in quotes, which PowerShell does not run. Undefined
@@ -605,14 +616,7 @@ export function shortPath(file: string): string | null {
  */
 export function hookUnrunnable(hooks: string | null, windows = process.platform === 'win32'): string | undefined {
   if (!windows || hooks === null) return undefined
-  let commands: unknown[] = []
-  try {
-    const said = JSON.parse(hooks) as { hooks?: Record<string, { hooks?: { command?: unknown }[] }[]> }
-    commands = Object.values(said.hooks ?? {}).flatMap((groups) => groups.flatMap((group) => (group.hooks ?? []).map((hook) => hook.command)))
-  } catch {
-    return undefined
-  }
-  return commands.some((command) => typeof command === 'string' && command.startsWith('"')) ? HOOKS_UNRUNNABLE : undefined
+  return hookCommands(hooks).some((command) => typeof command === 'string' && command.startsWith('"')) ? HOOKS_UNRUNNABLE : undefined
 }
 export const HOOKS_UNRUNNABLE =
   'Codex cannot run It’s hooks, and says that a hook failed at every turn: it runs each one in PowerShell, which cannot run a program whose path is in quotes, and the path of It’s folder needs them, for a space or another character in it, while Windows gives that folder no short name that does not. It hands Codex no click until that changes: what is done on a page waits for `it wait`.'
@@ -624,6 +628,15 @@ export const HOOKS_UNRUNNABLE =
  */
 const hooksUnsafe = (hooks: string | null) => hookUnrunnable(hooks) !== undefined && /[“”„]/.test(hooks ?? '')
 
+/** What It writes into a file of an add-on, whose hooks run `command`. */
+function addonText(id: Harness, rel: string, text: string, command: string): string {
+  // A hook is one fixed command at one fixed address; all the logic is inside this program
+  // Put into the JSON as a value, so that whatever the address contains it stays one string
+  if (rel.endsWith('hooks.json')) return text.replaceAll(JSON.stringify(`it hook ${id}`), JSON.stringify(command))
+  // The note of which It folder the add-on comes from says this one
+  if (path.basename(rel) === HOME_NOTE) return `${JSON.stringify({ ...(readNote(text) ?? {}), home: thisHome() }, null, 1)}\n`
+  return itHomeWritten(text)
+}
 /** Writes an add-on's files where the harness will install them from. */
 export function unpack(id: Harness): string {
   const addon = ADDONS[id]
@@ -644,13 +657,7 @@ export function unpack(id: Harness): string {
     makeWithin(home(), path.dirname(file))
     const found = lookAt(home(), file)
     if (found.is !== 'file' && found.is !== 'none') throw new Error(`${file} cannot be replaced safely, so it was left as it is`)
-    // A hook is one fixed command at one fixed address; all the logic is inside this program
-    // Put into the JSON as a value, so that whatever the address contains it stays one string
-    let content: string
-    if (rel.endsWith('hooks.json')) content = text.replaceAll(JSON.stringify(`it hook ${id}`), JSON.stringify(command))
-    // The note of which It folder the add-on comes from says this one
-    else if (path.basename(rel) === HOME_NOTE) content = `${JSON.stringify({ ...(readNote(text) ?? {}), home: thisHome() }, null, 1)}\n`
-    else content = itHomeWritten(text)
+    const content = addonText(id, rel, text, command)
     // A registered marketplace must keep its manifest and ownership note throughout an upgrade.
     // Replacing whole files in place leaves those proofs readable if unpacking stops, so the
     // next setup or disconnect can pass the same ownership checks.
@@ -719,6 +726,13 @@ interface Adapter {
    * changes on its own. The add-on is then put in again.
    */
   stale?(at: Place, was: Installation | undefined): boolean
+  /**
+   * Whether the app runs something else than this version writes, though it is the version that
+   * was put in: changed in the app since, by whoever. Setup puts the add-on in again for it, as an
+   * upgrade run at a terminal does, and the connector, which nobody asked, leaves it, and says
+   * that it is not as It wrote it.
+   */
+  changed?(at: Place): boolean
   /**
    * `wrote` records ownership before a file changes and after its replacement finishes. `restart`
    * says that the app reads something new only once it starts again, though the build of the
@@ -1198,6 +1212,10 @@ const ADAPTERS: Partial<Record<Harness, Adapter>> = {
       const written = textOf(path.join(addonDir('codex'), ...CODEX_HOOKS_REL.split('/')))
       return hookUnrunnable(written) !== undefined && !addonHookCommand('codex', shim()).startsWith('"')
     },
+    changed(at) {
+      const { wrote, runs } = codexOurs(settingsAt(at, 'CODEX_HOME', '.codex'))
+      return runs !== null && runs !== wrote
+    },
     async remove(at, was) {
       if (await unplaced(this, at, was)) return NOWHERE
       const env = envAt(this.profile, at)
@@ -1232,41 +1250,47 @@ const textOf = (file: string): string | null => {
   }
 }
 
+/** What a folder holds, by the names in it: another folder, or a file's bytes. */
+type Held = Map<string, Held | Buffer>
 /**
  * What Codex takes a plugin's contents to be, as Codex 0.167 reckons them for its approval of the
  * plugin's hooks (`plugin_content_hash` in Codex's hooks engine): every entry under the plugin's
  * folder, by its path in the folder, its kind, and a file's length and bytes, in the order of the
- * entries' names, leaving out what Python makes of itself. Null where the folder cannot be read
- * whole, or holds something Codex would refuse, such as a link.
+ * entries' names.
  */
-export function codexPluginHash(root: string): string | null {
+function pluginHash(held: Held): string {
   const length = (n: number) => {
     const b = Buffer.alloc(8)
     b.writeBigUInt64LE(BigInt(n))
     return b
   }
-  try {
-    if (!lstatSync(root).isDirectory()) return null
-    const hash = createHash('sha256').update('codex-plugin-bundle-v1')
-    const pending = [root]
-    while (pending.length) {
-      const at = pending.pop()!
-      const rel = path.relative(root, at)
-      const name = path.basename(rel)
-      if (rel && (name === '__pycache__' || name === '.venv' || name.endsWith('.pyc') || name.endsWith('.egg-info'))) continue
-      const said = Buffer.from(rel)
-      hash.update(length(said.length)).update(said)
+  const hash = createHash('sha256').update('codex-plugin-bundle-v1')
+  const put = (rel: string, what: Held | Buffer) => {
+    const said = Buffer.from(rel)
+    hash.update(length(said.length)).update(said)
+    if (Buffer.isBuffer(what)) return void hash.update('file').update(length(what.length)).update(what)
+    hash.update('directory')
+    for (const name of [...what.keys()].sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))) put(path.join(rel, name), what.get(name)!)
+  }
+  put('', held)
+  return `sha256:${hash.digest('hex')}`
+}
+/** The same of a plugin's folder, leaving out what Python makes of itself, as Codex does. Null where it cannot be read whole, or holds something Codex would refuse, such as a link. */
+export function codexPluginHash(root: string): string | null {
+  const read = (folder: string): Held => {
+    const held: Held = new Map()
+    for (const name of readdirSync(folder)) {
+      if (name === '__pycache__' || name === '.venv' || name.endsWith('.pyc') || name.endsWith('.egg-info')) continue
+      const at = path.join(folder, name)
       const kind = lstatSync(at)
-      if (kind.isDirectory()) {
-        hash.update('directory')
-        const entries = readdirSync(at).sort((a, b) => Buffer.compare(Buffer.from(a), Buffer.from(b)))
-        for (const entry of entries.reverse()) pending.push(path.join(at, entry))
-      } else if (kind.isFile()) {
-        const bytes = readFileSync(at)
-        hash.update('file').update(length(bytes.length)).update(bytes)
-      } else return null
+      if (kind.isDirectory()) held.set(name, read(at))
+      else if (kind.isFile()) held.set(name, readFileSync(at))
+      else throw new Error('neither a file nor a folder')
     }
-    return `sha256:${hash.digest('hex')}`
+    return held
+  }
+  try {
+    return lstatSync(root).isDirectory() ? pluginHash(read(root)) : null
   } catch {
     return null
   }
@@ -1287,21 +1311,26 @@ const tomlString = (text: string): string | undefined => {
   return m ? (m[1] !== undefined ? m[1].replace(/\\(["\\])/g, '$1') : m[2]) : undefined
 }
 
+/** The key Codex keeps an approval under, by the hook's own text, bare or in either quotation mark. */
+const TRUST_KEY = /(?:^|\.)\s*(?:trusted_hash|"trusted_hash"|'trusted_hash')\s*$/
+const TRUST_IN_TABLE = /(?:^|[{,])\s*(?:trusted_hash|"trusted_hash"|'trusted_hash')\s*=/
 /** The key Codex keeps the approved contents under, bare or in either quotation mark. */
 const CONTENT_KEY = /(?:^|\.)\s*(?:trusted_content_hash|"trusted_content_hash"|'trusted_content_hash')\s*$/
 const CONTENT_IN_TABLE = /(?:^|[{,])\s*(?:trusted_content_hash|"trusted_content_hash"|'trusted_content_hash')\s*=/
 
 /**
  * The contents of It's plugin that Codex approved the hooks of, as Codex keeps them for each hook
- * in its settings (`trusted_content_hash` under `[hooks.state."it-bridge@it:..."]`), whether any
- * hook of It's is noted there at all, and whether a value of It's could not be read. A Codex
- * before 0.167 noted no contents, and approved a hook by its own text alone. Codex writes each
+ * in its settings (`trusted_content_hash` under `[hooks.state."it-bridge@it:..."]`), how many
+ * hooks of It's have an approval noted there at all, and whether a value of It's could not be
+ * read. A Codex before 0.167 noted no contents, and approved a hook by its own text alone
+ * (`trusted_hash`). One that the person switched off is noted there too (`enabled = false`),
+ * approved or not, and that is no approval. Codex writes each
  * hook as a table of its own, and a person may write the same as dotted keys or an inline table,
  * with either kind of quotation mark: all of those are read.
  */
-export function codexApproved(config: string): { noted: boolean; contents: string[]; unread: boolean } {
+export function codexApproved(config: string): { noted: number; contents: string[]; unread: boolean } {
   const contents: string[] = []
-  let noted = false
+  const noted = new Set<string>()
   let unread = false
   let table = ''
   const ours = (key: string) => /(^|\.)\s*["']it-bridge@it:/.test(key) && /^\s*hooks\s*\.\s*state\s*\./.test(key)
@@ -1311,27 +1340,28 @@ export function codexApproved(config: string): { noted: boolean; contents: strin
     if (header) {
       // An array of tables is never It's
       table = header[1] === '[[' ? '\u0000' : header[2]!
-      noted ||= ours(table)
       continue
     }
     const pair = /^\s*((?:[^=\s"']+|"(?:[^"\\]|\\.)*"|'[^']*'|\s*\.\s*)+?)\s*=\s*(.*)$/.exec(line)
     if (!pair) continue
     const key = table ? `${table}.${pair[1]}` : pair[1]!
     if (!ours(key)) continue
-    noted = true
     const value = pair[2]!
+    const inTable = value.trimStart().startsWith('{')
+    if (TRUST_KEY.test(pair[1]!) || CONTENT_KEY.test(pair[1]!) || (inTable && (TRUST_IN_TABLE.test(value) || CONTENT_IN_TABLE.test(value))))
+      noted.add(/["'](it-bridge@it:[^"']*)["']/.exec(key)?.[1] ?? key)
     if (CONTENT_KEY.test(pair[1]!)) {
       const said = tomlString(value)
       if (said === undefined) unread = true
       else contents.push(said)
-    } else if (value.trimStart().startsWith('{') && CONTENT_IN_TABLE.test(value)) {
+    } else if (inTable && CONTENT_IN_TABLE.test(value)) {
       const at = CONTENT_IN_TABLE.exec(value)!
       const said = tomlString(value.slice(at.index + at[0].length))
       if (said === undefined) unread = true
       else contents.push(said)
     }
   }
-  return { noted, contents, unread }
+  return { noted: noted.size, contents, unread }
 }
 
 /**
@@ -1384,6 +1414,8 @@ export function codexHooksPending(home = process.env.CODEX_HOME || path.join(os.
   const { noted, contents, unread } = codexApproved(codexConfig(home) || '')
   if (unread) return false
   const folder = codexPluginFolder(home)
+  // Approved one by one in Codex, and not all of them: it goes on asking for the rest, and runs none of those
+  if (noted && noted < hookCommands(folder ? textOf(path.join(folder, 'hooks', 'hooks.json')) : null).length) return true
   const now = () => (folder ? codexPluginHash(folder) : null)
   if (contents.length) {
     const hash = now()
@@ -1404,6 +1436,129 @@ export function codexHooksPending(home = process.env.CODEX_HOME || path.join(os.
 }
 
 /**
+ * What this It writes for Codex, and what Codex has, as an approval of its hooks is held to
+ * (codex-approval.ts). What It writes is made here from the program itself, and read from no file
+ * in It's folder, which another program could have changed as well as Codex's copy. Only the
+ * command is taken from the copy, where it is one of those It writes: which launcher It names
+ * depends on how it was set up (`shim`).
+ */
+function codexOurs(codexHome: string): Ours {
+  const folder = codexPluginFolder(codexHome)
+  const commands = new Set(hookCommands(folder ? textOf(path.join(folder, 'hooks', 'hooks.json')) : null))
+  const [found] = commands
+  const launchers = ['it.exe', 'it.cmd', 'it-here.cmd', 'it', 'it-here'].map((name) => inHome('bin', name))
+  // The installed program names itself by the path it was started with
+  if (launchers.some((file) => oneFile(process.execPath, file))) launchers.push(process.execPath)
+  const command = commands.size === 1 && typeof found === 'string' && launchers.some((it) => addonHookCommand('codex', it) === found) ? found : ''
+  const held: Held = new Map()
+  for (const [rel, text] of Object.entries(ADDONS.codex?.files ?? {})) {
+    const words = rel.split('/')
+    if (words[0] !== 'plugins' || words[1] !== PLUGIN) continue
+    let at = held
+    for (const word of words.slice(2, -1)) {
+      const inner = at.get(word)
+      const next: Held = inner instanceof Map ? inner : new Map()
+      at.set(word, next)
+      at = next
+    }
+    at.set(words.at(-1)!, Buffer.from(addonText('codex', rel, text, command)))
+  }
+  return {
+    plugin: `${PLUGIN}@${MARKET}`,
+    command,
+    wrote: command ? pluginHash(held) : null,
+    runs: folder ? codexPluginHash(folder) : null,
+  }
+}
+/** Where Codex is asked: with the settings it runs with here, and from It's own folder, which is no project of anybody's. */
+const codexHere = (command: readonly string[] | null): { at: CodexHere; ours: Ours } => {
+  const env = harnessEnv()
+  return { at: { command: command ?? [], env, cwd: home() }, ours: codexOurs(env.CODEX_HOME || path.join(os.homedir(), '.codex')) }
+}
+/**
+ * What Codex's answer about It's hooks rests on here, in few letters: Codex's settings, and what
+ * its copy of the plugin holds. While this stays the same, so does what there is to approve.
+ */
+export function hooksStandOn(at = harnessEnv().CODEX_HOME || path.join(os.homedir(), '.codex')): string {
+  const folder = codexPluginFolder(at)
+  return createHash('sha256')
+    .update(JSON.stringify([codexConfig(at), folder ? codexPluginHash(folder) : null]))
+    .digest('hex')
+}
+/** What is said on the site of hooks that could not be approved from there: a sentence for the person, which holds nothing Codex printed, and a word for the log. */
+export interface NotFromHere {
+  ok: false
+  why: string
+  code: Why | 'busy' | 'nothing_waits'
+}
+const IN_CODEX = 'start Codex on that machine and choose “Trust all and continue” there.'
+function notFromHere(err: unknown): NotFromHere {
+  const {
+    why,
+    names: { line, off, setting },
+  } = err instanceof NotApproved ? err : new NotApproved('ended')
+  const said: Record<Why, string> = {
+    missing: 'Codex’s command could not be started there, so nothing was approved.',
+    timeout: `Codex did not answer in time there. It asks again in a few minutes. Or ${IN_CODEX}`,
+    ended: `Codex stopped before it had answered there. It asks again in a few minutes. Or ${IN_CODEX}`,
+    unknown: `This version of Codex does not take an approval from It, so nothing was approved. Instead, ${IN_CODEX}`,
+    settings: `Codex cannot read its settings file there${line ? `, which has a mistake on line ${line}` : ''}. Nothing was approved.`,
+    hooks_off: `Codex has hooks turned off altogether there, with \`${setting} = false\` under \`[features]\` in its settings, so it would run none that you approve.`,
+    switched_off: `${off === undefined ? 'Hooks' : off === 1 ? 'One of the hooks' : `${off} of the hooks`} of It’s ${off === 1 ? 'is' : 'are'} switched off in Codex there, which would not run ${off === 1 ? 'it' : 'them'} though you approved. Switch ${off === 1 ? 'it' : 'them'} on with \`/hooks\` in Codex on that machine.`,
+    not_listed: 'Codex lists no hooks of It’s there, so there is nothing to approve. Run `it setup` in a terminal on that machine.',
+    not_ours: 'What Codex has under It’s name there is not as It wrote it, so It does not approve it. Run `it setup` in a terminal on that machine.',
+    changed: 'It’s hooks there changed after you looked at them, so nothing was approved. Look at them again.',
+    late: 'It took too long on that machine to get to your approval, so nothing was approved. Look at the hooks again.',
+    refused: `Codex refused to note the approval, so nothing was approved. Instead, ${IN_CODEX}`,
+    still_asked: `Codex took the approval and still asks for it. Instead, ${IN_CODEX}`,
+  }
+  return { ok: false, why: said[why], code: why }
+}
+/** It's hooks as Codex has them on this machine, for the person to be shown on the site. `command` is the words that start Codex, or null where it was not found. */
+export async function hooksToApprove(command: readonly string[] | null): Promise<({ ok: true } & Shown) | NotFromHere> {
+  const { at, ours } = codexHere(command)
+  return codexHooks(at, ours).then(
+    ({ token, hooks, waiting }) =>
+      waiting
+        ? { ok: true as const, token, hooks }
+        : {
+            ok: false as const,
+            why: 'Codex says that it has your approval. If what you do on a page still does not reach it, start Codex again on that machine.',
+            code: 'nothing_waits' as const,
+          },
+    notFromHere,
+  )
+}
+/**
+ * Has Codex note that the person approved It's hooks, as they did on the site, where those are
+ * still the hooks they were shown, as `shown` has them. Only the connector calls this, and
+ * only for an approval that It says the person gave: no command of `it`'s does it, and nothing
+ * that an agent or a page can ask of this machine. The add-ons are not changed while it runs,
+ * so it waits for a change that is under way, which can take minutes: `stands` says, once it is
+ * about to be noted, whether the approval is still one that the person has given.
+ */
+export async function approveHooks(
+  command: readonly string[] | null,
+  shown: Shown,
+  stands: () => Promise<boolean>,
+): Promise<{ ok: true; open: boolean } | NotFromHere> {
+  let answer: { ok: true; open: boolean } | NotFromHere | undefined
+  try {
+    await inTurn(async () => {
+      const { at, ours } = codexHere(command)
+      answer = await approveCodexHooks(at, ours, shown, stands).then((r) => ({ ok: true as const, ...r }), notFromHere)
+    })
+  } catch {}
+  return (
+    answer ?? {
+      ok: false,
+      why: 'Another change to the add-ons on that machine was still under way, so nothing was approved. Try again in a moment.',
+      code: 'busy',
+    }
+  )
+}
+
+/**
  * Whether T3 Code is on this machine, by the folder it keeps its things in. Codex never asks
  * there whether to trust It's hooks, since T3 Code neither shows Codex's review of them nor runs
  * them without it, and what is done on a page reaches a thread of T3 Code through T3 Code itself.
@@ -1412,7 +1567,7 @@ export const t3Here = (): boolean => existsSync(path.join(process.env.T3CODE_HOM
 
 /** What is left to do in Codex, wherever it runs, until it has run It's hooks. */
 export const CODEX_APPROVE =
-  'Start Codex again, and choose "Trust all and continue" when it says the hooks need review. Until then a Codex that is already open may ask before every `it` command, runs none of It’s hooks, and gets a click only as a new message once it is idle.'
+  'Start Codex again, and choose "Trust all and continue" when it says the hooks need review, or approve them on It’s site, under Machines. Until they are approved, Codex runs none of It’s hooks, and gets a click only as a new message once it is idle. A Codex that is already open may ask before every `it` command until it is started again.'
 /** What is said beside it where T3 Code is on this machine, so that nobody looks there for a review that never comes. */
 export const CODEX_IN_T3 = 'In T3 Code, Codex never asks this, and nothing needs approving there: what you do on a page reaches its threads through T3 Code.'
 
@@ -2381,6 +2536,7 @@ export async function connect(
   // The same where a file this program may write is not as this version would have it, though
   // the add-on's own version is this one: Codex's rules, which are no part of it
   if (doing === 'nothing' && adapter.stale?.(at, was)) doing = 'install'
+  if (doing === 'nothing' && !forLog && adapter.changed?.(at)) doing = 'install'
   if (doing === 'nothing') {
     if (id === 'codex') {
       const warning = codexRulesWarning(settingsAt(at, 'CODEX_HOME', '.codex'))

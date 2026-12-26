@@ -3867,8 +3867,8 @@ describe('on Windows', () => {
           commands('codex').filter((said) => said === 'plugin add it-bridge@it'),
           via,
         ).toHaveLength(1)
-        // Codex copies the plugin anew as it adds it
-        put(copy, read(written))
+        // Codex copies the plugin anew as it adds it, and whole
+        cpSync(path.dirname(path.dirname(written)), path.dirname(path.dirname(copy)), { recursive: true })
         ran = []
         expect((await connect('codex', () => {})).addon, via).not.toBe('error')
         expect(

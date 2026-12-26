@@ -79,13 +79,13 @@ describe('the contents of It’s plugin, as Codex reckons them', () => {
 
 describe('what Codex’s settings say of its approval of It’s hooks', () => {
   test('the contents approved for each hook, and that one is noted at all', () => {
-    expect(codexApproved(approved('sha256:bb'))).toEqual({ noted: true, contents: ['sha256:bb', 'sha256:bb'], unread: false })
-    expect(codexApproved(approved(null))).toEqual({ noted: true, contents: [], unread: false })
+    expect(codexApproved(approved('sha256:bb'))).toEqual({ noted: 2, contents: ['sha256:bb', 'sha256:bb'], unread: false })
+    expect(codexApproved(approved(null))).toEqual({ noted: 2, contents: [], unread: false })
     // Another plugin's approval, or a value outside It's tables, is not It's
     expect(
       codexApproved('[hooks.state."other@x:hooks/hooks.json:stop:0:0"]\ntrusted_content_hash = "sha256:cc"\n[model]\ntrusted_content_hash = "sha256:dd"\n'),
     ).toEqual({
-      noted: false,
+      noted: 0,
       contents: [],
       unread: false,
     })
@@ -103,19 +103,19 @@ describe('what Codex’s settings say of its approval of It’s hooks', () => {
       `[hooks.state.${key}]\ntrusted_content_hash = '''sha256:bb'''\n`,
       `[hooks.state.${key}]\ntrusted_content_hash = """sha256:bb"""\n`,
     ])
-      expect([config, codexApproved(config)]).toEqual([config, { noted: true, contents: ['sha256:bb'], unread: false }])
+      expect([config, codexApproved(config)]).toEqual([config, { noted: 1, contents: ['sha256:bb'], unread: false }])
   })
 
   test('an array of tables after It’s ends It’s table, and a value of It’s that is no string cannot be read', () => {
     const key = '"it-bridge@it:hooks/hooks.json:stop:0:0"'
     expect(codexApproved(`[hooks.state.${key}]\ntrusted_hash = "sha256:aa"\n[[other]]\ntrusted_content_hash = "sha256:cc"\n`)).toEqual({
-      noted: true,
+      noted: 1,
       contents: [],
       unread: false,
     })
-    expect(codexApproved(`[hooks.state.${key}]\ntrusted_content_hash = 12\n`)).toEqual({ noted: true, contents: [], unread: true })
+    expect(codexApproved(`[hooks.state.${key}]\ntrusted_content_hash = 12\n`)).toEqual({ noted: 1, contents: [], unread: true })
     // A string over several lines is not read, and is said so, rather than taken for an empty one
-    expect(codexApproved(`[hooks.state.${key}]\ntrusted_content_hash = '''\nsha256:bb'''\n`)).toEqual({ noted: true, contents: [], unread: true })
+    expect(codexApproved(`[hooks.state.${key}]\ntrusted_content_hash = '''\nsha256:bb'''\n`)).toEqual({ noted: 1, contents: [], unread: true })
   })
 })
 
@@ -137,6 +137,35 @@ describe('whether Codex has yet to run It’s hooks', () => {
     expect(codexHooksPending(codex)).toBe(false)
     writeFileSync(path.join(codex, 'config.toml'), '')
     writeFileSync(path.join(tmp, '.it', 'addons', 'codex.hooks-seen'), '')
+    expect(codexHooksPending(codex)).toBe(false)
+  })
+
+  test('yes where all that is noted of It’s hooks is that the person switched one off, which is no approval, in any way TOML has of saying it', () => {
+    const key = '"it-bridge@it:hooks/hooks.json:stop:0:0"'
+    for (const off of [`[hooks.state.${key}]\nenabled = false\n`, `[hooks.state]\n${key} = { enabled = false }\n`, `[hooks.state]\n${key}.enabled = false\n`]) {
+      expect([off, codexApproved(off)]).toEqual([off, { noted: 0, contents: [], unread: false }])
+      writeFileSync(path.join(codex, 'config.toml'), off)
+      expect([off, codexHooksPending(codex)]).toEqual([off, true])
+    }
+    // Switched off and approved, it is approved: whether it runs is another matter
+    writeFileSync(path.join(codex, 'config.toml'), `${approved(codexPluginHash(plugin))}enabled = false\n`)
+    expect(codexHooksPending(codex)).toBe(false)
+  })
+
+  test('yes where Codex has an approval of some of It’s hooks and asks for the rest, as where a person approves them one by one', () => {
+    writeFileSync(
+      path.join(plugin, 'hooks', 'hooks.json'),
+      JSON.stringify({
+        hooks: Object.fromEntries(['Stop', 'SessionStart', 'PostToolUse'].map((e) => [e, [{ hooks: [{ type: 'command', command: 'it hook codex' }] }]])),
+      }),
+    )
+    const two = approved(codexPluginHash(plugin))
+    writeFileSync(path.join(codex, 'config.toml'), two)
+    expect(codexHooksPending(codex)).toBe(true)
+    writeFileSync(
+      path.join(codex, 'config.toml'),
+      `${two}\n[hooks.state."it-bridge@it:hooks/hooks.json:post_tool_use:0:0"]\ntrusted_hash = "sha256:aa"\ntrusted_content_hash = "${codexPluginHash(plugin)}"\n`,
+    )
     expect(codexHooksPending(codex)).toBe(false)
   })
 

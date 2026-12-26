@@ -953,6 +953,24 @@ export const TURN_ON_MS = 5 * 60_000
 /** How long after turning an add-on back on failed it may be asked for again, so that a machine is never kept running an app's command over and over. */
 export const TURN_ON_AGAIN_MS = 15_000
 /**
+ * The agent apps that ask before they run It's hooks and whose question the person can answer on
+ * the site, under Machines. Codex is the one that asks.
+ */
+export const APPROVES: readonly Harness[] = ['codex']
+/** How long an approval given on the site is taken to be at work on its machine. One that has said nothing by then was cut short, is not taken up any more, and may be given again. */
+export const APPROVE_MS = 3 * 60_000
+/** How long after an approval was not taken it may be given again. */
+export const APPROVE_AGAIN_MS = 3_000
+/** How long the site says of an approval that it was taken, and what that changes in conversations that are open. */
+export const APPROVED_SAID_MS = 60 * 60_000
+/** One of It's hooks as the person is shown it before they approve: the app's own name for when it runs, and the command. */
+export interface ShownHook {
+  event: string
+  command: string
+}
+/** The most hooks a machine may say are waiting, and the longest a command of one may be: nothing is shown in part, so more than this is refused. */
+export const HOOKS_MOST = { hooks: 20, command: 600 } as const
+/**
  * Why a machine holds back a click for a Codex conversation that is open and whose last turn the
  * person interrupted, kept with the click (`delivery.holdBack`) and said on its page. Codex keeps
  * what is put in its queue from then until their next message there, so the click is not put in

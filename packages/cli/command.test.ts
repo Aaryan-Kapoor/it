@@ -9991,7 +9991,7 @@ else { console.error('the stand-in does not know ' + said); process.exit(2) }
     }
     // What setup says of Codex to whoever reads its sentences, as the program has it
     const note =
-      'Codex: Start Codex again, and choose "Trust all and continue" when it says the hooks need review. Until then a Codex that is already open may ask before every `it` command, runs none of It’s hooks, and gets a click only as a new message once it is idle.'
+      'Codex: Start Codex again, and choose "Trust all and continue" when it says the hooks need review, or approve them on It’s site, under Machines. Until they are approved, Codex runs none of It’s hooks, and gets a click only as a new message once it is idle. A Codex that is already open may ask before every `it` command until it is started again.'
 
     // Inside the Codex conversation that ran setup, which read its rules and its hooks before either was there
     const { ran, m } = await joining({ CODEX_THREAD_ID: 'thread-1' })
