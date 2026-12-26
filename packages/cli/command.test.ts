@@ -928,6 +928,60 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
     }
   })
 
+  test('to an It on another computer small files go sixteen at a time, and large ones four at a time as they do to one on this computer', async () => {
+    /** Publishes files of these sizes, and says how many were on their way at once at the most, and how many bytes while they were more than four. */
+    const sent = async (sizes: number[], here = false) => {
+      const m = machine()
+      const b = await backend(m, ({ path: fn, args }) => {
+        if (fn === 'publish:begin') return { artifactId: 'artifact-1', slug: args.slug, version: 1, upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
+        if (fn === 'publish:finish') return { slug: 'many', version: 1, url: 'https://site.example/p/many' }
+        return null
+      })
+      // On the machine It runs on, no address is named: the port is It's own settings', and the backend is counted from it
+      const port = Number(new URL(b.url).port)
+      if (here) {
+        writeFileSync(path.join(m.it, 'service.json'), JSON.stringify({ port: port - PORTS.backendApi }))
+        const site = `http://127.0.0.1:${port - PORTS.backendApi + PORTS.backendSite}`
+        writeFileSync(
+          path.join(m.it, 'token.json'),
+          JSON.stringify({ token: 'a-token', exp: Math.floor(Date.now() / 1000) + 3600, machine: 'machine-1', site }),
+        )
+      }
+      const dir = path.join(m.home, 'many')
+      mkdirSync(dir)
+      writeFileSync(path.join(dir, 'index.html'), '<p>many</p>')
+      for (const [i, size] of sizes.entries()) writeFileSync(path.join(dir, `f${i}.bin`), Buffer.alloc(size, i))
+      const on = { files: 0, bytes: 0 }
+      const most = { files: 0, bytesPastFour: 0 }
+      b.upload.answer = async ({ bytes }) => {
+        on.files += 1
+        on.bytes += bytes
+        most.files = Math.max(most.files, on.files)
+        if (on.files > 4) most.bytesPastFour = Math.max(most.bytesPastFour, on.bytes)
+        await new Promise((r) => setTimeout(r, 150))
+        on.files -= 1
+        on.bytes -= bytes
+        return 200
+      }
+      try {
+        const ran = await run(m, ['create', 'Many', '--id', 'many', '--dir', dir], here ? {} : b.env)
+        expect([ran.code, ran.err]).toEqual([0, ''])
+        expect(b.uploads.map((u) => u.path).sort()).toEqual(['/upload/index.html', ...sizes.map((_, i) => `/upload/f${i}.bin`)].sort())
+        return most
+      } finally {
+        await b.close()
+      }
+    }
+    const KB = 1024
+    expect((await sent(Array(40).fill(8 * KB))).files).toBe(16)
+    // A megabyte in all, and no more, while more than four go together
+    const mixed = await sent([...Array(12).fill(200 * KB), 3000 * KB])
+    expect(mixed.files).toBeGreaterThan(4)
+    expect(mixed.bytesPastFour).toBeLessThanOrEqual(1024 * KB)
+    expect((await sent(Array(12).fill(600 * KB))).files).toBe(4)
+    expect((await sent(Array(40).fill(8 * KB), true)).files).toBe(4)
+  })
+
   test('a disk with no room for a page is said to be so, with what It leaves free, and is not tried again', async () => {
     const m = machine()
     const b = await backend(m, ({ path: fn, args }) =>

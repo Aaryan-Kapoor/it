@@ -7,7 +7,22 @@ import path from 'node:path'
 import { type FileEntry, isSafePath, LIMITS, NOUN, PUBLICATION, sizeSaid, UPLOAD, uploadBudgetMs } from '@it/protocol'
 import { commandLine } from './args'
 import { claimLock } from './legacy-lock'
-import { addonHere, api, call, direct, doorRefusal, inHome, machine, Problem, readJson, sessionAsked, sessionNote, throughDoor, writePrivate } from './lib'
+import {
+  addonHere,
+  api,
+  call,
+  direct,
+  doorRefusal,
+  elsewhere,
+  inHome,
+  machine,
+  Problem,
+  readJson,
+  sessionAsked,
+  sessionNote,
+  throughDoor,
+  writePrivate,
+} from './lib'
 import { type Profile, profileOf } from './profiles'
 import { aloneAt } from './serve/backend'
 import { makeOnce } from './serve/config'
@@ -371,6 +386,14 @@ const sleep = (ms: number, ending?: AbortSignal) =>
   })
 
 /**
+ * How many files are on their way at once: four, of any size. From a machine that joined an It
+ * on another computer, each file waits for two round trips, however small it is, so there more
+ * of them go together, as long as all that is on its way is no more than `smallBytes`. That much
+ * passes within the minute each file is given at the least, on the slowest line that time is
+ * counted for (`uploadBudgetMs`), so none runs out of time for having gone beside the others.
+ */
+const AT_ONCE = { any: 4, small: 16, smallBytes: 1024 * 1024 } as const
+/**
  * Uploads one file: whole, where one request carries it, and otherwise in parts, one after
  * another, each saying where in the file it begins. It is told after each part where the next
  * is to begin, and goes on from there.
@@ -648,11 +671,21 @@ export async function publish(input: {
       const have = new Set(begun.have)
       const queue = input.files.filter((_, i) => !have.has(i))
       const to = throughDoor(begun.upload.url)
+      const far = elsewhere()
+      // The small ones first, so that as many go together as can, and the large ones after them
+      if (far) queue.sort((a, b) => a.entry.size - b.entry.size)
+      const under = { files: 0, bytes: 0 }
       const worker = async () => {
-        for (let f = queue.shift(); f; f = queue.shift())
+        while (queue.length && (under.files < AT_ONCE.any || under.bytes + queue[0]!.entry.size <= AT_ONCE.smallBytes)) {
+          const f = queue.shift()!
+          under.files += 1
+          under.bytes += f.entry.size
           await put(to + f.entry.path.split('/').map(encodeURIComponent).join('/'), begun.upload.grant, f, ending)
+          under.files -= 1
+          under.bytes -= f.entry.size
+        }
       }
-      const workers = begun.upload.grant ? Array.from({ length: Math.min(4, queue.length) }, worker) : []
+      const workers = begun.upload.grant ? Array.from({ length: Math.min(far ? AT_ONCE.small : AT_ONCE.any, queue.length) }, worker) : []
       try {
         await Promise.all(workers)
       } catch (err) {
