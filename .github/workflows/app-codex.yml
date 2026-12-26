@@ -203,7 +203,7 @@ jobs:
         if: ${{ !cancelled() && env.IT_E2E_CODEX != '' && runner.os != 'Windows' }}
         run: |
           export PATH="$(dirname "$IT_E2E_CODEX"):$PATH"
-          npx vitest run packages/cli/codex-rules.test.ts e2e/apps/codex/flags.test.mjs --reporter=default --reporter=json --outputFile="$RUNNER_TEMP/codex-tests.json"
+          npx vitest run packages/cli/codex-rules.test.ts e2e/apps/codex/flags.test.mjs --reporter=default --reporter=github-actions --reporter=json --outputFile="$RUNNER_TEMP/codex-tests.json"
           node -e '
             const r = JSON.parse(require("fs").readFileSync(process.argv[1], "utf8"))
             console.log(`${r.numPassedTests} passed, ${r.numFailedTests} failed, ${r.numPendingTests + r.numTodoTests} skipped`)
