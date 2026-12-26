@@ -7052,7 +7052,13 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       const answer =
         typeof token !== 'string' || !Array.isArray(hooks) || !(APPROVES as readonly string[]).includes(harness) || !chosen(harness)
           ? { ok: false as const, why: 'That agent app is not connected on this machine, so nothing was approved.', code: 'not_chosen' }
-          : await approveHooks(codexIn(harnessEnv()), { token, hooks })
+          : await approveHooks(codexIn(harnessEnv()), { token, hooks }, () =>
+              // Said to be at work once more: It answers with what is approved, and with nothing once that has run out. No answer is none
+              call('mutation', api.machines.approving, { harness, state: 'working' }).then(
+                (now) => ((now || null) as { token?: unknown } | null)?.token === token,
+                () => false,
+              ),
+            )
       say(
         answer.ok ? `${labelOf(harness)}: It’s hooks were approved, as the person did on the site` : `${labelOf(harness)}: hooks_not_approved: ${answer.code}`,
       )

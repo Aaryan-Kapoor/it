@@ -61,6 +61,8 @@ export type Why =
   | 'not_ours'
   // They are not the ones the person was shown
   | 'changed'
+  // The person's approval no longer stood once everything was ready for it
+  | 'late'
   // It refused to note the approval, or noted it and asks for it still
   | 'refused'
   | 'still_asked'
@@ -324,12 +326,13 @@ const written = (ask: Ask, edits: unknown[]) => ask('config/batchWrite', { edits
 
 /**
  * Has Codex note the person's approval of It's hooks, where they are still the ones they were
- * `shown`. Throws `NotApproved` with why not, and resolves only once Codex itself says that
+ * `shown`, and where the approval `stands` still, which is asked as the last thing before it is
+ * noted: getting that far can take longer than the person was told it would. Throws `NotApproved` with why not, and resolves only once Codex itself says that
  * it asks for none of them any more. `open` then says whether the server that Codex's terminals
  * share took the approval up, and with it the conversations open there. One that is open in a
  * server of its own goes on without the hooks until it is opened again.
  */
-export async function approveCodexHooks(at: CodexHere, ours: Ours, shown: Shown): Promise<{ open: boolean }> {
+export async function approveCodexHooks(at: CodexHere, ours: Ours, shown: Shown, stands: () => Promise<boolean>): Promise<{ open: boolean }> {
   await ownServer(at, async (ask) => {
     const listed = await itsHooks(at, ours, ask)
     const now = asShown(listed)
@@ -339,6 +342,7 @@ export async function approveCodexHooks(at: CodexHere, ours: Ours, shown: Shown)
     const value = Object.fromEntries(listed.filter(asks).map((h) => [h.key, { trusted_hash: h.currentHash }]))
     // Approved in Codex itself meanwhile, there is nothing left to note
     if (!Object.keys(value).length) return
+    if (!(await stands())) throw new NotApproved('late')
     try {
       await written(ask, [{ keyPath: 'hooks.state', value, mergeStrategy: 'upsert' }])
     } catch (err) {

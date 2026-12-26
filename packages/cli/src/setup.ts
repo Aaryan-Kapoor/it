@@ -1508,6 +1508,7 @@ function notFromHere(err: unknown): NotFromHere {
     not_listed: 'Codex lists no hooks of It’s there, so there is nothing to approve. Run `it setup` in a terminal on that machine.',
     not_ours: 'What Codex has under It’s name there is not as It wrote it, so It does not approve it. Run `it setup` in a terminal on that machine.',
     changed: 'It’s hooks there changed after you looked at them, so nothing was approved. Look at them again.',
+    late: 'It took too long on that machine to get to your approval, so nothing was approved. Look at the hooks again.',
     refused: `Codex refused to note the approval, so nothing was approved. Instead, ${IN_CODEX}`,
     still_asked: `Codex took the approval and still asks for it. Instead, ${IN_CODEX}`,
   }
@@ -1532,14 +1533,20 @@ export async function hooksToApprove(command: readonly string[] | null): Promise
  * Has Codex note that the person approved It's hooks, as they did on the site, where those are
  * still the hooks they were shown, as `shown` has them. Only the connector calls this, and
  * only for an approval that It says the person gave: no command of `it`'s does it, and nothing
- * that an agent or a page can ask of this machine. The add-ons are not changed while it runs.
+ * that an agent or a page can ask of this machine. The add-ons are not changed while it runs,
+ * so it waits for a change that is under way, which can take minutes: `stands` says, once it is
+ * about to be noted, whether the approval is still one that the person has given.
  */
-export async function approveHooks(command: readonly string[] | null, shown: Shown): Promise<{ ok: true; open: boolean } | NotFromHere> {
+export async function approveHooks(
+  command: readonly string[] | null,
+  shown: Shown,
+  stands: () => Promise<boolean>,
+): Promise<{ ok: true; open: boolean } | NotFromHere> {
   let answer: { ok: true; open: boolean } | NotFromHere | undefined
   try {
     await inTurn(async () => {
       const { at, ours } = codexHere(command)
-      answer = await approveCodexHooks(at, ours, shown).then((r) => ({ ok: true as const, ...r }), notFromHere)
+      answer = await approveCodexHooks(at, ours, shown, stands).then((r) => ({ ok: true as const, ...r }), notFromHere)
     })
   } catch {}
   return (

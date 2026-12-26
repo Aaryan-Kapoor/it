@@ -35,6 +35,8 @@ const stand = vi.hoisted(() => ({
   /** The approvals handed to Codex, each with the hooks it was of, and what becomes of one. */
   approved: [] as { token: string; hooks: unknown[] }[],
   approveAnswer: { ok: true, open: true } as Record<string, unknown>,
+  /** What holds an approval back on the machine, as another change to the add-ons does. */
+  approveHeld: null as Promise<void> | null,
   /** What the connector watches the backend for, by the name of the function, and how to tell it something new. */
   watching: new Map<string, (value: any) => void>(),
   /** What it last asked to be told of, for each function it watches. */
@@ -332,7 +334,10 @@ vi.mock('./src/setup', async (original) => {
       stand.codexListed++
       return stand.codexLists
     },
-    approveHooks: async (_command: unknown, shown: { token: string; hooks: unknown[] }) => {
+    approveHooks: async (_command: unknown, shown: { token: string; hooks: unknown[] }, stands: () => Promise<boolean>) => {
+      await stand.approveHeld
+      // As the real one asks before it has Codex note anything
+      if (!(await stands())) return { ok: false, why: 'It took too long.', code: 'late' }
       stand.approved.push(shown)
       if (stand.approveAnswer.ok) stand.found = stand.found.map((h) => (h.id === 'codex' ? { ...h, addon: 'connected' } : h))
       return stand.approveAnswer
@@ -633,6 +638,7 @@ afterEach(async () => {
   stand.codexListed = 0
   stand.approved.length = 0
   stand.approveAnswer = { ok: true, open: true }
+  stand.approveHeld = null
   stand.claudeFolders.length = 0
   stand.claudeScans = 0
   stand.claudeKept = []
@@ -9836,7 +9842,9 @@ describe('the hooks of It’s that Codex asks the person to approve', () => {
     asked({ token: 'another' })
     await pass(2)
     expect(stand.approved).toEqual([SHOWN])
+    // Said to be at work as it begins, and once more before anything is noted
     expect(answered()).toEqual([
+      { harness: 'codex', state: 'working' },
       { harness: 'codex', state: 'working' },
       { harness: 'codex', token: 'token-1', state: 'done', open: true },
     ])
@@ -9848,6 +9856,33 @@ describe('the hooks of It’s that Codex asks the person to approve', () => {
     asked({ state: 'working' })
     await pass(2)
     expect(stand.approved).toHaveLength(1)
+  })
+
+  test.each<[string, () => unknown]>([
+    ['has run out by then', () => false],
+    ['is of other hooks by then', () => ({ token: 'token-2', hooks: [] })],
+    [
+      'cannot be asked about',
+      () => {
+        throw new Error('no connection')
+      },
+    ],
+  ])('are not approved after a long wait on the machine where the approval %s', async (_, then) => {
+    await waiting()
+    let release = () => {}
+    stand.approveHeld = new Promise((resolve) => {
+      release = resolve
+    })
+    asked()
+    await pass(2)
+    expect(answered()).toEqual([{ harness: 'codex', state: 'working' }])
+    stand.answer = (name, args) => (name === 'machines:approving' && args.state === 'working' ? then() : undefined)
+    await pass(240)
+    release()
+    await pass(3)
+    expect(stand.approved).toEqual([])
+    expect(answered().at(-1)).toMatchObject({ token: 'token-1', state: 'failed' })
+    expect(said).toContain('Codex: hooks_not_approved: late')
   })
 
   test('that were approved, and It did not hear so, are said to be until it has', async () => {
