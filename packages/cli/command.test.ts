@@ -7080,6 +7080,24 @@ describe.skipIf(process.platform === 'win32' || !python)('what a person at a ter
       60_000,
     )
 
+  test('an It that takes some seconds to answer is said to be running, and not to be stopped', async () => {
+    const m = await setUp()
+    const base = await ports.next()
+    const slow = http.createServer(
+      (_req, res) => void setTimeout(() => res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true,"it":true}'), 4000),
+    )
+    await new Promise<void>((resolve) => slow.listen(base, '127.0.0.1', resolve))
+    try {
+      expect(printed(await run(m, ['service', 'status'], { IT_PORT: String(base) }))).toMatchObject({ running: true })
+    } finally {
+      await new Promise<void>((resolve) => {
+        slow.close(() => resolve())
+        slow.closeAllConnections()
+      })
+      await ports.release()
+    }
+  }, 60_000)
+
   /**
    * Another program at a port: whatever it is asked, it answers well and as itself. Each kind
    * answers as some program a person may have there does, and none of them says that it is It.
