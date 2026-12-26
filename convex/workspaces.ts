@@ -59,9 +59,11 @@ import { findDisplay, ownDisplay, ownMachine, requireBrowser, requireMachine, re
 import { callSaid, endCallOn, MOST_OPEN, openCall } from './lib/calls'
 import { agentWord, counted } from './lib/counted'
 import { fail } from './lib/errors'
+import { heardFrom, withHeard } from './lib/heard'
 import { forgetCounts, rateLimit } from './lib/limits'
 import { log } from './lib/log'
 import { keepOffers, offersOf } from './lib/offers'
+import { same } from './lib/same'
 import { factsOf, lastOf, milestonesOf, noted, type Running } from './lib/stands'
 import { bump } from './lib/tally'
 import { addMessage, faceOf, faceOnBinding, nowOf, pageSlugOf, saidIn, setNow, showOnDisplay, UNBOUND, workspaceByKey, workspaceOf } from './lib/workspace'
@@ -312,7 +314,7 @@ export const start = mutation({
     // conversation's own", which a new conversation does not have, is the app's default.
     const machineMode = wakeModeOf(machine.wakeModes, args.harness)
     const mode = args.mode ?? (modes.some((m) => m.id === machineMode) ? machineMode! : (startModeOf(args.harness) ?? undefined))
-    if (!isOn(machine)) fail('unavailable', 'That machine is off. Start It there, or choose another machine.', { off: true })
+    if (!isOn(await withHeard(ctx, machine))) fail('unavailable', 'That machine is off. Start It there, or choose another machine.', { off: true })
     if (machine.paused) fail('unavailable', 'That machine hands nothing to an agent for now. Update It there.', { paused: true })
     // The app is connected there, and the machine's connector says it can start it this way
     const connected =
@@ -771,7 +773,7 @@ async function standingOf(ctx: QueryCtx, user: Doc<'users'>, ws: Doc<'workspaces
     bound: ws.conversation !== undefined,
     // The agent app's own id for the conversation, as a page gives its conversation's: what resumes it in a terminal
     conversation: ws.conversation ?? null,
-    machineSeenAt: machine && !machine.revoked && machine.connectorVersion !== undefined && machine.offAt === undefined ? machine.lastSeenAt : null,
+    machineSeenAt: machine && !machine.revoked && machine.connectorVersion !== undefined && machine.offAt === undefined ? await heardFrom(ctx, machine) : null,
     machineGone: !machine || machine.revoked,
     pages: pages.map((a) => ({ slug: a.slug, title: a.title, version: a.currentVersion!, updatedAt: a.updatedAt })),
     turn: ws.conversation ? await turnOf(ctx, machine, { harness: ws.harness, id: ws.conversation }) : null,
@@ -1372,7 +1374,7 @@ export const folders = mutation({
       .filter((f) => f.path.trim() && f.path.length <= LIMITS.folderPath && !unseen(f.path) && !seen.has(f.path) && seen.add(f.path))
       .slice(0, LIMITS.machineFolders)
       .map((f) => ({ path: f.path, name: (f.name?.trim() || nameOfFolder(f.path)).slice(0, 200), at: f.at }))
-    if (JSON.stringify(kept) !== JSON.stringify(machine.folders ?? [])) await ctx.db.patch(machine._id, { folders: kept })
+    if (!same(kept, machine.folders ?? [])) await ctx.db.patch(machine._id, { folders: kept })
     return { kept: kept.length }
   },
 })

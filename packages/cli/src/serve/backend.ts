@@ -2248,17 +2248,28 @@ const EARLIER_KEPT_S = 3600
 const FUNCTION_MOST_S = 5
 
 /**
- * What the program is started with around it: what the service itself has, but for three things.
+ * How long the backend program keeps a JavaScript engine that has nothing to run as it is, in
+ * seconds, before it puts a new one in its place. It makes as many as run at one moment, a dozen
+ * and more when a site opens, and each keeps some 12 MB from then on: most of the program's
+ * memory. Left to itself that is ten minutes, and used sooner they never go. A new one takes a few
+ * milliseconds to make, which only the first thing done after a rest of this long can meet.
+ */
+const ENGINE_IDLE_S = 30
+
+/**
+ * What the program is started with around it: what the service itself has, but for four things.
  * Nothing in it names a proxy. The program asks nothing off this machine: it asks itself for
  * its own keys, to check a token with, and it asks the door with what it has signed, and told
  * of a proxy it would send both there. It says how long earlier versions are kept, and the
- * notes of the jobs that have run. And it says how long a function may run.
+ * notes of the jobs that have run. It says how long a function may run. And it says how long an
+ * engine with nothing to run is kept.
  */
 const surroundings = (): NodeJS.ProcessEnv => ({
   ...Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^(https?|all|no)_proxy$/i.test(name))),
   DOCUMENT_RETENTION_DELAY: String(EARLIER_KEPT_S),
   SCHEDULED_JOB_RETENTION: String(EARLIER_KEPT_S),
   DATABASE_UDF_USER_TIMEOUT_SECONDS: String(FUNCTION_MOST_S),
+  ISOLATE_IDLE_TIMEOUT_SECONDS: String(ENGINE_IDLE_S),
 })
 
 function launch(file: string, config: ServiceConfig): Child {

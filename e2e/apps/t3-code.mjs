@@ -33,9 +33,9 @@
 // T3 Code begins a run of the thread for that message on that same conversation, and It records
 // the click as handed over by a queue, which is how the backend records T3 Code's way. With It's
 // add-on then turned off by Claude Code's own command, a second click must still reach the thread,
-// which is what It's documentation promises. What `arrives` says in that case is reported and not
-// held to, since it says otherwise today. At the end each click must be in that thread once, the
-// thread beside it must have none, and nothing the run started may be left running.
+// which is what It's documentation promises, and `it status` must say so. At the end each click must
+// be in that thread once, the thread beside it must have none, and nothing the run started may be
+// left running.
 //
 // The turn T3 Code starts for each message fails, since Claude Code has no account here; that is
 // expected, and what is checked is that T3 Code took the message for the right thread. On Windows
@@ -853,7 +853,11 @@ try {
   if (!check('It stops when it is asked to, and starts again', stopped && (await startIt()), readFileSync(path.join(logs, 'serve.log'), 'utf8').slice(-1500)))
     throw new Error('It did not start again')
   const offArrives = (await it(['status'], { extra: inThread })).arrives
-  note(`with It’s add-on turned off, \`arrives\` for the conversation the thread holds says ${JSON.stringify(offArrives)}`)
+  check(
+    'with It’s add-on turned off, `it status` still says that what the person does arrives by itself, through the thread',
+    offArrives?.byItself === true && offArrives.via === 't3',
+    offArrives,
+  )
   const before2 = (await t3Json(['thread', 'show', thread, '--messages', '50'])).messages?.filter((m) => m.text.startsWith('[It]')).length ?? 0
   await frame.locator('#go').click()
   const second = await untilTrue(async () => {
@@ -881,10 +885,6 @@ try {
       new Set(delivered.map((m) => m.text)).size === 2,
     { delivered: delivered.map((m) => m.text.slice(-60)), beside: besideShown.messages?.map((m) => m.text.slice(0, 60)) },
   )
-  if (second && offArrives?.byItself !== true)
-    note(
-      '`arrives` says the click does not arrive by itself while it does: it asks for the add-on (`route.connected`) where the connector asks only that the app is chosen (`throughT3`)',
-    )
 } catch (err) {
   check(`the run went to its end (${err.message})`, false)
 } finally {

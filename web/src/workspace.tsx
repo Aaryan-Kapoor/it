@@ -20,6 +20,7 @@ import { barEdge, noticesEdge } from './edges'
 import { enterFullscreen, escapeLeavesFullscreen, fullscreenAvailable, leaveFullscreen } from './fullscreen'
 import { showWorking } from './grid'
 import { newsOf } from './grid-data'
+import { useMachineList } from './heard'
 import { hearFrame } from './keyboard'
 import { composing, DIALOG_OR_MENU, openInSight, slashToType } from './keys'
 import { ago, api, backendTakes, displayKey, heardBy, type Id, keepIn, navigate, refusal, serverNow, stopMade, useBackendTakes, useTitle } from './lib'
@@ -60,7 +61,7 @@ import { MediaAllowed, MediaBar } from './recording'
 import { useSeat } from './seat'
 import { UpdatedOverPage } from './service'
 import { useSession } from './session'
-import { awake, type MachineRow } from './start-data'
+import { awake } from './start-data'
 import { theirs } from './theirs'
 import { used } from './used'
 import {
@@ -176,7 +177,7 @@ function WorkspaceIn({ wkey, onGiven }: { wkey: string; onGiven?: (key: string) 
   const takesLock = useBackendTakes(TAKES.displayLock)
   const connected = useConnected()
   const display = useKept(api.displays.mine, { key: displayKey() }, true)
-  const machines = useKept(api.machines.list, allowed.retry ? {} : 'skip', true) as MachineRow[] | undefined
+  const machines = useMachineList(true, allowed.retry)
   const machine = machines?.find((m) => m.id === w?.machine.id)
   // A screen is not given the machines: the workspace says it there. (Functions from before they said it say nothing of it)
   const system = machine?.system ?? w?.machine.system ?? null

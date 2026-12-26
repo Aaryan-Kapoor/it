@@ -218,6 +218,20 @@ export const TAKES = {
    */
   notificationsOpened: 'notifications.seen.opened',
   /**
+   * When each machine was last heard from, told by itself (`machines.heard`), and the list of
+   * machines asked for without it (`heard` false), so that it is not read and sent again each time
+   * a machine says that it is there. The site asks so only where the backend names this, since an
+   * older one refuses the whole query.
+   */
+  heard: 'machines.heard',
+  /**
+   * Which pages' agents are at work (`artifacts.atWork`) and which said something since their page
+   * changed (`artifacts.spoken`), told by themselves, and the list of pages asked for without either
+   * (`lately` false), so that a turn or a line does not have every page sent again. The site asks so
+   * only where the backend names this, since an older one refuses the whole query.
+   */
+  lately: 'artifacts.lately',
+  /**
    * What a machine's starts offer to choose, asked for by itself (`machines.models`), with why an
    * app's list is not here, whom a model is reached through, and the models of Pi and OpenCode. A
    * connector says none of that to a backend that does not name this, which refuses the whole call,

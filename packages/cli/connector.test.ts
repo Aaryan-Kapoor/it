@@ -8920,7 +8920,8 @@ describe.skipIf(process.platform !== 'win32')('a closed conversation reopened on
   /**
    * A stand-in for an agent app's script, which Node runs: it keeps what it is given, and then
    * ends at once or works on. Working on, it starts a program of its own apart from it, as a
-   * command an agent leaves running is, which only the run's job is there to end.
+   * command an agent leaves running is, which only the run's job is there to end. Each file it
+   * writes gets its name once it is whole, since it is read as soon as it is there.
    */
   const agent = (folder: string, mode: 'done' | 'wait') => `const fs = require('fs')
 const path = require('path')
@@ -8935,7 +8936,8 @@ process.stdin.on('end', () => {
     left = require('child_process').spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore', detached: true, windowsHide: true })
     left.unref()
   }
-  fs.writeFileSync(path.join(folder, 'pids-' + n + '.json'), JSON.stringify({ own: process.pid, left: left && left.pid }))
+  fs.writeFileSync(path.join(folder, 'pids-' + n + '.part'), JSON.stringify({ own: process.pid, left: left && left.pid }))
+  fs.renameSync(path.join(folder, 'pids-' + n + '.part'), path.join(folder, 'pids-' + n + '.json'))
   fs.writeFileSync(path.join(folder, 'given-' + n + '.part'), input)
   fs.renameSync(path.join(folder, 'given-' + n + '.part'), path.join(folder, 'given-' + n))
   if (left) setInterval(() => {}, 1000)
@@ -8962,7 +8964,8 @@ process.stdin.on('end', () => {
           return false
         }
       }, 15_000)
-  })
+    // Cut off, it would have the file's own clean-up left out as well, and the next test would find what this one left
+  }, 60_000)
   /**
    * An app as npm installs it on Windows, in a folder that is the whole of the PATH beside Node's:
    * a command script, and the script it starts, which is the stand-in. Nothing else on the
@@ -9120,11 +9123,11 @@ describe('how what is done on a conversation’s pages would reach it, as the co
 
   test('a conversation whose add-on is listening is said to be listening, and one that is not is said not to be', async () => {
     await start()
-    expect(await way('codex', 'thread-1')).toEqual({ connected: true, listening: true, runtime: 'inactive', thread: 'none' })
+    expect(await way('codex', 'thread-1')).toEqual({ connected: true, chosen: true, listening: true, runtime: 'inactive', thread: 'none' })
     await local('/session', { method: 'POST', body: { harness: 'codex', session: 'thread-1' } })
     expect(await way('codex', 'thread-1')).toMatchObject({ connected: true, listening: true, thread: 'none' })
     // An app the person has not connected here is said to be not connected
-    expect(await way('opencode', 'ses_abc')).toMatchObject({ connected: false, listening: false, thread: 'none' })
+    expect(await way('opencode', 'ses_abc')).toMatchObject({ connected: false, chosen: false, listening: false, thread: 'none' })
   })
 
   test('an open idle Codex queue makes arrivals automatic after a minute without a hook', async () => {
@@ -9162,7 +9165,7 @@ describe('how what is done on a conversation’s pages would reach it, as the co
     stand.t3.running = true
     stand.t3.threads.set(claude, 't3-thread-a')
     await start('socket', { wanted: ['claude-code'], found: [...CONNECTED, { id: 'claude-code', version: '2.1.300', addon: 'connected' }] })
-    expect(await way('claude-code', claude)).toEqual({ connected: true, listening: false, runtime: 'inactive', thread: 'held' })
+    expect(await way('claude-code', claude)).toEqual({ connected: true, chosen: true, listening: false, runtime: 'inactive', thread: 'held' })
     // Only whether a thread runs it now is asked, and the whole workspace is never searched for it
     expect(stand.t3.runsAsked).toEqual([[claude]])
     expect(stand.t3.asked).toEqual([])
@@ -9556,6 +9559,20 @@ describe('how what is done on a conversation’s pages would reach it, as the co
       writeFileSync(path.join(home, 't3-threads.json'), 'not a note'),
     )
     expect(await way('claude-code', claude)).toMatchObject({ thread: 'unknown' })
+  })
+
+  test('a conversation that a thread of T3 Code holds is said to arrive there with the add-on turned off, and not once the person has not chosen its app', async () => {
+    stand.t3.running = true
+    stand.t3.threads.set(claude, 't3-thread-a')
+    const session = { harness: 'claude-code', id: claude }
+    const found = [{ id: 'claude-code', version: '2.1.322', addon: 'disabled' }]
+    await start('socket', { wanted: ['claude-code'], found })
+    const off = await way('claude-code', claude)
+    expect(off).toMatchObject({ connected: false, chosen: true, thread: 'held' })
+    expect(arrives({ session, addonHere: false, route: off! })).toMatchObject({ byItself: true, via: 't3' })
+    stand.watching.get('machines:me')!({ wanted: [] })
+    await until(async () => (await way('claude-code', claude))?.chosen === false)
+    expect(arrives({ session, addonHere: false, route: (await way('claude-code', claude))! })).toMatchObject({ byItself: false })
   })
 })
 

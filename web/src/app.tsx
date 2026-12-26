@@ -17,7 +17,9 @@ import { leaveFullscreen } from './fullscreen'
 import { Go } from './go'
 import { noteOpen, PagesGrid } from './grid'
 import { findable, noteSeen, type PageCardRow, pageCard, type WorkspaceCardRow, workspaceCard } from './grid-data'
+import { keepAskingMachines } from './heard'
 import { composing, guardTyping, openInSight, scrollByKeys, stillTyping } from './keys'
+import { usePageList } from './lately'
 import {
   api,
   backendTakes,
@@ -626,10 +628,11 @@ function useKeptAsked(on: boolean): void {
   const models = useBackendTakes(TAKES.machineModels)
   const calls = useBackendTakes(TAKES.attention)
   const reloads = useBackendTakes(TAKES.reloadReport)
+  const heard = useBackendTakes(TAKES.heard)
   useEffect(() => {
     if (!on) return
     const stops = [
-      keepAsking(convex, api.machines.list, {}),
+      keepAskingMachines(convex, heard),
       keepAsking(convex, api.deletions.list, {}),
       ...(models ? [keepAsking(convex, api.machines.models, {})] : []),
       ...(screens ? [keepAsking(convex, api.displays.screens, { key: displayKey() })] : []),
@@ -640,7 +643,7 @@ function useKeptAsked(on: boolean): void {
     return () => {
       for (const stop of stops) stop()
     }
-  }, [convex, on, screens, archived, calls, reloads, models])
+  }, [convex, on, screens, archived, calls, reloads, heard, models])
 }
 
 /** Everything a paired browser shows. A screen is shown what a screen may use, and the owner the rest as well. */
@@ -661,7 +664,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(guardPresses, [])
   useEffect(guardTyping, [])
   useEffect(scrollByKeys, [])
-  const pages = useKept(api.artifacts.list, {}, !onPages)
+  const pages = usePageList(!onPages)
   useEffect(() => {
     if (pages) dropGoneDrafts(user, pages)
   }, [pages, user])

@@ -14,6 +14,7 @@ import { confirmed } from './deletions'
 import { REPORT_MS } from './displays'
 import { letGoOfFiles } from './files'
 import { forgetCalls } from './lib/calls'
+import { keepHeard } from './lib/heard'
 import { forgetCounts } from './lib/limits'
 import { log } from './lib/log'
 import { forgetPictures } from './pictures'
@@ -363,12 +364,13 @@ export const sweepRecords = internalMutation({
         .withIndex('by_created', (q) => q.lt('createdAt', now - RETENTION.notificationDays * DAY))
         .take(LIGHT),
     )
-    await drop(
-      await ctx.db
-        .query('rateLimits')
-        .withIndex('by_updated', (q) => q.lt('updatedAt', now - 3_600_000))
-        .take(LIGHT),
-    )
+    const idle = await ctx.db
+      .query('rateLimits')
+      .withIndex('by_updated', (q) => q.lt('updatedAt', now - 3_600_000))
+      .take(LIGHT)
+    // Among them, of a machine that has gone, when it was last heard from, which its own record says from then on
+    for (const row of idle) await keepHeard(ctx, row)
+    await drop(idle)
     await drop(
       await ctx.db
         .query('forgotten')

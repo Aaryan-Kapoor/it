@@ -808,11 +808,13 @@ async function unfit(): Promise<Problem | null | undefined> {
 const NOT_STARTED = '\u0000 not started'
 /**
  * How what is done on a conversation's pages would reach it, as the connector answers at
- * `/route`: whether its app is connected here, whether its add-on is listening, how the add-on
- * last spoke for that app, and whether a thread of T3 Code holds it.
+ * `/route`: whether its app is connected here, whether the person chose the app here, whatever has
+ * become of its add-on, whether its add-on is listening, how the add-on last spoke for that app,
+ * and whether a thread of T3 Code holds it.
  */
 export interface Route {
   connected: boolean
+  chosen: boolean
   listening: boolean
   runtime: AddonRuntime['state']
   thread: 'held' | 'none' | 'unknown'
@@ -1991,7 +1993,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       const s = sessions.get(k)
       return (s !== undefined && now - s.seen < LIVE_MS) || (harness === 'codex' && (turnRunning(k, now) || codexOpen(k) === true))
     })
-    const answer = { connected: connected(harness), listening, runtime: runtimes.status(harness).state }
+    const answer = { connected: connected(harness), chosen: chosen(harness), listening, runtime: runtimes.status(harness).state }
     if (harness !== 'claude-code' && harness !== 'codex') return { ...answer, thread: 'none' }
     if (notedThread(key) !== undefined) return { ...answer, thread: 'held' }
     if (t3ThreadsHeld()) return { ...answer, thread: 'unknown' }

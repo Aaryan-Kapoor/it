@@ -3,6 +3,7 @@
 import { type StartModels, startModelsBefore, startModelsOf } from '@it/protocol'
 import type { Doc, Id } from '../_generated/dataModel'
 import type { MutationCtx, QueryCtx } from '../_generated/server'
+import { same } from './same'
 
 const recordOf = (ctx: QueryCtx, machineId: Id<'machines'>) =>
   ctx.db
@@ -32,9 +33,9 @@ export async function keepOffers(ctx: MutationCtx, machine: Doc<'machines'>, sai
     if ((offer.why === 'late' || offer.why === 'failed') && !offer.models.length && last?.models.length) kept[route] = { ...last, why: offer.why }
   }
   if (!had) await ctx.db.insert('machineModels', { userId: machine.userId, machineId: machine._id, startModels: kept, asked })
-  else if (had.asked !== asked || JSON.stringify(kept) !== JSON.stringify(had.startModels)) await ctx.db.patch(had._id, { startModels: kept, asked })
+  else if (had.asked !== asked || !same(kept, had.startModels)) await ctx.db.patch(had._id, { startModels: kept, asked })
   const older = startModelsBefore(kept)
-  if (JSON.stringify(older) !== JSON.stringify(machine.startModels ?? {})) await ctx.db.patch(machine._id, { startModels: older })
+  if (!same(older, machine.startModels ?? {})) await ctx.db.patch(machine._id, { startModels: older })
   return kept
 }
 

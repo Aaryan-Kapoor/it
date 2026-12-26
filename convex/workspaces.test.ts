@@ -32,6 +32,7 @@ import { convexTest } from 'convex-test'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { api, internal } from './_generated/api'
 import type { Id } from './_generated/dataModel'
+import { keepOffers } from './lib/offers'
 import schema from './schema'
 
 const modules = import.meta.glob('./**/*.ts')
@@ -738,6 +739,56 @@ describe('what the connector is offered', () => {
     expect(await kept()).toEqual([f.ids.laptop])
     await f.owner.mutation(api.machines.revoke, { machineId: f.ids.laptop })
     expect(await kept()).toEqual([])
+  })
+
+  test('what a machine offers is told apart from the machines and from when they were heard from, and nothing is written for a list that says the same', async () => {
+    const f = await fixture()
+    const claude = { models: [{ id: 'opus', label: 'Opus 5.6', full: 'claude-opus-5-6', efforts: ['low'] }], efforts: ['low'] }
+    const pi = (label: string) => ({ models: [{ id: 'local/llama', label }], efforts: [] })
+    const say = (startModels: Record<string, unknown>) => f.laptop.mutation(api.workspaces.models, { startModels: startModels as never, asked: true })
+    const told = async () => JSON.stringify([await f.owner.query(api.machines.list, { heard: false }), await f.owner.query(api.machines.heard, {})])
+    await say({ 'claude-code': claude, pi: pi('Llama 3') })
+    const before = await told()
+    // A new list of an app that a tab from before was never told of: the machines stay as they are, and are not sent again
+    await say({ 'claude-code': claude, pi: pi('Llama 4') })
+    const models = async () => JSON.stringify(await f.owner.query(api.machines.models, {}))
+    expect([await told(), (await models()).includes('Llama 4')]).toEqual([before, true])
+    // And that a machine is there says nothing new of its models
+    const now = await models()
+    await f.laptop.mutation(api.machines.report, { connectorVersion: '99.0.0', harnesses: [] })
+    expect(await models()).toBe(now)
+
+    // The database gives the fields of an object back in an order of its own, in which the same list reads otherwise
+    const turned = (x: unknown): unknown =>
+      Array.isArray(x)
+        ? x.map(turned)
+        : x && typeof x === 'object'
+          ? Object.fromEntries(
+              Object.entries(x)
+                .sort(([a], [b]) => (a < b ? 1 : -1))
+                .map(([k, v]) => [k, turned(v)]),
+            )
+          : x
+    const said = { 'claude-code': claude, pi: pi('Llama 4') }
+    const writes = await f.t.run(async (ctx) => {
+      const row = (await ctx.db.query('machineModels').collect())[0]!
+      await ctx.db.replace(row._id, { userId: row.userId, machineId: row.machineId, asked: true, startModels: turned(row.startModels) as never })
+      const machine = (await ctx.db.get(f.ids.laptop))!
+      await ctx.db.patch(machine._id, { startModels: turned(machine.startModels) as never })
+      const wrote: string[] = []
+      const db = new Proxy(ctx.db, {
+        get: (at, what) => {
+          const does = Reflect.get(at, what)
+          if (what === 'patch' || what === 'insert' || what === 'replace') wrote.push(String(what))
+          return typeof does === 'function' ? does.bind(at) : does
+        },
+      })
+      await keepOffers({ ...ctx, db } as never, (await ctx.db.get(f.ids.laptop))!, said, true)
+      const same = [...wrote]
+      await keepOffers({ ...ctx, db } as never, (await ctx.db.get(f.ids.laptop))!, { ...said, pi: pi('Llama 5') }, true)
+      return [same, wrote]
+    })
+    expect(writes).toEqual([[], ['patch']])
   })
 
   test('a machine that has said nothing since this It was put in offers what its record says, and none of those names is ever said to be an app’s own', async () => {

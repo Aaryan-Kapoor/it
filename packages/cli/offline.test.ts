@@ -813,12 +813,59 @@ describe('the walls of a browser, tried each time it starts', () => {
         .spyOn(os, 'networkInterfaces')
         .mockReturnValue({ net: [{ family: 'IPv4', internal: false, address: '192.0.2.7' } as os.NetworkInterfaceInfo] })
       try {
-        await expect(launch({ browser: using!.browser }, ['--webrtc-ip-handling-policy=default'], late(1, 4000))).rejects.toThrow(/WebRTC offered an address/)
+        await expect(launch({ browser: using!.browser }, ['--webrtc-ip-handling-policy=default'], late(1, 4000), undefined, { seen: 5000 })).rejects.toThrow(
+          /WebRTC offered an address/,
+        )
         // One that never says is not used either, though nothing was seen of it: it may be tried again when the machine is less busy
-        await expect(launch({ browser: using!.browser }, [], late(Number.POSITIVE_INFINITY, 60_000))).rejects.toBeInstanceOf(OutOfTime)
+        const never = launch({ browser: using!.browser }, [], late(Number.POSITIVE_INFINITY, 60_000), undefined, { seen: 2000, most: 8000 })
+        await expect(never).rejects.toBeInstanceOf(OutOfTime)
+        await expect(never).rejects.toThrow('its walls could not be tried in time (webrtc)')
       } finally {
         has.mockRestore()
       }
+    },
+    90_000,
+  )
+
+  test.runIf(using)(
+    'let one through that is sound and says so only after the time one has that was seen to offer an address, which is refused by then',
+    async () => {
+      const began = performance.now()
+      let slow = 0
+      const sound = launch(
+        { browser: using!.browser },
+        [],
+        (begun) => {
+          const send = begun.send.bind(begun)
+          let asked = 0
+          begun.send = async (method, params, session) => {
+            if (method === 'Runtime.evaluate' && ++asked === 1) await new Promise((resolve) => setTimeout(resolve, 4000))
+            return send(method, params, session)
+          }
+        },
+        undefined,
+        { slow: () => void slow++, seen: 2000 },
+      )
+      let came = 0
+      const leaks = launch(
+        { browser: using!.browser },
+        ['--webrtc-ip-handling-policy=default'],
+        (begun) => {
+          const send = begun.send.bind(begun)
+          begun.send = async (method, params, session) => {
+            const said = await send(method, params, session)
+            if (method === 'Runtime.evaluate') came ||= performance.now()
+            return said
+          }
+        },
+        undefined,
+        { seen: 2000 },
+      )
+      await expect(leaks).rejects.toBeInstanceOf(WallsDown)
+      // Counted from when its answer first came: long before the time is up that one has of which nothing was seen
+      expect(performance.now() - came).toBeLessThan(20_000)
+      await (await sound).end()
+      expect([performance.now() - began > 4000, slow]).toEqual([true, 1])
     },
     90_000,
   )
@@ -854,9 +901,79 @@ describe('the walls of a browser, tried each time it starts', () => {
     async () => {
       // It answers the first thing it is asked, and nothing after
       const mute = program(`head -c 1 <&3 >/dev/null\nprintf '{"id":1,"result":{}}\\0' >&4\nexec cat <&3 >/dev/null`)
-      await expect(launch({ browser: mute })).rejects.toThrow(/its walls could not be tried in time/)
+      const began = performance.now()
+      await expect(launch({ browser: mute }, [], undefined, undefined, { seen: 1000, most: 3000 })).rejects.toThrow(
+        'its walls could not be tried in time (page)',
+      )
+      expect(performance.now() - began).toBeGreaterThan(2900)
     },
     60_000,
+  )
+
+  test.runIf(scripts)(
+    'leave its pages to a grid as soon as they were not tried in time three times, though each time is long, and the browser is started as often as before',
+    async () => {
+      const told = path.join(mkdtempSync(path.join(os.tmpdir(), 'it-offline-')), 'asked')
+      // As above, and says so in a file once it has been asked what it does not answer
+      const mute = program(
+        `head -c 1 <&3 >/dev/null\nprintf '{"id":1,"result":{}}\\0' >&4\nhead -c 60 <&3 >/dev/null\necho >> '${told}'\nexec cat <&3 >/dev/null`,
+      )
+      const asked = () => (existsSync(told) ? readFileSync(told, 'utf8').length : 0)
+      const real = setTimeout
+      const turn = () => new Promise((resolve) => real(resolve, 20))
+      vi.useFakeTimers()
+      const from = Date.now()
+      const starts: number[] = []
+      const lines: string[] = []
+      const ends: number[] = []
+      let grid = 0
+      let starting = 0
+      const offline = startOffline({
+        read: async () => {
+          starting++
+          return new TextEncoder().encode('<h1>Words</h1>')
+        },
+        ask: async (name, args) => {
+          if (name === 'pictures:_offlineDraws' && args.draws === false) grid ||= Date.now() - from
+          return name === 'pictures:_offlineWanted'
+            ? { wanted: [{ artifactId: 'a', version: 1, revision: 0, prefix: 'u/a/b/1/', state: '{}' }], cursor: null }
+            : null
+        },
+        say: (line) => {
+          lines.push(line)
+          if (line.includes('tried again')) ends.push(Date.now() - from)
+        },
+        renderer: { browser: mute },
+        every: 1000,
+      })
+      try {
+        while (!grid && Date.now() - from < 600_000) {
+          await vi.advanceTimersByTimeAsync(1000)
+          await turn()
+          // The clock stands still while the program itself comes up, however long the machine takes over that
+          if (starting > starts.length) {
+            starts.push(Date.now() - from)
+            for (let waited = 0; asked() < starts.length && waited < 1000; waited++) await turn()
+          }
+        }
+        // As with fifteen seconds for each: the first try, then a minute after those, then two minutes after those, and fifteen seconds into the third it is said
+        expect(starts).toHaveLength(3)
+        expect(starts[1]! - starts[0]!).toBeLessThanOrEqual(80_000)
+        expect(starts[2]! - starts[1]!).toBeLessThanOrEqual(140_000)
+        expect(grid - starts[2]!).toBeLessThanOrEqual(20_000)
+        // And these are the real times: a minute for one of which nothing was seen, and a quarter of one before that is said
+        expect(grid - starts[2]!).toBeGreaterThanOrEqual(14_000)
+        for (const n of [0, 1]) expect([n, Math.round((ends[n]! - starts[n]!) / 5000)]).toEqual([n, 12])
+        expect(lines.filter((line) => line.includes('tried again'))).toEqual([
+          'pictures: its walls could not be tried in time (page) (tried again in 1 min)',
+          'pictures: its walls could not be tried in time (page) (tried again in 2 min)',
+        ])
+      } finally {
+        vi.useRealTimers()
+        await offline.stop()
+      }
+    },
+    90_000,
   )
 
   test.runIf(scripts && using)(
