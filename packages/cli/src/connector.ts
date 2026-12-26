@@ -4734,7 +4734,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   let modelsSaid = ''
   /** Tells It what this machine's starts offer to choose, where that has changed, asking the apps and T3 Code again first where it is time to. */
   const reportModels = async (): Promise<void> => {
-    if (!workspacesTaken || closing || over || recovery.erased) return
+    // Nothing is known of what can be started here before It has said which apps are wanted: to tell it that it is nothing would take away what it has
+    if (!workspacesTaken || wantedNow === null || closing || over || recovery.erased) return
     const env = harnessEnv()
     const now = askedHere()
     for (const harness of ASKED) {
@@ -4757,7 +4758,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   }
   /** The telling itself. Nothing is told while an app that was found has not been asked to the end yet: what It has of it from before, as from the connector before this one, stands until then. */
   async function tellModels(): Promise<void> {
-    if (!workspacesTaken || closing || over || recovery.erased || t3Offered.asking || askedHere().some((h) => !lists.offer(h))) return
+    if (!workspacesTaken || wantedNow === null || closing || over || recovery.erased) return
+    if (t3Offered.asking || askedHere().some((h) => !lists.offer(h))) return
     const offers = startModelsHere()
     const startModels = offersTaken ? offers : startModelsBefore(offers)
     const said = JSON.stringify(startModels)

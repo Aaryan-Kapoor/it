@@ -5629,6 +5629,7 @@ describe('displays and machines', () => {
         'displays.used',
         'pictures.index.older',
         'notifications.seen.opened',
+        'machines.models',
       ],
       now: expect.any(Number),
     })
