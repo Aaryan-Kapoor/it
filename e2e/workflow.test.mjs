@@ -144,7 +144,15 @@ describe('what the workflow is trusted with', () => {
 })
 
 /** What the first job checks once everything is built, each as the step that runs it says it. */
-const CHECKS = ['npm run check:ci', 'npm run check:history', 'npm run check:notices', 'npm run check:version', 'npm run typecheck', 'git diff --exit-code -- .']
+const CHECKS = [
+  'npm run check:ci',
+  'npm run check:history',
+  'npm run check:notices',
+  'npm run check:version',
+  'npm run check:schema',
+  'npm run typecheck',
+  'git diff --exit-code -- .',
+]
 
 /**
  * What a job must run that no other test here asks for: the job, the command, and the one system
@@ -433,13 +441,16 @@ describe('what the jobs are held to running', () => {
     expect(pasted).toMatch(/^ {8}if: runner\.os != 'Windows'$/m)
     const service = steps('programs-smoke')[stepWith('programs-smoke', 'node e2e/service.mjs')]
     expect(service).toMatch(/^ {8}if: runner\.os != 'Linux'$/m)
-    // On both Macs, what macOS makes of the program's signature is printed before the program is started. An Intel
-    // program is meant to have none, which codesign ends as a failure for, so what it ends with fails nothing.
+    // On both Macs, what macOS makes of the program's signature is printed before the program is started. It must find the
+    // one on the program for Apple silicon sound. An Intel program is meant to have none, which codesign ends as a failure for.
     const said = stepWith('programs-smoke', 'codesign -dv "./$PROGRAM"')
     expect(said).toBeGreaterThan(-1)
     expect(stepWith('programs-smoke', '"./$PROGRAM" --version')).toBeGreaterThan(said)
     expect(steps('programs-smoke')[said]).toMatch(/^ {8}if: runner\.os == 'macOS'$/m)
-    for (const line of scriptOf(steps('programs-smoke')[said]).split('\n').filter(Boolean)) expect(line).toMatch(/^codesign .+ "\.\/\$PROGRAM" \|\| true$/)
+    expect(scriptOf(steps('programs-smoke')[said]).split('\n').filter(Boolean)).toEqual([
+      'codesign -dv "./$PROGRAM" || true',
+      'codesign --verify --strict --verbose=4 "./$PROGRAM" || [ "$PROGRAM" = it-darwin-x64 ]',
+    ])
   })
 
   test('the first job reads every earlier commit for credentials and holds the notices to the bundles', () => {
@@ -481,12 +492,40 @@ describe('what the jobs are held to running', () => {
     expect(push).not.toMatch(/continue-on-error/)
   })
 
+  test('the database of an earlier release is opened by the standalone program, and that release’s program is kept by master’s runs for every other', () => {
+    const own = steps('e2e')
+    const older = own[stepWith('e2e', 'node e2e/older.mjs')]
+    expect(older).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && matrix\.cli == 'standalone program' && matrix\.part == 'agents' && env\.IT_BIN != '' \}\}$/m)
+    expect(older).not.toMatch(/continue-on-error/)
+    const [restore, save] = ['actions/cache/restore@', 'actions/cache/save@'].map((text) => own[stepWith('e2e', text)])
+    expect(save).toMatch(/github\.ref == 'refs\/heads\/master' && steps\.older\.outputs\.cache-hit != 'true'/)
+    // Kept under the name of the very release the script asks for: under another, every run would fetch it
+    const tag = /^const TAG = '(.+)'$/m.exec(readFileSync(path.join(root, 'e2e', 'older.mjs'), 'utf8'))[1]
+    for (const step of [restore, save]) {
+      expect(step).toMatch(/^ {10}path: \$\{\{ runner\.temp \}\}\/it-older$/m)
+      expect(step).toContain(`          key: it-linux-x64-${tag}`)
+    }
+  })
+
   test('the site’s own controls are checked with the standalone program, whatever became of the suite before them', () => {
     const controls = steps('e2e')[stepWith('e2e', 'node e2e/controls.mjs')]
     expect(controls).toMatch(
       /^ {8}if: \$\{\{ !cancelled\(\) && matrix\.cli == 'standalone program' && matrix\.part == 'agents' && steps\.stack\.outcome == 'success' \}\}$/m,
     )
     expect(controls).not.toMatch(/continue-on-error/)
+  })
+
+  test('the phone is checked in WebKit and in Chromium whatever became of the suite before it, where It was started', () => {
+    const phone = steps('e2e')[stepWith('e2e', 'node e2e/phone.mjs')]
+    expect(phone).toMatch(
+      /^ {8}if: \$\{\{ !cancelled\(\) && matrix\.cli == 'standalone program' && matrix\.part == 'agents' && steps\.stack\.outcome == 'success' \}\}$/m,
+    )
+    // With no browser named it runs both
+    expect(phone).toMatch(/run: node e2e\/phone\.mjs$/m)
+    const webkit = stepWith('e2e', 'npx playwright install --with-deps webkit')
+    expect(webkit).toBeGreaterThan(-1)
+    expect(stepWith('e2e', 'node e2e/stack.mjs')).toBeGreaterThan(webkit)
+    expect(steps('e2e')[webkit]).toMatch(/^ {8}if: matrix\.cli == 'standalone program' && matrix\.part == 'agents'$/m)
   })
 
   test('the audit of everything is run whatever the audit of what the product depends on found', () => {

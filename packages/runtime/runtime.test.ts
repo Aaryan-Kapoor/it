@@ -1510,6 +1510,10 @@ describe('what the page keeps for itself', () => {
   const writes = (port: Port) =>
     port.sent.filter((m) => m.type === 'it:store').map((m) => Object.fromEntries(m.changes.map(([k, v]: string[]) => [k, JSON.parse(v!)])))
   const lastWrite = (port: Port) => port.sent.filter((m) => m.type === 'it:store').at(-1)
+  /** Until the page's document has been read to its end, as which its bindings are filled once more. */
+  const read = async ({ w }: { w: any }) => {
+    while (w.document.readyState === 'loading') await new Promise((r) => setImmediate(r))
+  }
 
   test('what is set together goes as one write, with the last value under each name, and the next waits for it and for a moment after', async () => {
     const p = load()
@@ -1581,6 +1585,97 @@ describe('what the page keeps for itself', () => {
     p.fromSite({ type: 'it:changed', revision: 4, kept: [['draft', 'theirs']] })
     expect(p.It.store.get('draft')).toBe('theirs')
     expect(told.at(-1)).toBe('theirs')
+  })
+
+  test('what is bound to a value the page keeps shows it at the next frame, with no handler called, and a field, a picture and what is bound to the agent’s part are left until It sends it', async () => {
+    const p = load(
+      `<b id="v" data-it-bind="_page.v">0</b><i id="open" data-it-show="_page.open"></i><u id="shut" data-it-show="!_page.open"></u>
+       <input id="field" data-it-bind="_page.v"><img id="pic" data-it-bind="_page.v"><s id="status" data-it-bind="status"></s>`,
+    )
+    await read(p)
+    const port = p.answer()
+    const told: unknown[] = []
+    p.It.onState((s: any) => told.push(s._page))
+    p.fromSite({ type: 'it:state', state: { status: 'open' }, revision: 1 })
+    const $ = (id: string) => p.w.document.getElementById(id)
+    const frame = () => new Promise((r) => p.w.requestAnimationFrame(() => r(undefined)))
+    expect([$('v').textContent, $('open').style.display, $('shut').style.display]).toEqual(['0', 'none', ''])
+    $('status').textContent = 'written over'
+    void p.It.store.set('v', 6)
+    void p.It.store.set('v', 7)
+    void p.It.store.set('open', true)
+    await frame()
+    expect([$('v').textContent, $('open').style.display, $('shut').style.display]).toEqual(['7', '', 'none'])
+    expect([$('field').value, $('pic').getAttribute('src'), $('status').textContent]).toEqual(['', null, 'written over'])
+    expect(told).toEqual([undefined])
+    // As It sends it back, everything has it, and the handler is told
+    p.fromSite({ type: 'it:result', requestId: lastWrite(port).requestId, ok: true, revision: 2 })
+    p.fromSite({
+      type: 'it:changed',
+      revision: 2,
+      kept: [
+        ['v', 7],
+        ['open', true],
+      ],
+    })
+    expect([$('v').textContent, $('field').value, $('status').textContent]).toEqual(['7', '7', 'open'])
+    expect(told).toHaveLength(2)
+  })
+
+  test('where It refuses the value for good, what showed it shows what it did before, the page’s own words too', async () => {
+    const p = load('<b id="first" data-it-bind="_page.a">Nothing yet</b><b id="had" data-it-bind="_page.b"></b>')
+    await read(p)
+    const port = p.answer()
+    p.fromSite({ type: 'it:state', state: { _page: { b: 'old' } }, revision: 1 })
+    const shows = () => ['first', 'had'].map((id) => p.w.document.getElementById(id).textContent)
+    const refused = [p.It.store.set('a', 'new'), p.It.store.set('b', 'new')]
+    await new Promise((r) => p.w.requestAnimationFrame(() => r(undefined)))
+    expect(shows()).toEqual(['new', 'new'])
+    p.fromSite({ type: 'it:result', requestId: lastWrite(port).requestId, ok: false, error: "A page's state is at most 512 KB." })
+    for (const each of refused) await expect(each).rejects.toThrow('at most 512 KB')
+    expect(shows()).toEqual(['Nothing yet', 'old'])
+  })
+
+  test('a value the page takes away again is shown no longer at the next frame: what stood there before is, or nothing, and what It sent where It refuses that', async () => {
+    const p = load('<b id="own" data-it-bind="_page.a">Nothing yet</b><b id="part" data-it-bind="_page.o.name"></b><b id="had" data-it-bind="_page.b"></b>')
+    await read(p)
+    const port = p.answer()
+    p.fromSite({ type: 'it:state', state: { _page: { b: 'old' } }, revision: 1 })
+    const shows = () => ['own', 'part', 'had'].map((id) => p.w.document.getElementById(id).textContent)
+    const frame = () => new Promise((r) => p.w.requestAnimationFrame(() => r(undefined)))
+    const kept: Promise<unknown>[] = [p.It.store.set('a', 'new'), p.It.store.set('o', { name: 'Ada' })]
+    await frame()
+    expect(shows()).toEqual(['new', 'Ada', 'old'])
+    kept.push(p.It.store.set('a', null), p.It.store.set('o', {}), p.It.store.set('b', null))
+    await frame()
+    expect(shows()).toEqual(['Nothing yet', '', ''])
+    // Both writes are refused, the second of which is sent a moment after the first
+    const ends = Promise.allSettled(kept)
+    const refuse = () => p.fromSite({ type: 'it:result', requestId: lastWrite(port).requestId, ok: false, error: "A page's state is at most 512 KB." })
+    refuse()
+    await p.advance(STORE_EVERY_MS)
+    refuse()
+    expect((await ends).map((end) => end.status)).toEqual(Array(5).fill('rejected'))
+    expect(shows()).toEqual(['Nothing yet', '', 'old'])
+  })
+
+  test('an element under the person’s press does not go before It sends the value, and words that are typed in are left as they are', async () => {
+    const p = load('<button id="b" data-it-show="!_page.gone">Go</button><p id="p" contenteditable data-it-bind="_page.note">typed here</p>')
+    await read(p)
+    p.answer()
+    p.fromSite({ type: 'it:state', state: {}, revision: 1 })
+    const { document } = p.w
+    Object.defineProperty(document.getElementById('p'), 'isContentEditable', { value: true })
+    const frame = () => new Promise((r) => p.w.requestAnimationFrame(() => r(undefined)))
+    document.getElementById('b').dispatchEvent(new p.w.Event('pointerdown', { bubbles: true }))
+    void p.It.store.set('gone', true)
+    void p.It.store.set('note', 'typed')
+    await frame()
+    expect([document.getElementById('b').style.display, document.getElementById('p').textContent]).toEqual(['', 'typed here'])
+    document.getElementById('b').dispatchEvent(new p.w.Event('pointerup', { bubbles: true }))
+    void p.It.store.set('other', 1)
+    await frame()
+    expect(document.getElementById('b').style.display).toBe('none')
   })
 
   test('a write refused for coming too fast is sent again when It says, with what was set meanwhile, and nothing set is lost', async () => {
@@ -3434,6 +3529,59 @@ describe('a newer version of the page', () => {
     dialog.open = false
     await p.advance(150)
     expect(told()).toEqual([])
+  })
+
+  test('a field is told of by its label, however the page gives it one, in a page that changes as the person types', async () => {
+    const { p, port } = shown(
+      `<h2>Trip</h2><label for="a">Name</label><input id="a">
+       <label>Town <input id="b"></label>
+       <label for="c">Street</label><label for="c">and number</label><input id="c">
+       <input id="d" aria-label="Post code"><p>Anything else</p><input id="e">
+       <ul><li><label><input type="checkbox" id="f"> Milk</label></li><li><input type="checkbox" id="g"> <span>Eggs</span></li></ul>`,
+    )
+    const { document } = p.w
+    const at = (id: string) =>
+      port.sent
+        .filter((m) => m.type === 'it:carry')
+        .at(-1)
+        .carry.typed.fields.find((f: any) => f.name === `#${id}`)
+        .at.split('\n')
+    const put = (id: string, value: string | boolean) => typeIn(p, document.getElementById(id), value)
+    for (const id of ['a', 'b', 'c', 'd', 'e']) put(id, 'x')
+    for (const id of ['f', 'g']) put(id, true)
+    // Its own words first; for one with none, those before it; and the row and the heading it is in
+    expect(['a', 'b', 'c', 'd', 'e', 'f', 'g'].map((id) => [at(id)[0], at(id)[2], at(id)[3], at(id)[5]])).toEqual([
+      ['Name', '', '', 'Trip'],
+      ['Town', '', '', 'Trip'],
+      ['Street and number', '', '', 'Trip'],
+      ['Post code', '', '', 'Trip'],
+      ['', '', 'Anything else', 'Trip'],
+      ['Milk', 'Milk', '', 'Trip'],
+      ['Eggs', 'Eggs', '', 'Trip'],
+    ])
+    // Another label for it, one taken away, and one with other words: each is told as it is by then
+    document.querySelector('[for=a]').textContent = 'Full name'
+    document.querySelector('[for=c]').remove()
+    document.querySelector('p').outerHTML = '<label for="e">Remarks</label>'
+    put('b', 'xy')
+    expect(['a', 'c', 'e'].map((id) => at(id)[0])).toEqual(['Full name', 'and number', 'Remarks'])
+  })
+
+  test('a tick in a long list does not have the browser look for the labels of each field', async () => {
+    const { p, port } = shown(Array.from({ length: 300 }, (_, i) => `<label><input type="checkbox" id="k${i}"> Item ${i}</label>`).join(''))
+    const own = Object.getOwnPropertyDescriptor(p.w.HTMLInputElement.prototype, 'labels') as PropertyDescriptor
+    let looks = 0
+    Object.defineProperty(p.w.HTMLInputElement.prototype, 'labels', {
+      ...own,
+      get() {
+        looks++
+        return own.get?.call(this)
+      },
+    })
+    typeIn(p, p.w.document.getElementById('k7'), true)
+    await p.advance(150)
+    expect(port.sent.filter((m) => m.type === 'it:carry').at(-1).carry.typed.fields).toMatchObject([{ name: '#k7', now: 'true' }])
+    expect(looks).toBe(0)
   })
 
   test('a new version has no tick on the item that has come into the place of the one ticked, and goes on telling what stands', async () => {

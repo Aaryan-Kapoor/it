@@ -1,5 +1,6 @@
 // What every command shares: where things are kept on this machine, how the machine proves who
 // it is, and how to reach the backend.
+import { randomBytes } from 'node:crypto'
 import {
   accessSync,
   chmodSync,
@@ -199,6 +200,15 @@ export function rename(from: string, to: string): void {
     }
   }
 }
+
+/**
+ * A name beside a file, to write it under before it is given its own: another each time. macOS can
+ * go on finding a file under a name that was one of its two, after that name was taken away, where
+ * another program looked it up in that moment. What is written under that name again then goes into
+ * the file that has the other, and there is nothing to be given its name. `by` is the number of the
+ * process that writes it, where that is how uninstall tells one that was left behind.
+ */
+export const beside = (file: string, by?: number): string => `${file}${by === undefined ? '' : `.${by}`}.${randomBytes(8).toString('hex')}.tmp`
 
 /**
  * Takes away one of the two names of a file that was just given its second by `linkSync`. Where
@@ -1690,7 +1700,7 @@ export async function translate(err: unknown): Promise<never> {
     throw refused
   }
   const text = String((err as Error)?.message ?? err)
-  if (clashed(err)) throw new Problem('It is busy just now. Try again in a moment.', 'unavailable')
+  if (clashed(err) || turnedAway(err)) throw new Problem('It is busy just now. Try again in a moment.', 'unavailable')
   let tried = 'the address it was given'
   try {
     tried = backend().api
@@ -1738,6 +1748,34 @@ export async function overClashes<T>(
   }
 }
 
+/**
+ * The backend turned a call away because it had more to run, or more to write down, than it
+ * could get to in time. Nothing of the call was done. The backend's functions know the same
+ * sentences (convex/lib/clash.ts).
+ */
+export const turnedAway = (err: unknown): boolean =>
+  /Too many concurrent (requests|commits) in a short period of time/.test(String((err as Error)?.message ?? err))
+/** For how long a call that keeps being turned away is asked again. A machine that is busy may be so for some seconds, so this is a time and not a number of tries. */
+const TURNED_AWAY_MS = 15_000
+/** Makes one call, and makes it again while the backend turns it away, for as long as that. */
+export async function overBusy<T>(
+  run: () => Promise<T>,
+  pause: (ms: number) => Promise<unknown> = waited,
+  now: () => number = () => performance.now(),
+): Promise<T> {
+  const until = now() + TURNED_AWAY_MS
+  for (let n = 1; ; n++) {
+    try {
+      return await run()
+    } catch (err) {
+      // A little longer each time, up to about a second, and never the same for two callers
+      const wait = 100 + Math.random() * Math.min(200 * n, 1000)
+      if (!turnedAway(err) || now() + wait >= until) throw err
+      await pause(wait)
+    }
+  }
+}
+
 /** One call to the backend as this machine. A token that has just expired is replaced once. */
 export async function call<T = any>(kind: 'query' | 'mutation' | 'action', fn: unknown, args: Record<string, unknown> = {}, ending?: AbortSignal): Promise<T> {
   const attempt = async (force: boolean): Promise<T> => {
@@ -1757,7 +1795,14 @@ export async function call<T = any>(kind: 'query' | 'mutation' | 'action', fn: u
   }
   // Only what is one transaction is asked again after a clash: nothing of it was done. An action
   // is several steps, some of which may have been, and it asks again for its own steps itself.
-  const once = (force: boolean) => (kind === 'mutation' ? overClashes(() => attempt(force)) : attempt(force))
+  // A query does nothing, and is asked again as well where the backend was too busy to run it.
+  const once = (force: boolean) => {
+    if (kind === 'action') return attempt(force)
+    return overBusy(
+      () => (kind === 'mutation' ? overClashes(() => attempt(force)) : attempt(force)),
+      (ms) => waited(ms, ending),
+    )
+  }
   try {
     return await once(false)
   } catch (err) {

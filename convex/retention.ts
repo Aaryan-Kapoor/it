@@ -14,6 +14,7 @@ import { confirmed } from './deletions'
 import { REPORT_MS } from './displays'
 import { letGoOfFiles } from './files'
 import { forgetCalls } from './lib/calls'
+import { keepHeard } from './lib/heard'
 import { forgetCounts } from './lib/limits'
 import { log } from './lib/log'
 import { forgetPictures } from './pictures'
@@ -352,12 +353,13 @@ export const sweepRecords = internalMutation({
         .withIndex('by_created', (q) => q.lt('createdAt', now - RETENTION.notificationDays * DAY))
         .take(LIGHT),
     )
-    await drop(
-      await ctx.db
-        .query('rateLimits')
-        .withIndex('by_updated', (q) => q.lt('updatedAt', now - 3_600_000))
-        .take(LIGHT),
-    )
+    const idle = await ctx.db
+      .query('rateLimits')
+      .withIndex('by_updated', (q) => q.lt('updatedAt', now - 3_600_000))
+      .take(LIGHT)
+    // Among them, of a machine that has gone, when it was last heard from, which its own record says from then on
+    for (const row of idle) await keepHeard(ctx, row)
+    await drop(idle)
     await drop(
       await ctx.db
         .query('forgotten')
@@ -466,6 +468,30 @@ export const sweep = internalMutation({
     await ctx.scheduler.runAfter(0, internal.retention.sweepRecords, {})
     await ctx.scheduler.runAfter(0, internal.retention.resumeDeletions, {})
     await ctx.scheduler.runAfter(0, internal.counted.sweep, {})
+    return null
+  },
+})
+
+/** When each look for what an earlier It left is made: at once, and again a minute and five minutes later. */
+const LOOKS_MS = [0, 60_000, 5 * 60_000]
+
+/**
+ * Asks for the looks for what an earlier It left in its own way of keeping it, which are each a
+ * step of their own and go on by themselves until none of it is left: the time a waiting click
+ * was made, what a stop took, and a workspace's questions. Run once these functions are loaded,
+ * and every hour. The backend program ends a step after a second of its own work and does not
+ * run it again, and a step that was ended leaves nothing that asks for another. So each is asked
+ * for again a little later, and a click does not wait for the hour because a slow computer was
+ * busy as It started. A look that finds nothing reads nothing.
+ */
+export const seeToEarlier = internalMutation({
+  args: {},
+  handler: async (ctx) => {
+    for (const after of LOOKS_MS) {
+      await ctx.scheduler.runAfter(after, internal.delivery.dateOld, {})
+      await ctx.scheduler.runAfter(after, internal.artifacts.clearOldStops, {})
+      await ctx.scheduler.runAfter(after, internal.workspaces.settleOld, {})
+    }
     return null
   },
 })

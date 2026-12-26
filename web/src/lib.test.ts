@@ -522,6 +522,7 @@ describe('the time that is drawn', () => {
 
 test('a browser with no room to keep which display it is goes by one key all the same, and keeps it once it has room', () => {
   forgetDisplayKey()
+  keepFor('alice')
   const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => {
     throw new DOMException('full', 'QuotaExceededError')
   })

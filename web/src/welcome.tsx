@@ -8,6 +8,7 @@ import { PagesHeading } from './brand'
 import { Copyable, Dialog } from './dialog'
 import type { Playing } from './film/play'
 import { Go } from './go'
+import { useMachineList } from './heard'
 import { agentName, api, heardBy, navigate, refusal, SETUP_CONNECTS, useNow } from './lib'
 import { orWaits, say as toast } from './notifications'
 import { useKept } from './quietly'
@@ -426,7 +427,7 @@ function useApps(
   owner: boolean,
   without = false,
 ): { connected: string[]; ready: string[]; approval: string[]; more: NoApp; none: NoApp; t3?: boolean } | undefined {
-  const machines = useKept(api.machines.list, owner ? {} : 'skip', without) as MachineRow[] | undefined
+  const machines = useMachineList(without, owner)
   const now = useNow()
   if (!owner || !machines) return undefined
   const named = (ids: string[]) => [...new Set(ids)].map((id) => agentName(id) ?? id)

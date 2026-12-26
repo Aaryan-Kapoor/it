@@ -250,6 +250,100 @@ describe('the Claude Code conversations open at a person’s keyboard', async ()
     })
   })
 
+  // The system is said to be a Mac here, and what `ps` answers is made up: nothing in this group starts one
+  describe('on a Mac, where asking when a process began starts a `ps` for each', () => {
+    const platform = process.platform
+    let clock = 0
+    let asked: string[] = []
+    // How long `ps` says each process has run: 1 and 2 began before their sessions, and 3 is a program that was given the number since
+    let ran: Record<string, string> = {}
+    let discovery: ClaudeDiscovery
+    const began = Date.now() - 60_000
+    const opened = (pid: number, more: Record<string, unknown> = {}) => session(pid, { startedAt: began, procStart: undefined, ...more })
+    const asking = (discovery: ClaudeDiscovery) =>
+      vi.spyOn(discovery, 'output').mockImplementation(async (file, args) => {
+        expect([file, ...args.slice(0, -1)]).toEqual(['ps', '-o', 'etime=', '-p'])
+        asked.push(args.at(-1)!)
+        return ran[args.at(-1)!]
+      })
+    const ids = async (keptMs?: number, on = alive) => (await openClaude(folders, on, undefined, discovery, keptMs)).map((c) => c.id)
+    beforeEach(() => {
+      clock = 1_000_000
+      asked = []
+      ran = { 1: '02:00\n', 2: '1-00:00:00\n', 3: '00:01\n' }
+      vi.spyOn(performance, 'now').mockImplementation(() => clock)
+      Object.defineProperty(process, 'platform', { value: 'darwin' })
+      discovery = new ClaudeDiscovery()
+      asking(discovery)
+    })
+    afterEach(() => {
+      vi.restoreAllMocks()
+      Object.defineProperty(process, 'platform', { value: platform })
+    })
+
+    test('ten looks for the notice start one for each note, one left by a Claude Code whose number is another program’s now among them', async () => {
+      folderWith([opened(1), opened(2), opened(3)])
+      for (let i = 0; i < 10; i++) {
+        expect(await ids(KEPT_FOR_NOTICE_MS)).toEqual([id(1), id(2)])
+        clock += 5_000
+      }
+      expect(asked).toEqual(['1', '2', '3'])
+    })
+
+    test('a click goes by one no older than half a minute, and the notice by one no older than a few minutes', async () => {
+      folderWith([opened(1)])
+      expect(await ids(KEPT_FOR_NOTICE_MS)).toEqual([id(1)])
+      clock += KEPT_FOR_CLICKS_MS - 1
+      expect(await ids()).toEqual([id(1)])
+      expect(asked).toHaveLength(1)
+      // Process 1 ended without taking its note away, and its number went to another program before any scan saw it gone
+      ran[1] = '00:01\n'
+      clock += 1
+      expect(await ids(KEPT_FOR_NOTICE_MS)).toEqual([id(1)])
+      expect(asked).toHaveLength(1)
+      expect(await ids()).toEqual([])
+      expect(asked).toHaveLength(2)
+      clock += KEPT_FOR_NOTICE_MS - 1
+      await ids(KEPT_FOR_NOTICE_MS)
+      expect(asked).toHaveLength(2)
+      clock += 1
+      await ids(KEPT_FOR_NOTICE_MS)
+      expect(asked).toHaveLength(3)
+    })
+
+    test('a number is asked about afresh once a scan has found its process ended, or its note taken away or written for another start', async () => {
+      const folder = folderWith([opened(1)])
+      const note = path.join(folder, 'sessions', '1.json')
+      expect(await ids(KEPT_FOR_NOTICE_MS)).toEqual([id(1)])
+      expect(await ids(KEPT_FOR_NOTICE_MS, () => false)).toEqual([])
+      // Another program has the number now
+      ran[1] = '00:01\n'
+      expect(await ids(KEPT_FOR_NOTICE_MS)).toEqual([])
+      expect(asked).toHaveLength(2)
+      rmSync(note)
+      expect(await ids(KEPT_FOR_NOTICE_MS)).toEqual([])
+      writeFileSync(note, JSON.stringify(opened(1)))
+      expect(await ids(KEPT_FOR_NOTICE_MS)).toEqual([])
+      expect(asked).toHaveLength(3)
+      writeFileSync(note, JSON.stringify(opened(1, { startedAt: Date.now() })))
+      expect(await ids(KEPT_FOR_NOTICE_MS)).toEqual([id(1)])
+      expect(asked).toHaveLength(4)
+    })
+
+    test('an answer that could not be read is not kept, and neither is one of another connector’s discovery', async () => {
+      folderWith([opened(1)])
+      delete ran[1]
+      expect(await ids(KEPT_FOR_NOTICE_MS)).toEqual([])
+      ran[1] = '02:00\n'
+      expect(await ids(KEPT_FOR_NOTICE_MS)).toEqual([id(1)])
+      expect(asked).toHaveLength(2)
+      discovery = new ClaudeDiscovery()
+      asking(discovery)
+      expect(await ids(KEPT_FOR_NOTICE_MS)).toEqual([id(1)])
+      expect(asked).toHaveLength(3)
+    })
+  })
+
   test('Windows times out discovery, kills only its child PID, and passes the notes over', async () => {
     const platform = process.platform
     const run = childProcess.execFile

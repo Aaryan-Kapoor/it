@@ -1,6 +1,5 @@
 // Publishing: gather the files, say what they are, upload them, and ask for the switch.
 
-import { execFileSync } from 'node:child_process'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { type FileHandle, open } from 'node:fs/promises'
@@ -8,7 +7,22 @@ import path from 'node:path'
 import { type FileEntry, isSafePath, LIMITS, NOUN, PUBLICATION, sizeSaid, UPLOAD, uploadBudgetMs } from '@it/protocol'
 import { commandLine } from './args'
 import { claimLock } from './legacy-lock'
-import { addonHere, api, call, direct, doorRefusal, inHome, machine, Problem, readJson, sessionAsked, sessionNote, throughDoor, writePrivate } from './lib'
+import {
+  addonHere,
+  api,
+  call,
+  direct,
+  doorRefusal,
+  elsewhere,
+  inHome,
+  machine,
+  Problem,
+  readJson,
+  sessionAsked,
+  sessionNote,
+  throughDoor,
+  writePrivate,
+} from './lib'
 import { type Profile, profileOf } from './profiles'
 import { aloneAt } from './serve/backend'
 import { makeOnce } from './serve/config'
@@ -214,27 +228,6 @@ export function gather(source: { dir?: string; file?: string; html?: string }): 
   throw new Problem('Nothing to publish.', 'invalid', 'Pass --file, --dir, --html, or pipe HTML in.')
 }
 
-/**
- * "owner/repository" from a git remote's address, or nothing if it does not look like one. Only
- * those two names are ever taken: a remote can carry a password, and that must never be sent.
- */
-export function projectKey(remote: string): string | undefined {
-  const rest = remote
-    .trim()
-    .replace(/^[a-z][a-z0-9+.-]*:\/\//i, '') // the scheme
-    .replace(/^[^@/]*@/, '') // who to sign in as, and with what: never kept
-  // What is left is host/owner/repository, host:owner/repository, or host:port/owner/repository
-  const m = /^[^/:]+[:/](?:\d+\/)?(.+)$/.exec(rest)
-  const parts = (m?.[1] ?? '')
-    .replace(/\.git\/?$/, '')
-    .replace(/\/$/, '')
-    .split('/')
-  if (parts.length < 2) return undefined
-  const [owner, repo] = parts.slice(-2) as [string, string]
-  const plain = (x: string) => /^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/.test(x)
-  return plain(owner) && plain(repo) ? `${owner}/${repo}` : undefined
-}
-
 /** Where the note of each conversation's folder is kept: in It's folder on this machine, and nowhere else. */
 export const conversationsFile = () => inHome('conversations.json')
 /** How many conversations' folders are remembered: the ones whose notes were written last. */
@@ -375,24 +368,6 @@ export function conversationFolder(session: { harness: string; id: string }): st
   return typeof cwd === 'string' && path.isAbsolute(cwd) && existsSync(cwd) ? cwd : undefined
 }
 
-/** A stable name for the project a command runs in: its git remote, or failing that its folder. */
-export function project(): { key: string; name: string } | undefined {
-  try {
-    const root = execFileSync('git', ['rev-parse', '--show-toplevel'], { stdio: ['ignore', 'pipe', 'ignore'] })
-      .toString()
-      .trim()
-    let remote = ''
-    try {
-      remote = execFileSync('git', ['config', '--get', 'remote.origin.url'], { cwd: root, stdio: ['ignore', 'pipe', 'ignore'] })
-        .toString()
-        .trim()
-    } catch {}
-    return { key: projectKey(remote) ?? path.basename(root), name: path.basename(root) }
-  } catch {
-    return undefined
-  }
-}
-
 const sleep = (ms: number, ending?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
     const done = () => {
@@ -410,6 +385,14 @@ const sleep = (ms: number, ending?: AbortSignal) =>
     if (ending?.aborted) abort()
   })
 
+/**
+ * How many files are on their way at once: four, of any size. From a machine that joined an It
+ * on another computer, each file waits for two round trips, however small it is, so there more
+ * of them go together, as long as all that is on its way is no more than `smallBytes`. That much
+ * passes within the minute each file is given at the least, on the slowest line that time is
+ * counted for (`uploadBudgetMs`), so none runs out of time for having gone beside the others.
+ */
+const AT_ONCE = { any: 4, small: 16, smallBytes: 1024 * 1024 } as const
 /**
  * Uploads one file: whole, where one request carries it, and otherwise in parts, one after
  * another, each saying where in the file it begins. It is told after each part where the next
@@ -576,7 +559,6 @@ export async function publish(input: {
     slug: input.slug,
     title: input.title,
     files: input.files.map((f) => f.entry),
-    project: project(),
     session,
     agent: input.agent ?? session?.harness,
     ...(input.agent !== undefined ? { agentExplicit: true } : {}),
@@ -689,11 +671,21 @@ export async function publish(input: {
       const have = new Set(begun.have)
       const queue = input.files.filter((_, i) => !have.has(i))
       const to = throughDoor(begun.upload.url)
+      const far = elsewhere()
+      // The small ones first, so that as many go together as can, and the large ones after them
+      if (far) queue.sort((a, b) => a.entry.size - b.entry.size)
+      const under = { files: 0, bytes: 0 }
       const worker = async () => {
-        for (let f = queue.shift(); f; f = queue.shift())
+        while (queue.length && (under.files < AT_ONCE.any || under.bytes + queue[0]!.entry.size <= AT_ONCE.smallBytes)) {
+          const f = queue.shift()!
+          under.files += 1
+          under.bytes += f.entry.size
           await put(to + f.entry.path.split('/').map(encodeURIComponent).join('/'), begun.upload.grant, f, ending)
+          under.files -= 1
+          under.bytes -= f.entry.size
+        }
       }
-      const workers = begun.upload.grant ? Array.from({ length: Math.min(4, queue.length) }, worker) : []
+      const workers = begun.upload.grant ? Array.from({ length: Math.min(far ? AT_ONCE.small : AT_ONCE.any, queue.length) }, worker) : []
       try {
         await Promise.all(workers)
       } catch (err) {

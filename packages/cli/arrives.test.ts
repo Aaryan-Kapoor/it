@@ -33,7 +33,7 @@ import { CODEX_APPROVE, CODEX_IN_T3 } from './src/setup'
 const claude = { harness: 'claude-code', id: '11111111-2222-4333-8444-555555555555' }
 /** It's program as a command names it here: `it`, and on Windows its whole path or `it.exe` (`itForAgent`). */
 const it = () => itForAgent()
-const route = (r: Partial<Route> = {}): Route => ({ connected: true, listening: false, runtime: 'inactive', thread: 'none', ...r })
+const route = (r: Partial<Route> = {}): Route => ({ connected: true, chosen: r.connected ?? true, listening: false, runtime: 'inactive', thread: 'none', ...r })
 
 describe('whether what the person does arrives by itself', () => {
   test('through the conversation’s own add-on, where it is listening: the agent ends its turn and does not wait', () => {
@@ -52,6 +52,12 @@ describe('whether what the person does arrives by itself', () => {
     expect(said).toMatchObject({ byItself: true, via: 't3' })
     expect(said.next).toContain('through its thread of T3 Code')
     expect(said.next).not.toContain('/reload-plugins')
+  })
+
+  test('through its thread of T3 Code though the app has It’s add-on turned off, as long as a thread holds it', () => {
+    const off = { connected: false, chosen: true }
+    expect(arrives({ session: claude, addonHere: false, route: route({ ...off, thread: 'held' }), slug: 'plan' })).toMatchObject({ byItself: true, via: 't3' })
+    expect(arrives({ session: claude, addonHere: false, route: route({ ...off, thread: 'none' }), slug: 'plan' })).toMatchObject({ byItself: false })
   })
 
   test('in a conversation It started from a workspace, by It reopening it, wherever no add-on or thread takes it first: the agent ends its turn', () => {
@@ -98,7 +104,7 @@ describe('whether what the person does arrives by itself', () => {
     expect(said.next).not.toContain('/reload-plugins')
   })
 
-  test('not at all where the app is not connected here, though a thread of T3 Code holds the conversation or its add-on was heard from a moment ago, since the connector hands a disconnected app nothing', () => {
+  test('not at all where the person has not chosen the app here, though a thread of T3 Code holds the conversation or its add-on was heard from a moment ago, since the connector hands such an app nothing', () => {
     expect(arrives({ session: claude, addonHere: false, route: route({ connected: false, thread: 'held' }) })).toMatchObject({ byItself: false })
     expect(arrives({ session: claude, addonHere: true, route: route({ connected: false, listening: true }) })).toMatchObject({ byItself: false })
     expect(arrives({ session: claude, addonHere: true, route: route({ connected: false, listening: true }) }).next).toContain(`\`${it()} wait`)

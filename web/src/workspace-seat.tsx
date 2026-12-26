@@ -577,7 +577,7 @@ function SeatButton(p: SeatProps & Closed & { failure: string | null; onFailureR
   return (
     <section
       ref={p.box}
-      className={`ws-seat ws-seat--button${p.appearing ? ' is-appearing' : ''}`}
+      className={`ws-seat ws-seat--button${corner.startsWith('t') ? ' ws-seat--high' : ''}${corner.endsWith('r') ? ' ws-seat--right' : ''}${p.appearing ? ' is-appearing' : ''}`}
       data-corner={corner}
       aria-label={`${p.app}, in this workspace`}
       style={moved ? { translate: `${moved.x}px ${moved.y}px` } : undefined}

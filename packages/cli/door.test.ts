@@ -23,7 +23,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vite
 import { Problem, VERSION } from './src/lib'
 import { doorKey } from './src/serve/config'
 import { type Arrival, boundPort, type DoorParts, inheritable, makeContent, makeDoor, startDoor } from './src/serve/door'
-import { BRIDGE, isPrivate } from './src/serve/network'
+import { BRIDGE, isPrivate, networkCards } from './src/serve/network'
 import { answerSite, type Site } from './src/serve/site'
 import { forgetTailnetName, tailnetName } from './src/serve/tailnet'
 
@@ -1048,6 +1048,37 @@ describe('Where the door listens, as the machine moves between networks', () => 
     },
     60_000,
   )
+
+  test('A private address the machine comes to have is listened for at the very next look, whatever list of its addresses was read a moment before', async () => {
+    const listed = vi.spyOn(os, 'networkInterfaces').mockReturnValue({})
+    const said: string[] = []
+    let opened: Awaited<ReturnType<typeof startDoor>> | undefined
+    try {
+      for (let tries = 0; !opened; tries++) {
+        const base = 20_000 + Math.floor(Math.random() * 9_000)
+        opened = await startDoor(config(base, true), backend, (line) => said.push(line), parts()).catch((err) => {
+          if (!(err instanceof Problem) || err.code !== 'port_taken' || tries > 20) throw err
+          return undefined
+        })
+      }
+      // The list the service goes by for what it says of itself is read, and is the one before the machine joins a network
+      expect(networkCards(0)).toEqual({})
+      // An address the machine does not have in truth, so that nothing is opened to a network here: that it was tried is said
+      listed.mockReturnValue({
+        eth9: [{ address: '10.255.254.253', family: 'IPv4', internal: false, netmask: '255.0.0.0', mac: '00:00:00:00:00:09', cidr: '10.255.254.253/8' }],
+      })
+      await opened.refresh()
+      expect(said.filter((line) => line.startsWith('door: could not listen at'))).toHaveLength(1)
+      // And what the door read is what the service then says of itself
+      listed.mockClear()
+      expect(networkCards()).toHaveProperty('eth9')
+      expect(listed).not.toHaveBeenCalled()
+    } finally {
+      listed.mockRestore()
+      networkCards(0)
+      await opened?.stop()
+    }
+  })
 
   test('An address that cannot be listened at is said once, by its code alone, and tried again at each look until it can be', async () => {
     // An address the machine does not have, as one that is still being checked on the network is not yet had
