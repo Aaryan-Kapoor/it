@@ -122,6 +122,23 @@ export function unchangedSince(plugins: readonly string[], at: number): boolean 
 }
 
 /**
+ * How long a log has to have been left alone before what it said is kept. A file system may
+ * write a file's time down as coarsely as every two seconds, so that a log written again in
+ * place just after it was read could have the size and the time it had then. One whose time is
+ * this recent is read again at the next look, and is kept once it no longer is.
+ */
+const SETTLED_MS = 3_000
+
+/**
+ * What each log said at the last look, with the size and the times it had and what was asked of
+ * it: when it was last written, and when anything of it last changed, which the system notes by
+ * itself, so that a log put back with an old time is told from the one that was there. The logs
+ * are looked at every few seconds for as long as the connector runs, and a log is a megabyte to
+ * read and take apart: one that is as it was then, asked the same, says the same.
+ */
+let said = new Map<string, { as: string; last: number | undefined }>()
+
+/**
  * When OpenCode last refused to load one of these files since it was put there, by the clock
  * of this machine in milliseconds, as the logs in these folders say. Undefined where none says
  * so, or where neither the files nor the logs can be read.
@@ -137,16 +154,22 @@ export function opencodeRefusedAt(plugins: readonly string[], logFolders: readon
   })
   if (!files.length) return undefined
   const since = Math.min(...files.map((f) => f.since))
+  const asked = JSON.stringify([files, platform])
+  // By the clock before any log's own time is read: whatever is written after a log is read has a time no earlier than this, but for how coarsely it is written down
+  const now = Date.now()
+  // Only the logs of this look are kept, so that one that has gone is not kept for good
+  const before = said
+  said = new Map()
   let last: number | undefined
   for (const folder of new Set(logFolders)) {
-    let logs: { file: string; size: number; at: number }[]
+    let logs: { file: string; size: number; at: number; changed: number }[]
     try {
       logs = readdirSync(folder)
         .filter((name) => name.endsWith('.log'))
         .flatMap((name) => {
           try {
             const at = statSync(path.join(folder, name))
-            return at.isFile() ? [{ file: path.join(folder, name), size: at.size, at: at.mtimeMs }] : []
+            return at.isFile() ? [{ file: path.join(folder, name), size: at.size, at: at.mtimeMs, changed: at.ctimeMs }] : []
           } catch {
             return []
           }
@@ -159,12 +182,17 @@ export function opencodeRefusedAt(plugins: readonly string[], logFolders: readon
       continue
     }
     for (const log of logs) {
-      let at: number | undefined
-      try {
-        at = refusedIn(tail(log.file, log.size), files, platform)
-      } catch {
-        continue
+      const as = `${log.size} ${log.at} ${log.changed} ${asked}`
+      const kept = before.get(log.file)
+      let at = kept?.last
+      if (kept?.as !== as) {
+        try {
+          at = refusedIn(tail(log.file, log.size), files, platform)
+        } catch {
+          continue
+        }
       }
+      if (Math.max(log.at, log.changed) < now - SETTLED_MS) said.set(log.file, { as, last: at })
       if (at !== undefined && (last === undefined || at > last)) last = at
     }
   }
