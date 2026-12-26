@@ -559,7 +559,7 @@ export const ofPage = query({
 
 /**
  * The pictures of a few pages, for their cards, each just as `index` gives it to a site that asks
- * for older ones too. The cards that come to within a few screens together ask this together.
+ * for older ones too, and with the version it is of. The cards that come to within a few screens together ask this together.
  * `index` is worked out and sent whole again at every change to any page, and once more when that
  * page is drawn after it: this reads of the few pages, and only their cards are told anything. It
  * reads nothing of the display that asks, whose record changes while it is open, which would have
@@ -581,13 +581,13 @@ export const ofCards = query({
           .query('pictures')
           .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
           .take(4)
-        const out: { artifactId: Id<'artifacts'>; scheme: 'light' | 'dark'; file: Id<'pictureFiles'>; type: string; current: boolean }[] = []
+        const out: { artifactId: Id<'artifacts'>; scheme: 'light' | 'dark'; file: Id<'pictureFiles'>; type: string; current: boolean; version: number }[] = []
         for (const p of all) {
           const current = artifact.currentVersion === p.version && revision === p.revision
           if (!current && (p.by === undefined || p.owner !== ownerOf(artifact))) continue
           const other: 'light' | 'dark' = p.scheme === 'dark' ? 'light' : 'dark'
           const schemes = p.both && !all.some((k) => k.scheme === other) ? [p.scheme, other] : [p.scheme]
-          for (const scheme of schemes) out.push({ artifactId, scheme, file: p.file, type: p.type, current })
+          for (const scheme of schemes) out.push({ artifactId, scheme, file: p.file, type: p.type, current, version: p.version })
         }
         return out
       }),

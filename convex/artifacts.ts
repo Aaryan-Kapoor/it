@@ -405,6 +405,8 @@ export async function removeArtifact(ctx: MutationCtx, a: Doc<'artifacts'>) {
   await faceGoes(ctx, a)
   const job = await ctx.db.insert('deletions', { userId: a.userId, artifactId: a._id, slug: a.slug, title: a.title, requestedAt: Date.now(), attempts: 0 })
   await ctx.db.delete(a._id)
+  // Its pictures go in this same step, and not with the rest a moment later: no screen that was told of one is given it from here on
+  await forgetPictures(ctx, a._id)
   await ctx.scheduler.runAfter(0, internal.retention.purgeArtifact, { artifactId: a._id, deletionId: job })
   // A publish of this page may be under way, with a grant that is still good
   await removeLater(ctx, prefixOf(a.userId, a._id), { grantMayBeLive: true, deletionId: job })

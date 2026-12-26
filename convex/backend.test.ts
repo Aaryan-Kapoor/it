@@ -5036,7 +5036,10 @@ describe('still pictures of pages', () => {
     /** How many pictures the card is told of and how many are of the page as it is now, once it is seen that the list says the same. */
     const told = async () => {
       const said = await mine()
-      expect(said).toEqual((await index.older())!.filter((k) => k.artifactId === id))
+      expect(said.map(({ version: _, ...k }) => k)).toEqual((await index.older())!.filter((k) => k.artifactId === id))
+      // And of which version each is, which the list does not say
+      const kept = await t.run((ctx) => ctx.db.query('pictures').collect())
+      expect(said.map((k) => k.version)).toEqual(said.map((k) => kept.find((p) => p.file === k.file)!.version))
       return [said.length, said.filter((k) => k.current).length]
     }
     expect(await told()).toEqual([0, 0])

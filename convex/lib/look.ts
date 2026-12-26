@@ -20,7 +20,7 @@ export async function lookChanged(ctx: MutationCtx, artifactId: Id<'artifacts'>,
   const noted = await ctx.db
     .query('undrawn')
     .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
-    .unique()
+    .first()
   if (noted?.version === CHANGED && (version === 0 || noted.revision === version)) return
   if (noted) await ctx.db.delete(noted._id)
   await ctx.db.insert('undrawn', { artifactId, version: CHANGED, revision: version })

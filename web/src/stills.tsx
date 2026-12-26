@@ -18,6 +18,7 @@
 import { CHANNEL_VERSION, contentPort, type PageToSite, PICTURE, type SiteToPage, STILL_SANDBOX, TAKES } from '@it/protocol'
 import { useConvex, useQuery } from 'convex/react'
 import { createContext, type ReactNode, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { usePageList } from './lately'
 import { api, displayKey, type Id, note, useBackendTakes, usePath } from './lib'
 import type { LiveState } from './live'
 import { useKept } from './quietly'
@@ -38,6 +39,8 @@ interface Kept {
   type: string
   /** Whether it is of the page as it is now. A backend that gives only those says nothing of it. */
   current?: boolean
+  /** The version of the page it is of, where the cards ask for those of their own pages. */
+  version?: number
 }
 const isCurrent = (k: Kept) => k.current !== false
 /**
@@ -119,6 +122,8 @@ class Told {
   private readonly hearers = new Map<string, Set<() => void>>()
   private readonly watched = new Map<Element | null, Watched>()
   private filling: Lot | undefined
+  /** The questions that are asked now. */
+  private readonly asking = new Set<Lot>()
 
   constructor(
     /** Asks of these pages, and goes on hearing of them until what it gives back is called. */
@@ -204,13 +209,18 @@ class Told {
     if (this.filling === lot) this.filling = undefined
     if (lot.begun || lot.wanted === 0) return
     lot.begun = true
-    lot.stop = this.ask(lot.pages, (said) => {
+    this.asking.add(lot)
+    const end = this.ask(lot.pages, (said) => {
       for (const id of lot.pages)
         this.tell(
           id,
           said.filter((k) => k.artifactId === id),
         )
     })
+    lot.stop = () => {
+      this.asking.delete(lot)
+      end()
+    }
   }
 
   private tell(artifactId: string, kept: Kept[]): void {
@@ -218,6 +228,34 @@ class Told {
     if (JSON.stringify(this.pages.get(artifactId)) === JSON.stringify(kept)) return
     this.pages.set(artifactId, kept)
     for (const fn of [...(this.hearers.get(artifactId) ?? [])]) fn()
+    this.sayFiles()
+  }
+
+  /**
+   * Lets go of what was told of every page that is not among these, which are all there are: a page
+   * that was deleted while its card was far from the screen is asked about by nobody any more, so
+   * nothing else would say that its picture is nobody's. One that a card is still there for is not
+   * let go of here, as its question tells it. And of every version newer than its page is at by
+   * these, which was taken back: once another is published after it, it would pass for the page as
+   * it was. Not where the page is asked about now, which its question tells of sooner than a list.
+   */
+  only(there: ReadonlyMap<string, number | null>): void {
+    const asked = new Set([...this.asking].flatMap((lot) => lot.pages))
+    let less = false
+    for (const [id, kept] of [...this.pages]) {
+      const at = there.get(id)
+      const hearers = this.hearers.get(id)
+      const left = at === undefined ? (hearers ? kept : []) : at === null || asked.has(id) ? kept : kept.filter((k) => (k.version ?? 0) <= at)
+      if (left.length === kept.length && (left.length > 0 || at !== undefined || hearers)) continue
+      if (left.length > 0) this.pages.set(id, left)
+      else this.pages.delete(id)
+      for (const fn of [...(hearers ?? [])]) fn()
+      less = true
+    }
+    if (less) this.sayFiles()
+  }
+
+  private sayFiles(): void {
     this.changed(new Set([...this.pages.values()].flat().map((k) => k.file as string)))
   }
 
@@ -340,6 +378,10 @@ export function StillsProvider({ children }: { children: ReactNode }) {
       told.clear()
     } else if (mode === 'on' && !cards) files.keepOnly(new Set([...index.values()].flat().map((k) => k.file as string)))
   }, [mode, index, files, told, cards])
+  const there = usePageList(true)
+  useEffect(() => {
+    if (there) told.only(new Map(there.map((page) => [page.id, page.version])))
+  }, [there, told])
   const value = useMemo(() => ({ mode, index, told: cards && mode === 'on' ? told : undefined, files, grid }), [mode, index, told, cards, files, grid])
   return <StillsContext.Provider value={value}>{children}</StillsContext.Provider>
 }
@@ -420,18 +462,29 @@ function useDeviceWidth(el: { current: Element | null }, on: boolean): number {
 }
 
 /**
+ * A page's picture for its card, which goes with the page: a card that goes over to another page, as
+ * a workspace's does once its agent shows another or the one it showed is deleted, starts with
+ * nothing of the page before it. `version` is the page's newest, as the card's list has it.
+ */
+export function StillPicture({ artifactId, version }: { artifactId: string; version?: number }) {
+  return <PictureOf key={artifactId} artifactId={artifactId} version={version} />
+}
+
+/**
  * The newest still picture of a page, for its card, drawn on a canvas while the card is on the
  * screen or near it, and nothing where there is none. Its file is asked for only then, and the
  * card is drawn the moment it comes, whatever else is drawn again or not; the picture drawn before
  * stays until then. A canvas that leaves the screen gives back what it was drawn on, and one that
  * has left is not drawn on.
  */
-export function StillPicture({ artifactId }: { artifactId: string }) {
+function PictureOf({ artifactId, version }: { artifactId: string; version?: number }) {
   const { index, told, files, mode, grid } = useContext(StillsContext)
   const scheme = useScheme()
   const hearOwn = useCallback((hear: () => void) => (told ? told.hear(artifactId, hear) : () => {}), [told, artifactId])
   const own = useSyncExternalStore(hearOwn, () => told?.get(artifactId))
-  const kept = pick(told ? own : index.get(artifactId), scheme)
+  // What a card was told before it left the screen is shown as it comes back, but for a version that has been taken back since
+  const known = told ? own?.filter((k) => !(k.version !== undefined && version !== undefined && k.version > version)) : index.get(artifactId)
+  const kept = pick(known, scheme)
   const canvas = useRef<HTMLCanvasElement>(null)
   // A card that asks for itself is watched before it is known whether there is a picture
   const mark = useRef<HTMLSpanElement>(null)
@@ -453,7 +506,8 @@ export function StillPicture({ artifactId }: { artifactId: string }) {
   const across = useDeviceWidth(canvas, blob !== undefined)
   useEffect(() => {
     const el = canvas.current
-    if (!el) return
+    // Its canvas went with the last picture there was: the next begins on an empty one
+    if (!el) return setDrawn(null)
     if (!file) {
       el.width = 0
       el.height = 0
