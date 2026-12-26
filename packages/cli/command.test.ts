@@ -807,6 +807,32 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
     }
   })
 
+  // The stand-in for git is a shell script, which Windows does not run
+  test.skipIf(process.platform === 'win32')('a publish from inside a repository neither runs git nor says which repository it is', async () => {
+    const m = machine()
+    writeFileSync(
+      path.join(m.bin, 'git'),
+      '#!/bin/sh\necho "$*" >> "$HOME/git-was-run"\ncase "$1" in rev-parse) echo "$HOME" ;; *) echo https://git.example/acme/site.git ;; esac\n',
+    )
+    chmodSync(path.join(m.bin, 'git'), 0o755)
+    const b = await backend(m, ({ path: fn, args }) => {
+      if (fn === 'artifacts:get') return { title: 'Plan' }
+      if (fn === 'publish:begin') return { artifactId: 'artifact-1', slug: args.slug, version: 1, upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
+      if (fn === 'publish:finish') return { slug: 'plan', version: 1, url: 'https://site.example/p/plan' }
+      return null
+    })
+    try {
+      expect((await run(m, ['create', 'Plan', '--id', 'plan', '--html', '<p>one</p>'], b.env)).code).toBe(0)
+      expect((await run(m, ['update', 'plan', '--html', '<p>two</p>'], b.env)).code).toBe(0)
+      const begun = b.asked.filter((x) => x.path === 'publish:begin')
+      expect(begun).toHaveLength(2)
+      for (const { args } of begun) expect(JSON.stringify(args)).not.toMatch(/project|acme/)
+      expect(existsSync(path.join(m.home, 'git-was-run'))).toBe(false)
+    } finally {
+      await b.close()
+    }
+  })
+
   test('a publish that It refuses to finish is given up on in so many words, so that it stops counting against what may be under way', async () => {
     const m = machine()
     const b = await backend(m, ({ path: fn, args }) => {

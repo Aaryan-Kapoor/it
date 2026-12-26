@@ -58,7 +58,7 @@ import {
 } from './src/lib'
 import { doorAddress } from './src/login'
 import { foldRepeats } from './src/output'
-import { gather, projectKey, read } from './src/publish'
+import { gather, read } from './src/publish'
 import { storageAsked } from './src/serve/config'
 import {
   askToStop,
@@ -838,28 +838,6 @@ describe('gathering a folder to publish', () => {
     } finally {
       rmSync(big)
     }
-  })
-})
-
-describe('naming the project a page belongs to', () => {
-  test('only the owner and repository are taken from a git remote, in any of its forms', () => {
-    expect(projectKey('https://github.com/acme/site.git')).toBe('acme/site')
-    expect(projectKey('git@github.com:acme/site.git')).toBe('acme/site')
-    expect(projectKey('ssh://git@host.example:2222/acme/site')).toBe('acme/site')
-    expect(projectKey('https://gitlab.example/group/sub/site/')).toBe('sub/site')
-  })
-  test('a password or token in the remote is never part of it', () => {
-    expect(projectKey('https://x-access-token:ghp_SECRET@github.com/acme/site.git')).toBe('acme/site')
-    // With nothing but a repository after the host, there is no owner to name: the folder's name is used instead
-    expect(projectKey('https://user:hunter2@host.example/site.git')).toBeUndefined()
-    for (const remote of [
-      'https://user:hun/ter2@host.example/acme/site',
-      'https://user:hun@ter2@host.example/acme/site',
-      '/srv/git/site.git',
-      'not a remote',
-      '',
-    ])
-      expect(projectKey(remote) ?? '').not.toMatch(/hun|ter2|user/)
   })
 })
 
