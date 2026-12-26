@@ -162,7 +162,10 @@ jobs:
         id: stack
         run: |
           mkdir -p "$IT_STACK_LOGS"
-          nohup bash -c 'node e2e/stack.mjs & echo $! > "$RUNNER_TEMP/it-stack.pid"; wait $!; echo $? > "$RUNNER_TEMP/it-stack.ended"' > "$IT_STACK_LOGS/stack.log" 2>&1 &
+          # Whatever Git's bash starts on Windows has Ctrl-C switched off, and hands that on to what
+          # it starts. The backend program stops on Ctrl-C alone, so it is switched on again first
+          if [ "$RUNNER_OS" = Windows ]; then hears='powershell.exe -NoProfile -ExecutionPolicy Bypass -File e2e/hears-ctrl-c.ps1'; fi
+          HEARS="${hears:-}" nohup bash -c '$HEARS node e2e/stack.mjs & echo $! > "$RUNNER_TEMP/it-stack.pid"; wait $!; echo $? > "$RUNNER_TEMP/it-stack.ended"' > "$IT_STACK_LOGS/stack.log" 2>&1 &
           node e2e/ready.mjs 300
       - name: The whole product, in a browser
         run: node e2e/run.mjs --quick
