@@ -5623,6 +5623,7 @@ describe.skipIf(process.platform === 'win32')('the background service, as `it se
     // Whose the service is does not turn on what the system says of it: one that the system has running and does
     // not start by itself, or has neither, is still the other folder's, and nothing is asked of the system about it
     const calls = path.join(m.home, 'system-was-asked')
+    // The stand-in for launchd no longer knows a service that was taken away, as launchd does not
     for (const [enabled, active] of [
       ['disabled', 'active'],
       ['disabled', 'inactive'],
@@ -5631,7 +5632,7 @@ describe.skipIf(process.platform === 'win32')('the background service, as `it se
       for (const name of ['systemctl', 'loginctl', 'launchctl']) {
         writeFileSync(
           path.join(m.bin, name),
-          `#!/bin/sh\necho "${name} $*" >> '${calls}'\ncase " $* " in *" is-active "*) echo ${active} ;; *" is-enabled "*) echo ${enabled}; [ ${enabled} = enabled ] || exit 1 ;; esac\nexit 0\n`,
+          `#!/bin/sh\necho "${name} $*" >> '${calls}'\ncase " $* " in *" is-active "*) echo ${active} ;; *" is-enabled "*) echo ${enabled}; [ ${enabled} = enabled ] || exit 1 ;; *" bootout "*) : > "$0.gone" ;; *" print "*) [ ! -f "$0.gone" ] || exit 113 ;; esac\nexit 0\n`,
         )
         chmodSync(path.join(m.bin, name), 0o755)
       }
