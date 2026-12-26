@@ -387,7 +387,8 @@ export interface Carrying {
  *   `user` (`CODEX_NOT_REVIEWED`), so that a reviewer the person chose in their own settings
  *   does not approve anything either. Given on the command line, these win over the person's own.
  * - Pi, OpenCode and Hermes are run as they are in a window, with whatever their own settings
- *   allow there. Nothing can ask the person for more, since they are not there.
+ *   allow there. Nothing can ask the person for more, since they are not there. A Hermes
+ *   conversation begun with `--yolo` is still in YOLO when it is reopened.
  */
 export function carrying(
   harness: string,
@@ -474,9 +475,10 @@ export function carrying(
     return { argv: [...opencode, 'run', '--session', session], input: text, app }
   }
   if (harness === 'hermes') {
-    // Hermes names a conversation by when it began and a few hex digits. Any other word is not
-    // put there: it would be read as a title to look for, or as `latest`.
-    if (!/^[0-9]{8}_[0-9]{6}_[0-9a-f]{4,32}$/.test(session)) return odd
+    // Hermes names a conversation by when it began and a few hex digits, and one that its gateway
+    // holds, as from 0.22.3, by `local-` and a SHA-256 in lower-case hex. Any other word is not put
+    // there: it would be read as a title to look for, as `latest`, or as the beginning of an id.
+    if (!/^(?:[0-9]{8}_[0-9]{6}_[0-9a-f]{4,32}|local-[0-9a-f]{64})$/.test(session)) return odd
     const hermes = starting('hermes')
     if (!hermes) return `${app} was not found`
     return { argv: [...hermes, 'chat', '--resume', session, '--query-file', '-'], input: text, app }
