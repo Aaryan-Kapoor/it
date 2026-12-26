@@ -26,6 +26,7 @@ import type net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
 import { pipeline, Readable } from 'node:stream'
+import { gunzipSync } from 'node:zlib'
 import { LIMITS, UPLOAD } from '@it/protocol'
 import { exportJWK, generateKeyPair, type JWK, SignJWT } from 'jose'
 import { type Browser, type BrowserType, chromium, firefox } from 'playwright'
@@ -1154,6 +1155,27 @@ describe('bytes', () => {
     expect(runtime.text).toContain('it:hello')
     // The script is the same for every page, and holds nothing of any
     expect(runtime.text.includes(token)).toBe(false)
+  })
+
+  test('It’s own script goes packed to whoever takes gzip, and as it is to anybody else, with the same headers', async () => {
+    const src = /<script src="(\/__it\/runtime\.[0-9a-f]+\.js)">/.exec((await get(`${at}/v/1/index.html`, DOCUMENT)).text)![1]!
+    const plain = await get(src, { 'accept-encoding': 'identity' })
+    expect(plain.headers.get('content-encoding')).toBeNull()
+    const said = (r: Reply) =>
+      Object.fromEntries([...r.headers].filter(([name]) => !['content-encoding', 'content-length', 'date', 'transfer-encoding'].includes(name)))
+    for (const takes of ['gzip', 'gzip, deflate, br', 'br, GZIP;q=0.5', '*']) {
+      const packed = await get(src, { 'accept-encoding': takes })
+      expect([takes, packed.status, packed.headers.get('content-encoding')]).toEqual([takes, 200, 'gzip'])
+      expect(packed.buf.length * 2).toBeLessThan(plain.buf.length)
+      expect(gunzipSync(packed.buf).equals(plain.buf)).toBe(true)
+      expect(said(packed)).toEqual(said(plain))
+    }
+    for (const takes of ['', 'br', 'gzip;q=0', 'gzip; q=0.000, *']) {
+      const r = await get(src, { 'accept-encoding': takes })
+      expect([takes, r.status, r.headers.get('content-encoding'), r.buf.equals(plain.buf)]).toEqual([takes, 200, null, true])
+    }
+    // Whoever keeps an answer for others is told that it depends on what they take
+    expect(plain.headers.get('vary')).toBe('accept-encoding')
   })
 
   test('a page’s own script that fetches one of its HTML files is given the file as it was published', async () => {
@@ -4247,6 +4269,12 @@ describe.each(BROWSERS)('a page as %s shows it', (_name, type) => {
   /** The name the pages' port is reached by here, which is no machine's. */
   const HOST = 'pages.invalid'
   const OWN = `http://${HOST}:${PAGES}`
+  /**
+   * What the browser said with a request that is answered here in place of a server, but for its
+   * taking what is packed: Firefox does not unpack an answer that is given to it in this way, as
+   * it does one that arrives, and would be left without It's script.
+   */
+  const unpacked = ({ 'accept-encoding': _packed, ...said }: Record<string, string>): Record<string, string> => said
   let browser: Browser
   // A browser is slow to start on a machine that is busy, and Firefox can be slow to close on
   // Windows, longer than the ten seconds a hook is given unless it says otherwise
@@ -4274,7 +4302,7 @@ describe.each(BROWSERS)('a page as %s shows it', (_name, type) => {
         const url = new URL(route.request().url())
         asked.push({ url: url.href, said: route.request().headers() })
         if (url.origin !== OWN) return route.fulfill({ status: 404, body: '' })
-        const r = await show(`${url.pathname}${url.search}`, { host: HOST, headers: route.request().headers() })
+        const r = await show(`${url.pathname}${url.search}`, { host: HOST, headers: unpacked(route.request().headers()) })
         await route.fulfill({ status: r.status, headers: Object.fromEntries(r.headers), body: r.buf })
       })
       const tab = await context.newPage()
@@ -4296,6 +4324,48 @@ describe.each(BROWSERS)('a page as %s shows it', (_name, type) => {
       expect(elsewhere.length).toBeGreaterThanOrEqual(3)
       expect(elsewhere.filter((a) => JSON.stringify(a).includes(token))).toEqual([])
       await context.close()
+    },
+    300_000,
+  )
+
+  test.skipIf(!installed(type))(
+    'It’s script arrives packed over a real connection, runs, and keeps the showing’s token from the site a link leads to',
+    async () => {
+      const prefix = `u/${USER}/packed/1/`
+      const listen = async (answer: http.RequestListener) => {
+        const server = http.createServer(answer)
+        await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
+        return { server, at: `http://127.0.0.1:${(server.address() as net.AddressInfo).port}` }
+      }
+      const told: string[] = []
+      const elsewhere = await listen((req, res) => {
+        if (req.url === '/target') told.push(JSON.stringify(req.headers))
+        res.end('elsewhere')
+      })
+      const scripts: unknown[] = []
+      const own = await listen(async (req, res) => {
+        const r = await show(req.url!, { headers: req.headers as Record<string, string> })
+        if (req.url!.startsWith('/__it/runtime.')) scripts.push(r.headers.get('content-encoding'))
+        res.writeHead(r.status, Object.fromEntries(r.headers)).end(r.buf)
+      })
+      const context = await browser.newContext()
+      try {
+        await seedFiles(prefix, {
+          'index.html': `<html><head><meta name="referrer" content="unsafe-url"></head><body><a id="go" target="_blank" href="${elsewhere.at}/target">go</a></body></html>`,
+        })
+        const { at, token } = await open({ p: prefix, a: 'packed', s: 'packed' })
+        const tab = await context.newPage()
+        tab.setDefaultTimeout(120_000)
+        await tab.goto(`${own.at}${at}/v/1/index.html`, { waitUntil: 'load' })
+        expect(scripts).toEqual(['gzip'])
+        expect(await tab.evaluate(() => typeof (window as { It?: { action?: unknown } }).It?.action)).toBe('function')
+        await tab.locator('#go').click({ noWaitAfter: true })
+        await expect.poll(() => told.length, { timeout: 60_000 }).toBe(1)
+        expect(told[0]).not.toContain(token)
+      } finally {
+        await context.close()
+        for (const { server } of [own, elsewhere]) server.close()
+      }
     },
     300_000,
   )
@@ -4343,7 +4413,7 @@ describe.each(BROWSERS)('a page as %s shows it', (_name, type) => {
                   body: `<iframe id="page" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock" referrerpolicy="no-referrer" src="${OWN}${at}/v/1/${file}"></iframe>`,
                 })
               if (url.origin !== OWN) return route.fulfill({ status: 404, body: '' })
-              const r = await show(`${url.pathname}${url.search}`, { host: HOST, headers })
+              const r = await show(`${url.pathname}${url.search}`, { host: HOST, headers: unpacked(headers) })
               await route.fulfill({ status: r.status, headers: Object.fromEntries(r.headers), body: r.buf })
             })
             const tab = await context.newPage()
@@ -4424,7 +4494,7 @@ describe.each(BROWSERS)('a page as %s shows it', (_name, type) => {
                 body: `<iframe id="page" sandbox="allow-scripts allow-forms allow-modals allow-popups allow-popups-to-escape-sandbox allow-downloads allow-pointer-lock" referrerpolicy="no-referrer" src="${OWN}${at}/v/1/${file}"></iframe>`,
               })
             if (url.origin !== OWN) return route.fulfill({ status: 404, body: '' })
-            const r = await show(`${url.pathname}${url.search}`, { host: HOST, headers: route.request().headers() })
+            const r = await show(`${url.pathname}${url.search}`, { host: HOST, headers: unpacked(route.request().headers()) })
             await route.fulfill({ status: r.status, headers: Object.fromEntries(r.headers), body: r.buf })
           })
           const tab = await context.newPage()
