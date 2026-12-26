@@ -40,6 +40,7 @@ export function usePageList(without = false): PageCardRow[] | undefined {
   const rows = useKept(LIST[0], apart ? LIST[1] : 'skip', true) as PageCardRow[] | undefined
   const atWork = useKept(AT_WORK[0], apart ? AT_WORK[1] : 'skip', true)
   const spoken = useKept(SPOKEN[0], apart ? SPOKEN[1] : 'skip', true)
-  const parts = useMemo(() => (rows && atWork && spoken ? joined(rows, atWork, spoken) : undefined), [rows, atWork, spoken])
+  // Where it is not told of every agent at work (null), the parts say too little, and the list is asked for whole
+  const parts = useMemo(() => (atWork === null ? null : rows && atWork && spoken ? joined(rows, atWork, spoken) : undefined), [rows, atWork, spoken])
   return useInParts<PageCardRow[]>(api.artifacts.list, { apart, parts, of: PARTS, without })
 }

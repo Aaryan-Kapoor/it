@@ -104,7 +104,7 @@ test('a turn and a line are told by themselves, to the owner and to a screen, an
     await f.laptop.mutation(api.turns.say, { for: A, running: true })
     const last = (await f.t.run((ctx) => ctx.db.get(f.ids.laptop)))!
     await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { offAt: Date.now() }))
-    expect(Object.values(await atWork()).map((w) => w.machineSeenAt)).toEqual([null, null])
+    expect(Object.values((await atWork())!).map((w) => w.machineSeenAt)).toEqual([null, null])
     expect((await whole()).atWork).toMatchObject({ [f.ids.garden]: { machineSeenAt: null } })
     await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { offAt: undefined, revoked: true }))
     expect(await atWork()).toEqual({})
@@ -115,5 +115,28 @@ test('a turn and a line are told by themselves, to the owner and to a screen, an
     expect(await apart()).toEqual(was)
     await f.laptop.mutation(api.artifacts.say, { slug: 'roof', text: '' })
     expect(await spoken()).toEqual({})
+  }
+})
+
+test('where more turns run than are read, no page is left out without a word: nothing is told, and the whole list says it of every page', async () => {
+  const f = await fixture()
+  await f.laptop.mutation(api.turns.say, { for: A, running: true })
+  const its = [f.ids.garden, f.ids.shed].sort()
+  // Turns that never ended, of conversations that are gone: with the one above, as many as are read
+  await f.t.run(async (ctx) => {
+    for (let i = 0; i < 999; i++)
+      await ctx.db.insert('turns', { userId: f.ids.user, machineId: f.ids.laptop, harness: 'codex', sessionId: `gone-${i}`, since: Date.now() })
+  })
+  for (const who of [f.owner, f.screen]) expect(Object.keys((await who.query(api.artifacts.atWork, {}))!).sort()).toEqual(its)
+  await f.t.run((ctx) => ctx.db.insert('turns', { userId: f.ids.user, machineId: f.ids.laptop, harness: 'codex', sessionId: 'one-more', since: Date.now() }))
+  for (const who of [f.owner, f.screen]) {
+    expect(await who.query(api.artifacts.atWork, {})).toBeNull()
+    const list = await who.query(api.artifacts.list, {})
+    expect(
+      list
+        .filter((p) => p.work.turn?.endedAt === null)
+        .map((p) => p.id)
+        .sort(),
+    ).toEqual(its)
   }
 })

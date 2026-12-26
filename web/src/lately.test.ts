@@ -138,6 +138,29 @@ test('the list is asked for whole where the backend fails to tell either, at onc
   vi.useRealTimers()
 })
 
+test('the list is asked for whole where not every agent at work is told of, and in parts again once each is', () => {
+  act(() => learnTakes([TAKES.lately]))
+  const working = { ...(page('a') as object), work: { turn: { since: 3, endedAt: null }, machineSeenAt: NOW, stoppedAt: null } }
+  Object.assign(data, { [LIST]: [page('a')], [AT_WORK]: null, [SPOKEN]: {} })
+  const v = view()
+  expect(v.draw()).toEqual([AT_WORK, WHOLE, LIST, SPOKEN].sort())
+  // Not a page is drawn at rest meanwhile
+  expect(v.got.pages).toBeUndefined()
+  data[WHOLE] = [working]
+  v.draw()
+  expect(v.got.pages).toBe(data[WHOLE])
+  data[AT_WORK] = { a: at(4) }
+  v.draw()
+  expect(v.draw()).toEqual([AT_WORK, LIST, SPOKEN])
+  expect(v.got.pages).toMatchObject([{ id: 'a', work: { turn: { since: 4 } } }])
+  // Nor as there come to be too many of them while it is open
+  data[AT_WORK] = null
+  delete data[WHOLE]
+  v.draw()
+  expect(v.got.pages).toMatchObject([{ id: 'a', work: { turn: { since: 4 } } }])
+  v.end()
+})
+
 test('the pages stay as the service goes back to an older version and on to a newer', () => {
   vi.useFakeTimers()
   const gone = new Error('Could not find public function')

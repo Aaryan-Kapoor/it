@@ -135,23 +135,26 @@ export const list = query({
   },
 })
 
+/** How many running turns `atWork` reads at the most: far more of them would have it refused, and with it every page. */
+const RUNNING_READ = 1_000
 /**
  * The pages whose agent is at work, by their ids: those of a conversation of which a turn is
  * running, as its machine last said. Each with since when, and with when that machine was last heard
  * from, null where it is off: what `list` says of such a page. Whether the machine is still there to
- * say so is judged where it is read.
+ * say so is judged where it is read. Null in place of all of it where more turns run than are read
+ * here, as turns that never ended may come to over time: a page left out would be shown at rest, and
+ * the site asks for the whole list then, which says it of every page.
  */
 export const atWork = query({
   args: {},
   handler: async (ctx) => {
     const { user } = await requireBrowser(ctx)
-    // The newest of them: a machine keeps at most 200 turns, and far more running at once than are read here would have the query refused
     const running = await ctx.db
       .query('turns')
       .withIndex('by_ended', (q) => q.eq('endedAt', undefined))
       .filter((q) => q.eq(q.field('userId'), user._id))
-      .order('desc')
-      .take(1_000)
+      .take(RUNNING_READ + 1)
+    if (running.length > RUNNING_READ) return null
     const seen = new Map(
       await Promise.all(
         [...new Set(running.map((t) => t.machineId))].map(async (id) => {
