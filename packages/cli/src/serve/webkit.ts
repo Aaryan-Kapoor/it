@@ -115,6 +115,10 @@ for (const one of off) {
   preferences._setEnabledForFeature(false, one)
   if (Number(preferences._isEnabledForFeature(one)) !== 0) throw Error(ObjC.unwrap(one.key) + ' is on')
 }
+// From macOS 27 a canvas is drawn without the graphics processor: with it, what a page drew there was missing from its picture
+// on GitHub's virtual Macs, the only ones with macOS 27 that this was tried on
+if (Number($.NSProcessInfo.processInfo.operatingSystemVersion.majorVersion) >= 27)
+  for (const one of ObjC.unwrap($.WKPreferences._features)) if (ObjC.unwrap(one.key) === 'CanvasUsesAcceleratedDrawing') preferences._setEnabledForFeature(false, one)
 const size = $.NSMakeRect(0, 0, ${ACROSS}, ${DOWN})
 let window, view
 function open(url, scheme) {
