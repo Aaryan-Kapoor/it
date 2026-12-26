@@ -1465,7 +1465,10 @@ export function t3OffersOf(config: unknown): StartModels {
 /** What T3 Code offers to choose for a thread of each app (`t3OffersOf`), asked of its server, or why it did not say. */
 export async function t3Offers(t3: T3): Promise<{ offers: StartModels } | { why: 'late' | 'failed' }> {
   const answer = await overSocket(t3, 'server.getConfig', {})
-  if ('value' in answer) return { offers: t3OffersOf(answer.value) }
+  // One that has not loaded what it runs its threads with has no list yet, and has not said that there is none
+  const loaded = 'value' in answer && ((answer.value as { providers?: unknown[] } | null)?.providers?.length ?? 0) > 0
+  if (loaded) return { offers: t3OffersOf(answer.value) }
+  if ('value' in answer) return { why: 'failed' }
   return { why: answer.why === NOT_IN_TIME ? 'late' : 'failed' }
 }
 

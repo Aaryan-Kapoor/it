@@ -9,7 +9,7 @@
 // conversation, so it is not asked at all.
 import { type ChildProcess, spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
-import { existsSync, readdirSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { newer, type StartModelOffer, startModelsOf } from '@it/protocol'
 import { direct } from './lib'
@@ -44,10 +44,12 @@ export interface How {
   patience?: number
 }
 
-/** Ends a command with everything it started. */
+/** Ends a command with everything it started, also where it has ended itself and left something of its own. */
 function end(child: ChildProcess): void {
-  if (child.exitCode !== null || child.signalCode !== null || !child.pid) return
+  if (!child.pid) return
   if (process.platform === 'win32') {
+    // Windows finds what a program started only while the program is there
+    if (child.exitCode !== null || child.signalCode !== null) return
     spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true }).on('error', () => child.kill())
     return
   }
@@ -105,11 +107,12 @@ function asked<T>(
       signal?.removeEventListener('abort', broken)
       // Said once it is over, so that the next app is not started beside one that is still ending
       const gone = () => resolve(said)
-      if (!child.pid || child.exitCode !== null || child.signalCode !== null) return gone()
-      child.once('exit', gone)
-      setTimeout(gone, 3000).unref()
+      const already = !child.pid || child.exitCode !== null || child.signalCode !== null
       end(child)
       child.stdout?.destroy()
+      if (already) return gone()
+      child.once('exit', gone)
+      setTimeout(gone, 3000).unref()
     }
     const broken = () => finish(null)
     const late = setTimeout(() => finish('late'), patience)
@@ -141,11 +144,17 @@ function asked<T>(
       rest = lines.pop()!
       for (const line of lines) if (!enough) got(read.line(line))
     })
-    child.on('close', (code) => {
+    let ended = false
+    const close = (code: number | null) => {
+      if (ended) return
+      ended = true
       if (!enough && read.line && rest) got(read.line(rest))
       if (!enough && read.all && code === 0) got(read.all(pieces.join('')))
       finish(answer ?? 'failed')
-    })
+    }
+    child.on('close', close)
+    // What it started may hold its output open after it: all that it printed itself has come by a moment after its end
+    child.on('exit', (code) => setTimeout(() => close(code), 1000).unref())
     if (read.all) child.stdin?.end(input)
     else child.stdin?.write(input)
   })
@@ -313,6 +322,47 @@ function openCodeUsed(env: NodeJS.ProcessEnv): boolean {
   }
 }
 const IN_MEMORY = { OPENCODE_DB: ':memory:' }
+/** What a settings file of OpenCode's holds, which may have comments in it and a comma too many, or nothing where it cannot be read. */
+function settingsIn(text: string | undefined): any {
+  if (text === undefined) return undefined
+  const bare = text
+    .replace(/("(?:\\.|[^"\\])*")|\/\/[^\n]*|\/\*[\s\S]*?\*\//g, (_, quoted) => quoted ?? '')
+    .replace(/("(?:\\.|[^"\\])*")|,(\s*[}\]])/g, (_, quoted, close) => quoted ?? close)
+  return parsed(bare)
+}
+/**
+ * What OpenCode 2 is given beside the person's settings where it is only asked: nothing of the
+ * project's own, whose plugins are run and whose models are in that project alone, and each of the
+ * person's MCP servers turned off by its name, since every one is a program that would be started
+ * for this and ended again. Only those names are taken from their settings.
+ */
+export function onlyAsked(env: NodeJS.ProcessEnv, read: (file: string) => string | undefined = readIfThere): NodeJS.ProcessEnv {
+  const at = profileOf('opencode', env)?.paths ?? {}
+  const own = (process.platform === 'win32' ? env.USERPROFILE : env.HOME) ?? ''
+  const folders = [at.XDG_CONFIG_HOME && path.join(at.XDG_CONFIG_HOME, 'opencode'), at.OPENCODE_CONFIG_DIR, own && path.join(own, '.opencode')]
+  const files = folders.flatMap((f) => (f ? ['config.json', 'opencode.json', 'opencode.jsonc'].map((n) => path.join(f, n)) : []))
+  const given = settingsIn(env.OPENCODE_CONFIG_CONTENT)
+  const names = [...files, ...(at.OPENCODE_CONFIG ? [at.OPENCODE_CONFIG] : [])]
+    .map((file) => settingsIn(read(file)))
+    .concat(given)
+    .flatMap((settings) => {
+      const { servers, timeout: _, ...older } = (settings?.mcp ?? {}) as Record<string, unknown>
+      return [...Object.keys(older), ...Object.keys((servers ?? {}) as object)]
+    })
+  const off = Object.fromEntries(names.map((name) => [name, { type: 'local', command: ['-'], disabled: true }]))
+  return {
+    OPENCODE_DISABLE_PROJECT_CONFIG: '1',
+    OPENCODE_CONFIG_PROJECT_DISABLE: '1',
+    ...(names.length ? { OPENCODE_CONFIG_CONTENT: JSON.stringify({ ...given, mcp: { servers: off } }) } : {}),
+  }
+}
+function readIfThere(file: string): string | undefined {
+  try {
+    return readFileSync(file, 'utf8')
+  } catch {
+    return undefined
+  }
+}
 /** How long OpenCode's server is waited for to have loaded its plugins: it lists only what it has loaded, and as long is what OpenCode itself waits. */
 const PLUGINS_IN_MS = 5000
 
@@ -322,15 +372,18 @@ const PLUGINS_IN_MS = 5000
  * with its input. The background server that OpenCode would start otherwise stays.
  *
  * It notes every folder it is asked in as one of the person's projects, and as the one used last.
- * So it is asked in the project that was, and its list of them stays as it is. With `unused`, it
- * is given a database in memory and has nothing to note: where it has not been used yet, since
- * two that make its database at the same moment break each other, and one of them may be the
- * person's own first start of it. Not where it has, since who is signed in is kept in its own.
+ * So it is asked in the project that was, with nothing of that project's own (`onlyAsked`), and its
+ * list of them stays as it is. Only where none of them is there any more is It's own folder noted.
+ *
+ * With `unused`, it is given a database in memory: where it has not been used yet, since two that
+ * make its database at the same moment break each other, and one of them may be the person's own
+ * first start of it. Never where it has been, since who is signed in is kept in its own, and it
+ * would list what it has for somebody who is not.
  */
 async function askServer(how: How, unused: boolean): Promise<Said> {
   const password = randomBytes(24).toString('base64url')
-  const env = { ...how.env, OPENCODE_PASSWORD: password, ...(unused ? IN_MEMORY : {}) }
-  const talk = async (at: string): Promise<Exclude<Said, null> | 'no project'> => {
+  const env = { ...how.env, ...onlyAsked(how.env), OPENCODE_PASSWORD: password, ...(unused ? IN_MEMORY : {}) }
+  const talk = async (at: string): Promise<Exclude<Said, null>> => {
     const get = async (what: string, folder?: string): Promise<any> => {
       const url = new URL(what, at)
       if (folder) url.searchParams.set('location[directory]', folder)
@@ -339,21 +392,20 @@ async function askServer(how: How, unused: boolean): Promise<Said> {
       if (!answer.ok) throw new Error(`OpenCode answered with ${answer.status}`)
       return answer.json()
     }
+    // Where none of its projects is there any more, it is asked in the folder it was started in
     const folder = unused ? null : lastProject(await get('/api/project'))
-    if (!unused && !folder) return 'no project'
     for (const end = Date.now() + PLUGINS_IN_MS; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) {
       const plugins = await get('/api/plugin', folder ?? undefined).catch(() => null)
       if (!plugins || plugins.data?.length) break
     }
     return opencodeOffer(await get('/api/model', folder ?? undefined)) ?? { why: 'failed' }
   }
-  const said = await asked<Exclude<Said, null> | 'no project'>({ ...how, env }, ['serve', '--stdio', '--port', '0'], '', {
+  const said = await asked<Exclude<Said, null>>({ ...how, env }, ['serve', '--stdio', '--port', '0'], '', {
     line: (line) => {
       const at = parsed(line)?.url
       return typeof at === 'string' && /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+\/?$/.test(at) ? talk(at) : undefined
     },
   })
-  if (said === 'no project') return askServer(how, true)
   return said === 'late' || said === 'failed' ? { why: said } : said
 }
 

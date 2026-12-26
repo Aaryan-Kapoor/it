@@ -243,6 +243,10 @@ describe('the models', () => {
     ])
     expect(said({ ...none, why: 'none' }, 'opencode')).toEqual(['OpenCode lists no models on studio. Once it has one there, it is listed here.', 0])
     expect(said({ ...some, more: 1200 }, 'opencode')).toEqual(['OpenCode has 1,200 more, which are not listed here.', 1])
+    expect(said({ ...none, more: 2 }, 'opencode')).toEqual([
+      'The names of OpenCode’s models are ones that a start cannot give it, so they are not listed here.',
+      0,
+    ])
     expect(said({ ...none, why: 'late' }, 'claude-code', true)).toEqual([
       'T3 Code did not answer in time when it was asked which models it has. It is asked again by itself.',
       0,

@@ -14,6 +14,7 @@ import {
   claudeOffer,
   ModelLists,
   ONLY_ASKED,
+  onlyAsked,
   opencodeOffer,
   opencodeOfferPrinted,
   piOffer,
@@ -255,7 +256,27 @@ describe('asking an app', () => {
     expect(await asks(projects)).toBe(`${older} its own`)
     mkdirSync(newest)
     expect(await asks(projects)).toBe(`${newest} its own`)
-    expect(await asks([])).toBe(':memory:')
+    // None is there any more: it is asked with its own database all the same, which says who is signed in
+    expect(await asks([])).toBe('its own')
+  })
+
+  test('OpenCode 2 is asked with nothing of a project’s own, and with the person’s own servers turned off, by their names in their settings', () => {
+    const home = path.join(dir, 'home')
+    const env = { HOME: home, USERPROFILE: home, XDG_CONFIG_HOME: path.join(home, 'c'), OPENCODE_CONFIG: path.join(home, 'named.json') }
+    const files: Record<string, string> = {
+      [path.join(home, 'c', 'opencode', 'opencode.jsonc')]:
+        '// my own, "with quotes"\n{ "mcp": { "older": { "type": "local", "command": ["npx", "a//b"] }, /* and */ "timeout": { "x": 1 }, }, "provider": { "p": { "key": "s3cret" } } }',
+      [path.join(home, 'named.json')]: '{ "mcp": { "servers": { "newer": { "type": "remote", "url": "https://x/y" } } } }',
+      [path.join(home, '.opencode', 'opencode.json')]: '{ broken',
+    }
+    const given = onlyAsked(env, (file) => files[file])
+    expect(given.OPENCODE_DISABLE_PROJECT_CONFIG).toBe('1')
+    const off = { type: 'local', command: ['-'], disabled: true }
+    expect(JSON.parse(given.OPENCODE_CONFIG_CONTENT!)).toEqual({ mcp: { servers: { older: off, newer: off } } })
+    // What the person gives it that way themselves stays, but for its servers
+    const theirs = onlyAsked({ ...env, OPENCODE_CONFIG_CONTENT: '{"model":"a/b","mcp":{"mine":{}}}' }, () => undefined)
+    expect(JSON.parse(theirs.OPENCODE_CONFIG_CONTENT!)).toEqual({ model: 'a/b', mcp: { servers: { mine: off } } })
+    expect(onlyAsked(env, () => undefined)).not.toHaveProperty('OPENCODE_CONFIG_CONTENT')
   })
 
   test('one that does not answer in time is late, and one that is missing, fails, refuses or says something else has failed', async () => {
@@ -275,9 +296,22 @@ describe('asking an app', () => {
     expect(await ask('pi', listens(`say({ id: m.id, type: 'response', success: false, error: 'no' })`))).toEqual(failed)
     // What was printed by a command that then failed is no list
     expect(await ask('opencode', app(`console.log('opencode/a'); process.exitCode = 1`), { version: '1.18.32' })).toEqual(failed)
+    // Nor is what never stops printing
+    expect(await ask('claude-code', app(`const x = 'x'.repeat(1e6); const more = () => process.stdout.write(x, more); more()`))).toEqual(failed)
     // A server that says it is somewhere else is not asked, and one that is gone gave no list
     expect(await ask('opencode', app(`say({ url: 'http://example.com' })`), { version: '2.2.5' })).toEqual(failed)
     expect(await ask('opencode', app(`say({ url: 'http://127.0.0.1:1' }); setInterval(() => {}, 1000)`), { version: '2.2.5' })).toEqual(failed)
+  })
+
+  test('a list is taken as it was printed where something the app started still holds its output', async () => {
+    const words = app(`
+      import { spawn } from 'node:child_process'
+      import path from 'node:path'
+      spawn(process.execPath, ['-e', 'setTimeout(() => {}, 6000)'], { stdio: ['ignore', 'inherit', 'ignore'], detached: true, cwd: path.parse(process.execPath).root }).unref()
+      console.log('opencode/a\\n' + JSON.stringify({ id: 'a', providerID: 'opencode', name: 'Kept' }, null, 2))`)
+    const began = performance.now()
+    expect(offered(await ask('opencode', words, { version: '1.18.32' })).models.map((m) => m.label)).toEqual(['Kept'])
+    expect(performance.now() - began).toBeLessThan(5000)
   })
 
   test('one that has answered and stays is ended, and one that is broken off says nothing', async () => {

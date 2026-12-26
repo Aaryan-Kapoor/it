@@ -209,7 +209,7 @@ beforeEach(async () => {
   started.length = 0
   localStorage.clear()
   takes = true
-  offers = undefined
+  offers = []
   online = true
   history.replaceState(null, '', '/')
   answer = async () => ({ key: 'wabcdefghijklmnop' })
@@ -891,14 +891,26 @@ describe('the model', () => {
       starts: ['opencode'],
       startModels: {},
     }
-    localStorage.setItem('it.start.choices', JSON.stringify({ model: { opencode: 'opencode/big-pickle' } }))
+    localStorage.setItem('it.start.choices', JSON.stringify({ model: { opencode: 'opencode/big-pickle' }, effort: { opencode: 'high' } }))
+    offers = undefined
     await shown([all])
     await open()
-    expect(control('model')!.textContent).toBe('big-pickle')
+    expect(control('model')!.textContent).toContain('big-pickle')
     await type('go')
     await key(area(), 'Enter')
     await settle()
-    expect(starts()[0]!.args).toMatchObject({ harness: 'opencode', model: 'opencode/big-pickle' })
+    expect(starts()[0]!.args).toMatchObject({ harness: 'opencode', model: 'opencode/big-pickle', effort: 'high' })
+  })
+
+  test('nor is it another of nearly its name, which is all that the machine’s record has meanwhile', async () => {
+    localStorage.setItem('it.start.choices', JSON.stringify({ model: { 'claude-code': 'opus[1m]' } }))
+    offers = undefined
+    await shown([{ ...machine, startModels: { 'claude-code': { models: [{ id: 'opus', label: 'Opus 5.6' }], efforts: [] } } }])
+    await open()
+    await type('go')
+    await key(area(), 'Enter')
+    await settle()
+    expect(starts()[0]!.args).toMatchObject({ harness: 'claude-code', model: 'opus[1m]' })
   })
 
   test('the arrows change the effort from anywhere in the menu, and the new one is said aloud', async () => {

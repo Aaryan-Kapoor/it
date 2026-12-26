@@ -303,14 +303,24 @@ describe('what the protocol says of a workspace', () => {
           { id: 'gpt-6-luna', label: 'GPT-6-Luna', efforts: ['low', 'high'] },
         ],
         efforts: ['low', 'high', 'ultra'],
+        // The one whose name could be read as a switch
+        more: 1,
       },
       'claude-code': { models: [{ id: 'opus', label: 'opus', full: 'claude-opus-5-6' }], efforts: [] },
       pi: { models: [{ id: 'local/x', label: 'X', from: 'my own' }], efforts: [], more: 3 },
       't3:claude-code': { models: [], efforts: [], why: 'late' },
     })
     // An It from before takes only what it knows, and refuses the rest with the whole call
-    expect(startModelsBefore(offers)).toEqual({ codex: offers.codex, 'claude-code': { models: [{ id: 'opus', label: 'opus' }], efforts: [] } })
+    const { more: _, ...codex } = offers.codex!
+    expect(startModelsBefore(offers)).toEqual({ codex, 'claude-code': { models: [{ id: 'opus', label: 'opus' }], efforts: [] } })
+    // As many as it keeps, and none whose name it would refuse with the whole call
+    const some = Array.from({ length: 45 }, (_, i) => ({ id: i % 5 ? `m${i}` : `m${i}[1m]`, label: `M${i}` }))
+    const told = (models: typeof some) => startModelsBefore(startModelsOf({ codex: { models, efforts: [] } })).codex!.models.map((m) => m.id)
+    expect([told(some).length, told(some).some((id) => /[^A-Za-z0-9._:/-]/.test(id))]).toEqual([36, false])
+    expect(told([...some, ...some.map((m, i) => ({ ...m, id: `n${i}` }))])).toHaveLength(40)
     expect(startModelsOf(null)).toEqual({})
+    // Names that no start could give the app are counted, and are not passed over in silence
+    expect(startModelsOf({ pi: { models: [{ id: 'local/my model (q4)', label: 'Mine' }], efforts: [] } })).toEqual({ pi: { models: [], efforts: [], more: 1 } })
     expect(startChoiceOffered(offers, 'codex')).toBe(true)
     expect(startChoiceOffered(offers, 'codex', 'gpt-6.2-sol', 'ultra')).toBe(true)
     expect(startChoiceOffered(offers, 'codex', undefined, 'ultra')).toBe(true)
@@ -700,7 +710,7 @@ describe('what the connector is offered', () => {
     const pi = { models: [{ id: 'local/llama', label: 'Llama' }], efforts: [] }
     const claude = { models: [{ id: 'opus', label: 'Opus 5.6', full: 'claude-opus-5-6' }], efforts: ['high'] }
     const said = { 'claude-code': claude, opencode: { models: many, efforts: ['low', 'high'] }, pi }
-    expect(await f.laptop.mutation(api.workspaces.models, { startModels: said })).toEqual({ kept: 3 })
+    expect(await f.laptop.mutation(api.workspaces.models, { startModels: said, asked: true })).toEqual({ kept: 3 })
     const offers = async () => new Map((await f.owner.query(api.machines.models, {})).map((m) => [m.id, m.startModels]))
     expect((await offers()).get(f.ids.laptop)).toEqual(said)
     expect((await offers()).get(f.ids.studio)).toEqual({})
@@ -712,6 +722,7 @@ describe('what the connector is offered', () => {
     // An app that did not answer keeps the models it named before, with why there are no newer ones: one that has none, has none
     const none = { models: [], efforts: [] }
     await f.laptop.mutation(api.workspaces.models, {
+      asked: true,
       startModels: { 'claude-code': { ...none, why: 'late' }, opencode: { ...none, why: 'none' }, pi: { ...pi, why: 'failed' } },
     })
     expect((await offers()).get(f.ids.laptop)).toEqual({
@@ -729,12 +740,23 @@ describe('what the connector is offered', () => {
     expect(await kept()).toEqual([])
   })
 
-  test('a machine that has said nothing since this It was put in offers what its record says', async () => {
+  test('a machine that has said nothing since this It was put in offers what its record says, and none of those names is ever said to be an app’s own', async () => {
     const f = await fixture()
+    // As a connector from before says it: Claude Code's names were a list of It's own, and T3 Code's the same where it did not answer
     const before = { 'claude-code': { models: [{ id: 'opus', label: 'Opus' }], efforts: ['high'] } }
     await f.t.run((ctx) => ctx.db.patch(f.ids.laptop, { startModels: before }))
-    expect((await f.owner.query(api.machines.models, {})).find((m) => m.id === f.ids.laptop)!.startModels).toEqual(before)
+    const offered = async () => (await f.owner.query(api.machines.models, {})).find((m) => m.id === f.ids.laptop)!.startModels
+    expect(await offered()).toEqual(before)
     expect(await code(f.start({ harness: 'claude-code', model: 'opus', effort: 'high' }))).toBe('ok')
+    // Its new connector asks Claude Code, which does not answer
+    const late = { 'claude-code': { models: [], efforts: [], why: 'late' } }
+    await f.laptop.mutation(api.workspaces.models, { startModels: late, asked: true })
+    expect(await offered()).toEqual(late)
+    // Nor where a connector from before said them to this It
+    await f.laptop.mutation(api.workspaces.models, { startModels: before })
+    expect(await offered()).toEqual(before)
+    await f.laptop.mutation(api.workspaces.models, { startModels: late, asked: true })
+    expect(await offered()).toEqual(late)
   })
 
   test('OpenCode takes an effort only with the model it is a variant of', async () => {

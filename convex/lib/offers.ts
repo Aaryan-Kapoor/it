@@ -16,21 +16,23 @@ export async function offersOf(ctx: QueryCtx, machine: Doc<'machines'>): Promise
 }
 
 /**
- * Keeps what a machine said it offers, in place of what it said before. Where an app did not
+ * Keeps what a machine said it offers, in place of what it said before, and whether it asked the
+ * apps for it. Where an app did not
  * answer just now, or answered with an error, and the machine has none of its models to say, as
  * one whose connector has only just started, the models the app named before stay, beside why
  * there are no newer ones: an app that is slow to answer has not lost its models.
  */
-export async function keepOffers(ctx: MutationCtx, machine: Doc<'machines'>, said: unknown): Promise<StartModels> {
+export async function keepOffers(ctx: MutationCtx, machine: Doc<'machines'>, said: unknown, asked: boolean): Promise<StartModels> {
   const had = await recordOf(ctx, machine._id)
-  const before = startModelsOf(had?.startModels ?? machine.startModels)
+  // Only names that an app gave: what a connector from before said of Claude Code was a list of It's own
+  const before = had?.asked ? startModelsOf(had.startModels) : {}
   const kept = startModelsOf(said)
   for (const [route, offer] of Object.entries(kept)) {
     const last = before[route]
     if ((offer.why === 'late' || offer.why === 'failed') && !offer.models.length && last?.models.length) kept[route] = { ...last, why: offer.why }
   }
-  if (!had) await ctx.db.insert('machineModels', { userId: machine.userId, machineId: machine._id, startModels: kept })
-  else if (JSON.stringify(kept) !== JSON.stringify(had.startModels)) await ctx.db.patch(had._id, { startModels: kept })
+  if (!had) await ctx.db.insert('machineModels', { userId: machine.userId, machineId: machine._id, startModels: kept, asked })
+  else if (had.asked !== asked || JSON.stringify(kept) !== JSON.stringify(had.startModels)) await ctx.db.patch(had._id, { startModels: kept, asked })
   const older = startModelsBefore(kept)
   if (JSON.stringify(older) !== JSON.stringify(machine.startModels ?? {})) await ctx.db.patch(machine._id, { startModels: older })
   return kept

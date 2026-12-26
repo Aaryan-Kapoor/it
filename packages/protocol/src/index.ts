@@ -1070,7 +1070,7 @@ export interface StartModel {
  */
 export const MODELS_WHY = ['late', 'failed', 'none'] as const
 export type ModelsWhy = (typeof MODELS_WHY)[number]
-/** What one way of starting offers: its models, and the app's own words for its levels of effort. `more` is how many models the app listed beyond those It takes. */
+/** What one way of starting offers: its models, and the app's own words for its levels of effort. `more` is how many models the app listed that are not here: more than It takes, or named in a way that no start can give the app. */
 export interface StartModelOffer {
   models: StartModel[]
   efforts: string[]
@@ -1113,7 +1113,7 @@ const oneLine = (said: unknown, most: number): string => (typeof said === 'strin
 /**
  * What a machine offers, as It keeps it: only routes that may offer a choice, models whose id is a
  * choice It takes, each once, with a label of at most eighty characters, and no more of either
- * than `LIMITS` says, with how many were left out for that. A route left with nothing at all to
+ * than `LIMITS` says, with how many were left out for either. A route left with nothing at all to
  * say is left out.
  */
 export function startModelsOf(said: unknown): StartModels {
@@ -1128,9 +1128,10 @@ export function startModelsOf(said: unknown): StartModels {
     let more = typeof o.more === 'number' && Number.isInteger(o.more) && o.more > 0 ? o.more : 0
     for (const m of Array.isArray(o.models) ? o.models : []) {
       const { id, label, efforts, full, from } = (m ?? {}) as { id?: unknown; label?: unknown; efforts?: unknown; full?: unknown; from?: unknown }
-      if (typeof id !== 'string' || !START_CHOICE.test(id) || seen.has(id)) continue
+      if (typeof id !== 'string' || !id || seen.has(id)) continue
       seen.add(id)
-      if (models.length >= LIMITS.startModels) {
+      // One that no command line would be given is not offered, and is counted with those there is no room for
+      if (models.length >= LIMITS.startModels || !START_CHOICE.test(id)) {
         more++
         continue
       }
@@ -1145,7 +1146,7 @@ export function startModelsOf(said: unknown): StartModels {
     }
     const efforts = choices(o.efforts, LIMITS.startEfforts)
     const why = MODELS_WHY.find((w) => w === o.why)
-    if (models.length || efforts.length || why) out[route] = { models, efforts, ...(why ? { why } : {}), ...(more ? { more } : {}) }
+    if (models.length || efforts.length || why || more) out[route] = { models, efforts, ...(why ? { why } : {}), ...(more ? { more } : {}) }
   }
   return out
 }

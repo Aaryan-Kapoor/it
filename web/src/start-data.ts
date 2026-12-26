@@ -421,7 +421,7 @@ export function modelsOffered(m: MachineRow | null, harness: string, via: string
   const efforts = Array.isArray(offered.efforts) ? offered.efforts.filter((x): x is string => typeof x === 'string') : []
   const why = MODELS_WHY.find((w) => w === offered.why)
   const more = typeof offered.more === 'number' && offered.more > 0 ? offered.more : 0
-  return models.length || efforts.length || why ? { models, efforts, ...(why ? { why } : {}), ...(more ? { more } : {}) } : null
+  return models.length || efforts.length || why || more ? { models, efforts, ...(why ? { why } : {}), ...(more ? { more } : {}) } : null
 }
 
 /** The efforts a start may choose with this model: the model's own where it has a list, else the app's, where its command takes one with no model named. */

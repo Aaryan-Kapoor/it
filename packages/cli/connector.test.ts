@@ -9910,7 +9910,7 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     // Said as soon as the look has found what this machine can start, and Pi has answered: never Codex's alone, which would take Pi's away
     await until(() => calls('workspaces:models').length > 0)
     const codex = { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-SOL', efforts: ['high'] }], efforts: ['high'] }
-    expect(calls('workspaces:models')).toEqual([{ startModels: { codex, pi: PI_SAYS.offer } }])
+    expect(calls('workspaces:models')).toEqual([{ startModels: { codex, pi: PI_SAYS.offer }, asked: true }])
     const told = calls('workspaces:models').length
     // Another report, after another look, with nothing changed in what is offered: nothing more is said, and Pi, which is not started any more, is not told of
     const reported = calls('machines:report').length
@@ -9937,7 +9937,11 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     await until(() => calls('workspaces:models').length > 0)
     await pause(300)
     const none = { models: [], efforts: [] }
-    expect(calls('workspaces:models')).toEqual([{ startModels: { codex: { ...none, why: 'none' }, pi: { ...none, why: 'late' } } }])
+    expect(calls('workspaces:models')).toEqual([{ startModels: { codex: { ...none, why: 'failed' }, pi: { ...none, why: 'late' } }, asked: true }])
+    // With no list there at all, as before Codex is first run, it has none
+    rmSync(path.join(process.env.CODEX_HOME!, 'models_cache.json'))
+    wants(['codex', 'pi', 'claude-code'])
+    await until(() => calls('workspaces:models').at(-1)!.startModels.codex.why === 'none')
     expect(calls('machines:report').findLast((r) => Array.isArray(r.starts))!.starts).toEqual(['codex', 'pi'])
   })
 
@@ -9950,6 +9954,15 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
       { startModels: { codex: { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-SOL', efforts: ['high'] }], efforts: ['high'] } } },
     ])
     expect(stand.modelsAsked).toEqual([])
+  })
+
+  test('and is told nothing where that would only say that there is nothing: it keeps what it has', async () => {
+    stand.takes = Object.values(TAKES).filter((t) => t !== TAKES.machineModels)
+    stand.t3.running = true
+    await start('socket', { wanted: ['codex', 'claude-code'] }, () => codexList('gpt-6.2-sol'))
+    await until(() => calls('machines:report').some((r) => r.starts?.includes('t3:claude-code')))
+    await pause(500)
+    expect(calls('workspaces:models')).toEqual([])
   })
 
   test('a thread of T3 Code offers what T3 Code says and never what the app itself does, and where T3 Code does not say, that', async () => {

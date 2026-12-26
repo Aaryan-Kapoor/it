@@ -189,9 +189,12 @@ export function useChoices(those: readonly MachineRow[], now: number, { follows 
   const brought = over.machineId === machine?.id && over.appId === cid
   const wantedModel = (brought ? over.model : null) ?? kept.model?.[cid]
   const chosenModel = modelNamed(offered, wantedModel)
-  const modelGone = (offered && !chosenModel && wantedModel) || null
+  /** The models that are here are not all, and one that was chosen before is not among them by its own name: it is asked for by that name meanwhile. */
+  const awaited = waiting && wantedModel && chosenModel?.id !== wantedModel ? wantedModel : null
+  const modelGone = (offered && !awaited && !chosenModel && wantedModel) || null
   const efforts = effortsOf(machine, app, chosenModel?.id ?? null)
-  const effort = efforts.find((x) => x === ((brought ? over.effort : null) ?? kept.effort?.[cid])) ?? null
+  const wantedEffort = (brought ? over.effort : null) ?? kept.effort?.[cid]
+  const effort = efforts.find((x) => x === wantedEffort) ?? (awaited && wantedEffort ? wantedEffort : null)
   const modes = app ? askings(app.harness, app.via) : []
   const keptMode = app ? kept.mode?.[app.harness] : undefined
   const fallback = app ? defaultMode(app.harness, machine) : null
@@ -392,11 +395,10 @@ export function useChoices(those: readonly MachineRow[], now: number, { follows 
     modelGone,
     modelsUnsaid: Boolean(offered?.why && offered.why !== 'none' && !offered.models.length),
     rows: appRows(machines, machine, now),
-    // One that is remembered, of an app whose models are still on their way, is asked for by its own name meanwhile
-    model: chosenModel
-      ? { id: chosenModel.id, name: modelShort(chosenModel.label, app!.harness) }
-      : waiting && !offered && wantedModel
-        ? { id: wantedModel, name: wantedModel.split('/').at(-1)! }
+    model: awaited
+      ? { id: awaited, name: chosenModel ? modelShort(chosenModel.label, app!.harness) : awaited.split('/').at(-1)! }
+      : chosenModel
+        ? { id: chosenModel.id, name: modelShort(chosenModel.label, app!.harness) }
         : null,
     effort,
     efforts,

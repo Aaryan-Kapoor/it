@@ -805,6 +805,8 @@ export default defineSchema({
     userId: v.id('users'),
     machineId: v.id('machines'),
     startModels: v.record(v.string(), startModelOffer),
+    /** Whether the machine's connector asks the apps. One from before it did names Claude Code's models by a list of its own. */
+    asked: v.optional(v.boolean()),
   })
     .index('by_user', ['userId'])
     .index('by_machine', ['machineId']),

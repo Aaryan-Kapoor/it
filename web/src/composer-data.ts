@@ -222,7 +222,10 @@ export function modelsSaid(row: AppRow, machine: MachineRow | null, wantT3: bool
       ? `${app} did not answer in time when it was last asked. These are the models it named before.`
       : `${app} could not say which models it has when it was last asked. These are the ones it named before.`
   if (why) return `${app} ${why === 'late' ? 'did not answer in time when it was asked' : 'could not say'} which models it has. It is asked again by itself.`
-  return more ? `${app} has ${more.toLocaleString('en')} more, which are not listed here.` : null
+  if (!more) return null
+  return models.length
+    ? `${app} has ${more.toLocaleString('en')} more, which are not listed here.`
+    : `The names of ${app}’s models are ones that a start cannot give it, so they are not listed here.`
 }
 
 /** The models that match what is typed, across every app that can be started, by the model's name or its app's. */

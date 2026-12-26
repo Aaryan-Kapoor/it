@@ -1309,14 +1309,15 @@ export const ended = mutation({
 
 /**
  * The connector's report of the models and the efforts its machine offers for a start, by the
- * route of each way of starting. It replaces what it said before (`keepOffers`).
+ * route of each way of starting. It replaces what it said before (`keepOffers`). `asked` says that
+ * the names are the apps' own, as they gave them when they were asked.
  */
 export const models = mutation({
-  args: { startModels: v.record(v.string(), startModelOffer) },
-  handler: async (ctx, { startModels: said }) => {
+  args: { startModels: v.record(v.string(), startModelOffer), asked: v.optional(v.boolean()) },
+  handler: async (ctx, { startModels: said, asked }) => {
     const { machine } = await requireMachine(ctx)
     await rateLimit(ctx, 'startModels', machine._id)
-    return { kept: Object.keys(await keepOffers(ctx, machine, said)).length }
+    return { kept: Object.keys(await keepOffers(ctx, machine, said, asked === true)).length }
   },
 })
 

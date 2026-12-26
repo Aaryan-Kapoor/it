@@ -4722,7 +4722,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         const offer = t3Offered.offers?.[harness]
         if (offer || t3Offered.offers || t3Offered.why)
           out[route] = { ...(offer ?? { models: [], efforts: [] }), ...(t3Offered.why ? { why: t3Offered.why } : offer ? {} : { why: 'none' }) }
-      } else if (harness === 'codex') out[route] = codexOffer() ?? { models: [], efforts: [], why: 'none' }
+      } else if (harness === 'codex') out[route] = codexOffer() ?? { models: [], efforts: [], why: codexListed?.stamp === 'none' ? 'none' : 'failed' }
       else if (isAsked(harness)) {
         const offer = lists.offer(harness)
         if (offer) out[route] = offer
@@ -4757,14 +4757,23 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     await tellModels()
   }
   /** The telling itself. Nothing is told while an app that was found has not been asked to the end yet: what It has of it from before, as from the connector before this one, stands until then. */
-  async function tellModels(): Promise<void> {
+  function tellModels(): Promise<void> {
+    // One at a time, so that an older list never lands after a newer one
+    modelsTold = modelsTold.then(tellModelsNow)
+    return modelsTold
+  }
+  let modelsTold: Promise<void> = Promise.resolve()
+  async function tellModelsNow(): Promise<void> {
     if (!workspacesTaken || wantedNow === null || closing || over || recovery.erased) return
     if (t3Offered.asking || askedHere().some((h) => !lists.offer(h))) return
     const offers = startModelsHere()
+    // An It from before cannot be told that an app did not answer, and would take it to offer nothing: it keeps what it has
+    const unsaid = ([route, o]: [string, StartModelOffer]) => route !== 'codex' && (o.why === 'late' || o.why === 'failed') && !o.models.length
+    if (!offersTaken && Object.entries(offers).some(unsaid)) return
     const startModels = offersTaken ? offers : startModelsBefore(offers)
     const said = JSON.stringify(startModels)
     if (said === modelsSaid) return
-    await call('mutation', api.workspaces.models, { startModels }).then(
+    await call('mutation', api.workspaces.models, { startModels, ...(offersTaken ? { asked: true } : {}) }).then(
       () => {
         modelsSaid = said
       },
