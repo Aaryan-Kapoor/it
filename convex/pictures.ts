@@ -447,6 +447,35 @@ export const index = query({
   },
 })
 
+/**
+ * The pictures kept of one page, each as the scheme it was drawn in and the version and the revision
+ * of state it is of. A display that has the page open asks this in the place of `index`, and sees by
+ * itself whether one is of the page as it is now, since it is told of both already. So a change to a
+ * page's state is no reason to run this again, as it is to run `index`, which reads of every page
+ * there is: and until that was done, a display that asked for it was sent nothing of the change
+ * itself either. Null for a display that is locked.
+ */
+export const ofPage = query({
+  args: card,
+  handler: async (ctx, { displayKey, artifactId }) => {
+    const c = await requireBrowser(ctx)
+    const display = await findDisplay(ctx, c, displayKey)
+    if (!display || display.lockedTo) return null
+    const all = await ctx.db
+      .query('pictures')
+      .withIndex('by_artifact', (q) => q.eq('artifactId', artifactId))
+      .take(4)
+    const kept = all.filter((p) => p.userId === c.user._id)
+    const out = kept.map(({ scheme, version, revision }) => ({ scheme, version, revision }))
+    // The picture for both schemes is said as the one of the other too, as `index` gives it
+    for (const { both, scheme, version, revision } of kept) {
+      const other = scheme === 'dark' ? 'light' : 'dark'
+      if (both && !kept.some((p) => p.scheme === other)) out.push({ scheme: other, version, revision })
+    }
+    return out
+  },
+})
+
 /** The files of the person's pictures that are asked for, a few at a time. One that is not theirs, or no longer kept, is left out. */
 export const files = query({
   args: { displayKey: v.string(), files: v.array(v.id('pictureFiles')) },

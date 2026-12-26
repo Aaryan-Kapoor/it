@@ -118,6 +118,7 @@ import {
   end,
   enrolledHere,
   forgetMachine,
+  handed,
   hasLeft,
   home,
   inHome,
@@ -3556,7 +3557,8 @@ async function status(a: Args) {
   const blocked = found === 'not let ask'
   const learned = (machine as { latest?: unknown } | null | undefined)?.latest
   const newerOut = typeof learned === 'string' && newer(learned, VERSION) ? learned : null
-  const connector = blocked ? { running: null } : ((await connectorHealth()) ?? { running: false })
+  // What the running service was told of its scheduled task is for this command alone (`service.status`)
+  const { task, ...connector }: Record<string, unknown> = blocked ? { running: null } : ((await connectorHealth()) ?? { running: false })
   const runtimes = connector.addons as Record<string, HarnessStatus['runtime']> | undefined
   // Where the add-ons reach the connector at a port, as on Windows, a proxy that this
   // environment names for this machine's own address keeps Claude Code's add-on from asking
@@ -3592,7 +3594,7 @@ async function status(a: Args) {
     network: await networkAsItStands(running && !blocked, !blocked),
     ...(database ? { database } : {}),
     connector,
-    background: service.status(),
+    background: service.status(task),
     harnesses: (await detectAll())
       .map((h) => asLoaded({ ...h, ...(runtimes?.[h.id] ? { runtime: runtimes[h.id] } : {}) }))
       .map((h) => (behindProxy && h.id === 'claude-code' && inApp(h) ? { ...h, proxied: true as const } : h)),
@@ -3765,7 +3767,8 @@ async function serviceCommand(a: Args) {
     // Where It was never set up there is no It to speak of, here or joined: a person is told that, as `it status` tells it
     if (forPerson(a) && !enrolledHere() && !here) return tell(['It is not set up on this machine. Run `it setup`.'])
     const found = await answers()
-    const stands = { ...service.status(), running: found === 'it', connector: (await connectorHealth()) ?? { running: false } }
+    const { task, ...connector }: Record<string, unknown> = (await connectorHealth()) ?? { running: false }
+    const stands = { ...service.status(task), running: found === 'it', connector }
     if (!forPerson(a)) return out(stands)
     return tell([
       stands.running
@@ -4166,7 +4169,11 @@ async function main(given: string[]): Promise<void> {
   }
   if (cmd === 'hook') {
     usage.heed()
-    return hook(rest[0] ?? '')
+    return hook(rest[0] ?? '', {
+      told: async () => (process.stdin.isTTY ? '' : textOf(process.stdin)),
+      local,
+      handed: (said) => handed(process.stdout, said),
+    })
   }
   // What the background service has the person's shell run, to learn what it gives a program
   if (cmd === 'shell-env') {

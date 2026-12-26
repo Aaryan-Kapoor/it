@@ -400,6 +400,21 @@ export const noConnectionTo = (site) => new RegExp(`^WebSocket connection to '${
  * to where.
  */
 export const SENT_AS_IT_CLOSED = /^WebSocket is already in CLOSING or CLOSED state\.$/
+/** What the client of the live connection writes as the backend closes the connection by itself, for being asked too much at that moment. */
+const CLOSED_BY_BACKEND = /^log: WebSocket closed with code 1013\b/
+/**
+ * The same words where nobody closes or restarts anything. The backend ends a tab's live
+ * connection by itself when a change the tab asked for could not be made for all the others
+ * asking at that moment, as when many tabs report themselves at once. The client writes that down
+ * and connects again, and sends again whatever was not answered. So it is foreseen only as often
+ * as the browser wrote of such a closing from here on, a few messages for each, and only in a tab that
+ * is seen to have come back afterwards.
+ */
+export const sentAsBackendClosed = (who, because) => {
+  const before = who.said.length
+  const closings = () => who.said.slice(before).filter((line) => CLOSED_BY_BACKEND.test(line)).length
+  return { says: SENT_AS_IT_CLOSED, comesBack: true, times: () => 3 * closings(), may: true, because }
+}
 /** For a page that tried to take the tab it is shown in elsewhere and may not: by the address the tab is at. */
 export const mayNotLeave = (tab) => new RegExp(`^Unsafe attempt to initiate navigation for frame with URL '${literally(tab)}'`)
 /**

@@ -9,7 +9,7 @@ Your pages and It's own records are in one folder, `~/.it`, which only your user
 | `installation.json` | The record that identifies an installation and its custom home. An unreadable record is kept as `installation.json.unreadable` and cannot authorise removal |
 | `service.json` | It's settings: the port, whether the network is on, and the secrets It runs its backend with. Whoever can read this file can do anything to what It holds |
 | `backend/` | The backend's database and the files it stores, the backend program as it was fetched, in `bin/`, and the copies of the database that It keeps before a newer version changes it, in folders whose names begin with `before-` |
-| `content/`, `content-data/` | The files of every version of every page, the files pages sent with actions, and the small database of the part of It that serves them |
+| `content/`, `content-data/` | The files of every version of every page, the files pages sent with actions, and the small database of the part of It that serves them. A file that is the same in two versions of a page is kept once, under a name in each, where the disk allows that. It counts in each of them towards what It keeps at most |
 | `machine.json`, `token.json` | This machine's identity and its key, and the short-lived token the key last earned |
 | `push.json` | The keys It signs notifications with, made the first time one is needed |
 | `connector.json`, `journal.jsonl` and the files beside them | How the add-ons reach It on this machine, and its record of each click it handed to an agent, by ids alone |

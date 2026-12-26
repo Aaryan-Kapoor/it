@@ -42,8 +42,8 @@ const check = (name, ok, detail = '') => {
 }
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 /** Runs the program with some words and gives how it ended, what it printed as JSON where it is JSON, and everything it said. */
-const it = (words, forMs = 600_000) => {
-  const ran = spawnSync(program, words, { env, encoding: 'utf8', timeout: forMs, windowsHide: true })
+const it = (words, forMs = 600_000, as = env) => {
+  const ran = spawnSync(program, words, { env: as, encoding: 'utf8', timeout: forMs, windowsHide: true })
   const said = `${ran.stdout ?? ''}${ran.stderr ?? ''}`
   let json
   try {
@@ -211,6 +211,31 @@ try {
       `${started.stderr ?? ''}\n${running.join('\n')}`,
     )
     if (!back || launchers !== 1 || services !== 1) why('after the task was started again from Task Scheduler')
+
+    // The running service was told of its task by Windows, and `it service status` goes by that
+    // while nothing has changed the task. Where no PowerShell is to be found, which it asks
+    // Windows through, that answer is all it has: so it is seen whether it is gone by
+    const nowhere = { ...Object.fromEntries(Object.entries(env).filter(([name]) => name.toUpperCase() !== 'PATH')), PATH: home }
+    const told = () => it(['service', 'status', '--json'], 60_000, nowhere).json ?? {}
+    /** What Windows says of the task, and what the command says that may ask it. */
+    const both = () => ({ windows: (ps(`(${task}).State.ToString()`).stdout ?? '').trim(), said: stands() })
+    const same = ({ windows: state, said }) => state !== '' && said.registered && said.running && said.state === state
+    const handed = await until(() => told().registered === true && told(), 60_000)
+    check('`it service status` says how the task stands without asking Windows again', handed?.state === 'Running', JSON.stringify(handed ?? told()))
+    const off = ps(`${task} | Disable-ScheduledTask`)
+    try {
+      const after = told()
+      const asked = both()
+      check(
+        'switched off in Task Scheduler, what the service was told is gone by no more, and Windows is asked',
+        off.status === 0 && after.registered === false && after.state === 'unknown' && same(asked),
+        `${off.stderr ?? ''}\n${JSON.stringify({ after, asked })}`,
+      )
+    } finally {
+      const on = ps(`${task} | Enable-ScheduledTask`)
+      const asked = both()
+      check('switched on again, it is said as Windows says it', on.status === 0 && same(asked), `${on.stderr ?? ''}\n${JSON.stringify(asked)}`)
+    }
   }
 
   // ---------- a second setup, which is what an update runs ----------

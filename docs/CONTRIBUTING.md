@@ -29,6 +29,8 @@ The program carries the other parts inside it. `npm run generate` builds the scr
 
 The program as it is built for Node runs on Node 22.13 or a later Node 22, on Node 23.4 or a later Node 23, and on any Node after that: it uses `node:sqlite`, which those have without a flag. Run under another Node, it says in a sentence which one it needs, and does nothing else. The standalone programs that people install are built with `node packages/cli/release.mjs`, which takes the build of Bun 1.4.5 that the third-party notices describe, and refuses any other.
 
+Those programs start in `packages/cli/src/entry.ts`. A hook of an agent app runs after every tool its agent uses, and the agent waits for it, so there it goes straight to `hooks.ts` and hears and asks with Bun's own means (`hook-quick.ts`). Every other command, and a hook that anything is unusual about, goes to `main.ts`, which is also where the program for Node starts. `packages/cli/entry.test.ts` fails when a hook starts to load more than its own code.
+
 ## Running It from a checkout
 
 No `it` command is on your PATH in a checkout: the program is `node packages/cli/dist/it.mjs`. Give it a folder and a port of its own first, so that it never touches an It you use.

@@ -80,7 +80,8 @@ jobs:
         run: git diff --exit-code -- .
 
   # The unit tests: backend, content service, CLI, service and door, in-page
-  # script, site and add-ons, then the Hermes add-on's own in Python.
+  # script, site and add-ons. The Hermes add-on's own, in Python, are in the
+  # job after this one.
   #
   # Some of the service's tests start the real backend program. They find it by
   # IT_BACKEND_BIN, and are skipped where that names nothing, so each system
@@ -97,6 +98,7 @@ jobs:
   # a request by other means than Node does. So their tests are run a second
   # time under it, and with them the service's own tests and the test that
   # nothing It asks of its own backend or its own door goes through a proxy.
+  # On Linux that is a job of its own, the one after this.
   #
   # Linux and macOS are the gate. On Windows the four add-ons' tests are left
   # out, because their stand-in connector listens at a socket in a folder, which
@@ -104,17 +106,17 @@ jobs:
   # as a program skip themselves there. What is left does not all pass on
   # Windows yet, and the jobs there do not block.
   #
-  # Each system's unit tests are cut into two halves by vitest's own --shard,
-  # each on a runner of its own, and together the halves run every test file
-  # once. A half is a file's worth at least, and connector.test.ts alone is
-  # most of one: more halves would only wait longer for a runner, on macOS
-  # most of all, where runners are fewest. Whatever runs once beside vitest,
-  # under Bun or in Python, runs in the first half, which is the lighter one.
-  # The job that gates a merge reads all the halves as one result, as it read
-  # one job for each system: it passes only when every half on Linux and on
+  # Each system's unit tests are cut into parts by vitest's own --shard, each
+  # on a runner of its own, and together the parts run every test file once.
+  # They are cut by the time the files take (scripts/test-order.mjs). Linux
+  # and Windows have three. macOS has two, since runners are fewest there and
+  # a third would only wait longer for one. What macOS and Windows run once
+  # under Bun runs in the first part, which is given fewer files for it.
+  # The job that gates a merge reads all the parts as one result, as it read
+  # one job for each system: it passes only when every part on Linux and on
   # macOS has passed.
   test:
-    name: Unit tests (${{ matrix.os }}, ${{ matrix.shard }} of 2)
+    name: Unit tests (${{ matrix.os }}, ${{ matrix.shard }} of ${{ matrix.of }})
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
     continue-on-error: ${{ matrix.experimental }}
@@ -122,14 +124,20 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        shard: [1, 2]
+        shard: [1, 2, 3]
+        exclude:
+          - os: macos-latest
+            shard: 3
         include:
           - os: ubuntu-latest
             experimental: false
+            of: 3
           - os: macos-latest
             experimental: false
+            of: 2
           - os: windows-latest
             experimental: true
+            of: 3
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -189,29 +197,77 @@ jobs:
       - if: ${{ !cancelled() }}
         env:
           VITEST_MAX_WORKERS: ${{ runner.os == 'macOS' && '3' || '' }}
-        run: npm test -- --shard=${{ matrix.shard }}/2
+        run: npm test -- --shard=${{ matrix.shard }}/${{ matrix.of }}
       # Separate processes, so that a failure in one suite does not prevent the others from
       # running, and each reports its own result. Each is run once for its system, in the
-      # first half.
+      # first part. On Linux they are run by the job after this one.
       - name: The door, its notifications and what It asks of itself, under Bun
-        if: ${{ !cancelled() && matrix.shard == 1 }}
-        run: bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts
+        if: ${{ !cancelled() && matrix.shard == 1 && runner.os != 'Linux' }}
+        # Bun gives a test five seconds, and one that passes them takes every program the tests started with it
+        run: bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts --timeout 30000
       - name: Streamed record downloads, under Bun
-        if: ${{ !cancelled() && matrix.shard == 1 }}
-        run: bun test ./packages/cli/export.test.ts
-      # On Linux alone: on macOS Bun's own test runner ends with a fault of Bun's in the middle
-      # of these, and the standalone program's first run, which is what they stand for, is run
-      # there by the job that starts the programs
-      - name: The service, under Bun
-        if: ${{ !cancelled() && matrix.shard == 1 && runner.os == 'Linux' }}
-        run: bun test ./packages/cli/serve.test.ts
+        if: ${{ !cancelled() && matrix.shard == 1 && runner.os != 'Linux' }}
+        run: bun test ./packages/cli/export.test.ts --timeout 30000
       # Not on Windows: vitest cannot load its own files under Bun there, so the step ran no test
       # and failed. The content service is run under Bun on Windows by the other workflow, in the
       # standalone program that the product's browser suite is run against.
       - name: The content service, under Bun
-        if: ${{ !cancelled() && matrix.shard == 1 && runner.os != 'Windows' }}
+        if: ${{ !cancelled() && matrix.shard == 1 && runner.os == 'macOS' }}
         run: npm run test:bun -w @it/content
-      - if: ${{ !cancelled() && matrix.shard == 1 && runner.os == 'Linux' }}
+
+  # What Linux runs once beside the unit tests: the same tests under Bun, and the Hermes
+  # add-on's own in Python. Together they take about five minutes, and need nothing of the
+  # unit tests, so they are run at the same time and not after one part of them. They
+  # need the backend program and the browsers as the unit tests do, and come by them the same way.
+  beside:
+    name: Under Bun, and the Hermes add-on in Python
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+      - run: npm ci
+      - run: npm run generate
+      # Where it leaves no backend program it fails, and the job with it: the service's tests
+      # that start the program would skip themselves
+      - name: A first run fetches the backend program and sets It up
+        timeout-minutes: 10
+        env:
+          IT_HOME: ${{ runner.temp }}/it-first-run
+        run: |
+          node packages/cli/dist/it.mjs setup --none --no-service
+          program="$(find "$IT_HOME/backend/bin" -type f -name 'convex-local-backend*' 2>/dev/null || true)"
+          [ -f "$program" ] || { echo "::error::the first run left no backend program under $IT_HOME/backend/bin"; exit 1; }
+          echo "IT_BACKEND_BIN=$program" >> "$GITHUB_ENV"
+      - name: Install the browsers that pages are run in
+        if: ${{ !cancelled() }}
+        run: for n in 1 2 3; do npx playwright install --with-deps chromium firefox && exit 0; sleep 20; done; exit 1
+      # Each is run whatever became of the ones before it, and reports its own result
+      - name: The door, its notifications and what It asks of itself, under Bun
+        if: ${{ !cancelled() }}
+        run: bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts --timeout 30000
+      - name: Streamed record downloads, under Bun
+        if: ${{ !cancelled() }}
+        run: bun test ./packages/cli/export.test.ts --timeout 30000
+      # On Linux alone: on macOS Bun's own test runner ends with a fault of Bun's in the middle
+      # of these, and the standalone program's first run, which is what they stand for, is run
+      # there by the job that starts the programs
+      - name: The service, under Bun
+        if: ${{ !cancelled() }}
+        run: bun test ./packages/cli/serve.test.ts
+      - name: The content service, under Bun
+        if: ${{ !cancelled() }}
+        run: npm run test:bun -w @it/content
+      - name: The Hermes add-on, in Python
+        if: ${{ !cancelled() }}
         run: npm run test:hermes
 
   # The programs people install: one file per system, built once. Every job
@@ -413,7 +469,7 @@ jobs:
         run: npm ci && npm run generate && bun test ./packages/cli/wake-windows.test.ts ./packages/cli/two-names.test.ts
       - name: What the standalone program asks Windows itself, under Bun
         if: runner.os == 'Windows'
-        run: bun test ./packages/cli/win32.test.ts
+        run: bun test ./packages/cli/win32.test.ts ./packages/cli/ctrl-c.test.ts
 
   # Everything together on the runner, as a person has it: It running as one
   # service, which starts the backend program, opens the door and runs the
@@ -508,6 +564,11 @@ jobs:
       - name: Notifications, as a browser with the site closed gets them
         if: ${{ !cancelled() && matrix.cli == 'node bundle' && matrix.part == 'agents' && steps.stack.outcome == 'success' }}
         run: node e2e/push.mjs
+      # Search, sort, pin, delete, the finder, a display's own settings and the tour's first
+      # page, pressed as a person presses them. In the job of the quick suite, which ends first
+      - name: The site's own controls, and the tour's first page
+        if: ${{ !cancelled() && matrix.cli == 'standalone program' && matrix.part == 'agents' && steps.stack.outcome == 'success' }}
+        run: node e2e/controls.mjs
       # It as it answers its tailnet over https with `it https on`: a stand-in for Tailscale's own
       # server hands each request to the door over plain http, saying that it came over https,
       # and the site, the pages' port and the live connection are asked through it; then a
@@ -535,6 +596,7 @@ jobs:
           # How many seconds the stack is given to end: more than it gives setup, the service
           # and the backend program together
           WAITS: 300
+          CAME_UP: ${{ steps.stack.outcome }}
         run: |
           [ -f it-stack.pid ] && kill "$(cat it-stack.pid)" 2>/dev/null || true
           for _ in $(seq 1 "$WAITS"); do [ -s it-stack.ended ] && break; sleep 1; done
@@ -543,6 +605,11 @@ jobs:
           [ -d it-logs ] && cp -R it-logs/. it-kept/
           echo "set-aside=yes" >> "$GITHUB_OUTPUT"
           ended="$(cat it-stack.ended)"
+          # Where It had never come up, its stopping says nothing: why it did not is in the step that starts it
+          if [ "$ended" != 0 ] && [ "${CAME_UP:-success}" != success ]; then
+            echo "::error::The stack ended with $ended, and It had not come up before that. The step that starts It says why"
+            exit 1
+          fi
           [ "$ended" = 0 ] || { echo "::error::The stack ended with $ended: It did not stop when it was asked to, or the stack had stopped by itself"; exit 1; }
       # Every file of the copy is read to its end, for anything shaped like a credential, the
       # credentials the run noted that it held, and what a page or a person sent. If the run's
@@ -593,7 +660,7 @@ jobs:
   ok:
     name: It is ready to merge
     if: always()
-    needs: [check, test, programs, programs-smoke, e2e, audit]
+    needs: [check, test, beside, programs, programs-smoke, e2e, audit]
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
@@ -602,7 +669,7 @@ jobs:
         env:
           RESULTS: ${{ join(needs.*.result, ' ') }}
           # How many jobs this one waits for: there must be that many results, each a pass
-          WAITED_FOR: 6
+          WAITED_FOR: 7
         run: |
           echo "results: $RESULTS"
           passed=0
