@@ -25,6 +25,7 @@ import {
   LEASE_MS,
   LISTENING_MOST,
   MARK,
+  MODEL_CHOOSERS_BEFORE,
   newer,
   parseJson,
   QUEUES,
@@ -36,6 +37,7 @@ import {
   type StartModelOffer,
   type StartModels,
   type StartPayload,
+  startModelsBefore,
   startModelsOf,
   startPayloadOf,
   startRoute,
@@ -91,6 +93,7 @@ import {
   writePrivate,
 } from './lib'
 import { incompatible } from './login'
+import { ASKED, askModels, isAsked, ModelLists, standing } from './models'
 import { opencodePlugins, opencodeRefusedAt, unchangedSince } from './opencode-refused'
 import { claudeFolder, profileEnvironment, profileOf, readProfile } from './profiles'
 import { addonMarks, conversationFolder, conversationProfile, forgetAddonMark, noteConversation, publishedWithoutAddon } from './publish'
@@ -98,7 +101,6 @@ import { alone, lockHeld } from './serve/backend'
 import * as service from './service'
 import { claudeFolders, codexHooksPending, detectAll, type HarnessStatus, KNOWN, newerProgramSeen, reconcile, turnBackOn } from './setup'
 import {
-  CLAUDE_MODELS,
   claudeSessionFor,
   codexModelOffer,
   codexModelsFile,
@@ -4562,6 +4564,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     files?: Offered['files']
   }
   const startsNow = new Map<string, Start>()
+  /** Whether It takes the lists of the apps' models as they are said now (`TAKES.machineModels`), as it says at its door. */
+  let offersTaken = false
   /** Whether It takes workspaces, as it says at its door (`TAKES.workspaces`): only then are its starts asked for, and what this machine can start reported. */
   let workspacesTaken: boolean | undefined
   /** Reports this machine to It at once, once the report is there to be made: what it can start has changed. */
@@ -4686,41 +4690,94 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     if (codexListed?.stamp !== stamp) codexListed = { stamp, offer: stamp === 'none' ? undefined : codexModelOffer(file) }
     return codexListed.offer
   }
-  /** What T3 Code last said it offers for its threads (`t3Offers`), and when it was last asked, which is every five minutes at most. */
-  let t3Offered: { at: number; offers?: StartModels; asking?: boolean } = { at: 0 }
+  /** What T3 Code last said it offers for its threads (`t3Offers`), why it did not the last time where it did not, and when it was last asked, which is every five minutes at most, or every minute where it did not say. */
+  let t3Offered: { at: number; offers?: StartModels; why?: 'late' | 'failed'; asking?: boolean } = { at: 0 }
+  /** Asking the apps which models they have is broken off as this connector ends. */
+  const modelsAsked = new AbortController()
+  /** The models the other apps have, each as the app itself says when it is asked. */
+  const lists = new ModelLists((harness) => {
+    if (closing) return Promise.resolve(null)
+    const env = harnessEnv()
+    return askModels(harness, {
+      words: startWords(harness, env).start ?? (process.platform === 'win32' ? null : [PROGRAM[harness] ?? harness]),
+      env,
+      cwd: home(),
+      version: found.find((h) => h.id === harness)?.version ?? null,
+      signal: modelsAsked.signal,
+    })
+  })
+  /** The apps whose models are asked for: those that a start can be made of here, and that It takes models for. */
+  const askedHere = () =>
+    startsHere()
+      .filter(isAsked)
+      .filter((h) => offersTaken || (MODEL_CHOOSERS_BEFORE as readonly string[]).includes(h))
   /**
-   * What each start this machine can make offers to choose: Claude Code's aliases and efforts,
-   * the models Codex lists here, and for a thread of T3 Code what T3 Code offers for that app, or
-   * where it could not say, the same as the app's own.
+   * What each start this machine can make offers to choose: what each app says it has, the models
+   * Codex lists here, and for a thread of T3 Code what T3 Code offers for that app. Where one of
+   * them has none to say, why. Never one's for another's: T3 Code runs a model by a name of its own.
    */
   const startModelsHere = (): StartModels => {
-    const own: Record<string, StartModelOffer | undefined> = { 'claude-code': CLAUDE_MODELS, codex: codexOffer() }
     const out: StartModels = {}
     for (const route of startsHere()) {
-      const [via, harness] = route.includes(':') ? route.split(':', 2) : [undefined, route]
-      const offer = via === 't3' ? (t3Offered.offers?.[harness ?? ''] ?? own[harness ?? '']) : own[harness ?? '']
-      if (offer) out[route] = offer
+      const [via, harness] = route.includes(':') ? (route.split(':', 2) as [string, string]) : [undefined, route]
+      if (via === 't3') {
+        const offer = t3Offered.offers?.[harness]
+        if (offer || t3Offered.offers || t3Offered.why)
+          out[route] = { ...(offer ?? { models: [], efforts: [] }), ...(t3Offered.why ? { why: t3Offered.why } : offer ? {} : { why: 'none' }) }
+      } else if (harness === 'codex') out[route] = codexOffer() ?? { models: [], efforts: [], why: codexListed?.stamp === 'none' ? 'none' : 'failed' }
+      else if (isAsked(harness)) {
+        const offer = lists.offer(harness)
+        if (offer) out[route] = offer
+      }
     }
     return startModelsOf(out)
   }
   /** What It was last told of what this machine's starts offer to choose, so that the same is not said again. */
   let modelsSaid = ''
-  /** Tells It what this machine's starts offer to choose, where that has changed, asking T3 Code again first where it is time to. */
+  /** Tells It what this machine's starts offer to choose, where that has changed, asking the apps and T3 Code again first where it is time to. */
   const reportModels = async (): Promise<void> => {
-    if (!workspacesTaken || closing || over || recovery.erased) return
-    const server = t3Seen?.server
-    if (server && !t3Offered.asking && Date.now() - t3Offered.at > 5 * 60_000) {
-      t3Offered = { ...t3Offered, at: Date.now(), asking: true }
-      const offers = await Promise.resolve()
-        .then(() => t3Offers(server))
-        .catch(() => undefined)
-      // What it said before is kept where it could not be asked this time
-      t3Offered = { at: t3Offered.at, ...(offers ? { offers } : t3Offered.offers ? { offers: t3Offered.offers } : {}) }
+    // Nothing is known of what can be started here before It has said which apps are wanted: to tell it that it is nothing would take away what it has
+    if (!workspacesTaken || wantedNow === null || closing || over || recovery.erased) return
+    const env = harnessEnv()
+    const now = askedHere()
+    for (const harness of ASKED) {
+      if (!now.includes(harness)) lists.forget(harness)
+      else {
+        const version = found.find((h) => h.id === harness)?.version
+        void lists.look(harness, standing(harness, version, env)).then((changed) => (changed ? tellModels() : undefined))
+      }
     }
-    const startModels = startModelsHere()
+    const server = t3Seen?.server
+    if (server && !t3Offered.asking && Date.now() - t3Offered.at > (t3Offered.why ? 60_000 : 5 * 60_000)) {
+      t3Offered = { ...t3Offered, at: Date.now(), asking: true }
+      const said = await Promise.resolve()
+        .then(() => t3Offers(server))
+        .catch(() => ({ why: 'failed' as const }))
+      // What it said before is kept where it could not be asked this time
+      t3Offered = { at: t3Offered.at, ...('offers' in said ? said : { ...(t3Offered.offers ? { offers: t3Offered.offers } : {}), why: said.why }) }
+    }
+    await tellModels()
+  }
+  /** The telling itself. Nothing is told while an app that was found has not been asked to the end yet: what It has of it from before, as from the connector before this one, stands until then. */
+  function tellModels(): Promise<void> {
+    // One at a time, so that an older list never lands after a newer one
+    modelsTold = modelsTold
+      .then(tellModelsNow)
+      .catch((err) => seldom('models', `could not tell It which models this machine offers for a start (${why(err)}); trying again`))
+    return modelsTold
+  }
+  let modelsTold: Promise<void> = Promise.resolve()
+  async function tellModelsNow(): Promise<void> {
+    if (!workspacesTaken || wantedNow === null || closing || over || recovery.erased) return
+    if (t3Offered.asking || askedHere().some((h) => !lists.offer(h))) return
+    const offers = startModelsHere()
+    // An It from before cannot be told that an app did not answer, and would take it to offer nothing: it keeps what it has
+    const unsaid = ([route, o]: [string, StartModelOffer]) => route !== 'codex' && (o.why === 'late' || o.why === 'failed') && !o.models.length
+    if (!offersTaken && Object.entries(offers).some(unsaid)) return
+    const startModels = offersTaken ? offers : startModelsBefore(offers)
     const said = JSON.stringify(startModels)
     if (said === modelsSaid) return
-    await call('mutation', api.workspaces.models, { startModels }).then(
+    await call('mutation', api.workspaces.models, { startModels, ...(offersTaken ? { asked: true } : {}) }).then(
       () => {
         modelsSaid = said
       },
@@ -6598,6 +6655,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     cutTaken = door?.takes.includes(TAKES.turnCut)
     if (door === undefined) return seldom('door', 'could not ask It at its door which later forms of a call it takes; asked again in a minute')
     // Whether It takes workspaces: its starts are then asked for, and what this machine can start is reported
+    offersTaken = door.takes.includes(TAKES.machineModels)
     const startsTaken = door.takes.includes(TAKES.workspaces)
     if (startsTaken !== workspacesTaken) {
       workspacesTaken = startsTaken
@@ -7312,6 +7370,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   // started: nothing It runs with nobody watching runs on once It has been stopped. What each
   // was reopened for is given back, and is reopened for again when It next starts.
   closing = true
+  modelsAsked.abort()
   await discovery.stop()
   for (const timer of markTimers) clearTimeout(timer)
   for (const timer of followTimers.values()) clearTimeout(timer)

@@ -8,6 +8,8 @@ import {
   ALIVE,
   type AttentionCall,
   appsNotConnected,
+  EFFORT_WITH_MODEL,
+  MODELS_WHY,
   noAppFound,
   type StartModel,
   type StartModelOffer,
@@ -412,21 +414,30 @@ export function modelsOffered(m: MachineRow | null, harness: string, via: string
           id: x.id,
           label: x.label,
           ...(Array.isArray(x.efforts) ? { efforts: x.efforts.filter((e): e is string => typeof e === 'string') } : {}),
+          ...(typeof x.full === 'string' ? { full: x.full } : {}),
+          ...(typeof x.from === 'string' ? { from: x.from } : {}),
         }))
     : []
   const efforts = Array.isArray(offered.efforts) ? offered.efforts.filter((x): x is string => typeof x === 'string') : []
-  return models.length || efforts.length ? { models, efforts } : null
+  const why = MODELS_WHY.find((w) => w === offered.why)
+  const more = typeof offered.more === 'number' && offered.more > 0 ? offered.more : 0
+  return models.length || efforts.length || why || more ? { models, efforts, ...(why ? { why } : {}), ...(more ? { more } : {}) } : null
 }
 
-/** The efforts a start may choose with this model: the model's own where it has a list, else the app's. */
-export const effortsFor = (offered: StartModelOffer | null, model: StartModel | null): string[] => model?.efforts ?? offered?.efforts ?? []
+/** The efforts a start may choose with this model: the model's own where it has a list, else the app's, where its command takes one with no model named. */
+export const effortsFor = (offered: StartModelOffer | null, model: StartModel | null, harness: string): string[] =>
+  model?.efforts ?? (model || !(EFFORT_WITH_MODEL as readonly string[]).includes(harness) ? offered?.efforts : undefined) ?? []
 
 const EFFORTS: Record<string, string> = { none: 'None', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra high', max: 'Max' }
 /** An effort as a person reads it: the app's own word, written out. */
 export const effortLabel = (id: string): string => EFFORTS[id] ?? id.charAt(0).toUpperCase() + id.slice(1)
 
-/** A model's name made short for the composer's control, where the app's mark already stands beside it: "Opus 5.5" for "Claude Opus 5.5". */
-export const modelShort = (label: string): string => label.replace(/^Claude /, '')
+/**
+ * A model's name made short for the composer's control, where the app's mark already stands beside
+ * it: "Opus 5.5" for "Claude Opus 5.5" in Claude Code. An app that has everybody's models gives
+ * each by its whole name, which says whose it is.
+ */
+export const modelShort = (label: string, harness: string): string => (harness === 'claude-code' ? label.replace(/^Claude /, '') : label)
 
 // ---------- what this browser remembers ----------
 

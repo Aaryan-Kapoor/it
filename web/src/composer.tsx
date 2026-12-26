@@ -17,7 +17,17 @@ import { Aloud } from './aloud'
 import { isPasted, type Picked, Thumb, tooLongSaid, type useAttach } from './attach'
 import { IconSend, IconX } from './brand'
 import type { Choices } from './composer-choices'
-import { anyStarts, defaultInstead, folderShort, machineInstead, screenChoices, shownHereInstead, startBlocked, startsInstead } from './composer-data'
+import {
+  anyStarts,
+  defaultInstead,
+  defaultUnsaid,
+  folderShort,
+  machineInstead,
+  screenChoices,
+  shownHereInstead,
+  startBlocked,
+  startsInstead,
+} from './composer-data'
 import {
   AsksMenu,
   askGlyph,
@@ -354,7 +364,7 @@ export function Composer({
   else {
     // What was chosen and cannot be had is said, and not only gone from its control
     const instead = [
-      c.modelGone && c.app && c.machine && defaultInstead(c.modelGone, c.app.harness, c.machine.name),
+      c.modelGone && c.app && c.machine && (c.modelsUnsaid ? defaultUnsaid : defaultInstead)(c.modelGone, c.app.harness, c.machine.name),
       takesShow && show !== null && !shown && screens.length > 0 && shownHereInstead(chosenScreen),
     ].filter(Boolean)
     if (instead.length) note = { tone: 'wait', text: instead.join(' ') }

@@ -4,7 +4,7 @@
 // screens a start can be shown on, and what this browser remembers beside the choices themselves.
 // It leans on what `start-data.ts` already works out: which app can be started
 // on which machine, and why not.
-import { startModes } from '@it/protocol'
+import { MODEL_CHOOSERS, modelNamed, startModes } from '@it/protocol'
 import { appChoiceName, appName } from './appmark'
 import {
   type AppChoice,
@@ -148,6 +148,9 @@ export const machineInstead = (gone: string, machine: string): string =>
 /** The same of a model chosen last for an app, on this machine or another, that this one does not offer: by its own name, since what it was called is said only where it is offered. */
 export const defaultInstead = (model: string, harness: string, machine: string): string =>
   `${model} is not offered on ${theirs(machine)}, so ${defaultName(harness)} is used instead.`
+/** The same where it is not known whether it is offered, since the app has never said which it has. */
+export const defaultUnsaid = (model: string, harness: string, machine: string): string =>
+  `Which models ${appName(harness)} has on ${theirs(machine)} is not known now, so ${defaultName(harness)} is used instead of ${model}.`
 
 /** And of a screen chosen for a start that cannot show a page now: its name, where it is still one of the person's, and why. */
 export const shownHereInstead = (screen: ScreenChoice | undefined): string =>
@@ -161,6 +164,10 @@ export interface ModelRow {
   /** The model as the app's own command takes it, or nothing for the app's default. */
   id: string
   name: string
+  /** The app's name for the very model, where `id` is a shorter one that stands for it. */
+  full?: string
+  /** Whom it is reached through, where the app has models of several. */
+  from?: string
 }
 
 /** The name of an app's own default, which is whatever the app is set to use on its machine. */
@@ -171,13 +178,57 @@ export const defaultName = (harness: string): string => `${appName(harness)}’s
  * be started there: its default first, and then each model by its short name.
  */
 export function modelRows(row: AppRow, machine: MachineRow | null, wantT3: boolean): ModelRow[] {
-  const m = row.here ? machine : row.elsewhere
-  const route = routeFor(m, row.harness, wantT3)
-  const offered = route ? modelsOffered(m, row.harness, route.via) : null
+  const { offered } = offeredBy(row, machine, wantT3)
   return [
     { harness: row.harness, id: '', name: defaultName(row.harness) },
-    ...(offered?.models ?? []).map((x) => ({ harness: row.harness, id: x.id, name: modelShort(x.label) })),
+    ...(offered?.models ?? []).map((x) => ({
+      harness: row.harness,
+      id: x.id,
+      name: modelShort(x.label, row.harness),
+      ...(x.full ? { full: x.full } : {}),
+      ...(x.from ? { from: x.from } : {}),
+    })),
   ]
+}
+/** The machine an app of the side list would be started on, the way it would be, and what that offers. */
+function offeredBy(row: AppRow, machine: MachineRow | null, wantT3: boolean) {
+  const m = row.here ? machine : row.elsewhere
+  const route = routeFor(m, row.harness, wantT3)
+  return { m, via: route?.via ?? null, offered: route ? modelsOffered(m, row.harness, route.via) : null }
+}
+/** Whether an app of the side list would be started as a thread of T3 Code, whose models are then the ones listed. */
+export const inT3 = (row: AppRow, machine: MachineRow | null, wantT3: boolean): boolean =>
+  (row.here || row.elsewhere !== null) && offeredBy(row, machine, wantT3).via === 't3'
+
+/**
+ * What the menu says under an app's models, where they are not all that the app says it has now:
+ * that it did not answer, or has none, or names them to nobody outside a conversation. Nothing
+ * where they are. A model is never made up in their place.
+ */
+export function modelsSaid(row: AppRow, machine: MachineRow | null, wantT3: boolean, waiting = false): string | null {
+  const { m, via, offered } = offeredBy(row, machine, wantT3)
+  if (!m) return null
+  const itself = appName(row.harness)
+  const app = via === 't3' ? 'T3 Code' : itself
+  if (!(MODEL_CHOOSERS as readonly string[]).includes(row.harness))
+    return `${app} names its models only inside a conversation, so they cannot be listed here. It starts with the one set in ${app}.`
+  // That the machine has not said it is known only once all that the machines say is here
+  if (!offered && waiting) return `${app}’s models are still on their way.`
+  if (!offered) return `${theirs(m.name)} has not said which models ${app} has. Where the It there is older than this one, update it.`
+  const { models, why, more } = offered
+  if (why === 'none')
+    return via === 't3'
+      ? `T3 Code offers no model for ${itself} on ${theirs(m.name)}.`
+      : `${app} lists no models on ${theirs(m.name)}. Once it has one there, it is listed here.`
+  if (why && models.length)
+    return why === 'late'
+      ? `${app} did not answer in time when it was last asked. These are the models it named before.`
+      : `${app} could not say which models it has when it was last asked. These are the ones it named before.`
+  if (why) return `${app} ${why === 'late' ? 'did not answer in time when it was asked' : 'could not say'} which models it has. It is asked again by itself.`
+  if (!more) return null
+  return models.length
+    ? `${app} has ${more.toLocaleString('en')} more, which are not listed here.`
+    : `The names of ${app}’s models are ones that a start cannot give it, so they are not listed here.`
 }
 
 /** The models that match what is typed, across every app that can be started, by the model's name or its app's. */
@@ -185,14 +236,14 @@ export function modelsFound(rows: readonly AppRow[], machine: MachineRow | null,
   const q = typed.trim().toLowerCase()
   return rows
     .filter((r) => r.here || r.elsewhere)
-    .flatMap((r) => modelRows(r, machine, wantT3).filter((x) => x.name.toLowerCase().includes(q) || r.name.toLowerCase().includes(q)))
+    .flatMap((r) => modelRows(r, machine, wantT3).filter((x) => [x.name, x.id, x.from ?? '', r.name].some((said) => said.toLowerCase().includes(q))))
 }
 
 /** The efforts a model offers, where it offers any. */
 export function effortsOf(m: MachineRow | null, app: AppChoice | null, model: string | null): string[] {
   if (!app) return []
   const offered = modelsOffered(m, app.harness, app.via)
-  return effortsFor(offered, offered?.models.find((x) => x.id === model) ?? null)
+  return effortsFor(offered, offered?.models.find((x) => x.id === model) ?? null, app.harness)
 }
 
 // ---------- the favourites ----------
@@ -210,12 +261,25 @@ export function favourites(store: Pick<Storage, 'getItem'> | null = safeStore())
     return []
   }
 }
-export const isFavourite = (all: readonly string[], x: { harness: string; id: string }): boolean => all.includes(favKey(x.harness, x.id))
-/** Stars a model, or takes its star away, and answers the favourites as they are then. */
-export function toggleFavourite(x: { harness: string; id: string }, store: Pick<Storage, 'getItem' | 'setItem'> | null = safeStore()): string[] {
+/**
+ * The model a favourite stands for among those that can be started now: the one of its id, or the
+ * one that has another name now, or where the app is started the other way (`modelNamed`).
+ */
+function starredRow(key: string, among: readonly ModelRow[]): ModelRow | null {
+  const exact = among.find((x) => favKey(x.harness, x.id) === key)
+  if (exact) return exact
+  const at = key.indexOf(':')
+  const [harness, name] = [key.slice(0, at), key.slice(at + 1)]
+  const theirs = among.filter((x) => x.harness === harness && x.id)
+  const named = modelNamed({ models: theirs.map((x) => ({ id: x.id, label: x.name, ...(x.full ? { full: x.full } : {}) })) }, name)
+  return (named && theirs.find((x) => x.id === named.id)) ?? null
+}
+const same = (a: ModelRow | null, b: ModelRow): boolean => a?.harness === b.harness && a.id === b.id
+/** Stars a model, or takes its star away, under whichever name it was starred, and answers the favourites as they are then. */
+export function toggleFavourite(x: ModelRow, among: readonly ModelRow[], store: Pick<Storage, 'getItem' | 'setItem'> | null = safeStore()): string[] {
   const all = favourites(store)
-  const key = favKey(x.harness, x.id)
-  const next = all.includes(key) ? all.filter((k) => k !== key) : [...all, key]
+  const others = all.filter((key) => !same(starredRow(key, among), x) && key !== favKey(x.harness, x.id))
+  const next = others.length < all.length ? others : [...all, favKey(x.harness, x.id)]
   try {
     store?.setItem(FAVOURITES_KEPT, JSON.stringify(next))
   } catch {
@@ -225,9 +289,12 @@ export function toggleFavourite(x: { harness: string; id: string }, store: Pick<
 }
 /** The starred models that can be started now, in the order they were starred. */
 export function favouriteRows(all: readonly string[], rows: readonly AppRow[], machine: MachineRow | null, wantT3: boolean): ModelRow[] {
-  const offered = rows.filter((r) => r.here || r.elsewhere).flatMap((r) => modelRows(r, machine, wantT3))
-  return all.flatMap((key) => offered.filter((x) => favKey(x.harness, x.id) === key))
+  const offered = everyRow(rows, machine, wantT3)
+  return [...new Set(all.map((key) => starredRow(key, offered)))].filter((x) => x !== null)
 }
+/** Every model of every app that can be started, with each app's default. */
+export const everyRow = (rows: readonly AppRow[], machine: MachineRow | null, wantT3: boolean): ModelRow[] =>
+  rows.filter((r) => r.here || r.elsewhere).flatMap((r) => modelRows(r, machine, wantT3))
 
 // ---------- the machines ----------
 

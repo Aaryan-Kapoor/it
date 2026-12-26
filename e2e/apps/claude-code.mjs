@@ -39,7 +39,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { chromium } from 'playwright'
-import { ask, root, sleep, stopped } from '../lib.mjs'
+import { ask, modelsInMenu, root, sleep, stopped } from '../lib.mjs'
 import { printCleanly, verdict } from '../logs.mjs'
 import { runs, standInModel, textOf, words, writes } from './claude-code/model.mjs'
 import { commandNames, homeOnWindows, nodeAlone, patience, runRoot, systemPath, windows } from './windows.mjs'
@@ -489,6 +489,34 @@ try {
   let now = await statusOf()
   check('and `it status` agrees that Claude Code is connected', now.claudeCode?.addon === 'connected', now.said)
 
+  let tab
+  if (!setupOnly) {
+    // A browser paired as the owner's, with the site open, for the page to be brought up on
+    const site = await it('site', '--no-open')
+    const pairing = site.json?.url
+    must('`it site` gives an address that pairs a browser', typeof pairing === 'string', site.err)
+    notStopping()
+    launching = chromium.launch({ env: browserEnv })
+    browser = await launching
+    notStopping()
+    tab = await (await browser.newContext()).newPage()
+    await tab.goto(pairing)
+    await tab.locator('header.bar').waitFor({ timeout: 30_000 })
+
+    // The composer lists the models this Claude Code itself says it has, each by its whole name and
+    // never by its family alone, and nothing is put to a model for it. Looked at before the add-on is
+    // turned off and on below: It sees that only as it looks at the apps again, half an hour later
+    const whole = (names) => names.filter((n) => /^(Opus|Sonnet|Haiku|Fable) \d/.test(n))
+    // A conversation in the terminal is open by now, and has had its turns
+    const turns = model.turns.length
+    const menu = await modelsInMenu(tab, 'Claude Code', (names) => whole(names).length >= 3)
+    check(
+      'the composer lists Claude Code’s own models by their whole names, as it says them when it is asked, with nothing put to a model',
+      whole(menu.names).length >= 3 && !menu.names.some((n) => /^(Opus|Sonnet|Haiku|Fable)$/.test(n)) && model.turns.length === turns,
+      JSON.stringify({ ...menu, turns: [turns, model.turns.length] }),
+    )
+  }
+
   // Not with the conversation already open, whose add-on this would take out again under it
   if (!inTerminal) {
     const off = await claude('plugin', 'disable', PLUGIN, '--scope', 'user')
@@ -510,18 +538,6 @@ try {
 
   if (!setupOnly) {
     // ---------- the loop, with a stand-in for the model ----------
-    // A browser paired as the owner's, with the site open, for the page to be brought up on
-    const site = await it('site', '--no-open')
-    const pairing = site.json?.url
-    must('`it site` gives an address that pairs a browser', typeof pairing === 'string', site.err)
-    notStopping()
-    launching = chromium.launch({ env: browserEnv })
-    browser = await launching
-    notStopping()
-    const tab = await (await browser.newContext()).newPage()
-    await tab.goto(pairing)
-    await tab.locator('header.bar').waitFor({ timeout: 30_000 })
-
     if (!inTerminal) startConversation()
     // The add-on, once Claude Code has loaded it, asks the connector for the conversation's clicks
     // and puts It's folder on the PATH of the commands the conversation runs. Until then a command

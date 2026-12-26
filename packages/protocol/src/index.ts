@@ -231,6 +231,13 @@ export const TAKES = {
    * only where the backend names this, since an older one refuses the whole query.
    */
   lately: 'artifacts.lately',
+  /**
+   * What a machine's starts offer to choose, asked for by itself (`machines.models`), with why an
+   * app's list is not here, whom a model is reached through, and the models of Pi and OpenCode. A
+   * connector says none of that to a backend that does not name this, which refuses the whole call,
+   * and the site reads there what the machines' own list says of it.
+   */
+  machineModels: 'machines.models',
 } as const
 
 /** Whether a notification waits for the person, as one that asks something or was marked to stay does, where any other goes by itself. */
@@ -552,9 +559,13 @@ export const LIMITS = {
   folderPath: 1024,
   /** How many folders a machine's report of where its conversations ran may name. */
   machineFolders: 40,
-  /** How many models a machine may offer for one way of starting, and how many efforts. */
-  startModels: 40,
-  startEfforts: 10,
+  /**
+   * How many models a machine may offer for one way of starting, and how many efforts. An app that
+   * reaches its models through a provider that has everybody's, as Pi and OpenCode do through
+   * OpenRouter, lists several hundred.
+   */
+  startModels: 1000,
+  startEfforts: 20,
   /** How many of the lines a workspace's agent gave of what it is doing are kept, the newest. */
   workspaceDoings: 5,
   /** The sentence of a call an agent makes with `it attention`, in characters, on one line. */
@@ -1056,34 +1067,59 @@ export const startModeOf = (harness: string, mode?: string | null): string | nul
 
 /**
  * A model a start may choose, as a machine offers it: `id` is what the app's own command takes,
- * and `label` what a person reads. `efforts` are those this model takes, where they are fewer
- * than the efforts of its way of starting, as with some of Codex's models.
+ * and `label` what a person reads, which is the app's own name for it. `efforts` are those this
+ * model takes, where they are fewer than the efforts of its way of starting, as with some of
+ * Codex's models. `full` is the app's name for the very model, where `id` is a shorter one that
+ * stands for it (Claude Code's `opus`, for `claude-opus-5-6`), and `from` is whom the model is
+ * reached through, in the app's own word for it, where the app has models of several.
  */
 export interface StartModel {
   id: string
   label: string
   efforts?: string[]
+  full?: string
+  from?: string
 }
-/** What one way of starting offers: its models, and the app's own words for its levels of effort. */
+/**
+ * Why the list of an app's models is not what the app says now:
+ * - `late`: it did not answer in time when it was asked last;
+ * - `failed`: it answered with an error, or with nothing It could read a list from;
+ * - `none`: it answered, and has no model on that machine, as one nobody has signed in to.
+ * With `late` and `failed`, the models beside it are those of its last answer, where it ever gave
+ * one: they are never names that It made up.
+ */
+export const MODELS_WHY = ['late', 'failed', 'none'] as const
+export type ModelsWhy = (typeof MODELS_WHY)[number]
+/** What one way of starting offers: its models, and the app's own words for its levels of effort. `more` is how many models the app listed that are not here: more than It takes, or named in a way that no start can give the app. */
 export interface StartModelOffer {
   models: StartModel[]
   efforts: string[]
+  why?: ModelsWhy
+  more?: number
 }
 /**
  * What a machine offers to choose for a start, by the route of each way of starting
  * (`startRoute`). A route with no entry offers no choice, and a start of it is made with the
- * app's own default model and effort. Only Claude Code and Codex offer one, by their own command
- * and as threads of T3 Code.
+ * app's own default model and effort.
  */
 export type StartModels = Record<string, StartModelOffer>
-/** The apps a start may choose the model and the effort of. */
-export const MODEL_CHOOSERS: readonly Harness[] = ['claude-code', 'codex']
 /**
- * What a model's id and an effort may be: a word of letters, digits and `. _ : / -`, as each
- * app's own names are, so that one is never read as more than one word, or as a switch, on the
- * app's command line.
+ * The apps a start may choose the model of: those that say which models they have when they are
+ * asked, and whose command takes one. Hermes Agent is not among them. Its command takes a model,
+ * but it names those it has only inside a conversation, and It opens none to ask.
  */
-export const START_CHOICE = /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/
+export const MODEL_CHOOSERS: readonly Harness[] = ['claude-code', 'codex', 'pi', 'opencode']
+/** Those of them whose command takes an effort only with a model named: in OpenCode it is a variant of one. */
+export const EFFORT_WITH_MODEL: readonly Harness[] = ['opencode']
+/** Those of them that an It from before the apps were asked takes models for. */
+export const MODEL_CHOOSERS_BEFORE: readonly Harness[] = ['claude-code', 'codex']
+/**
+ * What a model's id and an effort may be: a word of letters, digits and `. _ : / - ~ @ + [ ]`, as
+ * the apps' own names are (`openrouter/~openai/gpt-latest`, `opus[1m]`), beginning with a letter or
+ * a digit, so that one is never read as more than one word, or as a switch, on the app's command
+ * line.
+ */
+export const START_CHOICE = /^[A-Za-z0-9][A-Za-z0-9._:/~@+[\]-]{0,199}$/
 /** Whether a route is one that may offer a choice of model. */
 const choosesModel = (route: string): boolean => {
   const [via, harness] = route.includes(':') ? route.split(':', 2) : [undefined, route]
@@ -1092,10 +1128,13 @@ const choosesModel = (route: string): boolean => {
 /** The words of a list that are a choice It takes, each once, in their order, and no more than `most`. */
 const choices = (said: unknown, most: number): string[] =>
   Array.isArray(said) ? [...new Set(said.filter((e): e is string => typeof e === 'string' && START_CHOICE.test(e)))].slice(0, most) : []
+/** A name as a person reads it, on one line and no longer than `most`. */
+const oneLine = (said: unknown, most: number): string => (typeof said === 'string' ? said.replace(/\s+/g, ' ').trim().slice(0, most) : '')
 /**
  * What a machine offers, as It keeps it: only routes that may offer a choice, models whose id is a
  * choice It takes, each once, with a label of at most eighty characters, and no more of either
- * than `LIMITS` says. A route left with no model and no effort is left out.
+ * than `LIMITS` says, with how many were left out for either. A route left with nothing at all to
+ * say is left out.
  */
 export function startModelsOf(said: unknown): StartModels {
   const out: StartModels = {}
@@ -1103,20 +1142,76 @@ export function startModelsOf(said: unknown): StartModels {
   // In the order of the routes' names, which is the order the backend keeps a record's keys in
   for (const [route, offer] of Object.entries(said as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))) {
     if (!choosesModel(route) || !offer || typeof offer !== 'object') continue
-    const o = offer as { models?: unknown; efforts?: unknown }
+    const o = offer as { models?: unknown; efforts?: unknown; why?: unknown; more?: unknown }
     const seen = new Set<string>()
     const models: StartModel[] = []
+    let more = typeof o.more === 'number' && Number.isInteger(o.more) && o.more > 0 ? o.more : 0
     for (const m of Array.isArray(o.models) ? o.models : []) {
-      const { id, label, efforts } = (m ?? {}) as { id?: unknown; label?: unknown; efforts?: unknown }
-      if (typeof id !== 'string' || !START_CHOICE.test(id) || seen.has(id) || models.length >= LIMITS.startModels) continue
+      const { id, label, efforts, full, from } = (m ?? {}) as { id?: unknown; label?: unknown; efforts?: unknown; full?: unknown; from?: unknown }
+      if (typeof id !== 'string' || !id || seen.has(id)) continue
       seen.add(id)
-      const named = typeof label === 'string' ? label.replace(/\s+/g, ' ').trim().slice(0, 80) : ''
-      models.push({ id, label: named || id, ...(efforts !== undefined ? { efforts: choices(efforts, LIMITS.startEfforts) } : {}) })
+      // One that no command line would be given is not offered, and is counted with those there is no room for
+      if (models.length >= LIMITS.startModels || !START_CHOICE.test(id)) {
+        more++
+        continue
+      }
+      const by = oneLine(from, 40)
+      models.push({
+        id,
+        label: oneLine(label, 80) || id,
+        ...(efforts !== undefined ? { efforts: choices(efforts, LIMITS.startEfforts) } : {}),
+        ...(typeof full === 'string' && full !== id && START_CHOICE.test(full) ? { full } : {}),
+        ...(by ? { from: by } : {}),
+      })
     }
     const efforts = choices(o.efforts, LIMITS.startEfforts)
-    if (models.length || efforts.length) out[route] = { models, efforts }
+    const why = MODELS_WHY.find((w) => w === o.why)
+    if (models.length || efforts.length || why || more) out[route] = { models, efforts, ...(why ? { why } : {}), ...(more ? { more } : {}) }
   }
   return out
+}
+/**
+ * The same as an It from before the apps were asked takes it: for the apps it knows to offer
+ * models, no more of them than it kept, and nothing beside a model that it would refuse.
+ */
+export function startModelsBefore(offers: StartModels): StartModels {
+  const out: StartModels = {}
+  for (const [route, { models, efforts }] of Object.entries(offers)) {
+    if (!(MODEL_CHOOSERS_BEFORE as readonly string[]).includes(route.split(':').at(-1)!) || !(models.length || efforts.length)) continue
+    out[route] = {
+      models: models
+        .filter((m) => /^[A-Za-z0-9][A-Za-z0-9._:/-]{0,99}$/.test(m.id))
+        .slice(0, 40)
+        .map(({ id, label, efforts }) => ({ id, label, ...(efforts ? { efforts } : {}) })),
+      efforts,
+    }
+  }
+  return out
+}
+/**
+ * The names It itself offered for Claude Code before it asked the apps, whichever way it was started, each for
+ * the newest model of a family. A browser may keep one as a favourite or as what was chosen last.
+ */
+const FAMILIES = ['fable', 'opus', 'sonnet', 'haiku']
+/** A model's name without how much of a conversation it is to hold: `opus` for `opus[1m]`. */
+const plainModel = (id: string): string => id.replace(/\[[^\]]*\]$/, '')
+/**
+ * The model of a list that a name kept from before stands for, or null where none does: the one of
+ * that id, or else the one the app's fuller name says it is, with any size left out of both. And
+ * for a family of Claude's, where the list has no short name for it, as T3 Code's has none, the
+ * first of that family in the list, which each app begins with its newest.
+ */
+export function modelNamed(offer: Pick<StartModelOffer, 'models'> | null | undefined, name: string | null | undefined): StartModel | null {
+  const all = offer?.models ?? []
+  if (!name) return null
+  const plain = plainModel(name)
+  return (
+    all.find((m) => m.id === name) ??
+    all.find((m) => m.full === name) ??
+    all.find((m) => plainModel(m.id) === plain || (m.full !== undefined && plainModel(m.full) === plain)) ??
+    (FAMILIES.includes(name) ? all.find((m) => new RegExp(`\\b${name}\\b`, 'i').test(m.label)) : undefined) ??
+    null
+  )
 }
 /**
  * Whether a start of this route may choose this model and this effort, as the machine offers
@@ -1130,6 +1225,7 @@ export function startChoiceOffered(offers: StartModels | null | undefined, route
   const chosen = model === undefined ? undefined : offer.models.find((m) => m.id === model)
   if (model !== undefined && !chosen) return false
   if (effort === undefined) return true
+  if (!chosen && (EFFORT_WITH_MODEL as readonly string[]).includes(route)) return false
   return offer.efforts.includes(effort) && (chosen?.efforts === undefined || chosen.efforts.includes(effort))
 }
 

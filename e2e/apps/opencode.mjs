@@ -47,6 +47,7 @@ import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync,
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { modelsInMenu } from '../lib.mjs'
 import { afterTool, newestUser, standInModel, textOf } from './opencode/model.mjs'
 import { goneByItself, homeOnWindows, nodeAlone, processesIn, runRoot, slowSteps, systemPath, timedUp, windows } from './windows.mjs'
 
@@ -748,6 +749,9 @@ async function part2() {
   const paired = await until(() => tab.locator('header.bar').isVisible(), 20_000)
   check('a browser is paired with It as a person pairs one', paired)
   if (!paired) throw new Error('the browser was not paired')
+  const stands = (names) => names.includes('Stand-in model')
+  const listed = await modelsInMenu(tab, 'OpenCode', stands, { ms: 150_000 })
+  check('the composer lists the model OpenCode itself says it has, by OpenCode’s own name for it', stands(listed.names), JSON.stringify(listed))
 
   // The first turn, sent as a person sends one: `opencode run`, against the OpenCode that is
   // running, which holds the conversation after the run has ended

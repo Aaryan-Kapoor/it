@@ -34,7 +34,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { COMMAND, root, sleep } from '../lib.mjs'
+import { COMMAND, modelsInMenu, root, sleep } from '../lib.mjs'
 import { printCleanly, verdict } from '../logs.mjs'
 import { launch, pairAsOwner } from '../site.mjs'
 import { newestFromUser, shellTool, standInModel, textOf } from './pi/model.mjs'
@@ -441,6 +441,10 @@ body = (async () => {
     const run = (_home, args) => it(args)
     await pairAsOwner(opened.page, { home: itHome, run })
     check('a browser is paired as the owner’s', true)
+    // Its models.json was written since It started, which is seen as one of Pi's files that has changed
+    const stands = (names) => names.includes('Scripted stand-in')
+    const menu = await modelsInMenu(opened.page, 'Pi', stands, { ms: 150_000 })
+    check('the composer lists the model Pi itself says it has, by Pi’s own name for it', stands(menu.names), menu)
 
     guard()
     const host = startPi(PI, ['--provider', 'standin', '--model', 'script'], { cwd: work, env })

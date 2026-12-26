@@ -20,6 +20,9 @@ import * as wake from './src/wake'
 import { inParts } from './test-parts'
 
 const stand = vi.hoisted(() => ({
+  /** What each agent app says of its models where a test has it say something, and the apps that were asked, in turn. */
+  models: {} as Record<string, unknown>,
+  modelsAsked: [] as string[],
   /** What the add-ons were brought to each time the connector had them made to match what is wanted: the apps wanted then. */
   reconciled: [] as string[][],
   /** The apps whose add-on the connector had turned back on, and what turning one on answers where a test says. */
@@ -118,6 +121,8 @@ const stand = vi.hoisted(() => ({
     looked: [] as { harness: string; ids: string[]; known?: string }[],
     /** Why T3 Code gave It no session, as its own command would have said. */
     refusal: null as string | null,
+    /** What it says it offers its threads: `{ offers }`, or `{ why }`. */
+    offers: undefined as unknown,
     /** Every time it was asked whether a thread runs a conversation now, by the ids it was asked of (`t3RunsNow`). */
     runsAsked: [] as string[][],
     /** Whether T3 Code could not say whether a thread runs a conversation now, as `t3RunsNow` says when its time runs out. */
@@ -149,12 +154,20 @@ const stand = vi.hoisted(() => ({
 }))
 // T3 Code is asked over its own server and its own command (t3.test.ts tries what is read from
 // them). Here it is a stand-in, so that the way a click goes can be tried with T3 Code running.
+// The agent apps are not asked which models they have (models.test.ts does that), but by a test that says what each answers
+vi.mock('./src/models', async (original) => ({
+  ...(await original<typeof import('./src/models')>()),
+  askModels: async (harness: string) => {
+    stand.modelsAsked.push(harness)
+    return stand.models[harness] ?? { why: 'failed' }
+  },
+}))
 vi.mock('./src/t3', async (original) => ({
   T3_HELD_MOST: (await original<typeof import('./src/t3')>()).T3_HELD_MOST,
   t3Server: () => (stand.t3.running ? { origin: 'http://127.0.0.1:1', home: '/no-t3-code', command: ['t3'] } : undefined),
   t3Refusal: () => stand.t3.refusal ?? undefined,
-  // T3 Code offers no model of its own here, so a thread offers what its app does
-  t3Offers: async () => undefined,
+  // What T3 Code says it offers its threads, where a test has it say something
+  t3Offers: async () => stand.t3.offers ?? { why: 'failed' },
   t3Tells: () => {},
   t3Search: () => ({}),
   t3Held: (search: { held?: number }) => search.held ?? 0,
@@ -624,6 +637,8 @@ afterEach(async () => {
   stand.unknown.clear()
   stand.profiles = true
   stand.takes = true
+  stand.models = {}
+  stand.modelsAsked = []
   stand.doorHeld = null
   stand.notKnown = null
   stand.doorAnswered = 0
@@ -643,6 +658,7 @@ afterEach(async () => {
     slow: false,
     refusing: null,
     refusal: null,
+    offers: undefined,
     runsUnknown: false,
     runsAfter: null,
     claimsUnread: false,
@@ -9903,21 +9919,24 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
       }),
     )
 
-  test('what each start offers to choose is reported once, and again only when it changes', async () => {
+  const PI_SAYS = { offer: { models: [{ id: 'local/llama', label: 'Llama' }], efforts: ['high'] } }
+
+  test('what each start offers to choose is reported once, as each app says it, and again only when it changes', async () => {
+    stand.models = { pi: PI_SAYS }
     await start('socket', { wanted: ['codex', 'pi'] }, () => codexList('gpt-6.2-sol'))
-    // Said as soon as the look has found what this machine can start
-    await until(() => calls('workspaces:models').some((c) => c.startModels.codex))
-    // Codex's models from its own list here; Pi, which chooses none, has no entry
-    expect(calls('workspaces:models').at(-1)).toEqual({
-      startModels: { codex: { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-SOL', efforts: ['high'] }], efforts: ['high'] } },
-    })
+    // Said as soon as the look has found what this machine can start, and Pi has answered: never Codex's alone, which would take Pi's away
+    await until(() => calls('workspaces:models').length > 0)
+    const codex = { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-SOL', efforts: ['high'] }], efforts: ['high'] }
+    expect(calls('workspaces:models')).toEqual([{ startModels: { codex, pi: PI_SAYS.offer }, asked: true }])
     const told = calls('workspaces:models').length
-    // Another report, after another look, with nothing changed in what is offered: nothing more is said
+    // Another report, after another look, with nothing changed in what is offered: nothing more is said, and Pi, which is not started any more, is not told of
     const reported = calls('machines:report').length
-    wants(['codex'])
+    codexList('gpt-6.2-sol')
+    wants(['codex', 'pi', 'claude-code'])
     await until(() => calls('machines:report').length > reported)
     await pause(300)
     expect(calls('workspaces:models')).toHaveLength(told)
+    expect(stand.modelsAsked).toEqual(['pi'])
     // Codex's list changes, and with the next report it is said again
     codexList('gpt-6.2-sol', 'gpt-6-luna')
     wants(['codex', 'pi'])
@@ -9929,13 +9948,61 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     ).toEqual(['gpt-6.2-sol', 'gpt-6-luna'])
   })
 
-  test('where Codex’s list is missing or cannot be read, Codex offers no choice, and nothing else is the worse for it', async () => {
+  test('where Codex’s list is missing or cannot be read, or an app does not answer, that is what is said, and no model is made up', async () => {
+    stand.models = { pi: { why: 'late' } }
     await start('socket', { wanted: ['codex', 'pi'] }, () => writeFileSync(path.join(process.env.CODEX_HOME!, 'models_cache.json'), '{ not json'))
-    await until(() => calls('machines:report').some((r) => Array.isArray(r.starts) && r.starts.length === 2))
     await until(() => calls('workspaces:models').length > 0)
     await pause(300)
-    expect(calls('workspaces:models').every((c) => JSON.stringify(c) === JSON.stringify({ startModels: {} }))).toBe(true)
+    const none = { models: [], efforts: [] }
+    expect(calls('workspaces:models')).toEqual([{ startModels: { codex: { ...none, why: 'failed' }, pi: { ...none, why: 'late' } }, asked: true }])
+    // With no list there at all, as before Codex is first run, it has none
+    rmSync(path.join(process.env.CODEX_HOME!, 'models_cache.json'))
+    wants(['codex', 'pi', 'claude-code'])
+    await until(() => calls('workspaces:models').at(-1)!.startModels.codex.why === 'none')
     expect(calls('machines:report').findLast((r) => Array.isArray(r.starts))!.starts).toEqual(['codex', 'pi'])
+  })
+
+  test('an It from before it took all this is told what it takes, in the form it takes', async () => {
+    stand.takes = Object.values(TAKES).filter((t) => t !== TAKES.machineModels)
+    stand.models = { pi: PI_SAYS }
+    await start('socket', { wanted: ['codex', 'pi'] }, () => codexList('gpt-6.2-sol'))
+    await until(() => calls('workspaces:models').length > 0)
+    expect(calls('workspaces:models')).toEqual([
+      { startModels: { codex: { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2-SOL', efforts: ['high'] }], efforts: ['high'] } } },
+    ])
+    expect(stand.modelsAsked).toEqual([])
+  })
+
+  test('and is told nothing where that would only say that there is nothing: it keeps what it has', async () => {
+    stand.takes = Object.values(TAKES).filter((t) => t !== TAKES.machineModels)
+    stand.t3.running = true
+    await start('socket', { wanted: ['codex', 'claude-code'] }, () => codexList('gpt-6.2-sol'))
+    await until(() => calls('machines:report').some((r) => r.starts?.includes('t3:claude-code')))
+    await pause(500)
+    expect(calls('workspaces:models')).toEqual([])
+  })
+
+  test('a thread of T3 Code offers what T3 Code says and never what the app itself does, and where T3 Code does not say, that', async () => {
+    stand.t3.running = true
+    await start('socket', { wanted: ['codex', 'claude-code'] }, () => codexList('gpt-6.2-sol'))
+    await until(() => calls('workspaces:models').some((c) => c.startModels['t3:codex']))
+    const none = { models: [], efforts: [] }
+    const last = calls('workspaces:models').at(-1)!.startModels
+    expect([last['t3:codex'], last['t3:claude-code']]).toEqual([
+      { ...none, why: 'failed' },
+      { ...none, why: 'failed' },
+    ])
+    expect(last.codex.models).toHaveLength(1)
+  })
+
+  test('the models T3 Code names for its threads are told as it names them, and an app it has none for has none', async () => {
+    stand.t3.running = true
+    const theirs = { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol (T3)' }], efforts: [] }
+    stand.t3.offers = { offers: { codex: theirs } }
+    await start('socket', { wanted: ['codex', 'claude-code'] }, () => codexList('gpt-6-luna'))
+    await until(() => calls('workspaces:models').some((c) => c.startModels['t3:codex']))
+    const last = calls('workspaces:models').at(-1)!.startModels
+    expect([last['t3:codex'], last['t3:claude-code']]).toEqual([theirs, { models: [], efforts: [], why: 'none' }])
   })
 
   test('is run with the model and the effort chosen for it, and with neither where none was', async () => {
