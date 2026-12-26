@@ -52,11 +52,12 @@ export const checkMs = (files: { size: number }[]) => Math.min(CHECK_MS, 25_000 
 /**
  * Tells the content service which files a version will have, before anyone is allowed to upload
  * them. Where the disk it keeps them on has too little room for them beside what It leaves free,
- * that is refused as a limit, which asking again does not mend.
+ * that is refused as a limit, which asking again does not mend. Answers with the places, among
+ * the files it was told, of those that need not be uploaded because it has them already.
  */
 export const stage = internalAction({
   args: { prefix: v.string(), files: v.array(fileEntry) },
-  handler: async (ctx, args) => {
+  handler: async (ctx, args): Promise<number[]> => {
     const r = await control(ctx, 'stage', JSON.stringify(args))
     if (r.status === 507) {
       const said = (await r.json().catch(() => ({}))) as { keepFree?: unknown }
@@ -65,7 +66,9 @@ export const stage = internalAction({
     }
     if (!r.ok) log('content.stage_failed', { status: r.status }, 'error')
     if (!r.ok) throw new Error(`the content service could not prepare the upload: ${r.status}`)
-    return null
+    // An older one says nothing of them, and is sent every file
+    const said = (await r.json().catch(() => null)) as { have?: unknown } | null
+    return Array.isArray(said?.have) ? said.have.filter((i) => Number.isInteger(i)) : []
   },
 })
 /** What is said of a showing the content service did not move on, by its reason, where there is more to say than that it could not be. */

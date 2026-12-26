@@ -1237,6 +1237,71 @@ describe('the script inside a page', () => {
       await settled()
     })
 
+    test('the `<base target>` a link goes by is the one the browser goes by at that moment: come late, taken away, after one that has none, and never one the browser does not take for the document’s', async () => {
+      const p = load('<div id="old"></div><iframe name="inside"></iframe>')
+      const doc = p.w.document
+      const old = doc.getElementById('old')
+      /** Whether a link to another site, put in now, is left to be followed in the page's frame, as the base says. */
+      const inFrame = async () => {
+        old.insertAdjacentHTML('beforeend', '<a href="https://elsewhere.invalid/">out</a>')
+        await settled()
+        expect(old.lastElementChild.getAttribute('rel')).toBe('noopener noreferrer')
+        return old.lastElementChild.getAttribute('target') === null
+      }
+      const base = (target: string | null, ns = 'http://www.w3.org/1999/xhtml') => {
+        const el = doc.createElementNS(ns, 'base')
+        if (target !== null) el.setAttribute('target', target)
+        return el
+      }
+      expect(await inFrame()).toBe(false)
+      // Drawn, in a shadow root, or in a template
+      const drawn = doc.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      drawn.append(base('inside', 'http://www.w3.org/2000/svg'))
+      const host = doc.createElement('div')
+      host.attachShadow({ mode: 'open' }).append(base('inside'))
+      const kept = doc.createElement('template')
+      kept.content.append(base('inside'))
+      old.append(drawn, host, kept)
+      expect(await inFrame()).toBe(false)
+      // One that has no target is passed over for the next that has
+      const late = base('inside')
+      doc.head.append(base(null))
+      old.append(late)
+      expect(await inFrame()).toBe(true)
+      // The first that has one is the one, though it came last
+      const first = base('_self')
+      doc.head.prepend(first)
+      expect(await inFrame()).toBe(false)
+      first.remove()
+      expect(await inFrame()).toBe(true)
+      late.remove()
+      expect(await inFrame()).toBe(false)
+    })
+
+    test('a page of links is not searched for its `<base>` at each of them, and each goes where it did, one that is changed as it is put in too', async () => {
+      const p = load('<div id="old"></div>')
+      const doc = p.w.document
+      const old = doc.getElementById('old')
+      let searched = 0
+      const one = doc.querySelector
+      p.w.Document.prototype.querySelector = function (said: string) {
+        searched++
+        return one.call(this, said)
+      }
+      old.innerHTML = '<a href="#end">here</a><a href="other.html">a file</a><a href="https://elsewhere.invalid/">out</a>'.repeat(20)
+      const changed = old.appendChild(doc.createElement('a'))
+      changed.setAttribute('href', '#end')
+      changed.setAttribute('href', 'https://elsewhere.invalid/')
+      await settled()
+      expect(searched).toBe(0)
+      const links = [...old.children].map((el: Element) => [el.getAttribute('target'), el.getAttribute('rel')])
+      const [here, out] = [
+        [null, 'noopener noreferrer'],
+        ['_blank', 'noopener noreferrer'],
+      ]
+      expect(links).toEqual([...Array.from({ length: 20 }, () => [here, here, out]).flat(), out])
+    })
+
     test('what a handler of the page’s writes to a link or a form is set right at once, before the browser follows it, by whatever way it is written and though the event goes no further', () => {
       const p = load(
         [

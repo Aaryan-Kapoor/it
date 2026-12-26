@@ -92,7 +92,9 @@ import {
   pairAsScreen,
   paired,
   refusedWith,
+  SENT_AS_IT_CLOSED,
   screenCode,
+  sentAsBackendClosed,
   showingOf,
   showsItsView,
   under,
@@ -119,7 +121,8 @@ const results = []
 // so anything in it that is, or is shaped like, a credential is taken out first
 function check(name, ok, detail = '') {
   results.push({ name: redact(name), ok: Boolean(ok) })
-  console.log(verdict(name, ok, detail))
+  // Whole, as far as any check here finds: a fault that comes once in a while has to be readable from the one run it came in
+  console.log(verdict(name, ok, detail, 20_000))
 }
 const section = (title) => console.log(`\n${title}`)
 /**
@@ -350,12 +353,13 @@ function nowPairedOrClosed(b) {
 const STILL_LOST = /^\[CONVEX A\(pictures:still\)\] Connection lost while action was in flight$/
 /**
  * What a browser may say while the door, or the whole service, is closed and opened again under a
- * site that is open in it: that its live connection could not be made, that a request to the site or
- * to the pages could not, and, as often as the run saw one go unanswered (`lost`), that a still copy
- * it had asked for was lost.
+ * site that is open in it: that its live connection was closing as it sent something on it, that a
+ * new one could not be made, that a request to the site or to the pages could not, and, as often as
+ * the run saw one go unanswered (`lost`), that a still copy it had asked for was lost.
  */
 const closedUnder = (site, itsPages, because, lost) => [
   { says: STILL_LOST, written: true, may: true, times: lost, because },
+  { says: SENT_AS_IT_CLOSED, may: true, times: 3, because },
   { says: noConnectionTo(site), may: true, times: 20, because },
   { says: notMade('ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_EMPTY_RESPONSE'), of: under(`${site}/`), may: true, times: 20, because },
   { says: notMade('ERR_CONNECTION_REFUSED', 'ERR_CONNECTION_RESET', 'ERR_EMPTY_RESPONSE'), of: under(`${itsPages}/`), may: true, times: 20, because },
@@ -2221,12 +2225,15 @@ async function pages({ B, one, page, stranger }) {
   // itself, and a tab whose query failed loads itself again, so these are excused here, in
   // these tabs: the failed query only where the backend's own record has it running out of
   // time on that request, and only in a tab that is seen to come back from it. The failed query
-  // is excused in one more place, where a machine asks too fast.
+  // is excused in one more place, where a machine asks too fast. And ten tabs that report
+  // themselves at once can have the backend close the live connection of some of them, each of
+  // which connects again.
   const toldToWait = during(one, [
     { says: refusedWith(429), of: exactly(`${APP}/session/token`), times: () => tokensAsked, may: true, because: 'forty tabs asked for tokens in batches' },
     { says: refusedWith(502), of: exactly(`${APP}/session/token`), times: () => tokensAsked, may: true, because: 'the door found the backend busy' },
     { says: refusedWith(500), of: exactly(`${APP}/session/token`), times: () => tokensAsked, may: true, because: 'the backend was too busy to make a token' },
     notificationsRanOutOfTime(APP, { times: () => tokensAsked, because: 'the backend ran out of time on the notifications', failed: backendFailed }),
+    sentAsBackendClosed(one, 'a tab sent something as the backend closed its live connection'),
   ])
   for (let batch = 0; batch < 4; batch++) {
     const more = await Promise.all(Array.from({ length: 10 }, () => one.context.newPage()))
@@ -2261,10 +2268,14 @@ async function pages({ B, one, page, stranger }) {
       (await inShown(() => fetch('app.js').then((r) => r.status))) === 200,
     `${new Set(manyShown.filter(Boolean)).size} addresses; ${manyAlive.filter((status) => status === 200).length} answering`,
   )
-  // Before any of them is closed, each tab whose notifications the backend ran out of time on
-  // has to have come back by itself, as the site says it will
+  // Before any of them is closed, each tab whose notifications the backend ran out of time on, or
+  // that sent something as its connection was closed, has to have come back by itself
   const manyNotBack = await toldToWait.backAgain(siteBack)
-  check('every tab whose notifications ran out of time while forty were opened came back by itself', manyNotBack === 0, `${manyNotBack} did not`)
+  check(
+    'every tab whose notifications ran out of time, or whose live connection was closed as it sent something, while forty were opened came back by itself',
+    manyNotBack === 0,
+    `${manyNotBack} did not`,
+  )
   await Promise.all(many.map((tab) => tab.close()))
   toldToWait()
   one.context.off('request', tokenAsked)
@@ -3896,7 +3907,9 @@ addEventListener('message', (e) => { window.got = { data: e.data, origin: e.orig
       v.currentTime = from
       await new Promise((resolve) => v.addEventListener('seeked', resolve, { once: true }))
       await v.play()
-      await new Promise((resolve) => setTimeout(resolve, 2000))
+      // Half a second of it, which a slow machine may take a while to play
+      for (const end = Date.now() + 15_000; v.currentTime <= from + 0.5 && !v.error && Date.now() < end; )
+        await new Promise((resolve) => setTimeout(resolve, 50))
       // And a part of it read by the page itself, as a page that reads its own files does
       const asked = await fetch('film.wav', { headers: { range: 'bytes=110000000-110000099' } })
       return {
@@ -4275,7 +4288,9 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   await page.goto(`${APP}/`)
   await page.locator('.chip.ask', { hasText: 'Name this display' }).click()
   await page.locator('.reminders input').fill(WALL)
-  await page.locator('.reminders button[type=submit]').click()
+  // With the key, and not with Save: the form opens where the button was pressed, and a press that
+  // lands there a moment later is taken for the second of two (web/src/press.ts)
+  await page.locator('.reminders input').press('Enter')
   check('the person names the display from the top bar', await until(async () => (await it(A, ['displays'])).some((d) => d.name === WALL && d.named)))
   const shownOnWall = await it(A, ['open', slug, '--on', WALL.toLowerCase()])
   check('an agent brings a page up on a display by name', shownOnWall.shownOn.includes(WALL) && (await until(() => page.url().endsWith(`/p/${slug}`))))
@@ -4830,7 +4845,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   await two.page.goto(`${APP}/`)
   await two.page.locator('.chip.ask', { hasText: 'Name this display' }).click()
   await two.page.locator('.reminders input').fill(SCREEN)
-  await two.page.locator('.reminders button[type=submit]').click()
+  await two.page.locator('.reminders input').press('Enter')
   check('a screen gives itself a name', await until(async () => (await it(A, ['displays'])).some((d) => d.name === SCREEN && d.named)))
   // The owner's display stands at the site's first page, and is told of whatever it is asked
   // to show before the agent asks for anything. From here on, every address either display
@@ -6303,33 +6318,46 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
       await pageIn(page, { id: rslug })
       await page.frameLocator('.mount iframe').locator('#approve').click()
     }
-    await awaited('the click on the page did not come to wait for an agent', async () => (await waitingOnR()) === 1, 30_000, 500)
+    // From before the click is seen to wait: chosen again, the connector may be claiming it for
+    // the conversation as it was last heard from, and with that answer let through it would hold
+    // the click already, and hand it over as it should, before anybody had disconnected anything
     way.keepBack('delivery:claim')
-    let answeredAlready = false
+    await awaited('the click on the page did not come to wait for an agent', async () => way.keeping() || (await waitingOnR()) === 1, 30_000, 500)
+    let answeredAt = Infinity
     const askedWhileClaiming = modR.clicks().then((given) => {
-      answeredAlready = true
+      answeredAt = performance.now()
       return given
     })
     disconnecting.claimKeptBack = Boolean(await until(() => way.keeping(), 2000, 2))
     disconnecting.disconnected = await claudeOnR(false, asOwner)
-    disconnecting.heard = Boolean(await until(async () => !(await listensForANewOne()), 3000, 2))
-    disconnecting.inTheMoment = disconnecting.claimKeptBack && disconnecting.heard && !answeredAlready
+    // As fast as can be while the add-on's asking may still be unanswered, and then now and then:
+    // each time it is a new conversation, for which the connector asks It something, and a few
+    // hundred of those within a minute are more than It answers one machine
+    const heard = async () => !(await listensForANewOne())
+    disconnecting.heard = Boolean((await until(heard, 400, 2)) || (await until(heard, 2600, 100)))
+    // Whether the add-on's asking had its answer by the time the connector was found to have heard
+    disconnecting.answeredBefore = answeredAt <= performance.now()
+    disconnecting.inTheMoment = disconnecting.claimKeptBack && disconnecting.heard && !disconnecting.answeredBefore
     way.letGo()
     disconnecting.handed = (await askedWhileClaiming).clicks?.length
     disconnecting.handedAfterwards = (await modR.clicks()).clicks?.length
     disconnecting.waitsAgain = Boolean(await until(async () => (await waitingOnR()) === 1, 30_000, 500))
     disconnectings.push(disconnecting)
   }
-  // What must hold is held of every try: the add-on was handed nothing, then or afterwards, and
-  // the click went back to waiting. And in one of them at least the disconnecting was heard of
-  // while the claim's answer was kept back. Whether the add-on's asking was still unanswered at
-  // that moment as well is the machine's speed and not the product's: the asking waits a third
-  // of a second, and a slow machine does not get the person's word to the connector in that. The
-  // connector's own tests hold that very moment, with no clock in it.
+  // Once the connector has heard of the disconnecting, the add-on must be handed nothing: not in
+  // answer to the asking that was still unanswered then, and not when it asks afterwards. What
+  // it was handed before that is as it should be, since the connector took the app to be
+  // connected, and on a slow machine the word may be longer on its way than the run waits for
+  // it. In every try the click must go back to waiting, and in one at least the disconnecting
+  // must have been heard of while the claim's answer was kept back. Whether the add-on's asking
+  // was still unanswered at that moment as well is the machine's speed and not the product's:
+  // the asking waits a third of a second, and a slow machine does not get the person's word to
+  // the connector in that. The connector's own tests hold that very moment, with no clock in it.
+  const handedOnceHeard = (d) => d.heard && ((!d.answeredBefore && d.handed !== 0) || d.handedAfterwards !== 0)
   check(
     'an add-on whose app is disconnected while a click is being claimed for it is handed nothing, then or afterwards, and the click goes back to waiting',
     disconnectings.some((d) => d.claimKeptBack && d.heard) &&
-      disconnectings.every((d) => d.chosen === 'answered' && d.disconnected === 'answered' && d.handed === 0 && d.handedAfterwards === 0 && d.waitsAgain),
+      disconnectings.every((d) => d.chosen === 'answered' && d.disconnected === 'answered' && d.waitsAgain && !handedOnceHeard(d)),
     `${JSON.stringify(disconnectings)} connector said: ${connectorR.log.slice(-400)}`,
   )
   if (!disconnectings.at(-1)?.inTheMoment)
@@ -6551,11 +6579,13 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
     JSON.stringify(await it(A, ['displays'])),
   )
   // The tab that finds the browser paired names the session it signed out of once more, which
-  // is over: its cookie is cleared again, and nothing is ended
+  // is over: its cookie is cleared again, and nothing is ended. Until then it is a tab of a browser
+  // that is not paired, and names it as above each time it asks, as when the other tab closes and
+  // while the address is being made: no more of those from the sign-out on than are allowed there
   const namedOncePaired = () => one.exchanges.filter((x) => x.path === '/session/end' && x.tab === page && x.sent >= pairedAgainFrom)
-  await until(() => namedOncePaired().some((x) => x.answered !== null), 15_000, 50)
+  await until(() => namedOncePaired().some((x) => x.status === 409), 15_000, 50)
   const oncePaired = {
-    answered: namedOncePaired()
+    answered: namedIn(page)
       .map((x) => x.status)
       .join(),
     theSessionItSignedOutOf: namedOncePaired().every((x) => x.named === namedIn(second)[0]?.named),
@@ -6563,7 +6593,7 @@ async function pairing({ B, a, b, one, page, stranger, SAYS_NO }) {
   }
   check(
     'and the tab that finds the browser paired again names the session it signed out of once, and is told that the browser holds another: nothing is ended by it',
-    JSON.stringify(oncePaired) === JSON.stringify({ answered: '409', theSessionItSignedOutOf: true, stillPaired: 200 }),
+    /^401(,401){0,3},409$/.test(oncePaired.answered) && oncePaired.theSessionItSignedOutOf && oncePaired.stillPaired === 200,
     JSON.stringify(oncePaired),
   )
 
@@ -7791,7 +7821,11 @@ async function agents({ page }) {
     // askings here: with a new one for each, the run would hold itself back (`unhurried`)
     const owners = { token: '', until: 0 }
     const ownerToken = async () => {
-      if (Date.now() > owners.until) Object.assign(owners, { token: (await sessionOf(box.page)).token, until: Date.now() + 60_000 })
+      if (Date.now() > owners.until) {
+        // Where none is given it is asked for again: much of what follows is asked only once
+        const token = (await sessionOf(box.page)).token ?? (await until(async () => (await sessionOf(box.page)).token, 15_000, 1000))
+        Object.assign(owners, { token, until: token ? Date.now() + 60_000 : 0 })
+      }
       return owners.token
     }
     const displayKey = await box.page.evaluate(() => localStorage.getItem('it.display'))
@@ -8534,19 +8568,27 @@ async function agents({ page }) {
       await tab.goto(`${APP}/p/${bslug}`)
       const shown = await pageIn(tab, { id: bslug })
       const out = () => tab.frameLocator('.mount iframe').locator('#out')
-      /** Presses one of the page's buttons, allows what It asks about where it `asks`, and says what the page then shows. */
+      /**
+       * Presses one of the page's buttons, allows what It asks about where it `asks`, and says what the page then
+       * shows. Where nothing comes of the press, the error says how things stood in the page and in its tab.
+       */
       const pressed = async (button, shows, asks = true) => {
-        await tab.frameLocator('.mount iframe').locator(button).click()
         const asked = tab.locator('.media-ask')
-        if (
-          asks &&
-          (await asked.waitFor({ timeout: 5000 }).then(
-            () => true,
-            () => false,
-          ))
-        )
-          await asked.getByRole('button', { name: 'Allow', exact: true }).click()
-        await out().filter({ hasText: shows }).waitFor({ timeout: 30_000 })
+        // What an earlier press left there is not taken for what comes of this one
+        await out().evaluate((el) => {
+          el.textContent = ''
+        })
+        await tab.frameLocator('.mount iframe').locator(button).click()
+        const answered = async () => shows.test((await out().textContent()) ?? '')
+        await until(async () => (asks && (await asked.isVisible())) || (await answered()), 30_000)
+        const wasAsked = asks && (await asked.isVisible())
+        if (wasAsked) await asked.getByRole('button', { name: 'Allow', exact: true }).click()
+        if (!(await (wasAsked ? until(answered, 30_000) : answered()))) {
+          const stands = await tab.evaluate(() => ({ focused: document.hasFocus(), visibility: document.visibilityState }))
+          throw new Error(
+            `nothing came of pressing ${button}: ${JSON.stringify({ says: await out().textContent(), wasAsked, stillAsked: await asked.isVisible(), ...stands })}`,
+          )
+        }
         return out().textContent()
       }
       const seen = () => shown.evaluate(() => window.seen)
@@ -8562,7 +8604,23 @@ async function agents({ page }) {
       // The person looks at another tab of the same window for six seconds, and comes back
       const other = await context.newPage()
       await other.goto(`${APP}/settings`)
-      await other.bringToFront()
+      const windowOf = async (one) => (await (await context.newCDPSession(one)).send('Browser.getWindowForTarget').catch(() => ({}))).windowId
+      /**
+       * Brings the other tab to the front, and once more where the page's tab does not come to say
+       * that it is hidden. Everything here is about a tab that is behind: where the browser will not
+       * put it there, that is said and the rest of the section is not run.
+       */
+      const putBehind = async () => {
+        for (let tries = 0; tries < 2; tries++) {
+          await other.bringToFront()
+          if (await until(async () => (await visibility()) === 'hidden', 5000, 50)) return
+        }
+        const [its, others] = [await windowOf(tab), await windowOf(other)]
+        throw new Error(
+          `the browser did not put the page’s tab behind the other, which was brought to the front twice: the page’s tab says it is ${await visibility()}, and the two are in ${its === others ? 'one window' : `two windows (${its} and ${others})`}`,
+        )
+      }
+      await putBehind()
       const hiddenAt = Date.now()
       behind.hidden = [await visibility()]
       await sleep(6000)
@@ -8623,7 +8681,7 @@ async function agents({ page }) {
         )
 
       // With the page's tab behind again, the person takes back what it was allowed, from the other tab
-      await other.bringToFront()
+      await putBehind()
       const row = other.locator('.row', { hasText: marked('Background') })
       await row.waitFor({ timeout: 15_000 })
       const takenBackAt = Date.now()
@@ -8633,8 +8691,9 @@ async function agents({ page }) {
         10_000,
         100,
       )
-      // And, still behind, the page asks for the camera again, with nothing clicked
-      const askedBehind = await shown.evaluate(() => window.askAgain())
+      // And, still behind, the page asks for the camera again, with nothing clicked. It answers at
+      // once. Were the person asked after all, nobody here would answer, and the page would wait on
+      const askedBehind = await Promise.race([shown.evaluate(() => window.askAgain()), sleep(15_000).then(() => 'no answer within fifteen seconds')])
       const takenBack = {
         ended: (endedThen ?? []).map((t) => ({ what: t.what, state: t.state, why: t.why, hidden: t.hidden, afterMs: t.at - takenBackAt })),
         askedBehind,
@@ -8661,7 +8720,7 @@ async function agents({ page }) {
 
       // Allowed again and live, then behind another tab while another conversation takes the page over
       const liveAgain = await pressed('#camera', /^(camera live|refused)/)
-      await other.bringToFront()
+      await putBehind()
       const toldBefore = (await seen()).told.length
       const takenOverAt = Date.now()
       await it(A, ['open', bslug], { extraEnv: { IT_HARNESS: 'claude-code', IT_SESSION: `${slug}-behind-another-conversation` } })
@@ -8865,25 +8924,14 @@ async function pairingWrittenDown({ b, C, boxed, session1, delivered, connectorA
   check('and its journal has each step of a hand-over, in order', steps.join(' ') === 'claimed served acked confirmed', JSON.stringify(steps))
   const wholeLog = existsSync(serviceLog) ? readFileSync(serviceLog, 'utf8') : ''
   const startedTwice = (wholeLog.match(/ service started \(pid \d+\); the site is on port \d+\n/g) ?? []).length >= 2
-  // On Windows a program cannot be asked to stop by a signal: one sent there ends it at once,
-  // and it writes nothing of stopping. So the stack ends the service there, and what is looked
-  // for is that it was started again with its backend program and its door, and no more
-  if (process.platform === 'win32')
-    check(
-      'the service wrote down that it started, and that it started again, with its backend program and its door, after it was ended',
-      // In what it wrote since the run began, which is after its first start: its second start, whole
-      startedTwice && / backend: started \(pid \d+\)\n[\s\S]* door open on port \d+[^\n]*\n[\s\S]* service started \(pid \d+\)/.test(wholeLog.slice(begun)),
-      wholeLog.slice(-800),
-    )
-  else
-    check(
-      'the service wrote down that it started, and that when it was asked to stop it stopped its connector, closed its door and stopped the backend program before it started again',
-      startedTwice &&
-        / stopping \(SIGTERM\)\n[\s\S]* door closed\n[\s\S]* backend: stopped\n[\s\S]* service stopped\n[\s\S]* backend: started \(pid \d+\)\n[\s\S]* service started/.test(
-          wholeLog.slice(begun),
-        ),
-      wholeLog.slice(-800),
-    )
+  check(
+    'the service wrote down that it started, and that when it was asked to stop it stopped its connector, closed its door and stopped the backend program before it started again',
+    startedTwice &&
+      / stopping \(SIGTERM\)\n[\s\S]* door closed\n[\s\S]* backend: stopped\n[\s\S]* service stopped\n[\s\S]* backend: started \(pid \d+\)\n[\s\S]* service started/.test(
+        wholeLog.slice(begun),
+      ),
+    wholeLog.slice(-800),
+  )
   check(
     'and the door, each kind of request it refused: one sent to another name, one from another origin, and one for a part of the backend it does not pass on',
     ['unknown_host', 'foreign_origin', 'api_path'].every((code) => wholeLog.includes(`door refused a request (${code})`)),

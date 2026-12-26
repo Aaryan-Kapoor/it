@@ -114,6 +114,35 @@ jobs:
         with:
           name: it-programs
           path: ${{ runner.temp }}/it-programs
+      # Almost every person's Windows has Defender look into each file as it is used. GitHub's
+      # machines come with that off and with both drives left out of it, so whatever Windows does
+      # only beside that scan was never met here. Where it cannot be switched on the job fails and
+      # says so, so that it is not green for having tried less than it says.
+      - name: Defender's scan on, as on a person's Windows
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          try {
+            Set-MpPreference -DisableRealtimeMonitoring $false
+            foreach ($kind in 'ExclusionPath', 'ExclusionProcess', 'ExclusionExtension') {
+              $named = @((Get-MpPreference).$kind | Where-Object { $_ })
+              if ($named) { $these = @{ $kind = $named }; Remove-MpPreference @these }
+            }
+            for ($tried = 0; ; $tried++) {
+              $scan = Get-MpComputerStatus
+              $set = Get-MpPreference
+              $out = @(@($set.ExclusionPath) + @($set.ExclusionProcess) + @($set.ExclusionExtension) | Where-Object { $_ })
+              if ($scan.RealTimeProtectionEnabled -and $scan.OnAccessProtectionEnabled -and -not $out) { break }
+              if ($tried -ge 60) { throw "after a minute its scan is on: $($scan.RealTimeProtectionEnabled), it looks into files as they are used: $($scan.OnAccessProtectionEnabled), and left out of it are: $(if ($out) { $out -join ', ' } else { 'nothing' })" }
+              Start-Sleep -Seconds 1
+            }
+            Write-Host "Defender's scan is on, it looks into files as they are used, and nothing is left out of it."
+          } catch {
+            Write-Host "::error::Defender's scan could not be switched on on this machine of GitHub's, so nothing of It was tried here. This says nothing of It itself. Windows said: $("$($_.Exception.Message)" -replace '\s+', ' ')"
+            exit 1
+          }
       # Asked its version in a folder of its own: wherever CI is set, every command, this one
       # too, writes the file that turns usage reporting off into the folder It lives in, and the
       # stack starts It only in a folder that is still empty
@@ -133,7 +162,10 @@ jobs:
         id: stack
         run: |
           mkdir -p "$IT_STACK_LOGS"
-          nohup bash -c 'node e2e/stack.mjs & echo $! > "$RUNNER_TEMP/it-stack.pid"; wait $!; echo $? > "$RUNNER_TEMP/it-stack.ended"' > "$IT_STACK_LOGS/stack.log" 2>&1 &
+          # Whatever Git's bash starts on Windows has Ctrl-C switched off, and hands that on to what
+          # it starts. The backend program stops on Ctrl-C alone, so it is switched on again first
+          if [ "$RUNNER_OS" = Windows ]; then hears='powershell.exe -NoProfile -ExecutionPolicy Bypass -File e2e/hears-ctrl-c.ps1'; fi
+          HEARS="${hears:-}" nohup bash -c '$HEARS node e2e/stack.mjs & echo $! > "$RUNNER_TEMP/it-stack.pid"; wait $!; echo $? > "$RUNNER_TEMP/it-stack.ended"' > "$IT_STACK_LOGS/stack.log" 2>&1 &
           node e2e/ready.mjs 300
       - name: The whole product, in a browser
         run: node e2e/run.mjs --quick
@@ -146,7 +178,16 @@ jobs:
         id: stop
         if: always() && steps.stack.outcome != 'skipped'
         working-directory: ${{ runner.temp }}
+        env:
+          # `cancelled` where a newer push ended the job, or its own time limit did
+          JOB: ${{ job.status }}
         run: |
+          # Windows ends the stack together with a job that is cut off, and nothing writes down how
+          # it ended. That says nothing of whether It stops when it is asked to
+          if [ "$RUNNER_OS" = Windows ] && [ "$JOB" = cancelled ] && [ ! -s it-stack.ended ]; then
+            echo "::error::The job was cut off, by a newer push or by its time limit, and Windows ended the stack with it. So It was not asked to stop, and nothing it wrote is read or kept"
+            exit 1
+          fi
           # Asked as each system can be asked: by a signal, and on Windows, where a signal ends a
           # program at once, by the file the stack looks for
           if [ "$RUNNER_OS" = Windows ]; then : > "$IT_STACK_LOGS/stop"; else [ -f it-stack.pid ] && kill "$(cat it-stack.pid)" 2>/dev/null || true; fi
@@ -238,6 +279,35 @@ jobs:
           npx playwright install chromium --only-shell
           echo "IT_E2E_PICTURES=$RUNNER_TEMP/pictures" >> "$GITHUB_ENV"
           if [ "$RUNNER_OS" = macOS ]; then npx playwright install webkit; fi
+      # Almost every person's Windows has Defender look into each file as it is used. GitHub's
+      # machines come with that off and with both drives left out of it, so whatever Windows does
+      # only beside that scan was never met here. Where it cannot be switched on the job fails and
+      # says so, so that it is not green for having tried less than it says.
+      - name: Defender's scan on, as on a person's Windows
+        if: runner.os == 'Windows'
+        timeout-minutes: 5
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Stop'
+          try {
+            Set-MpPreference -DisableRealtimeMonitoring $false
+            foreach ($kind in 'ExclusionPath', 'ExclusionProcess', 'ExclusionExtension') {
+              $named = @((Get-MpPreference).$kind | Where-Object { $_ })
+              if ($named) { $these = @{ $kind = $named }; Remove-MpPreference @these }
+            }
+            for ($tried = 0; ; $tried++) {
+              $scan = Get-MpComputerStatus
+              $set = Get-MpPreference
+              $out = @(@($set.ExclusionPath) + @($set.ExclusionProcess) + @($set.ExclusionExtension) | Where-Object { $_ })
+              if ($scan.RealTimeProtectionEnabled -and $scan.OnAccessProtectionEnabled -and -not $out) { break }
+              if ($tried -ge 60) { throw "after a minute its scan is on: $($scan.RealTimeProtectionEnabled), it looks into files as they are used: $($scan.OnAccessProtectionEnabled), and left out of it are: $(if ($out) { $out -join ', ' } else { 'nothing' })" }
+              Start-Sleep -Seconds 1
+            }
+            Write-Host "Defender's scan is on, it looks into files as they are used, and nothing is left out of it."
+          } catch {
+            Write-Host "::error::Defender's scan could not be switched on on this machine of GitHub's, so nothing of It was tried here. This says nothing of It itself. Windows said: $("$($_.Exception.Message)" -replace '\s+', ' ')"
+            exit 1
+          }
       - name: Set It up as a person does, and have the system keep it
         env:
           PROGRAM: ${{ matrix.program }}

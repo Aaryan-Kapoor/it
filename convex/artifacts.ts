@@ -65,10 +65,12 @@ export const list = query({
     const all = (
       await ctx.db
         .query('artifacts')
-        .withIndex('by_user_updated', (q) => q.eq('userId', user._id))
-        .order('desc')
+        // A workspace's own record has a slug that begins with a dot, and no page's does: every page comes after them
+        .withIndex('by_user_slug', (q) => q.eq('userId', user._id).gte('slug', '/'))
         .take(QUOTA.artifacts + LIMITS.workspaces)
-    ).filter((a) => a.currentVersion !== undefined && a.workspace === undefined)
+    )
+      .filter((a) => a.currentVersion !== undefined && a.workspace === undefined)
+      .sort((a, b) => b.updatedAt - a.updatedAt || b._creationTime - a._creationTime)
     // The machine each page's conversation runs on, read once for each, for whether a turn of it is running
     const machines = new Map<string, Doc<'machines'> | null>()
     // The turn of each page's conversation, as its machine says of it, read once for each conversation
