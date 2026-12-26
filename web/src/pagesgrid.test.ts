@@ -86,6 +86,18 @@ vi.mock('./lib', async (original) => ({
 }))
 vi.mock('./session', () => ({ useSession: () => ({ service: undefined }) }))
 vi.mock('./mount', () => ({ Mount: () => null }))
+/** The cards that were drawn again, by the id of the page on each. */
+const redrawn: string[] = []
+vi.mock('./pages', async (original) => {
+  const all = await original<typeof import('./pages')>()
+  return {
+    ...all,
+    PageCover: (given: Parameters<typeof all.PageCover>[0]): ReactNode => {
+      redrawn.push(given.page.id)
+      return createElement(all.PageCover, given)
+    },
+  }
+})
 ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
 
 const facts = {
@@ -281,6 +293,7 @@ beforeEach(async () => {
   asked.length = 0
   went.length = 0
   queries.length = 0
+  redrawn.length = 0
   query = ''
   hidden = false
   localStorage.clear()
@@ -842,6 +855,116 @@ describe('a card’s tray', () => {
   })
 })
 
+describe('a grid of hundreds of cards', () => {
+  // Few enough for a stand-in browser to draw in a moment
+  const MANY = Array.from({ length: 100 }, (_, i) =>
+    page(`many-${i}`, `Page number ${i}`, { updatedAt: NOW - (i + 20) * MIN, agent: i % 2 ? 'codex' : 'claude-code' }),
+  )
+  beforeEach(() => {
+    data['workspaces:list'] = [RUNS, LISBON]
+    data['artifacts:list'] = [...MANY, page('runs', 'Test run time', { agent: 'claude-code', machine: 'studio', updatedAt: NOW - 5 * MIN })]
+  })
+
+  test('draws a card again for what it says, and no card for what another says, for one the search leaves out or for another order', async () => {
+    await draw()
+    redrawn.length = 0
+    // The backend says all of it again, each row made anew, with nothing in it that is new
+    data = structuredClone(data)
+    await draw()
+    expect(redrawn).toEqual([])
+    // One page has clicks its agent has not taken
+    data['artifacts:list'] = (data['artifacts:list'] as { slug: string }[]).map((p) => ({ ...p, pending: p.slug === 'many-7' ? 2 : 0 }))
+    await draw()
+    expect(redrawn).toEqual(['id-many-7'])
+    redrawn.length = 0
+    // A search takes cards away, and the ones it finds stay as they were drawn
+    const seven = card('Page number 7')
+    for (query of ['page', 'page number 7', 'page number 77']) await draw()
+    expect(names()).toEqual(['Page number 77'])
+    expect(redrawn).toEqual([])
+    query = ''
+    await draw()
+    expect(names()).toHaveLength(102)
+    expect(redrawn).not.toContain('id-many-77')
+    redrawn.length = 0
+    const order = host.querySelector<HTMLSelectElement>('.grid-sort')!
+    await act(async () => {
+      order.value = 'oldest'
+      order.dispatchEvent(new Event('change', { bubbles: true }))
+    })
+    expect(names().at(-1)).toBe('Page number 0')
+    expect(redrawn).toEqual([])
+    expect(seven.isConnected).toBe(false)
+  })
+
+  test('how long ago is said again as it changes, by the card it is of and by no other', async () => {
+    vi.useRealTimers()
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    vi.setSystemTime(NOW)
+    // The last is well past a minute boundary of its own while the first comes to one
+    data['workspaces:list'] = []
+    data['artifacts:list'] = [
+      page('near', 'Near', { updatedAt: NOW - 5 * MIN - 20_000 }),
+      page('live', 'Live', { updatedAt: NOW - 50_000 }),
+      page('far', 'Far', { updatedAt: NOW - 5 * 60 * MIN }),
+    ]
+    await draw()
+    const said = () => ['Near', 'Live', 'Far'].map((t) => `${sub(t).split(' · ')[1]}${item(t).querySelector('.card-live') ? ' live' : ''}`)
+    expect(said()).toEqual(['5 min ago', '1 min ago live', '5 h ago'])
+    redrawn.length = 0
+    const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+    await pass(9_000)
+    expect(said()).toEqual(['5 min ago', '1 min ago live', '5 h ago'])
+    await pass(6_000)
+    expect(said()).toEqual(['6 min ago', '1 min ago', '5 h ago'])
+    expect([...new Set(redrawn)].sort()).toEqual(['id-live', 'id-near'])
+  })
+
+  test('a machine that is heard from draws no card, and one that is heard from no more is taken to have gone quiet, its cards at work and the pill with it, though the backend says nothing new', async () => {
+    vi.useRealTimers()
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout'] })
+    vi.setSystemTime(NOW)
+    const heardFrom = (at: number) => {
+      const seenAt = (w: typeof RUNS) => ({ ...w, facts: { ...w.facts, machine: { ...w.facts.machine, seenAt: at } } })
+      data['workspaces:list'] = [seenAt(RUNS), seenAt(LISBON as typeof RUNS)]
+      data['machines:list'] = (data['machines:list'] as object[]).map((m) => ({ ...m, lastSeenAt: at }))
+      data['artifacts:list'] = structuredClone(data['artifacts:list'])
+    }
+    const pass = (ms: number) => act(async () => void (await vi.advanceTimersByTimeAsync(ms)))
+    // How its card stands, and whether the composer, opened, says that it is off
+    const stands = () => [
+      item('Test run time').dataset.state === 'working',
+      !!host.querySelector('[data-menu="machine"] .cp-cut')?.textContent?.endsWith(' · off'),
+    ]
+    data['artifacts:list'] = PAGES
+    heardFrom(NOW)
+    await draw()
+    await act(async () => void document.dispatchEvent(new KeyboardEvent('keydown', { key: '/', bubbles: true, cancelable: true })))
+    await pass(500)
+    expect(host.querySelector('[data-menu="machine"]')).not.toBeNull()
+    expect(stands()).toEqual([true, false])
+    // Heard from every half minute for five minutes, which is longer than it takes to be thought quiet
+    for (let i = 1; i <= 10; i++) {
+      await pass(30_000)
+      redrawn.length = 0
+      heardFrom(NOW + i * 30_000)
+      await draw()
+      expect([...stands(), redrawn]).toEqual([true, false, []])
+    }
+    // Its power goes, and the backend says nothing of that
+    await pass(95_000)
+    expect(stands()).toEqual([true, false])
+    await pass(11_000)
+    expect(stands()).toEqual([false, true])
+    // It is back, and goes once more
+    heardFrom(Date.now())
+    await draw()
+    expect(stands()).toEqual([true, false])
+    await pass(106_000)
+    expect(stands()).toEqual([false, true])
+  })
+})
+
 describe('the filters', () => {
   test('by agent app, where more than one app made the cards, and by state, each showing its cards, and All every card', async () => {
     await draw()
@@ -1152,8 +1275,13 @@ describe('the keys', () => {
   /** Lays the cards out four to a row, as a desk draws them, for the arrows to go by. */
   const laidOut = () => {
     const all = cards()
-    for (const [i, el] of all.entries())
-      el.getBoundingClientRect = () => ({ left: 40 + (i % 4) * 340, top: 120 + Math.floor(i / 4) * 280, width: 320, height: 250 }) as DOMRect
+    for (const [i, el] of all.entries()) {
+      const top = 120 + Math.floor(i / 4) * 280
+      const box = (top: number) => ({ left: 40 + (i % 4) * 340, top, width: 320, height: 250 }) as DOMRect
+      el.closest('.page-card')!.getBoundingClientRect = () => box(top)
+      // The picture of the card the keys are on is lifted a little, and lies higher than the others of its row
+      el.getBoundingClientRect = () => box(document.activeElement === el ? top - 2 : top)
+    }
     return all
   }
 
@@ -1683,7 +1811,7 @@ describe('while It has been away for longer than a machine may be quiet', () => 
   test('what was at work is still shown at work, as it was last heard, and is not said to be not answering', async () => {
     const { connectionIs } = await import('./lib')
     const states = () => ['Test run time', 'Release notes for version 50'].map((t) => item(t).dataset.state)
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'Date'], now: NOW })
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval', 'setTimeout', 'clearTimeout', 'Date'], now: NOW })
     try {
       connectionIs(false)
       vi.setSystemTime(NOW + 10 * MIN)
@@ -1692,8 +1820,9 @@ describe('while It has been away for longer than a machine may be quiet', () => 
       expect(host.textContent).not.toContain('Not answering')
       // Back for a minute, and still nothing heard from the machine: now that is so
       connectionIs(true)
-      vi.setSystemTime(NOW + 11 * MIN)
-      await act(async () => void vi.advanceTimersByTime(5_000))
+      await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)))
+      expect(states()).toEqual(['working', 'working'])
+      await act(async () => void (await vi.advanceTimersByTimeAsync(30_000)))
       expect(states()).toEqual(['rest', 'rest'])
     } finally {
       vi.useRealTimers()

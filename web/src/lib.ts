@@ -402,6 +402,25 @@ export async function presentPendingSignOut(): Promise<void> {
 // backend's clock: this browser's own may be minutes out. The difference is learned from each
 // heartbeat's answer.
 let skew = 0
+/** What is told when the time that something is said or judged by has moved by itself: what is said by it may be out of date. */
+const timeMoved = new Set<() => void>()
+/**
+ * Tells `then` each time the time has moved otherwise than on: `serverNow` by a second or more, as
+ * the first heartbeat's answer moves it, or the time machines are judged by (`heardBy`), as the
+ * connection is lost or is back; and as the tab wakes. Returns what stops it.
+ */
+export const onTimeMoved = (then: () => void): (() => void) => {
+  timeMoved.add(then)
+  return () => void timeMoved.delete(then)
+}
+const tellMoved = (): void => {
+  for (const tell of [...timeMoved]) tell()
+}
+const setSkew = (to: number): void => {
+  const moved = Math.abs(to - skew) >= 1000
+  skew = to
+  if (moved) tellMoved()
+}
 // The same clock, told closely enough to say when a click was made, and how closely: from
 // heartbeats whose round trip was timed, and carried forward by a clock that only goes forward
 const clock = new BackendClock(
@@ -420,15 +439,13 @@ export const learnClock = (serverNow: number, trip?: { sent: ClockReading; back:
   for (const heard of [...answered]) heard()
   // It answered, so the connection carries: the machines have from now to be heard from again
   if (lostAt !== null) backAt ??= serverNow
-  if (!trip) {
-    skew = Date.now() - serverNow
-    return
-  }
+  heardMoves()
+  if (!trip) return setSkew(Date.now() - serverNow)
   // Not from an answer that took longer than a clock can be told by, as one asked as the line went
   // and answered once it was back: its middle is no time the backend said it at, and the time
   // judged by it ran ahead by half the outage
   const took = trip.back.mono - trip.sent.mono
-  if (took >= 0 && took <= CLOCK_TRIP_MS) skew = trip.back.wall - (serverNow + took / 2)
+  if (took >= 0 && took <= CLOCK_TRIP_MS) setSkew(trip.back.wall - (serverNow + took / 2))
   if (clock.learn(serverNow, trip.sent, trip.back)) for (const learned of [...clockLearned]) learned()
 }
 /** What is told each time a heartbeat is answered. */
@@ -490,6 +507,14 @@ const pressedNow = (form: string): Pressed => {
 let lostAt: number | null = null
 let backAt: number | null = null
 let linked = false
+let movedFor = ''
+/** Tells what goes by the time machines are judged by, where the connection was lost or is back since it was last told. */
+const heardMoves = (): void => {
+  const is = `${lostAt} ${backAt}`
+  if (is === movedFor) return
+  movedFor = is
+  tellMoved()
+}
 /** How long a machine is given to be heard from again once It is back: a little longer than it leaves between two times it says that it is there. */
 const FOUND_AGAIN_MS = ALIVE.everyMs + 5_000
 /** When something of the site last looked at the time, by this browser's own clock, as it does each second (`watchSleep`), and once a minute in a tab that is out of sight. */
@@ -518,6 +543,7 @@ export const stillAwake = (): void => {
   backAt = null
   askClock()
   for (const woken of [...wakers]) woken()
+  tellMoved()
 }
 /** Looks at the time every second, so that a sleep is noticed as the tab wakes, whatever is open in it. Returns what stops that. */
 export const watchSleep = (): (() => void) => {
@@ -549,15 +575,20 @@ export const connectionIs = (there: boolean, now = serverNow()): void => {
   if (there) {
     if (lostAt !== null && !linked) backAt ??= now
     linked = true
+    heardMoves()
     return
   }
   linked = false
   // Lost again before the machines were heard from: they are judged as of the first time still
   if (lostAt === null || (backAt !== null && now - backAt >= FOUND_AGAIN_MS)) lostAt = now
   backAt = null
+  heardMoves()
 }
+/** When the time machines are judged by goes on again, where it stands still at `now`: never, as far as is known, while It is away. Null where it goes on with the time. */
+export const heardAgainAt = (now: number): number | null =>
+  lostAt === null || (backAt !== null && now - backAt >= FOUND_AGAIN_MS) ? null : backAt === null ? Number.POSITIVE_INFINITY : backAt + FOUND_AGAIN_MS
 /** The time a machine is judged by, where the time is `now`: whether it is there is known only up to when It was last heard from. */
-export const heardBy = (now: number): number => (lostAt === null || (backAt !== null && now - backAt >= FOUND_AGAIN_MS) ? now : Math.min(now, lostAt))
+export const heardBy = (now: number): number => (heardAgainAt(now) === null ? now : Math.min(now, lostAt ?? now))
 
 // The later forms of a call the backend takes (`TAKES`), as it last named them in answer to
 // this display's registering or heartbeat. A backend whose functions are older than this site,
@@ -747,6 +778,23 @@ export function ago(at: number, now = serverNow()): string {
   const day = new Date(at)
   const thisYear = day.getFullYear() === new Date(now).getFullYear()
   return day.toLocaleDateString(undefined, { day: 'numeric', month: 'short', ...(thisYear ? {} : { year: 'numeric' }) })
+}
+/** When `ago` says something else of `at` than it does now: a moment after `now`, or never where it says the day with its year. */
+export function agoUntil(at: number, now = serverNow()): number {
+  const s = Math.max(0, Math.round((now - at) / 1000))
+  const min = Math.round(s / 60)
+  const h = Math.round(min / 60)
+  const d = Math.round(h / 24)
+  if (d >= 30) {
+    // A day of this year is said without its year for as long as it is this year
+    const year = new Date(now).getFullYear()
+    return new Date(at).getFullYear() === year ? new Date(year + 1, 0, 1).getTime() : Number.POSITIVE_INFINITY
+  }
+  // Each number is rounded from the one before it, and the next is come to where that one is halfway there
+  const minutes = (m: number) => m * 60 - 30
+  const next = s < 45 ? 45 : min < 60 ? minutes(min + 1) : h < 24 ? minutes(h * 60 + 30) : minutes((d * 24 + 12) * 60 - 30)
+  // And a second is counted from the middle of the one before
+  return at + next * 1000 - 500
 }
 /** A day to come, written as the person's own browser writes one. What it is used for is never more than a month off, so the year is left out. */
 export const dayOf = (at: number): string => new Date(at).toLocaleDateString(undefined, { day: 'numeric', month: 'long' })
