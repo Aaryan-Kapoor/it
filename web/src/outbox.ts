@@ -946,11 +946,15 @@ interface Place {
   asked?: Call
   /** How long it has waited for what is before it, in milliseconds, with nothing of that going (`waitedNow`). */
   waited: number
-  /** It has waited for as long as it may, and is being sent. */
-  goes?: boolean
+  /** It waits for its turn, and for nothing else: what holds up those after it is before it. */
+  ready?: boolean
+  /** When its turn came, and it began to be sent, until that has failed. */
+  goes?: number | false
 }
 /** How long a click waits for what was done on its page before it, however much that is, with nothing of it going. */
 export const IN_FRONT_MS = 30_000
+/** And how long, once what was stuck is passed by, for all those together that were only waiting behind it: they go now, unless they are stuck as well. */
+const NEXT_MS = 5000
 /** How often it is looked at whether it has waited for that long. */
 const LOOK_MS = 500
 const lines = new Map<string, Line>()
@@ -988,6 +992,8 @@ const before = (line: Line, place: Place): Place[] => line.places.slice(0, Math.
 const holds = (line: Line, place: Place): boolean => !place.went || line.single || !backendTakes(TAKES.actionsInOrder)
 /** Whether something before a place holds it up. */
 const isHeld = (line: Line, place: Place): boolean => !line.over && before(line, place).some((p) => holds(line, p))
+/** Whether the turn of a click has only just come: it is being sent this moment, and what is after it does not go first. */
+const goesNow = (p: Place): boolean => typeof p.goes === 'number' && Date.now() - p.goes < NEXT_MS
 /**
  * Lets go of every line, or every one of a person's: the pairing they were made under has ended,
  * or what was kept for that person was. The clicks waiting in them stop waiting at once.
@@ -1047,6 +1053,22 @@ function goBefore(user: string, artifactId: string, key: string, at: number, our
   )
 }
 const goesBefore = (...of: Parameters<typeof goBefore>): string | undefined => goBefore(...of)[0]
+/**
+ * Lets those of the clicks before another that are stuck hold up nothing any more: the first, any
+ * that met trouble, and any that another tab has had all the while. The rest only waited behind
+ * them, in the order they were made, and go before what was made after them.
+ */
+function passBy(user: string, keys: string[]): void {
+  const all = new Map(entries(user))
+  const now = Date.now()
+  const ago = now - (cameFirst.get(keys[0] ?? '') ?? 0)
+  const lately = ago >= 0 && ago < NEXT_MS
+  for (const [i, key] of keys.entries()) if ((i === 0 && !lately) || troubles.has(key) || (all.get(key)?.held ?? 0) > now) holdsUpNothing.add(key)
+  const next = keys.find((key) => !holdsUpNothing.has(key))
+  if (next && next !== keys[0]) cameFirst.set(next, now)
+}
+/** When a click came to be the first of those left, what was before it having been passed by: it is only now being sent, and is not stuck. */
+const cameFirst = new Map<string, number>()
 /** Waits so long, or until something changes in what is kept here. */
 function soonerOrLater(ms: number): Promise<void> {
   return new Promise((resolve) => {
@@ -1066,6 +1088,7 @@ function tidyPassed(): void {
   for (const [id, at] of movedAt) if (Date.now() - at > IN_FRONT_MS) movedAt.delete(id)
   for (const key of troubles.keys()) if (localStorage.getItem(key) === null) troubles.delete(key)
   for (const key of holdsUpNothing) if (localStorage.getItem(key) === null) holdsUpNothing.delete(key)
+  for (const key of cameFirst.keys()) if (localStorage.getItem(key) === null) cameFirst.delete(key)
 }
 /** When a click is made, later than every one made in this tab before it: two made in one millisecond keep their order. */
 let madeLast = 0
@@ -1710,6 +1733,17 @@ async function sendNow(
   const left = () => (mine() && !letGo() ? goBefore(user, artifactId, key, entry.at, false) : [])
   /** Waits until everything made on the page before it is on its way, or has held it up for as long as it may. */
   const myTurn = async () => {
+    place.ready = true
+    try {
+      await turnCame()
+    } finally {
+      place.ready = false
+      place.goes = Date.now()
+    }
+  }
+  const turnCame = async () => {
+    /** What is stuck was passed by, and nothing has gone since. */
+    let passed = false
     for (let asked = false; ; ) {
       const held = isHeld(line, place)
       if (!held && !left().length) return
@@ -1721,15 +1755,18 @@ async function sendNow(
       const since = Date.now()
       await (held ? Promise.race([line.moved, sleep(LOOK_MS)]) : soonerOrLater(LOOK_MS))
       place.waited = waitedNow(convex, lineOf(user, artifactId), place.waited, since)
+      if (!place.waited) passed = false
       if (place.waited < IN_FRONT_MS) continue
-      // Long enough: whatever is before it holds up nothing any more, neither this nor what comes
-      // after. But for what has itself waited for as long, and goes this very moment, before this
-      for (const other of left()) holdsUpNothing.add(other)
-      const stuck = new Set(before(line, place).filter((p) => !p.goes && holds(line, p)))
+      // Long enough: whatever before it is stuck holds up nothing any more, neither this nor what
+      // comes after. What only waited behind that goes first, however long each of them has waited,
+      // but for a moment and no longer: then everything that has not gone is taken for stuck
+      if (passed) for (const other of left()) holdsUpNothing.add(other)
+      else passBy(user, left())
+      const stuck = new Set(before(line, place).filter((p) => (passed || !p.ready) && !goesNow(p) && holds(line, p)))
+      passed = true
       line.places = line.places.filter((p) => !stuck.has(p))
-      place.goes = !isHeld(line, place)
+      place.waited = IN_FRONT_MS - NEXT_MS
       onward(line)
-      if (place.goes) return
     }
   }
   /**
@@ -1933,8 +1970,10 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
     // that takes a while to go holds up nothing of another's
     const going = new Map<string, Promise<void>>()
     let over = false
-    // How long the clicks for a page have waited for one that this tab or another is sending
+    // How long the clicks for a page have waited for one that this tab or another is sending, and
+    // the pages where what was stuck has been passed by, and nothing has gone since
     const waitedOn = new Map<string, number>()
+    const passed = new Set<string>()
     for (let rounds = 0; rounds < 500 && mine() && !over; rounds++) {
       const all = entries(user)
       const left = all.filter(([key, e]) => !e.refused && !passedBy(key))
@@ -1948,10 +1987,18 @@ export async function drain(convex: ConvexReactClient, user: string): Promise<vo
         if (behind.length || going.size) {
           const since = Date.now()
           await Promise.race([...going.values(), behind.length ? soonerOrLater(LOOK_MS) : sleep(LOOK_MS)])
-          for (const [page, one] of new Map(behind.map((b) => [b[1].artifactId, b]))) {
+          for (const page of new Set(behind.map(([, e]) => e.artifactId))) {
             const waited = waitedNow(convex, lineOf(user, page), waitedOn.get(page) ?? 0, since)
-            waitedOn.set(page, waited)
-            if (waited >= IN_FRONT_MS) for (const key of first(one)) holdsUpNothing.add(key)
+            const long = waited >= IN_FRONT_MS
+            waitedOn.set(page, long ? IN_FRONT_MS - NEXT_MS : waited)
+            if (!waited) passed.delete(page)
+            if (!long) continue
+            // What stands before the first of a page's that could go is what is stuck: those after that one only
+            // stand behind it, and have a moment to go. What has not gone by then is stuck as well
+            const those = behind.filter(([, e]) => e.artifactId === page)
+            for (const key of first(passed.has(page) ? those.at(-1)! : those[0]!)) holdsUpNothing.add(key)
+            if (!passed.has(page)) cameFirst.set(those[0]![0], Date.now())
+            passed.add(page)
           }
           rounds--
           continue

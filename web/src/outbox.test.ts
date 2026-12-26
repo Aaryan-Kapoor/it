@@ -712,15 +712,43 @@ describe('the outbox', () => {
   })
 
   test('not being paired at that moment, or the backend being in trouble, removes nothing', async () => {
-    keep('alice', 'click-0010')
-    keep('alice', 'click-0011')
-    await drain(backend([refuse('unauthenticated'), refuse('unauthenticated')]).client, 'alice')
-    await drain(backend([new Error('Server Error'), new Error('Server Error')]).client, 'alice')
+    // Made at one moment: where the second is made later, it stands behind the first, as in the next test
+    const at = Date.now() - 60_000
+    keep('alice', 'click-0010', at)
+    keep('alice', 'click-0011', at)
+    // Refused each time it is tried, however often that is
+    const both = (why: Error) => byId({ 'click-0010': why, 'click-0011': why })
+    await drain(both(refuse('unauthenticated')), 'alice')
+    expect(stored().length).toBe(2)
+    await drain(both(new Error('Server Error')), 'alice')
     expect(stored().length).toBe(2)
     // A week on, nobody wants them any more
     keep('alice', 'click-0010', Date.now() - 8 * 86_400_000)
     keep('alice', 'click-0011', Date.now() - 8 * 86_400_000)
     await drain(backend([]).client, 'alice')
+    expect(stored()).toEqual([])
+  })
+
+  test('a click that is refused for now is tried again and removed only once it is taken, and one made after it on the page is not sent before', async () => {
+    const at = Date.now() - 60_000
+    keep('alice', 'click-0010', at)
+    keep('alice', 'click-0011', at + 1)
+    const tried: { id: string; left: number }[] = []
+    const client = {
+      connectionState: () => ({ isWebSocketConnected: true }),
+      mutation: vi.fn((fn: unknown, args: { envelope: Sent }) => {
+        if (getFunctionName(fn as never) === 'actions:replayGrant') return Promise.resolve({ until: Date.now() + 6 * 86400_000 })
+        tried.push({ id: args.envelope.clientActionId, left: stored().length })
+        return tried.length < 3 ? Promise.reject(refuse('unauthenticated')) : Promise.resolve({ actionId: 'a1' })
+      }),
+    } as never
+    await drain(client, 'alice')
+    expect(tried).toEqual([
+      { id: 'click-0010', left: 2 },
+      { id: 'click-0010', left: 2 },
+      { id: 'click-0010', left: 2 },
+      { id: 'click-0011', left: 1 },
+    ])
     expect(stored()).toEqual([])
   })
 
@@ -845,14 +873,15 @@ describe('the outbox', () => {
   })
 
   test('one page can hold only part of what the browser keeps, so it cannot crowd out the others', async () => {
-    for (let i = 0; i < 99; i++) keep('alice', `old-${String(i).padStart(5, '0')}`, Date.now() - 60_000, 'page1')
+    const made = Date.now() - 60_000
+    for (let i = 0; i < 99; i++) keep('alice', `old-${String(i).padStart(5, '0')}`, made + i, 'page1')
     // A page has room for a hundred, more than It takes from a page at once. It is in trouble with those left from before,
-    // which are waited for as long as anything is
+    // which are waited for as long as anything is: half a minute, and a moment for all but the first, which only waited behind it
     const old = Object.fromEntries(Array.from({ length: 99 }, (_, i) => [`old-${String(i).padStart(5, '0')}`, new Error('Server Error')]))
     vi.useFakeTimers()
     try {
       const last = submit(byId({ ...old, 'click-0029': { actionId: 'p1' } }), 'alice', 'page1', envelope('click-0029'))
-      await vi.advanceTimersByTimeAsync(IN_FRONT_MS + 1000)
+      await vi.advanceTimersByTimeAsync(IN_FRONT_MS + 6000)
       expect(await last).toEqual({ actionId: 'p1' })
     } finally {
       vi.useRealTimers()
@@ -1887,6 +1916,130 @@ describe('what is done on one page reaches It in the order it was done', () => {
       vi.useRealTimers()
       outboxBelongsTo(null)
     }
+  })
+
+  describe('once one of them is stuck for half a minute, the others go in the order they were made', () => {
+    beforeEach(() => void vi.useFakeTimers())
+    afterEach(() => {
+      vi.useRealTimers()
+      outboxBelongsTo(null)
+    })
+    /** Kept by an earlier tab, and put into the browser's storage in another order than they were made in. */
+    const leftBehind = (ids: string[]) => {
+      const made = ids.map((id, i) => [id, Date.now() - 60_000 + i] as const)
+      for (const [id, at] of [...made].reverse()) keep('alice', id, at)
+    }
+
+    test('where one was judged for longer than the one after it, and so has waited for less', async () => {
+      const b = taking((id) => (id === 'click-order-1' ? 'never' : 0))
+      const slowly = () => new Promise<boolean>((r) => setTimeout(() => r(true), 3000))
+      void send(b.client, 'click-order-1').catch(() => {})
+      void send(b.client, 'click-order-2', slowly).catch(() => {})
+      for (const n of [3, 4]) void send(b.client, `click-order-${n}`).catch(() => {})
+      await vi.advanceTimersByTimeAsync(IN_FRONT_MS - 1000)
+      expect(b.got).toEqual(['click-order-1'])
+      await vi.advanceTimersByTimeAsync(6000)
+      expect(b.got).toEqual([1, 2, 3, 4].map((n) => `click-order-${n}`))
+    })
+
+    test('where two are pressed at almost the same moment, and the one left behind the stuck one is only now on its way', async () => {
+      // However far apart the two are pressed, their half minutes end while it is being sent
+      for (const apart of [0, 100, 250, 400]) {
+        leftBehind([1, 2].map((n) => `click-apart-${apart}-${n}`))
+        const got: string[] = []
+        const mutation = vi.fn(async (fn: unknown, { envelope: e }: { envelope: Sent }) => {
+          if (getFunctionName(fn as never) === 'actions:replayGrant') return { until: Date.now() + 6 * 86400_000 }
+          if (e.clientActionId.endsWith('-1')) throw new Error('Server Error')
+          await new Promise((r) => setTimeout(r, 400))
+          got.push(e.clientActionId)
+          return { actionId: 'a' }
+        })
+        const client = { mutation, connectionState: () => ({ isWebSocketConnected: true }) } as never
+        void send(client, `click-apart-${apart}-3`).catch(() => {})
+        await vi.advanceTimersByTimeAsync(apart)
+        void send(client, `click-apart-${apart}-4`).catch(() => {})
+        await vi.advanceTimersByTimeAsync(IN_FRONT_MS + 8000)
+        expect(got).toEqual([2, 3, 4].map((n) => `click-apart-${apart}-${n}`))
+        localStorage.removeItem(`it.outbox.alice.page1.click-apart-${apart}-1`)
+      }
+    })
+
+    test('and the one that was stuck goes late, when it comes free: it names nothing before it, and nothing after it waits for it or names it', async () => {
+      learnTakes(['actions.inOrder'])
+      try {
+        const b = taking(() => 100)
+        const late = () => new Promise<boolean>((r) => setTimeout(() => r(true), IN_FRONT_MS + 10_000))
+        void send(b.client, 'click-late-1', late).catch(() => {})
+        for (const n of [2, 3]) void send(b.client, `click-late-${n}`).catch(() => {})
+        await vi.advanceTimersByTimeAsync(IN_FRONT_MS + 1000)
+        expect(b.got).toEqual(['click-late-2', 'click-late-3'])
+        void send(b.client, 'click-late-4').catch(() => {})
+        await vi.advanceTimersByTimeAsync(8950)
+        // It comes free this moment, and another is made before its answer is there
+        await vi.advanceTimersByTimeAsync(100)
+        void send(b.client, 'click-late-5').catch(() => {})
+        await vi.advanceTimersByTimeAsync(1000)
+        expect(b.got).toEqual([2, 3, 4, 1, 5].map((n) => `click-late-${n}`))
+        const named = vi.mocked((b.client as { mutation: Mock }).mutation).mock.calls.flatMap(([, x]) => (x.envelope ? [x.behind] : []))
+        expect(named).toEqual([undefined, 'click-late-2', undefined, undefined, undefined])
+        expect(stored()).toEqual([])
+      } finally {
+        learnTakes([])
+      }
+    })
+
+    test('where they were left by an earlier tab, and one of the others meets trouble for a moment', async () => {
+      leftBehind([1, 2, 3, 4].map((n) => `click-kept-${n}`))
+      let trouble = 1
+      const got: string[] = []
+      const mutation = vi.fn(async (fn: unknown, { envelope: e }: { envelope: Sent }) => {
+        if (getFunctionName(fn as never) === 'actions:replayGrant') return { until: Date.now() + 6 * 86400_000 }
+        if (e.clientActionId === 'click-kept-1' || (e.clientActionId === 'click-kept-2' && trouble-- > 0)) throw new Error('Server Error')
+        got.push(e.clientActionId)
+        return { actionId: 'a' }
+      })
+      void drain({ mutation, connectionState: () => ({ isWebSocketConnected: true }) } as never, 'alice')
+      await vi.advanceTimersByTimeAsync(IN_FRONT_MS + 6000)
+      expect(got).toEqual([2, 3, 4].map((n) => `click-kept-${n}`))
+    })
+
+    test('where what is done now stands behind several left by an earlier tab', async () => {
+      leftBehind([1, 2, 3].map((n) => `click-both-${n}`))
+      const got: string[] = []
+      const mutation = vi.fn(async (fn: unknown, { envelope: e }: { envelope: Sent }) => {
+        if (getFunctionName(fn as never) === 'actions:replayGrant') return { until: Date.now() + 6 * 86400_000 }
+        if (e.clientActionId === 'click-both-1') throw new Error('Server Error')
+        // A slow line: each is on its way for a while
+        await new Promise((r) => setTimeout(r, 400))
+        got.push(e.clientActionId)
+        return { actionId: 'a' }
+      })
+      const client = { mutation, connectionState: () => ({ isWebSocketConnected: true }) } as never
+      for (const n of [4, 5]) void send(client, `click-both-${n}`).catch(() => {})
+      await vi.advanceTimersByTimeAsync(IN_FRONT_MS + 8000)
+      expect(got).toEqual([2, 3, 4, 5].map((n) => `click-both-${n}`))
+    })
+  })
+
+  test('one that the backend failed at goes a second time before those made after it, whether they were sent already or not', async () => {
+    for (const takes of [['actions.inOrder'], []]) {
+      learnTakes(takes as never)
+      const has: string[] = []
+      let failed = 0
+      const mutation = vi.fn(async (fn: unknown, { envelope: e, behind }: { envelope: Sent; behind?: string }) => {
+        if (getFunctionName(fn as never) === 'actions:replayGrant') return { until: Date.now() + 6 * 86400_000 }
+        await pause(20)
+        if (behind !== undefined && !has.includes(behind)) throw refuse('behind')
+        if (e.clientActionId.endsWith('-2') && failed++ < 1) throw new Error('[CONVEX M(actions:submit)] [Request ID: 0123456789abcdef] Server Error')
+        has.push(e.clientActionId)
+        return { actionId: `of-${e.clientActionId}` }
+      })
+      const client = { mutation, connectionState: () => ({ isWebSocketConnected: true }) } as never
+      const ids = [1, 2, 3, 4].map((n) => `click-again${takes.length}-${n}`)
+      expect((await Promise.all(ids.map((id) => send(client, id)))).map((r) => r.actionId)).toEqual(ids.map((id) => `of-${id}`))
+      expect(has).toEqual(ids)
+    }
+    learnTakes([])
   })
 
   test('while It takes what was left on a page as slowly as it says, what is done now waits for all of it, however long that is', async () => {

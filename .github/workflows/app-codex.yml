@@ -127,7 +127,7 @@ jobs:
           TEMP: ${{ runner.temp }}
           TMP: ${{ runner.temp }}
         run: |
-          bun build packages/cli/src/main.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --sourcemap=linked --target=bun-windows-x64 --outfile "$RUNNER_TEMP/it-windows-x64.exe"
+          bun build packages/cli/src/entry.ts --compile --no-compile-autoload-dotenv --no-compile-autoload-bunfig --minify --splitting --format=esm --sourcemap=linked --target=bun-windows-x64 --outfile "$RUNNER_TEMP/it-windows-x64.exe"
           echo "IT_BIN=$RUNNER_TEMP\it-windows-x64.exe" >> "$GITHUB_ENV"
       # The Python that runs Codex's terminal, named by its path, since the run gives Codex a PATH of its own
       - if: runner.os == 'Windows'
@@ -177,7 +177,9 @@ jobs:
         env:
           IT_PORT: '5700'
           IT_E2E_CODEX_LOGS: ${{ runner.temp }}/codex-logs
-        run: node e2e/apps/codex.mjs "$IT_E2E_CODEX" --version "$CODEX_VERSION"
+        # Git's bash starts what it runs on Windows with Ctrl-C switched off, and It's database stops on
+        # that alone: it is switched on again first, as it is for a person
+        run: ${{ runner.os == 'Windows' && 'powershell.exe -NoProfile -ExecutionPolicy Bypass -File e2e/hears-ctrl-c.ps1 ' || '' }}node e2e/apps/codex.mjs "$IT_E2E_CODEX" --version "$CODEX_VERSION"
       # The same again for a person whose account's folder has a space in its name, as a Windows
       # account named "Ana Lee" has: the run's home and It's folder are in C:\Users\Ana Lee. Codex
       # runs a hook in PowerShell, which does not run a program whose path is in quotes, so It
@@ -193,7 +195,7 @@ jobs:
         run: |
           fsutil 8dot3name query C: || true
           fsutil 8dot3name set C: 0
-          node e2e/apps/codex.mjs "$IT_E2E_CODEX" --version "$CODEX_VERSION"
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File e2e/hears-ctrl-c.ps1 node e2e/apps/codex.mjs "$IT_E2E_CODEX" --version "$CODEX_VERSION"
       # Each of these tests is skipped where no Codex is found, so the run
       # fails here if any of them was
       - name: Codex's flags, and what codex execpolicy makes of It's rules

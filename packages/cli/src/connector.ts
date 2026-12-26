@@ -52,6 +52,7 @@ import {
 } from '@it/protocol'
 import { ADDON_API, type AddonRuntime, AddonRuntimes } from './addon-runtime'
 import { ADDONS } from './addons.generated'
+import { asking, type ConnectorInfo, infoFile, textOfBytes } from './asking'
 import { ClaudeDiscovery, KEPT_FOR_NOTICE_MS, type OpenClaude, openClaude } from './claude-open'
 import {
   DeliveryRecovery,
@@ -126,6 +127,7 @@ import {
   t3Running,
   t3RunsIn,
   t3RunsNow,
+  t3Said,
   t3Search,
   t3Send,
   t3Server,
@@ -178,6 +180,8 @@ import {
 } from './wake'
 import { wakeWhy } from './wake-why'
 
+export { type ConnectorInfo, infoFile } from './asking'
+
 /** What a start carries, with a folder typed from the home folder (`~/code`) named whole from this machine's home, as its app is started there. */
 const startHere = (payload: unknown): StartPayload | null => {
   const start = startPayloadOf(payload)
@@ -221,16 +225,6 @@ interface Held {
   /** An add-on has been given it and may be handing it to its agent this moment. */
   served: boolean
 }
-export interface ConnectorInfo {
-  /** A socket only this user can open, where the system has them. */
-  socket?: string
-  port?: number
-  token: string
-  pid: number
-  version: string
-  startedAt: number
-}
-
 const LIVE_MS = 5_000 // an add-on that asked this recently is listening
 /** How often the log says again that an app has It’s add-on turned off, while it stays so. */
 const OFF_SAID_MS = 6 * 3_600_000
@@ -298,7 +292,6 @@ const routeOf = (asked: string | undefined): string => {
   const route = (asked ?? '').split('?')[0]!
   return ROUTES.includes(route) ? route : 'unknown_route'
 }
-export const infoFile = () => inHome('connector.json')
 const socketFile = () => inHome('connector.sock')
 /** Where the socket is opened, before it is given the name add-ons ask at. No longer than that name, since a socket's path can only be so long. */
 const openingFile = () => inHome('connector.new')
@@ -609,19 +602,6 @@ export const codexIn = (env: NodeJS.ProcessEnv): string[] | null =>
   codexCommand(process.platform, env.PATH ?? env.Path ?? '', existsSync, (f) => readFileSync(f, 'utf8'))
 
 /**
- * Bytes as the text they are, or null when they are not UTF-8. Read loosely, a byte that is no
- * character becomes a mark that stands for any such byte: the text would then not be what was
- * sent, and a seal made over the text would hold for bytes it was never made over.
- */
-function textOfBytes(bytes: Buffer): string | null {
-  try {
-    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes)
-  } catch {
-    return null
-  }
-}
-
-/**
  * The way a click goes when no add-on is there to take it, of the three that start a turn for
  * it. The order is the point of this, and each is asked only where the one before said no:
  *
@@ -717,6 +697,21 @@ const lockHolder = (): number | undefined => {
  * and kept until after it has been taken away.
  */
 export const connectorHeld = (): boolean => lockHeld(lockFile())
+/**
+ * Whether the connector that had this folder has plainly gone: there is no lock, or nothing has
+ * the process number it names. It starts no program to find out, as `connectorHeld` may, so it
+ * can be asked every second. A number that another process has come to have is not told apart.
+ */
+export function connectorGone(): boolean {
+  const pid = lockHolder()
+  if (pid === undefined) return true
+  try {
+    process.kill(pid, 0)
+    return false
+  } catch (err) {
+    return (err as NodeJS.ErrnoException).code !== 'EPERM'
+  }
+}
 /** Whether the lock is this program's at this moment. */
 const holdsLock = () => lockHolder() === process.pid
 /** What a connector stops with when the lock it took has come to be another's: it does nothing more as the folder's connector. */
@@ -2088,6 +2083,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * been looked for in vain that often, or the connector stops.
    */
   const t3Follows = new Map<string, { at: number; misses: number; retries: number }>()
+  /** What T3 Code said to the last of those looks, which the next goes by as well. */
+  const t3SaidLately = t3Said()
   /** The look this connector is to have again by itself, by the conversation. */
   const followTimers = new Map<string, ReturnType<typeof setTimeout>>()
   /** The conversation each one carries on as, since It was told so by this connector. */
@@ -2141,7 +2138,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       const s = sessions.get(k)
       return (s !== undefined && Date.now() - s.seen < LIVE_MS) || turnRunning(k, Date.now())
     }
-    void t3Running(server, { harness: session.harness, ids, cwd: conversationFolder(session) }, thread)
+    void t3Running(server, { harness: session.harness, ids, cwd: conversationFolder(session) }, thread, undefined, t3SaidLately)
       .catch(() => undefined)
       .then(async (found) => {
         if (!found) return next(misses < 3 ? FOLLOW_SOON_MS : FOLLOW_SELDOM_MS, misses + 1)
@@ -5942,6 +5939,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           ...(unfitting && unfitting !== NOT_ASKED ? { unfit: `${unfitting.message} ${unfitting.hint ?? ''}`.trim() } : {}),
           ...(unfitting === NOT_ASKED ? { unchecked: true } : {}),
           ...(unread || unsettled.size ? { heldRuns: (unread ? 1 : 0) + unsettled.size } : {}),
+          ...(service.askedOfWindows() ? { task: service.askedOfWindows() } : {}),
           version: VERSION,
           pid: process.pid,
           waiting: inbox.length,
@@ -7392,46 +7390,5 @@ function macOk(token: string, nonce: string, what: string, given: string): boole
   return timingSafeEqual(Buffer.from(mac(token, nonce, what)), Buffer.from(given))
 }
 
-/**
- * How `it hook` and `it wait` reach the connector on this machine. Null when it is not running.
- * The request is sent to the connector itself, on a connection of this program's own: over a
- * port, a runtime's own way of asking could be sent through a proxy named in the environment,
- * and what is asked and answered here is a person's clicks.
- */
-export async function local<T>(path: string, init: { method?: string; body?: unknown; timeoutMs?: number } = {}): Promise<T | null> {
-  const info = readJson<ConnectorInfo>(infoFile())
-  if (!info || typeof info.token !== 'string') return null
-  const where =
-    typeof info.socket === 'string'
-      ? { path: info.socket }
-      : Number.isInteger(info.port) && info.port! > 0 && info.port! < 65536
-        ? { host: '127.0.0.1', port: info.port! }
-        : null
-  if (!where) return null
-  const body = init.body === undefined ? undefined : JSON.stringify(init.body)
-  const method = init.method ?? 'GET'
-  // Over the socket the token is shown. Over a port it never is: the request and the answer
-  // are each sealed with it instead, so a program that took the port learns nothing and can
-  // answer nothing that will be believed.
-  const nonce = randomBytes(16).toString('hex')
-  const proof: Record<string, string> =
-    'path' in where ? { 'x-it-token': info.token } : { 'x-it-nonce': nonce, 'x-it-mac': mac(info.token, nonce, `${method}\n${path}\n${body ?? ''}`) }
-  try {
-    const answered = await ask(where, {
-      method,
-      path,
-      headers: { ...proof, 'content-type': 'application/json' },
-      body,
-      // The whole exchange has this long, however slowly an answer trickles in, and an answer may
-      // be only so large: over a port, whatever is answering may not be the connector at all
-      signal: AbortSignal.timeout(init.timeoutMs ?? 1500),
-      most: 1_000_000,
-    })
-    // Read as text once it is all there: its seal is over the text as it was sent
-    const text = textOfBytes(answered.body)
-    const genuine = text !== null && ('path' in where || macOk(info.token, nonce, `${answered.status}\n${text}`, answered.headers.get('x-it-mac') ?? ''))
-    return answered.status === 200 && genuine ? ((parseJson(text) ?? null) as T | null) : null
-  } catch {
-    return null
-  }
-}
+/** How a command, and a hook that goes the ordinary way, reaches the connector on this machine. */
+export const local = asking({ mac, macOk, send: ask })

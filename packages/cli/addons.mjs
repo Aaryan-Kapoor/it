@@ -29,7 +29,12 @@ export const addons = packAddons({ root, skill, license })
 export const codexPluginKept = codexPluginFingerprint(addons) === CODEX_PLUGIN
 writeFileSync(
   path.join(here, 'src/addons.generated.ts'),
-  `// Written by packages/cli/addons.mjs. Do not edit.\nexport const SKILL: string = ${JSON.stringify(skill)}\nexport const MORE: Record<string, string> = ${JSON.stringify(more, null, 1)}\nexport const LICENSE: string = ${JSON.stringify(license)}\nexport const ADDONS: Record<string, { version: string; build: string; files: Record<string, string> }> = ${JSON.stringify(addons, null, 1)}\n`,
+  `// Written by packages/cli/addons.mjs. Do not edit.\nexport const SKILL: string = ${JSON.stringify(skill)}\nexport const MORE: Record<string, string> = ${JSON.stringify(more, null, 1)}\nexport { LICENSE } from './carried.generated'\nexport const ADDONS: Record<string, { version: string; build: string; files: Record<string, string> }> = ${JSON.stringify(addons, null, 1)}\n`,
+)
+// What of these a hook needs is written apart, so that it reads no more than that
+writeFileSync(
+  path.join(here, 'src/carried.generated.ts'),
+  `// Written by packages/cli/addons.mjs. Do not edit.\nexport const LICENSE: string = ${JSON.stringify(license)}\nexport const BUILDS: Record<string, string> = ${JSON.stringify(Object.fromEntries(Object.entries(addons).map(([name, a]) => [name, a.build])))}\n`,
 )
 console.log(
   `add-ons: ${Object.entries(addons)

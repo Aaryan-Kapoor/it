@@ -41,6 +41,8 @@ export const TAKES = {
   stills: 'pictures.still',
   /** The same copy, for a card on the grid whose page the machine It runs on cannot draw (`pictures.grid`). */
   gridStills: 'pictures.grid',
+  /** What pictures are kept of one page (`pictures.ofPage`), for a site that has it open, in the place of the pictures of every page. */
+  picturesOfPage: 'pictures.ofPage',
   /**
    * A page shown on one display named by its id (`--on-id`). An older It refuses the whole call
    * with nothing said of why, so the command asks whether It names this before it sends anything,
@@ -147,6 +149,12 @@ export const TAKES = {
   stopPressed: 'stop.madeAt',
   /** The person's archived workspaces, read a page at a time with how many there are (`workspaces.archived`). The site shows Archived only where it is named. */
   archived: 'workspaces.archived',
+  /**
+   * A workspace's conversation read by itself (`workspaces.messages`), and the workspace without it
+   * (`workspaces.standing`), so that a line of what its agent is doing, or its machine being heard
+   * from, does not send the whole conversation again. An older backend has only `workspaces.get`.
+   */
+  workspaceTalk: 'workspaces.messages',
   /** The whole of what the person asked when they started a workspace, read by itself (`workspaces.prompt`), for starting it again. */
   startPrompt: 'workspaces.prompt',
   /**
