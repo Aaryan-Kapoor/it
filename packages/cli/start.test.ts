@@ -310,6 +310,8 @@ describe('the model and the effort a start chose', () => {
           { id: 'gpt-plain', label: 'gpt-plain' },
         ],
         efforts: ['low', 'high', 'ultra', 'medium'],
+        // The one whose name could be read as a switch
+        more: 1,
       })
     })
 

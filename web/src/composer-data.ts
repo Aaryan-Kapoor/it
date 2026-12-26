@@ -208,14 +208,15 @@ export const inT3 = (row: AppRow, machine: MachineRow | null, wantT3: boolean): 
 export function modelsSaid(row: AppRow, machine: MachineRow | null, wantT3: boolean): string | null {
   const { m, via, offered } = offeredBy(row, machine, wantT3)
   if (!m) return null
-  const app = via === 't3' ? 'T3 Code' : row.name
+  const itself = appName(row.harness)
+  const app = via === 't3' ? 'T3 Code' : itself
   if (!(MODEL_CHOOSERS as readonly string[]).includes(row.harness))
     return `${app} names its models only inside a conversation, so they cannot be listed here. It starts with the one set in ${app}.`
   if (!offered) return `${theirs(m.name)} has not said which models ${app} has. Where the It there is older than this one, update it.`
   const { models, why, more } = offered
   if (why === 'none')
     return via === 't3'
-      ? `T3 Code offers no model for ${row.name} on ${theirs(m.name)}.`
+      ? `T3 Code offers no model for ${itself} on ${theirs(m.name)}.`
       : `${app} lists no models on ${theirs(m.name)}. Once it has one there, it is listed here.`
   if (why && models.length)
     return why === 'late'
