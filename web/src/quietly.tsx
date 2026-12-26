@@ -3,7 +3,7 @@
 // workspace that is open, which stay as they were last answered.
 import { type ConvexReactClient, useQuery } from 'convex/react'
 import { type FunctionArgs, type FunctionReference, type FunctionReturnType, getFunctionName } from 'convex/server'
-import { Component, type ReactNode, useEffect, useLayoutEffect, useState, useSyncExternalStore } from 'react'
+import { Component, type ReactNode, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { refusal } from './lib'
 
 /**
@@ -73,6 +73,8 @@ const FOR_GOOD = ['not_found', 'unauthenticated', 'forbidden', 'invalid', 'confl
 
 const nameOf = (query: FunctionReference<'query'>, args: unknown): string => `${getFunctionName(query)} ${JSON.stringify(args)}`
 
+/** The list of pages, and what is told of every page by itself (lately.ts), which is worked out from all of them too. They are set aside and asked for again as one: one of them old and another new do not belong together. */
+const PAGES = ['artifacts:list ', 'artifacts:atWork ', 'artifacts:spoken ']
 /** Whether the press for which the lists are set aside was made in a workspace. */
 let ofWorkspace = false
 /**
@@ -82,7 +84,7 @@ let ofWorkspace = false
  * has the press only after its list, most of a second late or more. The list of workspaces is one
  * only where a workspace is open: what was set aside is sent whole again, changed or not.
  */
-const isList = (name: string): boolean => name.startsWith('artifacts:list ') || (ofWorkspace && name.startsWith('workspaces:list '))
+const isList = (name: string): boolean => PAGES.some((list) => name.startsWith(list)) || (ofWorkspace && name.startsWith('workspaces:list '))
 /** How long the lists are set aside at the most. */
 const ASIDE_MS = 5000
 let listsAside = false
@@ -218,6 +220,38 @@ export function useOld(of?: readonly FunctionReference<'query'>[]): boolean {
     return () => clearTimeout(t)
   }, [since])
   return old
+}
+
+/**
+ * A list that is asked for in parts where the backend tells it in parts (`apart`), as `parts` has them
+ * put together: undefined while one is on its way, and null where they do not fit each other. It is
+ * asked for whole, with nothing said of how, where the backend does not, where they do not fit, and
+ * where one of them (`of`) is not answered, so that a fault in the parts costs what they save and
+ * nothing more. What was there last stays from the one way to the other, as it does within each
+ * (`useKept`): a service that goes back to an older version, or on to a newer, empties nothing.
+ */
+export function useInParts<T>(
+  query: FunctionReference<'query'>,
+  { ask = true, apart, parts, of, without = false }: { ask?: boolean; apart: boolean; parts: T | null | undefined; of: readonly Part[]; without?: boolean },
+): T | undefined {
+  const last = useRef<T | undefined>(undefined)
+  const failed = useFailed(of)
+  const whole = useKept(query, ask && (!apart || parts === null || failed) ? {} : 'skip', without || last.current !== undefined) as T | undefined
+  // The parts are gone by again the moment each of them is answered: the whole list, which is asked for until it is answered too, may be old by then
+  const wrong = useSyncExternalStore(hear, () => of.some(([q, args]) => Boolean(questions.get(nameOf(q, args))?.failed)))
+  const now = (apart && !wrong ? parts : null) ?? whole ?? (apart ? (parts ?? undefined) : undefined)
+  useLayoutEffect(() => {
+    last.current = ask ? (now ?? last.current) : undefined
+  })
+  return ask ? (now ?? last.current) : undefined
+}
+/** A question and what it is asked with. */
+type Part = readonly [query: FunctionReference<'query'>, args: Record<string, unknown>]
+/** Whether one of these has had no answer yet and failed, or has failed for longer than a moment. */
+function useFailed(of: readonly Part[]): boolean {
+  const names = of.map(([query, args]) => nameOf(query, args))
+  const old = useOld(of.map(([query]) => query))
+  return useSyncExternalStore(hear, () => names.some((name) => Boolean(questions.get(name)?.failed && !questions.get(name)?.last))) || old
 }
 
 /** Goes on asking for something that nothing draws, but for as long as it rests, so that it is asked anew then. Gives back what stops it. */

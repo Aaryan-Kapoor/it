@@ -2907,6 +2907,34 @@ describe('the owner, where It has workspaces', () => {
       expect(location.pathname).toBe('/p/chess')
     })
 
+    test('are set aside with all that is told of every page by itself, and are asked for again with it', async () => {
+      const { TAKES } = await import('@it/protocol')
+      const { learnTakes } = await import('./lib')
+      const said = { 'artifacts:list': watched['artifacts:list'], 'artifacts:atWork': {}, 'artifacts:spoken': {} }
+      const parts = Object.entries(said).map(([name, is]) => {
+        const answer = vi.fn(() => is)
+        watched[name] = answer
+        return answer
+      })
+      /** Which of them the site asks for as it draws itself now. The list is asked for in one of two ways, and not in the other. */
+      const asked = async () => {
+        for (const part of parts) part.mockClear()
+        await again()
+        return parts.map((part) => part.mock.calls.length > 0)
+      }
+      await act(async () => learnTakes([TAKES.workspaces, TAKES.lately]))
+      expect(await asked()).toEqual([true, true, true])
+      const { sent } = await press()
+      expect(await asked()).toEqual([false, false, false])
+      expect(cards()).toContain('Kitchen plan')
+      await act(async () => {
+        taken({ actionId: 'action-1' })
+        await sent
+        await tick()
+      })
+      expect(await asked()).toEqual([true, true, true])
+    })
+
     test('go on being asked for where the answer is to a notification, which may be on Pages', async () => {
       await press('answer')
       expect(asks()).toEqual([true, true])
