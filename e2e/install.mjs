@@ -219,7 +219,8 @@ sys.exit(child.returncode if child.returncode >= 0 else 128 - child.returncode)
 
 /**
  * What an install script, or the program it installed, is started with here: everything this
- * test has, except anything It-specific, anything that marks an agent's conversation, and the
+ * test has, except anything It-specific, anything that marks an agent's conversation, the folder
+ * that the zsh of whoever runs this keeps its files in, which an install would write to, and the
  * two variables that turn usage reporting off. The program writes it down in its folder when
  * it finds one of those two, and a test that then lists the folder would depend on the shell
  * it was run from. What the program reports goes to an address on this machine where nothing
@@ -228,7 +229,9 @@ sys.exit(child.returncode if child.returncode >= 0 else 128 - child.returncode)
  * also what keeps reporting from being turned off.
  */
 const plainEnv = () => ({
-  ...Object.fromEntries(Object.entries(process.env).filter(([k]) => !/^(IT_|DO_NOT_TRACK$|CLAUDE|CODEX_|OPENCLAW_|HERMES_|OPENCODE_|PI_SESSION_ID$)/.test(k))),
+  ...Object.fromEntries(
+    Object.entries(process.env).filter(([k]) => !/^(IT_|DO_NOT_TRACK$|CLAUDE|CODEX_|OPENCLAW_|HERMES_|OPENCODE_|PI_SESSION_ID$|ZDOTDIR$)/.test(k)),
+  ),
   IT_TELEMETRY_URL: 'http://127.0.0.1:9/usage',
 })
 
@@ -572,6 +575,11 @@ try {
       noteSaysOff.code === 0 && existsSync(noteSaysOff.it) && !saysOfUsage(noteSaysOff) && read(path.join(noteSaysOff.folder, 'telemetry.json')) === saysOff,
       noteSaysOff.said,
     )
+    // Whoever runs this may export a ZDOTDIR, and an install given it would write into the .zshrc
+    // they use. From here on it names a folder made for this, in which nothing may be written
+    const ownZsh = path.join(tmp, 'zsh files of whoever runs this')
+    mkdirSync(ownZsh)
+    process.env.ZDOTDIR = ownZsh
     if (zshBinary) {
       const zsh = await install('zsh', {}, { shell: zshBinary })
       check(
@@ -727,6 +735,7 @@ try {
         hung.code === 0 && Date.now() - began < 15_000 && read(path.join(hung.home, '.zshrc')) === null && /PATH file was left alone/.test(hung.said),
         hung.said,
       )
+      check('nothing is written where the zsh of whoever runs this keeps its files', readdirSync(ownZsh).length === 0, read(path.join(ownZsh, '.zshrc')))
     }
     mkdirSync(path.join(tmp, 'mentioned'), { recursive: true })
     writeFileSync(path.join(tmp, 'mentioned', '.profile'), `# I once had ${path.join(tmp, 'mentioned', '.it', 'bin')} on my PATH\n`)
