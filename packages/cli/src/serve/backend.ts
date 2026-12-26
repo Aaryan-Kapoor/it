@@ -2590,6 +2590,22 @@ const loadOf = (config: ServiceConfig) =>
     .update(JSON.stringify(settings(config)))
     .digest('hex')
 
+/** How long is waited before each time a request of a loading is made again: some four seconds in all. */
+const LOAD_AGAIN_MS = [250, 500, 1000, 2000]
+/** The codes of a connection that was never made, over which nothing was sent: it was refused, or the system had no port or no room left for one more. */
+const NEVER_MADE = new Set(['ECONNREFUSED', 'ENOBUFS', 'EADDRINUSE', 'EADDRNOTAVAIL'])
+/** Waits so long, or until the service is asked to stop, whichever comes first. */
+const pause = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve) => {
+    const done = () => {
+      clearTimeout(timer)
+      signal?.removeEventListener('abort', done)
+      resolve()
+    }
+    const timer = setTimeout(done, ms)
+    signal?.addEventListener('abort', done, { once: true })
+  })
+
 /**
  * Loads It's functions into the backend with the three requests the backend takes them in,
  * and then gives it the settings they read. A schema that takes the backend a while to check
@@ -2598,16 +2614,39 @@ const loadOf = (config: ServiceConfig) =>
  * The backend takes the functions all at once, with the third request, or not at all. What it
  * refuses before then is refused as `functions_refused`, and the functions it had are the ones
  * it still has.
+ *
+ * A request whose connection fails is made again a few times while the program runs (`over` says
+ * whether it still does), where that does no harm. One that was never made carried nothing. One
+ * that broke may have: the first two requests and the settings can be made twice, which
+ * leaves the database as once does. Whether the functions were taken with the third is then not
+ * known, and it is not made again.
  */
-async function load(config: ServiceConfig, say: (line: string) => void, signal?: AbortSignal): Promise<void> {
+async function load(config: ServiceConfig, say: (line: string) => void, over: () => boolean, signal?: AbortSignal): Promise<void> {
   const at = backendAt(config.port)
   const ask = async (route: string, body: unknown, headers: Record<string, string> = {}) => {
-    const answer = await direct(`${at.api}/api/${route}`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json', ...headers },
-      body: JSON.stringify(body),
-      signal: within(120_000, signal),
-    }).catch(() => null)
+    const sent = JSON.stringify(body)
+    let answer: Response | undefined
+    /** Why there was no answer, by the error's code alone. */
+    let failed = ''
+    for (const wait of [...LOAD_AGAIN_MS, null]) {
+      try {
+        answer = await direct(`${at.api}/api/${route}`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: sent,
+          signal: within(120_000, signal),
+        })
+        break
+      } catch (err) {
+        if (signal?.aborted) throw stopped()
+        const { code, name } = err as { code?: unknown; name?: unknown }
+        failed = name === 'TimeoutError' ? 'timeout' : typeof code === 'string' && /^E[A-Z0-9_]{2,30}$/.test(code) ? code : 'error'
+        if (wait === null || over() || !(NEVER_MADE.has(failed) || (failed === 'ECONNRESET' && route !== 'deploy2/finish_push'))) break
+        say(`backend: a connection failed while functions were being loaded; asked again (${failed})`)
+        await pause(wait, signal)
+        if (signal?.aborted) break
+      }
+    }
     if (signal?.aborted) throw stopped()
     const text = (await answer?.text().catch(() => '')) ?? ''
     if (answer?.ok) return text ? (JSON.parse(text) as Record<string, any>) : {}
@@ -2617,7 +2656,8 @@ async function load(config: ServiceConfig, say: (line: string) => void, signal?:
     try {
       refusal = JSON.parse(text)
     } catch {}
-    const word = typeof refusal.code === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,59}$/.test(refusal.code) ? refusal.code : String(answer?.status ?? 'unreachable')
+    const word =
+      typeof refusal.code === 'string' && /^[A-Za-z][A-Za-z0-9_]{0,59}$/.test(refusal.code) ? refusal.code : String(answer?.status ?? `unreachable, ${failed}`)
     say(`backend: functions not loaded (${word})`)
     // One that did not answer at all has refused nothing, and whether it took what it was sent is not known
     if (!answer) throw new Problem('The backend did not answer while It’s functions were being loaded.', 'backend_silent')
@@ -2667,16 +2707,7 @@ export async function loaded(site: string, signal?: AbortSignal, forMs = HEALTH_
     const answer = await direct(`${site}/health`, { signal: within(left, signal) }).catch(() => null)
     if (signal?.aborted) throw stopped()
     if (answer && answer.status < 500) return answer.ok
-    // The wait before the next try ends early where the service is asked to stop
-    await new Promise<void>((resolve) => {
-      const done = () => {
-        clearTimeout(timer)
-        signal?.removeEventListener('abort', done)
-        resolve()
-      }
-      const timer = setTimeout(done, Math.min(wait, Math.max(0, until - Date.now())))
-      signal?.addEventListener('abort', done, { once: true })
-    })
+    await pause(Math.min(wait, Math.max(0, until - Date.now())), signal)
   }
 }
 
@@ -2823,7 +2854,7 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
       writeNote(note)
       try {
         const loading = performance.now()
-        await load(config, say, signal)
+        await load(config, say, child.over, signal)
         tookSaid(say, 'functions_load', loading)
         const { loading: _, behind: __, unsettled: ___, ...rest } = note
         // Only now is the database at this version of It, and nothing of it is unlearned
