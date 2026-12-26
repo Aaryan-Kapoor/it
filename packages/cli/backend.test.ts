@@ -4519,7 +4519,7 @@ describe('the backend program, as it is started', () => {
   )
 
   test.skipIf(!program || windows)(
-    'is started with nothing around it that names a proxy, told to keep the earlier versions of what it holds, and its notes of the jobs it has run, for an hour, and told to give a function five seconds',
+    'is started with nothing around it that names a proxy, told to keep the earlier versions of what it holds, and its notes of the jobs it has run, for an hour, to give a function five seconds, and to let go of an engine that has had nothing to run for half a minute',
     async () => {
       const config = makeConfig()
       const around = path.join(scratch, 'around')
@@ -4531,6 +4531,7 @@ describe('the backend program, as it is started', () => {
         expect(given).toContain('DOCUMENT_RETENTION_DELAY=3600')
         expect(given).toContain('SCHEDULED_JOB_RETENTION=3600')
         expect(given).toContain('DATABASE_UDF_USER_TIMEOUT_SECONDS=5')
+        expect(given).toContain('ISOLATE_IDLE_TIMEOUT_SECONDS=30')
         // The rest of what the service has around it is the program's too
         expect(given).toContain(`IT_HOME=${folder}`)
         await backend.stop()
