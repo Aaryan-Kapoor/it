@@ -30,6 +30,8 @@ function backend(complete: (name: string, args: Record<string, unknown>) => Prom
 
 test.each(['message', 'answer'] as const)('%s survives tab closure and replays its original identity after a lost success response', async (kind) => {
   let box = await import('./outbox')
+  // As a paired browser is before anything is drawn in it: noted as this person's, so that it goes by one name from one document to the next
+  ;(await import('./lib')).keepFor('person')
   box.outboxBelongsTo('person', 'session')
   const accepted: Record<string, unknown>[] = []
   const first = backend(async (_name, args) => {
