@@ -54,6 +54,7 @@ const view = (m: Doc<'machines'>) => ({
   upgrade: m.upgrade ?? null,
   turnOn: m.turnOn ?? [],
   review: m.review ?? [],
+  approves: m.approves ?? [],
   approve: m.approve ?? [],
   harnesses: m.harnesses ?? [],
   wanted: m.wanted ?? [],
@@ -394,7 +395,7 @@ export const turningOn = mutation({
 /**
  * The machine says which hooks of It's an agent app there asks the person to approve, as the app
  * itself lists them, or why they cannot be approved from the site, or, with neither, that nothing
- * waits. This is what the person is shown before they approve, so nothing of it is cut short or
+ * waits. By saying any of these it says that it takes an approval of them from the site. This is what the person is shown before they approve, so nothing of it is cut short or
  * made over: one that is too much, or that holds a character which could make it read as
  * something else, is refused whole, and then nothing can be approved. An approval that was not
  * taken is said of what there was then, and no longer once the machine says something else: it
@@ -425,14 +426,20 @@ export const review = mutation({
     const now = token && hooks ? [{ harness, token, hooks }] : why ? [{ harness, why: why.slice(0, 300) }] : []
     const all = [...others, ...now]
     const approvals = (machine.approve ?? []).filter((a) => a.harness !== harness || a.state !== 'failed')
-    await ctx.db.patch(machine._id, { review: all.length ? all : undefined, approve: approvals.length ? approvals : undefined })
+    await ctx.db.patch(machine._id, {
+      review: all.length ? all : undefined,
+      approves: [...new Set([...(machine.approves ?? []), harness])],
+      approve: approvals.length ? approvals : undefined,
+    })
     return null
   },
 })
 
 /**
- * The person approves It's hooks in an agent app on a machine, having been shown them: which they
- * were shown, `token` says, and it is their approval of those and no others. The app asks because
+ * The person approves It's hooks in an agent app on a machine, having been shown them: `hooks` is
+ * what was on their screen and `token` what stood for it, and it is their approval of those and no
+ * others. Both are held to what the machine says now, and are handed to it with the approval, for
+ * it to hold to what the app lists. The app asks because
  * hooks run commands on the machine, so the answer is the person's alone: from a browser paired
  * as their own, and never from a machine, which is to say never from an agent there, nor from a
  * screen or a page. Nothing here runs anything. The machine hands the approval to the app, by the
@@ -441,8 +448,8 @@ export const review = mutation({
  * that hears of it too late does not act on it.
  */
 export const approve = mutation({
-  args: { machineId: v.id('machines'), harness: v.string(), token: v.string() },
-  handler: async (ctx, { machineId, harness, token }) => {
+  args: { machineId: v.id('machines'), harness: v.string(), token: v.string(), hooks: v.array(v.object({ event: v.string(), command: v.string() })) },
+  handler: async (ctx, { machineId, harness, token, hooks }) => {
     const { user } = await requireOwner(ctx)
     const m = await ownMachine(ctx, user._id, machineId)
     if (m.revoked) fail('not_found', 'No such machine.')
@@ -452,7 +459,9 @@ export const approve = mutation({
       fail('conflict', 'That machine does not say that the app still waits for your approval.')
     if (m.offAt !== undefined || Date.now() - m.lastSeenAt > ALIVE.onlineMs)
       fail('conflict', 'That machine is off, so nothing was approved. Approve once it is on.')
-    if ((m.review ?? []).find((r) => r.harness === harness)?.token !== token)
+    const said = (m.review ?? []).find((r) => r.harness === harness)
+    const same = said?.hooks?.length === hooks.length && hooks.every((h, i) => h.event === said.hooks![i]!.event && h.command === said.hooks![i]!.command)
+    if (!said?.token || said.token !== token || !same)
       fail('conflict', 'It’s hooks there changed after you looked at them, so nothing was approved. Look at them again.')
     const now = m.approve ?? []
     const was = now.find((a) => a.harness === harness)
@@ -460,7 +469,7 @@ export const approve = mutation({
     if (was && was.token === token && (was.state === 'asked' || was.state === 'working') && Date.now() - was.at < APPROVE_MS) return null
     if (was?.state === 'failed' && Date.now() - was.at < APPROVE_AGAIN_MS) fail('rate_limited', 'Wait a few seconds before trying again.')
     await ctx.db.patch(m._id, {
-      approve: [...now.filter((a) => a.harness !== harness), { harness, token, at: Date.now(), state: 'asked' as const }].slice(-APPROVES.length),
+      approve: [...now.filter((a) => a.harness !== harness), { harness, token, hooks, at: Date.now(), state: 'asked' as const }].slice(-APPROVES.length),
     })
     log('machine.approve_asked', { userId: user._id, machineId: m._id, harness })
     return null
@@ -469,23 +478,25 @@ export const approve = mutation({
 
 /**
  * The machine says how far an approval has got. Only one that the person gave is spoken of. As it
- * begins it is answered with the `token` of the hooks that were approved, and does nothing without
- * it: false where the person approved nothing there, or so long ago that they were told it was not
- * known to have been taken.
+ * begins it is answered with the hooks that were approved, as the person was shown them, and does
+ * nothing without them: false where the person approved nothing there, or so long ago that they
+ * were told it was not known to have been taken. As it ends it names the approval by its `token`,
+ * so that what became of one is never taken for what became of another given since.
  */
 export const approving = mutation({
   args: {
     harness: v.string(),
     state: v.union(v.literal('working'), v.literal('failed'), v.literal('done')),
+    token: v.optional(v.string()),
     why: v.optional(v.string()),
     open: v.optional(v.boolean()),
   },
-  handler: async (ctx, { harness, state, why, open }) => {
+  handler: async (ctx, { harness, state, token, why, open }) => {
     const { machine } = await requireMachine(ctx)
     const now = machine.approve ?? []
     const was = now.find((a) => a.harness === harness)
     const under = was?.state === 'asked' || was?.state === 'working'
-    if (!was || !under || (state === 'working' && Date.now() - was.at > APPROVE_MS)) return false
+    if (!was || !under || (state === 'working' ? Date.now() - was.at > APPROVE_MS : token !== was.token)) return false
     await ctx.db.patch(machine._id, {
       approve: now.map((a) =>
         a !== was
@@ -493,6 +504,7 @@ export const approving = mutation({
           : {
               harness: a.harness,
               token: a.token,
+              hooks: a.hooks,
               // At work, it is as old as when the person gave it: a machine that begins again and again does not keep it alive
               at: state === 'working' ? a.at : Date.now(),
               state,
@@ -501,7 +513,7 @@ export const approving = mutation({
             },
       ),
     })
-    return was.token
+    return { token: was.token, hooks: was.hooks }
   },
 })
 
@@ -882,9 +894,10 @@ export const report = mutation({
     // version, which may be one that takes no approval from here: one that does says it again
     const waits = (harness: string) => clean.some((h) => h.id === harness && h.addon === 'needs_approval')
     const reviews = moved ? [] : (machine.review ?? []).filter((r) => waits(r.harness))
-    // That one was not taken is said for as long as the app asks, and that one was for a while after
-    const approvals = (machine.approve ?? []).filter(
-      (a) => a.state === 'asked' || a.state === 'working' || (a.state === 'failed' ? waits(a.harness) : Date.now() - a.at < APPROVED_SAID_MS),
+    // That one was not taken is said for as long as the app asks, and that one was for a while after.
+    // One that nothing more was heard of was cut short: the machine is there, and says how its app stands
+    const approvals = (machine.approve ?? []).filter((a) =>
+      a.state === 'failed' ? waits(a.harness) : Date.now() - a.at < (a.state === 'done' ? APPROVED_SAID_MS : APPROVE_MS),
     )
     const same =
       JSON.stringify(machine.harnesses ?? []) === JSON.stringify(clean) &&
@@ -915,6 +928,7 @@ export const report = mutation({
         starts: startsNow,
         turnOn: turns.length ? turns : undefined,
         review: reviews.length ? reviews : undefined,
+        ...(moved ? { approves: undefined } : {}),
         approve: approvals.length ? approvals : undefined,
         ...(first ?? {}),
         // An upgrade that was asked for on the site is over once the machine runs another version:

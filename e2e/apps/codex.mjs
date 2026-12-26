@@ -21,7 +21,10 @@
 //    the paired browser, is shown the command Codex lists, and approves. Codex says that It's four
 //    hooks are trusted, has the very same noted in its settings as after its own question, and
 //    leaves a hook of the person's own unapproved, which never runs. With a file of the plugin
-//    changed by another program while the person reads, Approve approves nothing. Step 2 then goes
+//    changed by another program while the person reads, Approve approves nothing; changed in It's
+//    folder too, or with a hook switched off in Codex, there is nothing to approve, and the page
+//    says why. An app server that was running before the approval, as T3 Code and Codex's desktop
+//    app each run one, runs the hooks in a conversation begun after it. Step 2 then goes
 //    on in the terminal that was open all along, where It's hooks now run. Where Codex's terminals
 //    share no server, as with `--no-daemon` and where Windows runs Codex as an administrator, as
 //    GitHub's runners do, the page says that such a conversation has to be opened again: it is seen
@@ -203,6 +206,8 @@ async function appServer() {
   let buf = ''
   let next = 1
   const waiting = new Map()
+  /** What it says unasked, in order. */
+  const notes = []
   child.stderr.on('data', () => {})
   child.stdout.on('data', (d) => {
     buf += d
@@ -215,7 +220,8 @@ async function appServer() {
       } catch {
         continue
       }
-      if (m.id !== undefined && waiting.has(m.id)) {
+      if (m.id === undefined) notes.push(m)
+      else if (waiting.has(m.id)) {
         const { resolve, reject } = waiting.get(m.id)
         waiting.delete(m.id)
         m.error ? reject(new Error(JSON.stringify(m.error))) : resolve(m.result)
@@ -254,6 +260,7 @@ async function appServer() {
   child.stdin.write(`${JSON.stringify({ method: 'initialized', params: {} })}\n`)
   return {
     request,
+    notes,
     close: async () => {
       child.stdin.end()
       await stopped(child, 5000)
@@ -507,6 +514,7 @@ async function handed(id, ms) {
 
 let serve
 let tui
+let running
 let browser
 try {
   // ---------------------------------------------------------------------------------------
@@ -729,6 +737,24 @@ trust_level = "trusted"
   await sleep(2000)
   check('in a conversation opened without trusting them, Codex runs none of It’s hooks', hello?.thread && !existsSync(hookSeen), JSON.stringify(hello))
 
+  // Beside it, an app server with a conversation open in it, as T3 Code and Codex's desktop app each
+  // run one: which of It's hooks, and of the person's own, Codex says it ran in a turn there
+  running = await appServer()
+  const begun = async () => (await running.request('thread/start', { cwd: work })).thread.id
+  const ranIn = async (threadId) => {
+    const from = running.notes.length
+    const said = () => running.notes.slice(from).filter((n) => n.params?.threadId === threadId)
+    await running.request('turn/start', { threadId, input: [{ type: 'text', text: 'Say when you are here.' }] })
+    for (const end = Date.now() + 60_000; Date.now() < end && !said().some((n) => n.method === 'turn/completed'); ) await sleep(200)
+    await sleep(500)
+    return said()
+      .filter((n) => n.method === 'hook/completed')
+      .map((n) => `${n.params.run.source} ${n.params.run.eventName}`)
+      .join()
+  }
+  const openThere = await begun()
+  const ranBefore = await ranIn(openThere)
+  check('nor in one opened in an app server, as T3 Code and Codex’s desktop app run one', ranBefore === '' && !existsSync(hookSeen), ranBefore)
   // Whether the conversation is in the server Codex's terminals share, or in the terminal's own
   const sharing = codexServers().some(({ command }) => command.includes('--listen') && !command.includes('stdio://'))
   if (ALONE.length) check('and Codex’s terminal holds that conversation itself', !sharing, JSON.stringify(codexServers()))
@@ -782,17 +808,51 @@ trust_level = "trusted"
   const copies = path.join(codexHome, 'plugins', 'cache', 'it', 'it-bridge')
   const changedFile = path.join(copies, readdirSync(copies)[0], 'LICENSE.md')
   const whole = readFileSync(changedFile)
+  await dialog.locator('button.primary:not([aria-disabled="true"])').waitFor({ timeout: 10_000 })
   writeFileSync(changedFile, `${whole}\nchanged by another program\n`)
-  await approve(1500).catch(() => {})
-  const refused = await shownAs(/is not as It wrote it/, 60_000)
+  // Pressed at once, before the machine has looked again: a press that did not land is a failure here
+  await approve(1500)
+  // Said in red, as what became of an approval that was given, and not only of what waits
+  const inRed = await row
+    .locator('.approve[data-tone="bad"]', { hasText: 'is not as It wrote it' })
+    .waitFor({ timeout: 60_000 })
+    .then(
+      () => true,
+      () => false,
+    )
   const afterChange = JSON.stringify(await says())
   check(
-    'with the plugin Codex runs changed by another program, Approve approves nothing, and the page says that it is not as It wrote it',
-    refused.includes('is not as It wrote it') && afterChange === NONE && noted(readFileSync(settingsFile, 'utf8')).length === 0,
-    JSON.stringify({ refused, afterChange }),
+    'with the plugin Codex runs changed by another program, Approve is pressed and approves nothing, and the page says that it is not as It wrote it',
+    inRed && afterChange === NONE && noted(readFileSync(settingsFile, 'utf8')).length === 0,
+    JSON.stringify({ row: await words(row), afterChange }),
   )
-  if (await dialog.isVisible()) await dialog.getByRole('button', { name: 'Cancel' }).click()
   writeFileSync(changedFile, whole)
+  await row.getByRole('button', { name: /^Review/ }).waitFor({ timeout: 45_000 })
+  // Changed in It's own folder as well, and taken from there by Codex's own command, the two are
+  // the same, and neither is what It writes: it is not even offered
+  const source = path.join(itHome, 'addons', 'codex', 'plugins', 'it-bridge', 'hooks', 'hooks.json')
+  const written = readFileSync(source)
+  writeFileSync(source, String(written).replaceAll(' hook codex', ' hook codex --changed'))
+  await codex(['plugin', 'add', 'it-bridge@it'])
+  const both = await itsHooks()
+  const notOffered = await shownAs(/is not as It wrote it/, 60_000)
+  check(
+    'changed in It’s own folder too, so that Codex has just what is there, it is still not as It writes it, and there is nothing to press',
+    both.every((h) => h.command.endsWith('--changed')) &&
+      notOffered.includes('is not as It wrote it') &&
+      (await row.getByRole('button', { name: /^Review/ }).count()) === 0,
+    JSON.stringify({ commands: both.map((h) => h.command), notOffered }),
+  )
+  writeFileSync(source, written)
+  await codex(['plugin', 'add', 'it-bridge@it'])
+  await row.getByRole('button', { name: /^Review/ }).waitFor({ timeout: 45_000 })
+  // One that the person switched off in Codex would not run though it were approved: the page says so
+  const switchedOn = readFileSync(settingsFile, 'utf8')
+  const stop = both.find((h) => h.eventName === 'stop').key
+  await running.request('config/batchWrite', { edits: [{ keyPath: 'hooks.state', value: { [stop]: { enabled: false } }, mergeStrategy: 'upsert' }] })
+  const oneOff = await shownAs(/One of the hooks of It’s is switched off in Codex there/, 60_000)
+  check('with one of them switched off in Codex, the page says that it would not run though it were approved', !oneOff.startsWith('(never)'), oneOff)
+  writeFileSync(settingsFile, switchedOn)
   // As It wrote it again, it is looked at again, and approved
   const settingsBefore = readFileSync(settingsFile, 'utf8')
   await review()
@@ -845,6 +905,15 @@ trust_level = "trusted"
     thread === hello?.thread && existsSync(hookSeen),
     JSON.stringify({ thread, before: hello?.thread, ran: existsSync(hookSeen) }),
   )
+  // The app server was running before the approval and was not told of it: a new conversation there runs them
+  const [ranOpen, ranNew] = [await ranIn(openThere), await ranIn(await begun())]
+  check(
+    'in an app server that was running before the approval, a new conversation runs It’s hooks and not the person’s own, and one that was open goes on without',
+    ranOpen === '' && ranNew === 'plugin sessionStart,plugin userPromptSubmit,plugin stop',
+    JSON.stringify({ ranOpen, ranNew }),
+  )
+  await running.close()
+  running = undefined
   const made = await model.until((r) => r.newest.trim() === PROMPT && r.outputs > 0, 60_000)
   const printed = made?.since.find((item) => item?.type === 'function_call_output')?.output ?? ''
   check(
@@ -1039,6 +1108,7 @@ trust_level = "trusted"
   check(`the run finished (${err.message})`, false, err.stack)
 } finally {
   if (tui) await stopped(tui.child, 5000)
+  await running?.close().catch(() => {})
   await stopCodexServer().catch(() => {})
   await browser?.close().catch(() => {})
   // On Windows, which has no signal to ask with, It's service is asked to stop by the file it

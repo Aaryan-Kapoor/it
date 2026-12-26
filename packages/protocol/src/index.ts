@@ -943,6 +943,11 @@ export const APPROVE_MS = 3 * 60_000
 export const APPROVE_AGAIN_MS = 3_000
 /** How long the site says of an approval that it was taken, and what that changes in conversations that are open. */
 export const APPROVED_SAID_MS = 60 * 60_000
+/** One of It's hooks as the person is shown it before they approve: the app's own name for when it runs, and the command. */
+export interface ShownHook {
+  event: string
+  command: string
+}
 /** The most hooks a machine may say are waiting, and the longest a command of one may be: nothing is shown in part, so more than this is refused. */
 export const HOOKS_MOST = { hooks: 20, command: 600 } as const
 /**

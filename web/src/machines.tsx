@@ -64,6 +64,7 @@ interface Machine {
   turnOn?: { harness: string; at: number; state: 'asked' | 'working' | 'failed' | 'done'; why?: string }[]
   /** The hooks of It's that its apps ask the person to approve, and the approvals given here. Missing from functions that do not say. */
   review?: Review[]
+  approves?: string[]
   approve?: Approval[]
   harnesses: Harness[]
   wanted: string[]

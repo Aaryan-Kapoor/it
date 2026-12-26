@@ -228,6 +228,7 @@ describe('Codex, waiting for the person to approve It’s hooks', () => {
       harnesses: [{ id: 'codex', version: '0.179.0', addon: 'needs_approval', detail: 'Start Codex again, and choose "Trust all and continue".' }],
       wanted: ['codex'],
       review: [{ harness: 'codex', token: TOKEN, hooks: HOOKS }],
+      approves: ['codex'],
       approve: [],
       ...over,
     })
@@ -270,7 +271,7 @@ describe('Codex, waiting for the person to approve It’s hooks', () => {
     expect([approve().getAttribute('aria-disabled'), asked]).toEqual(['true', []])
     await settle()
     await act(async () => approve().click())
-    expect(asked).toEqual([{ name: 'machines:approve', args: { machineId: 'machine-1', harness: 'codex', token: TOKEN } }])
+    expect(asked).toEqual([{ name: 'machines:approve', args: { machineId: 'machine-1', harness: 'codex', token: TOKEN, hooks: HOOKS } }])
     expect(dialog()).toBeNull()
   })
 
@@ -309,7 +310,7 @@ describe('Codex, waiting for the person to approve It’s hooks', () => {
     expect(asked).toEqual([])
     await settle()
     await act(async () => approve().click())
-    expect(asked).toEqual([{ name: 'machines:approve', args: { machineId: 'machine-1', harness: 'codex', token: next.token } }])
+    expect(asked).toEqual([{ name: 'machines:approve', args: { machineId: 'machine-1', harness: 'codex', token: next.token, hooks: next.hooks } }])
   })
 
   test('on a machine that is off, or goes off while the question is open, cannot be approved', async () => {
@@ -330,9 +331,13 @@ describe('Codex, waiting for the person to approve It’s hooks', () => {
 
   test('on a machine whose It is older says to update It there, and otherwise that Codex is being asked', async () => {
     const host52 = machine({ id: 'machine-0', name: 'the host', connectorVersion: '0.1.52', runsIt: true, harnesses: [], wanted: [] })
-    machines = [host52, waits({ connectorVersion: '0.1.51', runsIt: false, review: undefined })]
+    machines = [host52, waits({ connectorVersion: '0.1.51', runsIt: false, review: undefined, approves: [] })]
     await shown()
     expect(said()).toBe('the laptop runs It 0.1.51, which cannot take an approval from here. Update It there first.')
+    // Older than the machine It runs on, and one that takes an approval all the same, as it has said
+    machines = [host52, waits({ connectorVersion: '0.1.51', runsIt: false, review: [] })]
+    await redraw()
+    expect(said()).toBe('Asking Codex on the laptop what it wants approved…')
     machines = [host52, waits({ runsIt: false, review: [] })]
     await redraw()
     expect(said()).toBe('Asking Codex on the laptop what it wants approved…')
@@ -353,6 +358,18 @@ describe('Codex, waiting for the person to approve It’s hooks', () => {
     expect(said()).toContain('which has a mistake on line 39. Nothing was approved.')
     expect(row('Codex').querySelector('.approve')?.getAttribute('data-tone')).toBe('bad')
     expect(buttons(row('Codex'), 'Review again')).toHaveLength(1)
+    // The same where nothing there can be approved now, with nothing to press
+    machines = [waits({ ...given('failed', { why: 'It is not as It wrote it.' }), review: [{ harness: 'codex', why: 'It is not as It wrote it.' }] })]
+    await redraw()
+    expect([said(), row('Codex').querySelector('.approve')?.getAttribute('data-tone')]).toEqual(['It is not as It wrote it.', 'bad'])
+    expect(row('Codex').querySelectorAll('.approve button')).toHaveLength(0)
+    // What became of an approval of other hooks than wait now says nothing of these, which are asked about as if for the first time
+    for (const state of ['working', 'done']) {
+      machines = [waits(given(state, { token: 'b'.repeat(64) }))]
+      await redraw()
+      expect(said()).toContain('Codex runs none of It’s hooks here until you approve them')
+      expect(buttons(row('Codex'), 'Review and approve')).toHaveLength(1)
+    }
     machines = [waits(given('asked', { at: NOW - 60 * 60_000 }))]
     await redraw()
     expect(said()).toContain('the laptop did not say whether the approval was taken.')

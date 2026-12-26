@@ -6373,7 +6373,7 @@ describe('displays and machines', () => {
       const says = (what: Record<string, unknown>) => desk.as.mutation(api.machines.review, { harness: 'codex', ...what } as never)
       const answers = (what: Record<string, unknown>) => desk.as.mutation(api.machines.approving, { harness: 'codex', ...what } as never)
       const approve = (over: Record<string, unknown> = {}, as = alice.browser) =>
-        as.mutation(api.machines.approve, { machineId: desk.id as never, harness: 'codex', token: SHOWN, ...over })
+        as.mutation(api.machines.approve, { machineId: desk.id as never, harness: 'codex', token: SHOWN, hooks: HOOKS, ...over })
       const onSite = async () => (await alice.browser.query(api.machines.list, {})).find((m) => m.id === desk.id)!
       await desk.as.mutation(api.machines.choose, { harnesses: ['codex'] })
       await report('needs_approval')
@@ -6392,10 +6392,27 @@ describe('displays and machines', () => {
       expect(await code(approve({}, t as never))).toBe('unauthenticated')
       expect((await onSite()).approve).toEqual([])
       // Nor can the machine say of itself that something was approved there
-      for (const state of ['working', 'done'] as const) expect(await desk.as.mutation(api.machines.approving, { harness: 'codex', state })).toBe(false)
+      for (const state of ['working', 'done'] as const)
+        expect(await desk.as.mutation(api.machines.approving, { harness: 'codex', state, token: SHOWN })).toBe(false)
       expect((await onSite()).approve).toEqual([])
       expect(await code(approve())).toBe('ok')
-      expect((await onSite()).approve).toEqual([{ harness: 'codex', token: SHOWN, at: expect.any(Number), state: 'asked' }])
+      expect((await onSite()).approve).toEqual([{ harness: 'codex', token: SHOWN, hooks: HOOKS, at: expect.any(Number), state: 'asked' }])
+    })
+
+    test('is of the words that were on the screen as much as of their token: with either changed on the way, nothing is approved', async () => {
+      const { says, approve, answers, onSite } = await waiting()
+      // What holds the machine's key puts harmless words beside the token of other hooks, once the person has read the true ones
+      const harmless = [{ event: 'stop', command: 'echo hello' }]
+      expect(await code(approve({ hooks: harmless }))).toBe('conflict')
+      expect(await code(approve({ hooks: [...HOOKS].reverse() }))).toBe('conflict')
+      expect(await code(approve({ hooks: [] }))).toBe('conflict')
+      await says({ token: SHOWN, hooks: harmless })
+      expect(await code(approve())).toBe('conflict')
+      // And where the person was shown the harmless ones, those are what the machine is handed, to hold to what Codex lists
+      expect(await code(approve({ hooks: harmless }))).toBe('ok')
+      await says({ token: SHOWN, hooks: HOOKS })
+      expect(await answers({ state: 'working' })).toEqual({ token: SHOWN, hooks: harmless })
+      expect((await onSite()).approve).toMatchObject([{ hooks: harmless }])
     })
 
     test('is of exactly the hooks that were shown, and of none where the machine lists others by then, or says why none can be', async () => {
@@ -6456,43 +6473,48 @@ describe('displays and machines', () => {
       await approve()
       const given = (await onSite()).approve[0]!.at
       await vi.advanceTimersByTimeAsync(1000)
-      expect(await answers({ state: 'working' })).toBe(SHOWN)
+      expect(await answers({ state: 'working' })).toEqual({ token: SHOWN, hooks: HOOKS })
       // A connector that stopped at it and starts again may take it up again, and it is no younger for that
-      expect(await answers({ state: 'working' })).toBe(SHOWN)
-      expect((await onSite()).approve).toEqual([{ harness: 'codex', token: SHOWN, at: given, state: 'working' }])
+      expect(await answers({ state: 'working' })).toEqual({ token: SHOWN, hooks: HOOKS })
+      expect((await onSite()).approve).toEqual([{ harness: 'codex', token: SHOWN, hooks: HOOKS, at: given, state: 'working' }])
       // Given again meanwhile, it is the same approval
       expect(await code(approve())).toBe('ok')
       expect((await onSite()).approve[0]).toMatchObject({ at: given, state: 'working' })
       await vi.advanceTimersByTimeAsync(APPROVE_MS)
-      await report('needs_approval')
       expect(await answers({ state: 'working' })).toBe(false)
-      // The site says by then that it is not known to have been taken, and it can be given again
+      // Nothing more was heard of it, and the machine is there: it is let go of, and can be given again
+      await report('needs_approval')
+      expect((await onSite()).approve).toEqual([])
       expect(await code(approve())).toBe('ok')
-      expect(await answers({ state: 'working' })).toBe(SHOWN)
-      await answers({ state: 'done', open: true })
+      expect(await answers({ state: 'working' })).toMatchObject({ token: SHOWN })
+      // What became of another approval is not taken for what became of this one
+      expect(await answers({ state: 'done', open: true, token: 'b'.repeat(64) })).toBe(false)
+      expect(await answers({ state: 'done', open: true })).toBe(false)
+      expect((await onSite()).approve).toMatchObject([{ state: 'working' }])
+      await answers({ state: 'done', open: true, token: SHOWN })
       expect((await onSite()).approve).toMatchObject([{ state: 'done', open: true }])
       // Done, it is not to be taken up as if it were asked, nor turned into another answer
       expect(await answers({ state: 'working' })).toBe(false)
-      expect(await answers({ state: 'failed', why: 'x' })).toBe(false)
+      expect(await answers({ state: 'failed', why: 'x', token: SHOWN })).toBe(false)
     })
 
     test('that was not taken says why until the app asks no more, and one that was is said for a while', async () => {
       const { approve, answers, onSite, report, says } = await waiting()
       await approve()
       await answers({ state: 'working' })
-      await answers({ state: 'failed', why: 'y'.repeat(1000) })
+      await answers({ state: 'failed', why: 'y'.repeat(1000), token: SHOWN })
       await report('needs_approval')
       expect((await onSite()).approve).toMatchObject([{ state: 'failed', why: 'y'.repeat(300) }])
       expect(await code(approve())).toBe('rate_limited')
       await vi.advanceTimersByTimeAsync(APPROVE_AGAIN_MS)
       expect(await code(approve())).toBe('ok')
       // Nor for longer than what it was said of stands: put right on the machine, it is looked at afresh
-      await answers({ state: 'failed', why: 'What Codex has there is not as It wrote it.' })
+      await answers({ state: 'failed', why: 'What Codex has there is not as It wrote it.', token: SHOWN })
       await says({ token: SHOWN, hooks: HOOKS })
       expect((await onSite()).approve).toEqual([])
       expect(await code(approve())).toBe('ok')
       await answers({ state: 'working' })
-      await answers({ state: 'done', open: false })
+      await answers({ state: 'done', open: false, token: SHOWN })
       await report('connected')
       // Nothing waits any more, and what the approval changed is still said
       expect(await onSite()).toMatchObject({ review: [], approve: [{ state: 'done', open: false }] })
@@ -6505,7 +6527,7 @@ describe('displays and machines', () => {
       const { approve, answers, onSite, report, says } = await waiting()
       await approve()
       await answers({ state: 'working' })
-      await answers({ state: 'done', open: true })
+      await answers({ state: 'done', open: true, token: SHOWN })
       await report('connected')
       // It's add-on changed: Codex asks again, and the approval that was given is none of what waits now
       await report('needs_approval')
@@ -6513,9 +6535,10 @@ describe('displays and machines', () => {
       await says({ token: next, hooks: HOOKS })
       expect(await code(approve())).toBe('conflict')
       expect(await code(approve({ token: next }))).toBe('ok')
-      expect(await answers({ state: 'working' })).toBe(next)
+      expect(await answers({ state: 'working' })).toMatchObject({ token: next })
+      expect((await onSite()).approves).toEqual(['codex'])
       await report('needs_approval', '0.0.9')
-      expect((await onSite()).review).toEqual([])
+      expect(await onSite()).toMatchObject({ review: [], approves: [] })
     })
   })
 

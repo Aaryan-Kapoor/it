@@ -328,9 +328,11 @@ export default defineSchema({
         }),
       ),
     ),
+    /** The apps for which the machine says that it takes an approval of It's hooks from the site: none from an It that does not know of it. */
+    approves: v.optional(v.array(v.string())),
     /**
      * The person's approval of those, given on the site, one entry for each app: of which hooks,
-     * by their `token`, and how far it has got, as with `turnOn`. `open` says of one that is done
+     * by their `token` and as the person was shown them, and how far it has got, as with `turnOn`. `open` says of one that is done
      * whether the conversations open in the app's terminals took it up as well. One that is asked
      * for or at work and has said nothing more for `APPROVE_MS` was cut short.
      */
@@ -339,6 +341,7 @@ export default defineSchema({
         v.object({
           harness: v.string(),
           token: v.string(),
+          hooks: v.array(v.object({ event: v.string(), command: v.string() })),
           at: v.number(),
           state: v.union(v.literal('asked'), v.literal('working'), v.literal('failed'), v.literal('done')),
           why: v.optional(v.string()),

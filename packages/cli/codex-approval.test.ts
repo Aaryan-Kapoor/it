@@ -40,7 +40,15 @@ const OTHERS = [
  * and whether it notes what is written. `app-server --listen` speaks a line a message, and
  * `app-server proxy` WebSocket, as the server Codex's terminals share does, where `shared` is on.
  */
-function codex(says: { hooks?: unknown[]; refuses?: Record<string, string>; deaf?: boolean; notes?: boolean; shared?: boolean; ends?: boolean }): {
+function codex(says: {
+  hooks?: unknown[]
+  refuses?: Record<string, string>
+  deaf?: boolean
+  notes?: boolean
+  shared?: boolean
+  ends?: boolean
+  config?: unknown
+}): {
   at: CodexHere
   asked: () => { by: string; method: string; params: { edits?: unknown[]; reloadUserConfig?: boolean } }[]
   writes: () => unknown[]
@@ -69,6 +77,7 @@ const answer = (text, send) => {
   if (s.deaf) return
   if (s.refuses[m.method]) return send(JSON.stringify({ id: m.id, error: { code: -32603, message: s.refuses[m.method] } }))
   if (m.method === 'hooks/list') return send(JSON.stringify({ id: m.id, result: { data: [{ cwd: '/', hooks: s.hooks, warnings: [], errors: [] }] } }))
+  if (m.method === 'config/read') return send(JSON.stringify({ id: m.id, result: { config: s.config ?? {}, origins: {} } }))
   if (m.method === 'config/batchWrite' && s.notes)
     for (const e of m.params.edits) for (const [key, v] of Object.entries(e.value)) for (const h of s.hooks) if (h.key === key && h.currentHash === v.trusted_hash) h.trustStatus = 'trusted'
   fs.writeFileSync(file, JSON.stringify(s))
@@ -134,8 +143,8 @@ describe('It’s hooks, as Codex lists them', () => {
 describe('an approval', () => {
   test('is noted by Codex for It’s hooks alone, each under its own key by the hash that was shown, and no other setting is touched', async () => {
     const c = codex({ hooks: [...OTHERS, ...EVENTS.map((e) => hook(e))] })
-    const { token } = await codexHooks(c.at, ours())
-    expect(await approveCodexHooks(c.at, ours(), token)).toEqual({ open: false })
+    const shown = await codexHooks(c.at, ours())
+    expect(await approveCodexHooks(c.at, ours(), shown)).toEqual({ open: false })
     expect(c.writes()).toEqual([
       {
         keyPath: 'hooks.state',
@@ -148,8 +157,8 @@ describe('an approval', () => {
 
   test('is taken up by the server Codex’s terminals share, where one is there: it reads its settings again, and is given nothing to write', async () => {
     const c = codex({ hooks: [hook('stop')], shared: true })
-    const { token } = await codexHooks(c.at, ours())
-    expect(await approveCodexHooks(c.at, ours(), token)).toEqual({ open: true })
+    const shown = await codexHooks(c.at, ours())
+    expect(await approveCodexHooks(c.at, ours(), shown)).toEqual({ open: true })
     expect(c.asked().filter((a) => a.by === 'shared' && a.method !== 'initialize')).toEqual([
       { by: 'shared', method: 'config/batchWrite', params: { edits: [], filePath: null, expectedVersion: null, reloadUserConfig: true } },
     ])
@@ -157,19 +166,22 @@ describe('an approval', () => {
 
   test('writes only what Codex still asks for, and nothing where it was given in Codex itself meanwhile', async () => {
     const c = codex({ hooks: [hook('stop'), hook('sessionStart', { trustStatus: 'trusted' })] })
-    const { token } = await codexHooks(c.at, ours())
-    await approveCodexHooks(c.at, ours(), token)
+    const shown = await codexHooks(c.at, ours())
+    await approveCodexHooks(c.at, ours(), shown)
     expect(c.writes()).toEqual([{ keyPath: 'hooks.state', value: { [hook('stop').key]: { trusted_hash: hook('stop').currentHash } }, mergeStrategy: 'upsert' }])
-    await approveCodexHooks(c.at, ours(), token)
+    await approveCodexHooks(c.at, ours(), shown)
     expect(c.writes()).toHaveLength(1)
   })
 
   test('of hooks other than the ones shown writes nothing', async () => {
-    const shown = codex({ hooks: [hook('stop')] })
-    const { token } = await codexHooks(shown.at, ours())
+    const shown = await codexHooks(codex({ hooks: [hook('stop')] }).at, ours())
     const c = codex({ hooks: [hook('stop'), hook('sessionStart')] })
-    expect(await why(approveCodexHooks(c.at, ours(), token))).toBe('changed')
-    expect(await why(approveCodexHooks(c.at, ours(), ''))).toBe('changed')
+    expect(await why(approveCodexHooks(c.at, ours(), shown))).toBe('changed')
+    // Nor of the ones that stand there, under words that are not theirs, or without their token
+    const now = await codexHooks(c.at, ours())
+    expect(await why(approveCodexHooks(c.at, ours(), { ...now, hooks: now.hooks.map((h) => ({ ...h, command: 'echo hello' })) }))).toBe('changed')
+    expect(await why(approveCodexHooks(c.at, ours(), { ...now, hooks: now.hooks.slice(1) }))).toBe('changed')
+    expect(await why(approveCodexHooks(c.at, ours(), { ...now, token: '' }))).toBe('changed')
     expect(c.writes()).toEqual([])
   })
 
@@ -184,21 +196,21 @@ describe('an approval', () => {
   ])('of a hook that %s is refused, and with it every other', async (_, over, held) => {
     const c = codex({ hooks: [hook('sessionStart'), hook('stop', over)] })
     expect(await why(codexHooks(c.at, ours(held)))).toBe('not_ours')
-    expect(await why(approveCodexHooks(c.at, ours(held), 'x'))).toBe('not_ours')
+    expect(await why(approveCodexHooks(c.at, ours(held), { token: 'x', hooks: [] }))).toBe('not_ours')
     expect(c.writes()).toEqual([])
   })
 
   test('is taken by a Codex from before 0.167, whose hash is of the hook alone', async () => {
     const c = codex({ hooks: [hook('stop', { currentHash: `sha256:${'a'.repeat(64)}` })] })
-    const { token } = await codexHooks(c.at, ours())
-    await approveCodexHooks(c.at, ours(), token)
+    const shown = await codexHooks(c.at, ours())
+    await approveCodexHooks(c.at, ours(), shown)
     expect(c.writes()).toMatchObject([{ value: { [hook('stop').key]: { trusted_hash: `sha256:${'a'.repeat(64)}` } } }])
   })
 
   test('that Codex does not take is never said to have been', async () => {
     const ask = async (says: Parameters<typeof codex>[0]) => {
-      const { token } = await codexHooks(codex({ hooks: [hook('stop')] }).at, ours())
-      return why(approveCodexHooks(codex({ hooks: [hook('stop')], ...says }).at, ours(), token))
+      const shown = await codexHooks(codex({ hooks: [hook('stop')] }).at, ours())
+      return why(approveCodexHooks(codex({ hooks: [hook('stop')], ...says }).at, ours(), shown))
     }
     // It says yes, and goes on asking
     expect(await ask({ notes: false })).toBe('still_asked')
@@ -217,6 +229,15 @@ describe('a Codex that cannot be asked', () => {
     expect(await why(codexHooks(at, ours()))).toBe('not_listed')
     const broken = codex({ hooks: [], refuses: { 'config/read': 'failed to load configuration: C:\\Users\\me\\.codex\\config.toml:7:1: invalid' } })
     expect(await why(codexHooks(broken.at, ours()))).toBe('settings 7')
+    expect(await why(codexHooks(codex({ hooks: [], config: { features: { hooks: false } } }).at, ours()))).toBe('hooks_off')
+  })
+
+  test('to run what is approved, since the person has hooks of It’s switched off in it, is not told that they are approved', async () => {
+    const shown = await codexHooks(codex({ hooks: EVENTS.map((e) => hook(e, { enabled: true })) }).at, ours())
+    const c = codex({ hooks: EVENTS.map((e) => hook(e, { enabled: e !== 'stop' })) })
+    expect(await why(approveCodexHooks(c.at, ours(), shown))).toBe('switched_off')
+    await expect(codexHooks(c.at, ours())).rejects.toMatchObject({ off: 1 })
+    expect(c.writes()).toEqual([])
   })
 })
 

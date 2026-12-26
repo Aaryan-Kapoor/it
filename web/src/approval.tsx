@@ -2,7 +2,7 @@
 // person has approved it, and asks only in its own windows on that machine: here the person is
 // shown what it asks about, as Codex on that machine lists it, and answers for just that. The
 // machine then hands the answer to Codex by Codex's own means.
-import { APPROVE_MS, APPROVED_SAID_MS, APPROVES, newer } from '@it/protocol'
+import { APPROVE_MS, APPROVED_SAID_MS, APPROVES, newer, type ShownHook } from '@it/protocol'
 import { useConvex } from 'convex/react'
 import { type ReactNode, useEffect, useState } from 'react'
 import { appName } from './appmark'
@@ -18,7 +18,7 @@ import { withCode } from './update'
 export interface Review {
   harness: string
   token?: string
-  hooks?: { event: string; command: string }[]
+  hooks?: ShownHook[]
   why?: string
 }
 /** An approval given here, and how far its machine has got with it. */
@@ -31,7 +31,7 @@ export interface Approval {
   open?: boolean
 }
 interface On {
-  machine: { id: string; name: string; connectorVersion: string | null; review?: Review[]; approve?: Approval[] }
+  machine: { id: string; name: string; connectorVersion: string | null; review?: Review[]; approves?: string[]; approve?: Approval[] }
   app: { id: string; addon: string; detail?: string }
   online: boolean
   /** By the backend's clock, which is the one an approval was timed by. */
@@ -71,13 +71,16 @@ export function HooksApproved({ machine, app, now }: Omit<On, 'online'>) {
   )
 }
 
+/** Said of an approval that was not taken where its machine did not say why. */
+const NOT_KNOWN = 'Nothing was approved, and it is not known why.'
 /** Under an app that waits for the person's approval of It's hooks: what that means, and the button that shows them. */
 export function HooksToApprove({ machine, app, online, now, host }: On & { host: string | null }) {
   const [looking, setLooking] = useState<Review | null>(null)
   const name = appName(app.id)
   const on = <bdi>{theirs(machine.name)}</bdi>
   const review = machine.review?.find((r) => r.harness === app.id)
-  const given = machine.approve?.find((a) => a.harness === app.id)
+  // One that was given for other hooks than wait now says nothing of these. Why one was not taken is said until the machine says something new
+  const given = machine.approve?.find((a) => a.harness === app.id && (a.state === 'failed' || !review?.token || a.token === review.token))
   const under = given?.state === 'asked' || given?.state === 'working'
   const line = (said: ReactNode, tone?: 'bad') => (
     <span className="row-detail approve" data-tone={tone}>
@@ -97,11 +100,12 @@ export function HooksToApprove({ machine, app, online, now, host }: On & { host:
         Approved. Waiting for {on} to report it.
       </span>
     )
-  if (!review)
+  const failed = given?.state === 'failed'
+  if (!review && !failed)
     return line(
       !online ? (
         <>{on} is off. You can approve once it is on.</>
-      ) : newer(host, machine.connectorVersion) ? (
+      ) : !machine.approves?.includes(app.id) && newer(host, machine.connectorVersion) ? (
         <>
           {on} runs It {machine.connectorVersion}, which cannot take an approval from here. Update It there first.
         </>
@@ -111,15 +115,15 @@ export function HooksToApprove({ machine, app, online, now, host }: On & { host:
         </>
       ),
     )
-  if (!review.token || !review.hooks) return line(withCode(review.why ?? `${name} did not say what it wants approved.`))
-  const failed = given?.state === 'failed'
+  if (!review?.token || !review.hooks)
+    return failed ? line(withCode(given.why ?? NOT_KNOWN), 'bad') : line(withCode(review?.why ?? `${name} did not say what it wants approved.`))
   return (
     <span className="row-detail approve" data-tone={failed || under ? 'bad' : undefined}>
       <span className="approve-why">
         {!online ? (
           <>{on} is off. You can approve once it is on.</>
         ) : failed ? (
-          withCode(given.why ?? 'Nothing was approved, and it is not known why.')
+          withCode(given.why ?? NOT_KNOWN)
         ) : under ? (
           <>{on} did not say whether the approval was taken.</>
         ) : (
@@ -139,7 +143,7 @@ export function HooksToApprove({ machine, app, online, now, host }: On & { host:
 
 /**
  * The question itself: which machine, what runs there, and when. What is approved is what was
- * shown as the dialog opened, by its `token`. Where the machine lists something else by now, that
+ * shown as the dialog opened, by its `token` and in the very words that were on the screen. Where the machine lists something else by now, that
  * is said, and it has to be looked at before it can be approved. The button takes no press until
  * the hooks have been on the screen for a moment, as with a call's answers.
  */
@@ -184,7 +188,7 @@ function Approve({
     const taken = await take({
       what: 'this',
       was: 'approved',
-      take: (asker) => askNow(convex, api.machines.approve, { machineId: machine.id as Id<'machines'>, harness: app, token }, asker),
+      take: (asker) => askNow(convex, api.machines.approve, { machineId: machine.id as Id<'machines'>, harness: app, token, hooks: shown.hooks ?? [] }, asker),
     })
     if (taken) onClose()
   }

@@ -32,8 +32,8 @@ const stand = vi.hoisted(() => ({
   codexLists: { ok: true, token: 'token-1', hooks: [{ event: 'stop', command: 'it hook codex' }] } as Record<string, unknown>,
   codexRests: 'as it was',
   codexListed: 0,
-  /** The approvals handed to Codex, each by the token it was of, and what becomes of one. */
-  approved: [] as string[],
+  /** The approvals handed to Codex, each with the hooks it was of, and what becomes of one. */
+  approved: [] as { token: string; hooks: unknown[] }[],
   approveAnswer: { ok: true, open: true } as Record<string, unknown>,
   /** What the connector watches the backend for, by the name of the function, and how to tell it something new. */
   watching: new Map<string, (value: any) => void>(),
@@ -332,8 +332,8 @@ vi.mock('./src/setup', async (original) => {
       stand.codexListed++
       return stand.codexLists
     },
-    approveHooks: async (_command: unknown, token: string) => {
-      stand.approved.push(token)
+    approveHooks: async (_command: unknown, shown: { token: string; hooks: unknown[] }) => {
+      stand.approved.push(shown)
       if (stand.approveAnswer.ok) stand.found = stand.found.map((h) => (h.id === 'codex' ? { ...h, addon: 'connected' } : h))
       return stand.approveAnswer
     },
@@ -435,8 +435,8 @@ vi.mock('./src/lib', async (original) => {
       if (name === 'delivery:handedOff') return { already: false }
       // It takes a machine's word that it is at work on turning an add-on back on, as it does where it was asked
       if (name === 'machines:turningOn') return true
-      // And at an approval, with the token of the hooks that the person approved
-      if (name === 'machines:approving') return 'token-1'
+      // And at an approval, with the hooks that the person approved, as they were shown them
+      if (name === 'machines:approving') return { token: 'token-1', hooks: [{ event: 'stop', command: 'it hook codex' }] }
       return null
     },
   }
@@ -9751,7 +9751,9 @@ describe('an agent app that has It’s add-on turned off', () => {
 
 describe('the hooks of It’s that Codex asks the person to approve', () => {
   const WAITS = [{ id: 'codex', version: '0.179.0', addon: 'needs_approval' }]
-  const me = (over: Record<string, unknown> = {}) => stand.watching.get('machines:me')!({ wanted: ['codex'], review: [], approve: [], ...over })
+  const me = (over: Record<string, unknown> = {}) =>
+    stand.watching.get('machines:me')!({ wanted: ['codex'], review: [], approves: ['codex'], approve: [], ...over })
+  const SHOWN = { token: 'token-1', hooks: [{ event: 'stop', command: 'it hook codex' }] }
   const told = () => stand.calls.filter((c) => c.name === 'machines:review').map((c) => c.args)
   const answered = () => stand.calls.filter((c) => c.name === 'machines:approving').map((c) => c.args)
   const asked = (over: Record<string, unknown> = {}) =>
@@ -9798,6 +9800,33 @@ describe('the hooks of It’s that Codex asks the person to approve', () => {
     expect(told()).toHaveLength(2)
   })
 
+  test('or that nothing waits, is what a machine says first: by that It knows that it takes an approval from the site', async () => {
+    vi.useFakeTimers({ toFake: ['Date', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
+    await start('socket', { wanted: ['codex'], found: [{ ...WAITS[0]!, addon: 'connected' }] })
+    me({ approves: [] })
+    await pass(4)
+    expect(told()).toEqual([{ harness: 'codex' }])
+    me()
+    await pass(60)
+    expect([told().length, stand.codexListed]).toEqual([1, 0])
+  })
+
+  test('that It did not take word of are told again, and not over and over', async () => {
+    await waiting()
+    stand.answer = (name) => {
+      if (name === 'machines:review') throw new Error('no connection')
+      return undefined
+    }
+    me({ approves: [] })
+    await pass(60)
+    const tried = told().length
+    expect(tried).toBeGreaterThan(1)
+    expect(tried).toBeLessThan(4)
+    stand.answer = null
+    await pass(40)
+    expect(told().length).toBeGreaterThan(tried)
+  })
+
   test('are approved in Codex only where It says that the person approved them, and as It names them, once', async () => {
     await waiting()
     me()
@@ -9806,10 +9835,10 @@ describe('the hooks of It’s that Codex asks the person to approve', () => {
     // A token beside the asking is not gone by: what counts is what It answers this machine with
     asked({ token: 'another' })
     await pass(2)
-    expect(stand.approved).toEqual(['token-1'])
+    expect(stand.approved).toEqual([SHOWN])
     expect(answered()).toEqual([
       { harness: 'codex', state: 'working' },
-      { harness: 'codex', state: 'done', open: true },
+      { harness: 'codex', token: 'token-1', state: 'done', open: true },
     ])
     expect(said).toContain('Codex: It’s hooks were approved, as the person did on the site')
     // The site has Codex as it is now before it is told that this is over
@@ -9821,17 +9850,33 @@ describe('the hooks of It’s that Codex asks the person to approve', () => {
     expect(stand.approved).toHaveLength(1)
   })
 
-  test.each([[false], [null], [true], [undefined]])('are not approved where It answers with no hooks that the person approved (%s)', async (answer) => {
+  test('that were approved, and It did not hear so, are said to be until it has', async () => {
     await waiting()
-    stand.answer = (name) => (name === 'machines:approving' ? (answer ?? null) : undefined)
+    let lost = 0
+    stand.answer = (name, args) => {
+      if (name === 'machines:approving' && args.state === 'done' && lost++ < 3) throw new Error('no connection')
+      return undefined
+    }
     asked()
-    await pass(3)
-    expect(stand.approved).toEqual([])
+    await pass(12)
+    expect(answered().filter((a) => a.state === 'done')).toHaveLength(4)
+    expect(stand.approved).toHaveLength(1)
   })
+
+  test.each([[false], [null], [true], [undefined], ['token-1'], [{ token: 'token-1' }]])(
+    'are not approved where It answers with no hooks that the person approved (%s)',
+    async (answer) => {
+      await waiting()
+      stand.answer = (name) => (name === 'machines:approving' ? (answer ?? null) : undefined)
+      asked()
+      await pass(3)
+      expect(stand.approved).toEqual([])
+    },
+  )
 
   test('are not approved in a Codex that the person has not connected on this machine', async () => {
     await waiting()
-    stand.watching.get('machines:me')!({ wanted: [], review: [], approve: [{ harness: 'codex', at: Date.now(), state: 'asked' }] })
+    stand.watching.get('machines:me')!({ wanted: [], review: [], approves: ['codex'], approve: [{ harness: 'codex', at: Date.now(), state: 'asked' }] })
     await pass(2)
     expect(stand.approved).toEqual([])
     expect(answered().at(-1)).toMatchObject({ state: 'failed', why: expect.stringContaining('nothing was approved') })
@@ -9845,7 +9890,7 @@ describe('the hooks of It’s that Codex asks the person to approve', () => {
     stand.codexLists = { ok: true, token: 'token-2', hooks: [{ event: 'stop', command: 'it hook codex' }] }
     asked()
     await pass(2)
-    expect(answered().at(-1)).toEqual({ harness: 'codex', state: 'failed', why: stand.approveAnswer.why })
+    expect(answered().at(-1)).toEqual({ harness: 'codex', token: 'token-1', state: 'failed', why: stand.approveAnswer.why })
     expect(told().at(-1)).toMatchObject({ token: 'token-2' })
     expect(stand.calls.findLastIndex((c) => c.name === 'machines:review')).toBeLessThan(stand.calls.findLastIndex((c) => c.name === 'machines:approving'))
     // The log has the word for it, and not the sentence

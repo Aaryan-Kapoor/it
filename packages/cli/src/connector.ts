@@ -6914,7 +6914,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * Doing what the person asked for on the site of one of this machine's agent apps, once for each
    * asking. `claim` tells It that this machine is at work on it, and answers with nothing, or
    * false, where It has no such asking: only one that It has taken this machine's word for is
-   * acted on. `within` is how long It takes an asking to be at work. What is returned is given
+   * acted on, with what It answered. `within` is how long It takes an asking to be at work. What is returned is given
    * each asking as It says them, however often it says one.
    */
   const onceAsked = (claim: (harness: string) => Promise<unknown>, within: number, work: (harness: string, claimed: unknown) => Promise<void>) => {
@@ -6956,7 +6956,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           gaveUp.set(harness, at)
           return
         }
-        if (claimed !== true && typeof claimed !== 'string') {
+        if (!claimed) {
           begunHere.delete(harness)
           return
         }
@@ -6997,11 +6997,13 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   )
   /** Whether It takes what waits for the person's approval here, as one from before the site could give it does not. */
   let takesReview = false
-  /** What It was last told of that, while something waits. */
+  /** What It was last told of that, which begins with nothing: that alone says that this machine takes an approval from the site. */
   let reviewTold: string | undefined
   /** What Codex's last answer rested on, and when it is asked again though that is the same. */
   let reviewOf: string | undefined
   let reviewNext = 0
+  /** Until when nothing is told, after It did not take what it was told. */
+  let reviewAgain = 0
   let reviewing = false
   /**
    * Tells It which hooks of It's Codex asks the person to approve, as Codex lists them here, while
@@ -7010,11 +7012,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    * every half hour, or every five minutes where it did not say.
    */
   const tellReview = async () => {
-    if (!takesReview || reviewing || closing) return
+    if (!takesReview || reviewing || closing || steady() < reviewAgain) return
     const waits = chosen('codex') && found.some((h) => h.id === 'codex' && h.addon === 'needs_approval')
-    if (!waits && reviewTold === undefined) return
     const rests = waits ? hooksStandOn() : undefined
-    if (waits && rests === reviewOf && steady() < reviewNext) return
+    if (rests === reviewOf && reviewTold !== undefined && (!waits || steady() < reviewNext)) return
     reviewing = true
     reviewOf = rests
     reviewNext = steady() + 30 * 60_000
@@ -7028,25 +7029,29 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       const text = JSON.stringify(what)
       if (text === reviewTold) return
       await call('mutation', api.machines.review, { harness: 'codex', ...what })
-      reviewTold = waits ? text : undefined
+      reviewTold = text
     } catch (err) {
       seldom('review', `could not tell It which hooks wait for approval (${why(err)}); trying again`)
-      reviewNext = steady() + 30_000
+      // Told as if for the first time, in half a minute
+      reviewTold = undefined
+      reviewAgain = steady() + 30_000
     } finally {
       reviewing = false
     }
   }
   // Handing the person's approval of It's hooks to Codex, as they gave it on the site. What was
   // approved, It says as it takes this machine's word that it is at work: the hooks the person was
-  // shown, and Codex is given an approval of those or of none (`approveHooks`).
+  // shown, and Codex is given an approval of those or of none (`approveHooks`). What became of it is
+  // told until It has heard, for as long as It would still take it, and is named by what was approved.
   const approveAsked = onceAsked(
     (harness) => call('mutation', api.machines.approving, { harness, state: 'working' }),
     APPROVE_MS,
-    async (harness, shown) => {
+    async (harness, claimed) => {
+      const { token, hooks } = claimed as { token?: unknown; hooks?: unknown }
       const answer =
-        typeof shown !== 'string' || !(APPROVES as readonly string[]).includes(harness) || !chosen(harness)
+        typeof token !== 'string' || !Array.isArray(hooks) || !(APPROVES as readonly string[]).includes(harness) || !chosen(harness)
           ? { ok: false as const, why: 'That agent app is not connected on this machine, so nothing was approved.', code: 'not_chosen' }
-          : await approveHooks(codexIn(harnessEnv()), shown)
+          : await approveHooks(codexIn(harnessEnv()), { token, hooks })
       say(
         answer.ok ? `${labelOf(harness)}: It’s hooks were approved, as the person did on the site` : `${labelOf(harness)}: hooks_not_approved: ${answer.code}`,
       )
@@ -7056,11 +7061,15 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         await tellReview()
       }
       await lookAfresh()
-      await call(
-        'mutation',
-        api.machines.approving,
-        answer.ok ? { harness, state: 'done', open: answer.open } : { harness, state: 'failed', why: answer.why },
-      ).catch(() => {})
+      const over = answer.ok ? { harness, token, state: 'done', open: answer.open } : { harness, token, state: 'failed', why: answer.why }
+      for (let wait = 1000; !closing && wait < 60_000; wait *= 2) {
+        const heard = await call('mutation', api.machines.approving, over).then(
+          () => true,
+          () => false,
+        )
+        if (heard) break
+        await new Promise((resolve) => setTimeout(resolve, wait).unref())
+      }
     },
   )
   // What is installed on the machine is looked at when the connector starts, when what is
@@ -7162,17 +7171,16 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       upgrade?: { state: string; version?: string } | null
       turnOn?: { harness: string; state: string; at?: number }[]
       review?: { harness: string }[]
+      approves?: string[]
       approve?: { harness: string; state: string; at?: number }[]
     }) => {
       if (me.upgrade?.state === 'asked') void upgradeAsked(me.upgrade.version)
       for (const t of me.turnOn ?? []) turnOnAsked(t)
       for (const a of me.approve ?? []) approveAsked(a)
-      takesReview = me.review !== undefined
-      // It has nothing of what it was told waits here, as after the first report of a connector of another version: told again
-      if (me.review && !me.review.length && reviewTold !== undefined && !reviewing) {
-        reviewTold = undefined
-        reviewNext = 0
-      }
+      takesReview = me.approves !== undefined
+      // It has nothing of what this machine told it, as after the first report of a connector of another version: told again
+      const lost = !me.approves?.includes('codex') || (reviewTold !== '{}' && !me.review?.some((r) => r.harness === 'codex'))
+      if (lost && !reviewing) reviewTold = undefined
       // A conversation the person asked to have stopped is stopped. One that It has down as
       // running and that is not, which a connector that died leaves behind, is said to be over.
       for (const r of me.runs ?? []) {

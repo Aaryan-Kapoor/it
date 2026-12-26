@@ -13,10 +13,10 @@
  *
  * What is approved is held to three things. It is It's plugin alone, by the name Codex has it
  * under: a hook of another plugin, of the person's own or of a project is never written, and
- * there is no way of asking for one. It is what It itself wrote: each hook runs It's one command,
- * and the plugin Codex runs holds, byte for byte, what is in It's folder. And it is what the
- * person was shown: `token` stands for the hooks and their hashes as they were listed for the
- * site, and one that no longer fits approves nothing.
+ * there is no way of asking for one. It is what It writes: each hook runs It's one command, and
+ * the plugin Codex runs holds, byte for byte, what this It writes for it. And it is what the
+ * person was shown: the very events and commands that were on their screen, with `token`, which
+ * stands for those and for Codex's hash of each, are held to what Codex lists as it is approved.
  */
 import { type ChildProcessWithoutNullStreams, spawn } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
@@ -27,18 +27,20 @@ export interface CodexHere {
   env: NodeJS.ProcessEnv
   cwd: string
 }
-/** What It wrote for Codex: the plugin's name there, the one command its hooks run, and what the plugin holds (`codexPluginHash`), in It's folder and in Codex's copy. */
+/** What It writes for Codex: the plugin's name there, the one command its hooks run, and what the plugin holds (`pluginHash` in setup.ts), as this It writes it and in Codex's copy. */
 export interface Ours {
   plugin: string
   command: string
   wrote: string | null
   runs: string | null
 }
-/** The hooks of It's that Codex has, as the person is shown them, and what stands for exactly those. */
-export interface Hooks {
+/** Hooks of It's as the person is shown them, and what stands for exactly those as Codex has them. */
+export interface Shown {
   token: string
   hooks: { event: string; command: string }[]
-  /** Whether Codex still asks for any of them. */
+}
+/** The same as Codex lists them now, with whether it still asks for any. */
+export interface Hooks extends Shown {
   waiting: boolean
 }
 /** Why nothing was approved, in a word for the log. The words for the person are It's own (setup.ts), never Codex's, which can hold a path. */
@@ -51,6 +53,9 @@ export type Why =
   | 'unknown'
   // Its settings file has a mistake in it
   | 'settings'
+  // It runs no hook at all, or has some of It's switched off: approved, they would still not run
+  | 'hooks_off'
+  | 'switched_off'
   // It has no hook under It's name, or one that It did not write
   | 'not_listed'
   | 'not_ours'
@@ -64,6 +69,8 @@ export class NotApproved extends Error {
     readonly why: Why,
     /** The line of Codex's settings file that it could not read, where it said one. */
     readonly line?: number,
+    /** How many of It's hooks are switched off, where that is why. */
+    readonly off?: number,
   ) {
     super(why)
   }
@@ -83,6 +90,8 @@ interface Listed {
   command: string | null
   currentHash: string
   trustStatus: string
+  /** Whether the person has it switched on in Codex, which is apart from whether they trust it. */
+  enabled?: boolean
 }
 type Ask = (method: string, params: unknown) => Promise<unknown>
 
@@ -267,11 +276,11 @@ async function itsHooks(at: CodexHere, ours: Ours, ask: Ask): Promise<Listed[]> 
   if (!Array.isArray(answer?.data)) throw new NotApproved('unknown')
   const listed = answer.data.flatMap((entry) => entry?.hooks ?? []).filter((h) => (h as Listed | null)?.pluginId === ours.plugin)
   if (!listed.length) {
-    // Codex lists no plugin's hook where it cannot read its settings, and says nothing of that here
-    await ask('config/read', { includeLayers: false }).catch((err) => {
+    // Codex lists no plugin's hook where it cannot read its settings, or has hooks turned off in them, and says neither here
+    const settings = (await ask('config/read', { includeLayers: false }).catch((err) => {
       if (lineIn(err) !== undefined) throw new NotApproved('settings', lineIn(err))
-    })
-    throw new NotApproved('not_listed')
+    })) as { config?: { features?: { hooks?: unknown } | null } } | undefined
+    throw new NotApproved(settings?.config?.features?.hooks === false ? 'hooks_off' : 'not_listed')
   }
   if (!listed.every(isListed)) throw new NotApproved('unknown')
   const right =
@@ -287,6 +296,8 @@ async function itsHooks(at: CodexHere, ours: Ours, ask: Ask): Promise<Listed[]> 
         (!h.currentHash.includes('/') || h.currentHash.endsWith(`/${ours.wrote}`)),
     )
   if (!right) throw new NotApproved('not_ours')
+  const off = listed.filter((h) => h.enabled === false).length
+  if (off) throw new NotApproved('switched_off', undefined, off)
   return listed
 }
 
@@ -304,16 +315,18 @@ export const codexHooks = (at: CodexHere, ours: Ours): Promise<Hooks> => ownServ
 const written = (ask: Ask, edits: unknown[]) => ask('config/batchWrite', { edits, filePath: null, expectedVersion: null, reloadUserConfig: true })
 
 /**
- * Has Codex note the person's approval of It's hooks, where they are still the ones `token`
- * stands for. Throws `NotApproved` with why not, and resolves only once Codex itself says that
+ * Has Codex note the person's approval of It's hooks, where they are still the ones they were
+ * `shown`. Throws `NotApproved` with why not, and resolves only once Codex itself says that
  * it asks for none of them any more. `open` then says whether the server that Codex's terminals
  * share took the approval up, and with it the conversations open there. One that is open in a
  * server of its own goes on without the hooks until it is opened again.
  */
-export async function approveCodexHooks(at: CodexHere, ours: Ours, token: string): Promise<{ open: boolean }> {
+export async function approveCodexHooks(at: CodexHere, ours: Ours, shown: Shown): Promise<{ open: boolean }> {
   await ownServer(at, async (ask) => {
     const listed = await itsHooks(at, ours, ask)
-    if (asShown(listed).token !== token) throw new NotApproved('changed')
+    const now = asShown(listed)
+    if (now.token !== shown.token || JSON.stringify(now.hooks) !== JSON.stringify(shown.hooks.map(({ event, command }) => ({ event, command }))))
+      throw new NotApproved('changed')
     // Each by its own key: what else stands under `hooks.state` is the person's, and stays
     const value = Object.fromEntries(listed.filter(asks).map((h) => [h.key, { trusted_hash: h.currentHash }]))
     // Approved in Codex itself meanwhile, there is nothing left to note
