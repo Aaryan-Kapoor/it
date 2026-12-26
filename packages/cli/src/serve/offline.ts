@@ -965,7 +965,7 @@ export interface Given {
   body: Uint8Array | string
 }
 /** Every request a page makes, answered: It's frame once, its own files, and It's script; and null, which refuses it, for anything else at all. Its files are read one after another, so that how much it has been given is known before the next. */
-export function answers(page: PageToDraw, origin: string): (asked: Asked) => Promise<Given | null> {
+export function answers(page: PageToDraw, origin: string, follows = false): (asked: Asked) => Promise<Given | null> {
   let given = 0
   let last: Promise<unknown> = Promise.resolve()
   const next = (file: string): Promise<Uint8Array | null> => {
@@ -996,7 +996,7 @@ export function answers(page: PageToDraw, origin: string): (asked: Asked) => Pro
     // It's own frame, once, for the first document of all
     if (file === HOLDER && asked.first && asked.document && !framed) {
       framed = true
-      return give(holder(page.state, page.revision), 'text/html; charset=utf-8', 200, holderPolicy(origin))
+      return give(holder(page.state, page.revision, follows), 'text/html; charset=utf-8', 200, holderPolicy(origin))
     }
     if (file === '__it/runtime.js') return give(RUNTIME, 'text/javascript; charset=utf-8')
     if (file === '__it/keep') return give('', 'text/plain', 204)
@@ -1287,10 +1287,15 @@ async function withIt(bytes: Uint8Array, version: number, origin: string): Promi
  * The document It frames the page in, as the site does: the page fills it, sandboxed, and is
  * answered when It's script in it says hello with its channel and the page's kept state, once,
  * and takes nothing back.
+ *
+ * `follows` has the frame be light or dark with the screen. From macOS 27 WebKit tells a page that
+ * the screen is as its frame is, and one that is neither counts as light. Chrome goes by the screen
+ * whatever the frame is, and there a frame that follows it makes a page that names no colours look
+ * other in dark than in light, so that two pictures of it would be kept where one is enough.
  */
-function holder(state: unknown, revision: number): string {
+function holder(state: unknown, revision: number, follows: boolean): string {
   const said = JSON.stringify({ type: 'it:state', state: state ?? {}, revision: Number(revision) || 0 }).replace(/</g, '\\u003c')
-  return `<!doctype html><html><head><meta charset="utf-8"><style>html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;border:0;width:100%;height:100%;color-scheme:normal}</style></head><body><iframe sandbox="allow-scripts" src="/index.html"></iframe><script>(() => {
+  return `<!doctype html><html><head><meta charset="utf-8"><style>html{color-scheme:${follows ? 'light dark' : 'normal'}}html,body{margin:0;height:100%;overflow:hidden}iframe{display:block;border:0;width:100%;height:100%;color-scheme:${follows ? 'inherit' : 'normal'}}</style></head><body><iframe sandbox="allow-scripts" src="/index.html"></iframe><script>(() => {
   const frame = document.querySelector('iframe')
   let given = false
   addEventListener('message', (e) => {
