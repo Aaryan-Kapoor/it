@@ -892,7 +892,8 @@ describe('a page whose frame the browser ended, as where it had used up its memo
     await render(1)
     for (let n = 0; n < 5; n++) expect([n, await ends()]).toEqual([n, STOPPED])
     expect(await ends()).toBe(EACH_TIME)
-    await later(86_400_000)
+    // An hour, which is twelve times the longest it ever waits before it tries a page again
+    await later(3_600_000)
     expect([frames().length, asked('mounts:openPage').length]).toEqual([0, 6])
     newest = 2
     await render(2)
@@ -910,7 +911,8 @@ describe('a page whose frame the browser ended, as where it had used up its memo
     await documentIn(frames()[0]!)
     await later(3_600_000)
     expect(frames().length).toBe(1)
-  }, 30_000)
+    // Twelve showings, each waited for until it has ended, are needed to see it counted and counted anew. A busy Mac took 20 seconds over them
+  }, 90_000)
 })
 
 describe('a page that is open as the site starts again by itself', () => {
