@@ -8,7 +8,8 @@
 // machine.
 import { type ChildProcess, execFile, execFileSync, type SpawnSyncReturns, spawn, spawnSync } from 'node:child_process'
 import { createHash, randomBytes } from 'node:crypto'
-import {
+import { once } from 'node:events'
+import fs, {
   chmodSync,
   copyFileSync,
   cpSync,
@@ -27,6 +28,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import http from 'node:http'
+import { syncBuiltinESMExports } from 'node:module'
 import type net from 'node:net'
 import os from 'node:os'
 import path from 'node:path'
@@ -131,6 +133,13 @@ const inBackend = (...parts: string[]) => path.join(folder, 'backend', ...parts)
 const database = () => inBackend('db.sqlite3')
 const lock = () =>
   readJson<{ pid: number; started: string; where: string; holder: string; api?: string; program?: number; programStarted?: string }>(inBackend('lock'))
+/** What a lock says of the installation it was made on: on Linux, where that has a word for itself. */
+const onInstallation = process.platform === 'linux' && existsSync('/etc/machine-id') ? { installation: expect.stringMatching(/^[0-9a-f]{32}$/) } : {}
+/** Whether the system is asked to keep a lock for a service here as well: on Linux, where the folder is on a disk that no other computer writes to. */
+const systemKeeps =
+  process.platform === 'linux' && [0xef53, 0x58465342, 0x9123683e, 0xf2f52010, 0x2fc12fc1].includes(Number(fs.statfsSync(os.tmpdir()).type) >>> 0)
+/** What the lock of a service that runs says beside its holder, for that and for where it was made. */
+const onItsDisk = { ...onInstallation, ...(systemKeeps ? { kept: expect.any(Number) } : {}) }
 /** What is noted of the database, in the file beside it. */
 const note = () => JSON.parse(readFileSync(inBackend('data.json'), 'utf8')) as Record<string, unknown>
 const noted = (change: Record<string, unknown>) => writeFileSync(inBackend('data.json'), JSON.stringify({ ...note(), ...change }))
@@ -1146,7 +1155,11 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     expect(lock()).toMatchObject({ pid: holder.child.pid, api: backendAt(holder.base).api })
     expect(await Promise.all(all.map((one) => healthy(one.base)))).toEqual(all.map((one) => one === holder))
     // Nothing is left of how the lock was taken
-    expect(readdirSync(inBackend()).filter((name) => name.startsWith('lock'))).toEqual(['lock'])
+    expect(
+      readdirSync(inBackend())
+        .filter((name) => name.startsWith('lock'))
+        .sort(),
+    ).toEqual(['lock', ...(systemKeeps ? ['lock.kept'] : [])])
     return holder
   }
 
@@ -1154,6 +1167,7 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     const backend = await start(makeConfig())
     const held = lock()!
     expect(held).toEqual({
+      ...onItsDisk,
       pid: process.pid,
       started: startOf(process.pid),
       where: expect.any(String),
@@ -1406,6 +1420,7 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     expect(startOf(left!)).toEqual(expect.any(String))
     // The lock says where a program was to answer, and names none
     expect(lock()).toEqual({
+      ...onItsDisk,
       pid: first.child.pid,
       started: expect.any(String),
       where: expect.any(String),
@@ -2087,7 +2102,8 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     mkdirSync(inBackend('lock.after.aaaaaaaaaaaaaaaa'))
     writeFileSync(inBackend('lock.after.aaaaaaaaaaaaaaaa', 'kept.txt'), 'a folder of the person’s')
     for (const name of [...its, ...theirs]) utimesSync(inBackend(name), long, long)
-    const beside = () => within(inBackend()).filter((file) => path.basename(file.split(' ')[0]!) !== 'lock' && file.startsWith(inBackend('lock')))
+    const beside = () =>
+      within(inBackend()).filter((file) => !['lock', 'lock.kept'].includes(path.basename(file.split(' ')[0]!)) && file.startsWith(inBackend('lock')))
     const before = beside()
     const backend = await start(config)
     expect(beside()).toEqual(before.filter((file) => !its.some((name) => file.startsWith(`${inBackend(name)} `))))
@@ -2401,6 +2417,224 @@ describe.skipIf(!program || windows)('one backend program at a time on a folder'
     expect(lock()).toMatchObject({ pid: process.pid, program: expect.any(Number) })
     await backend.stop()
   }, 300_000)
+
+  // The kinds of disk are said by the number Linux gives each
+  const EXT4 = 0xef53
+  describe.skipIf(process.platform !== 'linux' || !existsSync('/etc/machine-id'))('a lock whose holder had the system keep one as well', () => {
+    const EARLIER = '00000000-1111-4222-8333-444444444444'
+    const mine = async () => {
+      let its: { where: string; installation?: string } | null = null
+      await alone('mine', async () => {
+        its = readJson(path.join(folder, 'mine.lock'))
+      })
+      return its!
+    }
+    /** Another program that has the system keep the lock for it, until it is killed. */
+    const keeper = async () => {
+      await bundled(
+        'keeper.mjs',
+        `import { keep } from './src/serve/system-lock'\nconsole.log(keep(process.argv[2]) !== undefined)\nsetInterval(() => {}, 1000)`,
+      )
+      const child = spawn(process.execPath, [path.join(scratch, 'keeper.mjs'), path.join(folder, 'left.lock.kept')], { stdio: ['ignore', 'pipe', 'inherit'] })
+      const [said] = await once(child.stdout!, 'data')
+      expect(String(said).trim()).toBe('true')
+      return () => {
+        child.kill('SIGKILL')
+        return child.exitCode === null && child.signalCode === null ? once(child, 'exit') : undefined
+      }
+    }
+    /** What another program is told that asks whether the system keeps a lock on that file. */
+    const asked = async (name: string) => {
+      await bundled('asked.mjs', `import { isKept } from './src/serve/system-lock'\nconsole.log(isKept(process.argv[2]))`)
+      return execFileSync(process.execPath, [path.join(scratch, 'asked.mjs'), path.join(folder, name)], { encoding: 'utf8' }).trim()
+    }
+    /**
+     * A lock that was left in the folder, the computer having been started so many milliseconds
+     * after it was last touched, on a disk of that kind. Answers whether another program is given
+     * the lock at once. Where its holder is to be there still, it touches the lock all the while.
+     */
+    const given = async (left: { where: string; installation?: string; kept?: number }, kind: number, startedAfter: number, there: boolean) => {
+      const file = path.join(folder, 'left.lock')
+      writeFileSync(
+        file,
+        JSON.stringify({ pid: 1, started: 'before', holder: 'fedcba9876543210', kept: statSync(`${file}.kept`, { throwIfNoEntry: false })?.ino, ...left }),
+      )
+      const touched = statSync(file).ctimeMs
+      const [uptime, statfs] = [vi.spyOn(os, 'uptime').mockImplementation(() => (Date.now() - touched - startedAfter) / 1000), fs.statfsSync]
+      fs.statfsSync = (() => ({ type: kind })) as unknown as typeof fs.statfsSync
+      syncBuiltinESMExports()
+      const holder = there ? setInterval(() => utimesSync(file, new Date(), new Date()), 100) : undefined
+      await pause(200)
+      const began = performance.now()
+      try {
+        return await alone('left', async () => performance.now() - began < 5000, 0).catch((err: Problem) => err.code)
+      } finally {
+        clearInterval(holder)
+        uptime.mockRestore()
+        fs.statfsSync = statfs
+        syncBuiltinESMExports()
+        rmSync(file, { force: true })
+      }
+    }
+
+    test('that this very computer left on a disk of its own as it was cut off is taken over at once', async () => {
+      writeFileSync(path.join(folder, 'left.lock.kept'), '')
+      const { where, installation } = await mine()
+      expect(installation).toMatch(/^[0-9a-f]{32}$/)
+      // What is written is not the word the system has for itself
+      expect(installation).not.toBe(readFileSync('/etc/machine-id', 'utf8').trim())
+      const before = where.replace(/^\S+/, EARLIER)
+      for (const kind of [EXT4, 0x58465342, 0x9123683e, 0xf2f52010, 0x2fc12fc1])
+        expect(await given({ where: before, installation }, kind, 10_050, false)).toBe(true)
+      // As a system of 32 bits gives the number of Btrfs
+      expect(await given({ where: before, installation }, 0x9123683e | 0, 10_050, false)).toBe(true)
+      // Nothing is left of how the disk was asked for its time
+      expect(readdirSync(folder).filter((name) => name.startsWith('left.lock.'))).toEqual(['left.lock.kept'])
+    }, 60_000)
+
+    test('is left to a holder that lives in another container, however long it is silent', async () => {
+      const [start] = (await mine()).where.split(' ')
+      const kill = await keeper()
+      try {
+        const began = performance.now()
+        expect(await given({ where: `${start} pid:[4026530000]` }, EXT4, 60_000, false)).toBe('busy')
+        expect(performance.now() - began).toBeGreaterThan(29_000)
+      } finally {
+        await kill()
+      }
+    }, 60_000)
+
+    test('is kept by its holder until it lets go, also once its own lock has stopped being its own', async () => {
+      const statfs = fs.statfsSync
+      fs.statfsSync = (() => ({ type: EXT4 })) as unknown as typeof fs.statfsSync
+      syncBuiltinESMExports()
+      try {
+        await alone(
+          'spoilt',
+          async () => {
+            expect(await asked('spoilt.lock.kept')).toBe('true')
+            // It cannot read its lock, and looks at it every five seconds
+            writeFileSync(path.join(folder, 'spoilt.lock'), '')
+            await pause(6000)
+            // Whatever it does with its folder may take a while yet to stop
+            expect(await asked('spoilt.lock.kept')).toBe('true')
+          },
+          0,
+          true,
+        )
+      } finally {
+        fs.statfsSync = statfs
+        syncBuiltinESMExports()
+      }
+      expect(await asked('spoilt.lock.kept')).toBe('false')
+    }, 30_000)
+
+    test('is had all the same where the disk is too full to say that the system keeps one', async () => {
+      const [statfs, open] = [fs.statfsSync, fs.openSync]
+      let writes = 0
+      fs.statfsSync = (() => ({ type: EXT4 })) as unknown as typeof fs.statfsSync
+      fs.openSync = ((file: string, ...how: [string, number?]) => {
+        if (/full\.lock\.[0-9a-f]{16}\.tmp$/.test(file) && ++writes === 2) throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' })
+        return open(file, ...how)
+      }) as typeof fs.openSync
+      syncBuiltinESMExports()
+      try {
+        const its = () => alone('full', async () => readJson<{ kept?: number }>(path.join(folder, 'full.lock')), 0, true)
+        const first = await its()
+        expect(writes).toBe(2)
+        expect(first).toMatchObject({ pid: process.pid })
+        expect(first).not.toHaveProperty('kept')
+        // And the next is not told that another has it
+        expect(await its()).toMatchObject({ pid: process.pid, kept: expect.any(Number) })
+      } finally {
+        fs.statfsSync = statfs
+        fs.openSync = open
+        syncBuiltinESMExports()
+      }
+    })
+
+    test('is kept by a service for as long as it has its own, and said to be only where the disk is one of its own', async () => {
+      const statfs = fs.statfsSync
+      const on = async (kind: number) => {
+        fs.statfsSync = (() => ({ type: kind })) as unknown as typeof fs.statfsSync
+        syncBuiltinESMExports()
+        try {
+          return await alone(
+            'its',
+            async () => ({ ...readJson<{ kept?: number }>(path.join(folder, 'its.lock')), there: existsSync(path.join(folder, 'its.lock.kept')) }),
+            0,
+            true,
+          )
+        } finally {
+          fs.statfsSync = statfs
+          syncBuiltinESMExports()
+        }
+      }
+      expect(await on(0x6969)).toMatchObject({ there: false })
+      expect(await on(0x6969)).not.toHaveProperty('kept')
+      expect(await on(EXT4)).toMatchObject({ kept: expect.any(Number), there: true })
+      expect(readdirSync(folder).filter((name) => name.startsWith('its.lock'))).toEqual([])
+    })
+
+    test('is watched as any lock from elsewhere is, and left to a holder that touches it, where any of that is not so', async () => {
+      const { where, installation } = await mine()
+      const before = where.replace(/^\S+/, EARLIER)
+      const left = { where: before, installation }
+      const [start, numbers] = where.split(' ')
+      const container = { where: `${start} pid:[4026530000]`, installation }
+      // Nothing is known of the lock the system keeps while its file is not there
+      expect(await given(left, EXT4, 60_000, true)).toBe('busy')
+      // One that a holder has kept, in a container that has a start of its own
+      const kill = await keeper()
+      const kept = path.join(folder, 'left.lock.kept')
+      expect(await given(left, EXT4, 60_000, true)).toBe('busy')
+      // And with a copy put in the place of the file it is kept on, which nobody has the system's lock on
+      const its = statSync(kept).ino
+      copyFileSync(kept, `${kept}.copy`)
+      renameSync(`${kept}.copy`, kept)
+      expect(await asked('left.lock.kept')).toBe('false')
+      expect(await given({ ...left, kept: its }, EXT4, 60_000, true)).toBe('busy')
+      await kill()
+      // One of a container of this computer whose service is gone: its backend program may live on there, and is not seen from here
+      expect(await given(container, EXT4, 60_000, true)).toBe('busy')
+      // One whose holder keeps none, as an It from before does not
+      expect(await given({ ...left, kept: undefined }, EXT4, 60_000, true)).toBe('busy')
+      // Another computer that reaches this one's own disk over a share: it is another installation, or, as a copy of this one, goes on touching the lock
+      expect(await given({ where: before, installation: '0'.repeat(32) }, EXT4, 60_000, true)).toBe('busy')
+      for (const startedAfter of [-50, 9500]) expect(await given(left, EXT4, startedAfter, true)).toBe('busy')
+      // One touched a moment ago, on a disk whose clock is an hour behind this system's, which was started a minute ago
+      const hour = 3_600_000
+      const real = Date.now
+      const clock = vi.spyOn(Date, 'now').mockImplementation(() => real() + hour)
+      expect(await given(left, EXT4, hour - 60_000, true)).toBe('busy')
+      clock.mockRestore()
+      // Where nothing can be written beside the lock, the disk's clock is not known
+      const write = fs.writeFileSync
+      fs.writeFileSync = ((file: string, ...how: [string]) => {
+        if (/left\.lock\.[0-9a-f]{16}\.tmp$/.test(file)) throw Object.assign(new Error('no space left on device'), { code: 'ENOSPC' })
+        write(file, ...how)
+      }) as typeof fs.writeFileSync
+      syncBuiltinESMExports()
+      expect(await given(left, EXT4, 60_000, true)).toBe('busy')
+      fs.writeFileSync = write
+      syncBuiltinESMExports()
+      // One an It from before wrote, which does not say which installation it is
+      expect(await given({ where: before }, EXT4, 60_000, true)).toBe('busy')
+      expect(await given({ where: `elsewhere ${numbers}`, installation }, EXT4, 60_000, true)).toBe('busy')
+      // A share, a disk that several computers write to at once, one that is gone with a restart, and one that hides what is under it
+      const shares = {
+        nfs: 0x6969,
+        cifs: 0xff534d42,
+        smb: 0xfe534d42,
+        '9p': 0x01021997,
+        fuse: 0x65735546,
+        vboxsf: 0x786f4256,
+        gfs2: 0x01161970,
+        ocfs2: 0x7461636f,
+      }
+      for (const kind of [...Object.values(shares), 0x01021994, 0x794c7630]) expect([kind, await given(left, kind, 60_000, true)]).toEqual([kind, 'busy'])
+    }, 60_000)
+  })
 
   test('of several services that find a backend program left on the folder in the same instant, one asks it to stop and starts its own, and the others give up', async () => {
     makeConfig()

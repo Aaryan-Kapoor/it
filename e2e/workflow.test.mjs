@@ -235,7 +235,8 @@ describe('what the jobs are held to running', () => {
   })
 
   test('the door’s tests, the service’s, the content service’s, and the test that It asks its own backend and door directly are run under Bun as well as under Node', () => {
-    const DOOR = 'bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts --timeout 30000'
+    const DOOR =
+      'bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts ./packages/cli/system-lock.test.ts --timeout 30000'
     const EXPORTS = 'bun test ./packages/cli/export.test.ts --timeout 30000'
     const CONTENT = 'npm run test:bun -w @it/content'
     // On Linux in a job of their own, with the service's, and with the Hermes add-on's own in Python. Each is
