@@ -1510,6 +1510,10 @@ describe('what the page keeps for itself', () => {
   const writes = (port: Port) =>
     port.sent.filter((m) => m.type === 'it:store').map((m) => Object.fromEntries(m.changes.map(([k, v]: string[]) => [k, JSON.parse(v!)])))
   const lastWrite = (port: Port) => port.sent.filter((m) => m.type === 'it:store').at(-1)
+  /** Until the page's document has been read to its end, as which its bindings are filled once more. */
+  const read = async ({ w }: { w: any }) => {
+    while (w.document.readyState === 'loading') await new Promise((r) => setImmediate(r))
+  }
 
   test('what is set together goes as one write, with the last value under each name, and the next waits for it and for a moment after', async () => {
     const p = load()
@@ -1581,6 +1585,74 @@ describe('what the page keeps for itself', () => {
     p.fromSite({ type: 'it:changed', revision: 4, kept: [['draft', 'theirs']] })
     expect(p.It.store.get('draft')).toBe('theirs')
     expect(told.at(-1)).toBe('theirs')
+  })
+
+  test('what is bound to a value the page keeps shows it at the next frame, with no handler called, and a field, a picture and what is bound to the agent’s part are left until It sends it', async () => {
+    const p = load(
+      `<b id="v" data-it-bind="_page.v">0</b><i id="open" data-it-show="_page.open"></i><u id="shut" data-it-show="!_page.open"></u>
+       <input id="field" data-it-bind="_page.v"><img id="pic" data-it-bind="_page.v"><s id="status" data-it-bind="status"></s>`,
+    )
+    await read(p)
+    const port = p.answer()
+    const told: unknown[] = []
+    p.It.onState((s: any) => told.push(s._page))
+    p.fromSite({ type: 'it:state', state: { status: 'open' }, revision: 1 })
+    const $ = (id: string) => p.w.document.getElementById(id)
+    const frame = () => new Promise((r) => p.w.requestAnimationFrame(() => r(undefined)))
+    expect([$('v').textContent, $('open').style.display, $('shut').style.display]).toEqual(['0', 'none', ''])
+    $('status').textContent = 'written over'
+    void p.It.store.set('v', 6)
+    void p.It.store.set('v', 7)
+    void p.It.store.set('open', true)
+    await frame()
+    expect([$('v').textContent, $('open').style.display, $('shut').style.display]).toEqual(['7', '', 'none'])
+    expect([$('field').value, $('pic').getAttribute('src'), $('status').textContent]).toEqual(['', null, 'written over'])
+    expect(told).toEqual([undefined])
+    // As It sends it back, everything has it, and the handler is told
+    p.fromSite({ type: 'it:result', requestId: lastWrite(port).requestId, ok: true, revision: 2 })
+    p.fromSite({
+      type: 'it:changed',
+      revision: 2,
+      kept: [
+        ['v', 7],
+        ['open', true],
+      ],
+    })
+    expect([$('v').textContent, $('field').value, $('status').textContent]).toEqual(['7', '7', 'open'])
+    expect(told).toHaveLength(2)
+  })
+
+  test('where It refuses the value for good, what showed it shows what it did before, the page’s own words too', async () => {
+    const p = load('<b id="first" data-it-bind="_page.a">Nothing yet</b><b id="had" data-it-bind="_page.b"></b>')
+    await read(p)
+    const port = p.answer()
+    p.fromSite({ type: 'it:state', state: { _page: { b: 'old' } }, revision: 1 })
+    const shows = () => ['first', 'had'].map((id) => p.w.document.getElementById(id).textContent)
+    const refused = [p.It.store.set('a', 'new'), p.It.store.set('b', 'new')]
+    await new Promise((r) => p.w.requestAnimationFrame(() => r(undefined)))
+    expect(shows()).toEqual(['new', 'new'])
+    p.fromSite({ type: 'it:result', requestId: lastWrite(port).requestId, ok: false, error: "A page's state is at most 512 KB." })
+    for (const each of refused) await expect(each).rejects.toThrow('at most 512 KB')
+    expect(shows()).toEqual(['Nothing yet', 'old'])
+  })
+
+  test('an element under the person’s press does not go before It sends the value, and words that are typed in are left as they are', async () => {
+    const p = load('<button id="b" data-it-show="!_page.gone">Go</button><p id="p" contenteditable data-it-bind="_page.note">typed here</p>')
+    await read(p)
+    p.answer()
+    p.fromSite({ type: 'it:state', state: {}, revision: 1 })
+    const { document } = p.w
+    Object.defineProperty(document.getElementById('p'), 'isContentEditable', { value: true })
+    const frame = () => new Promise((r) => p.w.requestAnimationFrame(() => r(undefined)))
+    document.getElementById('b').dispatchEvent(new p.w.Event('pointerdown', { bubbles: true }))
+    void p.It.store.set('gone', true)
+    void p.It.store.set('note', 'typed')
+    await frame()
+    expect([document.getElementById('b').style.display, document.getElementById('p').textContent]).toEqual(['', 'typed here'])
+    document.getElementById('b').dispatchEvent(new p.w.Event('pointerup', { bubbles: true }))
+    void p.It.store.set('other', 1)
+    await frame()
+    expect(document.getElementById('b').style.display).toBe('none')
   })
 
   test('a write refused for coming too fast is sent again when It says, with what was set meanwhile, and nothing set is lost', async () => {

@@ -148,6 +148,8 @@ function get(obj: unknown, path: string): unknown {
 const filled = new WeakSet<Element>()
 const written = new WeakMap<Element, { state: unknown; value: string }>()
 const edited = new WeakSet<Element>()
+/** The page's own words in an element that has been filled with what the page itself keeps, and with nothing It sent: put back where It refuses that. */
+const words = new WeakMap<Element, string>()
 // Typing may begin before the first state arrives, when there is no value from a binding to compare it with.
 for (const event of ['input', 'change'])
   document.addEventListener(
@@ -187,7 +189,8 @@ function applyBindings(): void {
       // status the agent had removed went on saying what it said, and an answer it had cleared stayed
       if (!filled.has(el)) continue
       filled.delete(el)
-      if (el instanceof HTMLProgressElement || el instanceof HTMLMeterElement) el.value = 0
+      if (words.has(el)) el.textContent = words.get(el) as string
+      else if (el instanceof HTMLProgressElement || el instanceof HTMLMeterElement) el.value = 0
       else if (el instanceof HTMLInputElement) {
         if (el.type === 'checkbox') el.checked = false
         else el.value = ''
@@ -196,6 +199,7 @@ function applyBindings(): void {
       continue
     }
     filled.add(el)
+    words.delete(el)
     if (el instanceof HTMLProgressElement || el instanceof HTMLMeterElement) el.value = Number(value) || 0
     else if (el instanceof HTMLInputElement) {
       if (el.type === 'checkbox') el.checked = Boolean(value)
@@ -203,16 +207,66 @@ function applyBindings(): void {
     } else if (el instanceof HTMLImageElement || el instanceof HTMLIFrameElement) {
       if (el.getAttribute('src') !== String(value)) el.src = String(value)
     } else {
-      const text = typeof value === 'object' ? JSON.stringify(value) : String(value)
-      if (el.textContent !== text) el.textContent = text
+      write(el, value)
     }
   }
-  for (const el of document.querySelectorAll<HTMLElement>('[data-it-show]')) {
+  showAndHide('[data-it-show]')
+}
+function write(el: Element, value: unknown): void {
+  const text = typeof value === 'object' ? JSON.stringify(value) : String(value)
+  if (el.textContent !== text) el.textContent = text
+}
+function showAndHide(which: string): void {
+  for (const el of document.querySelectorAll<HTMLElement>(which)) {
     const expr = el.getAttribute('data-it-show') ?? ''
     const negate = expr.startsWith('!')
     const value = get(state, negate ? expr.slice(1) : expr)
     el.style.display = (negate ? !value : Boolean(value)) ? '' : 'none'
   }
+}
+
+// What the page keeps for itself is shown at the next frame after it is set, and not only once It
+// has it and sends it back, which over a slow line is long after the person's press. Only what
+// shows such a value is touched: its words, and whether it is seen. A field is left until It sends
+// the value back, since what the person types there, and what It refuses, is told apart by what It
+// has sent. So is a picture, and, while the person is still pressing, whether an element is seen:
+// the one they press must not go from under them. None of the page's own functions is called.
+let toShow = false
+const pressing = new Set<number>()
+for (const kind of ['pointerdown', 'pointerup', 'pointercancel'])
+  window.addEventListener(
+    kind,
+    (e) => {
+      if (kind === 'pointerdown') pressing.add((e as PointerEvent).pointerId)
+      else pressing.delete((e as PointerEvent).pointerId)
+    },
+    true,
+  )
+function showOwn(): void {
+  if (toShow || !arrived || typeof requestAnimationFrame !== 'function') return
+  toShow = true
+  requestAnimationFrame(() => {
+    toShow = false
+    bindOwn()
+  })
+}
+function bindOwn(): void {
+  for (const el of document.querySelectorAll(`[data-it-bind^="${STORE_KEY}."]`)) {
+    if (el instanceof HTMLInputElement || el instanceof HTMLTextAreaElement || el instanceof HTMLSelectElement) continue
+    if (el instanceof HTMLImageElement || el instanceof HTMLIFrameElement || el instanceof HTMLProgressElement || el instanceof HTMLMeterElement) continue
+    // Typed in like a field
+    if (el instanceof HTMLElement && el.isContentEditable) continue
+    const value = get(state, el.getAttribute('data-it-bind') ?? '')
+    if (value === undefined) continue
+    if (!filled.has(el)) {
+      // With elements in it, what the page wrote there could not be put back
+      if (el.firstElementChild) continue
+      words.set(el, el.textContent ?? '')
+      filled.add(el)
+    }
+    write(el, value)
+  }
+  if (pressing.size === 0) showAndHide(`[data-it-show^="${STORE_KEY}."], [data-it-show^="!${STORE_KEY}."]`)
 }
 
 /**
@@ -736,6 +790,7 @@ function store(key: string, value: unknown): Promise<unknown> {
     if (earlier) setting.answers.unshift(...earlier.answers)
     toSend.set(key, setting)
     shown()
+    showOwn()
     if (!flushing) {
       flushing = true
       queueMicrotask(flush)
