@@ -76,6 +76,8 @@ async function brokenOff(processes: number, begins: Parameters<typeof hanging>[0
 
 // The command is given fifteen seconds where nothing breaks the look off
 const AT_ONCE = 5000
+/** What each command is given in a test that waits for that: enough for two programs to have begun, which on a busy Windows takes seconds. */
+const GIVEN = windows ? 12_000 : 5000
 
 test('ends the command that hangs, runs no other, and comes back at once', async () => {
   const took = await brokenOff(1, (note) => [{ file: 'hangs.cjs', holds: `${note}; setInterval(() => {}, 1000)` }])
@@ -98,11 +100,10 @@ test.skipIf(windows)(
 
 test('a command that runs out of its time is ended with the program behind it, look after look', async () => {
   const started = hanging(wrapped)
-  // Long enough for both processes to have begun, on a slow machine too
   for (let look = 1; look <= 3; look++) {
     const before = started().length
     // It did not answer, which is not the same as answering with an error
-    expect(await detectAll(undefined, undefined, 5000)).toEqual([expect.objectContaining({ id: 'codex', addon: 'no_answer' })])
+    expect(await detectAll(undefined, undefined, GIVEN)).toEqual([expect.objectContaining({ id: 'codex', addon: 'no_answer' })])
     expect(started().length).toBeGreaterThanOrEqual(before + 2)
   }
   expect(await until(() => !started().some(alive))).toBe(true)
@@ -114,7 +115,7 @@ const askedForPlugins = (does: string) => (note: string) => [
 ]
 
 test('an app that says its version and then keeps It waiting did not answer, and one that answers with an error did', async () => {
-  const stands = async () => (await detectAll(undefined, undefined, 5000)).map((h) => [h.addon, h.version])
+  const stands = async () => (await detectAll(undefined, undefined, GIVEN)).map((h) => [h.addon, h.version])
   const hangs = hanging(askedForPlugins('setInterval(() => {}, 1000)'))
   expect(await stands()).toEqual([['no_answer', '0.160.0']])
   expect(await until(() => !hangs().some(alive))).toBe(true)
@@ -131,6 +132,28 @@ test.skipIf(windows)(
   },
   60_000,
 )
+
+test('an app that has answered is taken at its word, though a program it left behind holds its output open', async () => {
+  const left = hanging((note) => [
+    {
+      file: 'answers.cjs',
+      // The program it leaves is one of its own and is given its output, as an app that starts a helper does
+      holds: `if (process.argv.includes('--version')) {
+  require('node:child_process').spawn(process.execPath, [require('node:path').join(__dirname, 'helper.cjs')], { detached: true, stdio: ['ignore', 'inherit', 'inherit'], windowsHide: true }).unref()
+  console.log('codex-cli 0.160.0')
+}`,
+    },
+    { file: 'helper.cjs', holds: `${note}; setInterval(() => {}, 1000)` },
+  ])
+  try {
+    expect((await detectAll(undefined, undefined, GIVEN)).map((h) => [h.addon, h.version])).toEqual([['not_connected', '0.160.0']])
+    // It is the app's own, and none of It's business
+    expect(left().map(alive)).toEqual([true])
+  } finally {
+    for (const pid of left()) process.kill(pid, 'SIGKILL')
+    await until(() => !left().some(alive))
+  }
+}, 60_000)
 
 test('a command is taken for one that only asks by its first words, and not by the name of a plugin or a folder', () => {
   for (const args of [

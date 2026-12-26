@@ -146,14 +146,16 @@ export const onlyAsks = (args: readonly string[]): boolean => ASKS.some((words) 
  * command's input at once, for a command that may ask a question nobody is there to answer: it
  * then takes the answer it gives where nobody is at a terminal, and does not wait to be killed.
  *
- * A command that only asks and has run out of its time is ended with every program it started,
- * which would otherwise go on running after each look until the computer is restarted. One that
- * changes something in the harness is only told to end, and never made to: on Windows its shell
- * is ended and the harness's program goes on, since it may be in the middle of writing.
+ * A command that only asks and has run out of its time is ended with what it started, which would
+ * otherwise go on running after each look until the computer is restarted: on Windows with every
+ * program, and elsewhere as far as the command passes on that it is to end, as npm's wrappers do.
+ * One that changes something in the harness is only told to end, and never made to: on Windows its
+ * shell is ended and the harness's program goes on, since it may be in the middle of writing.
  *
  * One that only asks and is out of its time has not answered (`timeout`), also where it then
- * ends well: it was told to end, so what it said by then may be a part of it. Its answer is given
- * once, when it has ended, and nothing waits for what ends the programs behind it.
+ * ends well: it was told to end, so what it said by then may be a part of it. One that had ended
+ * before, and whose output a program it left behind still holds open, has answered. An answer is
+ * given once, and nothing waits for what ends the programs behind a command.
  */
 async function run(bin: string, args: string[], timeoutMs = 60_000, env: NodeJS.ProcessEnv = harnessEnv(), noAnswers = false): Promise<Ran> {
   const r = await ranOnce(bin, args, timeoutMs, env, noAnswers)
@@ -216,18 +218,22 @@ function ranOnce(bin: string, args: string[], timeoutMs: number, env: NodeJS.Pro
     const end = () => {
       child.stdout?.destroy()
       child.stderr?.destroy()
+      // One that has ended has no number any more: Windows may have given it to another program
+      if (child.exitCode !== null || child.signalCode !== null) return
       const kill = () => void child.kill('SIGKILL')
       if (windows && child.pid)
         spawn('taskkill.exe', ['/PID', String(child.pid), '/T', '/F'], { stdio: 'ignore', windowsHide: true })
           .on('error', kill)
           .on('exit', kill)
+          // Should it hang itself, whoever asked is not kept by it
+          .unref()
       else child.kill('SIGTERM')
       // Windows is given longer to find what the shell started, which it cannot once the shell has gone
       killed = setTimeout(kill, windows ? 10_000 : 1000)
     }
     if (asks && !over)
       limited = setTimeout(() => {
-        late = true
+        late = child.exitCode === null && child.signalCode === null
         end()
       }, limit)
     pass?.brokenOff?.addEventListener('abort', end, { once: true })
