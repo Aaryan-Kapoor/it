@@ -2,7 +2,7 @@
 // worked out again as time passes, the agent's recent lines, what the person types (kept in this
 // browser until It has it, as a click is), and the person's own controls over it.
 
-import { againId, startChoiceOffered, startRoute, TAKES, type WorkspaceFailure } from '@it/protocol'
+import { againId, modelNamed, startChoiceOffered, startRoute, TAKES, type WorkspaceFailure } from '@it/protocol'
 import { useConvex, useMutation } from 'convex/react'
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { appChoiceName, appName } from './appmark'
@@ -10,6 +10,7 @@ import { changeDraft, type FileSaid, giveBack, together } from './attach'
 import { useBack } from './back'
 import { askTwice } from './backend'
 import { api, backendTakes, displayKey, heardBy, type Id, navigate, refusal, serverNow, useBackendTakes, useNow } from './lib'
+import { useWithModels } from './machine-models'
 import { orWaits, say, UNDO } from './notifications'
 import { stopsGoing, useOnWay } from './onway'
 import { dismissMessage, messageWorkspace, outboxChanges, pendingMessages, sendingProgress, thisSession, watchOutbox, workspaceOutbox } from './outbox'
@@ -20,6 +21,8 @@ import { alternativesFor, type MachineRow, machineOnline, startRefused } from '.
 import { fillComposer, type StartFill } from './startfill'
 import { theirs } from './theirs'
 import { type FailureWords, promptAgain, type Remedy, remedyLabel, statusNow, type Workspace } from './workspace-words'
+
+const NO_MACHINES: readonly MachineRow[] = []
 
 /** The workspace as the backend gives it, with its status as it stands by this browser's clock, looked at every second. */
 export function useWorkspace(key: string) {
@@ -314,7 +317,8 @@ export function useRemedies(
   /** Whether a start again asked here is on its way to It, which has not answered. */
   const [sending, setSending] = useState(false)
   const alt = alternativesFor(w, machines ?? [], now)
-  const here = machines?.find((m) => m.id === w.machine.id)
+  const { machines: withModels } = useWithModels(machines ?? NO_MACHINES)
+  const here = withModels.find((m) => m.id === w.machine.id)
   const canRetry = failure !== 'machine_gone' && here !== undefined && machineOnline(here, now)
   const list: { r: Remedy; label: string }[] = []
   // Started again already, here or in another browser: the way to that is all there is to do about it
@@ -329,7 +333,8 @@ export function useRemedies(
   const unique = list.filter((x, i) => list.findIndex((y) => y.r === x.r) === i)
   const filesNote = filesNotAgain(asked?.files ?? [])
   // It is started again with the model and the effort that were chosen, where its machine still offers them
-  const model = asked?.model ?? undefined
+  // under the name that model has there now
+  const model = (here && modelNamed(here.startModels?.[startRoute(w.harness, w.via)], asked?.model)?.id) ?? asked?.model ?? undefined
   const effort = asked?.effort ?? undefined
   const offered = !here || startChoiceOffered(here.startModels, startRoute(w.harness, w.via), model, effort)
   const chosen: Chosen = offered ? { ...(model ? { model } : {}), ...(effort ? { effort } : {}) } : {}

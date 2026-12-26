@@ -37,7 +37,6 @@ import {
   type StartPayload,
   startChoiceOffered,
   startHow,
-  startModelsOf,
   startModeOf,
   startModes,
   startPayloadOf,
@@ -62,6 +61,7 @@ import { agentWord, counted } from './lib/counted'
 import { fail } from './lib/errors'
 import { forgetCounts, rateLimit } from './lib/limits'
 import { log } from './lib/log'
+import { keepOffers, offersOf } from './lib/offers'
 import { factsOf, lastOf, milestonesOf, noted, type Running } from './lib/stands'
 import { bump } from './lib/tally'
 import { addMessage, faceOf, faceOnBinding, nowOf, pageSlugOf, saidIn, setNow, showOnDisplay, UNBOUND, workspaceByKey, workspaceOf } from './lib/workspace'
@@ -323,7 +323,8 @@ export const start = mutation({
     if (!(machine.starts ?? []).includes(startRoute(args.harness, args.via)))
       fail('invalid', 'That machine cannot start that agent app from It. Update It there.', { cannotStart: true })
     // A model and an effort only as that machine last said it offers them for this way of starting
-    if (!startChoiceOffered(machine.startModels, startRoute(args.harness, args.via), args.model, args.effort))
+    const chosen = args.model !== undefined || args.effort !== undefined
+    if (chosen && !startChoiceOffered(await offersOf(ctx, machine), startRoute(args.harness, args.via), args.model, args.effort))
       fail('invalid', 'That machine does not offer that model or effort for that agent app. Choose another, or the default.', { notOffered: true })
     // The screen it is to appear on is refused now for what would keep it from showing the
     // workspace's page then, as `displays.showOn` refuses it: a screen whose pairing has ended, or
@@ -1308,17 +1309,14 @@ export const ended = mutation({
 
 /**
  * The connector's report of the models and the efforts its machine offers for a start, by the
- * route of each way of starting. It replaces what it said before, and is kept as `startModelsOf`
- * cleans it.
+ * route of each way of starting. It replaces what it said before (`keepOffers`).
  */
 export const models = mutation({
   args: { startModels: v.record(v.string(), startModelOffer) },
   handler: async (ctx, { startModels: said }) => {
     const { machine } = await requireMachine(ctx)
     await rateLimit(ctx, 'startModels', machine._id)
-    const kept = startModelsOf(said)
-    if (JSON.stringify(kept) !== JSON.stringify(machine.startModels ?? {})) await ctx.db.patch(machine._id, { startModels: kept })
-    return { kept: Object.keys(kept).length }
+    return { kept: Object.keys(await keepOffers(ctx, machine, said)).length }
   },
 })
 

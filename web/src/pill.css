@@ -1194,6 +1194,30 @@
 .pop-star[aria-pressed="true"] .glyph {
   fill: currentColor;
 }
+/* A list of several hundred models costs a phone only what is in sight of it */
+.pop-list > .pop-mrow {
+  content-visibility: auto;
+  contain-intrinsic-block-size: auto var(--ctl-h);
+}
+/* Whom a model is reached through, at its row's edge, gives up its room before the model's name does */
+.pop-from {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--fg-faint);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pop-list-said {
+  flex: none;
+  margin: 0;
+  padding: 10px 10px 12px;
+  color: var(--fg-muted);
+  font-size: 13px;
+  line-height: 19px;
+  overflow-wrap: anywhere;
+}
 .pop-none {
   padding: 20px 10px;
   color: var(--fg-faint);

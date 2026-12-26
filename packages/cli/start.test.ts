@@ -8,7 +8,6 @@ import { CODEX_MIN_VERSION, WAKE_MODES } from '@it/protocol'
 import { afterEach, beforeEach, describe, expect, test } from 'vitest'
 import { harnessEnv, SESSION_MARKS, sessionAsked, WORKSPACE_ID, WORKSPACE_VARS, withoutMarks, workspaceAsked } from './src/lib'
 import {
-  CLAUDE_MODELS,
   claudeSessionFor,
   codexModelOffer,
   fromHome,
@@ -261,17 +260,24 @@ describe('the model and the effort a start chose', () => {
     expect(plain.join(' ')).not.toContain('model_reasoning_effort')
   })
 
-  test('a model or an effort that could be read as more than one word, or as a switch, starts nothing, and the apps that choose none are given neither', () => {
-    for (const h of ['claude-code', 'codex']) {
+  test('a model or an effort that could be read as more than one word, or as a switch, starts nothing, and Hermes, which cannot be asked for its models, is given neither', () => {
+    for (const h of ['claude-code', 'codex', 'pi', 'opencode']) {
       expect(refused(starting(h, { ...has, text: PROMPT, model: '--dangerously-skip-permissions' })).failure, h).toBe('invalid')
       expect(refused(starting(h, { ...has, text: PROMPT, effort: 'high max' })).failure, h).toBe('invalid')
     }
-    for (const h of ['pi', 'opencode', 'hermes']) expect(argvOf(h, { model: 'opus', effort: 'high' }).join(' '), h).not.toMatch(/opus|high/)
+    expect(argvOf('hermes', { model: 'opus', effort: 'high' }).join(' ')).not.toMatch(/opus|high/)
   })
 
-  test('Claude Code offers the aliases and the efforts its own command takes', () => {
-    expect(CLAUDE_MODELS.models.map((m) => m.id)).toEqual(['fable', 'opus', 'sonnet', 'haiku'])
-    expect(CLAUDE_MODELS.efforts).toEqual(['low', 'medium', 'high', 'xhigh', 'max'])
+  test('Pi and OpenCode are given the model and the effort chosen in the words each takes, and neither where none was', () => {
+    const model = 'openrouter/~openai/gpt-latest:free'
+    expect(argvOf('pi', { model, effort: 'high' }).slice(-5)).toEqual(['--print', '--model', model, '--thinking', 'high'])
+    expect(argvOf('pi', { effort: 'off' }).slice(-3)).toEqual(['--print', '--thinking', 'off'])
+    expect(argvOf('pi').at(-1)).toBe('--print')
+    // An effort is a variant of a model in OpenCode, which its two versions take in their own ways
+    expect(argvOf('opencode', { model, effort: 'high', version: '1.18.32' }).slice(-5)).toEqual(['run', '--model', model, '--variant', 'high'])
+    expect(argvOf('opencode', { model, effort: 'high', version: '2.2.5' }).slice(-3)).toEqual(['run', '--model', `${model}#high`])
+    expect(argvOf('opencode', { model, version: '2.2.5' }).slice(-3)).toEqual(['run', '--model', model])
+    for (const version of ['1.18.32', '2.2.5']) expect(argvOf('opencode', { effort: 'high', version }).at(-1), version).toBe('run')
   })
 
   describe('Codex offers the models its own list on this machine names', () => {

@@ -623,6 +623,7 @@ function useKeptAsked(on: boolean): void {
   const convex = useConvex()
   const screens = useBackendTakes(TAKES.screens)
   const archived = useBackendTakes(TAKES.archived)
+  const models = useBackendTakes(TAKES.machineModels)
   const calls = useBackendTakes(TAKES.attention)
   const reloads = useBackendTakes(TAKES.reloadReport)
   useEffect(() => {
@@ -630,6 +631,7 @@ function useKeptAsked(on: boolean): void {
     const stops = [
       keepAsking(convex, api.machines.list, {}),
       keepAsking(convex, api.deletions.list, {}),
+      ...(models ? [keepAsking(convex, api.machines.models, {})] : []),
       ...(screens ? [keepAsking(convex, api.displays.screens, { key: displayKey() })] : []),
       ...(archived ? [keepAsking(convex, api.workspaces.archived, { numItems: 0 })] : []),
       ...(calls ? [keepAsking(convex, api.attention.open, {})] : []),
@@ -638,7 +640,7 @@ function useKeptAsked(on: boolean): void {
     return () => {
       for (const stop of stops) stop()
     }
-  }, [convex, on, screens, archived, calls, reloads])
+  }, [convex, on, screens, archived, calls, reloads, models])
 }
 
 /** Everything a paired browser shows. A screen is shown what a screen may use, and the owner the rest as well. */

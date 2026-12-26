@@ -10,6 +10,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { type Harness, LIMITS, newer, START_CHOICE, STARTS, type StartModelOffer, startModelsOf, WAKE_MODES } from '@it/protocol'
 import { readJson, WORKSPACE_ID, WORKSPACE_VARS } from './lib'
+import { secondOpenCode } from './models'
 import { conversationsFile } from './publish'
 import { KNOWN } from './setup'
 import { APP, type Carrying, CODEX_NOT_REVIEWED, CODEX_REVIEWED, claudeReopening, codexMode, WOKEN_POWERSHELL } from './wake'
@@ -31,20 +32,6 @@ export const MACHINE_FOLDERS_MOST = LIMITS.machineFolders
  * and Codex itself, when It asks it to launch a thread (`t3Launch` in `t3.ts`).
  */
 export const STARTED_BY_COMMAND: readonly Harness[] = (Object.keys(STARTS) as Harness[]).filter((h) => STARTS[h] === 'command')
-
-/**
- * What a start of Claude Code may choose: the aliases its command takes for the latest model of
- * each family, and its levels of effort, as `claude --help` gives them.
- */
-export const CLAUDE_MODELS: StartModelOffer = {
-  models: [
-    { id: 'fable', label: 'Fable' },
-    { id: 'opus', label: 'Opus' },
-    { id: 'sonnet', label: 'Sonnet' },
-    { id: 'haiku', label: 'Haiku' },
-  ],
-  efforts: ['low', 'medium', 'high', 'xhigh', 'max'],
-}
 
 /** Where Codex keeps the list of the models it can use on this machine, with the efforts each takes. */
 export const codexModelsFile = (): string => path.join(process.env.CODEX_HOME || path.join(os.homedir(), '.codex'), 'models_cache.json')
@@ -234,9 +221,11 @@ export function makeFolder(folder: string): { made: boolean } | { code: string }
  * - Pi: `pi --print`. OpenCode: `opencode run`. Hermes: `hermes chat --query-file -`. Each as it
  *   is in a window, with whatever its own settings allow. They have no modes It chooses.
  *
- * Where the person chose a model or an effort for a start of Claude Code or Codex, the app's
- * command is given it (Claude Code's `--model` and `--effort`, Codex's `-m` and its
- * `model_reasoning_effort` setting), and otherwise neither, so that the app uses its own default.
+ * Where the person chose a model or an effort for a start, the app's command is given it (Claude
+ * Code's `--model` and `--effort`, Codex's `-m` and its `model_reasoning_effort` setting, Pi's
+ * `--model` and `--thinking`, and OpenCode's `--model`, with `--variant` or, from its second
+ * version on, the variant behind the model's name), and otherwise neither, so that the app uses
+ * its own default. Hermes Agent is given none, since it cannot be asked which it has.
  *
  * The command is run in the folder (`carryOn` gives it as the working folder and as `PWD`), which
  * must be a whole path to a folder that is there. Every app but Claude Code chooses the new
@@ -263,7 +252,7 @@ export function starting(
     platform?: NodeJS.Platform
     /** The mode chosen for this app's reopened conversations on this machine, as `wakeModeFor` gives it. */
     wakeMode?: string
-    /** For Claude Code and Codex: the model and the effort chosen for this start, as the app's command takes them, or none for the app's own default. */
+    /** The model and the effort chosen for this start, as the app's command takes them, or none for the app's own default. */
     model?: string | null
     effort?: string | null
     /** For Claude Code: the modes it lately started in another mode when asked for (see `claudeReopening`). */
@@ -368,12 +357,21 @@ export function starting(
   if (harness === 'pi') {
     const pi = program('pi')
     if (!pi) return missing()
-    return { argv: [...pi, '--print'], input: how.text, app, env: env() }
+    return {
+      argv: [...pi, '--print', ...(how.model ? ['--model', how.model] : []), ...(how.effort ? ['--thinking', how.effort] : [])],
+      input: how.text,
+      app,
+      env: env(),
+    }
   }
   if (harness === 'opencode') {
     const opencode = program('opencode')
     if (!opencode) return missing()
-    return { argv: [...opencode, 'run'], input: how.text, app, env: env() }
+    // An effort is a variant of a model there, so one is given only with its model
+    const variant = how.model && how.effort ? how.effort : null
+    const second = secondOpenCode(how.version)
+    const model = how.model ? ['--model', second && variant ? `${how.model}#${variant}` : how.model] : []
+    return { argv: [...opencode, 'run', ...model, ...(variant && !second ? ['--variant', variant] : [])], input: how.text, app, env: env() }
   }
   const hermes = program('hermes')
   if (!hermes) return missing()

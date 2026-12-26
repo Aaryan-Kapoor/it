@@ -1244,6 +1244,7 @@ export function sendIds(thread: string, what: string, refused: number): { comman
   return { commandId: idOf(['it', 'command', thread, what, refused]), messageId: idOf(['it', 'message', thread, what, refused]) }
 }
 
+const NOT_IN_TIME = 'T3 Code did not answer in time'
 /** What T3 Code answered one request over its socket: what it gave back, or why it gave nothing, and whether that is T3 Code's own refusal. */
 type Answer = { value: unknown } | { why: string; refused: boolean }
 
@@ -1271,7 +1272,7 @@ async function overSocket(t3: T3, tag: string, payload: unknown): Promise<Answer
       } catch {}
       resolve(answer)
     }
-    const timer = setTimeout(() => end({ why: 'T3 Code did not answer in time', refused: false }), ANSWER_MS)
+    const timer = setTimeout(() => end({ why: NOT_IN_TIME, refused: false }), ANSWER_MS)
     try {
       socket = new (directWebSocket())(at)
     } catch {
@@ -1461,10 +1462,11 @@ export function t3OffersOf(config: unknown): StartModels {
   return startModelsOf(out)
 }
 
-/** What T3 Code offers to choose for a thread of each app (`t3OffersOf`), asked of its server, or nothing where it could not be asked. */
-export async function t3Offers(t3: T3): Promise<StartModels | undefined> {
+/** What T3 Code offers to choose for a thread of each app (`t3OffersOf`), asked of its server, or why it did not say. */
+export async function t3Offers(t3: T3): Promise<{ offers: StartModels } | { why: 'late' | 'failed' }> {
   const answer = await overSocket(t3, 'server.getConfig', {})
-  return 'value' in answer ? t3OffersOf(answer.value) : undefined
+  if ('value' in answer) return { offers: t3OffersOf(answer.value) }
+  return { why: answer.why === NOT_IN_TIME ? 'late' : 'failed' }
 }
 
 /**

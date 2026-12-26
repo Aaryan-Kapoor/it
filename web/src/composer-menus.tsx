@@ -9,7 +9,7 @@ import { type KeyboardEvent, type ReactNode, useId, useState } from 'react'
 import { Aloud } from './aloud'
 import { AppMark, appName } from './appmark'
 import type { Choices } from './composer-choices'
-import { type Asking, defaultName, favouriteRows, isFavourite, type ModelRow, machineState, modelRows, modelsFound, screenChoices } from './composer-data'
+import { type Asking, defaultName, favouriteRows, inT3, type ModelRow, machineState, modelRows, modelsFound, modelsSaid, screenChoices } from './composer-data'
 import { Glyph, type GlyphName } from './glyphs'
 import { composing } from './keys'
 import { RowTick } from './menu'
@@ -112,13 +112,17 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
   const [q, setQ] = useState('')
   const typed = q.trim()
   const inView = c.rows.find((r) => r.harness === view)
+  const starred = favouriteRows(c.starred, c.rows, c.machine, c.t3)
   const rows: ModelRow[] = typed
     ? modelsFound(c.rows, c.machine, c.t3, typed)
     : view === FAVOURITES
-      ? favouriteRows(c.starred, c.rows, c.machine, c.t3)
+      ? starred
       : inView && (inView.here || inView.elsewhere)
         ? modelRows(inView, c.machine, c.t3)
         : []
+  /** What there is to say of the list of the app in view, where it is not all that the app has. */
+  const listSaid = !typed && view !== FAVOURITES && inView && (inView.here || inView.elsewhere) ? modelsSaid(inView, c.machine, c.t3) : null
+  const stars = new Set(starred.map((x) => `${x.harness}:${x.id}`))
   /** Across apps, each model is said with its app's mark before it. */
   const marked = Boolean(typed) || view === FAVOURITES
   const chosen = (x: ModelRow) => c.app?.harness === x.harness && (c.model?.id ?? '') === x.id
@@ -174,9 +178,13 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
             <>
               {!phone && <AppBox harness={r.harness} />}
               <span>{r.name}</span>
-              {(r.elsewhere || r.state) && <small dir="auto">{r.elsewhere?.name ?? r.state}</small>}
+              {r.elsewhere || r.state ? (
+                <small dir="auto">{r.elsewhere?.name ?? r.state}</small>
+              ) : (
+                inT3(r, c.machine, c.t3) && <small title="In T3 Code">T3</small>
+              )}
             </>,
-            { off: Boolean(r.state), name: r.name },
+            { off: Boolean(r.state), name: inT3(r, c.machine, c.t3) ? `${r.name} in T3 Code` : r.name },
           ),
         )}
       </div>
@@ -210,6 +218,7 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
                 <span className="pop-name" title={x.name}>
                   {x.name}
                 </span>
+                {x.from && <small className="pop-from">{x.from}</small>}
                 <RowTick on={chosen(x)} />
               </button>
               <button
@@ -217,7 +226,7 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
                 className="pop-star"
                 title="Favourite"
                 aria-label={`Favourite: ${x.name}`}
-                aria-pressed={isFavourite(c.starred, x)}
+                aria-pressed={stars.has(`${x.harness}:${x.id}`)}
                 onClick={(e) => {
                   // Taken off among the favourites, its row goes, with the keyboard on it: that goes on to the next
                   // one's star, or the one before's, or the menu, and is not left nowhere, where Escape is the composer's
@@ -233,6 +242,7 @@ export function ModelMenu({ c, anchor, below, said, onClose }: MenuProps) {
               </button>
             </div>
           ))}
+          {listSaid && <p className="pop-list-said">{listSaid}</p>}
         </div>
         <Aloud>{turned && c.effort ? `Effort: ${effortLabel(c.effort)}` : ''}</Aloud>
         {c.efforts.length > 0 && (

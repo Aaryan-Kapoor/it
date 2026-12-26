@@ -9,6 +9,7 @@
 // cannot be kept as it is asked for is kept in the nearest way that can be started, and says so
 // once, with a way back: a model whose app is on another machine moves the run there, and a
 // machine without the app starts another.
+import { modelNamed } from '@it/protocol'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { appName } from './appmark'
 import {
@@ -18,6 +19,7 @@ import {
   askingOf,
   askings,
   effortsOf,
+  everyRow,
   FAVOURITES_KEPT,
   favourites,
   type MachineChoice,
@@ -28,6 +30,7 @@ import {
   startableOn,
   toggleFavourite,
 } from './composer-data'
+import { useWithModels } from './machine-models'
 import {
   type AppChoice,
   appChoices,
@@ -126,7 +129,8 @@ export interface Writing {
  * `follows` is for Settings, which shows what is remembered and starts nothing: a choice made in another tab is then the one here, whatever was chosen here before it.
  * `writing` is for the composer, while there is a word or a file in it.
  */
-export function useChoices(machines: readonly MachineRow[], now: number, { follows = false, writing }: { follows?: boolean; writing?: Writing } = {}): Choices {
+export function useChoices(those: readonly MachineRow[], now: number, { follows = false, writing }: { follows?: boolean; writing?: Writing } = {}): Choices {
+  const { machines, waiting } = useWithModels(those)
   const [lately, setKept] = useState<Remembered>(remembered)
   const held = writing?.held
   // What is written goes by what it is held to, and by nothing that was chosen elsewhere since
@@ -182,7 +186,7 @@ export function useChoices(machines: readonly MachineRow[], now: number, { follo
   // What a fill brought of these two is for the one app on the one machine that it was chosen for
   const brought = over.machineId === machine?.id && over.appId === cid
   const wantedModel = (brought ? over.model : null) ?? kept.model?.[cid]
-  const chosenModel = offered?.models.find((x) => x.id === wantedModel) ?? null
+  const chosenModel = modelNamed(offered, wantedModel)
   const modelGone = (offered && !chosenModel && wantedModel) || null
   const efforts = effortsOf(machine, app, chosenModel?.id ?? null)
   const effort = efforts.find((x) => x === ((brought ? over.effort : null) ?? kept.effort?.[cid])) ?? null
@@ -385,7 +389,12 @@ export function useChoices(machines: readonly MachineRow[], now: number, { follo
     machineGone,
     modelGone,
     rows: appRows(machines, machine, now),
-    model: chosenModel ? { id: chosenModel.id, name: modelShort(chosenModel.label) } : null,
+    // One that is remembered, of an app whose models are still on their way, is asked for by its own name meanwhile
+    model: chosenModel
+      ? { id: chosenModel.id, name: modelShort(chosenModel.label, app!.harness) }
+      : waiting && !offered && wantedModel
+        ? { id: wantedModel, name: wantedModel.split('/').at(-1)! }
+        : null,
     effort,
     efforts,
     asking: app ? askingOf(app.harness, modeId, app.via) : null,
@@ -405,7 +414,7 @@ export function useChoices(machines: readonly MachineRow[], now: number, { follo
     chooseMachine,
     chooseT3,
     chooseFolder,
-    star: (x) => setStarred(toggleFavourite(x)),
+    star: (x) => setStarred(toggleFavourite(x, everyRow(appRows(machines, machine, now), machine, app?.via === 't3'))),
     fill,
     unfill,
     quiet,
