@@ -2159,6 +2159,41 @@ describe('the owner, where It has workspaces', () => {
     expect(document.activeElement?.closest('.page-card')?.querySelector('.card-title')?.textContent).toBe('Kitchen plan')
   })
 
+  /** Another tab of this browser erases everything while this one has a page open, and the browser is then what `then` makes it. */
+  const erasedOverAnOpenPage = async (then: () => void) => {
+    cookie = CODES.ownercode00000000001!
+    watched['artifacts:get'] = PAGES[0]
+    await start('/p/plan')
+    expect(localStorage.getItem('it.grid.seen')).toContain('p:plan')
+    for (const name of Object.keys(localStorage)) if (name.startsWith('it.')) localStorage.removeItem(name)
+    then()
+    await act(async () => {
+      window.dispatchEvent(new StorageEvent('storage', { key: 'it.letgo', newValue: 'user-1' }))
+      await tick()
+    })
+    await settle()
+  }
+
+  test('a tab with a page open closes it as everything is erased, and writes nothing of the page back', async () => {
+    await erasedOverAnOpenPage(() => {
+      cookie = null
+    })
+    expect(host.textContent).toContain('Pair this browser')
+    expect(Object.keys(localStorage).filter((name) => name.startsWith('it.') && name !== 'it.cookies')).toEqual([])
+  })
+
+  test('nor does it write it among what is another person’s, where the browser was paired for them by the time the page closes', async () => {
+    await erasedOverAnOpenPage(() => {
+      cookie = { session: 'session-9', role: 'owner', user: 'user-2' }
+      localStorage.setItem('it.person', 'user-2')
+      watched['artifacts:list'] = []
+      watched['artifacts:get'] = null
+    })
+    const session = await import('./session')
+    expect(session.current()).toMatchObject({ paired: true, user: 'user-2' })
+    expect(localStorage.getItem('it.grid.seen') ?? '').not.toContain('p:plan')
+  })
+
   test('a page started here on which the person stayed on Pages takes them nowhere when its agent brings it up, any other workspace’s is gone to, and a page a workspace does not show is shown as itself', async () => {
     cookie = CODES.ownercode00000000001!
     watched['artifacts:list'] = [
