@@ -52,24 +52,7 @@ import {
   withoutFiles,
 } from '@it/protocol'
 import { MORE, SKILL } from './addons.generated'
-import {
-  type Args,
-  askHelp,
-  beforeDashes,
-  commandLine,
-  fileText,
-  helpWord,
-  json,
-  loose,
-  need,
-  nested,
-  OPTIONS,
-  optionsFor,
-  outputArgs,
-  parse,
-  setValue,
-  text,
-} from './args'
+import { type Args, askHelp, beforeDashes, fileText, helpWord, json, loose, need, nested, OPTIONS, optionsFor, outputArgs, parse, setValue, text } from './args'
 import {
   type Arrives,
   afterSetupForAgent,
@@ -4159,6 +4142,9 @@ async function workspaceSpeaks(kind: Spoken, words: string): Promise<Record<stri
 }
 
 async function main(given: string[]): Promise<void> {
+  // The command is the word right after `it`, and nothing is passed over to find it: an agent app decides by that word whether
+  // the person is asked first. This one is PowerShell's own, which PowerShell takes away and any other shell hands on
+  if (given[0] === '--%') throw new Problem('Leave out `--%`: the word right after `it` is the command.', 'invalid')
   // On Windows, JSON that Windows PowerShell 5.1 spoilt on its way in is read whole from the command line, before anything is done with it
   const argv = await recoveredArgs(given)
   const [cmd, ...rest] = argv
@@ -4948,7 +4934,7 @@ async function main(given: string[]): Promise<void> {
 // a pipe, what was written is still on its way for a moment after it was written.
 const whileItRuns = setInterval(() => {}, 1000)
 const began = Date.now()
-const words = commandLine(process.argv.slice(2))
+const words = process.argv.slice(2)
 /**
  * Counts that a command was run: which of It's commands, who ran it (a person at a terminal, an
  * agent app in a conversation, or a script), how it ended and how long it took, in bands. Never

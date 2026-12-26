@@ -43,6 +43,8 @@ import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { BOOLEAN } from './src/args'
 import { CODEX_RESTART, itForAgent, PI_RELOAD, refusedForAgent, reloadLine, T3_CODEX, t3ClaudeLine, tellWordForWord } from './src/arrives'
 import { noScreen } from './src/browser'
+import { codexRulesIn, decided } from './src/codex-rules'
+import { CODEX_RULES } from './src/codex-settings'
 import { INSTALLATION, INSTALLATION_FILE } from './src/installation'
 import { VERSION } from './src/lib'
 import { aloneAt } from './src/serve/backend'
@@ -450,6 +452,40 @@ describe('help respects persistent telemetry opt-outs', () => {
       expect(existsSync(path.join(m.it, 'telemetry.json'))).toBe(false)
       expect(existsSync(path.join(m.it, 'usage.jsonl'))).toBe(false)
       expect(existsSync(path.join(m.it, 'telemetry-off'))).toBe(false)
+    }
+  })
+  // Codex decides by the word after `it` whether to ask the person, so It must take no other word for the command. Reporting stands
+  // for every command that is asked about: that it was turned off is seen in a file
+  test('a command that Codex asks the person about is done only where it is written so that Codex asks', async () => {
+    const rules = codexRulesIn(CODEX_RULES)!
+    const off = ['telemetry', 'off']
+    const written = [
+      off,
+      ['telemetry', '--', 'off'],
+      ['telemetry', '--json', 'off'],
+      ...['--%', '--', '-', '', ' ', '--json', '--json=false', '--yes', '--id=x', '-h', '--help', 'help', 'it', 'version'].map((word) => [word, ...off]),
+      ['--%', '--%', ...off],
+      ['--id', 'x', ...off],
+      [' telemetry', 'off'],
+      ['telemetry\n', 'off'],
+      ['TELEMETRY', 'off'],
+      ['--telemetry', 'off'],
+      ['"telemetry"', 'off'],
+      ['telemetry off'],
+      ['telemetry=off'],
+    ]
+    const done = await Promise.all(
+      written.map(async (words) => {
+        const m = machine(false)
+        await run(m, words)
+        return { words, done: existsSync(path.join(m.it, 'telemetry-off')) }
+      }),
+    )
+    expect(done).toEqual(written.map((words) => ({ words, done: decided(rules, ['it', ...words]) === 'prompt' })))
+    expect(done.filter((one) => one.done)).toHaveLength(3)
+    for (const words of [['--%', 'version'], ['--%', '--%', 'version'], ['--%', 'nonsense', '--nor-this'], ['--%']]) {
+      const ran = await run(machine(false), words)
+      expect([ran.code, ran.out, error(ran)]).toEqual([2, '', { code: 'invalid', message: 'Leave out `--%`: the word right after `it` is the command.' }])
     }
   })
   test('invalid options still make no reporting changes', async () => {
@@ -2301,34 +2337,6 @@ describe.skipIf(process.platform === 'win32')('a switch written with a value', (
       expect(JSON.parse(readFileSync(file, 'utf8')).operation).toBe(operation)
       expect(b.asked.filter((x) => x.path === 'publish:begin').map((x) => x.args.operation)).toEqual([operation])
       expect(b.uploads).toEqual([])
-    } finally {
-      await b.close()
-    }
-  })
-
-  test('a publication tried with a leading `--%` that another shell handed on is found again by the same line from PowerShell, which takes it', async () => {
-    const m = machine()
-    const args = ['create', 'Plan', '--id', 'plan', '--html', '<p>hi</p>']
-    const gone = await backend(m)
-    await gone.close()
-    expect((await run(m, ['--%', ...args], gone.env)).code).toBe(1)
-    const folder = path.join(m.it, 'publication-pending')
-    const receipts = () => readdirSync(folder).filter((name) => name.endsWith('.json'))
-    expect(receipts()).toHaveLength(1)
-    const operation = JSON.parse(readFileSync(path.join(folder, receipts()[0]!), 'utf8')).operation
-    const b = await backend(m, ({ path: fn }) =>
-      fn === 'publish:resume'
-        ? new Refusal({ code: 'not_found', message: 'That publication is not recorded.' })
-        : fn === 'publish:begin'
-          ? { artifactId: 'artifact-1', slug: 'plan', version: 1, upload: { url: `${b.url}/upload/`, grant: 'a-grant' } }
-          : fn === 'publish:finish'
-            ? { slug: 'plan', version: 1, url: `${b.url}/p/plan` }
-            : null,
-    )
-    try {
-      expect((await run(m, args, b.env)).code).toBe(0)
-      expect(b.asked.filter((x) => x.path === 'publish:begin').map((x) => x.args.operation)).toEqual([operation])
-      expect(receipts()).toEqual([])
     } finally {
       await b.close()
     }
@@ -5749,16 +5757,6 @@ describe.skipIf(process.platform === 'win32')('the background service, as `it se
     const help = (await run(m, ['help'])).out
     expect(help).toMatch(/^ {2}it service install \| uninstall \| status \| logs$/m)
     expect(help).not.toMatch(/it connector/)
-  })
-
-  test('a `--%` that a shell other than PowerShell hands on, straight after `it`, is dropped, and only there and only once', async () => {
-    const m = machine()
-    const plain = await run(m, ['version', '--json'])
-    expect(plain.code).toBe(0)
-    const dropped = await run(m, ['--%', 'version', '--json'])
-    expect([dropped.code, dropped.out]).toEqual([0, plain.out])
-    expect(error(await run(m, ['version', '--%', '--json'])).message).toBe('--% is not something `it` knows.')
-    expect(error(await run(m, ['--%', '--%', 'version', '--json'])).message).toBe('No such command: --%')
   })
 })
 
