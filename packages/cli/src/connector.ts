@@ -765,6 +765,7 @@ export async function runConnector(
         return connecting(say, discovery, addonsHeardMs)
       },
       0,
+      true,
     )
   } catch (err) {
     // Another has the lock, and lives

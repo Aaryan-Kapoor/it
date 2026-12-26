@@ -208,7 +208,7 @@ jobs:
       - name: The door, its notifications and what It asks of itself, under Bun
         if: ${{ !cancelled() && matrix.shard == 1 && runner.os != 'Linux' }}
         # Bun gives a test five seconds, and one that passes them takes every program the tests started with it
-        run: bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts --timeout 30000
+        run: bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts ./packages/cli/system-lock.test.ts --timeout 30000
       - name: Streamed record downloads, under Bun
         if: ${{ !cancelled() && matrix.shard == 1 && runner.os != 'Linux' }}
         run: bun test ./packages/cli/export.test.ts --timeout 30000
@@ -257,7 +257,7 @@ jobs:
       # Each is run whatever became of the ones before it, and reports its own result
       - name: The door, its notifications and what It asks of itself, under Bun
         if: ${{ !cancelled() }}
-        run: bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts --timeout 30000
+        run: bun test ./packages/cli/door.test.ts ./packages/cli/push.test.ts ./packages/cli/direct.test.ts ./packages/cli/system-lock.test.ts --timeout 30000
       - name: Streamed record downloads, under Bun
         if: ${{ !cancelled() }}
         run: bun test ./packages/cli/export.test.ts --timeout 30000

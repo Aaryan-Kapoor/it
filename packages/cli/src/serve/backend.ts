@@ -23,8 +23,10 @@ import {
   renameSync,
   rmdirSync,
   rmSync,
+  statfsSync,
   statSync,
   utimesSync,
+  writeFileSync,
 } from 'node:fs'
 import net from 'node:net'
 import os from 'node:os'
@@ -54,6 +56,7 @@ import {
   writeWhole,
 } from './config'
 import { type Ended, endedAs, notStarted } from './ended'
+import { isKept, keep } from './system-lock'
 
 /** That the functions in the database are not the ones this version of It carries, which ones those are, why, and since when. */
 export interface Behind {
@@ -512,6 +515,100 @@ function where(): string {
   return here
 }
 
+/**
+ * This installation of Linux, by a word of its own that outlasts a restart, or undefined where it
+ * has none, as many a container has not. Its own word for itself is not to be shown to anyone, so
+ * only what is made from it is written.
+ */
+let installed: string | null | undefined
+function installation(): string | undefined {
+  if (installed === undefined) {
+    installed = null
+    if (process.platform === 'linux')
+      try {
+        const id = readFileSync('/etc/machine-id', 'utf8').trim()
+        if (/^[0-9a-f]{32}$/.test(id)) installed = createHash('sha256').update(`it-lock:${id}`).digest('hex').slice(0, 32)
+      } catch {}
+  }
+  return installed ?? undefined
+}
+/**
+ * The kinds of disk that no other computer can have mounted at the same time, by the number
+ * Linux gives each: ext2 to ext4, XFS, Btrfs, F2FS and ZFS. What is not one of these may be a
+ * share, or a cluster's disk, or hide one under it, as an overlay does, and is not taken for one.
+ */
+const OWN_DISKS = new Set([0xef53, 0x58465342, 0x9123683e, 0xf2f52010, 0x2fc12fc1])
+/** Whether a file is on such a disk. */
+function onOwnDisk(file: string): boolean {
+  try {
+    return process.platform === 'linux' && OWN_DISKS.has(Number(statfsSync(path.dirname(file)).type) >>> 0)
+  } catch {
+    return false
+  }
+}
+/** Beside a lock, the file that its holder keeps the system's own lock on (`system-lock.ts`). */
+const keptFile = (file: string) => `${file}.kept`
+/** Which file has that name, by its number on its disk, which no other file is given while a program has this one open. */
+const fileAt = (file: string) => statSync(file, { throwIfNoEntry: false })?.ino
+/**
+ * Whether the holder of a lock lives, by the lock the system keeps for it. Its lock has to say
+ * which file that is kept on, which it does only on a disk that no other computer writes to, and
+ * the folder has to be on such a disk here too. Undefined where that says nothing, as where that
+ * file is gone or another has come in its place, as when a backup is put back: nobody has the
+ * system's lock on that one, and the holder may live.
+ */
+function keepsIt(file: string, lock: Lock): boolean | undefined {
+  return lock.kept !== undefined && onOwnDisk(file) && fileAt(keptFile(file)) === lock.kept ? isKept(keptFile(file)) : undefined
+}
+/**
+ * Whether a lock was left by this very computer as it was cut off, by a power cut, a crash, or
+ * Windows ending the Linux inside it, so that nothing that held it can run any more. It names this
+ * installation, and another start of it than this one. And it was not touched since the computer
+ * was started, nor in the ten seconds before (`beforeThisStart`). A holder that reaches this very
+ * disk from elsewhere touches it every five seconds.
+ *
+ * One that was made on this same start of the computer, as in another container, is not said to be
+ * left here, though the system keeps no lock for its holder any more: the backend program of a
+ * service that died lives on, and in another container it is not seen from here. While such a lock
+ * is watched, the service that is started again there finds that program and stops it.
+ */
+function leftHere(file: string, lock: Lock): boolean {
+  const start = (word: string) => /^([0-9a-f-]{36}) pid:\[\d+\]$/.exec(word)?.[1]
+  const [then, now, its] = [start(lock.where), start(where()), installation()]
+  if (!then || !now || then === now || !its || lock.installation !== its) return false
+  try {
+    return beforeThisStart(file, Date.now())
+  } catch {
+    return false
+  }
+}
+/**
+ * Whether a file was last changed more than ten seconds before this computer was started, by the
+ * time the system itself keeps of that, which no program can set, and by what time it is now.
+ */
+const beforeThisStart = (file: string, now: number) => statSync(file).ctimeMs < now - os.uptime() * 1000 - 2 * BEAT_MS
+/**
+ * Whether it was so by the clock of the disk as well, which gives the files their times. A disk
+ * that is another computer's after all has another clock than this system, and where this system's
+ * runs ahead, a lock touched a moment ago looks old by it. What time it is on the disk is read from
+ * a file written beside the lock, and is not known where none can be written. That file holds the
+ * lock's own words, so that it is cleared away with what is left of a taking (`takeLock`) should
+ * this program end before it is gone.
+ */
+function beforeThisStartByItsDisk(file: string, lock: Lock): boolean {
+  const beside = `${file}.${randomBytes(8).toString('hex')}.tmp`
+  try {
+    writeFileSync(beside, JSON.stringify(lock), { mode: 0o600 })
+    return beforeThisStart(file, statSync(beside).ctimeMs)
+  } catch {
+    return false
+  } finally {
+    try {
+      rmSync(beside, { force: true })
+    } catch {}
+  }
+}
+
 // ---------- one at a time ----------
 
 const lockFile = () => path.join(backendFolder(), 'lock')
@@ -528,6 +625,10 @@ interface Lock {
   started: string
   where: string
   holder: string
+  /** On Linux, which installation of it the lock was made on, where that has a word for itself: see `leftHere`. */
+  installation?: string
+  /** Which file its holder has the system keep a lock on as well, for as long as it lives, by the file's number: see `keepsIt`. */
+  kept?: number
   api?: string
   program?: number
   programStarted?: string
@@ -598,12 +699,17 @@ function put(file: string, lock: Lock): void {
  * whole of that time, it is nobody's. Only the watching counts, by this machine's own measure
  * of time passing. When the lock says it was last touched is never held against the clock,
  * since the two may be kept by different machines, or the clock set anew in between.
+ *
+ * A lock that this computer left as it was cut off (`leftHere`), and that the system keeps for
+ * nobody, need not be watched. And a holder that the system keeps one for lives, however long it
+ * leaves its own alone, as in a container that was paused.
  * `changed` when the lock was let go or replaced while it was watched.
  */
 async function fateOf(file: string, seen: Seen, opts: { watching?: () => void; signal?: AbortSignal }): Promise<'held' | 'left' | 'changed'> {
   if (seen.lock && seen.lock.where === where()) {
     return isHolder(startOf(seen.lock.pid), seen.lock.started) ? 'held' : 'left'
   }
+  if (seen.lock && leftHere(file, seen.lock) && keepsIt(file, seen.lock) === false && beforeThisStartByItsDisk(file, seen.lock)) return 'left'
   opts.watching?.()
   for (const began = performance.now(); ; ) {
     if (opts.signal?.aborted) throw stopped()
@@ -611,7 +717,7 @@ async function fateOf(file: string, seen: Seen, opts: { watching?: () => void; s
     const now = see(file)
     if (!now || now.word !== seen.word) return 'changed'
     if (now.touched !== seen.touched) return 'held'
-    if (performance.now() - began >= STALE_MS) return 'left'
+    if (performance.now() - began >= STALE_MS) return seen.lock && keepsIt(file, seen.lock) ? 'held' : 'left'
   }
 }
 
@@ -653,15 +759,24 @@ export function lockHeld(file: string): boolean {
  * the lock of a holder that is gone, by the one program that may replace it and before it
  * does, and what it throws leaves that lock as it was found. `watching` is called once if a
  * lock has to be watched for a while before it can be told to be held or left.
+ *
+ * With `keep`, the system is asked to keep a lock for this program as well, once it holds this
+ * one, and the lock says so only where it does.
  */
 async function takeLock(
   file: string,
-  opts: { taken: (by: Lock | null) => Problem; left?: (lock: Lock) => Promise<void>; watching?: () => void; signal?: AbortSignal },
+  opts: { taken: (by: Lock | null) => Problem; left?: (lock: Lock) => Promise<void>; watching?: () => void; signal?: AbortSignal; keep?: boolean },
 ): Promise<Held> {
   mkdirSync(path.dirname(file), { recursive: true, mode: 0o700 })
   // Where the system will not say when this program was started, its lock says nothing of it,
   // and is believed for as long as a process has its number
-  const me: Lock = { pid: process.pid, started: startedMyself(), where: where(), holder: randomBytes(8).toString('hex') }
+  const me: Lock = {
+    pid: process.pid,
+    started: startedMyself(),
+    where: where(),
+    holder: randomBytes(8).toString('hex'),
+    ...(installation() === undefined ? {} : { installation: installation()! }),
+  }
   let said = false
   const watched = {
     signal: opts.signal,
@@ -726,6 +841,18 @@ async function takeLock(
     } catch {}
   }
   const mine = () => readJson<Lock>(file)?.holder === me.holder
+  const letGo = opts.keep && onOwnDisk(file) ? keep(keptFile(file)) : undefined
+  if (letGo) {
+    try {
+      const kept = fileAt(keptFile(file))
+      if (kept !== undefined && mine()) {
+        put(file, { ...me, kept })
+        me.kept = kept
+      }
+    } catch {
+      // As on a full disk. This program has its lock all the same, which then says nothing of the system's
+    }
+  }
   let kept = true
   const held: Held = {
     note: (more) => {
@@ -733,8 +860,14 @@ async function takeLock(
       put(file, { ...me, ...more })
     },
     release: () => {
-      if (kept && mine()) rmSync(file, { force: true })
+      if (kept && mine()) {
+        // The system's own first, so that whoever takes this lock next finds it free, and nothing is left beside it
+        if (letGo) rmSync(keptFile(file), { force: true })
+        letGo?.()
+        rmSync(file, { force: true })
+      }
       held.abandon()
+      letGo?.()
     },
     abandon: () => {
       kept = false
@@ -745,6 +878,7 @@ async function takeLock(
   const beat = setInterval(() => {
     if (!mine()) {
       // Said once: the lock has stopped being this program's to look after
+      // The system's own is kept until the holder lets go: its backend program has yet to stop
       held.abandon()
       return held.lost()
     }
@@ -761,19 +895,21 @@ async function takeLock(
  * Does one thing at a time for this folder. `run` has the folder to itself for as long as it
  * takes, and another that is under way, in this program or in any other, is waited for, for as
  * long as `forMs` says. The lock is a file of its own in It's folder, named for what is done,
- * and taken as the backend's is.
+ * and taken as the backend's is. What goes on for as long as a service runs has the system keep a
+ * lock for it as well (`keep`): see `takeLock`.
  */
-export async function alone<T>(what: string, run: () => Promise<T>, forMs = 120_000): Promise<T> {
-  return aloneAt(inHome(`${what}.lock`), run, forMs)
+export async function alone<T>(what: string, run: () => Promise<T>, forMs = 120_000, keep = false): Promise<T> {
+  return aloneAt(inHome(`${what}.lock`), run, forMs, keep)
 }
 
 /** Does one thing at a time under a lock whose location follows what is being changed. */
-export async function aloneAt<T>(file: string, run: () => Promise<T>, forMs = 120_000): Promise<T> {
+export async function aloneAt<T>(file: string, run: () => Promise<T>, forMs = 120_000, keep = false): Promise<T> {
   const until = Date.now() + forMs
   let held: Held
   for (;;) {
     try {
       held = await takeLock(file, {
+        keep,
         taken: () => new Problem('Another `it` command is doing the same thing, and has not finished.', 'busy', 'Try again in a moment.'),
       })
       break
@@ -2739,6 +2875,7 @@ export async function startBackend(config: ServiceConfig, say: (line: string) =>
     left: (left) => noneLeft(config, say, signal, left, budget),
     watching: () => say('backend: the lock on the folder is from elsewhere, and is watched for half a minute in case its holder lives'),
     signal,
+    keep: true,
   })
   const at = backendAt(config.port)
   const folder = backendFolder()

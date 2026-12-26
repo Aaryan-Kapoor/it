@@ -885,7 +885,8 @@ describe('the lock one connector holds for a folder', () => {
         expect(answer).toBe('the other')
         expect(
           readdirSync(home)
-            .filter((name) => name.startsWith('connector.'))
+            // Beside them the file the system keeps a lock on, where the disk is one it does that for
+            .filter((name) => name.startsWith('connector.') && name !== 'connector.lock.kept')
             .sort(),
         ).toEqual(['connector.json', 'connector.lock', 'connector.sock'])
       } finally {
