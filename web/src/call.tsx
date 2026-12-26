@@ -53,6 +53,7 @@ import {
   SLOW_MS,
   typedWords,
   useTriedAgain,
+  whenNothingCame,
   whyNotShown,
 } from './mount'
 import { say, sayWithWords } from './notifications'
@@ -401,6 +402,8 @@ export function CallFrame({
       clearTimeout(timer)
     }
   }, [address, shown])
+  /** Whether the frame came to nothing the last time too (mount.tsx). */
+  const cameToNothing = useRef(false)
   const tryNow = useTriedAgain(
     failed !== null ? 'failed' : shown ? 'shown' : 'loading',
     useCallback(() => setAgain((n) => n + 1), []),
@@ -428,6 +431,11 @@ export function CallFrame({
     let tell: ((message: SiteToPage) => void) | null = null
     let doc = ''
     let later: ReturnType<typeof setTimeout> | undefined
+    const came = whenNothingCame(frame.current, () => {
+      if (cameToNothing.current) return setFailed(didNotLoad())
+      cameToNothing.current = true
+      setAgain((n) => n + 1)
+    })
     /** When each of its last actions was sent, for how many it may send. */
     const sent: number[] = []
     /** When each of the last addresses it asked for was opened, which are as many in a minute as its answers may be. */
@@ -578,6 +586,8 @@ export function CallFrame({
       }
       if (said?.type !== 'it:hello' || typeof said.doc !== 'string' || !said.doc || said.doc === doc) return
       doc = said.doc
+      came()
+      cameToNothing.current = false
       channel?.port1.close()
       channel = new MessageChannel()
       const mine = channel.port1
@@ -671,6 +681,7 @@ export function CallFrame({
       window.removeEventListener('message', onMessage)
       shown?.removeEventListener('load', loaded)
       clearTimeout(later)
+      came()
       channel?.port1.close()
       presence.stop()
     }

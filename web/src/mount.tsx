@@ -116,6 +116,27 @@ const STORE_PER_SECOND = 2 * (1000 / STORE_EVERY_MS)
 export const READY_MS = 20_000
 /** How long a page may take to say hello before the person is told where pages come from, which a page usually does in a second or two. */
 export const SLOW_MS = 8_000
+/** How long after a document has loaded in a frame its hello may still be on its way: it was said before the load, and the two reach the site separately. */
+export const HELLO_MS = 1000
+/**
+ * Calls `then`, once, where something has loaded in a frame and has not said hello, until it is
+ * stopped with what this gives, as it is by a hello. That is no page: it is the browser's error page,
+ * or a page that It's script did not come to. A page's load waits for that script, so one that is only
+ * slow is never taken for it. Firefox and WebKit say nothing of an error page, and the record of
+ * what was asked for has a page before its script has come: there the time says it (`READY_MS`).
+ */
+export function whenNothingCame(frame: HTMLIFrameElement | null, then: () => void): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  const loaded = () => {
+    clearTimeout(timer)
+    timer = setTimeout(then, HELLO_MS)
+  }
+  frame?.addEventListener('load', loaded)
+  return () => {
+    clearTimeout(timer)
+    frame?.removeEventListener('load', loaded)
+  }
+}
 /** How close together the browser refuses to show another site in a page's frame and the frame loads what it shows instead, the browser's error page, in either order. */
 const REFUSED_LOAD_MS = 2000
 /**
@@ -575,6 +596,8 @@ export function Mount({
    */
   const timing = useRef<ReturnType<typeof pageTiming>>(null)
   const again = useCallback(() => setAttempt((n) => n + 1), [])
+  /** Whether the frame came to nothing the last time too: once is a lost connection, and nothing is said of it. */
+  const cameToNothing = useRef(false)
   // What this tab shows, for what the display says of itself: this page's showing and how far it
   // has got, and nothing once the page is left
   const mountId = mount?.mountId
@@ -666,6 +689,11 @@ export function Mount({
     setSlow(false)
     const slowly = setTimeout(() => live && setSlow(true), SLOW_MS)
     const timer = setTimeout(() => live && setPhase({ is: 'failed', why: didNotLoad() }), READY_MS)
+    const came = whenNothingCame(frame.current, () => {
+      if (cameToNothing.current) return setPhase({ is: 'failed', why: didNotLoad() })
+      cameToNothing.current = true
+      again()
+    })
     /** The framing again that a showing which ran out too soon after the last one is waiting for. */
     let later: ReturnType<typeof setTimeout> | undefined
 
@@ -1619,6 +1647,8 @@ export function Mount({
           nextAt = readyAt + STILL_THERE_MS
           lookTimer = setTimeout(lookWhetherThere, STILL_THERE_MS)
           clearTimeout(timer)
+          came()
+          cameToNothing.current = false
           setPhase({ is: 'shown' })
         }
         // One channel at a time. A document says hello until it is answered, and is answered
@@ -1781,6 +1811,7 @@ export function Mount({
       live = false
       clearTimeout(slowly)
       clearTimeout(timer)
+      came()
       clearTimeout(later)
       clearTimeout(lookTimer)
       document.removeEventListener('visibilitychange', comesIntoView)
