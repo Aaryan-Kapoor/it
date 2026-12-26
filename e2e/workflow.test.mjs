@@ -144,7 +144,15 @@ describe('what the workflow is trusted with', () => {
 })
 
 /** What the first job checks once everything is built, each as the step that runs it says it. */
-const CHECKS = ['npm run check:ci', 'npm run check:history', 'npm run check:notices', 'npm run check:version', 'npm run typecheck', 'git diff --exit-code -- .']
+const CHECKS = [
+  'npm run check:ci',
+  'npm run check:history',
+  'npm run check:notices',
+  'npm run check:version',
+  'npm run check:schema',
+  'npm run typecheck',
+  'git diff --exit-code -- .',
+]
 
 /**
  * What a job must run that no other test here asks for: the job, the command, and the one system
@@ -482,6 +490,21 @@ describe('what the jobs are held to running', () => {
       /^ {8}if: \$\{\{ !cancelled\(\) && matrix\.cli == 'node bundle' && matrix\.part == 'agents' && steps\.stack\.outcome == 'success' \}\}$/m,
     )
     expect(push).not.toMatch(/continue-on-error/)
+  })
+
+  test('the database of an earlier release is opened by the standalone program, and that release’s program is kept by master’s runs for every other', () => {
+    const own = steps('e2e')
+    const older = own[stepWith('e2e', 'node e2e/older.mjs')]
+    expect(older).toMatch(/^ {8}if: \$\{\{ !cancelled\(\) && matrix\.cli == 'standalone program' && matrix\.part == 'agents' && env\.IT_BIN != '' \}\}$/m)
+    expect(older).not.toMatch(/continue-on-error/)
+    const [restore, save] = ['actions/cache/restore@', 'actions/cache/save@'].map((text) => own[stepWith('e2e', text)])
+    expect(save).toMatch(/github\.ref == 'refs\/heads\/master' && steps\.older\.outputs\.cache-hit != 'true'/)
+    // Kept under the name of the very release the script asks for: under another, every run would fetch it
+    const tag = /^const TAG = '(.+)'$/m.exec(readFileSync(path.join(root, 'e2e', 'older.mjs'), 'utf8'))[1]
+    for (const step of [restore, save]) {
+      expect(step).toMatch(/^ {10}path: \$\{\{ runner\.temp \}\}\/it-older$/m)
+      expect(step).toContain(`          key: it-linux-x64-${tag}`)
+    }
   })
 
   test('the site’s own controls are checked with the standalone program, whatever became of the suite before them', () => {
