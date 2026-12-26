@@ -433,13 +433,16 @@ describe('what the jobs are held to running', () => {
     expect(pasted).toMatch(/^ {8}if: runner\.os != 'Windows'$/m)
     const service = steps('programs-smoke')[stepWith('programs-smoke', 'node e2e/service.mjs')]
     expect(service).toMatch(/^ {8}if: runner\.os != 'Linux'$/m)
-    // On both Macs, what macOS makes of the program's signature is printed before the program is started. An Intel
-    // program is meant to have none, which codesign ends as a failure for, so what it ends with fails nothing.
+    // On both Macs, what macOS makes of the program's signature is printed before the program is started. It must find the
+    // one on the program for Apple silicon sound. An Intel program is meant to have none, which codesign ends as a failure for.
     const said = stepWith('programs-smoke', 'codesign -dv "./$PROGRAM"')
     expect(said).toBeGreaterThan(-1)
     expect(stepWith('programs-smoke', '"./$PROGRAM" --version')).toBeGreaterThan(said)
     expect(steps('programs-smoke')[said]).toMatch(/^ {8}if: runner\.os == 'macOS'$/m)
-    for (const line of scriptOf(steps('programs-smoke')[said]).split('\n').filter(Boolean)) expect(line).toMatch(/^codesign .+ "\.\/\$PROGRAM" \|\| true$/)
+    expect(scriptOf(steps('programs-smoke')[said]).split('\n').filter(Boolean)).toEqual([
+      'codesign -dv "./$PROGRAM" || true',
+      'codesign --verify --strict --verbose=4 "./$PROGRAM" || [ "$PROGRAM" = it-darwin-x64 ]',
+    ])
   })
 
   test('the first job reads every earlier commit for credentials and holds the notices to the bundles', () => {
