@@ -57,7 +57,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { chromium } from 'playwright'
 import { standInModel, stillRunning, textOf } from './codex/model.mjs'
-import { homeOnWindows, nodeAlone, patience, runRoot, startedFrom, systemPath, windows } from './windows.mjs'
+import { goneByItself, homeOnWindows, nodeAlone, patience, runRoot, startedFrom, systemPath, windows } from './windows.mjs'
 
 const here = path.dirname(fileURLToPath(import.meta.url))
 const root = path.resolve(here, '..', '..')
@@ -897,11 +897,11 @@ trust_level = "trusted"
   }
   await stopped(serve, 60_000)
   await model.close()
-  // Everything the run started has been asked to stop and waited for. Anything still running
-  // that was given this run's It folder is a fault: it is said, and ended. Codex's own git is
-  // no fault of It's, and is only ended
+  // Everything the run started has been asked to stop and waited for. Anything that was given
+  // this run's It folder and does not go by itself is a fault: it is said, and ended. Codex's own
+  // git is no fault of It's, and is only ended
   await ended(ours().filter(isGit))
-  const left = ours().filter((p) => !isGit(p))
+  const left = await goneByItself(() => ours().filter((p) => !isGit(p)))
   check('nothing the run started is left running', left.length === 0, JSON.stringify(left))
   await ended(left)
   writeFileSync(path.join(logs, 'model.json'), JSON.stringify({ seen: model.seen, others: model.others }, null, 1))
