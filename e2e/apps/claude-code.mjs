@@ -39,7 +39,7 @@ import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { chromium } from 'playwright'
-import { ask, root, sleep, stopped } from '../lib.mjs'
+import { ask, modelsInMenu, root, sleep, stopped } from '../lib.mjs'
 import { printCleanly, verdict } from '../logs.mjs'
 import { runs, standInModel, textOf, words, writes } from './claude-code/model.mjs'
 import { commandNames, homeOnWindows, nodeAlone, patience, runRoot, systemPath, windows } from './windows.mjs'
@@ -521,6 +521,16 @@ try {
     const tab = await (await browser.newContext()).newPage()
     await tab.goto(pairing)
     await tab.locator('header.bar').waitFor({ timeout: 30_000 })
+
+    // The composer lists the models this Claude Code itself says it has, each by its whole name and
+    // never by its family alone, and nothing is put to a model for it
+    const whole = (names) => names.filter((n) => /^(Opus|Sonnet|Haiku|Fable) \d/.test(n))
+    const listed = await modelsInMenu(tab, 'Claude Code', (names) => whole(names).length >= 3)
+    check(
+      'the composer lists Claude Code’s own models by their whole names, as it says them when it is asked, with nothing put to a model',
+      whole(listed.names).length >= 3 && !listed.names.some((n) => /^(Opus|Sonnet|Haiku|Fable)$/.test(n)) && model.turns.length === 0,
+      JSON.stringify({ ...listed, turns: model.turns.length }),
+    )
 
     if (!inTerminal) startConversation()
     // The add-on, once Claude Code has loaded it, asks the connector for the conversation's clicks

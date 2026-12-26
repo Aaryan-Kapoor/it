@@ -55,7 +55,7 @@ import { execFileSync, spawn } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { COMMAND, sleep } from '../lib.mjs'
+import { COMMAND, modelsInMenu, sleep } from '../lib.mjs'
 import { printCleanly, verdict } from '../logs.mjs'
 import { launch, pairAsOwner } from '../site.mjs'
 import { itsOwnT3 } from './t3-code/its-own.mjs'
@@ -786,6 +786,10 @@ try {
   browser = opened.browser
   await pairAsOwner(opened.page, { home: itHome, run: (_home, args) => it(args) })
   const site = new URL(opened.page.url()).origin
+  // As a thread of T3 Code, Claude Code is offered the models T3 Code itself names for it
+  const theirs = (names) => names.filter((n) => /^(Opus|Sonnet|Haiku|Fable) \d/.test(n)).length >= 3
+  const listed = await modelsInMenu(opened.page, 'Claude Code', theirs, { thread: true })
+  check('the composer lists T3 Code’s own names for the models of a thread of Claude Code', theirs(listed.names) && listed.said === '', listed)
   await opened.page.goto(`${site}/p/${slug}`)
   const frame = opened.page.frameLocator('.mount iframe')
   await frame.locator('#go').waitFor({ timeout: 30_000 })

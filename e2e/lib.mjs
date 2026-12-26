@@ -1179,3 +1179,40 @@ export async function ask(kind, name, args = {}, token = undefined, at = STACK?.
   // A refusal of It's own carries its code. Anything else is the backend's, and is told apart by the status it answered with
   return { ok: false, code: said?.errorData?.code ?? said?.code ?? `status ${answered.status}` }
 }
+
+/**
+ * The models the composer lists for an agent app, by the names a person reads there, and what it
+ * says under them: found as a person finds them, in a tab of the paired browser `page` is in, from
+ * the pill at the foot of the pages. With `thread`, as the app is started as a thread of T3 Code.
+ * The menu is looked at until `enough` is content with the names, since the app is asked for them
+ * only once It runs, or until the time is over, and is answered with as it stood last.
+ */
+export async function modelsInMenu(page, app, enough, { thread = false, ms = 90_000 } = {}) {
+  const tab = await page.context().newPage()
+  const seen = { names: [], said: '' }
+  try {
+    await tab.goto(new URL(page.url()).origin)
+    const pill = tab.locator('.pl-words')
+    await pill.waitFor({ timeout: 30_000 })
+    await pill.click({ position: { x: 90, y: 28 } })
+    await tab.locator('.cp-words').waitFor({ timeout: 10_000 })
+    // What has just come up takes no second press for a moment
+    await tab.waitForTimeout(1200)
+    if (thread) {
+      await tab.locator('.cp [data-menu="machine"]').click()
+      await tab.locator('.pop-switch').click()
+      await tab.keyboard.press('Escape')
+    }
+    await tab.locator('.cp [data-menu="model"]').click()
+    await tab.locator(`.pop-side-b[aria-label="${app}${thread ? ' in T3 Code' : ''}"]`).click()
+    for (const end = Date.now() + ms; ; await sleep(500)) {
+      seen.names = await tab.locator('.pop-list .pop-name').allInnerTexts()
+      seen.said = (await tab.locator('.pop-list-said').allInnerTexts()).join(' ')
+      if (enough(seen.names) || Date.now() > end) return seen
+    }
+  } catch (err) {
+    return { ...seen, said: `${seen.said} (${String(err?.message ?? err).split('\n')[0]})` }
+  } finally {
+    await tab.close().catch(() => {})
+  }
+}
