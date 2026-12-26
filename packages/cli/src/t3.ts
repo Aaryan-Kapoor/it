@@ -295,6 +295,8 @@ interface Listening {
   refused: Refusals | undefined
   gone: boolean
   askedAt: number
+  /** When it was asked for the latest connection that it took. */
+  tookAt: number
   asking: boolean
   again: ReturnType<typeof setTimeout> | undefined
 }
@@ -411,11 +413,22 @@ function mayRun(home: string, pid: number, origin: string, forMs: number): boole
       for (const dropped of listening.values()) clearTimeout(dropped.again)
       listening.clear()
     }
-    known = { noted, refused: undefined, gone: false, askedAt: Number.NEGATIVE_INFINITY, asking: false, again: undefined }
+    known = { noted, refused: undefined, gone: false, askedAt: Number.NEGATIVE_INFINITY, tookAt: Number.NEGATIVE_INFINITY, asking: false, again: undefined }
     listening.set(home, known)
   }
   if (!known.asking && performance.now() - known.askedAt >= (known.gone ? REFUSED_AGAIN_MS : LISTENS_AGAIN_MS)) knockFor(home, known, at, forMs)
   return !known.gone
+}
+
+/**
+ * Whether this server's address has taken a connection that was asked for after a moment, by the
+ * clock that only goes forward. Nothing is asked for this: it goes by what the looking for the
+ * server has heard (`mayRun`), so a T3 Code that is awaited is not asked more often than any.
+ */
+export function t3TookSince(t3: T3, moment: number): boolean {
+  const known = listening.get(t3.home)
+  if (!known?.noted.endsWith(` ${t3.origin}`)) return false
+  return known.tookAt > moment
 }
 
 /** Asks the address a note names for a connection, and keeps what it said for the next look. */
@@ -433,6 +446,7 @@ function knockFor(home: string, known: Listening, at: { host: string; port: numb
     const heard = moment()
     known.refused = refusalsAfter(known.refused, how, asked, heard)
     if (how !== 'refused') {
+      if (how === 'taken') known.tookAt = asked.ran
       known.gone = false
       return
     }
@@ -1200,6 +1214,10 @@ const REFUSED_SENDS_MOST = 1000
 const unansweredSends = new Set<string>()
 /** How many times T3 Code has refused this message, as far as this program has heard. */
 export const timesRefused = (what: string): number => refusedSends.get(what) ?? 0
+/** Notes how many times T3 Code had refused this message before this program began, so that it is sent under the number it had. */
+export const refusedBefore = (what: string, times: number): void => {
+  if (times > timesRefused(what)) refusedSends.set(what, times)
+}
 /** Whether this message's last sending went unanswered, so that it may be in the thread already and is to be sent again as it was. */
 export const wentUnanswered = (what: string): boolean => unansweredSends.has(what)
 /**
@@ -1244,8 +1262,18 @@ export function sendIds(thread: string, what: string, refused: number): { comman
   return { commandId: idOf(['it', 'command', thread, what, refused]), messageId: idOf(['it', 'message', thread, what, refused]) }
 }
 
-/** What T3 Code answered one request over its socket: what it gave back, or why it gave nothing, and whether that is T3 Code's own refusal. */
-type Answer = { value: unknown } | { why: string; refused: boolean }
+/**
+ * What T3 Code answered one request over its socket: what it gave back, or why it gave nothing,
+ * whether that is T3 Code's own refusal, and whether nothing of what was asked had left this
+ * program by then, as where the connection to ask it over never opened.
+ */
+type Answer = { value: unknown } | { why: string; refused: boolean; unsent?: boolean }
+
+/** What It asks the server to be let in by before it sends anything: a ticket for one connection. Nothing where there was none. */
+const ticketOf = async (t3: T3): Promise<string | undefined> => {
+  const got = await ask<{ ticket?: unknown }>(t3, 'POST', '/api/auth/websocket-ticket')
+  return typeof got?.ticket === 'string' ? got.ticket : undefined
+}
 
 /**
  * Asks T3 Code's server one thing over its socket, as It's session, in its orchestration protocol,
@@ -1254,14 +1282,16 @@ type Answer = { value: unknown } | { why: string; refused: boolean }
  * was none, in words that hold nothing of what was asked.
  */
 async function overSocket(t3: T3, tag: string, payload: unknown): Promise<Answer> {
-  const got = await ask<{ ticket?: unknown }>(t3, 'POST', '/api/auth/websocket-ticket')
-  if (!got || typeof got.ticket !== 'string') return { why: 'T3 Code did not let It in', refused: false }
+  const ticket = await ticketOf(t3)
+  if (ticket === undefined) return { why: 'T3 Code did not let It in', refused: false, unsent: true }
   const at = new URL(`${t3.origin.replace(/^http/, 'ws')}/ws`)
-  at.searchParams.set('wsTicket', got.ticket)
+  at.searchParams.set('wsTicket', ticket)
   at.searchParams.set('orchestrationProtocol', PROTOCOL)
   return new Promise((resolve) => {
     let socket: WebSocket
     let done = false
+    /** Whether the connection has opened, from when on what is asked may be with T3 Code, whatever becomes of the connection. */
+    let opened = false
     const end = (answer: Answer) => {
       if (done) return
       done = true
@@ -1269,7 +1299,7 @@ async function overSocket(t3: T3, tag: string, payload: unknown): Promise<Answer
       try {
         socket.close()
       } catch {}
-      resolve(answer)
+      resolve('why' in answer && !opened ? { ...answer, unsent: true } : answer)
     }
     const timer = setTimeout(() => end({ why: 'T3 Code did not answer in time', refused: false }), ANSWER_MS)
     try {
@@ -1277,7 +1307,12 @@ async function overSocket(t3: T3, tag: string, payload: unknown): Promise<Answer
     } catch {
       return end({ why: 'T3 Code could not be reached', refused: false })
     }
-    socket.onopen = () => socket.send(JSON.stringify({ _tag: 'Request', id: '1', tag, payload, headers: [] }))
+    socket.onopen = () => {
+      // Given up on before it opened, it was said that nothing was sent
+      if (done) return
+      opened = true
+      socket.send(JSON.stringify({ _tag: 'Request', id: '1', tag, payload, headers: [] }))
+    }
     socket.onerror = () => end({ why: 'T3 Code could not be reached', refused: false })
     socket.onclose = () => end({ why: 'T3 Code closed the connection before it answered', refused: false })
     socket.onmessage = (message) => {
@@ -1298,12 +1333,29 @@ async function overSocket(t3: T3, tag: string, payload: unknown): Promise<Answer
   })
 }
 
+/** Why a message was not taken, where T3 Code cannot have it: nothing of it was sent, and T3 Code's address refuses connections, as that of one that has ended does. */
+export const T3_ENDED = 'T3 Code had ended, so nothing was sent to it'
+/** The same where T3 Code runs and has not let It in, as while it starts. */
+export const T3_NOT_YET = 'T3 Code did not let It in yet, so nothing was sent to it'
+
+/** Which of the two it is, where nothing was sent: asked of the address itself. */
+async function whyUnsent(t3: T3): Promise<typeof T3_ENDED | typeof T3_NOT_YET> {
+  const at = addressOf(t3.origin)
+  return at && (await knock(at.host, at.port)) === 'refused' ? T3_ENDED : T3_NOT_YET
+}
+
+/** Whether T3 Code lets It in now, asked by itself, with nothing of what waits: null where it does, and otherwise why not. */
+export async function t3LetsIn(t3: T3): Promise<null | typeof T3_ENDED | typeof T3_NOT_YET> {
+  return (await ticketOf(t3)) === undefined ? whyUnsent(t3) : null
+}
+
 /**
  * Puts a message to a thread, as a person typing into it does: T3 Code starts a turn there, or
  * keeps the message for when the turn that is running is over. Null once T3 Code has taken it,
  * and otherwise why it did not, in words that hold nothing of the message. `what` names the
  * message, by the clicks it carries and its form, so that the same message sent again after no
  * answer is the same command to T3 Code (see `sendIds`); without it, each send is a new one.
+ * Where T3 Code cannot have it, that is said by `T3_ENDED` or `T3_NOT_YET` alone, and nothing is noted of the message: whether an earlier sending of it went unanswered stays as it was.
  */
 export async function t3Send(t3: T3, thread: string, text: string, what?: string): Promise<string | null> {
   const ids = what === undefined ? { commandId: randomUUID(), messageId: randomUUID() } : sendIds(thread, what, timesRefused(what))
@@ -1319,9 +1371,35 @@ export async function t3Send(t3: T3, thread: string, text: string, what?: string
     deliveryIntent: 'auto',
     dispatchMode: { type: 'start_immediately' },
   })
+  if ('why' in answer && answer.unsent) return whyUnsent(t3)
   const why = 'value' in answer ? null : answer.why.replace('what It asked', 'the message')
   if (what !== undefined) sendEnded(what, why === null ? 'taken' : 'refused' in answer && answer.refused ? 'refused' : 'unanswered')
   return why
+}
+
+/**
+ * Whether a message put to a thread stands there, by the id it was sent under, which its name and
+ * the times it was refused make (`sendIds`). Not known where T3 Code cannot be asked, or shows
+ * only the latest of a long thread and not this one.
+ */
+export async function t3HasMessage(
+  t3: T3,
+  thread: string,
+  what: string,
+  refused: number,
+  signal: AbortSignal = AbortSignal.timeout(DISCOVERY_MS),
+): Promise<boolean | undefined> {
+  const { messageId } = sendIds(thread, what, refused)
+  const snapshot = await ask<{ projection?: { messages?: unknown }; hasMoreHistory?: unknown }>(
+    t3,
+    'GET',
+    `/api/orchestration/threads/${encodeURIComponent(thread)}/bounded`,
+    signal,
+  )
+  const messages = snapshot?.projection?.messages
+  if (!Array.isArray(messages)) return undefined
+  if (messages.some((m: { id?: unknown } | null) => m?.id === messageId)) return true
+  return snapshot!.hasMoreHistory ? undefined : false
 }
 
 /**
