@@ -8669,6 +8669,9 @@ async function agents({ page }) {
         return Object.keys(LEAST).every((name) => behind[name].backAfterMs !== null)
       }
       await until(lookAt, 15_000, 200)
+      // What the page was told, and what the bar says, is read three seconds after at the earliest: a camera that
+      // ends a moment after the tab is shown again is seen to
+      await sleep(Math.max(0, shownAt + 3000 - Date.now()))
       const s = await seen()
       const [picturesBack, soundBack] = [behind.pictures.backAfterMs, behind.pieces.backAfterMs]
       const said = (ms) => (ms === null ? 'not back within 15 seconds' : `back after ${ms} ms`)
