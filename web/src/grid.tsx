@@ -66,6 +66,7 @@ import { agentName, awaySaid, DeletionStatus, deletedSaid, NoneAloud, NoneFound,
 import { openPill, Pill } from './pill'
 import { byFinger } from './pointer'
 import { useKept } from './quietly'
+import { useSession } from './session'
 import type { MachineRow, ScreenRow } from './start-data'
 import { theirs } from './theirs'
 import { backSaid, giveName, pinnedSaid, sayArchived, useConnected, useNameField } from './workspace-data'
@@ -289,10 +290,11 @@ export function PagesGrid({
   const now = useNow(5_000)
   /** The time machines are judged by, and so whether the agents on them are at work. */
   const heard = heardBy(now)
+  const { user } = useSession()
   // What the person opened here, over this grid or in another tab of the browser, which is as good as seen in both
   const written = useSyncExternalStore(hearSeen, seenWritten)
   // biome-ignore lint/correctness/useExhaustiveDependencies: read again each time what is kept of it has changed
-  const seen = useMemo(() => seenKept(serverNow()), [written])
+  const seen = useMemo(() => seenKept(serverNow(), user), [written, user])
   const [showing, setShowing] = useState<Showing>('all')
   const [by, setBy] = useState<string | null>(null)
   const [sort, setSort] = useState<Sort>('newest')
@@ -1192,7 +1194,8 @@ function ArchivedPage({
   if (said) had.current = said
   const got = said ?? had.current
   const unarchive = useMutation(api.workspaces.unarchive)
-  const [seen] = useState(() => seenKept(serverNow()))
+  const { user } = useSession()
+  const [seen] = useState(() => seenKept(serverNow(), user))
   const unreachable = useUnreachable()
   const first = got?.workspaces[0]?.key
   useLayoutEffect(() => {
