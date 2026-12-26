@@ -53,8 +53,11 @@ vi.mock('convex/react', () => ({
   useMutation: (fn: unknown) => (args: unknown) => client.mutation(fn, args),
   useAction: (fn: unknown) => (args: unknown) => client.action(fn, args),
   useQuery: (fn: unknown, args: unknown) => {
-    if (args === 'skip') unasked.add(getFunctionName(fn as never))
-    else unasked.delete(getFunctionName(fn as never))
+    if (args === 'skip') {
+      unasked.add(getFunctionName(fn as never))
+      return undefined
+    }
+    unasked.delete(getFunctionName(fn as never))
     const said = watched[getFunctionName(fn as never)]
     return typeof said === 'function' ? said() : said
   },
@@ -2638,6 +2641,263 @@ describe('the owner, where It has workspaces', () => {
       const when = { madeAt: expect.any(Number), madeWithin: expect.any(Number) }
       expect(said).toEqual([{}, { expectedRun: 'run-5', expectedTurn: 7, ...when }, { expectedRun: null, expectedTurn: null, ...when }])
       expect(toast()).toBe('Nothing was running to stop.')
+    })
+  })
+
+  // The backend answers a tab only once all it asks is worked out again, so that a page would hear
+  // that It has a press only after the list of every page
+  describe('while what was pressed on a page is on its way, the lists of pages and workspaces', () => {
+    // Over a page the list of pages alone, which a press there changes, and over a workspace both
+    const LISTS = ['artifacts:list', 'workspaces:list']
+    const KEY = 'wmadesinceaaaaaaaaa'
+    const asks = () => LISTS.map((name) => !unasked.has(name))
+    const cards = () => [...host.querySelectorAll('.page-card')].map((c) => c.textContent).join()
+    const again = async () => {
+      const react = await import('react')
+      const { App } = await import('./app')
+      await act(async () => {
+        root.render(react.createElement(App))
+        await tick()
+      })
+    }
+    const go = async (path: string) => {
+      const { navigate } = await import('./lib')
+      await act(async () => {
+        navigate(path)
+        await tick()
+      })
+    }
+    /** What an agent made since: a workspace, and the page it shows. */
+    const since = () => {
+      watched['workspaces:list'] = [workspace(KEY, 'Made since')]
+      watched['artifacts:list'] = [...PAGES, { ...PAGES[0]!, id: 'page-8', slug: 'since', title: 'Made since', workspace: KEY, face: true }]
+    }
+    let taken: (said: { actionId: string }) => void
+    let n = 0
+    /** A press on the page, which It takes when the test says so, or a message to its agent. */
+    const press = async (kind: 'click' | 'message' | 'answer' = 'click') => {
+      const { answerNotification, message, submit } = await import('./outbox')
+      const client = { ...(await import('convex/react')).useConvex() } as never
+      const id = `clicked-${++n}`
+      const envelope = { v: 1, clientActionId: id, name: 'pick', payload: '{}', contentVersion: 1, attended: true } as const
+      let sent: Promise<unknown> = Promise.resolve()
+      await act(async () => {
+        sent =
+          kind === 'answer'
+            ? answerNotification(client, 'note-1', 'yes')
+            : kind === 'message'
+              ? message(client, 'user-1', 'page-1', id, 'Hello')
+              : submit(client, 'user-1', 'page-1', envelope, () => true)
+        sent.catch(() => {})
+        await tick(5)
+      })
+      return { sent }
+    }
+    beforeEach(async () => {
+      cookie = CODES.ownercode00000000001!
+      watched['artifacts:get'] = { ...PAGES[0]!, machineSeenAt: Date.now(), said: null }
+      const held = () => new Promise((resolve) => (taken = resolve as typeof taken))
+      Object.assign(answers, { 'actions:submit': held, 'actions:message': held })
+      await start('/')
+      await go('/p/plan')
+      expect(asks()).toEqual([true, true])
+    })
+
+    test.each(['click', 'message'] as const)('are not asked for, and are again as It has it (%s)', async (kind) => {
+      const { sent } = await press(kind)
+      expect(asks()).toEqual([false, true])
+      // Meanwhile each has its last answer
+      expect(cards()).toContain('Kitchen plan')
+      await act(async () => {
+        taken({ actionId: 'action-1' })
+        await sent
+        await tick()
+      })
+      expect(asks()).toEqual([true, true])
+    })
+
+    describe('by the clock', () => {
+      beforeEach(() => void vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] }))
+      afterEach(() => void vi.useRealTimers())
+      const sets = async () => {
+        const { listsWait } = await import('./quietly')
+        let told = () => {}
+        await act(async () => {
+          told = listsWait()
+        })
+        return () => act(async () => told())
+      }
+      const pass = (ms: number) => act(async () => void vi.advanceTimersByTime(ms))
+
+      test('are asked for again after five seconds where It never says that it has the press, however late it does then', async () => {
+        const told = await sets()
+        await pass(4900)
+        expect(asks()).toEqual([false, true])
+        await pass(200)
+        expect(asks()).toEqual([true, true])
+        await told()
+        await pass(5000)
+        expect(asks()).toEqual([true, true])
+      })
+
+      test('stay set aside over two quick presses until It has both, whichever it has first', async () => {
+        const first = await sets()
+        await pass(100)
+        const second = await sets()
+        await second()
+        await pass(1500)
+        expect(asks()).toEqual([false, true])
+        await first()
+        expect(asks()).toEqual([true, true])
+      })
+
+      test('are asked for within five seconds of the first press where one sets out before It has the last, as in a drag, and set aside again only once they have come', async () => {
+        const came = watched['artifacts:list']
+        let last = await sets()
+        for (let i = 0; i < 20; i++) {
+          await pass(120)
+          const next = await sets()
+          await pass(120)
+          await last()
+          last = next
+          expect(asks()).toEqual([false, true])
+        }
+        watched['artifacts:list'] = undefined
+        await pass(300)
+        expect(asks()).toEqual([true, true])
+        for (let i = 0; i < 5; i++) {
+          const next = await sets()
+          await last()
+          last = next
+          await pass(200)
+          expect(asks()).toEqual([true, true])
+        }
+        await last()
+        watched['artifacts:list'] = [...(came as object[])]
+        await redrawn()
+        await sets()
+        expect(asks()).toEqual([false, true])
+      })
+
+      /** Drawn anew, with no wait by the clock. */
+      const redrawn = async () => {
+        const react = await import('react')
+        const { App } = await import('./app')
+        await act(async () => root.render(react.createElement(App)))
+      }
+    })
+
+    test('are asked for again at once as another view is opened, and are as they were until they have come', async () => {
+      await press()
+      const list = watched['artifacts:list'] as object[]
+      watched['artifacts:list'] = undefined
+      await go('/')
+      expect(asks()).toEqual([true, true])
+      expect(cards()).toContain('Kitchen plan')
+      // Pressed again before they came, they are not set aside once more: they would never come to one who presses on
+      await press()
+      expect(asks()).toEqual([true, true])
+      watched['artifacts:list'] = [...list, { ...PAGES[0]!, id: 'page-7', slug: 'fresh', title: 'Fresh bread' }]
+      await again()
+      expect(cards()).toContain('Fresh bread')
+      await go('/p/plan')
+      await press()
+      expect(asks()).toEqual([false, true])
+    })
+
+    test('are waited for where an agent brings a page up, which is shown as the workspace’s that was made since', async () => {
+      await press()
+      since()
+      watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'since', at: 5 } }
+      await again()
+      await settle()
+      expect(location.pathname).toBe(`/w/${KEY}`)
+    })
+
+    test('are waited for where an agent brings up another page of the workspace that is open, which stays as it is', async () => {
+      watched['workspaces:list'] = [workspace(KEY, 'Made since')]
+      watched['artifacts:list'] = [...PAGES, { ...PAGES[0]!, id: 'page-8', slug: 'since', title: 'Made since', workspace: KEY, face: true }]
+      await go('/')
+      await go(`/w/${KEY}`)
+      await press()
+      expect(asks()).toEqual([false, false])
+      const steps = history.length
+      const pushed = vi.spyOn(history, 'pushState')
+      // It shows another of its pages now, made this moment
+      watched['artifacts:list'] = [...PAGES, { ...PAGES[0]!, id: 'page-9', slug: 'next', title: 'Made since', workspace: KEY, face: true }]
+      watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'next', at: 6 } }
+      await again()
+      await settle()
+      expect([location.pathname, history.length, pushed.mock.calls.length]).toEqual([`/w/${KEY}`, steps, 0])
+    })
+
+    test('go on being asked for where they have not come yet, as over a page opened by its address', async () => {
+      const { useKept, listsWait } = await import('./quietly')
+      const { api } = await import('./lib')
+      const { createElement } = await import('react')
+      const { createRoot } = await import('react-dom/client')
+      const other = createRoot(document.createElement('div'))
+      const asked = vi.fn(() => undefined)
+      watched['artifacts:list'] = asked
+      const List = () => createElement('p', null, String(useKept(api.artifacts.list, { of: 'another' } as never, true)))
+      try {
+        await act(async () => other.render(createElement(List)))
+        await act(async () => void listsWait())
+        asked.mockClear()
+        await act(async () => other.render(createElement(List)))
+        expect(asked).toHaveBeenCalled()
+      } finally {
+        await act(async () => other.unmount())
+      }
+    })
+
+    test('are waited for at the address of a page they do not have, and not at one that they have', async () => {
+      await press()
+      const list = watched['artifacts:list']
+      since()
+      const now = watched['artifacts:list']
+      watched['artifacts:list'] = undefined
+      await go('/p/chess')
+      expect(host.querySelector('.page-view[aria-busy="true"]')).toBeNull()
+      expect(location.pathname).toBe('/p/chess')
+      await go('/p/since')
+      expect(host.querySelector('.page-view[aria-busy="true"]')).not.toBeNull()
+      watched['artifacts:list'] = now
+      await again()
+      await settle()
+      expect([list === now, location.pathname]).toEqual([false, `/w/${KEY}`])
+    })
+
+    test('go on being asked for on Pages, where one with a file is kept only after the person has gone there: a card they delete goes at once', async () => {
+      await go('/')
+      expect(asks()).toEqual([true, true])
+      const { sent } = await press('message')
+      expect(asks()).toEqual([true, true])
+      watched['artifacts:list'] = (watched['artifacts:list'] as { slug: string }[]).filter((p) => p.slug !== 'plan')
+      await again()
+      expect(cards()).toContain('Evening chess')
+      expect(cards()).not.toContain('Kitchen plan')
+      await act(async () => {
+        taken({ actionId: 'action-1' })
+        await sent
+      })
+    })
+
+    test('keep no page from coming up that an agent brings up, where they fail to be answered after they were set aside', async () => {
+      await press()
+      watched['artifacts:list'] = () => {
+        throw new Error('Server Error')
+      }
+      watched['displays:mine'] = { ...DISPLAY, showing: { slug: 'chess', at: 7 } }
+      await again()
+      await settle()
+      expect(location.pathname).toBe('/p/chess')
+    })
+
+    test('go on being asked for where the answer is to a notification, which may be on Pages', async () => {
+      answers['notifications:answer'] = () => new Promise(() => {})
+      await press('answer')
+      expect(asks()).toEqual([true, true])
     })
   })
 

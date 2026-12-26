@@ -20,6 +20,7 @@ import { aMoment, backendFailed } from './backend'
 import { kept as kept_ } from './kept'
 import { api, backendNow, backendTakes, displayKey, type Id, letGoOf, note, readClocks, refusal, timesLetGo, whenLetGo, wordsOf } from './lib'
 import { discardPending, hasPending, holdPending, watchPending } from './pending'
+import { listsWait } from './quietly'
 import { heldToken } from './session'
 import { sha256Of } from './sha256'
 
@@ -1717,6 +1718,9 @@ async function sendNow(
     else admitting.delete(admitted)
   }
   const release = holdPending(user)
+  // Only now that it is kept: the site draws itself anew for this. What a notification asked is answered
+  // wherever the person is, on Pages too, which goes by the lists
+  const listsMayGo = operation?.kind === 'answer' ? () => {} : listsWait()
   let keep = false
   // The hold is kept up for as long as this tab is sending the click, so that the tab beside it
   // leaves it alone however long that takes
@@ -1894,6 +1898,7 @@ async function sendNow(
   } finally {
     turn.leave()
     release()
+    listsMayGo()
     clearInterval(holding)
     sending.delete(key)
     progress.delete(key)

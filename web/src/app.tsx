@@ -84,7 +84,7 @@ import { useFits } from './pop'
 import { backendClock, lastWord, startReports } from './presence'
 import { guardPresses } from './press'
 import { dropPushHere, mendPush, turnOffPush } from './push'
-import { keepAsking, useKept, useOld, useUnanswered } from './quietly'
+import { keepAsking, listsBack, useKept, useListsNow, useOld, useUnanswered } from './quietly'
 import { ReloadNotice } from './reload'
 import { ServiceNotice, Updated } from './service'
 import { codeSeen, current, signOut as endSession, heldToken, pair, pairAsScreen, recheck, tryCodeAgain, useSession, wasScreen } from './session'
@@ -660,6 +660,10 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useEffect(guardTyping, [])
   useEffect(scrollByKeys, [])
   const pages = useKept(api.artifacts.list, {}, !onPages)
+  // What was pressed on a page a moment ago holds the lists back no longer once another view is opened
+  const listsNow = useListsNow()
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each change of the address is a reason
+  useEffect(listsBack, [path])
   useEffect(() => {
     if (pages) dropGoneDrafts(user, pages)
   }, [pages, user])
@@ -1073,8 +1077,8 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
       shownAt.current = showing.at
       return
     }
-    // Not before the pages are known, which say whether it is a workspace's page, to be shown as that
-    if (pages === undefined) return
+    // Not before the pages are known as they are now, which say whether it is a workspace's page, to be shown as that
+    if (pages === undefined || !listsNow) return listsBack()
     waited.current = false
     opening.current = false
     shownAt.current = showing.at
@@ -1098,7 +1102,7 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     const had = pageAt(location.pathname, pages)
     if (had) sayBroughtOver(had)
     navigate(workspace ? `/w/${workspace}` : `/p/${encodeURIComponent(showing.slug)}`)
-  }, [display, shownKey, pages, inView])
+  }, [display, shownKey, pages, listsNow, inView])
 
   const signOut = async () => {
     // The paired view goes at once. Then, as far as each can be done: nothing more is pushed
@@ -1238,7 +1242,14 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   }, [path])
   // The page a workspace shows is at the workspace's address, in the owner's browser on a display that is not locked
   const pagesUnknown = useUnanswered(api.artifacts.list, {})
-  const holding = useOneAddress(path, pages ?? (pagesUnknown ? null : undefined), owner && display !== undefined && lockedTo === undefined, workspaces)
+  // One that the list had a moment ago is gone by as it was then. Any other may have been made since
+  const inList = listsNow || pages?.some((p) => p.slug === slugAt) === true
+  const holding = useOneAddress(
+    path,
+    inList ? (pages ?? (pagesUnknown ? null : undefined)) : undefined,
+    owner && display !== undefined && lockedTo === undefined,
+    workspaces,
+  )
   // An address with a slash at its end, as some apps add to a link they pass on, is the address without it
   useEffect(() => {
     if (path.length > 1 && path.endsWith('/')) navigate(path.replace(/\/+$/, '') || '/', true)
