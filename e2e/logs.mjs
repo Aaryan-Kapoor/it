@@ -94,7 +94,7 @@ export function verdict(name, ok, detail = '', length = 900) {
   const said = redact(name)
   if (ok) return `  ok   ${said}`
   const found = detail ? ends(redact(String(detail)), length) : ''
-  return `  FAIL ${said}${found && `\n         ${found}`}${process.env.GITHUB_ACTIONS ? `\n${annotation(said, found)}` : ''}`
+  return `  FAIL ${said}${found && `\n         ${found}`}${process.env.GITHUB_ACTIONS ? `\n${annotation(said, ends(found, 900))}` : ''}`
 }
 
 /**

@@ -467,6 +467,13 @@ describe('the check of what a run wrote down', () => {
         '::error title=one%2C two%3A three::50%25 of [a connector’s token (1)]%0Aand more',
       )
       expect(logs.verdict('a check', false).split('\n').at(-1)).toBe('::error title=a check::a check')
+      // A detail that is printed whole is cut there, with both its ends
+      expect(
+        logs
+          .verdict('a check', false, `${'x'.repeat(5000)} why`, 20_000)
+          .split('\n')
+          .at(-1),
+      ).toMatch(/^::error title=a check::x{450} \[\.\.\.\] x+ why$/)
       expect(logs.verdict('a check', true)).toBe('  ok   a check')
       delete process.env.GITHUB_ACTIONS
       expect(logs.verdict('a check', false)).toBe('  FAIL a check')

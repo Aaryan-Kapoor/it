@@ -31,7 +31,7 @@ describe('an invite for a machine', () => {
     await expect(inviteMachine({ home: '/tmp/x', token, asked: async () => ({ ok: true, value: {} }) })).rejects.toThrow('the answer held no code')
   })
 
-  test('one It says to try again shortly for is asked for again, until there is a code or it has been asked six times', async () => {
+  test('one It says to try again in a moment for is asked for again, until there is a code or it has been asked six times', async () => {
     const token = async () => 'a-token'
     let times = 0
     const thirdTime = async () => (++times < 3 ? { ok: false, code: 'rate_limited' } : { ok: true, value: { code: 'made-at-the-third-asking' } })

@@ -42,6 +42,20 @@ test('a failing reload query stays inside the banner', async () => {
   expect(host.querySelector('[data-reload]')).toBeNull()
 })
 
+test('one that failed for a moment is there again a little later', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.useFakeTimers()
+  try {
+    learnTakes([TAKES.reloadReport])
+    await show()
+    query.mockImplementation(() => [{ harness: 'claude', slugs: ['board'], title: 'Board', seenAt: Date.now() }])
+    await act(async () => void vi.advanceTimersByTime(30_000))
+    expect(host.querySelector('[data-reload]')?.textContent).toContain('/reload-plugins')
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
 test('the advertised reload query shows the notice and stops when no longer advertised', async () => {
   query.mockImplementation((_fn, args) => (args === 'skip' ? undefined : [{ harness: 'claude', slugs: ['board'], title: 'Board', seenAt: Date.now() }]))
   learnTakes([TAKES.reloadReport])

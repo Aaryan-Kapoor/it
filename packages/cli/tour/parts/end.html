@@ -106,7 +106,7 @@
     <div class="end-ask">
       <label class="end-field"><svg viewBox="0 0 18 18" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 15l1-4 8.5-8.5a1.6 1.6 0 0 1 2.3 0l.7.7a1.6 1.6 0 0 1 0 2.3L7 14z"/><path d="M11 4l3 3"/></svg><input id="end-text" type="text" maxlength="300" autocomplete="off" enterkeyhint="send" placeholder="Or say what you want built" aria-label="Say what you want built instead"><button class="btn" type="button" id="end-go" disabled>Make it</button></label>
       <button class="btn ghost" type="button" id="end-more">Other ideas</button>
-      <button class="btn ghost" type="button" id="end-finish">Go to my pages <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></button>
+      <button class="btn ghost" type="button" id="end-finish">Go to your pages <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 8h10M9 4l4 4-4 4"/></svg></button>
     </div>
     <div class="end-foot"><span><span class="end-wide">Whatever it builds opens on any screen you pair, your phone too.</span><span class="end-narrow">Pages open on any screen you pair, your phone too.</span></span><button class="skip" type="button" id="end-again">See it again</button></div>
   </div>
@@ -291,6 +291,7 @@ Shell.part("end", (my) => {
   var asker = my.asker((got) => { if (read(got).length) sync(); else still(got); }, () => still());
   function ask(did) {
     if (mode !== "ideas" || more.disabled) return;
+    remain();
     tried = true;
     if (newest) old[newest] = true;
     deal(null);
@@ -322,6 +323,7 @@ Shell.part("end", (my) => {
   function make(what) {
     if (mode !== "ideas") return;
     var id = Shell.newId(), kind = what.kind || "page", words = what.name || what.text;
+    remain();
     asker.forget();
     making = { request: id, sent: false, early: null };
     $("end-hero-art").innerHTML = drawn(kind);
@@ -371,7 +373,25 @@ Shell.part("end", (my) => {
 
   $("end-again").addEventListener("click", () => Shell.go(0));
   // The agent takes the tour's pages away, and the screen goes back to the person's own pages. The
-  // answer is the page going: where it has not gone a while after, the button is the person's again
+  // answer is the page going, which takes an agent that is listening. One whose turn has ended is
+  // not, and a page cannot leave by itself, so the way out that needs nobody is said as the button
+  // is pressed. Where the page has not gone a while after, the ending is the person's again, whole:
+  // the ideas that were waited for were given up for this, and are to be asked for again
+  function stayed() {
+    fin.disabled = false;
+    if (empty) still();
+    leaving();
+  }
+  /** Someone who asked to leave and then for something else is staying, and may ask to leave again. */
+  function remain() {
+    asked++;
+    fin.disabled = false;
+  }
+  function leaving() {
+    var out = "The arrow at the top left takes you to your pages now.";
+    my.line("Leaving the tour. " + out);
+    box.hint(my.agent + " takes the tour away once it hears of this. " + out);
+  }
   fin.addEventListener("click", () => {
     if (fin.disabled) return;
     var mine = ++asked;
@@ -379,14 +399,14 @@ Shell.part("end", (my) => {
     asker.forget();
     if (making) unmake();
     box.did("left the tour");
-    box.hint(my.agent + " takes the tour away, and then you are at your pages.");
+    leaving();
     box.sending();
     my.send("finish", { from: "start" }).then((result) => {
       if (mine !== asked) return;
-      box.asked(() => { if (mine === asked) fin.disabled = false; }, result);
+      box.asked(() => { if (mine === asked) stayed(); }, result);
     }, () => {
       if (mine !== asked) return;
-      fin.disabled = false;
+      stayed();
       box.refused();
     });
   });

@@ -298,7 +298,7 @@ export type Why = 'person' | 'taken_back' | 'not_shown' | 'replaced' | 'device' 
  */
 export function cannotOpen(): string | null {
   if (typeof window === 'undefined' || !window.isSecureContext)
-    return "This screen reaches It over plain http, and a browser gives the microphone and the camera only to an https address or to the machine itself. Open It at its https address on your tailnet: `it https on`, on the machine It runs on, says how. A file input in the page works here all the same, and on most phones it offers the phone's own camera for a photo."
+    return 'This screen reaches It over plain http, and a browser gives the microphone and the camera only to an https address or to the machine itself. Open It at its https address on your tailnet: `it https on`, on the machine It runs on, says how. A file input in the page works here all the same, and on most phones it offers the phone’s own camera for a photo.'
   if (!navigator.mediaDevices?.getUserMedia) return 'This browser gives a site no microphone or camera.'
   return null
 }
@@ -455,6 +455,18 @@ export async function shoot(
   changed()
   for (const t of stream.getTracks()) t.addEventListener('ended', () => close(null), { once: true })
   return { photo, cancel: () => close(null) }
+}
+
+/**
+ * Escape, where It's own bar asks the person something for a page or has the camera open for a photo:
+ * Not now, or Cancel, as Escape is in every question of the site. Says whether there was one, since
+ * the key has then done what it does and the page stays.
+ */
+export function escapeInBar(): boolean {
+  const open = asking ?? shooting
+  asking?.answer(false)
+  shooting?.close()
+  return open !== null
 }
 
 // ---------- the camera, live to a page ----------

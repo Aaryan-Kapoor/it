@@ -228,13 +228,39 @@ function put(to: string, bytes: Buffer, mode: number): void {
   }
 }
 
-/** What a program says its version is, asked as anyone would ask it. Nothing where it does not start, or does not say. */
-function saysItIs(program: string): Promise<string | null> {
+/** How long a program is given to say its version. */
+const SAYS_MS = 30_000
+/** What a runtime is given to run to ask another program its version, as `saysItIs` asks it, and to print what that printed. */
+const ASKING = [
+  "const { spawnSync } = require('node:child_process')",
+  'const { BUN_BE_BUN, BUN_OPTIONS, ...env } = process.env',
+  `const said = spawnSync(process.argv.at(-1), ['--version'], { env, windowsHide: true, timeout: ${SAYS_MS}, killSignal: 'SIGKILL' })`,
+  "process.stdout.write(said.stdout ?? '')",
+  'process.exit(said.status ?? 1)',
+].join('\n')
+
+/**
+ * What a program says its version is, asked as anyone would ask it. Nothing where it does not start, or does not say.
+ *
+ * Windows has every program looked through that it has not seen before as that is started, and
+ * whoever starts it does nothing else until that is done. For a program as large as this one it
+ * takes ten seconds, in which a service that updated itself gave out no page and heard no click.
+ * So there the program is started by a process that nothing waits for (`by`): this same program,
+ * told to be nothing but the runtime inside it. Where that does not get an answer, the program
+ * is started from here.
+ */
+export async function saysItIs(program: string, by: string | null = process.platform === 'win32' ? standalone() : null): Promise<string | null> {
+  const env = { ...process.env, IT_HOME: home() }
+  const said = by && (await printedBy(by, ['-e', ASKING, program], { ...env, BUN_BE_BUN: '1', BUN_OPTIONS: '' }, SAYS_MS + 5000))
+  return said || printedBy(program, ['--version'], env, SAYS_MS)
+}
+/** The version a program prints. */
+function printedBy(program: string, args: string[], env: NodeJS.ProcessEnv, timeout: number): Promise<string | null> {
   return new Promise((resolve) => {
     // Ended outright when its time is over: asked to end, a program that will not would be
     // waited for without end, and the update with it. It is a program nobody has installed
     // yet, started only to be asked this, and nothing of anyone's is in its keeping
-    execFile(program, ['--version'], { timeout: 30_000, killSignal: 'SIGKILL', env: { ...process.env, IT_HOME: home() }, windowsHide: true }, (err, out) => {
+    execFile(program, args, { timeout, killSignal: 'SIGKILL', env, windowsHide: true }, (err, out) => {
       if (err) return resolve(null)
       try {
         const said = (JSON.parse(String(out)) as { version?: unknown } | null)?.version

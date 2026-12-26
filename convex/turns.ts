@@ -6,12 +6,14 @@
 // work on for minutes. So the machine says when a turn of the conversation is running and when
 // it has ended, for a conversation it has handed something to and for one whose add-on says a
 // turn of it is running, and the page goes by that where it is known. All of it is kept in a record of its own: see `turns` in the schema.
+import { isWorkspaceId } from '@it/protocol'
 import { v } from 'convex/values'
 import { internal } from './_generated/api'
 import type { Doc, Id } from './_generated/dataModel'
 import { internalMutation, type MutationCtx, mutation, type QueryCtx } from './_generated/server'
 import { requireMachine } from './lib/authz'
 import { rateLimit } from './lib/limits'
+import { workspaceByKey } from './lib/workspace'
 import { session } from './schema'
 
 /** How many of a machine's records are removed in one step: more than it may have, so that one step mostly does. */
@@ -64,10 +66,16 @@ export async function turnOf(
  * whatever was kept of an earlier one. A machine has room for `TURNS_MOST` records, and a new
  * one past that takes the place of the turn that ended longest ago, or of the one that has
  * been running longest where none has ended.
+ *
+ * `cut` says that a run It made of the conversation was cut off as It stopped on the machine: that
+ * is kept as a turn that was cut off, since most apps say nothing of their turns, and their
+ * workspaces would be said to have finished. Not over a turn that is known to have ended. It may
+ * name a workspace in place of its conversation, which a machine that died in the middle of a
+ * start's run was not told of.
  */
 export const say = mutation({
-  args: { for: v.optional(session), running: v.optional(v.boolean()), untold: v.optional(v.boolean()) },
-  handler: async (ctx, { for: s, running, untold }) => {
+  args: { for: v.optional(session), running: v.optional(v.boolean()), untold: v.optional(v.boolean()), cut: v.optional(v.boolean()) },
+  handler: async (ctx, { for: s, running, untold, cut }) => {
     const { user, machine } = await requireMachine(ctx)
     await rateLimit(ctx, 'turn', machine._id)
     if (!s) {
@@ -75,10 +83,25 @@ export const say = mutation({
       return null
     }
     const harness = s.harness.slice(0, 40)
-    const sessionId = s.id.slice(0, 200)
+    let sessionId = s.id.slice(0, 200)
+    if (cut && isWorkspaceId(sessionId)) {
+      const ws = await workspaceByKey(ctx, user._id, sessionId)
+      if (!ws?.conversation || ws.machineId !== machine._id) return null
+      sessionId = ws.conversation
+    }
     const row = await kept(ctx, machine._id, harness, sessionId)
     const now = Date.now()
-    if (running === undefined) {
+    if (cut) {
+      if (row?.endedAt !== undefined && !row.cut) return null
+      // Since the run began, where that is known: one the person asked to stop before it was found cut off was stopped
+      const run = (machine.runs ?? []).find((r) => r.harness === harness && (r.sessionId === sessionId || r.sessionId === s.id))
+      if (row && row.endedAt === undefined) await ctx.db.patch(row._id, { endedAt: now, cut: true })
+      else {
+        if (row) await ctx.db.delete(row._id)
+        else await makeRoom(ctx, machine._id)
+        await ctx.db.insert('turns', { userId: user._id, machineId: machine._id, harness, sessionId, since: run?.since ?? now, endedAt: now, cut: true })
+      }
+    } else if (running === undefined) {
       if (row) await ctx.db.delete(row._id)
     } else if (running) {
       if (!row) {
@@ -96,6 +119,15 @@ export const say = mutation({
     return null
   },
 })
+
+/**
+ * A conversation is reopened: that a turn of it was cut off before is over. Where its app tells
+ * nothing of its turns, nothing else would take that back.
+ */
+export async function runsAgain(ctx: MutationCtx, machineId: Id<'machines'>, s: { harness: string; id: string }): Promise<void> {
+  const row = await kept(ctx, machineId, s.harness, s.id)
+  if (row?.cut) await ctx.db.delete(row._id)
+}
 
 /** Makes room for one more record of a machine's, where it has as many as it may. */
 async function makeRoom(ctx: MutationCtx, machineId: Id<'machines'>): Promise<void> {
