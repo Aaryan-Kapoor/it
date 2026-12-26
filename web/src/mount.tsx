@@ -616,7 +616,9 @@ export function Mount({
     document.addEventListener('visibilitychange', away)
     // A showing that met trouble on the way is begun afresh, once, before the person is told of
     // any: a mount that got no ticket is of no use to anyone, and is left behind
-    const request = pending?.request ?? askForPage(convex, artifactId, () => live)
+    const afresh = () => askForPage(convex, artifactId, () => live)
+    // What was asked for as the page was gone to, and came to nothing, is asked for here as if it had not been
+    const request = pending ? pending.request.then((shown) => shown ?? (live ? afresh() : null), afresh) : afresh()
     request.then(
       (shown) => live && shown && setMount(shown),
       (err) => live && setPhase({ is: 'failed', why: whyNotShown(err) }),

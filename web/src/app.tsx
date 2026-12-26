@@ -722,27 +722,41 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
   useTitle(path === '/settings' ? 'Settings' : owner && path === '/machines' ? 'Machines' : owner && path === '/displays' ? 'Displays' : null)
   // A click starts the ordinary request for a showing while the page's details load.
   // Only the matching page on this display can take that request, and only once.
-  const clicked = useRef<{ path: string; scope: string; id: string; request: ReturnType<typeof askForPage>; timing: ReturnType<typeof pageTiming> } | null>(
-    null,
-  )
+  const clicked = useRef<{
+    path: string
+    scope: string
+    id: string
+    request: ReturnType<typeof askForPage>
+    timing: ReturnType<typeof pageTiming>
+    at: number
+  } | null>(null)
   const scope = JSON.stringify([session, key, display?.epoch])
-  const openCard = useCallback(
-    (card: Card) => {
-      if (card.version === null) return
-      const path = `/p/${card.slug}`
+  /** Whether all this is still there: nothing is asked for again for a tab that was signed out meanwhile. */
+  const here = useRef(true)
+  useEffect(() => {
+    here.current = true
+    return () => {
+      here.current = false
+    }
+  }, [])
+  /** Asks for the showing of a page that is about to be shown at an address, or is gone to there now. */
+  const askAhead = useCallback(
+    (path: string, page: { id: string; version: number | null }) => {
+      if (page.version === null) return
       const timing = pageTiming()
-      const request = askForPage(convex, card.id as Id<'artifacts'>, () => location.pathname === path)
+      const request = askForPage(convex, page.id as Id<'artifacts'>, () => here.current && location.pathname === path)
       // The person may leave before the view takes the request and handles its failure.
       void request.catch(() => {})
-      clicked.current = { path, scope, id: card.id, request, timing }
+      clicked.current = { path, scope, id: page.id, request, timing, at: performance.now() }
     },
     [convex, scope],
   )
+  const openCard = useCallback((card: Card) => askAhead(`/p/${card.slug}`, card), [askAhead])
   const takeOpening = useCallback<Opening>(
     (id) => {
       const pending = clicked.current
       clicked.current = null
-      if (pending?.id === id && pending.path === location.pathname && pending.scope === scope) return pending
+      if (pending?.id === id && pending.path === location.pathname && pending.scope === scope && performance.now() - pending.at < AHEAD_MS) return pending
       return undefined
     },
     [scope],
@@ -1268,6 +1282,15 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
     : undefined
   const openFaceOf = openPage?.face ? (openPage.workspace ?? undefined) : undefined
   const openFace = openWorkspace ? pageAt(path, pages, givenHere) : undefined
+  // A workspace gone to from within the site, by its card, the finder or a notification: the page it
+  // shows is asked for with it, as a page is as its card is pressed, and not once the workspace has
+  // said which that is and that page what it is. The list says which it is. Where the workspace has
+  // come to show another since, what was asked for is let go of, and the other is asked for as ever
+  // biome-ignore lint/correctness/useExhaustiveDependencies: as it is come to, and not again for a list that comes after
+  useLayoutEffect(() => {
+    const face = openWorkspace && (pages as { id: string; slug: string; version: number | null }[] | undefined)?.find((p) => p.slug === openFace)
+    if (face) askAhead(path, face)
+  }, [path])
   useEffect(() => {
     if (openWorkspace || openSlug) noteOpen(openWorkspace ? { workspace: openWorkspace } : { slug: openSlug })
   }, [openWorkspace, openSlug])
@@ -1432,7 +1455,12 @@ function Shell({ user, owner }: { user: string; owner: boolean }) {
             </p>
             <Guard key={path} shown={slug} onNone={() => setNoneAt({ path, listed: listedAt })}>
               {workspace && isWorkspaceId(workspace) ? (
-                <WorkspaceView workspaceKey={workspace} onGiven={given} />
+                <WorkspaceView
+                  workspaceKey={workspace}
+                  onGiven={given}
+                  opening={takeOpening}
+                  face={openFace ?? (itself?.workspace === workspace ? itself.slug : undefined)}
+                />
               ) : slug ? (
                 <>
                   {/* It stays while the page is there, so that what it asked is what the page asks, and is asked once */}
@@ -1849,6 +1877,8 @@ function ShownBy({ slug, onSaid }: { slug: string; onSaid: (said: { slug: string
 
 /** For how long something is asked ahead of the view that shows it. */
 const EARLY_MS = 30_000
+/** For how long what was asked for ahead may be shown. The ticket to it lasts a minute from when it is given. */
+const AHEAD_MS = 30_000
 /** The address of a page or of a workspace. */
 const A_PAGE = /^\/[pw]\/[^/]+$/
 /** Hears of the tab coming into view or going out of sight. */

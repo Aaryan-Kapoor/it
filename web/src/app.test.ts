@@ -2336,6 +2336,103 @@ describe('the owner, where It has workspaces', () => {
       }
     })
 
+    describe('gone to by its card', () => {
+      const takes = ['workspaces.start', 'mounts.openPage']
+      const page = { ...FACE, face: undefined, machineSeenAt: Date.now(), said: null }
+      /** The pages a showing was asked for, in the order they were asked for. */
+      const shown = () => asked.filter((a) => a.what === 'mounts:openPage').map((a) => a.args.artifactId)
+      const frame = () => host.querySelector<HTMLIFrameElement>('.mount iframe')?.src.split('/').at(-1)
+      const pressed = async () => {
+        await start('/')
+        asked.length = 0
+        // As on a slow line: nothing has come of the workspace, nor of its page, for a while after the press
+        for (const name of ['workspaces:get', 'artifacts:get']) watched[name] = undefined
+        await act(async () => {
+          host.querySelector<HTMLAnchorElement>(`.card-preview[href="/w/${KEY}"]`)!.click()
+          await tick()
+        })
+        expect(location.pathname).toBe(`/w/${KEY}`)
+      }
+      beforeEach(() => {
+        answers['displays:register'] = () => ({ ...DISPLAY, takes })
+        answers['displays:heartbeat'] = () => ({ now: Date.now(), takes })
+        let n = 0
+        answers['mounts:openPage'] = ({ artifactId }: { artifactId: string }) => ({ mountId: `mount-${++n}`, version: 1, ticket: `${artifactId}-${n}` })
+        watched['artifacts:list'] = [...PAGES, FACE]
+      })
+
+      test('has its page asked for with it, before either has said anything, and shows what was asked for then', async () => {
+        await pressed()
+        expect([shown(), keptAsked.filter((name) => name === 'artifacts:get')]).toEqual([['page-9'], ['artifacts:get']])
+        expect(frame()).toBeUndefined()
+        watched['workspaces:get'] = open()
+        watched['artifacts:get'] = page
+        await again()
+        await settle()
+        expect([shown(), frame()]).toEqual([['page-9'], 'page-9-1'])
+      })
+
+      test('shows the page it has come to show since, asked for as ever, and never the one that was asked for with it', async () => {
+        await pressed()
+        watched['workspaces:get'] = open({ face: { slug: 'next', title: 'The next board', version: 1 } })
+        watched['artifacts:get'] = { ...page, id: 'page-10', slug: 'next' }
+        await again()
+        await settle()
+        expect([shown(), frame()]).toEqual([['page-9', 'page-10'], 'page-10-2'])
+      })
+
+      test('asks for its page anew where what was asked for with it is older than its ticket may be', async () => {
+        let now = 1000
+        vi.spyOn(performance, 'now').mockImplementation(() => now)
+        await pressed()
+        now += 31_000
+        watched['workspaces:get'] = open()
+        watched['artifacts:get'] = page
+        await again()
+        await settle()
+        expect([shown(), frame()]).toEqual([['page-9', 'page-9'], 'page-9-2'])
+      })
+
+      test.each([
+        ['fails', () => Promise.reject(new Error('[CONVEX A(mounts:openPage)] Connection lost while action was in flight'))],
+        [
+          'is refused',
+          async () => Promise.reject(new (await import('convex/values')).ConvexError({ code: 'conflict', message: 'No ticket is available for that.' })),
+        ],
+      ])('has its page asked for as ever where what was asked for with it %s', async (_, fails) => {
+        const give = answers['mounts:openPage']!
+        let first = true
+        answers['mounts:openPage'] = (args) => {
+          if (!first) return give(args)
+          first = false
+          return fails()
+        }
+        await pressed()
+        watched['workspaces:get'] = open()
+        watched['artifacts:get'] = page
+        await again()
+        await vi.waitFor(() => expect(frame()).toBe('page-9-1'), 5000)
+        expect(host.querySelector('.mount-note[role="alert"]')).toBeNull()
+      })
+
+      test('has nothing asked for with it where it shows no page yet, as far as the list says, and none by its link', async () => {
+        watched['artifacts:list'] = PAGES
+        await pressed()
+        expect(shown()).toEqual([])
+        watched['workspaces:get'] = open()
+        watched['artifacts:get'] = page
+        await again()
+        await settle()
+        expect([shown(), frame()]).toEqual([['page-9'], 'page-9-1'])
+        await act(async () => root.unmount())
+        host.remove()
+        asked.length = 0
+        watched['workspaces:get'] = undefined
+        await start(`/w/${KEY}`)
+        expect(shown()).toEqual([])
+      })
+    })
+
     test('is told of a chat that cannot hear its own page, as that page is, and of no other’s', async () => {
       const takes = ['workspaces.start', 'artifacts.notLoaded']
       answers['displays:register'] = () => ({ ...DISPLAY, takes })
