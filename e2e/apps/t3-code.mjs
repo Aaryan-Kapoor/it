@@ -470,7 +470,8 @@ const conversationIn = (args) => {
 /**
  * T3 Code as a person has it who ran `it setup`: It's add-on is on in the Claude Code that T3 Code
  * runs, whose model is the stand-in. A turn in a thread makes a page, and a press on it is handed
- * over by the add-on, as a turn that changes the page.
+ * over by the add-on, as a turn that changes the page. Gives back a second look, for a while later:
+ * that the press came once, and not by the add-on and by the thread both.
  */
 async function wholeTurn({ page, site, startT3, model }) {
   const slug = 't3-whole-turn'
@@ -547,6 +548,14 @@ async function wholeTurn({ page, site, startT3, model }) {
     clicks[0]?.session === session.id && JSON.stringify(clicks[0].messages).includes('Make a page to press'),
     { said: clicks[0]?.text, session: clicks[0]?.session, made: session.id },
   )
+  return async () => {
+    const { messages } = await t3Json(['thread', 'show', threadId, '--messages', '50'])
+    check(
+      'the press came to that conversation once, by the add-on, and T3 Code’s thread was given no message of It’s for it',
+      clicks.length === 1 && messages?.some((m) => m.text.includes('Make a page to press')) && !messages.some((m) => m.text.includes('[It]')),
+      { clicks: clicks.map((c) => c.text.slice(-120)), messages: messages?.map((m) => `${m.role}: ${m.text.slice(0, 80)}`) },
+    )
+  }
 }
 
 try {
@@ -960,7 +969,7 @@ try {
     second ?? `nothing more in the thread a minute after the click; the connector said: ${connectorLog().slice(-800)}`,
   )
   // ---------- A whole turn, with It's add-on in the thread ----------
-  if (!windows) await wholeTurn({ page: opened.page, site, startT3, model })
+  const stillOnce = windows ? undefined : await wholeTurn({ page: opened.page, site, startT3, model })
 
   // What reached the thread, a while after the last click was handed over: each click once, there,
   // and nothing in the thread beside it
@@ -977,6 +986,7 @@ try {
       new Set(delivered.map((m) => m.text)).size === 2,
     { delivered: delivered.map((m) => m.text.slice(-60)), beside: besideShown.messages?.map((m) => m.text.slice(0, 60)) },
   )
+  await stillOnce?.()
 } catch (err) {
   check(`the run went to its end (${err.message})`, false)
 } finally {
