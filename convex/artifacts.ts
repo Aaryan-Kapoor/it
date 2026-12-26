@@ -863,8 +863,9 @@ const MACHINES_AT_ONCE = 10
  * step of its own, which takes what it covers as every other place judges that, a hundred at a
  * time until none is left.
  *
- * Run every minute. A machine is marked once its stops have their steps, and no stop is made
- * without a place any more, so once every machine has been seen to this reads nothing.
+ * Run once these functions are loaded, and every hour. A machine is marked once its stops have
+ * their steps, and no stop is made without a place any more, so once every machine has been seen
+ * to this reads nothing.
  */
 export const clearOldStops = internalMutation({
   args: {},

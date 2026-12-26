@@ -2263,8 +2263,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       })
     return openAsking
   }
-  // The notice alone may go by a look at Windows' processes that is a few minutes old, since it
-  // decides nothing about a click. A routing pass's scan, under way or a moment old, is used as it is.
+  // The notice alone may go by a look at Windows' or a Mac's processes that is a few minutes old,
+  // since it decides nothing about a click. A routing pass's scan, under way or a moment old, is used as it is.
   const openForNotice = (): Promise<OpenClaude[]> => {
     if (discovery.stopped) return Promise.resolve([])
     if (openAsking || performance.now() - openChecked < OPEN_CACHE_MS) return openNow()
