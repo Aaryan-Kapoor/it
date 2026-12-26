@@ -691,7 +691,8 @@ if (typeof window !== 'undefined') {
  * Has It take the files of a click, and answers by what It keeps them under once every one of
  * them has arrived whole. It asks, uploads what It says it does not have yet, and asks again,
  * which finds them there: a file that arrived before a connection dropped is not sent again.
- * An upload that is cut off is sent again from its start. Trouble on the way (no connection, It
+ * An upload that is cut off is sent again: a file that one request carries from its start, and a
+ * larger one from the part it had reached. Trouble on the way (no connection, It
  * not answering) is waited out while `waiting` says so, a little longer each time.
  */
 async function attach(
@@ -811,11 +812,16 @@ async function inParts(n: number, file: Blob, what: Carried, grant: string, onSe
     reached.delete(which)
     return 'done'
   } catch (err) {
-    reached.delete(which)
+    // Cut off, or refused for now, it goes on from there when it is sent again. To begin anew would have the door let go of all that had arrived
+    if (settled(err)) reached.delete(which)
     throw err
   }
 }
-/** How far each file that is being sent in parts has got, by its checksum and number, while it is being sent from this tab. */
+/**
+ * How far each file that is being sent in parts has got, by its checksum and number, for as long
+ * as this tab is there. It is only where to begin asking: the door knows what it holds, and says
+ * where to go on where that is somewhere else, as after it was started again and holds nothing.
+ */
 const reached = new Map<string, number>()
 
 /**
