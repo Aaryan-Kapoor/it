@@ -2166,6 +2166,10 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
   const keptOn = (page: string, id: string) =>
     JSON.parse(localStorage.getItem(`it.outbox.alice.${page}.${id}`) ?? 'null') as { replayUntil?: number; envelope: Sent } | null
   const kept = (id: string) => keptOn('page1', id)
+  /** Until a click with files is kept, which waits for the browser to make their checksums, in time of its own. */
+  const isKept = async (id: string) => {
+    for (let i = 0; i < 500 && !kept(id); i++) await settle()
+  }
   /** The deadlines a stand-in for the backend has given, in the order it gave them. */
   const granted = (client: never) => {
     const { mock } = (client as { mutation: ReturnType<typeof vi.fn> }).mutation
@@ -2518,6 +2522,7 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
       const b = backend(['never', 'never'])
       judged(b.client, 'click-files-0002', { payload: '{"photo":{"file":1}}' }, [new Blob(['a photo'], { type: 'image/jpeg' })])
       judged(b.client, 'click-large-0002', { payload: '"'.repeat(31 * 1024) })
+      await isKept('click-files-0002')
       await settle()
       // Both are kept, and the deadline for both came back while they were judged, and neither went as the tab closed
       expect(stored().sort()).toEqual(['it.outbox.alice.page1.click-files-0002', 'it.outbox.alice.page1.click-large-0002'])
@@ -2590,6 +2595,7 @@ describe('a click its tab is hidden or closed on while it is being judged', () =
       const b = strict()
       const files = judged(b.client, 'click-files-0003', { payload: '{"photo":{"file":1}}' }, [new Blob(['a photo'], { type: 'image/jpeg' })])
       const large = judged(b.client, 'click-large-0003', { payload: '"'.repeat(31 * 1024) })
+      await isKept('click-files-0003')
       await settle()
       const asked = [...b.given]
       expect(asked).toHaveLength(1)

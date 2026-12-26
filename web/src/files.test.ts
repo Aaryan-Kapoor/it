@@ -101,15 +101,15 @@ describe('a click with files', () => {
         read = r
       })
       const file = photo()
-      const slice = file.slice.bind(file)
-      file.slice = (...part: Parameters<Blob['slice']>) => {
-        const piece = slice(...part)
-        const arrayBuffer = async () => {
-          await reading
-          return piece.arrayBuffer()
-        }
-        return { arrayBuffer } as Blob
+      const slowly = (of: Blob) => {
+        const { arrayBuffer } = of
+        of.arrayBuffer = () => reading.then(() => arrayBuffer.call(of))
+        return of
       }
+      // Whole, as the browser makes its checksum, and a piece at a time, as this script does
+      const slice = file.slice.bind(file)
+      file.slice = (...part: Parameters<Blob['slice']>) => slowly(slice(...part))
+      slowly(file)
       const sent = submit(b.client, 'alice', 'page1', envelope('click-files-made'), () => true, undefined, [file])
       // Twenty seconds go by while it is read, in which a Stop may be pressed on another screen
       await new Promise((r) => setTimeout(r, 10))
@@ -518,6 +518,8 @@ describe('a message with files, typed to a workspace', () => {
     vi.useFakeTimers({ toFake: ['setTimeout'] })
     try {
       const going = messageWorkspace(b.client, 'alice', 'wabcdefghijklmnop', 'typed-0000000002', 'Use this one', [photo(2000, 'q4.csv')]).catch((e) => e)
+      // The browser makes the file's checksum in time of its own, which no clock here stands for
+      for (const until = Date.now() + 5000; Date.now() < until && !stored().length; ) await new Promise((r) => setImmediate(r))
       await vi.advanceTimersByTimeAsync(1)
       const held = pendingMessages('alice', workspaceOutbox('wabcdefghijklmnop'))
       expect(held).toHaveLength(1)
