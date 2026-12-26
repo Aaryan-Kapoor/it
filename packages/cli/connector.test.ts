@@ -3492,6 +3492,327 @@ describe.skipIf(process.platform === 'win32')('a click on its way into Codex’s
     }
   })
 
+  /**
+   * An app whose command runs until the test lets it end, with a conversation of its that is closed
+   * and that It reopens. The add-on is a person's window, or the run's own: the test speaks for it.
+   */
+  const runsOf = async (harness: string, ids: string[]) => {
+    const bin = mkdtempSync(path.join(os.tmpdir(), 'it-runs-bin-'))
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-held-'))
+    made.push(bin, folder)
+    const command = { 'claude-code': 'claude', opencode: 'opencode', hermes: 'hermes', pi: 'pi' }[harness]!
+    writeFileSync(
+      path.join(bin, command),
+      `#!/bin/sh\ncat > ${bin}/given.$$\necho "$@" > ${bin}/args.$$\nmv ${bin}/given.$$ ${bin}/run-$(ls ${bin} | grep -c '^run-')\nwhile [ ! -e ${bin}/end-$$ ] && [ ! -e ${bin}/end ]; do sleep 0.05; done\n`,
+      { mode: 0o755 },
+    )
+    process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
+    for (const key of ['XDG_CONFIG_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME', 'XDG_CACHE_HOME']) {
+      process.env[key] = path.join(folder, key)
+      mkdirSync(path.join(folder, key, 'opencode'), { recursive: true })
+    }
+    await start('socket', { wanted: [harness], found: [{ id: harness, version: '9.0.0', addon: 'connected' }] }, () => {
+      for (const id of ids) noteConversation({ harness, id }, folder)
+    })
+    const me = (runs: unknown[] = []) => stand.watching.get('machines:me')!({ wanted: [harness], wakes: [{ harness, since: Date.now() - 60_000 }], runs })
+    me()
+    const given = () => readdirSync(bin).flatMap((f) => (/^run-\d+$/.test(f) ? [readFileSync(path.join(bin, f), 'utf8')] : []))
+    /** The runs begun so far, once each has been given what it was reopened for. */
+    const runs = () => given().length
+    const pids = () => readdirSync(bin).flatMap((f) => (f.startsWith('args.') ? [{ pid: f.slice(5), args: readFileSync(path.join(bin, f), 'utf8') }] : []))
+    return {
+      bin,
+      me,
+      runs,
+      given,
+      /** Lets the run of one conversation end, or every run from now on. */
+      end: (id?: string) => {
+        if (id === undefined) return writeFileSync(path.join(bin, 'end'), '')
+        for (const { pid, args } of pids()) if (args.includes(id)) writeFileSync(path.join(bin, `end-${pid}`), '')
+      },
+      over: (n: number) => until(() => said.filter((line) => line.includes('ended its reopened run')).length >= n, 20_000),
+      press: (n: number, id = ids[0]!) => offered({ ...click(n), at: Date.now(), session: { harness, id } }),
+      /** A copy of the add-on says its word for a conversation, as it does every second, and is given what is there for it. */
+      speaks: async (copy: string, id = ids[0]!, since?: number) =>
+        (
+          await local<{ clicks: { id: string }[] }>(`/clicks?harness=${harness}&session=${id}`, {
+            method: 'POST',
+            body: {
+              instance: copy,
+              addon: {
+                api: 1,
+                version: ADDONS[harness]!.build,
+                delivery: true,
+                idle: harness === 'claude-code' || harness === 'pi',
+                ...(since ? { since } : {}),
+              },
+            },
+          })
+        )?.clicks.map((c) => c.id) ?? [],
+    }
+  }
+  const IDS: Record<string, string[]> = {
+    opencode: ['ses_one', 'ses_two'],
+    hermes: ['20261225_101010_abcd', '20261225_101011_abcd'],
+    'claude-code': ['11111111-2222-4333-8444-555555555555'],
+    pi: ['aaaaaaaa-2222-4333-8444-555555555555'],
+  }
+  /** Says a word for a copy again and again, as an add-on does for as long as its app is open, until told to stop. What it was given is kept. */
+  const keepsSpeaking = (say: () => Promise<string[]>) => {
+    const got: string[] = []
+    let on = true
+    const over = (async () => {
+      while (on) {
+        got.push(...(await say()))
+        await pause(300)
+      }
+    })()
+    return {
+      got,
+      stop: () => {
+        on = false
+        return over
+      },
+    }
+  }
+
+  describe.skipIf(process.platform === 'win32')('what a run of It’s own leaves behind', () => {
+    test.each(['opencode', 'hermes', 'claude-code', 'pi'])(
+      'a click on a page of %s two seconds after the run it was last reopened for is over is reopened for then, and not half a minute later',
+      async (harness) => {
+        const app = await runsOf(harness, IDS[harness]!)
+        app.press(1)
+        await until(() => app.runs() === 1, 20_000)
+        offered()
+        // The add-on inside the run speaks for as long as the run goes on, and is gone with it
+        await app.speaks('the-run', undefined, Date.now())
+        await pause(500)
+        await app.speaks('the-run', undefined, Date.now())
+        app.end()
+        await app.over(1)
+        await pause(2000)
+        const at = performance.now()
+        app.press(2)
+        await until(() => app.runs() === 2, 9000)
+        expect(performance.now() - at).toBeLessThan(6000)
+        expect(app.given()[1]).toContain('[action click-2]')
+      },
+      60_000,
+    )
+
+    test.each(['opencode', 'hermes', 'claude-code'])(
+      'a conversation of %s that a person opens while It runs it is not run a second time once that run is over, and their window is given the click once',
+      async (harness) => {
+        const app = await runsOf(harness, IDS[harness]!)
+        app.press(1)
+        await until(() => app.runs() === 1, 20_000)
+        offered()
+        const run = keepsSpeaking(() => app.speaks('the-run'))
+        await pause(400)
+        const window = keepsSpeaking(() => app.speaks('a-window'))
+        await pause(600)
+        await run.stop()
+        app.end()
+        await app.over(1)
+        app.press(2)
+        await until(() => window.got.includes('click-2'))
+        offered()
+        // Longer than an add-on that is gone is waited for
+        await pause(5000)
+        await window.stop()
+        expect(app.runs()).toBe(1)
+        expect(called('delivery:claim').filter((id) => id === 'click-2')).toHaveLength(1)
+        expect(called('delivery:release')).toEqual([])
+      },
+      60_000,
+    )
+
+    test.each(['opencode', 'hermes'])(
+      'a window of %s that a person opened while It ran its conversation holds back reopening after that run as any window does, also where it says nothing for a while',
+      async (harness) => {
+        const app = await runsOf(harness, IDS[harness]!)
+        app.press(1)
+        await until(() => app.runs() === 1, 20_000)
+        offered()
+        const run = keepsSpeaking(() => app.speaks('the-run', undefined, Date.now()))
+        await pause(400)
+        const window = keepsSpeaking(() => app.speaks('a-window', undefined, Date.now()))
+        await pause(600)
+        await run.stop()
+        app.end()
+        await app.over(1)
+        // The computer is so busy, or the window so stopped, that it is not heard from now
+        await window.stop()
+        app.press(2)
+        await pause(10_000)
+        expect(app.runs()).toBe(1)
+      },
+      60_000,
+    )
+
+    test('an add-on that says its conversation’s new id in the very moment the run is over has it noted: a click on a page made under the old id reaches it, and nothing is run beside it', async () => {
+      const app = await runsOf('hermes', IDS.hermes!)
+      const [was, id] = IDS.hermes as [string, string]
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      offered()
+      await app.speaks('a-window')
+      app.end()
+      await app.over(1)
+      const addon = { api: 1, version: ADDONS.hermes!.build, delivery: true, idle: false }
+      await local('/session', { method: 'POST', body: { harness: 'hermes', session: id, was, instance: 'a-window', addon } })
+      await pause(700)
+      const window = keepsSpeaking(() => app.speaks('a-window', id))
+      app.press(2, was)
+      await until(() => window.got.includes('click-2'))
+      await pause(4000)
+      await window.stop()
+      expect(app.runs()).toBe(1)
+    }, 60_000)
+
+    test('an OpenCode that a person opens in the very second the run is over, which names no conversation yet, holds back reopening for as long as it is open', async () => {
+      const app = await runsOf('opencode', IDS.opencode!)
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      offered()
+      await app.speaks('the-run', undefined, Date.now())
+      app.end()
+      await app.over(1)
+      const open = keepsSpeaking(async () => {
+        const addon = { api: 1, version: ADDONS.opencode!.build, delivery: true, idle: false, since: Date.now() }
+        await local('/addon', { method: 'POST', body: { harness: 'opencode', instance: 'a-window', addon } })
+        return []
+      })
+      app.press(2)
+      await pause(6000)
+      expect(app.runs()).toBe(1)
+      await open.stop()
+    }, 60_000)
+
+    test('an OpenCode that was open before the run, and is heard from in its conversation only then, is not taken for the run’s own, however long it is silent after', async () => {
+      const app = await runsOf('opencode', IDS.opencode!)
+      const before = Date.now()
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      offered()
+      // It says that it began before the run did, as one on a computer that was asleep meanwhile
+      await app.speaks('a-window', undefined, before - 5000)
+      app.end()
+      await app.over(1)
+      app.press(2)
+      await pause(6000)
+      expect(app.runs()).toBe(1)
+    }, 60_000)
+
+    test('an app that the run left running, as a server its agent started, holds back reopening for as long as its add-on speaks', async () => {
+      const app = await runsOf('opencode', IDS.opencode!)
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      offered()
+      const left = keepsSpeaking(() => app.speaks('left-running'))
+      await pause(500)
+      app.end()
+      await app.over(1)
+      await pause(4000)
+      app.press(2)
+      await until(() => left.got.includes('click-2'))
+      await pause(4000)
+      expect(app.runs()).toBe(1)
+      await left.stop()
+    }, 60_000)
+
+    test('two runs of one app at once: the end of one takes back nothing of the other, and both conversations are reopened soon after the last is over', async () => {
+      const [one, two] = IDS.opencode as [string, string]
+      const app = await runsOf('opencode', [one, two])
+      offered(
+        { ...click(1), at: Date.now(), session: { harness: 'opencode', id: one } },
+        { ...click(2), at: Date.now(), session: { harness: 'opencode', id: two } },
+      )
+      await until(() => app.runs() === 2, 20_000)
+      offered()
+      await app.speaks('run-one', one)
+      const other = keepsSpeaking(() => app.speaks('run-two', two))
+      app.end(one)
+      await app.over(1)
+      app.press(3, one)
+      await pause(5000)
+      expect(app.runs()).toBe(2)
+      await other.stop()
+      app.end()
+      await app.over(2)
+      await until(() => app.runs() === 3, 9000)
+      expect(app.given()[2]).toContain('[action click-3]')
+    }, 60_000)
+
+    test('clicks made during a run that its add-on never took come back as it ends, and go together, each once and in order, to the next', async () => {
+      const app = await runsOf('opencode', IDS.opencode!)
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      await app.speaks('the-run')
+      const session = { harness: 'opencode', id: IDS.opencode![0]! }
+      const waiting = [
+        { ...click(2), at: Date.now() - 2, session },
+        { ...click(3), at: Date.now() - 1, session },
+      ]
+      offered(...waiting)
+      await until(() => called('delivery:claim').includes('click-3'))
+      offered()
+      app.end()
+      await app.over(1)
+      // At once, and not once an add-on that has stopped asking has been waited for
+      await until(() => called('delivery:release').includes('click-3'), 2500)
+      expect(called('delivery:release').sort()).toEqual(['click-2', 'click-3'])
+      offered(...waiting)
+      await until(() => app.runs() === 2, 9000)
+      offered()
+      const text = app.given()[1]!
+      expect(text.indexOf('[action click-2]')).toBeGreaterThan(-1)
+      expect(text.indexOf('[action click-3]')).toBeGreaterThan(text.indexOf('[action click-2]'))
+      await until(() => called('delivery:handedOff').includes('click-3'))
+      expect(app.runs()).toBe(2)
+      expect(called('delivery:handedOff').filter((id) => id === 'click-2')).toHaveLength(1)
+    }, 60_000)
+
+    test('what was kept for the add-on of a run that the person stops goes back to It, which gives it to nobody, and what they do two seconds later is reopened for', async () => {
+      const app = await runsOf('opencode', IDS.opencode!)
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      await app.speaks('the-run')
+      app.press(2)
+      await until(() => called('delivery:claim').includes('click-2'))
+      offered()
+      const run = stand.calls.find((c) => c.name === 'machines:runBegan')!.args.run
+      app.me([{ harness: 'opencode', sessionId: IDS.opencode![0], stop: true, run }])
+      await app.over(1)
+      await until(() => called('delivery:release').includes('click-2'), 2500)
+      await pause(2000)
+      app.end()
+      app.press(3)
+      await until(() => app.runs() === 2, 9000)
+      expect(app.given()[1]).toContain('[action click-3]')
+      expect(app.given()[1]).not.toContain('[action click-2]')
+      expect(app.given()[1]).toContain(WAS_STOPPED)
+    }, 60_000)
+
+    test('a connector that takes the place of another takes no add-on it hears from for that of a run it did not begin', async () => {
+      const app = await runsOf('opencode', IDS.opencode!)
+      const was = home
+      app.press(1)
+      await until(() => app.runs() === 1, 20_000)
+      offered()
+      await app.speaks('the-run')
+      await stop?.()
+      stop = null
+      stand.watching.clear()
+      await start('socket', { wanted: ['opencode'], found: [{ id: 'opencode', version: '9.0.0', addon: 'connected' }] }, () => {}, was)
+      app.me()
+      await app.speaks('the-run')
+      app.press(2)
+      await pause(6000)
+      expect(app.runs()).toBe(1)
+    }, 60_000)
+  })
+
   test('a click whose reopening failed is put in Codex’s queue at once when its conversation is opened, without waiting out the pause', async () => {
     await start()
     stand.closed.add('thread-1')
@@ -10004,6 +10325,42 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     expect(app.read('args')).toContain(`--print --session-id ${session}`)
     expect(app.read('env').trim()).toBe(`workspace=${KEY} for=claude-code session=${session} it=${session}`)
   }, 30_000)
+
+  test('of Claude Code that has ended leaves its conversation closed: the first click on the page it made reopens it, and does not wait until its file has been quiet', async () => {
+    const app = standInApp('claude', 1)
+    const folder = mkdtempSync(path.join(os.tmpdir(), 'it-folder-'))
+    made.push(folder)
+    const { claudeSessionFor } = await import('./src/start')
+    const session = claudeSessionFor(KEY)
+    await start('socket', { wanted: ['claude-code'], found: [{ id: 'claude-code', version: '2.1.400', addon: 'connected' }] })
+    stand.watching.get('machines:me')!({ wanted: ['claude-code'], wakes: [{ harness: 'claude-code', since: Date.now() - 60_000 }] })
+    await until(() => stand.asking.get('delivery:inboxPage')?.workspaces !== undefined)
+    offer(startClick(folder, { harness: 'claude-code' }))
+    await until(() => app.started(), 20_000)
+    offer()
+    // What Claude Code writes of the conversation as it works, and the add-on inside it, which asks for clicks until the run is over
+    const projects = path.join(process.env.CLAUDE_CONFIG_DIR!, 'projects', 'here')
+    mkdirSync(projects, { recursive: true })
+    writeFileSync(path.join(projects, `${session}.jsonl`), '{"type":"user"}\n')
+    const addon = { api: 1, version: ADDONS['claude-code']!.build, delivery: true, idle: true }
+    await local(`/clicks?harness=claude-code&session=${session}`, { method: 'POST', body: { instance: 'the-run', addon } })
+    await until(() => calls('workspaces:ended').length > 0, 20_000)
+    const at = performance.now()
+    offer({
+      id: 'click-1',
+      artifact: 'page-1',
+      title: 'A page',
+      name: 'pick',
+      payload: '{}',
+      at: Date.now(),
+      attended: true,
+      session: { harness: 'claude-code', id: session },
+    })
+    await until(() => app.read('given', 1).length > 0, 25_000)
+    expect(performance.now() - at).toBeLessThan(6000)
+    expect(app.read('args', 1)).toContain(`--resume ${session}`)
+    expect(app.read('given', 1)).toContain('[action click-1]')
+  }, 60_000)
 
   test('in a folder that is not there yet is started there, the folder made with every folder above it that was missing', async () => {
     const app = standInApp('codex')

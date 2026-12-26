@@ -50,7 +50,7 @@ import {
   wakeModeOf,
   wakesOn,
 } from '@it/protocol'
-import { ADDON_API, type AddonRuntime, AddonRuntimes } from './addon-runtime'
+import { ADDON_API, type AddonRuntime, AddonRuntimes, GONE_MS } from './addon-runtime'
 import { ADDONS } from './addons.generated'
 import { asking, type ConnectorInfo, infoFile, textOfBytes } from './asking'
 import { ClaudeDiscovery, KEPT_FOR_NOTICE_MS, type OpenClaude, openClaude } from './claude-open'
@@ -2828,6 +2828,8 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
    */
   const hookSeen = new Map<string, { tag: string; at: number }>()
   const reopenedNow = new Map<string, AbortController>()
+  /** Which copies of its app's add-on spoke for each conversation, and when each last did, by the clock that only goes forward. */
+  const spokeFor = new Map<string, Map<string, number>>()
   /**
    * Every run this connector has started that has not been answered for yet. A run is answered
    * for once it has ended by itself, or once it was ended and nothing of it is left, or once
@@ -3305,6 +3307,56 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
   const lostBefore = new Set<string>()
   /** When each conversation this machine reopened last ended. */
   const ranUntil = new Map<string, number>()
+  /**
+   * A run of It's own is over, one that was reopened or one that was started from the site, and
+   * its conversation is closed again from this moment. While it ran, the add-on inside it asked
+   * for its clicks, and for a while after an add-on last asked, its conversation counts as
+   * listening and its app as open: left so, the next thing the person did would be kept for an
+   * add-on that is gone, and they would wait for nothing. What was being kept for it goes back
+   * now.
+   *
+   * Not where the conversation was heard from through a second copy of the add-on: a person may
+   * have it open, and nothing says for certain which of the two is theirs. So neither is taken
+   * for gone, however silent it is now, and what is kept for the conversation stays. And where
+   * It could not make sure that nothing of the run is left (`unsure`), its add-on may still be
+   * there, and goes on holding back what it holds back.
+   */
+  const runOver = (key: string, began: { at: number; wall: number }, how: { stopped: boolean; unsure: boolean }): void => {
+    const harness = key.slice(0, key.indexOf(':'))
+    // Under the id it has by now as well, where it carried on under another while it ran
+    const keys = new Set([key, follow(key)])
+    const copies = new Set([...keys].flatMap((k) => [...(spokeFor.get(k) ?? [])].flatMap(([copy, at]) => (at >= began.at ? [copy] : []))))
+    const alone = copies.size === 0 || (copies.size === 1 && (how.unsure || runtimes.over(harness, [...copies][0]!, began)))
+    for (const k of keys) {
+      // Who holds the conversation is looked at again now that this run has gone. What was found
+      // while it held the conversation is over: taken for some other Codex that has it open, it
+      // would send what was done in the run's last seconds into Codex's queue, where nothing reads it.
+      if (harness === 'codex') codexHold(k, true)
+      if (ranUntil.size > 500) ranUntil.delete(ranUntil.keys().next().value!)
+      ranUntil.set(k, Date.now())
+      spokeFor.delete(k)
+      if (alone) sessions.delete(k)
+      for (const [id, h] of held) {
+        if (h.key !== k) continue
+        // What this machine was keeping for the run's own add-on is not kept on after a stop, or it
+        // would be handed to the add-on of the next reopening. What the add-on was given is over
+        // with the run. The rest goes back, and It gives to nobody what the stop took, and to the
+        // next reopening what was done after it.
+        if (how.stopped && h.served) {
+          held.delete(id)
+          journal('stopped', id)
+        } else if ((how.stopped || alone) && !h.served) {
+          held.delete(id)
+          journal('released', id)
+          void release(id)
+            .catch(() => {})
+            .then(() => route())
+        }
+      }
+    }
+    // Looked at again once an add-on that is still there would have been heard from
+    soon(GONE_MS + 10)
+  }
   /** Clicks that went with an earlier click of their conversation, in the same message: each is done with when its own turn in line comes. */
   const rode = new Set<string>()
   const budgets = new Map<string, { all: Budget; unattended: Budget }>()
@@ -3451,6 +3503,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     let ended: string | null = 'it did not end'
     /** The conversation as the log named it when it said it was being reopened, so that how that ended is said too. */
     let begun: string | undefined
+    /** When the app was last started for this, by both clocks: nothing where it never was. */
+    let ran: { at: number; wall: number } | undefined
+    /** Whether a person stopped it, and it was not ended for this connector's own reasons. */
+    let stoppedByThem = false
     try {
       // It is told first, and nothing is started where it could not be told: it is by that
       // word that the page says the agent is working, and offers to stop it
@@ -3529,6 +3585,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // Whether an attempt ended without the system saying that all of it was gone: nothing more is started beside it
       let uncertain = false
       const reopen = (how: Carrying) => {
+        ran = { at: performance.now(), wall: Date.now() }
         const run = carryOn(
           how,
           cwd,
@@ -3692,13 +3749,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       // Stopped by the person, and not by this connector closing: its next turn is told so
       if (ended === STOPPED && !closing && !lostHold.has(owner)) {
         rememberStopped(key)
-        // What this machine was keeping for the run's own add-on went with the stop, in It as
-        // here: kept on, it would be handed to the add-on of the next reopening
-        for (const [id, h] of held) {
-          if (h.key !== key) continue
-          held.delete(id)
-          journal('stopped', id)
-        }
+        stoppedByThem = true
       }
       return ended
     } finally {
@@ -3710,10 +3761,6 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       reopenedNow.delete(key)
       runNames.delete(key)
       stoppedRun.delete(key)
-      // Who holds the conversation is looked at again now that this run has gone. What was found
-      // while it held the conversation is over: taken for some other Codex that has it open, it
-      // would send what was done in the run's last seconds into Codex's queue, where nothing reads it.
-      if (now.harness === 'codex') codexHold(key, true)
       // Its turn was cut off, and the word of that could not be written down (a disk that is
       // full): the note of the run itself is kept on, which says as much to whichever
       // connector starts next, where letting go of it would leave no sign of the turn at all
@@ -3725,21 +3772,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         unsettled.set(key, settled)
       }
       if (running.delete(key)) keepRuns()
-      if (ranUntil.size > 500) ranUntil.delete(ranUntil.keys().next().value!)
-      ranUntil.set(key, Date.now())
-      // The conversation is closed again from this moment. While it ran, the add-on inside it
-      // asked for its clicks, and for a few seconds after an add-on last asked its conversation
-      // counts as listening: left so, the next thing the person did would be kept for an add-on
-      // that is gone, and they would wait for nothing. What was being kept for it goes back now.
-      sessions.delete(key)
-      for (const [id, h] of held) {
-        if (h.key !== key || h.served) continue
-        held.delete(id)
-        journal('released', id)
-        void release(id)
-          .catch(() => {})
-          .then(() => route())
-      }
+      if (ran) runOver(key, ran, { stopped: stoppedByThem, unsure: unsettled.get(key)?.unsure === true })
       // That it ran, or was stopped, takes back anything said earlier of why it could not be reopened
       pendingEnds.set(key, {
         for: session,
@@ -4922,8 +4955,11 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     let overtime = false
     let uncertain = false
     const noticed = harness === 'codex' ? (printed: string) => (CODEX_CHANGED_SAID.test(printed) ? CODEX_MODE_REFUSED : undefined) : undefined
-    const go = (how: Starting | Carrying) =>
-      carryOn(
+    /** When the app was last started for this, by both clocks. */
+    let ran: { at: number; wall: number } | undefined
+    const go = (how: Starting | Carrying) => {
+      ran = { at: performance.now(), wall: Date.now() }
+      return carryOn(
         how,
         start.folder,
         { harness, ...(session ? { session } : {}), run: entry.run, workspace: key },
@@ -4971,6 +5007,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
           },
         },
       )
+    }
     // A Claude Code run is noted as It's from before it starts, so that a turn begun in it is never taken for anyone's choice of mode
     const runFrom = Date.now()
     const ofRuns = harness === 'claude-code' && session && claudeRuns ? [...(claudeRuns.get(session) ?? []), [runFrom, null] as [number, number | null]] : null
@@ -4982,7 +5019,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
         return { outcome: 'failed', failure: 'unknown' }
       }
     }
-    let ended: string | null
+    let ended: string | null = null
     try {
       ended = await go(how)
       // Claude Code refused Bypass Permissions as root, and started nothing: started again at once in the mode below
@@ -5007,6 +5044,7 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       if (ofRuns && !unsettled.has(entry.key)) ofRuns[ofRuns.length - 1]![1] = Date.now()
       keepClaudeRuns()
       if (running.delete(entry.key)) keepRuns()
+      if (ran && entry.conversation) runOver(follow(entry.conversation), ran, { stopped: ended === STOPPED && entry.asked, unsure: uncertain })
     }
     // It ran, and ended its turn as these apps end one that their own checks could not finish
     if (ended === CLAUDE_AUTO_UNCHECKED || ended === CODEX_REVIEW_ENDED) ended = null
@@ -6018,6 +6056,17 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
       }
       const runtime = body.addon === undefined ? undefined : heardAddon(harness, body.instance, body.addon)
       const blocked = body.addon !== undefined && runtime?.state !== 'active'
+      if (runtime && typeof body.instance === 'string') {
+        // Its last word, read after the run it was in was over: nobody is there to be given
+        // anything. But a change of its conversation's id is said once, and is always noted.
+        if (typeof body.was !== 'string' && runtimes.gone(harness, body.instance)) return [200, url.pathname === '/session' ? { ok: true } : { clicks: [] }]
+        const spoke = follow(keyOf(harness, id))
+        if (!spokeFor.has(spoke)) spokeFor.set(spoke, new Map())
+        const copies = spokeFor.get(spoke)!
+        copies.delete(body.instance)
+        copies.set(body.instance, performance.now())
+        if (copies.size > 50) copies.delete(copies.keys().next().value!)
+      }
       // What the add-on says of its conversation is still taken where only the app lacks a delivery capability.
       if (blocked && (!runtime || body.addon.api !== 1)) return [200, { ok: false, clicks: [], runtime }]
       const key = keyOf(harness, id)
@@ -7260,6 +7309,10 @@ async function connecting(say: (line: string) => void, discovery: ClaudeDiscover
     const now = Date.now()
     for (const [k, s] of sessions) if (now - s.seen > 3_600_000) sessions.delete(k)
     for (const [k, t] of turnsSaid) if (now - t.at > 3_600_000) turnsSaid.delete(k)
+    for (const [k, copies] of spokeFor) {
+      for (const [copy, at] of copies) if (performance.now() - at > 3_600_000) copies.delete(copy)
+      if (!copies.size) spokeFor.delete(k)
+    }
     for (const [k, w] of waiters) if (now - (w.endedAt ?? w.seen) > Math.max(60_000, WAIT_AGAIN_MS)) waiters.delete(k)
     // Another connector has the lock, which it could only take by finding no sign that this one lived: this one stops
     if (!holdsLock()) {
