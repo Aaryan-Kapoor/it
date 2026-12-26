@@ -209,7 +209,8 @@ describe('asking an app', () => {
         const owner = 'Basic ' + Buffer.from('opencode:' + process.env.OPENCODE_PASSWORD).toString('base64')
         const server = createServer((req, res) => {
           const url = new URL(req.url, 'http://x')
-          const folder = url.searchParams.get('location[directory]')
+          // By its own name alone: a label is kept to eighty characters, and the way to a Mac's temporary folder is long
+          const folder = (url.searchParams.get('location[directory]') ?? '').split(/[\\\\/]/).at(-1)
           const gives = {
             '/api/project': () => JSON.parse(process.env.PROJECTS ?? '[]'),
             '/api/plugin': () => ({ data: ++looks > 2 ? [{}] : [] }),
@@ -253,9 +254,9 @@ describe('asking an app', () => {
     const first = await ask('opencode', opencode2(), { version: '1.18.32', env: { ...process.env, XDG_DATA_HOME: data } })
     expect(offered(first).models.map((m) => m.label)).toEqual(['First its own'])
     // One that is not there any more is passed over
-    expect(await asks(projects)).toBe(`${older} its own`)
+    expect(await asks(projects)).toBe('older its own')
     mkdirSync(newest)
-    expect(await asks(projects)).toBe(`${newest} its own`)
+    expect(await asks(projects)).toBe('the newest & last its own')
     // None is there any more: it is asked with its own database all the same, which says who is signed in
     expect(await asks([])).toBe('its own')
   })
