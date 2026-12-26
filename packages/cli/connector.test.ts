@@ -9954,7 +9954,7 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
 
   test('a thread of T3 Code offers what T3 Code says and never what the app itself does, and where T3 Code does not say, that', async () => {
     stand.t3.running = true
-    await start('socket', { wanted: ['codex', 'pi'] }, () => codexList('gpt-6.2-sol'))
+    await start('socket', { wanted: ['codex', 'claude-code'] }, () => codexList('gpt-6.2-sol'))
     await until(() => calls('workspaces:models').some((c) => c.startModels['t3:codex']))
     const none = { models: [], efforts: [] }
     const last = calls('workspaces:models').at(-1)!.startModels
@@ -9969,7 +9969,7 @@ describe.skipIf(process.platform === 'win32')('a workspace started from It’s s
     stand.t3.running = true
     const theirs = { models: [{ id: 'gpt-6.2-sol', label: 'GPT-6.2 Sol (T3)' }], efforts: [] }
     stand.t3.offers = { offers: { codex: theirs } }
-    await start('socket', { wanted: ['codex', 'pi'] }, () => codexList('gpt-6-luna'))
+    await start('socket', { wanted: ['codex', 'claude-code'] }, () => codexList('gpt-6-luna'))
     await until(() => calls('workspaces:models').some((c) => c.startModels['t3:codex']))
     const last = calls('workspaces:models').at(-1)!.startModels
     expect([last['t3:codex'], last['t3:claude-code']]).toEqual([theirs, { models: [], efforts: [], why: 'none' }])
