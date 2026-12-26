@@ -69,6 +69,7 @@ import {
 import { say, sayWithWords } from './notifications'
 import { noteLost, onItsWay, outcomeOf, SENDING_TOO_MUCH, type Sent, settled, submit } from './outbox'
 import { reportPage } from './presence'
+import { listsToo } from './quietly'
 import type { SeatSpot } from './seat'
 import { pages, pagesPort, useStillMaker } from './stills'
 import { keptInTab, tabChanged } from './tab'
@@ -580,6 +581,10 @@ export function Mount({
   const mountId = mount?.mountId
   useEffect(() => {
     if (!behind) reportPage(mountId === undefined ? 'none' : phase.is, mountId)
+    // Opened by its link, it was asked for before the lists. Their turn comes once it has the address its frame goes
+    // to, after which nothing it waits for comes over the same connection, or where it could not be shown. Any later,
+    // and whoever goes on to Pages would wait for their cards longer than the page has gained
+    if (mountId !== undefined || phase.is === 'failed') listsToo()
   }, [phase.is, mountId, behind])
   const inFront = useRef(!behind)
   inFront.current = !behind
@@ -611,7 +616,9 @@ export function Mount({
     document.addEventListener('visibilitychange', away)
     // A showing that met trouble on the way is begun afresh, once, before the person is told of
     // any: a mount that got no ticket is of no use to anyone, and is left behind
-    const request = pending?.request ?? askForPage(convex, artifactId, () => live)
+    const afresh = () => askForPage(convex, artifactId, () => live)
+    // What was asked for as the page was gone to, and came to nothing, is asked for here as if it had not been
+    const request = pending ? pending.request.then((shown) => shown ?? (live ? afresh() : null), afresh) : afresh()
     request.then(
       (shown) => live && shown && setMount(shown),
       (err) => live && setPhase({ is: 'failed', why: whyNotShown(err) }),

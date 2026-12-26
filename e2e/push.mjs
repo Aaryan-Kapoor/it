@@ -3,8 +3,8 @@
 // at, or opens one when there is none or none can be taken there, and goes nowhere else. The
 // push is delivered straight to it through the browser's own debugging interface, since a
 // browser with nobody at it cannot subscribe to a real push service. The door serves the script
-// to any browser, paired or not, so the browser here is not paired. It needs the stack running
-// (node e2e/stack.mjs).
+// to any browser, paired or not, so the browser here is not paired until the last of it, where a
+// window goes to a page by itself. It needs the stack running (node e2e/stack.mjs).
 //
 // Nobody taps anything here, and a browser lets a script open a window only when someone has.
 // So a tap is put to the script's own handler, and where the handler then opens a window is
@@ -14,9 +14,9 @@
 //
 //   node e2e/push.mjs
 import { chromium } from 'playwright'
-import { needsStack, sleep } from './lib.mjs'
+import { it, needsStack, STACK, sleep } from './lib.mjs'
 import { printCleanly, verdict } from './logs.mjs'
-import { APP } from './site.mjs'
+import { APP, pairAsOwner } from './site.mjs'
 
 printCleanly()
 needsStack('The check of notifications')
@@ -141,8 +141,8 @@ try {
   const withNone = await tapped(`${DEPLOY}?second`, [])
   check('with no window of the site open, tapping opens one at the page', took(withNone, [[], [`${DEPLOY}?second`]]), JSON.stringify(withNone))
   // A window that is there and cannot be used: one that cannot be taken to the page, and one
-  // that is taken there and cannot be brought to the front. Either way the person is left
-  // looking at nothing unless a window is opened
+  // that cannot be brought to the front, which is then left as it is. Either way the person is
+  // left looking at nothing unless a window is opened
   await push({ title: 'It', body: 'A third thing', url: `${DEPLOY}?third`, id: 'note-3' })
   await shownFor(`${DEPLOY}?third`)
   const cannotBeTaken = await tapped(`${DEPLOY}?third`, ['stays'])
@@ -151,7 +151,7 @@ try {
   const cannotComeForward = await tapped(`${DEPLOY}?fourth`, ['behind', 'stays'])
   check(
     'and when the windows that are open cannot be taken to the page, or cannot be brought to the front, one is opened there all the same',
-    took(cannotBeTaken, [[], [`${DEPLOY}?third`]]) && took(cannotComeForward, [[`${DEPLOY}?fourth`], [`${DEPLOY}?fourth`]]),
+    took(cannotBeTaken, [[], [`${DEPLOY}?third`]]) && took(cannotComeForward, [[], [`${DEPLOY}?fourth`]]),
     JSON.stringify({ cannotBeTaken, cannotComeForward }),
   )
 
@@ -181,6 +181,51 @@ try {
       new URL(dressed.opened[0], APP).origin === new URL(APP).origin &&
       dressed.opened[0].startsWith(APP),
     JSON.stringify(dressed),
+  )
+
+  // Paired, a window of the site that is open goes to the page by itself, as from a card: the
+  // document that is there stays, where a window loaded anew has another. The windows are the
+  // browser's own here. That one can be brought to the front is taken as given, since a browser
+  // brings none there for a tap that nobody made
+  const HERE = 'tapped-in-place'
+  await it(STACK.home, ['create', 'Tapped in place', '--id', HERE, '--html', '<h1>Tapped</h1>'])
+  await pairAsOwner(page)
+  await page.waitForSelector('#root .page-card')
+  await page.evaluate(() => {
+    window.wasHere = true
+  })
+  await (await script()).evaluate(() => {
+    WindowClient.prototype.focus = async function () {
+      return this
+    }
+  })
+  await push({ title: 'It', body: 'It is ready', url: `${APP}/p/${HERE}`, id: 'note-8' })
+  await shownFor(`${APP}/p/${HERE}`)
+  const inPlace = await tapped(`${APP}/p/${HERE}`)
+  const landed = await until(async () => (await page.locator('.mount > iframe[data-shown="true"]').count()) === 1 && new URL(page.url()).pathname)
+  const stayed = await page.evaluate(() => window.wasHere === true)
+  check(
+    'tapping one with a paired window open takes that window to the page without loading the site anew, and opens no other',
+    landed === `/p/${HERE}` && stayed && inPlace.opened?.length === 0 && inPlace.stillShown === false,
+    JSON.stringify({ landed, stayed, inPlace }),
+  )
+  // With something open over what it shows, as the finder is here, it loads itself anew there
+  await page.goto(APP)
+  await page.waitForSelector('#root .page-card')
+  await page.evaluate(() => {
+    window.wasHere = true
+  })
+  await page.keyboard.press('Control+k')
+  await page.waitForSelector('.finder-overlay')
+  await push({ title: 'It', body: 'It is ready again', url: `${APP}/p/${HERE}`, id: 'note-9' })
+  await shownFor(`${APP}/p/${HERE}`)
+  const anew = await tapped(`${APP}/p/${HERE}`)
+  const landedAnew = await until(async () => (await page.locator('.mount > iframe[data-shown="true"]').count()) === 1 && new URL(page.url()).pathname)
+  const loaded = await page.evaluate(() => window.wasHere === undefined)
+  check(
+    'and with the finder open over it, the window is loaded anew at the page, and no other is opened',
+    landedAnew === `/p/${HERE}` && loaded && anew.opened?.length === 0,
+    JSON.stringify({ landedAnew, loaded, anew }),
   )
 
   // The site is closed: its one tab goes, and the browser has no window of it left. A push

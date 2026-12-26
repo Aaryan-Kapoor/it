@@ -25,11 +25,11 @@ const PAGES = Array.from({ length: 16 }, (_, i) => ({
 let done = () => {}
 afterEach(() => done())
 /** Draws the finder that is open again, over the pages as they are now. */
-let now = async (_pages: Findable[]) => {}
+let now = async (_pages: Findable[] | undefined) => {}
 /** Where the finder went, and whether it closed. */
 const went: string[] = []
 /** Opens the finder over these pages. */
-async function open(pages: Findable[], onClose: () => void = () => void went.push('closed')) {
+async function open(pages: Findable[] | undefined, onClose: () => void = () => void went.push('closed')) {
   const { Finder } = await import('./finder')
   const host = document.body.appendChild(document.createElement('div'))
   const root = createRoot(host)
@@ -200,6 +200,20 @@ test('a page is found by its name, its id, its agent app or its machine, as the 
   await hits('codex')
   expect(line()).toHaveLength(2)
   expect(line()).not.toContain('studio')
+})
+
+test('before It has said which pages there are it is there to be typed in, says that they are on their way, and has what was typed when they come', async () => {
+  const host = await open(undefined)
+  const field = host.querySelector('.finder-input') as HTMLInputElement
+  expect([document.activeElement === field, host.querySelector('.finder-empty')!.textContent]).toEqual([true, 'Your pages are on their way…'])
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field, 'page 3')
+    field.dispatchEvent(new Event('input', { bubbles: true }))
+  })
+  // No answer is given to it yet, as that nothing matches
+  expect(host.querySelector('.finder-empty')!.textContent).toBe('Your pages are on their way…')
+  await now(PAGES)
+  expect([field.value, [...host.querySelectorAll('.finder-result-title')].map((t) => t.textContent)]).toEqual(['page 3', ['Page 3', 'Page 13']])
 })
 
 test('with no pages at all it says that there are none yet, and answers no search that nobody made', async () => {

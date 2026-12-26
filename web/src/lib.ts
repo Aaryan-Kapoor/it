@@ -315,6 +315,31 @@ export function reloadWhenThere(): void {
   attempt()
 }
 
+/** How the browser is told to load an address of the site, by itself so that a test can put something in its place. */
+export const loads = { at: (path: string): void => location.assign(path) }
+let ledAway = false
+/**
+ * Loads the site afresh at an address, as where the browser itself is led there: with what the
+ * person had typed in the page that is open kept for them, as in any load the site makes by itself.
+ */
+export function loadAt(path: string): void {
+  reloadComes()
+  ledAway = true
+  loads.at(path)
+}
+/**
+ * Keeps the browser from asking whether to leave as the site loads itself so, where nothing the
+ * person did is on its way: the client has it ask for whatever It has not answered, and that would
+ * be what was asked of It to find out whether it is there. To be called before the client is made:
+ * a browser tells those who listen for this in the order they came, whatever they ask for.
+ */
+export function leaveUnasked(): void {
+  window.addEventListener('beforeunload', (e) => {
+    if (ledAway && !hasPending()) e.stopImmediatePropagation()
+    ledAway = false
+  })
+}
+
 // ---------- signing a display out when the backend could not be told at the time ----------
 
 const SIGN_OUT = 'it.signout'

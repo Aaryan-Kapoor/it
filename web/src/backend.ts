@@ -10,7 +10,7 @@
 import { ConvexReactClient, type ConvexReactClientOptions } from 'convex/react'
 import { type FunctionArgs, type FunctionReference, type FunctionReturnType, getFunctionName, type OptionalRestArgs } from 'convex/server'
 import { ConvexError } from 'convex/values'
-import { refusal } from './lib'
+import { leaveUnasked, refusal } from './lib'
 import { current, tokenFor } from './session'
 import { ON_ITS_WAY_MS } from './workspace-words'
 
@@ -57,6 +57,7 @@ const unwritten = new WeakMap<ConvexReactClient, Calls>()
 
 /** The connection to the backend at an address. */
 export function connect(address: string, options: ConvexReactClientOptions = {}): ConvexReactClient {
+  leaveUnasked()
   const client = new ConvexReactClient(address, { ...options, logger })
   const { mutation, action } = client
   unwritten.set(client, { mutation: mutation.bind(client), action: action.bind(client) })

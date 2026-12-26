@@ -85,9 +85,35 @@ let ofWorkspace = false
  * only where a workspace is open: what was set aside is sent whole again, changed or not.
  */
 const isList = (name: string): boolean => PAGES.some((list) => name.startsWith(list)) || (ofWorkspace && name.startsWith('workspaces:list '))
-/** How long the lists are set aside at the most. */
+/** How long the lists are set aside at the most, and how long they wait at the most for a page that is opened by its link. */
 const ASIDE_MS = 5000
 let listsAside = false
+/** Whether the lists wait for the page or the workspace whose link this tab was opened by. */
+let pageFirst = false
+let pageWaitedFor: ReturnType<typeof setTimeout> | undefined
+/**
+ * This tab was opened by the link of a page or a workspace: that is asked for before the lists of
+ * everything the person has, which nothing in front of them goes by. With hundreds of pages they
+ * are most of what a slow line has to carry, and what is asked beside them is answered with them.
+ */
+export function pageBeforeLists(): void {
+  if (pageFirst) return
+  pageFirst = true
+  pageWaitedFor = setTimeout(listsToo, ASIDE_MS)
+}
+/** The page has been given, or will not be, or something else needs the lists: they are asked for now. */
+export function listsToo(): void {
+  clearTimeout(pageWaitedFor)
+  if (!pageFirst) return
+  pageFirst = false
+  tell()
+}
+/** Whether a question waits for the page that is opened by its link: one of the lists, where nothing has come of it yet. */
+const waitsForPage = (name: string): boolean => {
+  if (!pageFirst || ![...PAGES, 'workspaces:list '].some((list) => name.startsWith(list))) return false
+  const q = questions.get(name)
+  return q?.last === undefined && !q?.failed
+}
 let onTheirWay = 0
 let backAgain: ReturnType<typeof setTimeout> | undefined
 /** Whether a question is set aside now. Not one without an answer, which is wanted, nor one that failed, which is asked until it is answered. */
@@ -139,7 +165,7 @@ export function listsWait(): () => void {
  */
 export function useKept<Q extends FunctionReference<'query'>>(query: Q, args: FunctionArgs<Q> | 'skip', without = false): FunctionReturnType<Q> | undefined {
   const name = args === 'skip' ? null : nameOf(query, args)
-  const rests = useSyncExternalStore(hear, () => name !== null && (questions.get(name)?.rests === true || isAside(name)))
+  const rests = useSyncExternalStore(hear, () => name !== null && (questions.get(name)?.rests === true || isAside(name) || waitsForPage(name)))
   let said: FunctionReturnType<Q> | undefined
   let failed: { why: unknown } | null = null
   try {

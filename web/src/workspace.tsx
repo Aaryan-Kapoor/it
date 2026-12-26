@@ -27,7 +27,7 @@ import { ago, api, backendTakes, displayKey, heardBy, type Id, keepIn, navigate,
 import type { Listening } from './listening'
 import { escapeInBar, ownerOf } from './media'
 import { RowSaid, RowTick, useMenu } from './menu'
-import { Mounts } from './mount'
+import { Mounts, type Opening } from './mount'
 import { Bell, copyAndSay, orWaits, putAwayToasts, say } from './notifications'
 import { thisSession } from './outbox'
 import {
@@ -55,7 +55,7 @@ import {
 } from './pages'
 import { usePhone } from './pop'
 import { progressFor } from './progress'
-import { useKept } from './quietly'
+import { keepAsking, useKept } from './quietly'
 import type { PageConnection } from './readiness'
 import { MediaAllowed, MediaBar } from './recording'
 import { useSeat } from './seat'
@@ -144,23 +144,41 @@ const NO_FAILURE: FailureWords = { headline: '', state: '', mark: '', happened: 
 const STOPPED_EARLY: FailureWords = { ...NO_FAILURE, remedies: ['retry'] }
 
 /** The workspace at `/w/<key>`. One that is not the person's, or no longer there, is the site's to say so of, as of a page (app.tsx). */
-/** `onGiven` is told the workspace once It has given it to this tab, which it does for no one but whose it is. */
-export function WorkspaceView({ workspaceKey, onGiven }: { workspaceKey: string; onGiven?: (key: string) => void }) {
-  return <WorkspaceIn key={workspaceKey} wkey={workspaceKey} onGiven={onGiven} />
+/**
+ * `onGiven` is told the workspace once It has given it to this tab, which it does for no one but
+ * whose it is, and the page it shows, each time that is another. `face` is that page as far as the
+ * site knows before the workspace has said so itself, and `opening` has the showing of it, where
+ * that was asked for as the workspace was gone to.
+ */
+interface Shown {
+  onGiven?: (key: string, slug: string | null) => void
+  face?: string
+  opening?: Opening
+}
+export function WorkspaceView({ workspaceKey, ...shown }: { workspaceKey: string } & Shown) {
+  return <WorkspaceIn key={workspaceKey} wkey={workspaceKey} {...shown} />
 }
 
 type Phase = 'forming' | 'changing' | 'page'
 
-function WorkspaceIn({ wkey, onGiven }: { wkey: string; onGiven?: (key: string) => void }) {
+function WorkspaceIn({ wkey, onGiven, face, opening }: { wkey: string } & Shown) {
   const { user: who, role, service } = useSession()
   const user = who ?? ''
   const { w: got, now, status, failure } = useWorkspace(wkey)
   const given = Boolean(got)
-  useEffect(() => {
-    if (given) onGiven?.(wkey)
-  }, [given, wkey, onGiven])
   const slug = got?.face?.slug
-  const page = useKept(api.artifacts.get, slug ? (service?.functions === 'current' ? { slug, history: false } : { slug }) : 'skip', true)
+  useEffect(() => {
+    if (given) onGiven?.(wkey, slug ?? null)
+  }, [given, wkey, slug, onGiven])
+  const convex = useConvex()
+  const current = service?.functions === 'current'
+  const page = useKept(api.artifacts.get, slug ? (current ? { slug, history: false } : { slug }) : 'skip', true)
+  // The page it shows is asked what it is together with the workspace, and not after it. Nothing is
+  // drawn from that before the workspace has said itself that it shows the page
+  useEffect(
+    () => (face ? keepAsking(convex, api.artifacts.get, current ? { slug: face, history: false } : { slug: face }) : undefined),
+    [convex, face, current],
+  )
   // A call made for the page itself is answered wherever the page may be acted on, on a screen too, as
   // where the page is open by itself. The workspace's own a screen only shows, and it comes after that one
   const pageCall = (role !== 'owner' && got?.call && (page as { call?: Call | null } | undefined)?.call) || null
@@ -259,7 +277,6 @@ function WorkspaceIn({ wkey, onGiven }: { wkey: string; onGiven?: (key: string) 
   // with what was typed in it to copy, also where an earlier page of its conversation takes its place.
   // One that another conversation has taken, or that its agent only opened another after, is still
   // there, and nothing is said of it
-  const convex = useConvex()
   const facing = useRef<string | null>(null)
   const callId = w?.call?.id
   useEffect(() => {
@@ -630,6 +647,7 @@ function WorkspaceIn({ wkey, onGiven }: { wkey: string; onGiven?: (key: string) 
               <Mounts
                 key={page.id}
                 epoch={display?.epoch}
+                opening={opening}
                 artifactId={page.id as Id<'artifacts'>}
                 version={page.version}
                 // By the name the bar has, which is what the page is said to ask for the microphone by

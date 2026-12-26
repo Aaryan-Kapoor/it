@@ -252,3 +252,40 @@ export async function mendPush(convex: ConvexReactClient): Promise<void> {
     localStorage.removeItem(PUSH_ASKED)
   } catch {}
 }
+
+/**
+ * A notification was tapped while the site is open here: the site's worker asks this tab whether it
+ * is there to go to the notification's address (public/sw.js), and tells it to. `goes` is given an
+ * address of the site's own and gives what goes there, or nothing where this tab is not to be taken
+ * anywhere. Until it is told, nothing here changes: another window may be the one. Gives back what
+ * stops hearing.
+ */
+export function hearTaps(goes: (path: string) => (() => Promise<void>) | null): () => void {
+  const workers = 'serviceWorker' in navigator ? navigator.serviceWorker : undefined
+  const hear = (e: MessageEvent) => {
+    const [port] = e.ports
+    const said = e.data as { type?: unknown; to?: unknown; until?: unknown } | null
+    if (!port || said?.type !== 'it:go' || typeof said.to !== 'string') return
+    // Heard too late, as by a tab that was asleep: the worker has long seen to it otherwise
+    if (typeof said.until !== 'number' || Date.now() > said.until) return
+    let to: URL
+    try {
+      to = new URL(said.to, location.origin)
+    } catch {
+      return
+    }
+    // An address of the site's that is no more than its path, as every notification's is
+    const go = to.origin === location.origin && !to.search && !to.hash ? goes(to.pathname) : null
+    if (!go) return
+    port.onmessage = ({ data }) => {
+      if (data !== 'go') return
+      port.onmessage = null
+      const gone = go()
+      port.postMessage('going')
+      void gone.finally(() => port.postMessage('gone'))
+    }
+    port.postMessage('here')
+  }
+  workers?.addEventListener?.('message', hear)
+  return () => workers?.removeEventListener?.('message', hear)
+}
