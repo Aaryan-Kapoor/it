@@ -2236,8 +2236,17 @@ describe('the owner, where It has workspaces', () => {
 
     test.each([
       ['it', 'workspaces:get'],
+      ['it, asked for without its conversation,', 'workspaces:standing'],
+      ['its conversation', 'workspaces:messages'],
       ['its page', 'artifacts:get'],
     ])('stays as it is, with its page in it, while the backend fails to say how %s stands, and says that it may be out of date', async (_what, name) => {
+      const { messages, ...rest } = open()
+      watched['workspaces:standing'] = { ...rest, newest: null }
+      watched['workspaces:messages'] = messages
+      // The whole is asked for where the two are not named
+      const takes = ['workspaces.start', ...(name === 'workspaces:get' ? [] : ['workspaces.messages'])]
+      answers['displays:register'] = () => ({ ...DISPLAY, takes })
+      answers['displays:heartbeat'] = () => ({ now: Date.now(), takes })
       await start(`/w/${KEY}`)
       await settle()
       const mounts = host.querySelector('.mounts')!
