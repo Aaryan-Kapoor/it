@@ -27,6 +27,14 @@ const deletionCursors: (string | null)[] = []
 let actionCalls: number
 let tokens: number
 let batches: number
+/** The pages there are, those that have been deleted since the download began, those asked for, the answers held back, and how many of them there were at the most. */
+let pages: string[]
+let deleted: Set<string>
+let asked: Set<string>
+let held: (() => void)[]
+let most: number
+/** How long it is until the pages are read, by the door's own clock. */
+let later: number
 const calls: string[] = []
 const pause = () => new Promise((resolve) => setTimeout(resolve, 10))
 const until = async (condition: () => boolean) => {
@@ -128,6 +136,11 @@ beforeEach(async () => {
   revoked = slow = stalled = cancelled = false
   actionCalls = tokens = 0
   batches = 3
+  pages = ['page']
+  deleted = new Set()
+  asked = new Set()
+  held = []
+  most = later = 0
   broken = deletionsBroken = false
   deletionCursors.length = 0
   calls.length = 0
@@ -173,7 +186,7 @@ beforeEach(async () => {
       let value: unknown
       switch (name) {
         case 'account:exportStart':
-          value = { owner: 'person', exportedAt: 1_800_000_000_000, displays: [{ name: 'Kitchen' }], pages: ['page'], workspaces: ['wplan0000000000000000'] }
+          value = { owner: 'person', exportedAt: 1_800_000_000_000, displays: [{ name: 'Kitchen' }], pages, workspaces: ['wplan0000000000000000'] }
           break
         case 'account:exportWorkspace':
           expect(body.args).toEqual({ owner: 'person', key: 'wplan0000000000000000' })
@@ -187,10 +200,21 @@ beforeEach(async () => {
           break
         case 'account:exportMachines':
           value = { machines: [{ name: 'Laptop', revoked: true }], next: null }
+          clock += later
           break
-        case 'account:exportPage':
-          value = { slug: 'plan', state: '{"step":2}', versions: [] }
-          break
+        case 'account:exportPage': {
+          const id = body.args.artifactId
+          asked.add(id)
+          if (deleted.has(id)) answer({ status: 'error', errorData: { code: 'not_found', message: 'No such page.' } })
+          else held.push(() => answer({ status: 'success', value: { slug: 'plan', state: '{"step":2}', versions: [], id } }))
+          most = Math.max(most, held.length)
+          // They are answered a moment after eight wait or none is left to ask for, in which a ninth would be asked for, and the last first
+          if (held.length === 8 || asked.size === pages.length)
+            setTimeout(() => {
+              for (const go of held.splice(0).reverse()) go()
+            }, 20)
+          return
+        }
         case 'account:exportActions': {
           actionCalls++
           if (slow) {
@@ -201,6 +225,7 @@ beforeEach(async () => {
             return
           }
           const n = Number(body.args.cursor ?? 0)
+          if (deleted.has(body.args.artifactId)) return answer({ status: 'error', errorData: { code: 'not_found', message: 'No such page.' } })
           if (broken && n === 1) return answer({ status: 'error' })
           value = {
             actions: Array.from({ length: 100 }, (_, i) => ({ name: 'pick', payload: JSON.stringify({ n: n * 100 + i, text: 'x'.repeat(1024) }) })),
@@ -286,8 +311,11 @@ describe('streamed record downloads', () => {
     let text = new TextDecoder().decode((await reader.read()).value)
     expect(text).toContain('exportedAt')
     expect(actionCalls).toBe(0)
-    for (let i = 0; i < 20; i++) text += new TextDecoder().decode((await reader.read()).value)
+    while (!text.includes('"actions": [')) text += new TextDecoder().decode((await reader.read()).value)
     expect(actionCalls).toBe(1)
+    // The first hundred, which came with the page, and no more of them until the browser takes more
+    text += new TextDecoder().decode((await reader.read()).value)
+    expect(text.match(/"name":"pick"/g)).toHaveLength(100)
     await pause()
     expect(actionCalls).toBe(1)
     // A download longer than a token's lifetime renews the original session without changing owners.
@@ -317,6 +345,41 @@ describe('streamed record downloads', () => {
         ],
       },
     ])
+  })
+
+  test('pages are read a few at once, never more than eight, stand in the file in their order, and renew the session once for all of them', async () => {
+    pages = Array.from({ length: 30 }, (_, n) => `page-${n}`)
+    batches = 1
+    const response = await door.answer(arrival(await link()))
+    const reader = response.body!.getReader()
+    let text = new TextDecoder().decode((await reader.read()).value)
+    await pause()
+    expect(most).toBe(0)
+    later = 300_000
+    for (let next = await reader.read(); !next.done; next = await reader.read()) text += new TextDecoder().decode(next.value)
+    const data = JSON.parse(text)
+    expect(data.pages.map((page: { id: string }) => page.id)).toEqual(pages)
+    expect(data.pages.every((page: { actions: unknown[] }) => page.actions.length === 100)).toBe(true)
+    expect(data.complete).toBe(true)
+    expect(most).toBe(8)
+    // Once to ask for the link, once to follow it, and once more though the renewing was due for sixteen askings together
+    expect(tokens).toBe(3)
+  })
+
+  test('a page deleted while the download runs is left out, or stands with what was read of it and says so, and the rest is whole', async () => {
+    pages = Array.from({ length: 12 }, (_, n) => `page-${n}`)
+    const response = await door.answer(arrival(await link()))
+    const reader = response.body!.getReader()
+    let text = ''
+    // The first has given a hundred of its three hundred records as it is deleted, with one that was not begun
+    while ((text.match(/"name":"pick"/g)?.length ?? 0) < 100) text += new TextDecoder().decode((await reader.read()).value)
+    deleted.add('page-0').add('page-11')
+    for (let next = await reader.read(); !next.done; next = await reader.read()) text += new TextDecoder().decode(next.value)
+    const data = JSON.parse(text)
+    expect(data.pages.map((page: { id: string }) => page.id)).toEqual(pages.slice(0, 11))
+    expect(data.pages.map((page: { actions: unknown[] }) => page.actions.length)).toEqual([100, ...Array(10).fill(300)])
+    expect(data.pages.map((page: { deletedMeanwhile?: boolean }) => page.deletedMeanwhile)).toEqual([true, ...Array(10).fill(undefined)])
+    expect(data.complete).toBe(true)
   })
 
   test('revocation or a failed batch breaks the response without a completion marker', async () => {
