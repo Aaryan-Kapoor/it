@@ -197,52 +197,72 @@ describe('asking an app', () => {
     expect(offered(await ask('pi', words)).models.map((m) => m.id)).toEqual(['local/llama'])
   })
 
+  /** OpenCode 2 as a stand-in: a server that answers its owner alone, has its models only once its plugins are loaded, and ends with its input. */
+  const opencode2 = () =>
+    app(`
+      import { createServer } from 'node:http'
+      if (args.join(' ') === 'models --verbose') console.log('opencode/a\\n' + JSON.stringify({ id: 'a', providerID: 'opencode', name: 'First ' + (process.env.OPENCODE_DB ?? 'its own') }, null, 2))
+      else if (args.join(' ') !== 'serve --stdio --port 0') process.exit(3)
+      else {
+        let looks = 0
+        const owner = 'Basic ' + Buffer.from('opencode:' + process.env.OPENCODE_PASSWORD).toString('base64')
+        const server = createServer((req, res) => {
+          const url = new URL(req.url, 'http://x')
+          const folder = url.searchParams.get('location[directory]')
+          const gives = {
+            '/api/project': () => JSON.parse(process.env.PROJECTS ?? '[]'),
+            '/api/plugin': () => ({ data: ++looks > 2 ? [{}] : [] }),
+            '/api/model': () => ({ data: looks > 2 ? [{ id: 'a', providerID: 'x', name: [folder, process.env.OPENCODE_DB ?? 'its own'].join(' ') }] : [] }),
+          }[url.pathname]
+          if (req.headers.authorization !== owner || !process.env.OPENCODE_PASSWORD) res.writeHead(401).end()
+          else res.writeHead(gives ? 200 : 404).end(JSON.stringify(gives?.()))
+        })
+        console.log('Performing a one-time migration')
+        server.listen(0, '127.0.0.1', () => say({ url: 'http://127.0.0.1:' + server.address().port }))
+        process.stdin.on('end', () => process.exit(0)).resume()
+      }`)
+
   test('OpenCode is asked by the command its version has', async () => {
-    const words = app(`
-      if (args.join(' ') === 'models --verbose') console.log('opencode/a\\n' + JSON.stringify({ id: 'a', providerID: 'opencode', name: 'First' }, null, 2))
-      else if (args.join(' ') === 'api --standalone GET /api/project') say([])
-      else if (args.slice(0, 3).join(' ') === 'api --standalone GET') say({ data: [{ id: 'a', providerID: 'opencode', name: 'Second' }] })
-      else process.exit(3)`)
-    for (const [version, name] of [
-      ['1.18.32', 'First'],
-      ['2.0.0', 'Second'],
-      ['2.2.5', 'Second'],
-    ])
+    const env = { ...process.env, XDG_DATA_HOME: path.join(dir, 'data') }
+    expect(offered(await ask('opencode', opencode2(), { version: '1.18.32', env })).models.map((m) => m.label)).toEqual(['First :memory:'])
+    for (const version of ['2.0.0', '2.2.5', '3.0.0'])
       expect(
-        offered(await ask('opencode', words, { version })).models.map((m) => m.label),
+        offered(await ask('opencode', opencode2(), { version, env })).models.map((m) => m.label),
         version,
-      ).toEqual([name])
+      ).toEqual([':memory:'])
   })
 
-  test('OpenCode 2, which notes a folder it is asked in as a project, is asked in the one used last, and with nothing of its own to note it in where it has none', async () => {
-    const [older, newest] = ['older', 'the newest & last'].map((n) => path.join(dir, n))
-    const words = app(`
-      const url = new URL(args.at(-1), 'http://x')
-      if (args.slice(0, 3).join(' ') !== 'api --standalone GET') process.exit(3)
-      if (url.pathname === '/api/project') say(JSON.parse(process.env.PROJECTS))
-      else say({ data: [{ id: 'a', providerID: 'x', name: url.searchParams.get('location[directory]') + ' ' + (process.env.OPENCODE_DB ?? 'its own') }] })`)
+  test('OpenCode 2, which notes a folder it is asked in as a project, is asked in the one used last, and with nothing of its own to note it in where it has none or was never used', async () => {
+    const [older, newest] = ['older', 'the newest & last'].map((n) => path.join(dir, n)) as [string, string]
+    const data = path.join(dir, 'data')
     const asks = async (projects: unknown) => {
-      const said = await ask('opencode', words, { version: '2.2.5', env: { ...process.env, PROJECTS: JSON.stringify(projects) } })
+      const said = await ask('opencode', opencode2(), { version: '2.2.5', env: { ...process.env, XDG_DATA_HOME: data, PROJECTS: JSON.stringify(projects) } })
       return said && 'offer' in said ? said.offer.models[0]!.label : said
     }
-    mkdirSync(older!)
+    mkdirSync(older)
     const projects = [
       { canonical: older, time: { updated: 5, active: 10 } },
       { canonical: newest, time: { updated: 1, active: 20 } },
       { canonical: 'not/whole', time: { active: 30 } },
     ]
+    // Never used: its database is not made for this, beside a first start of the person's that makes it too
+    expect(await asks(projects)).toBe(':memory:')
+    mkdirSync(path.join(data, 'opencode'), { recursive: true })
+    writeFileSync(path.join(data, 'opencode', 'opencode.db'), '')
+    const first = await ask('opencode', opencode2(), { version: '1.18.32', env: { ...process.env, XDG_DATA_HOME: data } })
+    expect(offered(first).models.map((m) => m.label)).toEqual(['First its own'])
     // One that is not there any more is passed over
     expect(await asks(projects)).toBe(`${older} its own`)
-    mkdirSync(newest!)
+    mkdirSync(newest)
     expect(await asks(projects)).toBe(`${newest} its own`)
-    expect(await asks([])).toBe('null :memory:')
-    expect(await asks({ odd: true })).toEqual({ why: 'failed' })
+    expect(await asks([])).toBe(':memory:')
   })
 
   test('one that does not answer in time is late, and one that is missing, fails, refuses or says something else has failed', async () => {
     const began = performance.now()
     expect(await ask('claude-code', listens(''), { patience: 1500 })).toEqual({ why: 'late' })
-    expect(await ask('opencode', app('setInterval(() => {}, 1000)'), { patience: 1500 })).toEqual({ why: 'late' })
+    for (const version of ['1.18.32', '2.2.5'])
+      expect(await ask('opencode', app('setInterval(() => {}, 1000)'), { patience: 1500, version }), version).toEqual({ why: 'late' })
     expect(performance.now() - began).toBeLessThan(15_000)
     const failed = { why: 'failed' }
     expect(await ask('pi', null)).toEqual(failed)
@@ -254,7 +274,10 @@ describe('asking an app', () => {
     ).toEqual(failed)
     expect(await ask('pi', listens(`say({ id: m.id, type: 'response', success: false, error: 'no' })`))).toEqual(failed)
     // What was printed by a command that then failed is no list
-    expect(await ask('opencode', app(`say([]); process.exitCode = 1`), { version: '2.2.5' })).toEqual(failed)
+    expect(await ask('opencode', app(`console.log('opencode/a'); process.exitCode = 1`), { version: '1.18.32' })).toEqual(failed)
+    // A server that says it is somewhere else is not asked, and one that is gone gave no list
+    expect(await ask('opencode', app(`say({ url: 'http://example.com' })`), { version: '2.2.5' })).toEqual(failed)
+    expect(await ask('opencode', app(`say({ url: 'http://127.0.0.1:1' }); setInterval(() => {}, 1000)`), { version: '2.2.5' })).toEqual(failed)
   })
 
   test('one that has answered and stays is ended, and one that is broken off says nothing', async () => {
@@ -363,6 +386,13 @@ test('what an app’s list hangs on changes with its version and with each of it
         seen.add(now())
       }
       expect(seen.size, harness).toBe(2 + 2 * its.length)
+      if (harness === 'opencode') {
+        // That it has been used, which its database says, and no use of it after that
+        writeFileSync(path.join(home, 'd/opencode/opencode.db'), '')
+        expect(seen.has(now())).toBe(false)
+        seen.add(now())
+        writeFileSync(path.join(home, 'd/opencode/opencode.db'), 'more')
+      }
       writeFileSync(path.join(home, 'beside.json'), harness)
       expect(seen.has(now())).toBe(true)
     }

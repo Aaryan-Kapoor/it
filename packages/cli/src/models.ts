@@ -8,9 +8,11 @@
 // server says what its threads can be given (t3.ts). Hermes Agent names its models only inside a
 // conversation, so it is not asked at all.
 import { type ChildProcess, spawn } from 'node:child_process'
-import { existsSync, statSync } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import { existsSync, readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { newer, type StartModelOffer, startModelsOf } from '@it/protocol'
+import { direct } from './lib'
 import { claudeFolder, profileOf } from './profiles'
 
 /** The agent apps that are asked by their command, each with how. */
@@ -62,14 +64,15 @@ function end(child: ChildProcess): void {
 /**
  * Runs an app's command, gives it `input`, and hands `read` what it prints: each line as it comes,
  * and all of it once the command has ended well. The first thing `read` answers with is the
- * answer, and the command is then told, by the end of its input, that no more is asked, and ended
- * where it does not end by itself.
+ * answer, which may be one that takes a while yet and needs the command until then. The command is
+ * then told, by the end of its input, that no more is asked, and ended where it does not end by
+ * itself.
  */
 function asked<T>(
   how: How,
   args: string[],
   input: string,
-  read: { line?: (line: string) => T | undefined; all?: (printed: string) => T | undefined },
+  read: { line?: (line: string) => T | Promise<T> | undefined; all?: (printed: string) => T | undefined },
 ): Promise<T | 'late' | 'failed' | null> {
   const { words, env, cwd, signal, patience = ANSWERS_IN_MS } = how
   if (!words?.length) return Promise.resolve('failed')
@@ -89,6 +92,8 @@ function asked<T>(
     }
     let over = false
     let answer: T | undefined
+    /** Whether what it said is enough, though the answer may take a while yet. */
+    let enough = false
     const pieces: string[] = []
     let rest = ''
     let size = 0
@@ -110,8 +115,13 @@ function asked<T>(
     const late = setTimeout(() => finish('late'), patience)
     let lingers: ReturnType<typeof setTimeout> | undefined
     signal?.addEventListener('abort', broken, { once: true })
-    const got = (said: T | undefined) => {
-      if (said === undefined || answer !== undefined) return
+    const got = (said: T | Promise<T> | undefined) => {
+      if (said === undefined || over || answer !== undefined) return
+      enough = true
+      if (said instanceof Promise) {
+        said.then(got, () => finish('failed'))
+        return
+      }
       answer = said
       clearTimeout(late)
       child.stdin?.end()
@@ -122,18 +132,18 @@ function asked<T>(
     child.stdin?.on('error', () => {})
     child.stdout?.setEncoding('utf8')
     child.stdout?.on('data', (piece: string) => {
-      if (over || answer !== undefined) return
+      if (over || enough) return
       size += piece.length
       if (size > PRINTS_MOST) return finish('failed')
       if (read.all) pieces.push(piece)
       if (!read.line) return
       const lines = (rest + piece).split('\n')
       rest = lines.pop()!
-      for (const line of lines) if (answer === undefined) got(read.line(line))
+      for (const line of lines) if (!enough) got(read.line(line))
     })
     child.on('close', (code) => {
-      if (answer === undefined && read.line && rest) got(read.line(rest))
-      if (answer === undefined && read.all && code === 0) got(read.all(pieces.join('')))
+      if (!enough && read.line && rest) got(read.line(rest))
+      if (!enough && read.all && code === 0) got(read.all(pieces.join('')))
       finish(answer ?? 'failed')
     })
     if (read.all) child.stdin?.end(input)
@@ -293,32 +303,67 @@ export function lastProject(said: unknown, there: (folder: string) => boolean = 
   const listed = (Array.isArray(said) ? said : []).filter((p) => typeof p?.canonical === 'string' && path.isAbsolute(p.canonical) && there(p.canonical))
   return listed.sort((a, b) => at(b) - at(a))[0]?.canonical ?? null
 }
+/** Whether OpenCode has a database of its own yet, which it makes the first time it is used. */
+function openCodeUsed(env: NodeJS.ProcessEnv): boolean {
+  if (env.OPENCODE_DB) return true
+  try {
+    return readdirSync(path.join(profileOf('opencode', env)?.paths.XDG_DATA_HOME ?? '', 'opencode')).some((f) => /^opencode.*\.db$/.test(f))
+  } catch {
+    return false
+  }
+}
+const IN_MEMORY = { OPENCODE_DB: ':memory:' }
+/** How long OpenCode's server is waited for to have loaded its plugins: it lists only what it has loaded, and as long is what OpenCode itself waits. */
+const PLUGINS_IN_MS = 5000
 
 /**
- * OpenCode is asked by its first version's own command. Its second is asked through its server's
- * interface, by a server that is started for it and ends with it, since the one it would start
- * otherwise stays. That version notes every folder it is asked in as one of the person's projects,
- * and as the one used last, so it is asked in the project that was: its list of them stays as it
- * is. Where it has none, it has not been used yet, and is given a database in memory to note it in.
- * That is not done where it has, since who is signed in is kept in its own.
+ * OpenCode 2, asked by a server of its own that is started for this alone, as its own commands
+ * start one (`serve --stdio`): it says where it listens, takes the password it was given, and ends
+ * with its input. The background server that OpenCode would start otherwise stays.
+ *
+ * It notes every folder it is asked in as one of the person's projects, and as the one used last.
+ * So it is asked in the project that was, and its list of them stays as it is. With `unused`, it
+ * is given a database in memory and has nothing to note: where it has not been used yet, since
+ * two that make its database at the same moment break each other, and one of them may be the
+ * person's own first start of it. Not where it has, since who is signed in is kept in its own.
  */
-async function askOpenCode(how: How): Promise<Said> {
-  if (!secondOpenCode(how.version)) {
-    const said = await asked<Exclude<Said, null>>(how, ['models', '--verbose'], '', { all: (printed) => opencodeOfferPrinted(printed) ?? undefined })
-    return said === 'late' || said === 'failed' ? { why: said } : said
+async function askServer(how: How, unused: boolean): Promise<Said> {
+  const password = randomBytes(24).toString('base64url')
+  const env = { ...how.env, OPENCODE_PASSWORD: password, ...(unused ? IN_MEMORY : {}) }
+  const talk = async (at: string): Promise<Exclude<Said, null> | 'no project'> => {
+    const get = async (what: string, folder?: string): Promise<any> => {
+      const url = new URL(what, at)
+      if (folder) url.searchParams.set('location[directory]', folder)
+      const headers = { authorization: `Basic ${Buffer.from(`opencode:${password}`).toString('base64')}` }
+      const answer = await direct(url.href, { headers, signal: AbortSignal.timeout(how.patience ?? ANSWERS_IN_MS) })
+      if (!answer.ok) throw new Error(`OpenCode answered with ${answer.status}`)
+      return answer.json()
+    }
+    const folder = unused ? null : lastProject(await get('/api/project'))
+    if (!unused && !folder) return 'no project'
+    for (const end = Date.now() + PLUGINS_IN_MS; Date.now() < end; await new Promise((r) => setTimeout(r, 50))) {
+      const plugins = await get('/api/plugin', folder ?? undefined).catch(() => null)
+      if (!plugins || plugins.data?.length) break
+    }
+    return opencodeOffer(await get('/api/model', folder ?? undefined)) ?? { why: 'failed' }
   }
-  const get = (what: string, env = how.env) =>
-    asked<{ said: unknown }>({ ...how, env }, ['api', '--standalone', 'GET', what], '', { all: (printed) => ({ said: parsed(printed) }) })
-  const projects = await get('/api/project')
-  if (projects === null) return null
-  if (projects === 'late' || projects === 'failed') return { why: projects }
-  if (!Array.isArray(projects.said)) return { why: 'failed' }
-  const folder = lastProject(projects.said)
-  const models = await (folder
-    ? get(`/api/model?${new URLSearchParams({ 'location[directory]': folder })}`)
-    : get('/api/model', { ...how.env, OPENCODE_DB: ':memory:' }))
-  if (models === null) return null
-  return models === 'late' || models === 'failed' ? { why: models } : opencodeOffer(models.said)
+  const said = await asked<Exclude<Said, null> | 'no project'>({ ...how, env }, ['serve', '--stdio', '--port', '0'], '', {
+    line: (line) => {
+      const at = parsed(line)?.url
+      return typeof at === 'string' && /^http:\/\/(127\.0\.0\.1|localhost|\[::1\]):\d+\/?$/.test(at) ? talk(at) : undefined
+    },
+  })
+  if (said === 'no project') return askServer(how, true)
+  return said === 'late' || said === 'failed' ? { why: said } : said
+}
+
+async function askOpenCode(how: How): Promise<Said> {
+  const unused = !openCodeUsed(how.env)
+  if (secondOpenCode(how.version)) return askServer(how, unused)
+  // Its first version makes its database as it is first used too, and can be given one in memory likewise
+  const env = { ...how.env, ...(unused ? IN_MEMORY : {}) }
+  const said = await asked<Exclude<Said, null>>({ ...how, env }, ['models', '--verbose'], '', { all: (printed) => opencodeOfferPrinted(printed) ?? undefined })
+  return said === 'late' || said === 'failed' ? { why: said } : said
 }
 
 const ASKS: Record<AskedApp, (how: How) => Promise<Said>> = { 'claude-code': askClaude, pi: askPi, opencode: askOpenCode }
@@ -351,7 +396,9 @@ export function standing(harness: AskedApp, version: string | null | undefined, 
       return '-'
     }
   }
-  return [version ?? '?', ...files.map(stamp)].join(' ')
+  // OpenCode's database is written with every use of it, so of that only whether there is one
+  const used = harness === 'opencode' ? [openCodeUsed(env) ? 'used' : 'unused'] : []
+  return [version ?? '?', ...used, ...files.map(stamp)].join(' ')
 }
 
 /** How long a list stands before the app is asked again with nothing seen to have changed: a list may change at the app's maker, too. */
