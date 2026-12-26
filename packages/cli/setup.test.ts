@@ -56,12 +56,14 @@ import {
   disconnect,
   holdsAddons,
   hookUnrunnable,
+  MISSED_FOR_MS,
   newerProgramSeen,
   reconcile,
   refresh,
   shim,
   shortPath,
   stampFile,
+  steadied,
   turnBackOn,
   unpack,
 } from './src/setup'
@@ -86,6 +88,8 @@ let unknown: string[]
 let kept: Record<string, Map<string, { from?: string; on?: boolean; version?: string; packages?: Set<string> }>>
 /** A command a test has made fail, as `<app> <words>`. */
 let failing: string[]
+/** A command that is cut off at its time limit, as one does that hangs. */
+let hanging: string[]
 /** Exact replies used to exercise incomplete or changed app output. */
 let replies: Map<string, string>
 
@@ -114,6 +118,7 @@ const folderOf = (bin: string, env: NodeJS.ProcessEnv = process.env): string =>
 function standIn(bin: string, words: string[], env: NodeJS.ProcessEnv): string {
   const said = words.join(' ')
   if (failing.includes(`${bin} ${said}`)) throw new Error('the stand-in was told to fail')
+  if (hanging.includes(`${bin} ${said}`)) throw Object.assign(new Error('the stand-in was cut off'), { killed: true })
   if (replies.has(`${bin} ${said}`)) return replies.get(`${bin} ${said}`)!
   if (said === '--version') return VERSIONS[bin]!
   const folder = folderOf(bin, env)
@@ -364,6 +369,7 @@ beforeEach(() => {
   unknown = []
   kept = {}
   failing = []
+  hanging = []
   replies = new Map()
   fake.randomBytes = undefined
   // Nothing may reach the folders of whoever runs the tests: every app's settings are looked for under the temporary folder
@@ -416,7 +422,7 @@ test('a discovery pass shares plugin answers and a later pass observes installat
   }
   await oneLook('not_connected')
   failing.push('claude plugin list --json')
-  await oneLook('not_connected')
+  await oneLook('error')
   failing = []
   await connect('claude-code', () => {})
   await oneLook('connected')
@@ -1323,6 +1329,143 @@ describe('the skill, for the two apps whose add-on is a plugin of their own', ()
   )
 })
 
+describe('an app that does not say whether it has the add-on', () => {
+  // What each app is asked, and what may never be run of it on the ground that it did not answer
+  const ASKED = [
+    { id: 'claude-code' as const, bin: 'claude', question: 'plugin list --json' },
+    { id: 'codex' as const, bin: 'codex', question: 'plugin list --marketplace it' },
+    { id: 'pi' as const, bin: 'pi', question: 'list' },
+    { id: 'hermes' as const, bin: 'hermes', question: 'plugins list --json --no-bundled' },
+    { id: 'openclaw' as const, bin: 'openclaw', question: 'plugins inspect it-bridge --json' },
+    { id: 'opencode' as const, bin: 'opencode', question: 'debug paths' },
+    // One that does not even say its version in time is there, and is no more known to be without the add-on
+    ...(['claude-code', 'codex', 'pi', 'hermes', 'openclaw', 'opencode'] as const).map((id) => ({
+      id,
+      bin: id === 'claude-code' ? 'claude' : id,
+      question: '--version',
+    })),
+  ]
+  const changes = (bin: string) => commands(bin).filter((said) => /\b(?:install|uninstall|add|remove|enable|disable|update)\b/.test(said))
+  const filesOf = (dir: string) => under(dir).map((file) => [file, read(path.join(dir, file))])
+
+  test.each(ASKED)(
+    '$id, cut off at `$question`, is not said to be without it, and nothing is put in, taken out or forgotten',
+    async ({ id, bin, question }) => {
+      vi.stubEnv('IT_HARNESSES', id)
+      await connect(id, () => {})
+      const [record, files, had] = [
+        read(stampFile(id)),
+        filesOf(folderOf(bin)),
+        JSON.stringify([...(kept[bin]?.values() ?? [])].map((k) => ({ ...k, packages: [...(k.packages ?? [])] }))),
+      ]
+      const same = () => {
+        expect(changes(bin)).toEqual([])
+        expect(read(stampFile(id))).toBe(record)
+        expect(filesOf(folderOf(bin))).toEqual(files)
+        expect(JSON.stringify([...(kept[bin]?.values() ?? [])].map((k) => ({ ...k, packages: [...(k.packages ?? [])] })))).toBe(had)
+      }
+      hanging = [`${bin} ${question}`]
+      ran = []
+      const seen = await statusOf(id)
+      expect(seen).toMatchObject({
+        id,
+        addon: 'no_answer',
+        detail: expect.stringMatching(/did not answer in time when It asked whether it has It’s add-on\. .*Run `.+` to see why\.$/),
+      })
+      same()
+      // What the connector does every half hour, and what `it setup` does: each leaves it as it is, and says why
+      const inBackground = lines()
+      expect(await reconcile([id], inBackground.say, true)).toEqual([])
+      expect(inBackground.said).toEqual([expect.stringMatching(/: it did not answer when asked about its add-on, which was left as it is \(no_answer\)$/)])
+      same()
+      // A person who runs setup is told what to look at, where the app has a check of its own for that
+      const byPerson = lines()
+      await reconcile([id], byPerson.say)
+      expect(byPerson.said).toEqual([
+        expect.stringMatching(/did not answer in time when It asked whether it has It’s add-on|It could not (?:verify|inspect) .* Nothing was changed\. Run /),
+      ])
+      same()
+      // Nor is it brought up to date, which is said and not passed over
+      const refreshed = lines()
+      expect(await refresh(refreshed.say)).toEqual([expect.objectContaining({ id, did: 'failed' })])
+      expect(refreshed.said).toEqual([expect.stringMatching(/did not answer in time when It asked whether it has It’s add-on/)])
+      same()
+      // Turned back on from the site, it is not either
+      expect(await turnBackOn(id)).toMatchObject({ ok: false, code: 'no_answer' })
+      same()
+      // Once it answers again, it is as it was
+      hanging = []
+      expect((await statusOf(id))!.addon).toMatch(/^(connected|needs_approval)$/)
+    },
+  )
+
+  test('is not said to have kept It waiting where it answered at once with an error, and is left as it is all the same', async () => {
+    vi.stubEnv('IT_HARNESSES', 'pi')
+    await connect('pi', () => {})
+    const record = read(stampFile('pi'))
+    const answers = fake.execFile.getMockImplementation()!
+    fake.execFile.mockImplementation((...args: unknown[]) => {
+      // On Windows each word comes in quotation marks
+      if ((args[1] as string[])[0]!.replaceAll('"', '') !== 'list') return answers(...args)
+      ;(args.at(-1) as (err: Error | null, out: string, stderr: string) => void)(
+        Object.assign(new Error('settings.json: a comma too many'), { code: 1 }),
+        '',
+        '',
+      )
+      return undefined
+    })
+    ran = []
+    expect(await statusOf('pi')).toMatchObject({
+      addon: 'error',
+      detail: 'Pi did not say whether it has It’s add-on. It asks again within half an hour. Run `pi list` to see why.',
+    })
+    const { said, say } = lines()
+    await reconcile(['pi'], say, true)
+    expect(said).toEqual(['Pi: its add-on could not be looked at or installed'])
+    // A person is told once, with what to run
+    const byPerson = lines()
+    await reconcile(['pi'], byPerson.say)
+    expect(byPerson.said).toEqual(['Pi: Pi did not say whether it has It’s add-on. It asks again within half an hour. Run `pi list` to see why.'])
+    expect(await turnBackOn('pi')).toMatchObject({ ok: false, code: 'refused' })
+    expect(changes('pi')).toEqual([])
+    expect(read(stampFile('pi'))).toBe(record)
+  })
+
+  test('goes on standing as it did where it has only just stopped answering, and is said not to answer some minutes later', () => {
+    let now = Date.now()
+    vi.spyOn(Date, 'now').mockImplementation(() => now)
+    const missed = new Map<string, number>()
+    const was = { id: 'pi' as const, version: '0.90.0', addon: 'connected' as const }
+    const other = { id: 'codex' as const, version: '1.0.0', addon: 'connected' as const }
+    const silent = { id: 'pi' as const, addon: 'no_answer' as const }
+    expect(steadied([was, other], [silent, { ...other, addon: 'disabled' }], missed)).toEqual([was, { ...other, addon: 'disabled' }])
+    // The second look of a slow start is the same slow moment
+    now += 20_000
+    expect(steadied([was, other], [silent, other], missed)).toEqual([was, other])
+    now += MISSED_FOR_MS
+    expect(steadied([was, other], [silent, other], missed)).toEqual([silent, other])
+    // It answers, and the count begins anew
+    expect(steadied([silent, other], [was, other], missed)).toEqual([was, other])
+    expect(steadied([was, other], [silent, other], missed)).toEqual([was, other])
+    // One of which nothing was known is said to be silent at once
+    expect(steadied([], [silent], new Map())).toEqual([silent])
+  })
+
+  test('has the time it took written in the log, by its name and what it was asked, where it was long', async () => {
+    vi.stubEnv('IT_HARNESSES', 'pi')
+    let clock = 0
+    vi.spyOn(performance, 'now').mockImplementation(() => clock)
+    const answers = fake.execFile.getMockImplementation()!
+    fake.execFile.mockImplementation((...args: unknown[]) => {
+      if ((args[1] as string[]).join(' ').includes('list')) clock += 15_000
+      return answers(...args)
+    })
+    const { said, say } = lines()
+    await detectAll(undefined, say)
+    expect(said).toEqual(['timing: look_pi_addon 15000ms'])
+  })
+})
+
 describe('the file of rules that lets `it` out of Codex’s sandbox', () => {
   // Codex's sandbox reaches nothing on this machine as Codex comes, so `it setup` writes a file of
   // rules of It's own beside Codex's, which lets `it` through. It is owned as the skill is, and a
@@ -1690,6 +1833,24 @@ describe('what It writes and removes in an app’s folder', () => {
       expect(under(folder)).toEqual(['plugins/it-bridge.js', 'skills/it/SKILL.md', 'skills/it/it-home.json'])
       expect(await disconnect('opencode', () => {})).toBe(true)
       expect(under(folder)).toEqual([])
+    },
+  )
+
+  test.skipIf(!permissionsHold)(
+    'an add-on whose folder cannot be looked into is said by that folder, and not by a command that shows nothing wrong',
+    async () => {
+      const folder = folderOf('opencode')
+      await connect('opencode', () => {})
+      chmodSync(folder, 0o000)
+      let seen: Awaited<ReturnType<typeof connect>> | undefined
+      try {
+        seen = await connect('opencode', () => {}).catch((err: Error) => ({ id: 'opencode' as const, addon: 'error' as const, detail: err.message }))
+      } finally {
+        chmodSync(folder, 0o700)
+      }
+      expect(seen).toMatchObject({ addon: 'error', detail: expect.stringContaining(folder) })
+      expect(seen.detail).not.toContain('did not say')
+      expect(noted('opencode').installs.length).toBe(1)
     },
   )
 
@@ -3449,7 +3610,7 @@ describe('what the connector writes down about installing and removing', () => {
     rmSync(path.join(first, 'addons/claude-code.json'))
     said.length = 0
     await reconcile(['claude-code'], say, true)
-    expect(said).toEqual(['Claude Code: its add-on could not be installed'])
+    expect(said).toEqual(['Claude Code: its add-on could not be looked at or installed'])
     for (const line of said) expect(line).not.toContain(tmp)
   })
 

@@ -97,6 +97,8 @@ function standing(h: Harness, wanted: boolean, online: boolean): { word: string;
   // A fault only for an app the person chose. One they do not use, found on the machine, is said plainly
   if (h.addon === 'too_old') return { word: 'Version too old', ...(wanted ? { tone: 'bad' as const } : {}), detail: h.detail }
   if (h.addon === 'error') return { word: 'Could not connect', tone: 'bad', detail: h.detail }
+  // The app did not say whether it has It's add-on, which may be there and at work: neither connected nor connecting is said of it
+  if (h.addon === 'no_answer') return { word: 'Did not answer', ...(wanted ? { tone: 'wait' as const } : {}), detail: h.detail }
   // Turned off here while it waited for an approval in the app: what is asked of the person is that no more, but that it goes
   if (!wanted && h.addon === 'needs_approval') return { word: online ? 'Disconnecting…' : 'Disconnects when online', tone: 'wait' }
   if (h.addon === 'needs_approval')

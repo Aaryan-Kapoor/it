@@ -6,7 +6,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { afterEach, expect, test } from 'vitest'
 import { alive } from './src/serve/task'
-import { detectAll } from './src/setup'
+import { detectAll, onlyAsks } from './src/setup'
 
 const windows = process.platform === 'win32'
 const before = { ...process.env }
@@ -34,9 +34,9 @@ function hanging(begins: (note: string) => { file: string; holds: string }[]): (
   const files = begins(`require('node:fs').appendFileSync(${JSON.stringify(began)}, process.pid + '\\n')`)
   for (const { file, holds } of files) writeFileSync(path.join(folder, file), holds)
   const first = path.join(folder, files[0]!.file)
-  if (windows) writeFileSync(path.join(bin, 'codex.cmd'), `@echo off\r\n"${process.execPath}" "${first}"\r\n`)
+  if (windows) writeFileSync(path.join(bin, 'codex.cmd'), `@echo off\r\n"${process.execPath}" "${first}" %*\r\n`)
   else {
-    writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\nexec '${process.execPath}' '${first}'\n`)
+    writeFileSync(path.join(bin, 'codex'), `#!/bin/sh\nexec '${process.execPath}' '${first}' "$@"\n`)
     chmodSync(path.join(bin, 'codex'), 0o755)
   }
   process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`
@@ -101,8 +101,55 @@ test('a command that runs out of its time is ended with the program behind it, l
   // Long enough for both processes to have begun, on a slow machine too
   for (let look = 1; look <= 3; look++) {
     const before = started().length
-    await detectAll(undefined, 5000)
+    // It did not answer, which is not the same as answering with an error
+    expect(await detectAll(undefined, undefined, 5000)).toEqual([expect.objectContaining({ id: 'codex', addon: 'no_answer' })])
     expect(started().length).toBeGreaterThanOrEqual(before + 2)
   }
   expect(await until(() => !started().some(alive))).toBe(true)
 }, 120_000)
+
+/** A Codex that says its version, and does this when it is asked for its plugins. */
+const askedForPlugins = (does: string) => (note: string) => [
+  { file: 'codex.cjs', holds: `${note}; if (process.argv.includes('--version')) console.log('codex-cli 0.160.0'); else { ${does} }` },
+]
+
+test('an app that says its version and then keeps It waiting did not answer, and one that answers with an error did', async () => {
+  const stands = async () => (await detectAll(undefined, undefined, 5000)).map((h) => [h.addon, h.version])
+  const hangs = hanging(askedForPlugins('setInterval(() => {}, 1000)'))
+  expect(await stands()).toEqual([['no_answer', '0.160.0']])
+  expect(await until(() => !hangs().some(alive))).toBe(true)
+  rmSync(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+  hanging(askedForPlugins("console.error('its settings cannot be read'); process.exit(1)"))
+  expect(await stands()).toEqual([['error', '0.160.0']])
+}, 60_000)
+
+test.skipIf(windows)(
+  'an app that ends well only once it is told to did not answer either',
+  async () => {
+    hanging(askedForPlugins("process.on('SIGTERM', () => process.exit(0)); setInterval(() => {}, 1000)"))
+    expect((await detectAll(undefined, undefined, 3000)).map((h) => h.addon)).toEqual(['no_answer'])
+  },
+  60_000,
+)
+
+test('a command is taken for one that only asks by its first words, and not by the name of a plugin or a folder', () => {
+  for (const args of [
+    '--version',
+    'list',
+    'debug paths',
+    'plugin list --json',
+    'plugin marketplace list --json',
+    'plugins list --json',
+    'plugins inspect it-bridge',
+  ])
+    expect([args, onlyAsks(args.split(' '))]).toEqual([args, true])
+  for (const args of [
+    'plugin add list',
+    'plugin marketplace add list',
+    'plugins install inspect --force',
+    'remove list',
+    'plugins disable debug',
+    'plugin enable --version',
+  ])
+    expect([args, onlyAsks(args.split(' '))]).toEqual([args, false])
+})

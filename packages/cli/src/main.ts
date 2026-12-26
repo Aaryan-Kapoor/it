@@ -343,6 +343,8 @@ function appsSaid(found: LoadedStatus[], advise = true, withCodex = true, codexR
     if (inApp(h)) return h.runtime ? `${app}: ${h.runtime.detail}` : `${app}'s add-on is installed. Its loaded code has not been verified.`
     if (h.addon === 'needs_approval') return `${app} is connected, and one thing is left for you to do: ${h.detail}`
     if (h.addon === 'disabled') return h.detail ?? `${app} has It’s add-on turned off.`
+    // Each says by itself what is the matter, and that the app is not connected may not be so
+    if (h.addon === 'no_answer' || h.addon === 'error') return h.detail ?? `${app} could not be asked, so whether it is connected is not known.`
     return `${app} is not connected${h.detail && h.addon !== 'not_connected' ? `: ${h.detail}` : '.'}`
   })
   // Said each time it is asked for as long as it is so: the first thing a Codex user would otherwise learn of it is a page that never appears
@@ -2543,6 +2545,11 @@ async function settingUpLed(a: Args, begunAlready = false) {
       // Why, as the connecting itself said it: looked at afresh, an app that could not be connected only says that it is not
       const said = kept.findLast((line) => line.startsWith(`${KNOWN[h.id].label}: `))?.slice(KNOWN[h.id].label.length + 2)
       const why = h.detail ?? said
+      // One that did not answer is not said to be unconnected: it may have the add-on
+      if (h.addon === 'no_answer' && h.detail) {
+        left.push(h.detail)
+        continue
+      }
       left.push(`${KNOWN[h.id].label} could not be connected${why ? `: ${why.replace(/\.$/, '')}.` : '.'}`)
     }
     // What `--only` and `--without` left as it was, and an app that `--without` took out, said as what it means for the person

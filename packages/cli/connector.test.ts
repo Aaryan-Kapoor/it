@@ -306,10 +306,11 @@ vi.mock('./src/service', async (original) => {
   return { ...real, restartWay: () => stand.restartWay ?? real.restartWay() }
 })
 vi.mock('./src/setup', async (original) => {
-  const { KNOWN, older } = await original<typeof import('./src/setup')>()
+  const { KNOWN, older, steadied } = await original<typeof import('./src/setup')>()
   return {
     KNOWN,
     older,
+    steadied,
     claudeFolders: () => stand.claudeFolders,
     detectAll: async (brokenOff?: AbortSignal) => {
       stand.detecting++
@@ -4880,6 +4881,39 @@ describe.skipIf(process.platform === 'win32')('an agent app that is not connecte
         .slice(reports)
         .filter((addon) => addon !== 'connected'),
     ).toEqual([])
+  })
+
+  test('an app that has only just stopped answering goes on being said as it was, and its queue asked for, and it is said not to answer some minutes later', async () => {
+    const SILENT = [{ id: 'codex', addon: 'no_answer', detail: 'Codex did not answer.' }]
+    // The first look of a connector that starts on a busy computer: It last heard that Codex was connected
+    stand.answer = (name) =>
+      name === 'machines:me'
+        ? { harnesses: [{ id: 'codex', version: '1.0.0', addon: 'connected', runtime: { state: 'active', detail: 'It was heard from.' } }] }
+        : undefined
+    await start('socket', { wanted: ['codex'], found: SILENT })
+    const ofCodex = () =>
+      stand.calls
+        .filter((c) => c.name === 'machines:report')
+        .map((c) => (c.args.harnesses as { id: string; addon: string }[]).find((h) => h.id === 'codex')?.addon)
+    await until(() => ofCodex().length > 0)
+    expect(ofCodex()[0]).toBe('connected')
+    expect(stand.asking.get('delivery:inboxPage').queues).toContain('codex')
+    // The look after the add-ons are put in order comes in the same slow moment
+    const looks = stand.detecting
+    wants(['codex', 'pi'])
+    await until(() => stand.detecting > looks && stand.reconciled.length > 1)
+    await settled()
+    await pause(300)
+    expect([...new Set(ofCodex())]).toEqual(['connected'])
+    expect(stand.asking.get('delivery:inboxPage').queues).toContain('codex')
+    const now = Date.now()
+    const clock = vi.spyOn(Date, 'now').mockImplementation(() => now + 6 * 60_000)
+    try {
+      wants(['codex'])
+      await until(() => ofCodex().at(-1) === 'no_answer')
+    } finally {
+      clock.mockRestore()
+    }
   })
 
   test('an add-on that asks from an app the person did not choose is answered and given nothing, and its conversation is not listened for', async () => {

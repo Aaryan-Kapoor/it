@@ -504,10 +504,14 @@ describe('an add-on that is wanted', () => {
     expect(await whatToDo('not_connected', 'an-older-version', 'this-version', async () => true)).toBe('leave switched off')
     expect(await whatToDo('not_connected', 'this-version', 'this-version', async () => true)).toBe('leave switched off')
   })
+  test('is left as it is when this program installed it and the app could not say whether it is still there', async () => {
+    const { whatToDo } = await import('./src/setup')
+    expect(await whatToDo('not_connected', 'this-version', 'this-version', async () => null)).toBe('leave unasked')
+    expect(await whatToDo('not_connected', 'an-older-version', 'this-version', async () => null)).toBe('leave unasked')
+  })
   test('is installed when it is not there, was never installed by this program, or an install stopped half way', async () => {
     const { whatToDo } = await import('./src/setup')
     expect(await whatToDo('not_connected', 'this-version', 'this-version', async () => false)).toBe('install')
-    expect(await whatToDo('not_connected', 'this-version', 'this-version', async () => null)).toBe('install')
     expect(await whatToDo('not_connected', undefined, 'this-version', never)).toBe('install')
     expect(await whatToDo('not_connected', 'installing', 'this-version', never)).toBe('install')
   })

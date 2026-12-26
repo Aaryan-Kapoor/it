@@ -136,6 +136,13 @@ describe('what a start may be offered', () => {
     expect(by['t3:claude-code']).toBeUndefined()
   })
 
+  test('an app that did not answer on its machine is said to have not answered, and not to be connecting or unconnected', () => {
+    const silent = { id: 'pi', addon: 'no_answer', detail: 'Pi did not answer.' }
+    const m = (wanted: string[]) => machine({ name: 'studio', harnesses: [silent], wanted, starts: [] })
+    expect(appStanding(m(['pi']), silent)).toMatchObject({ word: 'Did not answer', tone: 'wait', startable: false, detail: 'Pi did not answer.' })
+    expect(appStanding(m([]), silent)).toMatchObject({ word: 'Did not answer', tone: 'off', startable: false })
+  })
+
   test('what is said where no app can be used goes by what was found: what can be connected first, then what is in the way of each, and that none was found only where none was', () => {
     const on = (name: string, harnesses: MachineRow['harnesses'], wanted: string[] = []) => machine({ name, harnesses, wanted, starts: [] })
     const connected = (m: MachineRow) => m.harnesses.map((h) => appStanding(m, h))
