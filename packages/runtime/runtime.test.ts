@@ -1636,6 +1636,29 @@ describe('what the page keeps for itself', () => {
     expect(shows()).toEqual(['Nothing yet', 'old'])
   })
 
+  test('a value the page takes away again is shown no longer at the next frame: what stood there before is, or nothing, and what It sent where It refuses that', async () => {
+    const p = load('<b id="own" data-it-bind="_page.a">Nothing yet</b><b id="part" data-it-bind="_page.o.name"></b><b id="had" data-it-bind="_page.b"></b>')
+    await read(p)
+    const port = p.answer()
+    p.fromSite({ type: 'it:state', state: { _page: { b: 'old' } }, revision: 1 })
+    const shows = () => ['own', 'part', 'had'].map((id) => p.w.document.getElementById(id).textContent)
+    const frame = () => new Promise((r) => p.w.requestAnimationFrame(() => r(undefined)))
+    const kept: Promise<unknown>[] = [p.It.store.set('a', 'new'), p.It.store.set('o', { name: 'Ada' })]
+    await frame()
+    expect(shows()).toEqual(['new', 'Ada', 'old'])
+    kept.push(p.It.store.set('a', null), p.It.store.set('o', {}), p.It.store.set('b', null))
+    await frame()
+    expect(shows()).toEqual(['Nothing yet', '', ''])
+    // Both writes are refused, the second of which is sent a moment after the first
+    const ends = Promise.allSettled(kept)
+    const refuse = () => p.fromSite({ type: 'it:result', requestId: lastWrite(port).requestId, ok: false, error: "A page's state is at most 512 KB." })
+    refuse()
+    await p.advance(STORE_EVERY_MS)
+    refuse()
+    expect((await ends).map((end) => end.status)).toEqual(Array(5).fill('rejected'))
+    expect(shows()).toEqual(['Nothing yet', '', 'old'])
+  })
+
   test('an element under the person’s press does not go before It sends the value, and words that are typed in are left as they are', async () => {
     const p = load('<button id="b" data-it-show="!_page.gone">Go</button><p id="p" contenteditable data-it-bind="_page.note">typed here</p>')
     await read(p)

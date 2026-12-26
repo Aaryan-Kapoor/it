@@ -257,7 +257,11 @@ function bindOwn(): void {
     // Typed in like a field
     if (el instanceof HTMLElement && el.isContentEditable) continue
     const value = get(state, el.getAttribute('data-it-bind') ?? '')
-    if (value === undefined) continue
+    if (value === undefined) {
+      // Taken away by the page, and shown no longer, as where It sends that it is gone (`applyBindings`)
+      if (filled.delete(el)) el.textContent = words.get(el) ?? ''
+      continue
+    }
     if (!filled.has(el)) {
       // With elements in it, what the page wrote there could not be put back
       if (el.firstElementChild) continue
